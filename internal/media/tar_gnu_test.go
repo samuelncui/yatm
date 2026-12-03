@@ -242,7 +242,7 @@ func TestTarCompressedPublicRecovery(t *testing.T) {
 			}
 
 			// A Tape file cut at early warning ends inside a frame: the decoder fails after writing the
-			// complete frames, which still hold the members before the tail.
+			// complete frames, which still hold the members before the tail and may hold part of it.
 			partial := &tarTestDevice{warningAt: 3}
 			write, err := newTarTestWriteSession(partial, tarCompressedOptions(t, false, 4096, tc.algorithm))
 			require.NoError(t, err)
@@ -270,14 +270,17 @@ func TestTarCompressedPublicRecovery(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, tarTestText(6000, 92), data)
 			if gnu != "" {
+				// GNU reports a truncated tail; a copy that ends before the tail extracts without it.
 				output := filepath.Join(root, "output-2")
 				require.NoError(t, os.Mkdir(output, 0700))
-				if out, err := exec.Command(gnu, "--extract", "--file="+decoded, "--directory="+output).CombinedOutput(); err == nil {
-					t.Fatalf("GNU accepted the truncated decoded copy without error: %s", out)
-				}
+				out, extractErr := exec.Command(gnu, "--extract", "--file="+decoded, "--directory="+output).CombinedOutput()
 				before, err := os.ReadFile(filepath.Join(output, "before-tail"))
 				require.NoError(t, err)
 				require.Equal(t, tarTestText(6000, 92), before)
+				if extractErr == nil {
+					_, err := os.Lstat(filepath.Join(output, "tail"))
+					require.ErrorIs(t, err, os.ErrNotExist, "GNU extracted the unpublished tail without an error: %s", out)
+				}
 			}
 		})
 	}
