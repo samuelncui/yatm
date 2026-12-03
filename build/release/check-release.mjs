@@ -16,7 +16,7 @@ export function checkRelease(archive, digest) {
     'install-release.sh', 'VERSION', 'COMMIT', 'LICENSE', 'README.md', 'CONTEXT.md'];
   const documents = ['index', 'install', 'upgrade', 'migration', 'locations', 'library', 'jobs', 'devices', 'tape-scripts', 'read-order', 'cli', 'tar-tape-recovery', 'offline-migration']
     .map(name => `docs/operations/${name}.md`);
-  const scripts = ['disc_burn', 'disc_info', 'disc_mount', 'disc_umount', 'encrypt', 'get_device', 'mkfs', 'mount', 'mount.openltfs', 'readinfo', 'umount', 'volume_format', 'volume_info', 'volume_mount', 'volume_umount'].map(name => `templates/scripts/${name}`);
+  const scripts = ['disc_burn', 'disc_info', 'disc_mount', 'disc_umount', 'encrypt', 'get_device', 'mkfs', 'mount', 'mount.openltfs', 'readinfo', 'umount', 'volume_format', 'volume_format.btrfs-zoned', 'volume_info', 'volume_mount', 'volume_umount'].map(name => `templates/scripts/${name}`);
   const testing = ['encrypt', 'get_device', 'mkfs', 'mount', 'readinfo', 'umount', 'README.md'].map(name => `templates/testing/ltfs-file-backend/${name}`);
   const required = [...roots, ...documents, ...scripts, 'frontend/index.html', 'templates/config.example.yaml',
     'templates/yatm-httpd.service', 'skills/yatm/SKILL.md', 'licenses/dependencies.json', 'licenses/THIRD_PARTY_NOTICES',

@@ -73,3 +73,8 @@ scripts:
   #    mount: ./scripts/volume_mount
   #    umount: ./scripts/volume_umount
   #    format: ./scripts/volume_format
+  #  - name: btrfs-zoned
+  #    types: [HM-SMR]
+  #    mount: ./scripts/volume_mount
+  #    umount: ./scripts/volume_umount
+  #    format: ./scripts/volume_format.btrfs-zoned

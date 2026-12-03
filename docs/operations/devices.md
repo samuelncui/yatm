@@ -83,17 +83,29 @@ scripts:
       mount: ./scripts/volume_mount
       umount: ./scripts/volume_umount
       format: ./scripts/volume_format    # optional: without it the group cannot format a disk
+    - name: btrfs-zoned
+      types: [HM-SMR]
+      mount: ./scripts/volume_mount
+      umount: ./scripts/volume_umount
+      format: ./scripts/volume_format.btrfs-zoned
 ```
 
 Several groups can be configured because disks of different types may need different scripts, for
-example one for host-managed SMR disks. Starting with a configuration that repeats a name, omits
+example one for host-managed SMR disks. The bundled groups are `ext4` for `HDD` and `SSD`, and
+`btrfs-zoned` for `HM-SMR`. Starting with a configuration that repeats a name, omits
 `mount` or `umount`, recommends one type for two different groups, or has groups without
 `volume_info` fails with a message naming the entry. The bundled templates are
 [`volume_info`](../../scripts/volume_info), [`volume_mount`](../../scripts/volume_mount),
-[`volume_umount`](../../scripts/volume_umount) and [`volume_format`](../../scripts/volume_format), for
-one ext4 filesystem on a whole disk; they need `blkid`, `lsblk`, `blockdev`, `findmnt`, `mountpoint`,
-`mount`, `umount`, `wipefs` and `mkfs.ext4` from util-linux and e2fsprogs. A group for another
-filesystem, such as zoned btrfs or f2fs on a host-managed SMR disk, is user-owned and not bundled.
+[`volume_umount`](../../scripts/volume_umount), [`volume_format`](../../scripts/volume_format) and
+[`volume_format.btrfs-zoned`](../../scripts/volume_format.btrfs-zoned), for one filesystem on a whole
+disk: ext4 in the `ext4` group, zoned btrfs in the `btrfs-zoned` group. Both groups use the same mount
+and unmount scripts, which follow the filesystem `volume_info` reports. They need `blkid`, `lsblk`,
+`blockdev`, `findmnt`, `mountpoint`, `mount`, `umount` and `wipefs` from util-linux, plus `mkfs.ext4` from
+e2fsprogs or `mkfs.btrfs` from btrfs-progs. The `btrfs-zoned` group needs a kernel whose btrfs supports
+zoned mode with the DUP metadata profile that `mkfs.btrfs` chooses by default (Linux 5.18 or later; earlier
+kernels cannot mount the result), btrfs-progs built with zoned support, and util-linux 2.38 or later, whose
+`blkid` and `wipefs` find and erase a zoned btrfs superblock. A group for another filesystem, such as
+f2fs on a host-managed SMR disk, is user-owned and not bundled.
 Like Tape and Disc scripts they are user-owned adapters: YATM trusts only their exit codes and the info
 JSON, an upgrade never replaces them, and installation never runs them. They run from the service working directory.
 
@@ -128,7 +140,9 @@ JSON, an upgrade never replaces them, and installation never runs them. They run
   bundled script resolves `DEVICE` once and refuses anything but a whole physical disk, and a
   host-managed zoned disk, before it wipes the signatures with `wipefs` (which leaves a mounted or held
   disk alone), creates one ext4 filesystem with no reserved blocks over the whole disk, and cuts the
-  label to the 16 bytes ext4 keeps at a character boundary.
+  label to the 16 bytes ext4 keeps at a character boundary. `volume_format.btrfs-zoned` is the same
+  but accepts only a host-managed zoned disk (conventional disks belong to the `ext4` group), creates
+  the filesystem with `mkfs.btrfs -f -O zoned`, and cuts the label to the 255 bytes btrfs keeps.
 
 ## Device Requirements
 

@@ -31,8 +31,10 @@ expected=$(mountpoint -x "${source}")
 mount -t "${VOLUME_FS}" -o rw,nodev,nosuid,noexec "${source}" "${MOUNT_POINT}"
 
 # Verify the mount itself: the expected device (by device number, since findmnt and the configured path
-# may name one device differently), filesystem type and read-write option.
-device=$(findmnt -n -o MAJ:MIN --mountpoint "${MOUNT_POINT}" | tr -d ' ' || true)
+# may name one device differently; btrfs reports an anonymous number in MAJ:MIN, so the number comes from
+# the mount source, without any [subvolume] suffix), filesystem type and read-write option.
+mounted=$(findmnt -n -o SOURCE --mountpoint "${MOUNT_POINT}" || true)
+device=$(mountpoint -x "${mounted%%\[*}" 2>/dev/null | tr -d ' ' || true)
 fstype=$(findmnt -n -o FSTYPE --mountpoint "${MOUNT_POINT}" || true)
 options=$(findmnt -n -o OPTIONS --mountpoint "${MOUNT_POINT}" || true)
 case ",${options}," in *,rw,*) writable=yes ;; *) writable=no ;; esac
