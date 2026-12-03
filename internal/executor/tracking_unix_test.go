@@ -56,8 +56,15 @@ func TestLstatMatchesOrdinaryLstatFacts(t *testing.T) {
 		require.Equal(t, want.Mode(), got.Mode())
 		require.Equal(t, want.Size(), got.Size())
 		require.True(t, want.ModTime().Equal(got.ModTime()))
+		// os.Lstat carries no Linux birth time, so only the scope and inode must agree.
 		if keys := NewTracker().Observe(path, want); keys != nil {
-			require.Equal(t, keys[0].KeyValue, NewTracker().Observe(path, got)[0].KeyValue)
+			observed := NewTracker().Observe(path, got)
+			require.Equal(t, keys[0].Scope, observed[0].Scope)
+			wantInode, _, _, ok := library.SplitNativeKeyValue(keys[0].KeyValue)
+			require.True(t, ok)
+			gotInode, _, _, ok := library.SplitNativeKeyValue(observed[0].KeyValue)
+			require.True(t, ok)
+			require.Equal(t, wantInode, gotInode)
 		}
 	}
 	_, err := Lstat(filepath.Join(root, "missing"))
