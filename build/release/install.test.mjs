@@ -78,6 +78,8 @@ test('only legacy upgrades show the actionable Tape adapter notice before consen
   const guide = path.join(root, 'docs/operations/migration.md');
   fs.mkdirSync(path.dirname(guide), { recursive: true });
   fs.copyFileSync(path.join(repository, 'docs/operations/migration.md'), guide);
+  // A verified release always carries its source commit, which the check-only notice links.
+  fs.writeFileSync(path.join(root, 'COMMIT'), `${'0'.repeat(40)}\n`);
   for (const current of ['v0.1.21', 'v1.0.0-alpha.1', 'none']) {
     for (const checkOnly of ['0', '1']) {
       const result = spawnSync('bash', ['-c', `
