@@ -11,7 +11,6 @@ import (
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 )
 
 func runAnalysis(t *testing.T, exe *executor.Executor, spec *entity.ScanJobSpec) (*runner, *entity.GetScanJobProgressResponse) {
@@ -40,7 +39,6 @@ func TestAnalyzeBasicSelectedScopesDoNotReadUnselectedContent(t *testing.T) {
 	require.Equal(t, entity.JobPhase_JOB_PHASE_COMPLETED, r.Phase())
 	job, err := exe.GetJob(context.Background(), r.job.ID)
 	require.NoError(t, err)
-	require.Equal(t, source.ID, job.LocationID)
 	require.Equal(t, source.Name, job.TargetName)
 
 	// Unknown content remains unknown; basic collection does not invent saved versions or hash evidence.
@@ -48,7 +46,7 @@ func TestAnalyzeBasicSelectedScopesDoNotReadUnselectedContent(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 2)
 	for _, row := range rows {
-		require.Empty(t, row.Hash)
+		require.Empty(t, signatureHash(row.Signature))
 		require.Empty(t, row.Signature)
 		require.NotZero(t, row.FileID)
 	}
@@ -123,7 +121,6 @@ func TestAnalyzeSelectionsPublishMultipleLocationsIndependently(t *testing.T) {
 	require.Equal(t, entity.JobPhase_JOB_PHASE_COMPLETED, r.Phase())
 	job, err := exe.GetJob(context.Background(), r.job.ID)
 	require.NoError(t, err)
-	require.Zero(t, job.LocationID)
 	require.Empty(t, job.TargetName)
 
 	for _, source := range []*library.Location{first, second} {
@@ -132,16 +129,12 @@ func TestAnalyzeSelectionsPublishMultipleLocationsIndependently(t *testing.T) {
 		require.Len(t, rows, 1)
 		require.Equal(t, "shared/name.txt", rows[0].Path)
 		require.NotEmpty(t, rows[0].Signature)
-		page, err := exe.ListJob(context.Background(), &entity.JobFilter{LocationId: proto.Int64(source.ID)})
-		require.NoError(t, err)
-		require.Len(t, page.Jobs, 1)
-		require.Equal(t, job.ID, page.Jobs[0].ID)
 	}
 	var entries []*Entry
 	require.NoError(t, r.db.Order("location_id, path").Find(&entries).Error)
 	require.Len(t, entries, 2)
 	require.NotEqual(t, entries[0].LocationID, entries[1].LocationID)
-	require.NotEqual(t, entries[0].After.GetFileId(), entries[1].After.GetFileId())
+	require.NotEqual(t, entries[0].MatchedFileID, entries[1].MatchedFileID)
 
 	// A Library root can contribute another Location without creating a misleading primary target.
 	firstRows, err := exe.Lib().LocationOriginalsPage(context.Background(), first.ID, "", 10)
@@ -152,13 +145,7 @@ func TestAnalyzeSelectionsPublishMultipleLocationsIndependently(t *testing.T) {
 	}, ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_REPORT_ONLY})
 	mixedJob, err := exe.GetJob(context.Background(), mixed.job.ID)
 	require.NoError(t, err)
-	require.Zero(t, mixedJob.LocationID)
-	for _, source := range []*library.Location{first, second} {
-		page, err := exe.ListJob(context.Background(), &entity.JobFilter{LocationId: proto.Int64(source.ID)})
-		require.NoError(t, err)
-		require.Len(t, page.Jobs, 2)
-		require.Equal(t, mixedJob.ID, page.Jobs[0].ID)
-	}
+	require.Empty(t, mixedJob.TargetName)
 }
 
 func TestAnalyzeKnownOnlyAndCachedContentCountAsProcessed(t *testing.T) {

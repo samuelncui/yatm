@@ -28,7 +28,7 @@ func TestFailedJobCleanupReportsRemovalFailure(t *testing.T) {
 	err := exe.cleanupFailedJob(context.Background(), job.ID)
 	require.ErrorIs(t, err, os.ErrPermission)
 	var count int64
-	require.NoError(t, exe.db.Unscoped().Model(&jobCatalogRow{}).Where("id = ?", job.ID).Count(&count).Error)
+	require.NoError(t, exe.db.Unscoped().Model(&jobRow{}).Where("id = ?", job.ID).Count(&count).Error)
 	require.Zero(t, count)
 	require.DirExists(t, path)
 

@@ -61,7 +61,7 @@ func TestFileRowPreservesLiteralUTF8AndPartialUpdates(t *testing.T) {
 	require.EqualValues(t, TrashFileID, checkpoint.ParentID)
 	trash, err := lib.GetFile(ctx, TrashFileID)
 	require.NoError(t, err)
-	require.Equal(t, ".Trash", trash.Name)
+	require.Equal(t, ".trash", trash.Name)
 	var count int64
 	require.NoError(t, db.Model(ModelFile).Where("id = ?", 0).Count(&count).Error)
 	require.Zero(t, count)

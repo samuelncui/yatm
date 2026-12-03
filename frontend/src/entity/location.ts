@@ -144,10 +144,6 @@ export interface ObservedEntry {
      */
     mtimeNs: bigint;
     /**
-     * @generated from protobuf field: bytes sha256 = 10
-     */
-    sha256: Uint8Array;
-    /**
      * @generated from protobuf field: bytes signature = 11
      */
     signature: Uint8Array;
@@ -184,18 +180,6 @@ export interface Location {
      * @generated from protobuf field: int64 updated_at_ns = 10
      */
     updatedAtNs: bigint;
-    /**
-     * @generated from protobuf field: int64 last_sync_at_ns = 11
-     */
-    lastSyncAtNs: bigint;
-    /**
-     * @generated from protobuf field: int64 last_sync_job_id = 12
-     */
-    lastSyncJobId: bigint;
-    /**
-     * @generated from protobuf field: int64 last_job_id = 13
-     */
-    lastJobId: bigint;
     /**
      * @generated from protobuf field: bool restore_target = 15
      */
@@ -938,7 +922,6 @@ class ObservedEntry$Type extends MessageType<ObservedEntry> {
             { no: 7, name: "size_bytes", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 8, name: "mode", kind: "scalar", T: 13 /*ScalarType.UINT32*/ },
             { no: 9, name: "mtime_ns", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 10, name: "sha256", kind: "scalar", T: 12 /*ScalarType.BYTES*/ },
             { no: 11, name: "signature", kind: "scalar", T: 12 /*ScalarType.BYTES*/ }
         ]);
     }
@@ -949,7 +932,6 @@ class ObservedEntry$Type extends MessageType<ObservedEntry> {
         message.sizeBytes = 0n;
         message.mode = 0;
         message.mtimeNs = 0n;
-        message.sha256 = new Uint8Array(0);
         message.signature = new Uint8Array(0);
         if (value !== undefined)
             reflectionMergePartial<ObservedEntry>(this, message, value);
@@ -974,9 +956,6 @@ class ObservedEntry$Type extends MessageType<ObservedEntry> {
                     break;
                 case /* int64 mtime_ns */ 9:
                     message.mtimeNs = reader.int64().toBigInt();
-                    break;
-                case /* bytes sha256 */ 10:
-                    message.sha256 = reader.bytes();
                     break;
                 case /* bytes signature */ 11:
                     message.signature = reader.bytes();
@@ -1008,9 +987,6 @@ class ObservedEntry$Type extends MessageType<ObservedEntry> {
         /* int64 mtime_ns = 9; */
         if (message.mtimeNs !== 0n)
             writer.tag(9, WireType.Varint).int64(message.mtimeNs);
-        /* bytes sha256 = 10; */
-        if (message.sha256.length)
-            writer.tag(10, WireType.LengthDelimited).bytes(message.sha256);
         /* bytes signature = 11; */
         if (message.signature.length)
             writer.tag(11, WireType.LengthDelimited).bytes(message.signature);
@@ -1035,9 +1011,6 @@ class Location$Type extends MessageType<Location> {
             { no: 8, name: "revision", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 9, name: "created_at_ns", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 10, name: "updated_at_ns", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 11, name: "last_sync_at_ns", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 12, name: "last_sync_job_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 13, name: "last_job_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 15, name: "restore_target", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
             { no: 16, name: "config", kind: "message", T: () => LocationConfig }
         ]);
@@ -1051,9 +1024,6 @@ class Location$Type extends MessageType<Location> {
         message.revision = 0n;
         message.createdAtNs = 0n;
         message.updatedAtNs = 0n;
-        message.lastSyncAtNs = 0n;
-        message.lastSyncJobId = 0n;
-        message.lastJobId = 0n;
         message.restoreTarget = false;
         if (value !== undefined)
             reflectionMergePartial<Location>(this, message, value);
@@ -1084,15 +1054,6 @@ class Location$Type extends MessageType<Location> {
                     break;
                 case /* int64 updated_at_ns */ 10:
                     message.updatedAtNs = reader.int64().toBigInt();
-                    break;
-                case /* int64 last_sync_at_ns */ 11:
-                    message.lastSyncAtNs = reader.int64().toBigInt();
-                    break;
-                case /* int64 last_sync_job_id */ 12:
-                    message.lastSyncJobId = reader.int64().toBigInt();
-                    break;
-                case /* int64 last_job_id */ 13:
-                    message.lastJobId = reader.int64().toBigInt();
                     break;
                 case /* bool restore_target */ 15:
                     message.restoreTarget = reader.bool();
@@ -1133,15 +1094,6 @@ class Location$Type extends MessageType<Location> {
         /* int64 updated_at_ns = 10; */
         if (message.updatedAtNs !== 0n)
             writer.tag(10, WireType.Varint).int64(message.updatedAtNs);
-        /* int64 last_sync_at_ns = 11; */
-        if (message.lastSyncAtNs !== 0n)
-            writer.tag(11, WireType.Varint).int64(message.lastSyncAtNs);
-        /* int64 last_sync_job_id = 12; */
-        if (message.lastSyncJobId !== 0n)
-            writer.tag(12, WireType.Varint).int64(message.lastSyncJobId);
-        /* int64 last_job_id = 13; */
-        if (message.lastJobId !== 0n)
-            writer.tag(13, WireType.Varint).int64(message.lastJobId);
         /* bool restore_target = 15; */
         if (message.restoreTarget !== false)
             writer.tag(15, WireType.Varint).bool(message.restoreTarget);

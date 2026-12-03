@@ -124,7 +124,7 @@ reader lists 93 seconds for LTO-4 and 78 for LTO-3, also TBC, and unload excludi
 give useful nominal geometry and mechanical timing priors, not actual per-cartridge block boundaries.
 [HP Volume 4, June 2010, pages 31–32 and 40–41](https://docs.oracle.com/cd/E21419_04/en/LTO5_Vol4_E4/LTO5_Vol4_E4.pdf).
 
-The [built-in density table](../../internal/executor/media_tar_defaults.go) takes LTO-1 to 3
+The [built-in density table](../../internal/settings/device_builtin.go) takes LTO-1 to 3
 wraps and native rates from
 [HP Gen 3 Volume 4, pages 20 and 25](https://docs.oracle.com/cd/E21407_01/en/CRCM2158/CRCM2158.pdf),
 LTO-4 to 6 rates from [HP LTO-6 Volume 4](https://docs.oracle.com/cd/E38452_01/en/LTO6_Vol4_E1/LTO6_Vol4_E1.pdf),
@@ -181,7 +181,7 @@ progress for odd-numbered wraps. Configured minimum/maximum LPOS supply the long
 the nominal total wrap count supplies four equal band groups. This assumes dense ordered wrap IDs,
 one relevant partition, the declared alternating orientation and approximately uniform object
 density within each full wrap. REOWP alone supplies none of the LPOS scale or timing coefficients.
-YATM's recorded member anchors can supply real logical starts/ends instead of CTA's
+YATM's member locators can supply real logical starts/ends instead of CTA's
 `fileSize/262144` end-block estimate.
 [CTA position estimator](https://github.com/cern-cta/CTA/blob/7949198909ffa0d0817aee26215f28aec79c9319/taped/rao/InterpolationFilePositionEstimator.cpp),
 [layout helpers](https://github.com/cern-cta/CTA/blob/7949198909ffa0d0817aee26215f28aec79c9319/taped/rao/RAOHelpers.cpp).
@@ -475,19 +475,17 @@ This changes the model's inputs. The current `AccessCost(from, to)` receives log
 not Tape-file identity or retained-record state. Arbitrarily divided variable records and PAX chains
 would prevent recovering absolute member ends from object counts and payload size. That parser
 capability is not itself a requirement to import external archives. The
-[current writer](../../internal/media/tar_write.go) submits full records across members and only
-emits a final short variable record after the normal trailer. A controlled EW stop discards the
-unsubmitted buffer; an interrupted operation adds no completion record. APPEND opens another Tape file.
+[current writer](../../internal/media/tar_write.go) submits full records across members and pads
+the final record after the normal trailer, so every Tape file ends with a full record. A controlled
+EW stop discards the unsubmitted buffer; an interrupted operation adds no completion record. APPEND
+opens another Tape file.
 
-Under this writer's layout, paired physical anchors give the member end as
-`headerOffset-headerInRecord+(endObject-headerObject)*R+endInRecord`, where `R` is the configured
-record size, using checked arithmetic within one Tape file. The containing final record's exact
-length remains unknown before reading, but pricing unread records at `R` overestimates each
-same-Tape-file read leg by less than one record. That byte allowance does not cover positioning
-or timing-model error. Cache eligibility can use the retained record's identity; it must not treat
-an estimated length as actual buffered bytes. Runtime already owns the real record length.
-These source findings support evaluating a model using existing locators, without making two new
-persistent endpoint fields a prerequisite. Execution must use the same action policy with actual
+Under this writer's layout, a locator's byte offsets, counted from BOT, give a member's start and
+end directly: byte `o` of Tape file `n` lies in logical object `n + o/R`, where `R` is the configured
+record size, using checked arithmetic. Every record is full, so pricing unread records at `R` is
+exact; that does not cover positioning or timing-model error. Cache eligibility can use the retained
+record's identity. These source findings support evaluating a model using existing locators,
+without persistent endpoint fields. Execution must use the same action policy with actual
 settled state; no action-selection API is established by this research.
 
 Dense whole-Tape selection can span multiple APPEND archives. The current writer terminates each

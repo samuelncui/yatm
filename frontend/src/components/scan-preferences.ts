@@ -1,9 +1,11 @@
 import { FileScope, PreviewPolicy, ScanResultPolicy, ScanSignaturePolicy, type ScanJobSpec } from "@/entity";
+import { deviceKey, specDevice } from "./scan-device-select";
 
 /** The source and options of the most recently created Scan, which a new Scan starts from. */
 export type LastScan = {
-  kind: "location" | "media";
-  // Empty when that Scan read selected files, which a new Scan does not repeat.
+  kind: "location" | "device";
+  // A whole Location's ID, or a device key; empty when that Scan read selected files, which a new
+  // Scan does not repeat.
   id: string;
   signaturePolicy: ScanSignaturePolicy;
   resultPolicy: ScanResultPolicy;
@@ -17,9 +19,10 @@ export function lastScan(spec: ScanJobSpec): LastScan {
     spec.selections.length === 1 && selection.target.oneofKind === "location" && selection.target.location.path === "" && selection.scope === FileScope.ALL
       ? String(selection.target.location.locationId)
       : "";
+  const device = specDevice(spec);
   return {
-    kind: spec.mediaId > 0n ? "media" : "location",
-    id: spec.mediaId > 0n ? String(spec.mediaId) : whole,
+    kind: device ? "device" : "location",
+    id: device ? deviceKey(device) : whole,
     signaturePolicy: spec.signaturePolicy,
     resultPolicy: spec.resultPolicy,
     previewPolicy: spec.previewPolicy,
@@ -28,8 +31,9 @@ export function lastScan(spec: ScanJobSpec): LastScan {
   };
 }
 
+/** A Location or Library Scan reports or publishes originals; a Media Scan's result is applied later. */
 export function resultForSource(kind: string, result?: ScanResultPolicy) {
+  if (kind === "device" || kind === "media") return ScanResultPolicy.UNSPECIFIED;
   if (result === ScanResultPolicy.REPORT_ONLY) return result;
-  if (kind === "media") return result === ScanResultPolicy.VERIFY_COPIES ? result : ScanResultPolicy.PUBLISH_INVENTORY;
   return ScanResultPolicy.PUBLISH_ORIGINALS;
 }

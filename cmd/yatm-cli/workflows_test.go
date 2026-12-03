@@ -173,12 +173,13 @@ func TestJobWaitRetainsObservationWhenPollingTimesOut(t *testing.T) {
 
 type stubSettingsService struct {
 	entity.UnimplementedSettingsServiceServer
-	updated *entity.SettingsValue
-	general *entity.GeneralSettings
-	library *entity.LibrarySettings
-	preview *entity.PreviewSettings
-	job     *entity.JobSettings
-	update  func(*entity.SettingsValue) (*entity.SettingsValue, error)
+	updated     *entity.SettingsValue
+	general     *entity.GeneralSettings
+	library     *entity.LibrarySettings
+	preview     *entity.PreviewSettings
+	job         *entity.JobSettings
+	compression *entity.CompressionSettings
+	update      func(*entity.SettingsValue) (*entity.SettingsValue, error)
 }
 
 func (s *stubSettingsService) Get(_ context.Context, request *entity.GetSettingsRequest) (*entity.GetSettingsResponse, error) {
@@ -207,6 +208,12 @@ func (s *stubSettingsService) Get(_ context.Context, request *entity.GetSettings
 			value = &entity.JobSettings{Execution: settingspkg.DefaultJobExecution()}
 		}
 		return &entity.GetSettingsResponse{Value: &entity.SettingsValue{Value: &entity.SettingsValue_Job{Job: value}}}, nil
+	case entity.SettingsGroup_SETTINGS_GROUP_COMPRESSION:
+		value := s.compression
+		if value == nil {
+			value = &entity.CompressionSettings{BuiltinExcludedExtensions: []string{"zip"}}
+		}
+		return &entity.GetSettingsResponse{Value: &entity.SettingsValue{Value: &entity.SettingsValue_Compression{Compression: value}}}, nil
 	default:
 		return &entity.GetSettingsResponse{Value: &entity.SettingsValue{}}, nil
 	}
@@ -229,6 +236,42 @@ type stubSettingsLocationService struct {
 func (s *stubSettingsLocationService) BrowsePaths(_ context.Context, request *entity.BrowsePathsRequest) (*entity.BrowsePathsResponse, error) {
 	s.browsed = request
 	return &entity.BrowsePathsResponse{}, nil
+}
+
+func TestSettingsCompressionCLIChangesOnlyNamedLists(t *testing.T) {
+	settings := &stubSettingsService{compression: &entity.CompressionSettings{
+		ExcludedExtensions: &entity.ExtensionList{Extensions: []string{"jpg"}},
+		OnlyExtensions:     &entity.ExtensionList{Extensions: []string{"txt"}},
+	}}
+	server, _ := newGRPCWebTestServer(t, func(server *grpc.Server) { entity.RegisterSettingsServiceServer(server, settings) }, nil, nil)
+	run := func(args ...string) int {
+		exit, _, _ := executeTestCLI(server.URL, "", append([]string{"settings", "compression"}, args...)...)
+		return exit
+	}
+
+	// Reading changes nothing; a set list replaces only that list.
+	require.Equal(t, exitSuccess, run())
+	require.Nil(t, settings.updated)
+	require.Equal(t, exitSuccess, run("--excluded-extensions", "PNG, log"))
+	updated := settings.updated.GetCompression()
+	require.Equal(t, []string{"PNG", "log"}, updated.ExcludedExtensions.Extensions)
+	require.Equal(t, []string{"txt"}, updated.OnlyExtensions.Extensions)
+
+	// An empty value is an explicit empty list; a reset is an absent list.
+	require.Equal(t, exitSuccess, run("--only-extensions="))
+	updated = settings.updated.GetCompression()
+	require.NotNil(t, updated.OnlyExtensions)
+	require.Empty(t, updated.OnlyExtensions.Extensions)
+	require.Equal(t, []string{"jpg"}, updated.ExcludedExtensions.Extensions)
+	require.Equal(t, exitSuccess, run("--reset-excluded-extensions", "--reset-only-extensions"))
+	updated = settings.updated.GetCompression()
+	require.Nil(t, updated.ExcludedExtensions)
+	require.Nil(t, updated.OnlyExtensions)
+
+	// Setting and resetting one list in the same call is a usage error and sends nothing.
+	settings.updated = nil
+	require.NotEqual(t, exitSuccess, run("--only-extensions", "txt", "--reset-only-extensions"))
+	require.Nil(t, settings.updated)
 }
 
 func TestSettingsCLIExplicitFalseAndScopedBrowsing(t *testing.T) {

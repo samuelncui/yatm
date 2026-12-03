@@ -11,7 +11,7 @@ import (
 
 type mediaListCommand struct {
 	runtime *runtime
-	Kinds   []string `long:"kind" choice:"tape" choice:"volume" description:"Media kind; repeatable"`
+	Kinds   []string `long:"kind" choice:"tape" choice:"volume" choice:"disc" description:"Media kind; repeatable"`
 	Query   string   `long:"query" description:"Literal name, barcode or UUID substring"`
 	Limit   *int64   `long:"limit" description:"Maximum results in this page"`
 	Offset  *int64   `long:"offset" description:"Page offset"`
@@ -37,9 +37,14 @@ type mediaInspectTapeCommand struct {
 	Identity *string `long:"identity" value-name:"BARCODE" description:"Barcode hint when the device cannot read one"`
 }
 
+type mediaInspectDiscCommand struct {
+	runtime *runtime
+	Device  string `long:"device" required:"yes" description:"Server-side Disc device"`
+}
+
 type mediaInspectVolumeCommand struct {
 	runtime *runtime
-	UUID    string `long:"uuid" required:"yes" description:"Volume UUID"`
+	Device  string `long:"device" required:"yes" description:"Hard disk, as its /dev/disk/by-id path from device list"`
 }
 
 type mediaDeleteCommand struct {
@@ -48,47 +53,13 @@ type mediaDeleteCommand struct {
 	Args    fileIDsArgs `positional-args:"yes"`
 }
 
-type volumeInitializeCommand struct {
-	runtime      *runtime
-	Name         string `long:"name" required:"yes" description:"Library display name"`
-	Type         string `long:"type" required:"yes" choice:"hdd" choice:"hm-smr" description:"Volume access type"`
-	SerialNumber string `long:"serial-number" description:"Optional physical serial number; read from the device when omitted"`
-	Args         struct {
-		MountPoint string `positional-arg-name:"MOUNT_POINT" required:"yes"`
-	} `positional-args:"yes"`
-}
-
-type volumeRegisterCommand struct {
-	runtime *runtime
-	Name    string `long:"name" required:"yes" description:"Library display name"`
-	Args    struct {
-		MountPoint string `positional-arg-name:"MOUNT_POINT" required:"yes"`
-	} `positional-args:"yes"`
-}
-
-type volumeCandidatesCommand struct {
+type deviceListCommand struct {
 	runtime *runtime
 }
 
-func (c *volumeCandidatesCommand) Execute(_ []string) error {
-	// List configured discovery candidates without registering or initializing anything.
-	ctx, cancel := c.runtime.context()
-	defer cancel()
-	reply, err := callRPC[entity.ListVolumeCandidatesRequest, entity.ListVolumeCandidatesResponse](
-		ctx, c.runtime, entity.MediaService_ListVolumeCandidates_FullMethodName, &entity.ListVolumeCandidatesRequest{})
-	if err != nil {
-		return err
-	}
-	return writeProto(c.runtime.stdout, reply)
-}
-
-type tapeDeviceListCommand struct {
+type deviceInspectCommand struct {
 	runtime *runtime
-}
-
-type tapeDeviceInspectCommand struct {
-	runtime *runtime
-	Device  string `long:"device" required:"yes" description:"Configured server-side Tape device"`
+	Device  string `long:"device" required:"yes" description:"Configured server-side Tape device; inspect a Disc with media inspect disc"`
 }
 
 func registerMediaCommands(root *flags.Command, commandRuntime *runtime) error {
@@ -112,43 +83,26 @@ func registerMediaCommands(root *flags.Command, commandRuntime *runtime) error {
 	return addCommands(
 		inspect,
 		commandSpec{name: "tape", description: "Inspect a Tape device", handler: &mediaInspectTapeCommand{runtime: commandRuntime}},
-		commandSpec{name: "volume", description: "Inspect a mounted Volume", handler: &mediaInspectVolumeCommand{runtime: commandRuntime}},
+		commandSpec{name: "disc", description: "Inspect the disc in a Disc device", handler: &mediaInspectDiscCommand{runtime: commandRuntime}},
+		commandSpec{name: "volume", description: "Identify the medium on a Hard disk without mounting it", handler: &mediaInspectVolumeCommand{runtime: commandRuntime}},
 	)
 }
 
-func registerVolumeCommands(root *flags.Command, commandRuntime *runtime) error {
-	group, err := addGroup(root, "volume", "Initialize and register mounted Volumes")
-	if err != nil {
-		return err
-	}
-	return addCommands(
-		group,
-		commandSpec{name: "initialize", description: "Create a Volume marker and Library Media", handler: &volumeInitializeCommand{runtime: commandRuntime}},
-		commandSpec{name: "register", description: "Register an existing Volume marker", handler: &volumeRegisterCommand{runtime: commandRuntime}},
-		commandSpec{name: "candidates", description: "List mounted Volume discovery candidates", handler: &volumeCandidatesCommand{runtime: commandRuntime}},
-	)
-}
-
-func registerTapeCommands(root *flags.Command, commandRuntime *runtime) error {
-	// Retain the existing Tape/device namespace independently of cartridge inspection.
-	group, err := addGroup(root, "tape", "Inspect Tape resources")
-	if err != nil {
-		return err
-	}
-	device, err := addGroup(group, "device", "Inspect configured Tape devices")
+func registerDeviceCommands(root *flags.Command, commandRuntime *runtime) error {
+	group, err := addGroup(root, "device", "Inspect configured Tape and Disc devices and list Hard disks")
 	if err != nil {
 		return err
 	}
 
 	// Expose configuration-only listing and explicitly requested passive diagnostics.
-	return addCommands(device,
+	return addCommands(group,
 		commandSpec{
-			name: "list", description: "List configured Tape devices and availability",
-			handler: &tapeDeviceListCommand{runtime: commandRuntime},
+			name: "list", description: "List configured Tape and Disc devices, Hard disks and Script groups",
+			handler: &deviceListCommand{runtime: commandRuntime},
 		},
 		commandSpec{
-			name: "inspect", description: "Inspect a Tape device without moving or writing Media",
-			handler: &tapeDeviceInspectCommand{runtime: commandRuntime},
+			name: "inspect", description: "Inspect a configured Tape device without moving or writing Media",
+			handler: &deviceInspectCommand{runtime: commandRuntime},
 		},
 	)
 }
@@ -257,8 +211,10 @@ func inspectTape(
 		}
 		identity = &value
 	}
-	request := (&entity.InspectMediaTapeTarget{Device: device}).Pack()
-	request.Identity = identity
+	return inspectMedia(ctx, commandRuntime, &entity.InspectMediaRequest{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Device: device, Identity: identity})
+}
+
+func inspectMedia(ctx context.Context, commandRuntime *runtime, request *entity.InspectMediaRequest) (*entity.InspectMediaResponse, error) {
 	return callRPC[entity.InspectMediaRequest, entity.InspectMediaResponse](
 		ctx,
 		commandRuntime,
@@ -267,19 +223,28 @@ func inspectTape(
 	)
 }
 
-func (c *mediaInspectVolumeCommand) Execute(_ []string) error {
-	uuid := strings.TrimSpace(c.UUID)
-	if uuid == "" {
-		return usageError(fmt.Errorf("Volume UUID is empty"))
+func (c *mediaInspectDiscCommand) Execute(_ []string) error {
+	device := strings.TrimSpace(c.Device)
+	if device == "" {
+		return usageError(fmt.Errorf("Disc device is empty"))
 	}
 	ctx, cancel := c.runtime.context()
 	defer cancel()
-	reply, err := callRPC[entity.InspectMediaRequest, entity.InspectMediaResponse](
-		ctx,
-		c.runtime,
-		entity.MediaService_Inspect_FullMethodName,
-		(&entity.InspectMediaVolumeTarget{Uuid: uuid}).Pack(),
-	)
+	reply, err := inspectMedia(ctx, c.runtime, &entity.InspectMediaRequest{Kind: entity.MediaKind_MEDIA_KIND_DISC, Device: device})
+	if err != nil {
+		return err
+	}
+	return writeProto(c.runtime.stdout, reply)
+}
+
+func (c *mediaInspectVolumeCommand) Execute(_ []string) error {
+	device := strings.TrimSpace(c.Device)
+	if device == "" {
+		return usageError(fmt.Errorf("Hard disk device is empty"))
+	}
+	ctx, cancel := c.runtime.context()
+	defer cancel()
+	reply, err := inspectMedia(ctx, c.runtime, &entity.InspectMediaRequest{Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Device: device})
 	if err != nil {
 		return err
 	}
@@ -326,56 +291,7 @@ func (c *mediaDeleteCommand) Execute(_ []string) error {
 	return writeProto(c.runtime.stdout, reply)
 }
 
-func (c *volumeInitializeCommand) Execute(_ []string) error {
-	if strings.TrimSpace(c.Args.MountPoint) == "" {
-		return usageError(fmt.Errorf("Volume mount point is empty"))
-	}
-	if strings.TrimSpace(c.Name) == "" {
-		return usageError(fmt.Errorf("Volume name is empty"))
-	}
-	ctx, cancel := c.runtime.context()
-	defer cancel()
-	reply, err := callRPC[entity.InitializeVolumeRequest, entity.InitializeVolumeResponse](
-		ctx,
-		c.runtime,
-		entity.MediaService_InitializeVolume_FullMethodName,
-		&entity.InitializeVolumeRequest{
-			MountPoint: c.Args.MountPoint,
-			Name:       c.Name,
-			Profile: &entity.VolumeMediaProfile{
-				SerialNumber: c.SerialNumber,
-				Type:         volumeType(c.Type),
-			},
-		},
-	)
-	if err != nil {
-		return err
-	}
-	return writeProto(c.runtime.stdout, reply)
-}
-
-func (c *volumeRegisterCommand) Execute(_ []string) error {
-	if strings.TrimSpace(c.Args.MountPoint) == "" {
-		return usageError(fmt.Errorf("Volume mount point is empty"))
-	}
-	if strings.TrimSpace(c.Name) == "" {
-		return usageError(fmt.Errorf("Volume name is empty"))
-	}
-	ctx, cancel := c.runtime.context()
-	defer cancel()
-	reply, err := callRPC[entity.RegisterVolumeRequest, entity.RegisterVolumeResponse](
-		ctx,
-		c.runtime,
-		entity.MediaService_RegisterVolume_FullMethodName,
-		&entity.RegisterVolumeRequest{MountPoint: c.Args.MountPoint, Name: c.Name},
-	)
-	if err != nil {
-		return err
-	}
-	return writeProto(c.runtime.stdout, reply)
-}
-
-func (c *tapeDeviceListCommand) Execute(_ []string) error {
+func (c *deviceListCommand) Execute(_ []string) error {
 	ctx, cancel := c.runtime.context()
 	defer cancel()
 	reply, err := callRPC[entity.ListDevicesRequest, entity.ListDevicesResponse](
@@ -390,11 +306,11 @@ func (c *tapeDeviceListCommand) Execute(_ []string) error {
 	return writeProto(c.runtime.stdout, reply)
 }
 
-func (c *tapeDeviceInspectCommand) Execute(_ []string) error {
+func (c *deviceInspectCommand) Execute(_ []string) error {
 	// Validate the configured selector before requesting passive hardware diagnostics.
 	device := strings.TrimSpace(c.Device)
 	if device == "" {
-		return usageError(fmt.Errorf("Tape device is empty"))
+		return usageError(fmt.Errorf("device is empty"))
 	}
 
 	// Preserve absent observations and independent feature states in protobuf JSON.
@@ -444,7 +360,7 @@ func findTapeMedia(ctx context.Context, rt *runtime, barcode string) (*entity.Me
 
 // checkTarWrite asks the server's passive device inspection whether this tar write can be submitted,
 // without invoking the LTFS cartridge adapter.
-func checkTarWrite(ctx context.Context, rt *runtime, target *entity.ArchiveTapeTarget) error {
+func checkTarWrite(ctx context.Context, rt *runtime, target *entity.ArchiveMediaTarget) error {
 	// Inspect once; the leased write attempt owns authoritative protocol qualification.
 	reply, err := callRPC[entity.InspectDeviceRequest, entity.InspectDeviceResponse](ctx, rt, entity.MediaService_InspectDevice_FullMethodName,
 		&entity.InspectDeviceRequest{Device: target.Device, WriteTarget: target})

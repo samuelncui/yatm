@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/device/tape"
 	"github.com/samuelncui/yatm/internal/media/readplan"
-	"github.com/samuelncui/yatm/internal/media/tape"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -68,12 +68,12 @@ func loadRestoreWorkload(tb testing.TB) ([]readplan.Span, uint64, uint64) {
 
 	// Calculate real PAX header sizes without creating or reading the 1.5 TB payload.
 	const recordBytes = uint64(512 << 10)
-	cursor, total, selected := 2*recordBytes, uint64(0), uint64(0)
+	cursor, total, selected := uint64(0), uint64(0), uint64(0)
 	spans := make([]readplan.Span, 0, len(wanted))
 	for _, file := range workload.Files {
 		var header bytes.Buffer
 		if err := tar.NewWriter(&header).WriteHeader(&tar.Header{
-			Name: tarPrefix(1) + "/" + file.Path, Size: int64(file.Size), Mode: workload.Content.Mode,
+			Name: file.Path, Size: int64(file.Size), Mode: workload.Content.Mode,
 			ModTime: time.Unix(0, workload.Content.MtimeNS), Format: tar.FormatPAX,
 		}); err != nil {
 			tb.Fatal(err)
@@ -87,7 +87,7 @@ func loadRestoreWorkload(tb testing.TB) ([]readplan.Span, uint64, uint64) {
 		spans = append(spans, readplan.Span{ID: int64(len(spans) + 1), Ranges: []readplan.Range{{
 			Start:  &entity.TapeBytePosition{LogicalObject: start / recordBytes, OffsetBytes: uint32(start % recordBytes)},
 			End:    &entity.TapeBytePosition{LogicalObject: cursor / recordBytes, OffsetBytes: uint32(cursor % recordBytes)},
-			Stream: tarPrefix(1),
+			Stream: tarStream(0),
 		}}})
 		selected += file.Size
 		delete(wanted, file.Path)
@@ -124,9 +124,9 @@ func restoreWorkloadProvider(tb testing.TB, objects uint64) *tarReadOrderProvide
 		Mode: tape.RecordMode{MaximumBytes: 512 << 10}, ReadModel: model,
 		ReadTiming:     &entity.TapeReadTiming{BytesPerSecond: proto.Float64(140e6)},
 		ReadCompletion: &ReadCompletion{FullSpanSeconds: 96, FixedSeconds: 19},
-		Finish:         func(context.Context) error { panic("forecast must not issue device I/O") },
-	}, navigator: readScenarioNavigator{}, file: 1, fileKnown: true,
-		records: &tarRecordReader{nextObject: 2, nextKnown: true}}
+		Release:        func(context.Context) error { panic("forecast must not issue device I/O") },
+	}, navigator: readScenarioNavigator{},
+		records: &tarRecordReader{buffer: make([]byte, 512<<10), file: 0}}
 	return &tarReadOrderProvider{session: session}
 }
 
@@ -138,7 +138,7 @@ func TestRestoreWorkloadUsesFrozenMixedSizes(t *testing.T) {
 	}
 	provider := restoreWorkloadProvider(t, objects)
 	state, known, err := provider.Current(context.Background())
-	if err != nil || !known || state.Position.GetLogicalObject() != 2 {
+	if err != nil || !known || state.Position.GetLogicalObject() != 0 {
 		t.Fatalf("prepared initial state unavailable: %v %t %v", state, known, err)
 	}
 	for _, span := range spans {

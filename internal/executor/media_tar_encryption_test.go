@@ -12,33 +12,42 @@ import (
 
 	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
+	devicepkg "github.com/samuelncui/yatm/internal/device"
+	"github.com/samuelncui/yatm/internal/device/tape/tapetest"
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
 
-func installTarFixtureScript(t *testing.T, exe *Executor, fixture *tarDeviceFixture) {
+func installTarFixtureScript(t *testing.T, exe *Executor, fixture *tapetest.Drive) {
 	t.Helper()
 	// Only this external adapter can supply the synthetic drive key, and it rejects overlapping raw I/O.
 	directory := t.TempDir()
-	fixture.scriptKey, fixture.scriptGuard = filepath.Join(directory, "applied"), filepath.Join(directory, "open")
-	exe.scripts.Encrypt = writeExecutorTestScript(t, "encrypt", fmt.Sprintf(
-		"#!/bin/sh\nset -eu\ntest ! -e %q\ntest -n \"$DEVICE\"\ntest -n \"$TAPE_BARCODE\"\ntest -n \"$TAPE_DIR\"\ncp \"$KEY_FILE\" %q\n", fixture.scriptGuard, fixture.scriptKey))
+	fixture.ScriptKey, fixture.ScriptGuard = filepath.Join(directory, "applied"), filepath.Join(directory, "open")
+	// The identification script reports the fixture's cartridge memory barcode and counts its runs.
+	fixture.IdentityFile, fixture.IdentityCalls = filepath.Join(directory, "identity.json"), filepath.Join(directory, "identity-calls")
+	fixture.SetBarcode(t, fixture.Barcode)
+	fixture.Scripts.ReadInfo = writeExecutorTestScript(t, "readinfo", fmt.Sprintf(
+		"#!/bin/sh\nset -eu\necho run >> %q\ncp %q \"$OUT\"\n", fixture.IdentityCalls, fixture.IdentityFile))
+	fixture.Scripts.Encrypt = writeExecutorTestScript(t, "encrypt", fmt.Sprintf(
+		"#!/bin/sh\nset -eu\ntest ! -e %q\ntest -n \"$DEVICE\"\ntest -n \"$TAPE_BARCODE\"\ntest -n \"$TAPE_DIR\"\ncp \"$KEY_FILE\" %q\n", fixture.ScriptGuard, fixture.ScriptKey))
+	exe.useTapes(fixture.Scripts, fixture)
 }
 
 func tarEncryptedReadTarget(stored *library.Media) *entity.ReadMediaTarget {
-	target := (&entity.ReadTapeTarget{Device: "/dev/nst0", MediaId: proto.Int64(stored.ID)}).Pack()
+	target := &entity.ReadMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Device: "/dev/nst0"}
 	target.ExpectedMediaId, target.ExpectedIdentity, target.ExpectedProfile = stored.ID, stored.Identity, stored.Profile
 	return target
 }
 
 // formatTarFixture registers an empty cartridge through production FORMAT and opens a fresh attempt.
-func formatTarFixture(t *testing.T, exe *Executor, backend *mediaBackend, jobID int64) *library.Media {
+func formatTarFixture(t *testing.T, exe *Executor, backend *attemptFixture, jobID int64) *library.Media {
 	t.Helper()
 	ctx := context.Background()
 	write, err := openWrite(ctx, backend, tarFormatTarget(entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE))
 	require.NoError(t, err)
+	tarWriteFixtureMember(t, write, "seed", []byte("seed"))
 	result, err := write.Finalize(ctx, nil)
 	require.NoError(t, err)
 	stored, err := exe.Lib().CreateMedia(ctx, &library.Media{Kind: result.Media.Kind,
@@ -58,26 +67,27 @@ func TestTarScriptFormatAppendAndSelectedRead(t *testing.T) {
 	write, err := newTarFixtureWriteSession(openWrite(ctx, backend, tarFormatTarget(entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE)))
 	require.NoError(t, err)
 	require.Equal(t, 1, countTarEvents(fixture, "script"))
-	events := strings.Join(fixture.securityEvents, ",")
+	events := strings.Join(fixture.SecurityEvents, ",")
 	require.Contains(t, events, "rewind")
 	require.Less(t, strings.Index(events, "rewind"), strings.Index(events, "script"))
-	require.Less(t, strings.Index(events, "script"), strings.Index(events, "write"))
 
-	// Content and label use the same adapter-provided key and normal unload policy.
+	// Content uses the adapter-provided key and normal unload policy, and is written after the script.
 	data := bytes.Repeat([]byte("script encrypted member\n"), 1000)
 	tarWriteFixtureMember(t, write, "first.bin", data)
+	events = strings.Join(fixture.SecurityEvents, ",")
+	require.Less(t, strings.Index(events, "script"), strings.Index(events, "write"))
 	result, err := write.Finalize(ctx, nil)
 	require.NoError(t, err)
-	require.NotEmpty(t, result.Media.Profile.GetTape().Encryption)
-	key, err := decodeTarKey(result.Media.Profile.GetTape().Encryption)
+	require.NotEmpty(t, result.Media.Profile.GetTape().EncryptionKey)
+	key, err := devicepkg.DecodeTapeKey(result.Media.Profile.GetTape().EncryptionKey)
 	require.NoError(t, err)
 	defer clear(key)
-	for _, record := range fixture.records {
-		if !record.mark {
-			require.Equal(t, key, record.key)
+	for _, record := range fixture.Records {
+		if !record.Mark {
+			require.Equal(t, key, record.Key)
 		}
 	}
-	require.Nil(t, fixture.cipherKey, "the configured device policy clears on normal unload")
+	require.Nil(t, fixture.CipherKey, "the configured device policy clears on normal unload")
 	var member *mediapkg.CompletedFile
 	require.NoError(t, tarFixtureInventory(write, result, ctx, func(value *mediapkg.CompletedFile) error { member = value; return nil }))
 	require.NotNil(t, member)
@@ -92,13 +102,11 @@ func TestTarScriptFormatAppendAndSelectedRead(t *testing.T) {
 	// APPEND loads once, runs the script once before the label and tail, then writes without another LOAD.
 	exe.endAttempt(jobID)
 	require.NoError(t, exe.beginAttempt(jobID, func(error) {}))
-	fixture.securityEvents = nil
-	appendSession, err := newTarFixtureWriteSession(openWrite(ctx, backend, (&entity.ArchiveTapeTarget{
-		Device: "/dev/nst0", Barcode: "ABC001", Mode: entity.ArchiveTapeWriteMode_ARCHIVE_TAPE_WRITE_MODE_APPEND,
-	}).Pack()))
+	fixture.SecurityEvents = nil
+	appendSession, err := newTarFixtureWriteSession(openWrite(ctx, backend, &entity.ArchiveMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Compression: offCompression(), Device: "/dev/nst0", Identity: "ABC001", Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_APPEND}))
 	require.NoError(t, err)
 	require.Equal(t, 1, countTarEvents(fixture, "script"))
-	require.Equal(t, []string{"load", "script"}, fixture.securityEvents[:2])
+	require.Equal(t, []string{"load", "script"}, fixture.SecurityEvents[:2])
 	require.Equal(t, 1, countTarEvents(fixture, "load"))
 	tarWriteFixtureMember(t, appendSession, "later.txt", []byte("later encrypted member"))
 	appended, err := appendSession.Finalize(ctx, nil)
@@ -108,7 +116,7 @@ func TestTarScriptFormatAppendAndSelectedRead(t *testing.T) {
 	// Explicit Media selection supplies the saved key and restores the exact member bytes.
 	exe.endAttempt(jobID)
 	require.NoError(t, exe.beginAttempt(jobID, func(error) {}))
-	fixture.securityEvents = nil
+	fixture.SecurityEvents = nil
 	read, err := openRead(ctx, backend, tarEncryptedReadTarget(stored))
 	require.NoError(t, err)
 	require.Equal(t, 1, countTarEvents(fixture, "script"))
@@ -119,15 +127,15 @@ func TestTarScriptFormatAppendAndSelectedRead(t *testing.T) {
 	actual, err := os.ReadFile(destination)
 	require.NoError(t, err)
 	require.Equal(t, data, actual)
-	require.NoError(t, read.Finalize(ctx, nil))
-	require.Equal(t, fixture.opens, fixture.closes)
-	require.NotContains(t, diagnostics.String(), stored.Profile.GetTape().Encryption)
+	require.NoError(t, finalizeErr(read.Finalize(ctx, nil)))
+	require.Equal(t, fixture.Opens, fixture.Closes)
+	require.NotContains(t, diagnostics.String(), stored.Profile.GetTape().EncryptionKey)
 	require.NotContains(t, diagnostics.String(), hex.EncodeToString(key))
 }
 
-func countTarEvents(fixture *tarDeviceFixture, name string) int {
+func countTarEvents(fixture *tapetest.Drive, name string) int {
 	count := 0
-	for _, event := range fixture.securityEvents {
+	for _, event := range fixture.SecurityEvents {
 		if event == name {
 			count++
 		}
@@ -149,13 +157,14 @@ func TestTarScriptFailureAndWrongKeyDoNotWrite(t *testing.T) {
 				if operation != "FORMAT" {
 					write, err := openWrite(ctx, backend, tarFormatTarget(entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE))
 					require.NoError(t, err)
+					tarWriteFixtureMember(t, write, "seed", []byte("seed"))
 					result, err := write.Finalize(ctx, nil)
 					require.NoError(t, err)
 					if failure == "wrong key" {
-						result.Media.Profile.GetTape().Encryption = "v1:" + strings.Repeat("01", 32)
+						result.Media.Profile.GetTape().EncryptionKey = "v1:" + strings.Repeat("01", 32)
 					}
 					if failure == "invalid key" {
-						result.Media.Profile.GetTape().Encryption = "v1:zz"
+						result.Media.Profile.GetTape().EncryptionKey = "v1:zz"
 					}
 					stored, err = exe.Lib().CreateMedia(ctx, &library.Media{Kind: result.Media.Kind, Identity: result.Media.Identity, Profile: result.Media.Profile})
 					require.NoError(t, err)
@@ -165,30 +174,38 @@ func TestTarScriptFailureAndWrongKeyDoNotWrite(t *testing.T) {
 
 				// Inject only the adapter failure after preparing any existing cartridge.
 				if failure == "script exit" {
-					exe.scripts.Encrypt = writeExecutorTestScript(t, "fail", "#!/bin/sh\nexit 23\n")
+					fixture.Scripts.Encrypt = writeExecutorTestScript(t, "fail", "#!/bin/sh\nexit 23\n")
+					exe.useTapes(fixture.Scripts, fixture)
 				}
-				before, unloads := fixture.writes, fixture.unloads
+				before, unloads := fixture.Writes, fixture.Unloads
 
-				// A failed script or label check has no plaintext fallback, rekey retry or data WRITE.
+				// A failed script has no plaintext fallback, rekey retry or data WRITE.
 				var err error
 				switch operation {
 				case "FORMAT":
 					_, err = openWrite(ctx, backend, tarFormatTarget(entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE))
 				case "READ":
-					_, err = openRead(ctx, backend, tarEncryptedReadTarget(stored))
+					var read mediapkg.ReadSession
+					read, err = openRead(ctx, backend, tarEncryptedReadTarget(stored))
+					if failure == "wrong key" {
+						// No label is read at open, so the Tape's own records are the first to refuse the wrong key.
+						require.NoError(t, err)
+						err = read.WalkInventory(ctx, func(*mediapkg.InventoryEntry) error { return nil })
+						_, _ = read.Finalize(ctx, err)
+					}
 				case "APPEND":
-					_, err = openWrite(ctx, backend, (&entity.ArchiveTapeTarget{Device: "/dev/nst0", Barcode: "ABC001", Mode: entity.ArchiveTapeWriteMode_ARCHIVE_TAPE_WRITE_MODE_APPEND}).Pack())
+					_, err = openWrite(ctx, backend, &entity.ArchiveMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Compression: offCompression(), Device: "/dev/nst0", Identity: "ABC001", Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_APPEND})
 				}
 				require.Error(t, err)
 				if failure == "script exit" {
 					require.ErrorContains(t, err, "exit status 23")
 				}
-				require.Equal(t, before, fixture.writes)
-				require.Equal(t, fixture.opens, fixture.closes)
+				require.Equal(t, before, fixture.Writes)
+				require.Equal(t, fixture.Opens, fixture.Closes)
 
 				// The matching cartridge ends unloaded, including after a script that held the drive without a
 				// descriptor; an invalid saved key is refused before device access.
-				require.Equal(t, unloads+map[bool]int{true: 1}[failure != "invalid key"], fixture.unloads)
+				require.Equal(t, unloads+map[bool]int{true: 1}[failure != "invalid key"], fixture.Unloads)
 				exe.endAttempt(jobID)
 				require.Len(t, exe.ListAvailableDevices(), 1)
 			})
@@ -200,13 +217,13 @@ func TestTarScriptUnknownAlgorithmRemainsReadable(t *testing.T) {
 	// A successful configured script need not expose a recognized algorithm through the drive report.
 	ctx := context.Background()
 	exe, backend, fixture, jobID := tarFactoryFixture(t)
-	fixture.hideAlgorithm = true
+	fixture.HideAlgorithm = true
 	write, err := openWrite(ctx, backend, tarFormatTarget(entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE))
 	require.NoError(t, err)
+	tarWriteFixtureMember(t, write, "seed", []byte("seed"))
 	result, err := write.Finalize(ctx, nil)
 	require.NoError(t, err)
-	require.NotEmpty(t, result.Media.Profile.GetTape().Encryption)
-	require.Nil(t, result.Media.Profile.GetTape().Tar.EncryptionAlgorithm)
+	require.NotEmpty(t, result.Media.Profile.GetTape().EncryptionKey)
 	stored, err := exe.Lib().CreateMedia(ctx, &library.Media{Kind: result.Media.Kind, Identity: result.Media.Identity, Profile: result.Media.Profile})
 	require.NoError(t, err)
 
@@ -215,10 +232,10 @@ func TestTarScriptUnknownAlgorithmRemainsReadable(t *testing.T) {
 	require.NoError(t, exe.beginAttempt(jobID, func(error) {}))
 	read, err := openRead(ctx, backend, tarEncryptedReadTarget(stored))
 	require.NoError(t, err)
-	require.NoError(t, read.Finalize(ctx, nil))
+	require.NoError(t, finalizeErr(read.Finalize(ctx, nil)))
 	exe.endAttempt(jobID)
 	require.NoError(t, exe.beginAttempt(jobID, func(error) {}))
-	appendSession, err := openWrite(ctx, backend, (&entity.ArchiveTapeTarget{Device: "/dev/nst0", Barcode: "ABC001", Mode: entity.ArchiveTapeWriteMode_ARCHIVE_TAPE_WRITE_MODE_APPEND}).Pack())
+	appendSession, err := openWrite(ctx, backend, &entity.ArchiveMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Compression: offCompression(), Device: "/dev/nst0", Identity: "ABC001", Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_APPEND})
 	require.NoError(t, err)
 	_, err = appendSession.Finalize(ctx, nil)
 	require.NoError(t, err)
@@ -234,9 +251,11 @@ func TestTarMismatchedBarcodeNeverRunsEncryptScript(t *testing.T) {
 			if operation != "FORMAT" {
 				stored = formatTarFixture(t, exe, backend, jobID)
 			}
-			fixture.barcode, fixture.securityEvents = "OTHER1L5", nil
-			exe.scripts.Encrypt = writeExecutorTestScript(t, "must-not-encrypt", "#!/bin/sh\nexit 43\n")
-			before := fixture.writes
+			fixture.SetBarcode(t, "OTHER1L5")
+			fixture.SecurityEvents = nil
+			fixture.Scripts.Encrypt = writeExecutorTestScript(t, "must-not-encrypt", "#!/bin/sh\nexit 43\n")
+			exe.useTapes(fixture.Scripts, fixture)
+			before := fixture.Writes
 
 			// A nonempty conflicting MAM identity stops before script execution, repositioning or writing.
 			var err error
@@ -246,91 +265,40 @@ func TestTarMismatchedBarcodeNeverRunsEncryptScript(t *testing.T) {
 			case "READ":
 				_, err = openRead(ctx, backend, tarEncryptedReadTarget(stored))
 			case "APPEND":
-				_, err = openWrite(ctx, backend, (&entity.ArchiveTapeTarget{
-					Device: "/dev/nst0", Barcode: "ABC001", Mode: entity.ArchiveTapeWriteMode_ARCHIVE_TAPE_WRITE_MODE_APPEND,
-				}).Pack())
+				_, err = openWrite(ctx, backend, &entity.ArchiveMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Compression: offCompression(), Device: "/dev/nst0", Identity: "ABC001", Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_APPEND})
 			}
-			require.ErrorContains(t, err, "tar Tape barcode differs")
+			require.ErrorContains(t, err, "is not the expected Media")
 			require.NotContains(t, err.Error(), "exit status 43")
-			require.Equal(t, before, fixture.writes)
-			require.Zero(t, fixture.barcodeWrites)
-			require.Equal(t, "OTHER1L5", fixture.barcode)
+			require.Equal(t, before, fixture.Writes)
+			require.Zero(t, fixture.BarcodeWrites)
+			require.Equal(t, "OTHER1L5", fixture.Barcode)
 			require.Zero(t, countTarEvents(fixture, "script"))
-			require.NotContains(t, fixture.securityEvents, "mode")
-			require.NotContains(t, fixture.securityEvents, "rewind")
-			require.Equal(t, fixture.opens, fixture.closes)
+			require.NotContains(t, fixture.SecurityEvents, "mode")
+			require.NotContains(t, fixture.SecurityEvents, "rewind")
+			require.Equal(t, fixture.Opens, fixture.Closes)
 		})
 	}
 }
 
-func TestObservedTapeEncryptionAlgorithmRequiresCurrentUnambiguousReport(t *testing.T) {
-	// Only the current enabled write algorithm can become an immutable public label fact.
-	algorithm := "AES-256-GCM-128"
-	for _, test := range []struct {
-		name  string
-		setup func(*entity.InspectDeviceResponse)
-		known bool
-	}{
-		{name: "valid", known: true},
-		{name: "missing report"},
-		{name: "missing Tape", setup: func(report *entity.InspectDeviceResponse) { report.Report = nil }},
-		{name: "missing feature", setup: func(report *entity.InspectDeviceResponse) { report.GetTape().Features = nil }},
-		{name: "missing limits", setup: func(report *entity.InspectDeviceResponse) { report.GetTape().Features[0].Limits = nil }},
-		{name: "missing current index", setup: func(report *entity.InspectDeviceResponse) {
-			report.GetTape().Features[0].GetEncryption().CurrentAlgorithmIndex = nil
-		}},
-		{name: "missing write mode", setup: func(report *entity.InspectDeviceResponse) {
-			report.GetTape().Features[0].GetEncryption().EncryptionMode = nil
-		}},
-		{name: "write off", setup: func(report *entity.InspectDeviceResponse) {
-			report.GetTape().Features[0].GetEncryption().EncryptionMode = proto.Uint32(0)
-		}},
-		{name: "unknown current index", setup: func(report *entity.InspectDeviceResponse) {
-			report.GetTape().Features[0].GetEncryption().CurrentAlgorithmIndex = proto.Uint32(8)
-		}},
-		{name: "unrecognized current algorithm", setup: func(report *entity.InspectDeviceResponse) {
-			report.GetTape().Features[0].GetEncryption().Algorithms[0].Name = ""
-		}},
-		{name: "ambiguous index", setup: func(report *entity.InspectDeviceResponse) {
-			limits := report.GetTape().Features[0].GetEncryption()
-			limits.Algorithms = append(limits.Algorithms, &entity.TapeEncryptionAlgorithm{Index: 7, Name: "another algorithm"})
-		}},
-		{name: "agreeing repeated observation", setup: func(report *entity.InspectDeviceResponse) {
-			report.GetTape().Features = append(report.GetTape().Features, proto.Clone(report.GetTape().Features[0]).(*entity.DeviceFeature))
-		}, known: true},
-		{name: "conflicting observations", setup: func(report *entity.InspectDeviceResponse) {
-			other := proto.Clone(report.GetTape().Features[0]).(*entity.DeviceFeature)
-			other.GetEncryption().Algorithms[0].Name = "another algorithm"
-			report.GetTape().Features = append(report.GetTape().Features, other)
-		}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			// Model optional diagnostic fields directly; a nil observation must remain absent.
-			var report *entity.InspectDeviceResponse
-			if test.name != "missing report" {
-				report = &entity.InspectDeviceResponse{Report: &entity.InspectDeviceResponse_Tape{Tape: &entity.TapeDeviceReport{
-					Features: []*entity.DeviceFeature{{Feature: entity.DeviceFeatureKind_DEVICE_FEATURE_KIND_HARDWARE_ENCRYPTION,
-						Limits: &entity.DeviceFeature_Encryption{Encryption: &entity.TapeEncryptionLimits{
-							CurrentAlgorithmIndex: proto.Uint32(7), EncryptionMode: proto.Uint32(2),
-							Algorithms: []*entity.TapeEncryptionAlgorithm{{Index: 7, Name: algorithm, KeyBytes: 32}},
-						}},
-					}},
-				}}}
-				if test.setup != nil {
-					test.setup(report)
-				}
-			}
-			before := proto.Clone(report)
+func TestTarSessionsIdentifyTheTapeOncePerAttempt(t *testing.T) {
+	// The identification script runs once for each attempt's FORMAT, APPEND and read, never again in the Session.
+	ctx := context.Background()
+	exe, backend, fixture, jobID := tarFactoryFixture(t)
+	stored := formatTarFixture(t, exe, backend, jobID)
+	require.Equal(t, 1, fixture.Identifications(), "FORMAT identifies once")
 
-			// Reading an algorithm neither mutates the diagnostic snapshot nor invents a default.
-			actual := observedTapeEncryptionAlgorithm(report)
-			if test.known {
-				require.NotNil(t, actual)
-				require.Equal(t, algorithm, *actual)
-			} else {
-				require.Nil(t, actual)
-			}
-			require.True(t, proto.Equal(before, report))
-		})
-	}
+	appendTarget := &entity.ArchiveMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Compression: offCompression(), Device: "/dev/nst0", Identity: "ABC001", Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_APPEND}
+	write, err := openWrite(ctx, backend, appendTarget)
+	require.NoError(t, err)
+	tarWriteFixtureMember(t, write, "later", []byte("later"))
+	_, err = write.Finalize(ctx, nil)
+	require.NoError(t, err)
+	require.Equal(t, 2, fixture.Identifications(), "APPEND identifies once")
+	exe.endAttempt(jobID)
+	require.NoError(t, exe.beginAttempt(jobID, func(error) {}))
+
+	read, err := openRead(ctx, backend, tarEncryptedReadTarget(stored))
+	require.NoError(t, err)
+	require.NoError(t, finalizeErr(read.Finalize(ctx, nil)))
+	require.Equal(t, 3, fixture.Identifications(), "a read identifies once")
 }

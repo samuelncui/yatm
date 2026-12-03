@@ -64,7 +64,6 @@ type stubJobService struct {
 	list     func(context.Context, *entity.ListJobsRequest) (*entity.ListJobsResponse, error)
 	get      func(context.Context, *entity.GetJobRequest) (*entity.GetJobResponse, error)
 	delete   func(context.Context, *entity.DeleteJobsRequest) (*entity.DeleteJobsResponse, error)
-	getLog   func(context.Context, *entity.GetJobLogRequest) (*entity.GetJobLogResponse, error)
 	logLines func(context.Context, *entity.ListJobLogLinesRequest) (*entity.ListJobLogLinesResponse, error)
 }
 
@@ -96,16 +95,6 @@ func (s *stubJobService) Delete(
 		return s.delete(ctx, request)
 	}
 	return &entity.DeleteJobsResponse{}, nil
-}
-
-func (s *stubJobService) GetLog(
-	ctx context.Context,
-	request *entity.GetJobLogRequest,
-) (*entity.GetJobLogResponse, error) {
-	if s.getLog != nil {
-		return s.getLog(ctx, request)
-	}
-	return &entity.GetJobLogResponse{}, nil
 }
 
 func (s *stubJobService) ListLogLines(ctx context.Context, request *entity.ListJobLogLinesRequest) (*entity.ListJobLogLinesResponse, error) {

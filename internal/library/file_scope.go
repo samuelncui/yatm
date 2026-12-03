@@ -14,7 +14,7 @@ func (l *Library) ResolveFileScope(ctx context.Context, scope entity.FileScope) 
 	case entity.FileScope_FILE_SCOPE_ALL, entity.FileScope_FILE_SCOPE_SAVED:
 		return scope, nil
 	case entity.FileScope_FILE_SCOPE_DEFAULT, entity.FileScope_FILE_SCOPE_UNSPECIFIED:
-		settings, err := l.settings.Library.Current(ctx)
+		settings, err := l.librarySettings(ctx)
 		if err != nil {
 			return scope, err
 		}
@@ -25,6 +25,14 @@ func (l *Library) ResolveFileScope(ctx context.Context, scope entity.FileScope) 
 	default:
 		return scope, fmt.Errorf("invalid File scope %d", scope)
 	}
+}
+
+// librarySettings reads the Library group; without a Settings source the group default applies.
+func (l *Library) librarySettings(ctx context.Context) (*entity.LibrarySettings, error) {
+	if l.settings == nil {
+		return &entity.LibrarySettings{IncludeFilesWithoutVersions: true}, nil
+	}
+	return l.settings(ctx)
 }
 
 func filterFileScope(db *gorm.DB, scope entity.FileScope) *gorm.DB {

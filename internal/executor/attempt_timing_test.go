@@ -47,7 +47,7 @@ func TestAttemptElapsedLifecycle(t *testing.T) {
 	waitJobStatus(t, exe, job.ID, entity.JobStatus_JOB_STATUS_READY)
 	cancelled := attemptProgress(t, exe, job.ID)
 	require.GreaterOrEqual(t, cancelled.GetElapsedMs(), live.GetElapsedMs())
-	reopened := New(exe.db, exe.lib, nil, exe.paths, Scripts{}, nil)
+	reopened := New(exe.db, exe.lib, exe.settings, nil, exe.paths, Scripts{}, nil)
 	time.Sleep(10 * time.Millisecond)
 	require.Equal(t, cancelled.ElapsedMs, attemptProgress(t, reopened, job.ID).ElapsedMs)
 
@@ -80,7 +80,7 @@ func TestAttemptElapsedInterrupted(t *testing.T) {
 		"latest_attempt_started_at_ns":  time.Now().Add(-time.Hour).UnixNano(),
 		"latest_attempt_finished_at_ns": nil,
 	}).Error)
-	reopened := New(exe.db, exe.lib, nil, exe.paths, Scripts{}, nil)
+	reopened := New(exe.db, exe.lib, exe.settings, nil, exe.paths, Scripts{}, nil)
 	require.Nil(t, attemptProgress(t, reopened, job.ID).ElapsedMs)
 }
 
@@ -158,7 +158,7 @@ func TestIdleProgressHasNoPhaseAndKeepsManifestReadiness(t *testing.T) {
 	// Cached and reopened prepared Jobs expose the complete manifest without inventing a live queue.
 	exe := setupTestExecutor(t)
 	job := waitJobStatus(t, exe, createTestJob(t, exe, entity.JobKind_JOB_KIND_ARCHIVE, 0).ID, entity.JobStatus_JOB_STATUS_READY)
-	for _, current := range []*Executor{exe, New(exe.db, exe.lib, nil, exe.paths, Scripts{}, nil)} {
+	for _, current := range []*Executor{exe, New(exe.db, exe.lib, exe.settings, nil, exe.paths, Scripts{}, nil)} {
 		progress := &entity.Progress{Stage: &entity.StageProgress{Phase: entity.JobPhase_JOB_PHASE_QUEUED,
 			Unit: entity.ProgressUnit_PROGRESS_UNIT_ITEMS, Completed: 2, Total: new(int64),
 			RatePerSecond: new(float64), RemainingSeconds: new(int64)}}

@@ -4,7 +4,6 @@ package e2e
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"fmt"
 	"strings"
@@ -21,11 +20,8 @@ func requireArchiveNoSpaceCheckpointLog(
 	jobID, mediaID, files, writtenBytes int64,
 ) {
 	t.Helper()
-	reply, err := client.GetLog(ctx, &entity.GetJobLogRequest{Id: jobID})
-	require.NoError(t, err)
-
 	var checkpoint map[string]string
-	scanner := bufio.NewScanner(bytes.NewReader(reply.Logs))
+	scanner := bufio.NewScanner(strings.NewReader(jobLogText(t, client, jobID)))
 	for scanner.Scan() {
 		fields := parseLogFields(scanner.Text())
 		if fields["event"] == "archive_media_checkpoint" {
@@ -49,4 +45,44 @@ func parseLogFields(line string) map[string]string {
 		}
 	}
 	return result
+}
+
+// jobLogText reads a Job's whole log through its log lines, oldest first.
+func jobLogText(t *testing.T, client entity.JobServiceClient, id int64) string {
+	t.Helper()
+	return readJobLog(t, func(cursor int64) (*entity.ListJobLogLinesResponse, error) {
+		return client.ListLogLines(context.Background(), &entity.ListJobLogLinesRequest{
+			Id: id, Cursor: &cursor, Direction: entity.JobLogDirection_JOB_LOG_DIRECTION_NEWER})
+	})
+}
+
+// cliJobLogText reads the same log through `job log-lines`.
+func cliJobLogText(t *testing.T, ctx context.Context, connection *cliConnection, id int64) string {
+	t.Helper()
+	return readJobLog(t, func(cursor int64) (*entity.ListJobLogLinesResponse, error) {
+		page := new(entity.ListJobLogLinesResponse)
+		cliResult(t, ctx, connection, page, "job", "log-lines", decimal(id), "--direction", "newer", "--cursor", decimal(cursor))
+		return page, nil
+	})
+}
+
+func readJobLog(t *testing.T, read func(cursor int64) (*entity.ListJobLogLinesResponse, error)) string {
+	t.Helper()
+	var text strings.Builder
+	cursor := int64(0)
+	for {
+		page, err := read(cursor)
+		require.NoError(t, err)
+		for _, line := range page.Lines {
+			text.WriteString(line.Text)
+			if line.Complete {
+				text.WriteByte('\n')
+			}
+		}
+		if !page.HasNewer {
+			return text.String()
+		}
+		require.Greater(t, page.AfterCursor, cursor, "the log cursor must advance")
+		cursor = page.AfterCursor
+	}
 }

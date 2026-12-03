@@ -7,13 +7,14 @@ import (
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/media/tape"
+	"github.com/samuelncui/yatm/internal/device/tape"
+	"github.com/samuelncui/yatm/internal/device/tape/tapetest"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
 
 type tarRecordDefaultsProvider struct {
-	*tarDeviceFixture
+	*tapetest.Drive
 	limits   [6]byte
 	maximum  int
 	lock     sync.Mutex
@@ -23,11 +24,11 @@ type tarRecordDefaultsProvider struct {
 }
 
 func (p *tarRecordDefaultsProvider) Open(identity tape.Identity) (tape.Transport, error) {
-	transport, err := p.tarDeviceFixture.Open(identity)
+	transport, err := p.Drive.Open(identity)
 	if err != nil {
 		return nil, err
 	}
-	return &fakeBoundedTransport{limit: p.maximum, Transport: &fakeTransport{Transport: transport, execute: func(ctx context.Context, command tape.Command) (tape.Response, error) {
+	return &tapetest.BoundedTransport{Limit: p.maximum, Transport: &tapetest.ScriptedTransport{Transport: transport, Respond: func(ctx context.Context, command tape.Command) (tape.Response, error) {
 		return p.execute(ctx, command, transport)
 	}}}, nil
 }
@@ -48,20 +49,19 @@ func (p *tarRecordDefaultsProvider) execute(ctx context.Context, command tape.Co
 	return base.Execute(ctx, command)
 }
 
-func TestTarFactoryFormatRecordDefaultsAndOverrides(t *testing.T) {
+func TestTarFactoryFormatWritesTheSubmittedRecordValues(t *testing.T) {
 	for _, test := range []struct {
 		name            string
-		saved, explicit *entity.TarWriteOptions
+		saved, explicit *entity.TarFormat
 		mode            entity.TapeRecordMode
 		bytes           uint32
 	}{
-		{name: "suite omission", mode: entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE, bytes: 512 << 10},
-		{name: "Device defaults", saved: &entity.TarWriteOptions{
+		{name: "submitted values", explicit: &entity.TarFormat{
+			RecordMode: entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE.Enum(), RecordBytes: proto.Uint32(512 << 10),
+		}, mode: entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE, bytes: 512 << 10},
+		{name: "saved Device values are not consulted", saved: &entity.TarFormat{
 			RecordMode: entity.TapeRecordMode_TAPE_RECORD_MODE_FIXED.Enum(), RecordBytes: proto.Uint32(8192),
-		}, mode: entity.TapeRecordMode_TAPE_RECORD_MODE_FIXED, bytes: 8192},
-		{name: "explicit overrides Device", saved: &entity.TarWriteOptions{
-			RecordMode: entity.TapeRecordMode_TAPE_RECORD_MODE_FIXED.Enum(), RecordBytes: proto.Uint32(8192),
-		}, explicit: &entity.TarWriteOptions{
+		}, explicit: &entity.TarFormat{
 			RecordMode: entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE.Enum(), RecordBytes: proto.Uint32(1 << 20),
 		}, mode: entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE, bytes: 1 << 20},
 	} {
@@ -69,31 +69,27 @@ func TestTarFactoryFormatRecordDefaultsAndOverrides(t *testing.T) {
 			// Use the real factory and passive SSC parser with a supported two-MiB transfer envelope.
 			ctx := t.Context()
 			exe, backend, fixture, _ := tarFactoryFixture(t)
-			provider := &tarRecordDefaultsProvider{tarDeviceFixture: fixture, limits: [6]byte{0, 0x20, 0, 0, 0, 0}, maximum: 2 << 20}
-			exe.tapeProvider = provider
+			provider := &tarRecordDefaultsProvider{Drive: fixture, limits: [6]byte{0, 0x20, 0, 0, 0, 0}, maximum: 2 << 20}
+			exe.tapes.UseProvider(provider)
 			if test.saved != nil {
 				_, err := exe.settings.Device.Save(ctx, &entity.DeviceSettings{Devices: []*entity.DeviceConfig{{
-					Device: "/dev/nst0", Options: &entity.DeviceConfig_Tape{Tape: &entity.TapeDeviceSettings{TarWriteOptions: test.saved}},
+					Device: "/dev/nst0", Options: &entity.DeviceConfig_Tape{Tape: &entity.TapeDeviceSettings{TarFormat: test.saved}},
 				}}})
 				require.NoError(t, err)
-			} else {
-				defaults, err := backend.executor.tapeDefaults(ctx, "/dev/nst0")
-				require.NoError(t, err)
-				require.Nil(t, defaults.GetTarWriteOptions())
 			}
 			target := tarFormatTarget(entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE)
-			target.GetTape().TarOptions = test.explicit
+			target.Profile = tarProfile(test.explicit)
 			originalTarget := proto.Clone(target)
-			originalMode := bytes.Clone(fixture.mode)
+			originalMode := bytes.Clone(fixture.Mode)
 
-			// Omitted Job options must reach a usable FORMAT Session, not stop at structural resolution.
+			// The submitted options must reach a usable FORMAT Session.
 			session, err := openWrite(ctx, backend, target)
 			require.NoError(t, err)
 			tarWriteFixtureMember(t, session, "default-record.bin", bytes.Repeat([]byte{0x5a}, int(test.bytes)+512))
 			result, err := session.Finalize(ctx, nil)
 			require.NoError(t, err)
-			require.Equal(t, test.mode, result.Media.Profile.GetTape().Tar.RecordMode)
-			require.Equal(t, test.bytes, result.Media.Profile.GetTape().Tar.RecordBytes)
+			require.Equal(t, test.mode, result.Media.Profile.GetTape().GetTar().GetRecordMode())
+			require.Equal(t, test.bytes, result.Media.Profile.GetTape().GetTar().GetRecordBytes())
 
 			// Native WRITE frames use the chosen record envelope and cleanup restores original controls.
 			require.Contains(t, provider.writes, int(test.bytes))
@@ -102,36 +98,38 @@ func TestTarFactoryFormatRecordDefaultsAndOverrides(t *testing.T) {
 				require.Equal(t, test.mode == entity.TapeRecordMode_TAPE_RECORD_MODE_FIXED, provider.fixed[index])
 			}
 			require.True(t, proto.Equal(originalTarget, target), "resolution must not mutate the submitted Job options")
-			require.Equal(t, originalMode, fixture.mode)
-			require.Equal(t, fixture.opens, fixture.closes)
+			require.Equal(t, originalMode, fixture.Mode)
+			require.Equal(t, fixture.Opens, fixture.Closes)
 		})
 	}
 }
 
-func TestTarFactoryFormatRecordDefaultsRejectUnsupportedBeforeMutation(t *testing.T) {
+func TestTarFactoryFormatRecordValuesRejectUnsupportedBeforeMutation(t *testing.T) {
 	for _, test := range []struct {
 		name    string
 		limits  [6]byte
 		maximum int
-		options *entity.TarWriteOptions
+		options *entity.TarFormat
 		error   string
 	}{
-		{name: "default exceeds block limit", limits: [6]byte{0, 4, 0, 0, 0, 0}, maximum: 2 << 20,
-			error: "selected record is outside observed block limits"},
-		{name: "fixed-only device rejects omitted variable mode", limits: [6]byte{0, 0, 0x10, 0, 0x10, 0}, maximum: 2 << 20,
-			options: &entity.TarWriteOptions{RecordBytes: proto.Uint32(4096)}, error: "variable tar records are outside observed block limits"},
-		{name: "default exceeds transport buffer", limits: [6]byte{0, 0x20, 0, 0, 0, 0}, maximum: 256 << 10,
-			error: "is smaller than selected record"},
+		{name: "record exceeds block limit", limits: [6]byte{0, 4, 0, 0, 0, 0}, maximum: 2 << 20,
+			options: &entity.TarFormat{RecordMode: entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE.Enum(), RecordBytes: proto.Uint32(512 << 10)},
+			error:   "selected record is outside observed block limits"},
+		{name: "fixed-only device rejects variable mode", limits: [6]byte{0, 0, 0x10, 0, 0x10, 0}, maximum: 2 << 20,
+			options: &entity.TarFormat{RecordMode: entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE.Enum(), RecordBytes: proto.Uint32(4096)}, error: "variable tar records are outside observed block limits"},
+		{name: "record exceeds transport buffer", limits: [6]byte{0, 0x20, 0, 0, 0, 0}, maximum: 256 << 10,
+			options: &entity.TarFormat{RecordMode: entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE.Enum(), RecordBytes: proto.Uint32(512 << 10)},
+			error:   "is smaller than selected record"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			// Device reports remain authoritative even when the suite fills omitted record choices.
+			// Device reports remain authoritative over the submitted record choices.
 			exe, backend, fixture, _ := tarFactoryFixture(t)
-			provider := &tarRecordDefaultsProvider{tarDeviceFixture: fixture, limits: test.limits, maximum: test.maximum}
-			exe.tapeProvider = provider
+			provider := &tarRecordDefaultsProvider{Drive: fixture, limits: test.limits, maximum: test.maximum}
+			exe.tapes.UseProvider(provider)
 			target := tarFormatTarget(entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE)
-			target.GetTape().TarOptions = test.options
+			target.Profile = tarProfile(test.options)
 			originalTarget := proto.Clone(target)
-			originalMode := bytes.Clone(fixture.mode)
+			originalMode := bytes.Clone(fixture.Mode)
 			session, err := openWrite(t.Context(), backend, target)
 			require.Nil(t, session)
 			require.ErrorContains(t, err, test.error)
@@ -140,15 +138,15 @@ func TestTarFactoryFormatRecordDefaultsRejectUnsupportedBeforeMutation(t *testin
 			for _, opcode := range provider.commands {
 				require.NotContains(t, []byte{0x01, 0x04, 0x0a, 0x10, 0x11, 0x15, 0x19, 0x2b, 0x55, 0x92, 0xb5}, opcode)
 			}
-			require.Empty(t, fixture.records)
-			require.Zero(t, fixture.writes)
-			require.Zero(t, fixture.filemarks)
-			require.Equal(t, originalMode, fixture.mode)
+			require.Empty(t, fixture.Records)
+			require.Zero(t, fixture.Writes)
+			require.Zero(t, fixture.Filemarks)
+			require.Equal(t, originalMode, fixture.Mode)
 			require.True(t, proto.Equal(originalTarget, target))
-			require.Equal(t, fixture.opens, fixture.closes)
+			require.Equal(t, fixture.Opens, fixture.Closes)
 
 			// A failed preparation cannot publish the proposed Media into Library.
-			stored, err := exe.Lib().GetMediaByIdentity(t.Context(), entity.MediaKind_MEDIA_KIND_TAPE, target.GetTape().Barcode)
+			stored, err := exe.Lib().GetMediaByIdentity(t.Context(), entity.MediaKind_MEDIA_KIND_TAPE, target.Identity)
 			require.NoError(t, err)
 			require.Nil(t, stored)
 		})

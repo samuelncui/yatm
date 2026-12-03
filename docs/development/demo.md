@@ -1,7 +1,7 @@
 # Local Demo
 
-`make demo-dev` prepares the same Demo fixture and builds the backend incrementally, then serves
-Vite hot reload at `http://localhost:5173`, proxying the selected backend listen address.
+`make demo-dev` builds the Demo command incrementally, which prepares the same Demo fixture and serves
+it, and serves Vite hot reload at `http://localhost:5173`, proxying the selected backend listen address.
 `YATM_DEMO_FRONTEND_PORT` overrides the strict frontend port. A port conflict fails startup;
 both children stop on signals or either child's exit. Fixture reset remains explicit through
 `YATM_DEMO_RESET=1`. `make demo` retains the production frontend build for packaged-browser checks.
@@ -19,12 +19,12 @@ YATM_DEMO_RESET=1 make demo
 
 Reset replaces only a validated Demo root whose basename begins with `yatm-demo` and which is below
 a temporary directory. Never place valuable files there. The fixture uses normal Library tables,
-Job runners, Volume markers and ACP transfers; it has no production mock branch and must never be
+Job runners, made-up Hard disks of the Volume stand-in provider and scripts, and ACP transfers; it has no production mock branch and must never be
 used for a physical Tape operation.
 
-The default fixture keeps five Locations and thirteen Jobs. Setup retains only Jobs needed by current
+The default fixture keeps five Locations and twelve Jobs. Setup retains only Jobs needed by current
 Location links or distinct review results; saved versions and Preview assets remain. A complete
-Documents Scan supplies its LastSync link while later partial Scans supply current results.
+The Documents Scan supplies the complete Location records while later partial Scans supply current results.
 Archive preparation collects Incoming's sources directly, and one Scan publishes their content
 observations and generates Previews. The retained examples cover these review paths:
 
@@ -36,7 +36,9 @@ observations and generates Previews. The retained examples cover these review pa
 | Unavailable originals | Retained originals under an inaccessible root, cross-Location duplicates and saved-version evidence |
 | Incoming | Four Archive sources across two directories, a pending Archive and a completed Scan with image/video Previews |
 | Restored files | Preferred Restore destination, pending multi-file Restore and completed adoption of identical existing output |
-| Media | Random-write HDD, sequential-write HM-SMR, offline Volume, uninitialized disk, metadata-only LTFS Tape probe and a tar Tape whose profile and member locators await Add to Library; inventory additions/changes/removals, healthy/mismatched/missing Verify findings and a Tape-bound pending check |
+| Media | Random-write HDD, sequential-write HM-SMR, offline Volume, metadata-only LTFS Tape probe and a tar Tape whose profile and member locators await Add to Library; an applied Media Scan that records damaged and missing copies beside healthy ones, and the Volume's last Media Scan, whose changes and removals wait in READY to be applied |
+
+The Volumes live on made-up Hard disks (`ata-REVIEW_HDD_001`, `ata-REVIEW_SMR_001`) whose files are prepared directories under the Demo root's `disks` directory, mounted by the stand-in scripts. The Demo command prepares the fixture and then serves it itself, with the same stand-in provider and scripts, instead of the production server binary, so the review interface lists those two disks, a blank disk without a filesystem (`ata-REVIEW_NEW_001`, which the pending Archive can FORMAT: the stand-in format script gives it a new filesystem identity) and one mounted elsewhere (`ata-REVIEW_SYSTEM_001`); Archive to a Volume, Restore from one and a Media Scan run against the two disks with filesystems. The server configuration written to the Demo root names the same Volume scripts.
 
 For large browser reviews, opt in with `YATM_DEMO_IDENTICAL_FILES`, forwarded to `cmd/demo` as
 `-identical-files`. The integer is the **total number of members across Shared files' Large group
@@ -57,7 +59,7 @@ Run one server at a time or set distinct listen addresses. At 10,000 members the
 5,000-member group and 2,500 pairs; at 100,000 there are 50,000 members in that group and 25,000
 pairs. Smaller totals retain at least the original 201-member group, with rounding assigned to
 that group so every other group is a complete pair. Every eightieth member of the large group
-has a dot name. Existing feature examples and the five Locations/thirteen Jobs remain intact.
+has a dot name. Existing feature examples and the five Locations/twelve Jobs remain intact.
 Setup writes added files in bounded batches, then uses one normal complete Scan of Shared files
 to publish signatures and replace its setup Job. Cancellation stops pending batches and drains
 active Jobs before closing the catalog. Large setup duration and disk use depend on the requested

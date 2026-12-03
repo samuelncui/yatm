@@ -7,12 +7,12 @@ import (
 
 // recordPreparedRead stores a small prepared-session observation, never a reusable live cursor.
 func (e *Executor) recordPreparedRead(device string, value *entity.TapePreparedRead) {
-	if value == nil || !e.configuredDevice(device) {
+	if value == nil {
 		return
 	}
 	value = proto.Clone(value).(*entity.TapePreparedRead)
-	e.deviceLock.Lock()
-	defer e.deviceLock.Unlock()
+	e.preparedReadLock.Lock()
+	defer e.preparedReadLock.Unlock()
 	if e.preparedRead == nil {
 		e.preparedRead = make(map[string]*entity.TapePreparedRead)
 	}
@@ -20,8 +20,8 @@ func (e *Executor) recordPreparedRead(device string, value *entity.TapePreparedR
 }
 
 func (e *Executor) lastPreparedRead(device string) *entity.TapePreparedRead {
-	e.deviceLock.Lock()
-	defer e.deviceLock.Unlock()
+	e.preparedReadLock.Lock()
+	defer e.preparedReadLock.Unlock()
 	if value := e.preparedRead[device]; value != nil {
 		return proto.Clone(value).(*entity.TapePreparedRead)
 	}
@@ -31,8 +31,8 @@ func (e *Executor) lastPreparedRead(device string) *entity.TapePreparedRead {
 // settlePreparedRead replaces the prepared record's effective order with the planner's outcome.
 // A later Session's record for the same device is never overwritten.
 func (e *Executor) settlePreparedRead(device string, preparedAt int64, order entity.TapeReadOrder, reason string) {
-	e.deviceLock.Lock()
-	defer e.deviceLock.Unlock()
+	e.preparedReadLock.Lock()
+	defer e.preparedReadLock.Unlock()
 	value := e.preparedRead[device]
 	if value == nil || value.PreparedAtNs != preparedAt {
 		return

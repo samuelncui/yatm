@@ -13,7 +13,8 @@ import (
 
 	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/media/tape"
+	"github.com/samuelncui/yatm/internal/device/tape"
+	"google.golang.org/protobuf/proto"
 )
 
 type tarTestRecord struct {
@@ -79,19 +80,69 @@ func (d *tarTestDevice) Filemarks(_ context.Context, count uint32) error {
 }
 func (d *tarTestDevice) Rewind(context.Context) error { d.cursor = 0; return nil }
 func (d *tarTestDevice) Space(_ context.Context, code byte, count int32) error {
-	if code != 1 || count < 0 {
+	// SSC SPACE: spacing over records stops after a filemark it meets, past it forward and before it
+	// backward, and forward motion stops at end of data; both report the objects not spaced over.
+	if code == 3 {
+		d.cursor = len(d.records)
+		return nil
+	}
+	if code != 0 && code != 1 {
 		return errors.New("unsupported fixture navigation")
 	}
-	for count > 0 {
-		if d.cursor == len(d.records) {
-			return io.EOF
+	requested, step := int64(count), 1
+	if count < 0 {
+		requested, step = -requested, -1
+	}
+	for spaced := int64(0); spaced < requested; {
+		if step > 0 && d.cursor == len(d.records) {
+			return &tape.SpaceBoundary{EOD: true, Residual: requested - spaced}
 		}
-		if d.records[d.cursor].mark {
-			count--
+		if step < 0 && d.cursor == 0 {
+			return errors.New("fixture SPACE reached the beginning of partition")
 		}
-		d.cursor++
+		index := d.cursor
+		if step < 0 {
+			index--
+		}
+		d.cursor += step
+		mark := d.records[index].mark
+		if mark && code == 0 {
+			return &tape.SpaceBoundary{Filemark: true, Residual: requested - spaced}
+		}
+		if mark == (code == 1) {
+			spaced++
+		}
 	}
 	return nil
+}
+func (d *tarTestDevice) tarTestRecords() *tarTestDevice { return d }
+
+// fileStart returns the record index and byte offset of Tape file n's first record.
+func (d *tarTestDevice) fileStart(n uint64) (int, uint64) {
+	offset := uint64(0)
+	for index, record := range d.records {
+		if n == 0 {
+			return index, offset
+		}
+		if record.mark {
+			n--
+		}
+		offset += uint64(len(record.data))
+	}
+	return len(d.records), offset
+}
+
+// newTarTestReadSession emulates read preparation, which reads the label and leaves the device at the
+// first byte of options.TapeFile; that Tape file's offset counts the recorded bytes before it.
+// finalizeErr is the error of a read Session's Finalize, which has no Index to return.
+func finalizeErr(_ FinalInventory, err error) error { return err }
+
+func newTarTestReadSession(device tarRecordDevice, options TarSessionOptions) (ReadSession, error) {
+	if test, ok := device.(interface{ tarTestRecords() *tarTestDevice }); ok {
+		d := test.tarTestRecords()
+		d.cursor, options.Offset = d.fileStart(options.TapeFile)
+	}
+	return newTarReadSession(device, options)
 }
 
 type tarTestInfo struct {
@@ -112,8 +163,8 @@ func tarTestOptions(t *testing.T, fixed bool, recordBytes int) TarSessionOptions
 	if fixed {
 		mode.FixedBytes = recordBytes
 	}
-	return TarSessionOptions{Media: &Descriptor{Kind: entity.MediaKind_MEDIA_KIND_TAPE}, Mode: mode,
-		TapeFile: 1, Cleanup: func(context.Context) error { return nil }}
+	return TarSessionOptions{Media: &Descriptor{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Profile: entity.NewTapeProfile(nil, "")}, Mode: mode,
+		TapeFile: 1, Release: func(context.Context) error { return nil }, ReadCompletion: &ReadCompletion{FullSpanSeconds: 10}}
 }
 
 func writeTarTestMember(t *testing.T, session WriteSession, name string, data []byte, attrs map[string][]byte) {
@@ -147,7 +198,7 @@ type tarTestTarget struct {
 	size int64
 }
 
-func newTarTestWriteSession(device TarRecordDevice, options TarSessionOptions) (*tarTestWriteSession, error) {
+func newTarTestWriteSession(device tarRecordDevice, options TarSessionOptions) (*tarTestWriteSession, error) {
 	session, err := NewTarWriteSession(device, options)
 	if err != nil {
 		return nil, err
@@ -172,7 +223,20 @@ func (t *tarTestTarget) Open(ctx context.Context, metadata acp.ContentMetadata) 
 	return t.ref.Content.Open(ctx, metadata)
 }
 
-func (t *tarTestTarget) storagePosition() *entity.StoragePosition { return t.ref.Storage() }
+func (t *tarTestTarget) Position() (*entity.StoragePosition, *int64) {
+	return t.ref.Position()
+}
+
+// storageOf and storedOf are the two halves of a target's Position.
+func storageOf(ref TargetRef) *entity.StoragePosition {
+	storage, _ := ref.Position()
+	return storage
+}
+
+func storedOf(ref TargetRef) *int64 {
+	_, stored := ref.Position()
+	return stored
+}
 
 func tarTestCompleted(t *testing.T, session *tarTestWriteSession, result *WriteResult) []*CompletedFile {
 	t.Helper()
@@ -182,7 +246,7 @@ func tarTestCompleted(t *testing.T, session *tarTestWriteSession, result *WriteR
 	}
 	var files []*CompletedFile
 	for _, target := range session.targets {
-		staged := target.ref.Storage()
+		staged, _ := target.ref.Position()
 		if staged == nil {
 			continue
 		}
@@ -191,7 +255,7 @@ func tarTestCompleted(t *testing.T, session *tarTestWriteSession, result *WriteR
 			t.Fatal(err)
 		}
 		if storage != nil {
-			files = append(files, &CompletedFile{Path: result.PathPrefix + "/" + target.path, Size: target.size, Storage: storage})
+			files = append(files, &CompletedFile{Path: target.path, Size: target.size, Storage: storage})
 		}
 	}
 	return files
@@ -241,15 +305,15 @@ func TestTarPackedRoundTrip(t *testing.T) {
 				t.Fatal(err)
 			}
 			files := tarTestCompleted(t, s, result)
-			if len(files) != 2 || d.marks != 1 || result.VerifiedPrefix {
+			if len(files) != 2 || d.marks != 1 {
 				t.Fatalf("unexpected completion: files=%d, marks=%d", len(files), d.marks)
 			}
-			if fixed && len(d.records[1].data) != options.Mode.FixedBytes {
-				t.Fatal("fixed record was short")
+			if len(d.records[1].data) != options.Mode.MaximumBytes {
+				t.Fatal("final record was short")
 			}
 
 			// The selected source reads actual metadata and settles padding at Close.
-			read, err := NewTarReadSession(d, options)
+			read, err := newTarTestReadSession(d, options)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -288,10 +352,10 @@ func TestTarPackedRoundTrip(t *testing.T) {
 			if err := read.WalkInventory(context.Background(), func(entry *InventoryEntry) error { inventory = append(inventory, entry); return nil }); err != nil {
 				t.Fatal(err)
 			}
-			if len(inventory) != 2 || inventory[0].Storage.Metadata.GetTar().HeaderOffsetBytes != files[0].Storage.Metadata.GetTar().HeaderOffsetBytes {
+			if len(inventory) != 2 || !proto.Equal(inventory[0].Storage, files[0].Storage) || !proto.Equal(inventory[1].Storage, files[1].Storage) {
 				t.Fatal("fresh inventory locator differs")
 			}
-			if err := read.Finalize(context.Background(), nil); err != nil {
+			if err := finalizeErr(read.Finalize(context.Background(), nil)); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -323,7 +387,7 @@ func TestTarWarningStopsDataAndFiltersBufferedMembers(t *testing.T) {
 				t.Fatal(err)
 			}
 			files := tarTestCompleted(t, s, result)
-			if len(files) != 1 || !strings.HasSuffix(files[0].Path, "/first") || d.writes != 1 || d.marks != 1 {
+			if len(files) != 1 || files[0].Path != "first" || d.writes != 1 || d.marks != 1 {
 				t.Fatalf("warning submitted suffix or wrong completion, files=%d writes=%d marks=%d", len(files), d.writes, d.marks)
 			}
 		})
@@ -363,7 +427,7 @@ func TestTarFinalizationGates(t *testing.T) {
 			d := &tarTestDevice{}
 			options := tarTestOptions(t, false, 4096)
 			cleaned := false
-			options.Cleanup = func(context.Context) error {
+			options.Release = func(context.Context) error {
 				cleaned = true
 				if failure == "cleanup" {
 					return errors.New("cleanup failed")
@@ -409,7 +473,7 @@ func TestTarInventoryTruncatedTailAndReadError(t *testing.T) {
 	}
 
 	// Clean truncation excludes only the damaged tail; actual I/O failure invalidates enumeration.
-	read, _ := NewTarReadSession(d, tarTestOptions(t, false, 4096))
+	read, _ := newTarTestReadSession(d, tarTestOptions(t, false, 4096))
 	count := 0
 	if err := read.WalkInventory(context.Background(), func(*InventoryEntry) error { count++; return nil }); err != nil {
 		t.Fatal(err)
@@ -444,7 +508,7 @@ func TestTarMetadataAndUnsupportedExtensions(t *testing.T) {
 	for _, kind := range []byte{tar.TypeXGlobalHeader, tar.TypeSymlink} {
 		var archive bytes.Buffer
 		writer := tar.NewWriter(&archive)
-		header := &tar.Header{Name: tarPrefix(1) + "/file", Typeflag: kind, Linkname: "other", Format: tar.FormatPAX}
+		header := &tar.Header{Name: "file", Typeflag: kind, Linkname: "other", Format: tar.FormatPAX}
 		if kind == tar.TypeXGlobalHeader {
 			header = &tar.Header{Typeflag: kind, PAXRecords: map[string]string{"comment": "global"}}
 		}
@@ -454,8 +518,9 @@ func TestTarMetadataAndUnsupportedExtensions(t *testing.T) {
 		if err := writer.Close(); err != nil {
 			t.Fatal(err)
 		}
-		d := &tarTestDevice{records: []tarTestRecord{{mark: true}, {data: archive.Bytes()}, {mark: true}}}
-		read, _ := NewTarReadSession(d, tarTestOptions(t, false, 16<<10))
+		record := append(archive.Bytes(), make([]byte, 16<<10-archive.Len())...)
+		d := &tarTestDevice{records: []tarTestRecord{{mark: true}, {data: record}, {mark: true}}}
+		read, _ := newTarTestReadSession(d, tarTestOptions(t, false, 16<<10))
 		if err := read.WalkInventory(context.Background(), func(*InventoryEntry) error { return nil }); err == nil {
 			t.Fatal("unsupported member accepted")
 		}

@@ -51,11 +51,13 @@ hardware qualification, and public-tool recovery needs its own
        another computer, or keep it local behind a [reverse proxy](#reverse-proxy). Leave
        `domain: ""`; it follows the page's own address.
      - `paths.access`: the directories YATM may read and restore into, such as `/srv/files`.
-     - `paths.volumes`: where archive disks are mounted, if you use Volumes.
+     - `scripts.volume_info` and `scripts.volume_groups`: the [Script groups](devices.md#hard-disks-and-script-groups)
+       for Hard disks. A Volume is a Hard disk's filesystem, so no directory is configured for it.
      - `tape_devices`: your drive's non-rewinding device such as `/dev/nst0`, or `[]` without Tape.
+     - `disc_devices`: optical drives such as `/dev/sr0`, or `[]` without Disc.
    - to confirm the installation.
 
-   It then installs the programs, the bundled Tape scripts and the systemd unit, starts the service
+   It then installs the programs, the bundled Tape, Disc and Volume scripts and the systemd unit, starts the service
    and checks that it answers. Without a terminal, pass a reviewed file with `--config FILE`.
 
 4. **Check the service.**
@@ -70,7 +72,7 @@ hardware qualification, and public-tool recovery needs its own
 5. **Set up what you use.**
    - Register original directories and Restore destinations under **Settings → Locations**; see
      [Locations](locations.md).
-   - For mounted archive disks, see [Library and mounted Volumes](library.md).
+   - For Volumes on Hard disks, see [Library and Volumes](library.md).
    - For Tape, review **Settings → Devices** ([Devices](devices.md)) and adapt the configured
      scripts to your LTFS distribution and drive ([Tape scripts](tape-scripts.md)) before the
      first Tape Job. Installation never runs Tape scripts.
@@ -122,7 +124,7 @@ The SQLite Catalog always uses WAL, so Catalog reads proceed during a write and 
 Keep the SQLite database on a local disk even when the service runs on a NAS. Do not place it on an
 SMB/NFS share; [Backups](#backups) explains how to copy it safely.
 
-`paths.access` defines administrator-approved directory roots and optional ordered gitignore exclusions. Daily original/Restore directory choices live in **Settings → Locations**, not YAML. `paths.work` owns execution artifacts and is relative to the service working directory when not absolute. A relative `preview.root` resolves under it, defaulting to `previews`; an absolute Preview root is used directly. `paths.volumes` contains already-mounted archive Volume discovery roots. Restore destinations are not archive Media. See [Location configuration and migration](#locations).
+`paths.access` defines administrator-approved directory roots and optional ordered gitignore exclusions. Daily original/Restore directory choices live in **Settings → Locations**, not YAML. `paths.work` owns execution artifacts and is relative to the service working directory when not absolute. A relative `preview.root` resolves under it, defaulting to `previews`; an absolute Preview root is used directly. Restore destinations are not archive Media. See [Location configuration and migration](#locations).
 
 For LTFS, scripts isolate environment-specific LTFS and device behavior from the service. Operators may edit configured scripts and helpers for local tool versions, platforms and hardware; bundled commands are starting points. Review the [Tape script contract](tape-scripts.md) before Tape use. The default unmount script ejects the cartridge. Once Archive has finished and the final Index is captured, use physical write protection when retaining a cartridge offline. Retain unexpected LTFS/index diagnostics for investigation.
 

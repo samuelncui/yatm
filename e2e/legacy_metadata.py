@@ -102,6 +102,14 @@ def _fields(data):
     return result
 
 
+def _file_detail(blob):
+    """Return (mode, mtime_ns) from a Position's file_detail protobuf; absent fields are zero."""
+    fields = _fields(blob)
+    mode = fields[1][0] if fields.get(1) else 0
+    mtime = fields[2][0] if fields.get(2) else 0
+    return mode, mtime - (1 << 64) if mtime >= 1 << 63 else mtime
+
+
 def _indexes(original, original_directory):
     result = {}
     for tape in original.execute("SELECT id,barcode FROM tapes"):
@@ -152,7 +160,7 @@ def check(original_directory, migrated_directory, *, staged=False, revisions=Non
             source = files[row["id"]]
             assert (row["parent_id"], row["name"]) == (source["parent_id"], source["name"]), "File identity differs"
             assert row["kind"] == (2 if source["mode"] & (1 << 31) else 1), "File kind differs"
-            assert row["created_at_ns"] == row["updated_at_ns"] == _stamp(source["mod_time"]), "File times differ"
+            assert row["updated_at_ns"] == _stamp(source["mod_time"]), "File times differ"
         result["files"] = len(observed)
 
         inventory = _indexes(old, original_directory)
@@ -170,12 +178,12 @@ def check(original_directory, migrated_directory, *, staged=False, revisions=Non
         indexed = 0
         for row in observed:
             source = positions[row["id"]]
-            assert (row["media_id"], row["path"], row["mode"], row["size"], row["hash"]) == (
-                source["tape_id"], source["path"], source["mode"], source["size"], source["hash"]
+            assert (row["media_id"], row["path"], row["size"]) == (
+                source["tape_id"], source["path"], source["size"]
             ), "Position attributes differ"
-            assert row["mtime_ns"] == _stamp(source["mod_time"]), "Position mtime differs"
+            assert _file_detail(row["file_detail"]) == (source["mode"], _stamp(source["mod_time"])), "Position file attributes differ"
             assert row["written_at_ns"] == _stamp(source["write_time"]), "Position write time differs"
-            assert row["checked_at_ns"] == row["health_job_id"] == 0, "Position health differs"
+            assert not row["health_detail"], "Position health differs"
             has_index = source["tape_id"] in inventory
             assert bool(row["storage_metadata"]) == has_index, "Position storage metadata presence differs"
             indexed += has_index
@@ -190,14 +198,13 @@ def check(original_directory, migrated_directory, *, staged=False, revisions=Non
             if file is not None and signature and not (file["mode"] & (1 << 31)):
                 attrs = file if match else source
                 key = (file["id"], signature)
-                expected_versions.setdefault(key, (source["hash"], source["size"], attrs["mode"], _stamp(attrs["mod_time"])))
+                expected_versions.setdefault(key, (source["size"], attrs["mode"], _stamp(attrs["mod_time"])))
         observed_versions = list(current.execute("SELECT * FROM file_versions" + suffix))
         assert len(observed_versions) == len(expected_versions), "FileVersion count differs"
         for row in observed_versions:
             key = (row["file_id"], row["signature"])
             assert key in expected_versions, "Unexpected FileVersion"
-            assert (row["hash"], row["size"], row["mode"], row["mtime_ns"]) == expected_versions.pop(key), "FileVersion attributes differ"
-            assert row["first_archived_at_ns"] is None and row["last_archived_at_ns"] is None, "FileVersion archive dates differ"
+            assert (row["size"], row["mode"], row["mtime_ns"]) == expected_versions.pop(key), "FileVersion attributes differ"
         result.update(positions=len(observed), omitted_positions=omitted, indexed_positions=indexed, versions=len(observed_versions))
 
         directories = {}
@@ -216,7 +223,7 @@ def check(original_directory, migrated_directory, *, staged=False, revisions=Non
         for row in observed_dirs:
             key = (row["media_id"], row["path"])
             assert key in directories, "Unexpected directory Position"
-            assert [row["size"], row["mtime_ns"], row["written_at_ns"]] == directories.pop(key), "Directory summary differs"
+            assert [row["size"], _file_detail(row["file_detail"])[1], row["written_at_ns"]] == directories.pop(key), "Directory summary differs"
             parts = row["path"].rstrip("/").split("/")
             assert row["parent_path"] == ("/".join(parts[:-1]) + "/" if len(parts) > 1 else ""), "Directory parent differs"
         result["directories"] = len(observed_dirs)
@@ -229,9 +236,10 @@ def check(original_directory, migrated_directory, *, staged=False, revisions=Non
             assert row["identity"] == source["barcode"] and row["name"] == source["name"], "Media identity differs"
             assert row["created_at_ns"] == _stamp(source["create_time"]), "Media creation time differs"
             assert row["capacity_bytes"] == source["capacity_bytes"], "Media capacity differs"
-            profile = _fields(_fields(row["profile"])[1][0])
-            assert profile.get(2, [b""])[0] == source["encryption"].encode(), "Media encryption differs"
-            assert profile[3][0] == (b"ltfs_v1" if row["id"] in inventory else b"ltfs_v0"), "Media storage format differs"
+            # MediaProfile.tape is field 4; TapeProfile.ltfs is field 1 and encryption_key field 3.
+            profile = _fields(_fields(row["profile"])[4][0])
+            assert profile.get(3, [b""])[0] == source["encryption"].encode(), "Media encryption differs"
+            assert 1 in profile and 2 not in profile, "Media storage format differs"
             written = (
                 sum(p["size"] for p in positions.values() if p["tape_id"] == row["id"])
                 if row["id"] in inventory else source["writen_bytes"]

@@ -16,9 +16,9 @@ audio CDs without a filesystem, and copy-protected video are outside this study.
 
 ## Vocabulary Note
 
-The closed [glossary](../../CONTEXT.md) has no word for a read-only medium that YATM neither wrote
-nor marked. **Volume** is the closest concept, but it is defined by an immutable YATM marker. This
-study therefore uses "disc" and "image" (an `.iso` file) as plain descriptive words. They are not
+The closed [glossary](../../CONTEXT.md) has no word for a read-only medium that YATM did not burn.
+**Volume** is the closest concept, but it is the filesystem of a Hard disk, identified by its
+filesystem UUID. This study therefore uses "disc" and "image" (an `.iso` file) as plain descriptive words. They are not
 proposed domain terms; any product term needs explicit developer authorization.
 
 ## User Needs
@@ -116,29 +116,29 @@ avoid, so this shape contradicts the domain even where it works mechanically.
 
 | Need | Current behavior | Assessment |
 | --- | --- | --- |
-| Identify | [Volume discovery](../architecture/media-io.md#volume) reads `.yatm.json` at a configured root or direct child | Works only for a disc that already contains a marker |
-| Inventory | Volume inventory Scan enumerates the mounted tree and publishes Positions | Provided; the read Session writes nothing |
+| Identify | A Volume is the filesystem of a [Hard disk](../architecture/media-io.md#volume), identified by its filesystem UUID | Not applicable: an optical drive is not a Hard disk, so a disc cannot be presented as a Volume |
+| Inventory | Volume inventory Scan enumerates the mounted filesystem and publishes Positions | Provided for a Hard disk; the read Session writes nothing |
 | Browse and find offline | Positions and derived directory rows are browsable from the catalog; Add to Library admits signed entries | Provided |
 | Count copies / Restore | Positions count toward Media count and serve Restore candidates | Provided |
-| Verify | `VERIFY_COPIES` rereads against recorded hashes and records [copy health](../architecture/library.md#copy-health) | Provided; per-file versus device-error classification of `EIO` on a disc is unverified |
+| Verify | A Media Scan rereads each copy and compares it with the recorded signature; applying its result records [copy health](../architecture/library.md#copy-health) | Provided; per-file versus device-error classification of `EIO` on a disc is unverified |
 | Preview | Preview accepts supported mounted Media | Provided for random-readable Volumes |
-| Register an unmarked disc | Initialize creates the marker by exclusive file creation | Missing: impossible on a read-only filesystem |
+| Register an unmarked disc | The first Archive or an applied Media Scan creates a Volume's record from its filesystem UUID | Not applicable to a disc, which is not a Hard disk |
 | Signature cache | Cache refresh writes xattrs; failed cache writes are counted, never fatal | Tolerated; non-refreshing policy avoids the attempts |
 | Archive to it | A registered Volume is Archive-eligible | Mismatch: writes would fail on a read-only mount |
-| Profile | `VolumeType` is HDD or HM-SMR, both concurrent random read | Mismatch: an optical drive is one slow head; concurrent reads likely thrash |
-| Serial number | Initialize reads the block device serial from sysfs | Wrong source: for `/dev/sr*` this is the drive's serial, not the disc's |
-| Several burned copies of one image | One marker UUID; discovery rejects duplicate mounted identities | Mismatch: copies become one Media, merging copy count and health |
+| Profile | a Volume profile is HDD or HM-SMR (`sequential_write`), both concurrent random read | Mismatch: an optical drive is one slow head; concurrent reads likely thrash |
+| Serial number | Inspection reports the Hard disk's serial number | Wrong source: for `/dev/sr*` this is the drive's serial, not the disc's |
+| Several burned copies of one image | One filesystem UUID is one Volume record | Mismatch: copies become one Media, merging copy count and health |
 
-A disc burned from a directory that already holds a marker is therefore close to fully served by
-current Volume behavior. Discs without a marker, which includes every pressed disc and every
-existing personal collection, have no registration path.
+Volume behavior is therefore shaped for a Hard disk. A disc burned elsewhere, which includes every
+pressed disc and every existing personal collection, has no Volume registration path.
 
 ### Image files
 
 An `.iso` file in a Location is one ordinary File: it can be archived, signed and verified as a
-whole, but its contents are not inventory. A loop-mounted image behaves like a disc under a Volume
-root, with the same marker requirement. YATM does not mount filesystems, so loop setup stays an
-operator action. An image avoids drive wear and can be verified quickly against a whole-image hash.
+whole, but its contents are not inventory. A loop-mounted image behaves like a disc and is not a
+Hard disk, so it has no Volume registration path. YATM does not mount filesystems, so loop setup
+stays an operator action. An image avoids drive wear and can be verified quickly against a
+whole-image hash.
 
 ### Multi-disc sets
 
@@ -174,10 +174,10 @@ by the producing tool is several ordinary files to YATM; reassembly is outside i
 
 ## Open Questions
 
-1. Should a disc be Media at all, given that a Volume is defined by its marker? Accepting unmarked
-   read-only Media would change the glossary, the Media identity contract and its schema, and needs
+1. Should a disc be Media at all, given that a Volume is the filesystem of a Hard disk? Accepting
+   read-only Media that YATM did not burn would change the glossary, the Media identity contract and its schema, and needs
    explicit authorization.
-2. Which identity would be acceptable for an unmarked disc: an operator label, a whole-image hash, a
+2. Which identity would be acceptable for such a disc: an operator label, a whole-image hash, a
    set of filesystem descriptor fields, or a combination with a defined conflict rule?
 3. Are physical copies of one burned image separate Media (independent health and copy count) or one?
 4. Does the Volume Verify path classify `EIO` from a bad sector as that file's `Unreadable` finding or
@@ -199,6 +199,6 @@ A future proposal should be judged against:
 - no inventory replacement after an incomplete or failed read, as current Media inventory already
   guarantees;
 - per-file findings for unreadable files without treating whole-drive unavailability as corruption;
-- read-only behavior: no marker writes, cache writes or Archive eligibility on a read-only disc;
+- read-only behavior: no cache writes or Archive eligibility on a read-only disc;
 - automated checks using loop-mounted images of ISO 9660, Joliet, Rock Ridge and UDF, plus a
   documented physical acceptance for real drives and damaged discs.

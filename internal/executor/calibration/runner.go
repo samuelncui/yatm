@@ -9,8 +9,9 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	devicepkg "github.com/samuelncui/yatm/internal/device"
+	"github.com/samuelncui/yatm/internal/device/tape"
 	"github.com/samuelncui/yatm/internal/executor"
-	"github.com/samuelncui/yatm/internal/media/tape"
 	settingspkg "github.com/samuelncui/yatm/internal/settings"
 	"github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/proto"
@@ -18,7 +19,16 @@ import (
 )
 
 func init() {
-	executor.RegisterJobType(entity.JobKind_JOB_KIND_CALIBRATION, newRunner, registerService)
+	executor.RegisterJobType(entity.JobKind_JOB_KIND_CALIBRATION, executor.JobFacts{
+		ConfigRequired: true,
+		TargetName: func(ctx context.Context, _ *executor.Executor, bundle *gorm.DB) string {
+			var config Config
+			if err := bundle.WithContext(ctx).Select("id", "spec").First(&config, 1).Error; err != nil {
+				return ""
+			}
+			return config.Spec.GetDevice()
+		},
+	}, newRunner, registerService)
 }
 
 // minimumMoveSeconds separates a LOCATE that moved the tape from one the drive answered without
@@ -36,24 +46,8 @@ type Config struct {
 
 func (Config) TableName() string { return "config" }
 
-// MoveRow is one measured LOCATE, persisted as it completes.
-type MoveRow struct {
-	ID       int64 `gorm:"primaryKey"`
-	FromWrap uint32
-	FromSpan float64
-	ToWrap   uint32
-	ToSpan   float64
-	Seconds  float64
-}
-
-func (MoveRow) TableName() string { return "moves" }
-
-func (m *MoveRow) toEntity() *entity.CalibrationMove {
-	return &entity.CalibrationMove{FromWrap: m.FromWrap, FromSpan: m.FromSpan, ToWrap: m.ToWrap, ToSpan: m.ToSpan, Seconds: m.Seconds}
-}
-
 func prepareSchema(db *gorm.DB) error {
-	return db.AutoMigrate(&Config{}, &MoveRow{})
+	return db.AutoMigrate(&Config{})
 }
 
 // drive is the native session the calibration moves: LOCATE, READ POSITION and the unloading release.
@@ -83,18 +77,19 @@ type session struct {
 // simulated time, so no test moves hardware or sleeps.
 var (
 	openSession = func(ctx context.Context, exe *executor.Executor, jobID int64, spec *entity.CalibrationJobSpec, logger *logrus.Logger) (*session, error) {
-		var opened *executor.CalibrationDrive
+		var opened *devicepkg.CalibrationDrive
 		var err error
 		if spec.WriteTestData {
 			opened, err = exe.OpenCalibrationTestDrive(ctx, jobID, spec.Device, logger)
 		} else {
-			opened, err = exe.OpenCalibrationDrive(ctx, jobID, spec.Device)
+			opened, err = exe.OpenCalibrationDrive(ctx, jobID, spec.Device, logger)
 		}
 		if err != nil {
 			return nil, err
 		}
-		return &session{drive: opened, serial: opened.Serial(), density: opened.Report.GetTape().DensityCode,
-			endpoints: opened.Endpoints, wrapBytes: opened.WrapBytes, builtin: opened.Builtin}, nil
+		density := opened.Report.GetTape().DensityCode
+		return &session{drive: opened, serial: opened.Serial(), density: density, endpoints: opened.Endpoints,
+			wrapBytes: settingspkg.TapeNominalWrapBytes(density), builtin: settingspkg.BuiltinTapeReadParametersFor(density)}, nil
 	}
 	now = time.Now
 )
@@ -192,7 +187,7 @@ func (r *runner) Index(ctx context.Context) (returnErr error) {
 		return err
 	}
 	settle := context.WithoutCancel(ctx)
-	if err := storeParameters(settle, r.exe.Lib().Settings(), spec.Device, parameters); err != nil {
+	if err := r.exe.Settings().Device.ReplaceReadParameters(settle, spec.Device, parameters); err != nil {
 		return err
 	}
 	if err := r.db.WithContext(settle).Model(&Config{}).Where("id = ?", 1).Update("parameters", parameters).Error; err != nil {
@@ -245,20 +240,21 @@ func (r *runner) measure(ctx context.Context, d drive, layout *plan) (*Sequence,
 				Info("Calibration reached its origin")
 			continue
 		}
-		move := &MoveRow{FromWrap: from.Wrap, FromSpan: from.U, ToWrap: target.Wrap, ToSpan: target.U, Seconds: seconds}
+		move := &entity.CalibrationMove{FromWrap: from.Wrap, FromSpan: from.U, ToWrap: target.Wrap, ToSpan: target.U, Seconds: seconds}
 		if err := r.recordMove(settle, move, sequence.total()); err != nil {
 			return nil, err
 		}
 	}
 }
 
-func (r *runner) recordMove(ctx context.Context, move *MoveRow, total int) error {
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(move).Error; err != nil {
-			return err
-		}
-		return tx.Model(&Config{}).Where("id = ?", 1).Update("total_moves", total).Error
-	})
+func (r *runner) recordMove(ctx context.Context, move *entity.CalibrationMove, total int) error {
+	filename, err := r.movesPath(ctx)
+	if err == nil {
+		err = appendMove(filename, move)
+	}
+	if err == nil {
+		err = r.db.WithContext(ctx).Model(&Config{}).Where("id = ?", 1).Update("total_moves", total).Error
+	}
 	if err != nil {
 		return fmt.Errorf("record calibration move failed, %w", err)
 	}
@@ -350,45 +346,6 @@ func (p *plan) parameters(jobID int64, result *Result, unloadSeconds, finalSpan 
 }
 
 func seconds(value float64) *float64 { return proto.Float64(math.Round(value*100) / 100) }
-
-// storeLock serializes storeParameters: every device's set lives in one settings group that a save
-// replaces whole, and Calibrations of different drives may finish together.
-var storeLock sync.Mutex
-
-// storeParameters replaces this device's set for the same density code, or adds it, through the
-// Device settings group's ordinary validated save.
-func storeParameters(ctx context.Context, settings *settingspkg.Module, device string, parameters *entity.TapeReadParameters) error {
-	storeLock.Lock()
-	defer storeLock.Unlock()
-	value, err := settings.Device.Current(ctx)
-	if err != nil {
-		return err
-	}
-	var tapeSettings *entity.TapeDeviceSettings
-	for _, config := range value.Devices {
-		if config.Device == device && config.GetTape() != nil {
-			tapeSettings = config.GetTape()
-			break
-		}
-	}
-	if tapeSettings == nil {
-		tapeSettings = &entity.TapeDeviceSettings{}
-		value.Devices = append(value.Devices, &entity.DeviceConfig{Device: device, Options: &entity.DeviceConfig_Tape{Tape: tapeSettings}})
-	}
-	density := parameters.GetAppliesTo().GetDensityCode()
-	replaced := false
-	for index, existing := range tapeSettings.ReadParameters {
-		if existing.GetAppliesTo().GetDensityCode() == density {
-			tapeSettings.ReadParameters[index], replaced = parameters, true
-			break
-		}
-	}
-	if !replaced {
-		tapeSettings.ReadParameters = append(tapeSettings.ReadParameters, parameters)
-	}
-	_, err = settings.Device.Save(ctx, value)
-	return err
-}
 
 func (r *runner) setPhase(phase entity.JobPhase) {
 	r.lock.Lock()

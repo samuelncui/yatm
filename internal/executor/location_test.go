@@ -17,7 +17,7 @@ func TestLocationRootDistinguishesExclusionsFromInspectionFailures(t *testing.T)
 	require.NoError(t, os.Mkdir(filepath.Join(root, "ignored"), 0755))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "file"), []byte("not a directory"), 0644))
 	require.NoError(t, os.Symlink(filepath.Join(root, "allowed"), filepath.Join(root, "link")))
-	exe := New(nil, nil, nil, Paths{Access: []AccessRange{
+	exe := New(nil, nil, nil, nil, Paths{Access: []AccessRange{
 		{Root: root, Ignore: "/ignored/"}, {Root: other},
 	}}, Scripts{}, nil)
 
@@ -82,7 +82,7 @@ func TestLocationRootContainmentIsLexicallyLocal(t *testing.T) {
 	root := filepath.Join(base, "access")
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "..child"), 0755))
 	require.NoError(t, os.Mkdir(filepath.Join(base, "accessx"), 0755))
-	exe := New(nil, nil, nil, Paths{Access: []AccessRange{{Root: root}}}, Scripts{}, nil)
+	exe := New(nil, nil, nil, nil, Paths{Access: []AccessRange{{Root: root}}}, Scripts{}, nil)
 
 	for _, path := range []string{root, filepath.Join(root, "..child")} {
 		_, err := exe.LocationRoot(path)

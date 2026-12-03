@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/samuelncui/yatm/internal/library"
+	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/previewprotocol"
 	"github.com/stretchr/testify/require"
 )
@@ -80,7 +80,7 @@ func TestGenerateStoresAndReusesContentAddressedBundle(t *testing.T) {
 		ctx, sourcePath, hash[:], info.Size(), info.ModTime().UnixNano(), false, nil,
 	)
 	require.NoError(t, err)
-	wantSignature, err := library.NewFileSignature(hash[:], int64(len(content)))
+	wantSignature, err := entity.NewFileSignature(hash[:], int64(len(content)))
 	require.NoError(t, err)
 	require.Equal(t, wantSignature, signature)
 	encoded := hex.EncodeToString(signature)
@@ -197,7 +197,7 @@ func TestBuildManifestRejectsOversizedAsset(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, file.Truncate(maxPreviewAssetSize+1))
 	require.NoError(t, file.Close())
-	signature, err := library.NewFileSignature(make([]byte, sha256.Size), 0)
+	signature, err := entity.NewFileSignature(make([]byte, sha256.Size), 0)
 	require.NoError(t, err)
 
 	// Reject the asset before the bundle writer can consume its contents.

@@ -13,12 +13,14 @@ import (
 
 	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/device/tape"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
-	"github.com/samuelncui/yatm/internal/media/tape"
 	"github.com/stretchr/testify/require"
 )
 
 type endpointReadSession struct {
+	mediapkg.MountedFiles
+	mediapkg.RandomAccessOrder
 	source   acp.ContentSource
 	requests []mediapkg.ReadRequest
 }
@@ -34,7 +36,9 @@ func (s *endpointReadSession) Source(request mediapkg.ReadRequest) (mediapkg.Sou
 	return mediapkg.SourceRef{Content: s.source}, nil
 }
 
-func (*endpointReadSession) Finalize(context.Context, error) error { return nil }
+func (*endpointReadSession) Finalize(context.Context, error) (mediapkg.FinalInventory, error) {
+	return nil, nil
+}
 
 type scanEndpointSource struct {
 	content         []byte
@@ -69,7 +73,7 @@ func (f *scanEndpointFile) Xattrs() (map[string][]byte, error) {
 func (f *scanEndpointFile) Close() error { f.source.closes++; return f.source.closeErr }
 
 func TestScanEndpointReadsActualFactsWithoutNativePath(t *testing.T) {
-	// The frozen Media identifier deliberately differs from every real filesystem path.
+	// The Media's display path deliberately differs from every real filesystem path.
 	r := newProgressRunner(t)
 	content := []byte("observed endpoint content")
 	root := t.TempDir()
@@ -80,39 +84,45 @@ func TestScanEndpointReadsActualFactsWithoutNativePath(t *testing.T) {
 	info, err := os.Stat(metadataFile)
 	require.NoError(t, err)
 	storage := &entity.StoragePosition{Order: []byte{1, 2, 3}}
-	entry := &Entry{Path: "endpoint-display/member.txt", Storage: storage, StorageOrder: storage.Order,
-		Size: 999, MtimeNS: stamp.UnixNano(), NeedsHash: true,
-		Expected: &entity.ExpectedFile{SizeBytes: 999, Sha256: make([]byte, 32)}}
+	// The record of the path states other content than the medium holds.
+	recorded := &entity.ObservedEntry{SizeBytes: 999, Mode: uint32(info.Mode()), MtimeNs: stamp.UnixNano(), Signature: testSignature(make([]byte, 32), 999)}
+	entry := &Entry{Path: "endpoint-display/member.txt", ObservedOrder: storage.Order,
+		ObservedSize: 999, ObservedDetail: &entity.ScanObservedDetail{MtimeNs: stamp.UnixNano()}, ObservedUnread: true,
+		MatchedDetail: &entity.ScanMatchedDetail{PositionId: 1, Prior: recorded}}
 	require.NoError(t, r.db.Create(entry).Error)
 	source := &scanEndpointSource{content: content, info: info}
 	session := &endpointReadSession{source: source}
-	config := frozenLimits(&Config{Spec: &entity.ScanJobSpec{MediaId: 1,
-		SignaturePolicy: entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ,
-		ResultPolicy:    entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES}})
+	config := tapeScanConfig()
 
-	// The content page binds the endpoint from frozen storage and real ACP writes the verification result.
-	require.NoError(t, r.readContent(testAttemptContext(context.Background()), config, &Scope{}, nil, session, nil))
+	// The content page binds the endpoint from the observed storage and real ACP writes the read facts.
+	require.NoError(t, r.readContent(testAttemptContext(context.Background()), config, &Scope{}, r.mediaSource(config, session), nil))
 	var stored Entry
 	require.NoError(t, r.db.First(&stored, entry.ID).Error)
+	require.Equal(t, entity.ScanFinding_SCAN_FINDING_NOT_CHECKED, stored.MatchedFinding, "the read records facts and decides no finding")
+	require.Equal(t, entity.ScanChange_SCAN_CHANGE_UNSPECIFIED, stored.MatchedChange, "the read relates nothing to the record")
+	require.NoError(t, r.compareMedia(context.Background(), config, &Scope{}))
+	require.NoError(t, r.db.First(&stored, entry.ID).Error)
 
-	// Actual bytes and source metadata remain independent of the baseline, with no persisted native path.
+	// Actual bytes and source metadata come from the read alone, with no persisted native path.
 	expectedHash := sha256.Sum256(content)
 	require.Equal(t, 1, source.opens)
 	require.Len(t, session.requests, 1)
 	require.Equal(t, entry.Path, session.requests[0].Path)
 	require.Equal(t, storage, session.requests[0].Storage)
-	require.Empty(t, stored.SourcePath)
-	require.Equal(t, entity.ScanFinding_SCAN_FINDING_MISMATCH, stored.Finding)
-	require.EqualValues(t, len(content), stored.ActualSize)
-	require.Equal(t, expectedHash[:], stored.ActualHash)
-	require.Equal(t, uint32(info.Mode()), stored.ReadMode)
-	require.Equal(t, stamp.UnixNano(), stored.ReadMtimeNS)
-	require.EqualValues(t, 999, stored.Expected.SizeBytes)
-	require.Equal(t, make([]byte, 32), stored.Expected.Sha256)
-	require.False(t, stored.NeedsHash)
+	require.Empty(t, stored.ObservedDetail.GetSourcePath())
+	require.Equal(t, entity.ScanChange_SCAN_CHANGE_CHANGED, stored.MatchedChange, "other content of another size")
+	require.Equal(t, entity.ScanFinding_SCAN_FINDING_NOT_CHECKED, stored.MatchedFinding)
+	require.EqualValues(t, len(content), stored.ObservedSize)
+	require.Equal(t, expectedHash[:], signatureHash(stored.ObservedSignature))
+	require.Equal(t, uint32(info.Mode()), stored.ObservedDetail.GetMode())
+	require.Equal(t, stamp.UnixNano(), stored.ObservedDetail.GetMtimeNs())
+	require.NotZero(t, stored.ObservedDetail.GetCheckedAtNs(), "a Media read stamps the content it read")
+	require.EqualValues(t, 999, stored.MatchedDetail.GetPrior().SizeBytes)
+	require.Equal(t, testSignature(make([]byte, 32), 999), stored.MatchedDetail.GetPrior().Signature)
+	require.False(t, stored.ObservedUnread)
 }
 
-func TestScanVerifyRawDeviceFailureDoesNotInventFindings(t *testing.T) {
+func TestScanRawDeviceFailureDoesNotInventFindings(t *testing.T) {
 	for name, cause := range map[string]error{
 		"uncertain command": tape.ErrUncertain,
 		"unknown ownership": tape.ErrOwnershipUnknown,
@@ -123,27 +133,24 @@ func TestScanVerifyRawDeviceFailureDoesNotInventFindings(t *testing.T) {
 		}),
 	} {
 		t.Run(name, func(t *testing.T) {
-			// A raw drive failure leaves every frozen candidate unexamined, rather than corrupt.
+			// A raw drive failure leaves every observed candidate unexamined, rather than corrupt.
 			r := newProgressRunner(t)
 			for _, path := range []string{"first", "later"} {
-				require.NoError(t, r.db.Create(&Entry{Path: path, NeedsHash: true, Finding: entity.ScanFinding_SCAN_FINDING_NOT_CHECKED,
-					Expected: &entity.ExpectedFile{SizeBytes: 1, Sha256: make([]byte, 32)}}).Error)
+				require.NoError(t, r.db.Create(&Entry{Path: path, ObservedUnread: true, MatchedFinding: entity.ScanFinding_SCAN_FINDING_NOT_CHECKED}).Error)
 			}
 			session := &endpointReadSession{source: &scanEndpointSource{openErr: cause}}
-			config := frozenLimits(&Config{Spec: &entity.ScanJobSpec{MediaId: 1,
-				SignaturePolicy: entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ,
-				ResultPolicy:    entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES}})
+			config := tapeScanConfig()
 
 			// Real ACP returns the device cause; its result writer must not publish file findings.
-			err := r.readContent(testAttemptContext(context.Background()), config, &Scope{}, nil, session, nil)
+			err := r.readContent(testAttemptContext(context.Background()), config, &Scope{}, r.mediaSource(config, session), nil)
 			require.ErrorIs(t, err, cause)
 			var rows []Entry
 			require.NoError(t, r.db.Order("id").Find(&rows).Error)
 			require.Len(t, rows, 2)
 			for _, row := range rows {
-				require.Equal(t, entity.ScanFinding_SCAN_FINDING_NOT_CHECKED, row.Finding)
-				require.Zero(t, row.CheckedAtNS)
-				require.True(t, row.NeedsHash)
+				require.Equal(t, entity.ScanFinding_SCAN_FINDING_NOT_CHECKED, row.MatchedFinding)
+				require.Zero(t, row.ObservedDetail.GetCheckedAtNs())
+				require.True(t, row.ObservedUnread)
 			}
 		})
 	}
@@ -153,16 +160,13 @@ func TestScanLogicalEndpointStopFindsOnlyActuallyOpenedMember(t *testing.T) {
 	// A definite first-member error may be a finding, but ACP's copied soft-stop cause cannot examine later rows.
 	r := newProgressRunner(t)
 	for index, path := range []string{"first", "later"} {
-		require.NoError(t, r.db.Create(&Entry{Path: path, StorageOrder: []byte{byte(index + 1)}, NeedsHash: true, Finding: entity.ScanFinding_SCAN_FINDING_NOT_CHECKED,
-			Expected: &entity.ExpectedFile{SizeBytes: 1, Sha256: make([]byte, 32)}}).Error)
+		require.NoError(t, r.db.Create(&Entry{Path: path, ObservedOrder: []byte{byte(index + 1)}, ObservedUnread: true, MatchedFinding: entity.ScanFinding_SCAN_FINDING_NOT_CHECKED}).Error)
 	}
 	cause := errors.New("first member header is corrupt")
 	source := &scanEndpointSource{openErr: cause}
 	session := &endpointReadSession{source: source}
-	config := frozenLimits(&Config{Spec: &entity.ScanJobSpec{MediaId: 1,
-		SignaturePolicy: entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ,
-		ResultPolicy:    entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES}})
-	err := r.readContent(testAttemptContext(context.Background()), config, &Scope{}, nil, session, nil)
+	config := tapeScanConfig()
+	err := r.readContent(testAttemptContext(context.Background()), config, &Scope{}, r.mediaSource(config, session), nil)
 	require.ErrorIs(t, err, cause)
 	require.Equal(t, 1, source.opens)
 
@@ -170,10 +174,10 @@ func TestScanLogicalEndpointStopFindsOnlyActuallyOpenedMember(t *testing.T) {
 	var rows []Entry
 	require.NoError(t, r.db.Order("id").Find(&rows).Error)
 	require.Len(t, rows, 2)
-	require.Equal(t, entity.ScanFinding_SCAN_FINDING_UNREADABLE, rows[0].Finding)
-	require.NotZero(t, rows[0].CheckedAtNS)
-	require.False(t, rows[0].NeedsHash)
-	require.Equal(t, entity.ScanFinding_SCAN_FINDING_NOT_CHECKED, rows[1].Finding)
-	require.Zero(t, rows[1].CheckedAtNS)
-	require.True(t, rows[1].NeedsHash)
+	require.Equal(t, entity.ScanFinding_SCAN_FINDING_UNREADABLE, rows[0].MatchedFinding)
+	require.NotZero(t, rows[0].ObservedDetail.GetCheckedAtNs())
+	require.False(t, rows[0].ObservedUnread)
+	require.Equal(t, entity.ScanFinding_SCAN_FINDING_NOT_CHECKED, rows[1].MatchedFinding)
+	require.Zero(t, rows[1].ObservedDetail.GetCheckedAtNs())
+	require.True(t, rows[1].ObservedUnread)
 }

@@ -23,45 +23,39 @@ const (
 )
 
 // ModelJob is the opaque jobs-catalog model used by schema migration and inspection code.
-var ModelJob = &jobCatalogRow{}
+var ModelJob = &jobRow{}
 
 var ErrJobNotFound = errors.New("job not found")
 
 // ErrInvalidRequest marks a request the caller must correct; every service reports it as invalid input.
 var ErrInvalidRequest = errors.New("invalid request")
 
-// jobCatalogRow is the Executor catalog's query projection. Authoritative lifecycle state remains
-// in JobRecord and is copied into a Job snapshot when the catalog row is read.
-type jobCatalogRow struct {
-	ID         int64  `gorm:"primaryKey;autoIncrement;index:idx_executor_id,priority:2"`
-	ExecutorID string `gorm:"type:varchar(128);not null;index:idx_executor_id,priority:1"`
+// jobRow is the Executor catalog's query projection. Authoritative lifecycle state remains in
+// JobRecord and is copied into a Job snapshot when the catalog row is read.
+type jobRow struct {
+	ID         int64          `gorm:"primaryKey;autoIncrement;index:idx_executor_id,priority:2"`
+	ExecutorID string         `gorm:"type:varchar(128);not null;index:idx_executor_id,priority:1"`
+	Kind       entity.JobKind `gorm:"not null;default:0;index:idx_jobs_kind"`
 
 	CreatedAtNS int64                 `gorm:"not null;autoCreateTime:nano" json:"created_at_ns,string"`
 	UpdatedAtNS int64                 `gorm:"not null;autoUpdateTime:nano;index:idx_job_updated_at" json:"updated_at_ns,string"`
 	DeletedAtNS soft_delete.DeletedAt `gorm:"type:bigint;softDelete:nano,DeletedAtField:UpdatedAtNS,DeletedAtFieldUnit:nano;index:idx_job_deleted_at" json:"deleted_at_ns,string"`
-	Revision    int64                 `gorm:"not null;default:0;index:idx_job_revision"`
-	TargetName  string
-	LocationID  int64          `gorm:"index:idx_jobs_location"`
-	MediaID     int64          `gorm:"index:idx_jobs_media"`
-	CatalogKind entity.JobKind `gorm:"not null;default:0;index:idx_jobs_kind"`
+	// Revision counts catalog changes, for listing what changed since a revision.
+	Revision int64 `gorm:"not null;default:0;index:idx_job_revision"`
 }
 
-func (jobCatalogRow) TableName() string {
+func (jobRow) TableName() string {
 	return "jobs"
 }
 
-func (row *jobCatalogRow) snapshot() *Job {
+func (row *jobRow) snapshot() *Job {
 	return &Job{
 		ID:          row.ID,
+		Kind:        row.Kind,
 		CreatedAtNS: row.CreatedAtNS,
 		UpdatedAtNS: row.UpdatedAtNS,
 		DeletedAtNS: int64(row.DeletedAtNS),
 		Revision:    row.Revision,
-		JobTarget: JobTarget{
-			TargetName: row.TargetName,
-			LocationID: row.LocationID,
-			MediaID:    row.MediaID,
-		},
 	}
 }
 
@@ -73,13 +67,14 @@ type Job struct {
 	UpdatedAtNS int64 `json:"updated_at_ns,string"`
 	DeletedAtNS int64 `json:"deleted_at_ns,string"`
 	Revision    int64
-	JobTarget
 
-	Error    string
-	Kind     entity.JobKind
-	Status   entity.JobStatus
-	Priority int64
-	Phase    entity.JobPhase
+	// TargetName names what the Job is about, derived from its own parameters when it is read.
+	TargetName string
+	Error      string
+	Kind       entity.JobKind
+	Status     entity.JobStatus
+	Priority   int64
+	Phase      entity.JobPhase
 	// Checkpoint retains the last published manifest position for runner reconstruction and result
 	// inspection. Admission uses Status; a complete manifest does not make a FAILED Job executable.
 	Checkpoint entity.JobStatus
@@ -90,24 +85,16 @@ func (job *Job) CheckpointState() entity.JobStatus {
 	return job.Checkpoint
 }
 
-// JobTarget is immutable catalog navigation metadata, not execution state.
-type JobTarget struct {
-	TargetName string
-	LocationID int64
-	MediaID    int64
-}
-
 type JobRecord struct {
-	Error    string
 	ID       int64            `gorm:"primaryKey;autoIncrement:false;check:id = 1"`
-	Kind     entity.JobKind   `gorm:"not null"`
 	Status   entity.JobStatus `gorm:"not null"`
 	Priority int64            `gorm:"not null"`
+	Error    string
+	// Checkpoint retains the manifest position across a failed or stopped attempt.
+	Checkpoint entity.JobStatus
 
 	LatestAttemptStartedAtNS  *int64 `json:"latest_attempt_started_at_ns,string,omitempty"`
 	LatestAttemptFinishedAtNS *int64 `json:"latest_attempt_finished_at_ns,string,omitempty"`
-	// Checkpoint retains the manifest position across a failed or stopped attempt.
-	Checkpoint entity.JobStatus
 }
 
 type JobPage struct {
@@ -132,12 +119,6 @@ func (job *Job) ToEntity() *entity.Job {
 	}
 	if job.TargetName != "" {
 		value.TargetName = proto.String(job.TargetName)
-	}
-	if job.LocationID != 0 {
-		value.LocationId = proto.Int64(job.LocationID)
-	}
-	if job.MediaID != 0 {
-		value.MediaId = proto.Int64(job.MediaID)
 	}
 	return value
 }
@@ -200,14 +181,14 @@ func (e *Executor) deleteJob(ctx context.Context, id int64) error {
 	// Publish the tombstone and its polling revision in one catalog transaction.
 	if err := e.withNextJobRevision(func(revision int64) (bool, error) {
 		err := resource.WriteTransaction(e.db.WithContext(ctx), func(tx *gorm.DB) error {
-			updated := tx.Model(&jobCatalogRow{}).Where("id = ?", id).Update("revision", revision)
+			updated := tx.Model(&jobRow{}).Where("id = ?", id).Update("revision", revision)
 			if updated.Error != nil {
 				return updated.Error
 			}
 			if updated.RowsAffected != 1 {
 				return ErrJobNotFound
 			}
-			deleted := tx.Delete(&jobCatalogRow{}, id)
+			deleted := tx.Delete(&jobRow{}, id)
 			if deleted.Error != nil {
 				return deleted.Error
 			}
@@ -230,7 +211,7 @@ func (e *Executor) MGetJob(ctx context.Context, ids ...int64) (map[int64]*Job, e
 	}
 
 	// Load catalog rows in one query, then hydrate each local Job DB.
-	rows := make([]*jobCatalogRow, 0, len(ids))
+	rows := make([]*jobRow, 0, len(ids))
 	if err := e.readDB().WithContext(ctx).Where("id IN ?", ids).Find(&rows).Error; err != nil {
 		return nil, fmt.Errorf("query job catalog failed, %w", err)
 	}
@@ -263,9 +244,6 @@ func (e *Executor) ListJob(ctx context.Context, filter *entity.JobFilter) (*JobP
 	if filter == nil {
 		filter = &entity.JobFilter{}
 	}
-	if (filter.LocationId != nil && *filter.LocationId <= 0) || (filter.MediaId != nil && *filter.MediaId <= 0) {
-		return nil, fmt.Errorf("Job target IDs must be positive")
-	}
 	if filter.Kind != nil {
 		if _, valid := entity.JobKind_name[int32(*filter.Kind)]; !valid || *filter.Kind == entity.JobKind_JOB_KIND_UNSPECIFIED {
 			return nil, fmt.Errorf("invalid Job kind filter")
@@ -273,9 +251,6 @@ func (e *Executor) ListJob(ctx context.Context, filter *entity.JobFilter) (*JobP
 	}
 	if filter.ChangedAfterRevision != nil {
 		return e.listChangedJobs(ctx, filter)
-	}
-	if filter.BeforeId != nil && filter.Offset != nil {
-		return nil, fmt.Errorf("Job listing cannot combine before_id and offset")
 	}
 
 	// Freeze initial pagination at one valid catalog revision.
@@ -293,17 +268,14 @@ func (e *Executor) ListJob(ctx context.Context, filter *entity.JobFilter) (*JobP
 
 	// Read only one catalog page before hydrating the matching Job DBs.
 	query := e.readDB().WithContext(ctx).Where("revision > 0 AND revision <= ?", snapshot).Order("id DESC")
-	query = filterJobTarget(query, filter)
+	query = filterJobKind(query, filter)
 	if filter.BeforeId != nil {
 		if *filter.BeforeId <= 0 {
 			return nil, fmt.Errorf("Job listing before_id must be positive")
 		}
 		query = query.Where("id < ?", *filter.BeforeId)
 	}
-	if filter.Offset != nil && *filter.Offset > 0 {
-		query = query.Offset(int(*filter.Offset))
-	}
-	var rows []*jobCatalogRow
+	var rows []*jobRow
 	if err := query.Limit(limit + 1).Find(&rows).Error; err != nil {
 		return nil, fmt.Errorf("list job catalog failed, %w", err)
 	}
@@ -320,7 +292,7 @@ func (e *Executor) ListJob(ctx context.Context, filter *entity.JobFilter) (*JobP
 
 func (e *Executor) listChangedJobs(ctx context.Context, filter *entity.JobFilter) (*JobPage, error) {
 	// Incremental polling returns tombstones and cannot apply state stored in a removed Job Bundle.
-	if filter.Offset != nil || filter.BeforeId != nil || filter.SnapshotRevision != nil {
+	if filter.BeforeId != nil || filter.SnapshotRevision != nil {
 		return nil, fmt.Errorf("changed Job listing supports only a revision cursor and limit")
 	}
 	if *filter.ChangedAfterRevision < 0 {
@@ -335,8 +307,8 @@ func (e *Executor) listChangedJobs(ctx context.Context, filter *entity.JobFilter
 	query := e.readDB().WithContext(ctx).Unscoped().
 		Where("revision > ?", *filter.ChangedAfterRevision).
 		Order("revision ASC, id ASC").Limit(limit + 1)
-	query = filterJobTarget(query, filter)
-	var rows []*jobCatalogRow
+	query = filterJobKind(query, filter)
+	var rows []*jobRow
 	if err := query.Find(&rows).Error; err != nil {
 		return nil, fmt.Errorf("list changed Job catalog failed, %w", err)
 	}
@@ -362,15 +334,9 @@ func (e *Executor) listChangedJobs(ctx context.Context, filter *entity.JobFilter
 	return &JobPage{Jobs: jobs, Revision: revision, HasMore: hasMore}, nil
 }
 
-func filterJobTarget(query *gorm.DB, filter *entity.JobFilter) *gorm.DB {
-	if filter.LocationId != nil {
-		query = query.Where("id IN (SELECT job_id FROM job_properties WHERE `key` = ? AND value = ?)", JobPropertyLocation, *filter.LocationId)
-	}
-	if filter.MediaId != nil {
-		query = query.Where("id IN (SELECT job_id FROM job_properties WHERE `key` = ? AND value = ?)", JobPropertyMedia, *filter.MediaId)
-	}
+func filterJobKind(query *gorm.DB, filter *entity.JobFilter) *gorm.DB {
 	if filter.Kind != nil {
-		query = query.Where("catalog_kind = ?", *filter.Kind)
+		query = query.Where("kind = ?", *filter.Kind)
 	}
 	return query
 }
@@ -384,7 +350,7 @@ func (e *Executor) hydrateJobs(ctx context.Context, jobs []*Job) error {
 	return nil
 }
 
-func jobSnapshots(rows []*jobCatalogRow) []*Job {
+func jobSnapshots(rows []*jobRow) []*Job {
 	jobs := make([]*Job, 0, len(rows))
 	for _, row := range rows {
 		jobs = append(jobs, row.snapshot())
@@ -407,10 +373,12 @@ func (e *Executor) hydrateJob(ctx context.Context, job *Job) error {
 		return fmt.Errorf("read Job DB failed, id=%d, %w", job.ID, err)
 	}
 	job.Error = record.Error
-	job.Kind = record.Kind
 	job.Status = record.Status
 	job.Priority = record.Priority
 	job.Checkpoint = record.Checkpoint
+	if facts, registered := jobFactsOf(job.Kind); registered && facts.TargetName != nil {
+		job.TargetName = facts.TargetName(ctx, e, db)
+	}
 	return nil
 }
 
@@ -477,11 +445,16 @@ func (e *Executor) cleanupFailedJob(ctx context.Context, jobID int64) error {
 	if err := os.RemoveAll(e.jobWorkPath(jobID)); err != nil {
 		result = errors.Join(result, fmt.Errorf("remove failed Job bundle, id=%d, %w", jobID, err))
 	}
-	if err := e.db.WithContext(ctx).Where("job_id = ?", jobID).Delete(&JobProperty{}).Error; err != nil {
-		result = errors.Join(result, fmt.Errorf("remove failed Job properties, id=%d, %w", jobID, err))
-	}
-	if err := e.db.WithContext(ctx).Unscoped().Delete(&jobCatalogRow{}, jobID).Error; err != nil {
+	if err := e.db.WithContext(ctx).Unscoped().Delete(&jobRow{}, jobID).Error; err != nil {
 		result = errors.Join(result, fmt.Errorf("remove failed Job catalog entry, id=%d, %w", jobID, err))
 	}
 	return result
+}
+
+// publishJobProjection makes a Job's durable change visible to catalog readers under a new revision.
+func (e *Executor) publishJobProjection(ctx context.Context, jobID int64) error {
+	return e.withNextJobRevision(func(revision int64) (bool, error) {
+		result := e.db.WithContext(ctx).Model(&jobRow{}).Where("id = ?", jobID).Update("revision", revision)
+		return result.RowsAffected > 0, result.Error
+	})
 }

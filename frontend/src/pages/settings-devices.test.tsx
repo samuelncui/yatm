@@ -1,9 +1,18 @@
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { beforeEach, expect, it, vi } from "vitest";
 import { render, renderPage } from "@/state/test-render";
-import { DeviceSettings, InspectDeviceResponse, SettingsValue, TapeDeviceReport, TapeReadOrder, TapeReadParameters, TapeRecordMode } from "@/entity";
+import {
+  CompressionLevel,
+  DeviceSettings,
+  InspectDeviceResponse,
+  SettingsValue,
+  TapeDeviceReport,
+  TapeReadOrder,
+  TapeReadParameters,
+  TapeRecordMode,
+} from "@/entity";
 const { get, update, listDevices, inspectDevice } = vi.hoisted(() => ({ get: vi.fn(), update: vi.fn(), listDevices: vi.fn(), inspectDevice: vi.fn() }));
 vi.mock("@/api", () => ({ settingsCli: { get, update }, mediaCli: { listDevices, inspectDevice } }));
 import { DeviceSettingsBrowser } from "./settings-devices";
@@ -20,7 +29,7 @@ const value = () =>
               tape: {
                 readOrder: TapeReadOrder.UNSPECIFIED,
                 defaultFormat: "ltfs_v1",
-                tarWriteOptions: { recordBytes: 262144 },
+                tarFormat: { recordBytes: 262144 },
                 readParameters: [],
               },
             },
@@ -82,7 +91,7 @@ it("retains inactive tar settings and explicit false without hardware access on 
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   await screen.findByText("Settings saved.");
   const saved = update.mock.calls[0][0].value.value.device;
-  expect(saved.devices[0].options.tape.tarWriteOptions).toEqual({ recordBytes: 524288 });
+  expect(saved.devices[0].options.tape.tarFormat).toEqual({ recordBytes: 524288 });
   expect(saved.devices[1].device).toBe("removed");
   expect(inspectDevice).not.toHaveBeenCalled();
 });
@@ -193,7 +202,7 @@ it.each([undefined, 0, 5, 30, 4294967295])("saves capacity polling %s with optio
   expect(settings.devices[0].options.tape).toMatchObject({
     readOrder: TapeReadOrder.UNSPECIFIED,
     defaultFormat: "ltfs_v1",
-    tarWriteOptions: { recordBytes: 524288 },
+    tarFormat: { recordBytes: 524288 },
   });
   expect(settings.devices[1].options.tape.capacityPollIntervalSeconds).toBeUndefined();
   expect(settings.devices[1].options.tape.defaultFormat).toBe("tar_pax_v1");
@@ -634,7 +643,7 @@ it("offers exactly Fixed and Variable record modes, shows unset as Variable and 
   await userEvent.click(screen.getByRole("option", { name: "Fixed" }));
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   await screen.findByText("Settings saved.");
-  expect(update.mock.calls[0][0].value.value.device.devices[0].options.tape.tarWriteOptions).toEqual({
+  expect(update.mock.calls[0][0].value.value.device.devices[0].options.tape.tarFormat).toEqual({
     recordMode: TapeRecordMode.FIXED,
     recordBytes: 262144,
   });
@@ -745,4 +754,75 @@ it("edits a built-in line into a configured set and Reset returns the built-in l
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   await screen.findByText("Settings saved.");
   expect(savedParameters(1)).toEqual([]);
+});
+it("saves a Disc device's read-back setting, which starts on", async () => {
+  listDevices.mockReturnValue({
+    response: Promise.resolve({
+      devices: [
+        { device: "drive", kind: 1, busy: false, detail: "" },
+        { device: "/dev/sr0", kind: 2, busy: false, detail: "" },
+      ],
+    }),
+  });
+  renderPage(<DeviceSettingsBrowser />);
+  await screen.findByText(/Tar settings are inactive for LTFS/);
+  await userEvent.click(screen.getByRole("combobox", { name: "Device" }));
+  await userEvent.click(screen.getByRole("option", { name: "/dev/sr0" }));
+
+  // A Disc device shows only its read-back setting, on until it is saved off.
+  const readBack = await screen.findByRole("checkbox", { name: "Read back after burning" });
+  expect(readBack).toBeChecked();
+  expect(screen.queryByRole("combobox", { name: "Default Tape format" })).not.toBeInTheDocument();
+  await userEvent.click(readBack);
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByText("Settings saved.");
+  const devices = update.mock.calls[0][0].value.value.device.devices;
+  expect(devices.find((entry: { device: string }) => entry.device === "/dev/sr0").options).toEqual({ oneofKind: "disc", disc: { readBack: false } });
+  expect(inspectDevice).not.toHaveBeenCalled();
+});
+
+it("shows the built-in Compression values, saves only the fields changed and resets each to built-in", async () => {
+  const stored = value();
+  if (stored.value.oneofKind === "device") {
+    stored.value.device.builtinCompression = {
+      enabled: false,
+      algorithm: "zstd",
+      level: CompressionLevel.DEFAULT,
+      workers: 8,
+    };
+  }
+  get.mockReturnValue({ response: Promise.resolve({ value: stored }) });
+  renderPage(<DeviceSettingsBrowser />);
+  await screen.findByText(/Tar settings are inactive for LTFS/);
+  await userEvent.click(screen.getByRole("button", { name: /Compression/ }));
+  const enabled = screen.getByRole("checkbox", { name: "Compression" });
+  expect(enabled).not.toBeChecked();
+  expect(screen.getByRole("combobox", { name: "Algorithm" })).toHaveTextContent("Zstandard");
+  expect(screen.getByRole("combobox", { name: "Level" })).toHaveTextContent("Default");
+  expect(screen.getByRole("spinbutton", { name: "Workers" })).toHaveAttribute("placeholder", "8");
+  expect(screen.getByRole("button", { name: "Reset Compression to built-in" })).toBeDisabled();
+
+  // An invalid worker count blocks Save; a valid one is stored beside the other changed fields only.
+  await userEvent.click(enabled);
+  await userEvent.click(screen.getByRole("combobox", { name: "Algorithm" }));
+  await userEvent.click(screen.getByRole("option", { name: "LZ4" }));
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Workers" }), { target: { value: "300" } });
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(update).not.toHaveBeenCalled();
+  expect(screen.getByText("Workers must be a whole number between 1 and 256.")).toBeVisible();
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Workers" }), { target: { value: "2" } });
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByText("Settings saved.");
+  const tape = update.mock.calls[0][0].value.value.device.devices[0].options.tape;
+  expect(tape.compression).toEqual({ enabled: true, algorithm: "lz4", workers: 2 });
+
+  // Reset returns a field to absent, and the last reset leaves no Compression message.
+  for (const label of ["Compression", "Algorithm", "Workers"]) {
+    await userEvent.click(screen.getByRole("button", { name: `Reset ${label} to built-in` }));
+  }
+  expect(screen.getByRole("checkbox", { name: "Compression" })).not.toBeChecked();
+  expect(screen.getByRole("combobox", { name: "Algorithm" })).toHaveTextContent("Zstandard");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+  expect(update.mock.calls[1][0].value.value.device.devices[0].options.tape.compression).toBeUndefined();
 });

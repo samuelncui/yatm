@@ -153,7 +153,7 @@ Require a passed report for the selected case, with both FORMAT and APPEND parti
 3. The final APPEND Index must retain every earlier file and its extents on both partitions.
    Earlier Positions and Media ID remain unchanged; new Positions match the final Index.
 4. Restore all selected files and compare actual output hashes and sizes with the sources.
-   Verify reads every recorded copy and publishes matching findings and healthy observations.
+   A Media Scan reads every recorded copy, reports matching findings and, once applied, healthy observations.
 
 Preview acceptance resolves the PNG through its frozen Archive content signature. An Archive
 selection can have a saved version without a known current Location signature; the saved identity
@@ -171,8 +171,8 @@ Stages share one isolated installation and the controller's existing state:
 
 | Stage | Work and completion boundary |
 | --- | --- |
-| `prepare` | Fresh installation, deterministic sources, prepared Archive/Preview Jobs and byte-preserving Preview evidence; no Tape operation |
-| `baseline` | PT-01..05: inspection, FORMAT, reload, barcode refusal, APPEND and final Index/Position/Preview checks |
+| `prepare` | Fresh installation, deterministic sources and the prepared FORMAT Archive Job; no Tape operation |
+| `baseline` | PT-01..05: inspection, FORMAT, the companion Preview Scan that follows the completed Archive, reload, barcode refusal, APPEND and final Index/Position/Preview checks |
 | `restore` | PT-06: start the same stopped installation, restore both Archives, verify bytes and storage order |
 | `performance-prepare` | Fresh separate installation, ordinary-placement setup Archive and capacity/performance observation helpers; no Tape operation |
 | `performance-format` | FORMAT the setup Archive, eject and validate its final Index and Positions |

@@ -177,7 +177,7 @@ func TestRestoreOutputCreationResolvesConflictsAtWriteTime(t *testing.T) {
 	require.Equal(t, "Unforged/CONFLICT/name.txt", loadTestCopyCandidate(t, runner, &copy).TargetPath)
 
 	// Creation reports the existing name and persists the conflict name it actually created.
-	restored := "Unforged/CONFLICT/" + library.RestoredName("name.txt", copy.ItemID)
+	restored := "Unforged/CONFLICT/" + entity.NumberedName("name.txt", 1)
 	_, items := claimTestOutputs(t, runner, media.ID)
 	require.Len(t, items, 1)
 	require.Equal(t, []string{runner.restoreTarget(restored)}, items[0].Targets())
@@ -187,7 +187,7 @@ func TestRestoreOutputCreationResolvesConflictsAtWriteTime(t *testing.T) {
 	var output File
 	require.NoError(t, runner.db.First(&output, copy.ItemID).Error)
 	require.Equal(t, restored, output.Path)
-	require.Equal(t, media.ID, output.ReadMediaID)
+	require.Equal(t, media.ID, output.OutputReadMediaID)
 
 	// Another preparation and attempt keep the claimed path and its empty output.
 	config := new(Config)
@@ -256,7 +256,7 @@ func TestRestoreOutputCreationReusesDirectoriesAndRejectsKindConflicts(t *testin
 			// Existing directories are reused; a directory at the file name is a conflict.
 			want := fixture.want
 			if want == "restored" {
-				want = library.RestoredName("file.txt", copy.ItemID)
+				want = entity.NumberedName("file.txt", 1)
 			}
 			_, items := claimTestOutputs(t, runner, media.ID)
 			require.Len(t, items, 1)
@@ -331,7 +331,7 @@ func TestRestoreReservationsRespectCaseInsensitiveDestination(t *testing.T) {
 			} else {
 				// An equivalent existing name is reported as EEXIST and receives the conflict name.
 				require.NoError(t, desiredErr)
-				want := path.Join(path.Dir(candidates[1].TargetPath), library.RestoredName(path.Base(candidates[1].TargetPath), outputs[1].ItemID))
+				want := path.Join(path.Dir(candidates[1].TargetPath), entity.NumberedName(path.Base(candidates[1].TargetPath), 1))
 				require.Equal(t, want, outputs[1].Path)
 			}
 			firstOutput, err := os.Stat(firstTarget)

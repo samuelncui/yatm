@@ -13,7 +13,6 @@ const (
 	pageCursorVersion         = byte(1)
 	tagCursorKind             = byte(2)
 	fileListCursorKind        = byte(5)
-	identicalGroupCursorKind  = byte(6)
 	identicalMemberCursorKind = byte(7)
 	pageCursorPrefix          = 2 + 16 + 8
 	maxPageCursorSize         = 4096

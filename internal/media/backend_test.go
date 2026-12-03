@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"syscall"
 	"testing"
 
 	"github.com/samuelncui/acp"
+	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/device/tape"
 	"github.com/stretchr/testify/require"
 )
 
@@ -23,6 +26,8 @@ type testContentTarget struct{}
 func (testContentTarget) Open(context.Context, acp.ContentMetadata) (acp.ContentWriter, error) {
 	return nil, nil
 }
+
+func (testContentTarget) Position() (*entity.StoragePosition, *int64) { return nil, nil }
 
 func TestReferencesRequireExactlyOneVariant(t *testing.T) {
 	// The native and endpoint variants are mutually exclusive at resolution.
@@ -54,5 +59,50 @@ func TestIsTargetNoSpace(t *testing.T) {
 	}
 	for _, err := range []error{nil, errors.New("other"), syscall.EIO} {
 		require.False(t, IsTargetNoSpace(err), err)
+	}
+}
+
+func TestCapabilitiesForProfile(t *testing.T) {
+	// One source derives each kind's access and whether its content can change in place and carry
+	// a signature cache: Tapes and Discs cannot, Volumes can.
+	for _, tc := range []struct {
+		name    string
+		profile *entity.MediaProfile
+		want    Capabilities
+	}{
+		{"Tape", entity.NewTapeProfile(nil, ""), Capabilities{Read: AccessSequential, Write: AccessSequential}},
+		{"Disc", entity.NewDiscProfile(""), Capabilities{Read: AccessRandom, Write: AccessSequential}},
+		{"HDD Volume", entity.NewVolumeProfile("", false),
+			Capabilities{Read: AccessConcurrentRandom, Write: AccessConcurrentRandom, Mutable: true, SignatureCache: true}},
+		{"HM-SMR Volume", entity.NewVolumeProfile("", true),
+			Capabilities{Read: AccessConcurrentRandom, Write: AccessSequential, Mutable: true, SignatureCache: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			capabilities, err := CapabilitiesForProfile(tc.profile)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, capabilities)
+			converted := capabilities.ToEntity()
+			require.Equal(t, accessToEntity(tc.want.Read), converted.Read)
+			require.Equal(t, accessToEntity(tc.want.Write), converted.Write)
+			require.Equal(t, tc.want.Mutable, converted.Mutable)
+			require.Equal(t, tc.want.SignatureCache, converted.SignatureCache)
+		})
+	}
+}
+
+func TestReadFailureClassification(t *testing.T) {
+	for _, err := range []error{syscall.ENODEV, syscall.ENXIO, tape.ErrUncertain, tape.ErrOwnershipUnknown, tape.ErrBusy,
+		ErrReadUnavailable} {
+		if !IsReadUnavailable(fmt.Errorf("wrapped, %w", err)) {
+			t.Errorf("IsReadUnavailable(%v) = false", err)
+		}
+	}
+	for _, err := range []error{syscall.EIO, os.ErrNotExist, os.ErrPermission} {
+		if IsReadUnavailable(err) {
+			t.Errorf("IsReadUnavailable(%v) = true", err)
+		}
+	}
+	if !IsReadIOError(syscall.EIO) || IsReadIOError(os.ErrNotExist) || IsReadIOError(&tape.CommandError{Sense: tape.Sense{Key: 4}}) {
+		t.Error("IsReadIOError classifies EIO, missing files or hardware errors wrongly")
 	}
 }

@@ -34,8 +34,8 @@ func setupMeasureAPI(t *testing.T) (*API, *gorm.DB) {
 	db := resourcetest.OpenCatalog(t)
 	lib := library.New(db)
 	require.NoError(t, lib.AutoMigrate())
-	exe := executor.New(db, lib, nil, executor.Paths{Access: []executor.AccessRange{{Root: root}}, Work: filepath.Join(root, "work")}, executor.Scripts{}, nil)
-	return New(lib, exe), db
+	exe := executor.New(db, lib, nil, nil, executor.Paths{Access: []executor.AccessRange{{Root: root}}, Work: filepath.Join(root, "work")}, executor.Scripts{}, nil)
+	return New(lib, exe, nil), db
 }
 
 func (s *measureTestStream) Context() context.Context { return s.ctx }

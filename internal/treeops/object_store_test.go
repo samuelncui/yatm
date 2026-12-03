@@ -6,7 +6,6 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
-	"strings"
 	"testing"
 
 	"github.com/samuelncui/yatm/internal/resource"
@@ -14,12 +13,9 @@ import (
 )
 
 // The fake stores flat object keys. Directory rows are virtual prefix observations,
-// their IDs are not inode numbers, and moving a prefix has no native primitive.
+// their IDs are not inode numbers.
 type objectStore struct {
-	nodes       map[string]Node
-	beforeApply func(Primitive)
-	applied     []Primitive
-	pages       int
+	nodes map[string]Node
 }
 
 func objectRef(key string, directory bool) string {
@@ -52,7 +48,6 @@ func (s *objectStore) WalkChildren(ctx context.Context, node Node, visit func(No
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		s.pages++
 		var refs []string
 		for ref, candidate := range s.nodes {
 			if candidate.Parent == node.Ref && ref > cursor {
@@ -89,12 +84,6 @@ func (s *objectStore) ResolveChild(_ context.Context, parent Node, name string, 
 
 func (s *objectStore) ApplyPrimitive(_ context.Context, p Primitive) (Receipt, error) {
 	// A fake conditional write fails if a concurrent object appears; it never overwrites.
-	if s.beforeApply != nil {
-		s.beforeApply(p)
-	}
-	if p.Kind == Move && p.Source.Directory {
-		return Receipt{}, fmt.Errorf("native prefix move is unsupported")
-	}
 	if p.Kind == Move || p.Kind == Mkdir {
 		if _, found := s.nodes[p.Target.Ref]; found {
 			return Receipt{}, fmt.Errorf("conditional target conflict")
@@ -121,7 +110,6 @@ func (s *objectStore) ApplyPrimitive(_ context.Context, p Primitive) (Receipt, e
 	if p.Kind == Move {
 		delete(s.nodes, p.Source.Ref)
 	}
-	s.applied = append(s.applied, p)
 	return Receipt{Node: target, Changed: true}, nil
 }
 
@@ -135,59 +123,4 @@ func objectEngine(t *testing.T, store *objectStore) *Engine {
 	engine, err := New(context.Background(), db, store, Options{}, nil)
 	require.NoError(t, err)
 	return engine
-}
-
-func TestObjectStorageContractUsesCommonPagedMerge(t *testing.T) {
-	// The source contains an object and a virtual prefix sharing the same display name.
-	s := &objectStore{nodes: make(map[string]Node)}
-	s.add("", true)
-	s.add("from", true)
-	s.add("to", true)
-	s.add("from/a", false)
-	s.add("from/a", true)
-	s.add("from/a/child", false)
-	s.add("from/b", false)
-	s.add("from/c", false)
-	e := objectEngine(t, s)
-	require.NoError(t, e.Prepare(context.Background(), Request{Kind: Move, Sources: []string{"prefix:from"}, Destination: "prefix:to"}))
-	var outcomes []Result
-	require.NoError(t, e.Run(context.Background(), func(result Result) error { outcomes = append(outcomes, result); return nil }))
-
-	// Prefix moves are decomposed, object identities stay independent, and all pages are consumed.
-	require.Greater(t, s.pages, 2)
-	for _, result := range outcomes {
-		require.Equal(t, Succeeded, result.Outcome, result.Error)
-	}
-	for _, ref := range []string{"object:to/from/a", "prefix:to/from/a", "object:to/from/a/child", "object:to/from/c"} {
-		require.Contains(t, s.nodes, ref)
-	}
-	require.NotContains(t, s.nodes, "prefix:from")
-	for _, primitive := range s.applied {
-		require.False(t, primitive.Kind == Move && primitive.Source.Directory)
-	}
-}
-
-func TestObjectConditionalConflictPreservesPartialResults(t *testing.T) {
-	s := &objectStore{nodes: make(map[string]Node)}
-	s.add("", true)
-	s.add("from", true)
-	s.add("to", true)
-	s.add("from/a", false)
-	s.add("from/b", false)
-	e := objectEngine(t, s)
-	require.NoError(t, e.Prepare(context.Background(), Request{Kind: Move, Sources: []string{"prefix:from"}, Destination: "prefix:to"}))
-	s.beforeApply = func(p Primitive) {
-		if p.Kind == Move && strings.HasSuffix(p.Source.Ref, "/b") {
-			s.add("to/from/b", false)
-		}
-	}
-	var outcomes []Result
-	require.NoError(t, e.Run(context.Background(), func(result Result) error { outcomes = append(outcomes, result); return nil }))
-
-	// The first object remains moved, the raced object stays at source, and the prefix is not deleted.
-	require.Contains(t, s.nodes, "object:to/from/a")
-	require.Contains(t, s.nodes, "object:from/b")
-	require.Contains(t, s.nodes, "prefix:from")
-	require.Equal(t, Failed, outcomes[len(outcomes)-2].Outcome)
-	require.Equal(t, Unprocessed, outcomes[len(outcomes)-1].Outcome)
 }

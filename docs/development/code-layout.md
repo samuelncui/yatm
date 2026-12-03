@@ -24,8 +24,9 @@ moving passive structs into a separate package only adds navigation and dependen
 
 Persistence hooks never assemble presentation state. Queries explicitly load the projection or
 snapshot they promise, so production behavior does not depend on callers remembering to disable an
-ORM hook. The process composition root creates the Settings module, and attempt admission freezes the
-validated effective settings used by a runner.
+ORM hook. The process composition root (`internal/server`, which `cmd/httpd` and the Demo run) creates and migrates the Settings module and passes it
+to the Executor and the API; the Library receives only a reader of its own Library group. Attempt
+admission freezes the validated effective settings used by a runner.
 
 ## Test Ownership
 

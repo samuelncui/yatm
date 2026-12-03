@@ -20,30 +20,26 @@ func timestampSnapshot(t *testing.T, stamp int64) (*Library, []byte) {
 	// Seed every persisted instant with the same exact value, including explicit zero clocks.
 	db, lib := newTestLibrary(t)
 	insert := db.Session(&gorm.Session{NowFunc: func() time.Time { return time.Unix(0, stamp) }})
-	file := &File{ID: 7, Name: "content", CreatedAtNS: stamp, UpdatedAtNS: stamp}
+	file := &File{ID: 7, Name: "content", UpdatedAtNS: stamp}
 	require.NoError(t, createFileRow(insert, file))
 	location := &Location{ID: 5, Name: "source", ExecutorID: "local", RootPath: t.TempDir(),
 		Config:      &entity.LocationConfig{Ignore: &entity.IgnoreRules{Format: "gitignore"}},
-		CreatedAtNS: stamp, UpdatedAtNS: stamp, LastSyncAtNS: stamp}
+		CreatedAtNS: stamp}
 	require.NoError(t, insert.Create(location).Error)
-	media := testTapeMedia("NS0001", TapeFormatLTFSV0)
+	media := testTapeMedia("NS0001")
 	media.ID, media.CreatedAtNS = 3, stamp
 	require.NoError(t, insert.Create(media).Error)
 	require.NoError(t, insert.Create(&Position{ID: 11, MediaID: media.ID, Path: file.Name,
-		MtimeNS: stamp, WrittenAtNS: stamp, CheckedAtNS: stamp}).Error)
+		FileDetail: &entity.PositionFile{MtimeNs: stamp}, HealthDetail: &entity.PositionHealthDetail{CheckedAtNs: stamp}, WrittenAtNS: stamp}).Error)
 	require.NoError(t, insert.Create(&FileLocation{FileID: file.ID, LocationID: location.ID,
 		Path: file.Name, Mode: 0644, MtimeNS: stamp}).Error)
-	require.NoError(t, insert.Create(&FileTrackingKey{FileID: file.ID, LocationID: location.ID,
-		Kind: TrackingNative, Scope: "local:1", KeyValue: []byte("1"), ObservedAtNS: stamp,
-		Details: TrackingDetails{BirthNS: stamp}}).Error)
+	require.NoError(t, insert.Create(&FileTrackingKey{FileID: file.ID,
+		Kind: TrackingNative, Scope: "local:1", KeyValue: NativeKeyValue(1, stamp, 0)}).Error)
 	version := &FileVersion{ID: 13, FileID: file.ID, Signature: []byte("saved"), MtimeNS: stamp}
 	if stamp != 0 {
 		version.FirstArchivedAtNS, version.LastArchivedAtNS = &stamp, &stamp
 	}
 	require.NoError(t, insert.Create(version).Error)
-	if stamp != 0 {
-		require.NoError(t, insert.Create(&FileVersionArchive{VersionID: version.ID, ArchivedAtNS: stamp}).Error)
-	}
 
 	// Export through the public snapshot owner, including the complete Location group.
 	var snapshot bytes.Buffer
@@ -65,13 +61,12 @@ func assertTimestampRows(t *testing.T, lib *Library, stamp int64) {
 		}
 	}
 	for table, columns := range map[string][]string{
-		"files":              {"created_at_ns", "updated_at_ns"},
-		"locations":          {"created_at_ns", "updated_at_ns", "last_sync_at_ns"},
-		"media":              {"created_at_ns"},
-		"positions":          {"mtime_ns", "written_at_ns", "checked_at_ns"},
-		"file_locations":     {"mtime_ns"},
-		"file_tracking_keys": {"observed_at_ns"},
-		"file_versions":      {"mtime_ns", "first_archived_at_ns", "last_archived_at_ns"},
+		"files":          {"updated_at_ns"},
+		"locations":      {"created_at_ns"},
+		"media":          {"created_at_ns"},
+		"positions":      {"written_at_ns"},
+		"file_locations": {"mtime_ns"},
+		"file_versions":  {"mtime_ns"},
 	} {
 		for _, column := range columns {
 			var value struct {
@@ -102,7 +97,9 @@ func assertTimestampRows(t *testing.T, lib *Library, stamp int64) {
 	// Embedded native birth time is JSON text; stats retain optional unknown write time.
 	var tracking FileTrackingKey
 	require.NoError(t, lib.db.First(&tracking).Error)
-	require.Equal(t, stamp, tracking.Details.BirthNS)
+	_, birthNS, _, ok := SplitNativeKeyValue(tracking.KeyValue)
+	require.True(t, ok)
+	require.Equal(t, stamp, birthNS)
 	stats, err := lib.GetMediaStats(context.Background(), 3)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, stats.FileCount)
@@ -144,24 +141,10 @@ func TestLibraryNanosecondRoundTrip(t *testing.T) {
 					continue
 				}
 				require.NoError(t, json.Unmarshal(record.Data, &fields))
-				if record.Type == recordTypeTracking {
-					var details map[string]json.RawMessage
-					require.NoError(t, json.Unmarshal(fields["details"], &details))
-					for name, value := range details {
-						fields[name] = value
-					}
-					if stamp == 0 {
-						require.NotContains(t, fields, "birth_ns")
-					}
-				}
 				for name, value := range fields {
 					if len(name) > 3 && name[len(name)-3:] == "_ns" {
 						require.Equal(t, strconv.Quote(strconv.FormatInt(stamp, 10)), string(value), record.Type+"."+name)
 					}
-				}
-				if record.Type == recordTypeFileVersion && stamp == 0 {
-					require.NotContains(t, fields, "first_archived_at_ns")
-					require.NotContains(t, fields, "last_archived_at_ns")
 				}
 			}
 		})
@@ -178,7 +161,6 @@ func TestLibraryNanosecondAutoTimestamps(t *testing.T) {
 	require.NoError(t, lib.SaveFile(ctx, file))
 	location := locationTestSource(t, lib)
 	created := now.UnixNano()
-	require.Equal(t, created, file.CreatedAtNS)
 	require.Equal(t, created, location.CreatedAtNS)
 	now = now.Add(time.Nanosecond)
 	file.Note = "changed"
@@ -186,9 +168,7 @@ func TestLibraryNanosecondAutoTimestamps(t *testing.T) {
 	location.Name = "renamed"
 	_, err := lib.UpdateLocation(ctx, location)
 	require.NoError(t, err)
-	require.Equal(t, created, file.CreatedAtNS)
 	require.Equal(t, now.UnixNano(), file.UpdatedAtNS)
-	require.Equal(t, now.UnixNano(), location.UpdatedAtNS)
 	projected, err := lib.GetFile(ctx, file.ID)
 	require.NoError(t, err)
 	require.Equal(t, now.UnixNano(), projected.ModTime.UnixNano())
@@ -273,7 +253,7 @@ func TestLibraryNanosecondArchiveEndpoints(t *testing.T) {
 func TestLibraryNanosecondHealthAndUnknownTimes(t *testing.T) {
 	// A checked pre-epoch instant is present; zero is the established absent-check sentinel.
 	db, lib := newTestLibrary(t)
-	media, err := lib.CommitMedia(context.Background(), testTapeMedia("NS0001", TapeFormatLTFSV0), mediaFileSource(
+	media, err := lib.CommitMedia(context.Background(), testTapeMedia("NS0001"), mediaFileSource(
 		&MediaFile{Path: "directory/known", ModTime: time.Unix(0, -1), WriteTime: time.Unix(0, -1),
 			Hash: bytes.Repeat([]byte{1}, 32), CheckedAtNS: -1},
 		&MediaFile{Path: "directory/unknown"},
@@ -281,8 +261,8 @@ func TestLibraryNanosecondHealthAndUnknownTimes(t *testing.T) {
 	require.NoError(t, err)
 	var position Position
 	require.NoError(t, db.Where("path = ?", "directory/known").First(&position).Error)
-	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_HEALTHY, position.Health)
-	require.EqualValues(t, -1, position.CheckedAtNS)
+	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_HEALTHY, position.HealthStatus)
+	require.EqualValues(t, -1, position.HealthDetail.GetCheckedAtNs())
 	observation := &PositionHealthObservation{PositionID: position.ID, Health: entity.PositionHealth_POSITION_HEALTH_DAMAGED,
 		CheckedAtNS: math.MinInt64}
 	require.NoError(t, lib.PublishPositionHealth(context.Background(), observation))
@@ -290,7 +270,7 @@ func TestLibraryNanosecondHealthAndUnknownTimes(t *testing.T) {
 	require.ErrorContains(t, lib.PublishPositionHealth(context.Background(), observation), "check time is missing")
 	stored, err := readTestPosition(lib, position.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, math.MinInt64, stored.CheckedAtNS)
+	require.EqualValues(t, math.MinInt64, stored.HealthDetail.GetCheckedAtNs())
 
 	// Unknown zero siblings do not replace known negative times in aggregates or derived directories.
 	stats, err := lib.GetMediaStats(context.Background(), media.ID)
@@ -299,7 +279,7 @@ func TestLibraryNanosecondHealthAndUnknownTimes(t *testing.T) {
 	require.EqualValues(t, -1, *stats.LastWrittenAtNS)
 	var directory Position
 	require.NoError(t, db.Where("path = ?", "directory/").First(&directory).Error)
-	require.EqualValues(t, -1, directory.MtimeNS)
+	require.EqualValues(t, -1, directory.FileDetail.GetMtimeNs())
 	require.EqualValues(t, -1, directory.WrittenAtNS)
 }
 
@@ -307,7 +287,7 @@ func TestLibraryNanosecondMediaOrderAndOptionalJSON(t *testing.T) {
 	// Media time ordering preserves sub-millisecond digits and keeps unknown zero after known dates.
 	db, lib := newTestLibrary(t)
 	for index, stamp := range []int64{0, -1, 1_700_000_000_123_000_001, 1_700_000_000_123_000_002} {
-		media := testTapeMedia(fmt.Sprintf("NS%04d", index), TapeFormatLTFSV0)
+		media := testTapeMedia(fmt.Sprintf("NS%04d", index))
 		media.CreatedAtNS = stamp
 		require.NoError(t, db.Create(media).Error)
 	}
@@ -341,7 +321,7 @@ func TestLibraryNanosecondMediaTimeBoundary(t *testing.T) {
 		t.Run(source.Format(time.RFC3339Nano), func(t *testing.T) {
 			// Runtime descriptors cross the checked boundary exactly, including the zero sentinel.
 			_, lib := newTestLibrary(t)
-			media, err := lib.CommitMedia(context.Background(), testTapeMedia("NS0001", TapeFormatLTFSV0),
+			media, err := lib.CommitMedia(context.Background(), testTapeMedia("NS0001"),
 				mediaFileSource(&MediaFile{Path: "directory/file", ModTime: source, WriteTime: source}))
 			require.NoError(t, err)
 			want := source.UnixNano()
@@ -352,7 +332,7 @@ func TestLibraryNanosecondMediaTimeBoundary(t *testing.T) {
 			require.NoError(t, lib.db.Where("media_id = ?", media.ID).Find(&positions).Error)
 			require.Len(t, positions, 2)
 			for _, position := range positions {
-				require.Equal(t, want, position.MtimeNS)
+				require.Equal(t, want, position.FileDetail.GetMtimeNs())
 				require.Equal(t, want, position.WrittenAtNS)
 			}
 		})
@@ -368,7 +348,7 @@ func TestLibraryNanosecondMediaTimeBoundary(t *testing.T) {
 			} else {
 				input.WriteTime = bad
 			}
-			_, err := lib.CommitMedia(context.Background(), testTapeMedia("NS0001", TapeFormatLTFSV0), mediaFileSource(input))
+			_, err := lib.CommitMedia(context.Background(), testTapeMedia("NS0001"), mediaFileSource(input))
 			require.ErrorContains(t, err, "outside the signed Unix nanosecond range")
 			for _, model := range []any{&Media{}, &Position{}, &FileVersion{}} {
 				var count int64

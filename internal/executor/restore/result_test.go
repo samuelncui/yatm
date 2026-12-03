@@ -30,7 +30,7 @@ func finishRestoreCopy(t *testing.T, runner *jobRestoreRunner, copy *copyCandida
 	if err != nil {
 		return err
 	}
-	if err := session.Finalize(context.Background(), nil); err != nil {
+	if _, err := session.Finalize(context.Background(), nil); err != nil {
 		return err
 	}
 	return runner.finalizeOutputs(context.Background(), copy.MediaID)
@@ -60,7 +60,7 @@ func TestRestoreLatestSelectedVersionReconnectsRegardlessOfCompletionOrder(t *te
 	_, err = lib.CommitMedia(ctx, media, func(_ context.Context, yield func(*library.MediaFile) error) error {
 		return yield(&library.MediaFile{Path: "new-photo.jpg", Size: 3, Hash: hash[:], Mode: 0644,
 			ModTime: time.Unix(2, 0), WriteTime: time.Now(), Expected: &entity.ExpectedFile{FileId: file.ID,
-				Signature: []byte("opaque-new"), Sha256: hash[:], SizeBytes: 3, Mode: 0644, MtimeNs: 2}})
+				Signature: testSignature(hash[:], 3), SizeBytes: 3, Mode: 0644, MtimeNs: 2}})
 	})
 	require.NoError(t, err)
 	latest, err := lib.LatestFileVersion(ctx, file.ID)
@@ -84,10 +84,10 @@ func TestRestoreLatestSelectedVersionReconnectsRegardlessOfCompletionOrder(t *te
 	require.Nil(t, original)
 	var oldResult File
 	require.NoError(t, runner.db.First(&oldResult, oldCopy.ItemID).Error)
-	require.NotEqual(t, file.ID, oldResult.ResultFileID)
-	created, err := lib.GetFile(ctx, oldResult.ResultFileID)
+	require.NotEqual(t, file.ID, oldResult.ResultDetail.GetResultFileId())
+	created, err := lib.GetFile(ctx, oldResult.ResultDetail.GetResultFileId())
 	require.NoError(t, err)
-	require.Equal(t, library.RestoredName(file.Name, older.ID), created.Name)
+	require.Equal(t, entity.NumberedName(file.Name, 1), created.Name)
 	require.Equal(t, file.ParentID, created.ParentID)
 	require.NoError(t, finishRestoreCopy(t, runner, newCandidate, []byte("new")))
 	original, err = readOriginal(ctx, lib, file.ID)
@@ -125,10 +125,10 @@ func TestRestoreJobCheckpointFailureRequiresExplicitHandling(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, original)
 	// A failed Job checkpoint is reported, never repaired from a permanent receipt.
-	require.ErrorContains(t, runner.completeOutput(ctx, candidate, candidate.Hash, candidate.Size, false), "already linked")
+	require.ErrorContains(t, runner.completeOutput(ctx, candidate, candidate.Signature, candidate.Size, false), "already linked")
 	var output File
 	require.NoError(t, runner.db.First(&output, copy.ItemID).Error)
-	require.False(t, output.Completed)
+	require.False(t, output.ResultCompleted)
 	require.FileExists(t, runner.restoreTarget(candidate.TargetPath))
 
 }
@@ -157,8 +157,8 @@ func TestRestoreCompleteDamagedOutputRequiresExplicitSalvage(t *testing.T) {
 				require.FileExists(t, runner.restoreTarget(candidate.TargetPath))
 				var result File
 				require.NoError(t, runner.db.First(&result, copy.ItemID).Error)
-				require.True(t, result.Damaged)
-				require.Zero(t, result.ResultFileID)
+				require.True(t, result.ResultDamaged)
+				require.Zero(t, result.ResultDetail.GetResultFileId())
 			} else {
 				require.ErrorContains(t, err, "checksum mismatch")
 				require.NoFileExists(t, runner.restoreTarget(candidate.TargetPath))
@@ -166,11 +166,11 @@ func TestRestoreCompleteDamagedOutputRequiresExplicitSalvage(t *testing.T) {
 			original, err := readOriginal(ctx, lib, file.ID)
 			require.NoError(t, err)
 			require.Nil(t, original)
-			position := readRestorePosition(t, lib, copy.MediaID, copy.PositionID)
-			require.Equal(t, entity.PositionHealth_POSITION_HEALTH_UNKNOWN, position.Health)
+			position := readRestorePosition(t, lib, copy.MediaID, copy.PlacementDetail.GetPositionId())
+			require.Equal(t, entity.PositionHealth_POSITION_HEALTH_HEALTHY, position.HealthStatus)
 			require.NoError(t, runner.publishHealth(ctx, copy.MediaID))
-			position = readRestorePosition(t, lib, copy.MediaID, copy.PositionID)
-			require.Equal(t, entity.PositionHealth_POSITION_HEALTH_DAMAGED, position.Health)
+			position = readRestorePosition(t, lib, copy.MediaID, copy.PlacementDetail.GetPositionId())
+			require.Equal(t, entity.PositionHealth_POSITION_HEALTH_DAMAGED, position.HealthStatus)
 			summary, err := runner.resultSummary(ctx)
 			require.NoError(t, err)
 			require.Zero(t, summary.VerifiedFiles)
@@ -192,8 +192,8 @@ func TestRestorePrefersUsableCopiesAndNeverSelectsKnownMissingBytes(t *testing.T
 	version, err := lib.LatestFileVersion(ctx, file.ID)
 	require.NoError(t, err)
 	_, err = lib.CommitMedia(ctx, media, func(_ context.Context, yield func(*library.MediaFile) error) error {
-		return yield(&library.MediaFile{Path: "second.txt", Size: version.Size, Hash: version.Hash, Mode: 0644,
-			Expected: &entity.ExpectedFile{FileId: file.ID, Signature: version.Signature, Sha256: version.Hash, SizeBytes: version.Size}})
+		return yield(&library.MediaFile{Path: "second.txt", Size: version.Size, Hash: signatureHash(version.Signature), Mode: 0644,
+			Expected: &entity.ExpectedFile{FileId: file.ID, Signature: version.Signature, SizeBytes: version.Size}})
 	})
 	require.NoError(t, err)
 	positions, _, err := lib.ListContentCopies(ctx, version.Signature, 0, 10)
@@ -215,7 +215,7 @@ func TestRestorePrefersUsableCopiesAndNeverSelectsKnownMissingBytes(t *testing.T
 	runner := value.(*jobRestoreRunner)
 	var copy Copy
 	require.NoError(t, runner.db.First(&copy).Error)
-	require.Equal(t, positions[1].ID, copy.PositionID, "usable bytes on one Media win even with salvage enabled")
+	require.Equal(t, positions[1].ID, copy.PlacementDetail.GetPositionId(), "usable bytes on one Media win even with salvage enabled")
 	observe(positions[1], entity.PositionHealth_POSITION_HEALTH_MISSING)
 	observe(positions[0], entity.PositionHealth_POSITION_HEALTH_MISSING)
 	newJob, err := Create(ctx, exe, 0, &entity.RestoreJobSpec{FileVersionIds: []int64{version.ID}, AllowDamagedCopies: true,

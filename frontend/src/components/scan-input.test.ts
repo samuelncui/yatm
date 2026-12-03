@@ -78,10 +78,21 @@ describe("initialScan", () => {
     expect(initialScan(new URLSearchParams(), null, { ...last, id: "" }).target).toEqual({ kind: "location", id: "" });
   });
 
-  it("keeps a last Media source and maps a Location result policy to that source", () => {
-    const initial = initialScan(new URLSearchParams(), null, { ...last, kind: "media", id: "3", resultPolicy: Result.PUBLISH_ORIGINALS });
-    expect(initial.target).toEqual({ kind: "media", id: "3" });
-    expect(initial.options.resultPolicy).toBe(Result.PUBLISH_INVENTORY);
+  it("keeps a last device source and gives it no result policy", () => {
+    const initial = initialScan(new URLSearchParams(), null, { ...last, kind: "device", id: "tape:/dev/nst0", resultPolicy: Result.PUBLISH_ORIGINALS });
+    expect(initial.target).toEqual({ kind: "device", id: "tape:/dev/nst0" });
+    expect(initial.options.resultPolicy).toBe(Result.UNSPECIFIED);
+  });
+
+  it("defaults an unset remembered signature policy to reading new and changed files", () => {
+    const initial = initialScan(new URLSearchParams(), null, { ...last, kind: "device", id: "volume:abc", signaturePolicy: Signature.UNSPECIFIED });
+    expect(initial.options.signaturePolicy).toBe(Signature.FILL_MISSING);
+  });
+
+  it("accepts a routed device target and rejects a malformed device key", () => {
+    const state = { scan: { target: { kind: "device", id: "volume:abc" } } };
+    expect(initialScan(new URLSearchParams(), state, last)).toMatchObject({ target: state.scan.target, explicit: true, error: "" });
+    expect(initialScan(new URLSearchParams(), { scan: { target: { kind: "device", id: "tape:" } } }, last).error).not.toBe("");
   });
 
   it("lets an explicit unified shortcut override the last Scan and legacy collection options", () => {
@@ -96,7 +107,7 @@ describe("initialScan", () => {
       },
     };
 
-    expect(initialScan(new URLSearchParams("collect=1&result=verify&previews=1"), state, last)).toMatchObject({
+    expect(initialScan(new URLSearchParams("collect=1&previews=1"), state, last)).toMatchObject({
       target: state.scan.target,
       options: state.scan.options,
       explicit: true,
@@ -108,11 +119,12 @@ describe("initialScan", () => {
       target: { kind: "media", id: "3" },
       options: {
         signaturePolicy: Signature.KNOWN_ONLY,
-        resultPolicy: Result.REPORT_ONLY,
         previewPolicy: PreviewPolicy.MISSING_ONLY,
       },
       explicit: true,
     });
+    // A Media ID names a device, so its Scan has no result policy.
+    expect(initialScan(new URLSearchParams("media=3"), null, last).options.resultPolicy).toBe(Result.UNSPECIFIED);
   });
 
   it.each([

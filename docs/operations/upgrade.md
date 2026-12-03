@@ -33,9 +33,11 @@ nothing detects or converts that data. Install the new Alpha fresh instead; see
 
    - An `error:` line is a blocker; nothing was changed. Fix it and rerun.
    - `Settings:` lines and the YAML diff are the configuration changes the upgrade will apply.
-   - `Manual check:` lines show how each configured Tape script differs from this release's
-     template. Your scripts are never replaced; compare the differences with
-     [Tape scripts](tape-scripts.md) before the next Tape Job.
+   - `Manual check:` lines show how each configured script differs from this release's template:
+     the Tape scripts, and the Disc scripts when `disc_devices` is set. Your scripts are never
+     replaced; compare the differences with [Tape scripts](tape-scripts.md) or
+     [Disc Devices](devices.md#disc-devices) before the next Job that uses them. Installations
+     without Disc devices need no action, and the Disc script keys are optional.
 
 5. **Upgrade.** Run the command again without `--check` and confirm. The installer stops the
    service, writes a [backup](#installation-backups) under `.backup/<datetime>.XXXXXX/`, replaces
@@ -47,12 +49,25 @@ nothing detects or converts that data. Install the new Alpha fresh instead; see
    `yatm-cli --server http://127.0.0.1:8080 status` answers. Open the UI and check the Library,
    Jobs and **Settings**.
 
-7. **Remove old backups** once you no longer need to roll back; see
+7. **Add Disc or Volume scripts** if you will configure Disc devices or Volume Script groups; see
+   [New Disc and Volume scripts](#new-disc-and-volume-scripts).
+
+8. **Remove old backups** once you no longer need to roll back; see
    [Remove Old Backups](#remove-old-backups).
 
 If the upgrade fails, the installer prints the failed stage and the backup to use. A failure before
 the service stopped leaves it running unchanged; after that, the service stays stopped until you
 [restore the backup](#restore-a-backup).
+
+## New Disc and Volume Scripts
+
+An upgrade replaces the programs but installs no new script: `/opt/yatm/templates/scripts/` is copied
+into the installation only on a fresh install, and the configuration update adds no `disc_*` or
+`volume_*` key. Before configuring Disc devices or Volume Script groups on an upgraded installation,
+copy the scripts you need from `/opt/yatm/templates/scripts/` into the installation's scripts directory
+and add their `scripts.disc_*` or `scripts.volume_*` keys from `/opt/yatm/templates/config.example.yaml`
+to `config.yaml`. Then follow [Disc Devices](devices.md#disc-devices) or
+[Hard disks and Script groups](devices.md#hard-disks-and-script-groups).
 
 ## Restore a Backup
 

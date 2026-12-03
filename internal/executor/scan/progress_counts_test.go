@@ -19,11 +19,11 @@ func referenceStageInput(t *testing.T, r *runner, phase entity.JobPhase) executo
 	query := func(predicate string, args ...any) executor.Counts {
 		var result executor.Counts
 		require.NoError(t, r.db.Model(&Entry{}).Where(predicate, args...).
-			Select("COUNT(*) AS files, COALESCE(SUM(size), 0) AS bytes").Scan(&result).Error)
+			Select("COUNT(*) AS files, COALESCE(SUM(observed_size), 0) AS bytes").Scan(&result).Error)
 		return result
 	}
 	removed := entity.ScanChange_SCAN_CHANGE_REMOVED
-	found := query("change != ?", removed)
+	found := query("matched_change != ?", removed)
 	ratio := func(processed executor.Counts) executor.StageInput {
 		in := executor.StageInput{Phase: phase, Completed: processed, TotalKnown: true}
 		if found.Files != 0 {
@@ -36,7 +36,7 @@ func referenceStageInput(t *testing.T, r *runner, phase entity.JobPhase) executo
 		if found.Files == 0 {
 			return executor.StageInput{Phase: phase}
 		}
-		return executor.StageInput{Phase: phase, Completed: query("change != ? AND needs_hash = ?", removed, false), Manifest: &found}
+		return executor.StageInput{Phase: phase, Completed: query("matched_change != ? AND observed_unread = ?", removed, false), Manifest: &found}
 	case entity.JobPhase_JOB_PHASE_COMPLETED:
 		return ratio(found)
 	default:
@@ -60,14 +60,14 @@ func requireCountsMatch(t *testing.T, r *runner, phases ...entity.JobPhase) {
 func referenceResults(t *testing.T, r *runner) *entity.GetScanJobProgressResponse {
 	t.Helper()
 	var groups []struct {
-		Change       entity.ScanChange
-		Finding      entity.ScanFinding
-		Count, Bytes int64
+		MatchedChange  entity.ScanChange
+		MatchedFinding entity.ScanFinding
+		Count, Bytes   int64
 	}
-	require.NoError(t, r.db.Model(&Entry{}).Select("change, finding, COUNT(*) AS count, COALESCE(SUM(size),0) AS bytes").Group("change,finding").Find(&groups).Error)
+	require.NoError(t, r.db.Model(&Entry{}).Select("matched_change, matched_finding, COUNT(*) AS count, COALESCE(SUM(observed_size),0) AS bytes").Group("matched_change,matched_finding").Find(&groups).Error)
 	reply := &entity.GetScanJobProgressResponse{}
 	for _, g := range groups {
-		switch g.Change {
+		switch g.MatchedChange {
 		case entity.ScanChange_SCAN_CHANGE_ADDED:
 			reply.AddedCount += g.Count
 		case entity.ScanChange_SCAN_CHANGE_CHANGED:
@@ -77,10 +77,10 @@ func referenceResults(t *testing.T, r *runner) *entity.GetScanJobProgressRespons
 		case entity.ScanChange_SCAN_CHANGE_UNCHANGED:
 			reply.UnchangedCount += g.Count
 		}
-		if g.Change != entity.ScanChange_SCAN_CHANGE_REMOVED {
+		if g.MatchedChange != entity.ScanChange_SCAN_CHANGE_REMOVED {
 			reply.ProcessedBytes += g.Bytes
 		}
-		switch g.Finding {
+		switch g.MatchedFinding {
 		case entity.ScanFinding_SCAN_FINDING_MATCH:
 			reply.MatchedCount += g.Count
 		case entity.ScanFinding_SCAN_FINDING_MISMATCH:
@@ -117,24 +117,27 @@ func requireResultsMatch(t *testing.T, r *runner) {
 
 func TestScanMaintainedResultsMatchManifestAggregation(t *testing.T) {
 	ctx := context.Background()
-	t.Run("verification findings", func(t *testing.T) {
+	t.Run("Media comparison", func(t *testing.T) {
 		exe, volume, media := setupVerifyExecutor(t)
 		saveVerifyFile(t, exe, volume, media, "good", []byte("good"))
 		damaged := saveVerifyFile(t, exe, volume, media, "damaged", []byte("before"))
 		missing := saveVerifyFile(t, exe, volume, media, "missing", []byte("gone"))
 		saveUnverifiableFile(t, exe, volume, media, "unknown", []byte("unverified"))
 		require.NoError(t, os.WriteFile(filepath.Join(volume.Root, damaged.Path), []byte("damage"), 0644))
+		mtime := time.Unix(0, damaged.FileDetail.GetMtimeNs())
+		require.NoError(t, os.Chtimes(filepath.Join(volume.Root, damaged.Path), mtime, mtime))
 		require.NoError(t, os.Remove(filepath.Join(volume.Root, missing.Path)))
-		id, run := createVerifyJob(t, exe, media.ID, volume)
+		id, run := createVerifyJob(t, exe, volume)
 		run()
-		waitVerifyIdle(t, exe, id, entity.JobStatus_JOB_STATUS_COMPLETED)
+		waitVerifyIdle(t, exe, id, entity.JobStatus_JOB_STATUS_READY)
 		value, err := exe.GetJobRunner(ctx, id)
 		require.NoError(t, err)
 		r := value.(*runner)
 		require.True(t, r.resultsKnown, "the attempt maintains its counters")
 		requireResultsMatch(t, r)
 		require.EqualValues(t, 1, r.results.findings[entity.ScanFinding_SCAN_FINDING_MISMATCH])
-		require.EqualValues(t, 1, r.results.findings[entity.ScanFinding_SCAN_FINDING_MISSING])
+		require.EqualValues(t, 1, r.results.findings[entity.ScanFinding_SCAN_FINDING_UNVERIFIABLE])
+		require.EqualValues(t, 1, r.results.changes[entity.ScanChange_SCAN_CHANGE_REMOVED])
 	})
 	t.Run("Preview failures and changes", func(t *testing.T) {
 		exe, location := setupAnalyzeWithPreview(t, &scanPreviewer{fail: true})
@@ -180,7 +183,7 @@ func TestScanMaintainedCountsMatchManifestAggregation(t *testing.T) {
 
 	// Indexing advances its counters from its own writes after the phase counted them once.
 	r.setPhase(entity.JobPhase_JOB_PHASE_INDEXING)
-	require.NoError(t, r.prepareInputs(ctx, &config, nil))
+	require.NoError(t, r.prepareInputs(ctx, &config))
 	requireCountsMatch(t, r, discoveryPhases...)
 
 	r.setPhase(entity.JobPhase_JOB_PHASE_UNSPECIFIED)
@@ -192,7 +195,8 @@ func TestScanMaintainedCountsMatchManifestAggregation(t *testing.T) {
 }
 
 func TestScanMaintainedCountsFollowMediaInventory(t *testing.T) {
-	// Inventory enumeration replaces frozen REMOVED baselines and adds new paths.
+	// The walk of a medium adds the files it finds, and the comparison adds vanished copies that are
+	// not found.
 	ctx := context.Background()
 	exe, volume, media := setupScanExecutor(t)
 	modified := time.Unix(10, 0)
@@ -202,23 +206,26 @@ func TestScanMaintainedCountsFollowMediaInventory(t *testing.T) {
 	)
 	writeScanFile(t, volume.Root, "kept.txt", []byte("kept-and-longer"), 0o644, modified)
 	writeScanFile(t, volume.Root, "added.txt", []byte("added"), 0o644, modified)
-	job := createScanJob(t, exe, media.ID, false)
-	waitScanStatus(t, exe, job.ID, entity.JobStatus_JOB_STATUS_COMPLETED)
-	value, err := exe.GetJobRunner(ctx, job.ID)
+	id, _ := createPausedScanJob(t, exe, volume, volumeScanSpec(volume.Identity, entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FILL_MISSING))
+	value, err := exe.GetJobRunner(ctx, id)
 	require.NoError(t, err)
 	r := value.(*runner)
 	var config Config
 	require.NoError(t, r.db.First(&config, 1).Error)
+	config.Media = scanMedia(media)
 
 	r.setPhase(entity.JobPhase_JOB_PHASE_INDEXING)
-	require.NoError(t, r.freezeMedia(ctx, &config))
 	requireCountsMatch(t, r, entity.JobPhase_JOB_PHASE_INDEXING)
 	session := &inventoryFixture{checkSession: checkSession{root: volume.Root, media: media},
-		paths: []string{"kept.txt", "added.txt", "kept.txt"}, storage: &entity.StoragePosition{Order: []byte{1}}}
-	require.NoError(t, r.enumerateMedia(ctx, &config, &Scope{}, session))
-	_, err = os.Stat(filepath.Join(volume.Root, "gone.txt"))
-	require.ErrorIs(t, err, os.ErrNotExist)
+		paths: []string{"kept.txt", "added.txt"}, storage: &entity.StoragePosition{Order: []byte{1}}}
+	mustWalkInventory(t, r, session, chooseMediaRead(&config, session))
 	requireCountsMatch(t, r, discoveryPhases...)
 	require.EqualValues(t, 2, r.counts.found.Files)
 	require.EqualValues(t, 20, r.counts.found.Bytes)
+
+	// The vanished copy is a result, not discovered work.
+	require.NoError(t, r.compareMedia(ctx, &config, &Scope{}))
+	requireCountsMatch(t, r, discoveryPhases...)
+	require.EqualValues(t, 2, r.counts.found.Files)
+	require.EqualValues(t, 1, r.results.changes[entity.ScanChange_SCAN_CHANGE_REMOVED])
 }

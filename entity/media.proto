@@ -7,6 +7,7 @@ enum MediaKind {
     MEDIA_KIND_UNSPECIFIED = 0;
     MEDIA_KIND_TAPE = 1;
     MEDIA_KIND_VOLUME = 2;
+    MEDIA_KIND_DISC = 3;
 }
 
 enum MediaAccess {
@@ -16,28 +17,19 @@ enum MediaAccess {
     MEDIA_ACCESS_SEQUENTIAL = 3;
 }
 
-enum VolumeType {
-    VOLUME_TYPE_UNSPECIFIED = 0;
-    VOLUME_TYPE_HDD = 1;
-    VOLUME_TYPE_HM_SMR = 2;
-}
-
-enum ArchiveTapeWriteMode {
-    ARCHIVE_TAPE_WRITE_MODE_UNSPECIFIED = 0;
-    ARCHIVE_TAPE_WRITE_MODE_FORMAT = 1;
-    ARCHIVE_TAPE_WRITE_MODE_APPEND = 2;
+enum ArchiveWriteMode {
+    ARCHIVE_WRITE_MODE_UNSPECIFIED = 0;
+    ARCHIVE_WRITE_MODE_FORMAT = 1;
+    ARCHIVE_WRITE_MODE_APPEND = 2;
 }
 
 message Capabilities {
     MediaAccess read = 1;
     MediaAccess write = 2;
-}
-
-message TapeMediaProfile {
-    string serial_number = 1;
-    string encryption = 2;
-    string format = 3;
-    optional TarMediaProfile tar = 4;
+    // Whether recorded content can change in place on the Media.
+    bool mutable = 3;
+    // Whether files on the Media can carry a signature cache entry that a read may reuse.
+    bool signature_cache = 4;
 }
 
 enum TapeRecordMode {
@@ -46,36 +38,61 @@ enum TapeRecordMode {
     TAPE_RECORD_MODE_VARIABLE = 2;
 }
 
-// FORMAT freezes the record policy for one tar cartridge initialization.
-message TarMediaProfile {
-    reserved 4;
-    reserved "hardware_compression";
-    string initialization_id = 1;
-    TapeRecordMode record_mode = 2;
-    uint32 record_bytes = 3;
-    // Optional observed public algorithm; the separately retained key controls script preparation.
-    optional string encryption_algorithm = 5;
-}
-
-// Presence distinguishes an omitted default from an explicit choice.
-message TarWriteOptions {
-    reserved 3;
-    reserved "hardware_compression";
+// The tar record policy. Presence distinguishes an omitted default from an explicit choice; the
+// profile of a formatted tar Tape has both fields set.
+message TarFormat {
     optional TapeRecordMode record_mode = 1;
     optional uint32 record_bytes = 2;
 }
 
-message VolumeMediaProfile {
-    string serial_number = 1;
-    VolumeType type = 2;
+enum CompressionLevel {
+    COMPRESSION_LEVEL_UNSPECIFIED = 0;
+    COMPRESSION_LEVEL_FASTEST = 1;
+    COMPRESSION_LEVEL_DEFAULT = 2;
+    COMPRESSION_LEVEL_BETTER = 3;
+    COMPRESSION_LEVEL_BEST = 4;
+}
+// One write's Compression choice. In Device settings an absent field uses the built-in value.
+message CompressionOptions {
+    optional bool enabled = 1;
+    // "zstd" or "lz4".
+    optional string algorithm = 2;
+    optional CompressionLevel level = 3;
+    // Compressing goroutines, from 1 to 256.
+    optional uint32 workers = 4;
 }
 
+// The facts an identification reports, and what reading and writing a kind need.
 message MediaProfile {
+    // The medium type the identification reports, such as "LTO-8", "BD-R" or "HM-SMR"; shown, never matched.
+    string type = 1;
+    string serial_number = 2;
+    // The filesystem label of a Disc or Volume; a Disc's name.
+    string label = 3;
     oneof kind {
-        TapeMediaProfile tape = 1;
-        VolumeMediaProfile volume = 2;
+        TapeProfile tape = 4;
+        VolumeProfile volume = 5;
+        DiscProfile disc = 6;
     }
 }
+
+message TapeProfile {
+    oneof format {
+        LtfsFormat ltfs = 1;
+        TarFormat tar = 2;
+    }
+    // Generated at FORMAT; Media responses omit it.
+    string encryption_key = 3;
+}
+
+message LtfsFormat {}
+
+message VolumeProfile {
+    // The filesystem takes sequential writes only (HM-SMR).
+    bool sequential_write = 1;
+}
+
+message DiscProfile {}
 
 message Media {
 
@@ -87,15 +104,9 @@ message Media {
     MediaProfile profile = 9;
 
     int64 created_at_ns = 17;
-    reserved 18;
-    reserved "destroyed_at_ns";
     int64 capacity_bytes = 19;
     int64 written_bytes = 20;
-    optional bool mounted = 21;
-    optional int64 filesystem_available_bytes = 22;
-    reserved 23;
-    reserved "tape_position_map";
-    // Responses omit profile.tape.encryption; this reports whether the Library retains that key.
+    // Responses omit profile.tape.encryption_key; this reports whether the Library retains that key.
     bool encryption_key_saved = 24;
 }
 
@@ -109,44 +120,40 @@ message MediaFilter {
     optional int64 after_id = 35;
 }
 
-message ArchiveTapeTarget {
-    string device = 1;
-    string barcode = 2;
-    string name = 3;
-    ArchiveTapeWriteMode mode = 4;
-    optional string format = 5;
-    optional TarWriteOptions tar_options = 6;
-}
-
-message ArchiveVolumeTarget {
-    string uuid = 1;
-}
-
+// One write of one medium, the same shape for every Media kind.
 message ArchiveMediaTarget {
-    oneof backend {
-        ArchiveTapeTarget tape = 1;
-        ArchiveVolumeTarget volume = 2;
-    }
-}
-
-message ReadTapeTarget {
-    string device = 1;
-    // Optional selection from the Job's frozen candidates; the Session still proves identity.
-    optional int64 media_id = 2;
-    // Explicit qualified preparation for tar Restore and VERIFY_COPIES only.
-}
-
-message ReadVolumeTarget {
-    string uuid = 1;
+    MediaKind kind = 1;
+    // A Tape or Disc device, or a Hard disk's /dev/disk/by-id path.
+    string device = 2;
+    ArchiveWriteMode mode = 3;
+    // APPEND: the expected identity (Tape: required barcode; Volume: optional filesystem UUID, checked when set).
+    // Tape FORMAT: the barcode to write when the cartridge has none (it must equal the cartridge's when it has one).
+    // Empty for Volume FORMAT and Disc.
+    string identity = 4;
+    // A new record's name; blank takes the identity. A Disc's name is its label.
+    string name = 5;
+    // Tape FORMAT: the format (ltfs, or tar with both record fields); encryption_key must be empty.
+    // Tape APPEND: absent, or equal to the stored format. Volume and Disc: absent.
+    MediaProfile profile = 6;
+    // Required, every field set, for every kind.
+    CompressionOptions compression = 7;
+    // Required for Disc (whether the burn reads every file back); refused for other kinds.
+    optional bool read_back = 8;
+    // Volume: the Script group to mount (and format) with; empty takes the group recommended for the
+    // disk's type, else the only configured group. Refused for other kinds.
+    string script_group = 9;
 }
 
 message ReadMediaTarget {
-    oneof backend {
-        ReadTapeTarget tape = 1;
-        ReadVolumeTarget volume = 2;
-    }
+    MediaKind kind = 1;
+    string device = 2;
+    // Media Scan of a Tape without a Library record: ltfs, or tar with both record fields, and the key
+    // (required for tar). Restore refuses it; Volume and Disc take none.
+    MediaProfile profile = 3;
     // Populated from the frozen Job manifest by the runner, never trusted from a client.
-    int64 expected_media_id = 3;
-    string expected_identity = 4;
-    MediaProfile expected_profile = 5;
+    int64 expected_media_id = 4;
+    string expected_identity = 5;
+    MediaProfile expected_profile = 6;
+    // Volume only, as in ArchiveMediaTarget.
+    string script_group = 7;
 }

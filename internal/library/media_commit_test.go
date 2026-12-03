@@ -12,6 +12,7 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/resource/resourcetest"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 	"gorm.io/gorm"
 )
 
@@ -19,7 +20,7 @@ func TestCommitMediaIsAtomicAndRejectsExistingIdentity(t *testing.T) {
 	ctx := context.Background()
 	db, lib := newTestLibrary(t)
 	hash := sha256.Sum256([]byte("fixture"))
-	requested := testTapeMedia("abc001", TapeFormatLTFSV0)
+	requested := testTapeMedia("abc001")
 	requested.Name = "fixture"
 	requested.CreatedAtNS = time.Unix(100, 0).UnixNano()
 
@@ -32,7 +33,7 @@ func TestCommitMediaIsAtomicAndRejectsExistingIdentity(t *testing.T) {
 	require.NotZero(t, created.ID)
 
 	// Reject a reused immutable backend identity without changing the first inventory.
-	_, err = lib.CommitMedia(ctx, testTapeMedia("ABC001", TapeFormatLTFSV0), mediaFileSource(&MediaFile{
+	_, err = lib.CommitMedia(ctx, testTapeMedia("ABC001"), mediaFileSource(&MediaFile{
 		Path: "other.txt", Size: 1, Mode: 0o644,
 	}))
 	require.Error(t, err)
@@ -43,7 +44,7 @@ func TestCommitMediaIsAtomicAndRejectsExistingIdentity(t *testing.T) {
 	require.Equal(t, int64(2), positionCount)
 
 	// Reject an invalid stream entry before the transaction exposes a partial row.
-	_, err = lib.CommitMedia(ctx, testTapeMedia("ABC002", TapeFormatLTFSV0), mediaFileSource(nil))
+	_, err = lib.CommitMedia(ctx, testTapeMedia("ABC002"), mediaFileSource(nil))
 	require.ErrorContains(t, err, "Media file is nil")
 	require.NoError(t, db.Model(ModelMedia).Count(&mediaCount).Error)
 	require.Equal(t, int64(1), mediaCount)
@@ -61,7 +62,7 @@ func TestCommitMediaRollsBackPositionAndSourceFailures(t *testing.T) {
 		}
 	}))
 	t.Cleanup(func() { _ = db.Callback().Create().Remove(callback) })
-	_, err := lib.CommitMedia(ctx, testTapeMedia("ABC001", TapeFormatLTFSV0), mediaFileSource(&MediaFile{
+	_, err := lib.CommitMedia(ctx, testTapeMedia("ABC001"), mediaFileSource(&MediaFile{
 		Path: "file.txt", Size: 7, Mode: 0o644,
 	}))
 	require.ErrorContains(t, err, "injected position failure")
@@ -75,7 +76,7 @@ func TestCommitMediaRollsBackPositionAndSourceFailures(t *testing.T) {
 
 	// Propagate a streamed-source failure through the same transaction boundary.
 	sourceErr := errors.New("source failed")
-	_, err = lib.CommitMedia(ctx, testTapeMedia("ABC002", TapeFormatLTFSV0), func(_ context.Context, yield func(*MediaFile) error) error {
+	_, err = lib.CommitMedia(ctx, testTapeMedia("ABC002"), func(_ context.Context, yield func(*MediaFile) error) error {
 		if err := yield(&MediaFile{Path: "file.txt", Size: 7, Mode: 0o644}); err != nil {
 			return err
 		}
@@ -96,7 +97,7 @@ func TestCommitMediaStreamsLTFSInventoryAndAppendsIt(t *testing.T) {
 	// Publish a stream larger than one insert batch with the physical LTFS facts required by v1.
 	const fileCount = batchSize*2 + 17
 	readCount := 0
-	created, err := lib.CommitMedia(ctx, testTapeMedia("abc001", TapeFormatLTFSV1), func(_ context.Context, yield func(*MediaFile) error) error {
+	created, err := lib.CommitMedia(ctx, testTapeMedia("abc001"), func(_ context.Context, yield func(*MediaFile) error) error {
 		for index := 0; index < fileCount; index++ {
 			readCount++
 			if err := yield(testLTFSFile(fmt.Sprintf("files/%04d", index), int64(index+1), time.Unix(2, 0), hash[:])); err != nil {
@@ -138,7 +139,7 @@ func TestCommitMediaAppendMatchesFullPositionIndexRebuild(t *testing.T) {
 		}
 		return value
 	}
-	media, err := lib.CommitMedia(ctx, testTapeMedia("ABC001", TapeFormatLTFSV0), mediaFileSource(
+	media, err := lib.CommitMedia(ctx, testTapeMedia("ABC001"), mediaFileSource(
 		file("a/b/one", 1, 50, 0), file("a/c/two", 2, 0, 70), file("a/three", 4, -10, 5), file("root", 8, 1, 1),
 	))
 	require.NoError(t, err)
@@ -174,7 +175,7 @@ func TestCommitMediaAppendMatchesFullPositionIndexRebuild(t *testing.T) {
 func TestCommitMediaRejectsDuplicateLTFSPathAtomically(t *testing.T) {
 	ctx := context.Background()
 	db, lib := newTestLibrary(t)
-	media, err := lib.CommitMedia(ctx, testTapeMedia("ABC001", TapeFormatLTFSV1), mediaFileSource(testLTFSFile("file.txt", 1, time.Time{}, nil)))
+	media, err := lib.CommitMedia(ctx, testTapeMedia("ABC001"), mediaFileSource(testLTFSFile("file.txt", 1, time.Time{}, nil)))
 	require.NoError(t, err)
 
 	// A duplicate position leaves the previously committed physical inventory unchanged.
@@ -188,14 +189,72 @@ func TestCommitMediaRejectsDuplicateLTFSPathAtomically(t *testing.T) {
 	require.Equal(t, int64(1), files)
 }
 
-func TestCommitMediaRequiresLTFSV1PhysicalMetadata(t *testing.T) {
+func TestCommitMediaCountsStoredSizeInWrittenBytes(t *testing.T) {
+	ctx := context.Background()
 	_, lib := newTestLibrary(t)
 
-	// v1 sequential inventory cannot be committed without its physical order and metadata.
-	_, err := lib.CommitMedia(context.Background(), testTapeMedia("ABC001", TapeFormatLTFSV1), mediaFileSource(&MediaFile{
+	// A compressed copy adds its stored size to the Media total; a copy stored as is adds its size.
+	media, err := lib.CommitMedia(ctx, testTapeMedia("ABC001"), mediaFileSource(
+		&MediaFile{Path: "compressed.txt", Size: 100, StoredSize: proto.Int64(40), Mode: 0o644, StorageMetadata: &entity.StorageMetadata{Compression: "zstd"}},
+		&MediaFile{Path: "plain.txt", Size: 10, Mode: 0o644},
+	))
+	require.NoError(t, err)
+	require.Equal(t, int64(50), media.WrittenBytes)
+	positions, _, err := lib.ListPositionsPage(ctx, media.ID, "", "", 10)
+	require.NoError(t, err)
+	require.Equal(t, []string{"compressed.txt", "plain.txt"}, []string{positions[0].Path, positions[1].Path})
+	require.Equal(t, proto.Int64(40), positions[0].StoredSize)
+	require.Nil(t, positions[1].StoredSize)
+}
+
+func TestCommitMediaRequiresTheAlgorithmTogetherWithTheStoredSize(t *testing.T) {
+	// A Volume copy YATM compressed carries only its algorithm in its storage metadata, together
+	// with its stored size; either one alone, or an unknown algorithm, is rejected.
+	volume := func() *Media {
+		return &Media{Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Name: "Volume",
+			Identity: "11111111-1111-1111-1111-111111111111", Profile: entity.NewVolumeProfile("", false)}
+	}
+	commit := func(file *MediaFile) error {
+		_, lib := newTestLibrary(t)
+		_, err := lib.CommitMedia(context.Background(), volume(), mediaFileSource(file))
+		return err
+	}
+	require.NoError(t, commit(&MediaFile{Path: "a.txt.yatm.lz4", Size: 100, StoredSize: proto.Int64(40), Mode: 0o644,
+		StorageMetadata: &entity.StorageMetadata{Compression: "lz4"}}))
+	storedSignature, err := entity.NewFileSignature(make([]byte, 32), 40)
+	require.NoError(t, err)
+	require.NoError(t, commit(&MediaFile{Path: "a.txt.yatm.lz4", Size: 100, StoredSize: proto.Int64(40), Mode: 0o644,
+		StorageMetadata: &entity.StorageMetadata{Compression: "lz4", StoredSignature: storedSignature}}))
+	for name, file := range map[string]*MediaFile{
+		"stored size alone": {Path: "a.txt", Size: 100, StoredSize: proto.Int64(40), Mode: 0o644},
+		"algorithm alone":   {Path: "a.txt", Size: 100, Mode: 0o644, StorageMetadata: &entity.StorageMetadata{Compression: "zstd"}},
+		"unknown algorithm": {Path: "a.txt", Size: 100, StoredSize: proto.Int64(40), Mode: 0o644,
+			StorageMetadata: &entity.StorageMetadata{Compression: "gzip"}},
+		"zero stored size": {Path: "a.txt", Size: 100, StoredSize: proto.Int64(0), Mode: 0o644,
+			StorageMetadata: &entity.StorageMetadata{Compression: "zstd"}},
+		"stored signature without an algorithm": {Path: "a.txt", Size: 100, Mode: 0o644,
+			StorageMetadata: &entity.StorageMetadata{StoredSignature: storedSignature}},
+		"stored signature of another size": {Path: "a.txt", Size: 100, StoredSize: proto.Int64(41), Mode: 0o644,
+			StorageMetadata: &entity.StorageMetadata{Compression: "zstd", StoredSignature: storedSignature}},
+		"malformed stored signature": {Path: "a.txt", Size: 100, StoredSize: proto.Int64(40), Mode: 0o644,
+			StorageMetadata: &entity.StorageMetadata{Compression: "zstd", StoredSignature: []byte("short")}},
+		"sequential placement": {Path: "a.txt", Size: 100, Mode: 0o644, StorageMetadata: (&entity.LtfsMetadata{}).Pack()},
+	} {
+		require.Error(t, commit(file), name)
+	}
+}
+
+func TestCommitMediaAcceptsLTFSV1FilesWithoutAStorageOrder(t *testing.T) {
+	_, lib := newTestLibrary(t)
+
+	// A copy without extents is valid: a migrated v0.1.x copy has none and is read in the order LTFS reports.
+	stored, err := lib.CommitMedia(context.Background(), testTapeMedia("ABC001"), mediaFileSource(&MediaFile{
 		Path: "file.txt", Size: 7, Mode: 0o644,
 	}))
-	require.ErrorContains(t, err, "no storage position")
+	require.NoError(t, err)
+	positions, err := lib.ListMediaFilePositions(context.Background(), stored.ID, "", 10)
+	require.NoError(t, err)
+	require.Len(t, positions, 1)
 }
 
 func TestPositionMediaIndexes(t *testing.T) {
@@ -237,7 +296,7 @@ func BenchmarkCommitMediaAppend(b *testing.B) {
 	require.NoError(b, lib.AutoMigrate())
 	const existing, appended = 20000, 100
 	media, err := lib.CommitMedia(ctx, &Media{Kind: entity.MediaKind_MEDIA_KIND_VOLUME,
-		Identity: "11111111-1111-1111-1111-111111111111", Profile: (&entity.VolumeMediaProfile{Type: entity.VolumeType_VOLUME_TYPE_HDD}).Pack()},
+		Identity: "11111111-1111-1111-1111-111111111111", Profile: entity.NewVolumeProfile("", false)},
 		func(_ context.Context, yield func(*MediaFile) error) error {
 			for index := 0; index < existing; index++ {
 				if err := yield(&MediaFile{Path: fmt.Sprintf("old/%03d/%05d", index/100, index), Size: 1, Mode: 0o644}); err != nil {
@@ -270,10 +329,10 @@ func BenchmarkCommitMediaAppend(b *testing.B) {
 	}
 }
 
-func testTapeMedia(identity, format string) *Media {
+func testTapeMedia(identity string) *Media {
 	return &Media{
 		Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: identity,
-		Profile: (&entity.TapeMediaProfile{Format: format}).Pack(),
+		Profile: entity.NewTapeProfile(nil, ""),
 	}
 }
 
@@ -293,9 +352,22 @@ func testLTFSFile(path string, size int64, writeTime time.Time, hash []byte) *Me
 	order[0] = 'b'
 	return &MediaFile{
 		Path: path, Size: size, Mode: 0o644, WriteTime: writeTime, Hash: hash,
-		StorageOrder: order,
+
 		StorageMetadata: (&entity.LtfsMetadata{Extents: []*entity.LtfsExtent{{
 			Partition: "b", StartBlock: 1, ByteCount: uint64(size),
 		}}}).Pack(),
 	}
+}
+
+func TestCommitMediaRejectsAStoredSignatureOnATarMember(t *testing.T) {
+	// A tar member's frames carry their own checksums, so its record has no signature of stored bytes.
+	_, lib := newTestLibrary(t)
+	storedSignature, err := entity.NewFileSignature(make([]byte, 32), 40)
+	require.NoError(t, err)
+	member := (&entity.TarMetadata{TapeFile: 1, OffsetBytes: 512, EndOffsetBytes: 1024}).Pack()
+	member.Compression, member.StoredSignature = "zstd", storedSignature
+	_, err = lib.CommitMedia(context.Background(), tarTestMedia(), mediaFileSource(&MediaFile{
+		Path: "archives/0000000000000001/a.txt", Size: 100, StoredSize: proto.Int64(40), Mode: 0o644, StorageMetadata: member,
+	}))
+	require.ErrorContains(t, err, "tar member Position has a stored signature")
 }

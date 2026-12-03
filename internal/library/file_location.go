@@ -14,12 +14,13 @@ type FileLocation struct {
 	FileID     int64  `gorm:"primaryKey;autoIncrement:false" json:"file_id"`
 	LocationID int64  `gorm:"not null;index:idx_file_locations_parent,priority:1" json:"location_id"`
 	Path       string `gorm:"type:varchar(4096);not null" json:"path"`
-	ParentPath string `gorm:"type:varchar(4096);index:idx_file_locations_parent,priority:2,length:750" json:"parent_path"`
+	// ParentPath is derived from Path on save for the directory index; it is not exported.
+	ParentPath string `gorm:"type:varchar(4096);index:idx_file_locations_parent,priority:2,length:750" json:"-"`
 	Size       int64  `json:"size"`
 	Mode       uint32 `json:"mode"`
 	MtimeNS    int64  `json:"mtime_ns,string"`
-	Signature  []byte `gorm:"type:varbinary(256);index:idx_file_locations_signature" json:"signature"`
-	Hash       []byte `gorm:"type:varbinary(32)" json:"hash"`
+	// Signature is empty until the content is read.
+	Signature []byte `gorm:"type:varbinary(256);index:idx_file_locations_signature" json:"signature"`
 }
 
 func (p *FileLocation) BeforeSave(*gorm.DB) error {
@@ -58,4 +59,10 @@ func (l *Library) GetFileLocationAtPath(ctx context.Context, locationID int64, r
 		return nil, nil
 	}
 	return &value, nil
+}
+
+// contentHash is the SHA-256 a version-1 signature names; nil for any other signature.
+func contentHash(signature []byte) []byte {
+	hash, _ := entity.SignatureSHA256(signature)
+	return hash
 }

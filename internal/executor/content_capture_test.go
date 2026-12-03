@@ -2,12 +2,11 @@ package executor
 
 import (
 	"context"
-	"crypto/sha256"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/samuelncui/acp"
+	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/stretchr/testify/require"
@@ -20,7 +19,7 @@ func TestCaptureOriginalKeepsOpaqueSignatureWithoutReadingContent(t *testing.T) 
 	require.NoError(t, exe.lib.AutoMigrate())
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
-	exe = New(exe.db, exe.lib, nil, Paths{Access: []AccessRange{{Root: root}}}, Scripts{}, nil)
+	exe = New(exe.db, exe.lib, exe.settings, nil, Paths{Access: []AccessRange{{Root: root}}}, Scripts{}, nil)
 	location := &library.Location{Name: "capture", RootPath: root, ExecutorID: "local"}
 	require.NoError(t, exe.lib.CreateLocation(ctx, location))
 	file := &library.File{Name: "original.txt"}
@@ -34,7 +33,7 @@ func TestCaptureOriginalKeepsOpaqueSignatureWithoutReadingContent(t *testing.T) 
 	original := &library.FileLocation{FileID: file.ID, LocationID: location.ID, Path: file.Name,
 		Mode: uint32(info.Mode()), Size: info.Size(), MtimeNS: info.ModTime().UnixNano(), Signature: opaque}
 	require.NoError(t, exe.db.Create(original).Error)
-	_, valid, _ := acp.ReadCachedSignature(name)
+	_, valid, _ := signature.ReadCached(name)
 	require.False(t, valid)
 
 	// Capture keeps the recorded identity and leaves the unknown hash for the copy to read.
@@ -50,9 +49,8 @@ func TestCaptureOriginalKeepsOpaqueSignatureWithoutReadingContent(t *testing.T) 
 	require.Len(t, captures, 2)
 	for _, expected := range captures {
 		require.Equal(t, opaque, expected.Signature)
-		require.Empty(t, expected.Sha256)
 	}
-	_, valid, _ = acp.ReadCachedSignature(name)
+	_, valid, _ = signature.ReadCached(name)
 	require.False(t, valid, "capture must not read the original")
 	stored, err := readOriginal(ctx, exe.lib, file.ID)
 	require.NoError(t, err)
@@ -66,7 +64,7 @@ func TestCaptureOriginalsShareParentChecksWithoutBypassingAccess(t *testing.T) {
 	require.NoError(t, exe.lib.AutoMigrate())
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
-	exe = New(exe.db, exe.lib, nil, Paths{Access: []AccessRange{{Root: root, Ignore: "/shared/secret.txt"}}}, Scripts{}, nil)
+	exe = New(exe.db, exe.lib, exe.settings, nil, Paths{Access: []AccessRange{{Root: root, Ignore: "/shared/secret.txt"}}}, Scripts{}, nil)
 	location := &library.Location{Name: "capture", RootPath: root, ExecutorID: "local",
 		Config: &entity.LocationConfig{Ignore: &entity.IgnoreRules{Format: "gitignore", Text: "shared/ignored.txt"}}}
 	require.NoError(t, exe.lib.CreateLocation(ctx, location))
@@ -79,10 +77,9 @@ func TestCaptureOriginalsShareParentChecksWithoutBypassingAccess(t *testing.T) {
 		require.NoError(t, os.WriteFile(name, []byte("content"), 0644))
 		info, err := os.Stat(name)
 		require.NoError(t, err)
-		hash := sha256.Sum256([]byte("content"))
 		require.NoError(t, exe.db.Create(&library.FileLocation{FileID: file.ID, LocationID: location.ID,
 			Path: relative, Size: info.Size(), Mode: uint32(info.Mode()), MtimeNS: info.ModTime().UnixNano(),
-			Hash: hash[:], Signature: []byte("content")}).Error)
+			Signature: []byte("content")}).Error)
 		ids = append(ids, file.ID)
 	}
 

@@ -34,7 +34,8 @@ func seedRecoveryAndIntegrity(ctx context.Context, exe *executor.Executor, volum
 		return err
 	}
 
-	// External drift leaves recoverable history intact and gives Verify real negative findings.
+	// External drift leaves recoverable history intact and gives a Media Scan real negative findings,
+	// which applying it records as damaged and missing copies.
 	if err := os.WriteFile(filepath.Join(volume.root, "featured/photos/location-notes.txt"), []byte("Damaged archive sample\n"), 0644); err != nil {
 		return err
 	}
@@ -42,25 +43,18 @@ func seedRecoveryAndIntegrity(ctx context.Context, exe *executor.Executor, volum
 		return err
 	}
 	check, err := scanjob.Create(ctx, exe, &entity.CreateScanJobRequest{Spec: &entity.ScanJobSpec{
-		MediaId: volume.media.ID, ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES, SignaturePolicy: entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ,
+		Target:          &entity.ReadMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Device: volume.device},
+		SignaturePolicy: entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ,
 	}})
 	if err != nil {
 		return fmt.Errorf("create Demo integrity check failed, %w", err)
 	}
-	if err := waitForStatus(ctx, exe, check.Job.Id, entity.JobStatus_JOB_STATUS_COMPLETED); err != nil {
+	if err := waitForStatus(ctx, exe, check.Job.Id, entity.JobStatus_JOB_STATUS_READY); err != nil {
 		return err
 	}
-
-	// Keep a Tape-bound pending check for identity-constrained UI review without reading a device.
-	tape, err := exe.Lib().GetMediaByIdentity(ctx, entity.MediaKind_MEDIA_KIND_TAPE, TapeBarcode)
-	if err != nil {
-		return fmt.Errorf("find Demo Tape failed, %w", err)
+	if err := scanjob.Apply(ctx, exe, &entity.ApplyScanJobRequest{Id: check.Job.Id,
+		Changed: entity.ScanContentChoice_SCAN_CONTENT_CHOICE_MARK_DAMAGED, Vanished: entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_MARK_MISSING}); err != nil {
+		return fmt.Errorf("apply Demo integrity check failed, %w", err)
 	}
-	check, err = scanjob.Create(ctx, exe, &entity.CreateScanJobRequest{Spec: &entity.ScanJobSpec{
-		MediaId: tape.ID, ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES, SignaturePolicy: entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ,
-	}})
-	if err != nil {
-		return fmt.Errorf("create Demo Tape integrity check failed, %w", err)
-	}
-	return waitForStatus(ctx, exe, check.Job.Id, entity.JobStatus_JOB_STATUS_READY)
+	return waitForStatus(ctx, exe, check.Job.Id, entity.JobStatus_JOB_STATUS_COMPLETED)
 }

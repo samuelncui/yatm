@@ -1,17 +1,20 @@
 package scan
 
 import (
-	"bytes"
 	"context"
+	"crypto/sha256"
+	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/samuelncui/acp"
+	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
-	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	previewpkg "github.com/samuelncui/yatm/internal/preview"
 	"github.com/samuelncui/yatm/internal/previewprotocol"
@@ -21,247 +24,422 @@ import (
 	"gorm.io/gorm"
 )
 
-func (r *runner) runScope(ctx context.Context, config *Config, scope *Scope, target *entity.ReadMediaTarget) (returnErr error) {
+// runScope runs the read of one scope. Which flow it is, an original-file Location, an Archive's
+// companion Scan or a Media, is decided here once; each flow then composes the same steps:
+// enumerate, read content, compare, Preview, and publish or finalize.
+func (r *runner) runScope(ctx context.Context, config *Config, scope *Scope) (returnErr error) {
 	// Keep acquisition, pipeline work and physical cleanup inside the scope's observable duration.
 	started := time.Now()
-	fields := logrus.Fields{"location_id": scope.LocationID, "media_id": config.Spec.MediaId, "path": scope.Path}
+	fields := logrus.Fields{"location_id": scope.LocationID, "device": deviceName(config.Spec), "path": scope.Path}
 	r.logInfo("Scan scope started", fields)
 	defer func() { r.logResult("Scan scope finished", started, returnErr, fields) }()
 
-	// Location manifests are complete; Media adapters acquire their physical session here.
-	var local *locationStage
-	var session mediapkg.ReadSession
-	if scope.LocationID > 0 {
-		var err error
-		local, err = r.openLocation(ctx, scope)
-		if err != nil {
-			return err
-		}
-	} else if config.Spec.MediaId > 0 {
-		var err error
-		session, err = r.openSession(ctx, config, target)
-		if err != nil {
-			return err
-		}
+	switch {
+	case config.Spec.GetTarget() != nil:
+		return r.runMediaScope(ctx, config, scope)
+	case config.IndexedInput:
+		return r.runIndexedScope(ctx, config, scope)
+	default:
+		return r.runLocationScope(ctx, config, scope)
 	}
-	return r.runPipeline(ctx, config, scope, local, session)
 }
 
-func (r *runner) runPipeline(ctx context.Context, config *Config, scope *Scope, local *locationStage, session mediapkg.ReadSession) (returnErr error) {
-	// A prepared source supplies enumeration and physical cleanup, not a separate processing flow.
-	defer func() {
-		if session != nil {
-			returnErr = errors.Join(returnErr, session.Finalize(context.WithoutCancel(ctx), returnErr))
-		}
-	}()
+// runLocationScope reads the original files of one Location, whose manifest indexing already
+// completed, and publishes them when the Job asks.
+func (r *runner) runLocationScope(ctx context.Context, config *Config, scope *Scope) error {
+	local, err := r.openLocation(ctx, scope)
+	if err != nil {
+		return err
+	}
+	var device []acp.DeviceOption
+	if local.source.Config.GetUseMmap() {
+		device = append(device, acp.WithReadMode(acp.ReadMapped))
+	}
 	r.setPhase(entity.JobPhase_JOB_PHASE_INDEXING)
-	if session != nil {
-		if err := r.enumerateMedia(ctx, config, scope, session); err != nil {
-			return err
-		}
+	if err := r.readOriginals(ctx, config, scope, locationSource(config, device...), r.compareLocation); err != nil {
+		return err
 	}
-
-	// Preview follows the rows whose content facts this attempt already saved, so it overlaps
-	// content reading and comparison. It never stops them: its own failure fails the scope only
-	// after they finish, while their failure or cancellation stops Preview before the scope returns.
-	var settled *settledRows
-	waitPreviews := func() error { return nil }
-	if previewEnabled(config.Spec.PreviewPolicy) {
-		settled = newSettledRows()
-		previewCtx, cancel := context.WithCancel(ctx)
-		done := make(chan error, 1)
-		go func() { done <- r.generatePreviews(previewCtx, config, scope, settled) }()
-		var once sync.Once
-		var previewErr error
-		waitPreviews = func() error {
-			once.Do(func() { previewErr = <-done; cancel() })
-			return previewErr
-		}
-		defer func() { cancel(); _ = waitPreviews() }()
-	}
-
-	// Every source uses the same content policy, comparison and derivative sequence.
-	readErr := r.readContent(ctx, config, scope, local, session, settled)
-	settled.finish()
-	checking := config.Spec.ResultPolicy == entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES
-	if readErr != nil && !checking {
-		return readErr
-	}
-	if previewEnabled(config.Spec.PreviewPolicy) {
-		// The phase reports Preview once it is the only remaining work, after every content fact
-		// is known and its remaining generation workload can be classified.
-		r.setPhase(entity.JobPhase_JOB_PHASE_GENERATING_PREVIEWS)
-		previewErr := r.classifyPreviews(ctx, config, scope)
-		previewErr = errors.Join(waitPreviews(), previewErr)
-		if previewErr != nil {
-			return errors.Join(readErr, previewErr)
-		}
-	}
-	// Physical identity finalization gates publication of positive and negative observations alike.
-	if session != nil {
-		r.setPhase(entity.JobPhase_JOB_PHASE_FINALIZING_MEDIA)
-		err := session.Finalize(context.WithoutCancel(ctx), readErr)
-		session = nil
-		if err != nil {
-			return errors.Join(readErr, err)
-		}
+	if config.Spec.ResultPolicy != entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_ORIGINALS {
+		return nil
 	}
 	r.setPhase(entity.JobPhase_JOB_PHASE_PUBLISHING_SOURCE)
-	if err := r.publishScope(context.WithoutCancel(ctx), config, scope, local); err != nil {
-		return errors.Join(readErr, err)
-	}
-	return readErr
+	return local.publish(context.WithoutCancel(ctx), scope)
 }
 
-func (r *runner) enumerateMedia(ctx context.Context, config *Config, scope *Scope, session mediapkg.ReadSession) error {
-	// Verification reads only its frozen baseline; missing physical paths become findings during the shared read stage.
-	if config.Spec.ResultPolicy == entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES {
-		if err := r.db.WithContext(ctx).Model(&Entry{}).Where("published = ?", false).Updates(map[string]any{
-			"change": entity.ScanChange_SCAN_CHANGE_UNCHANGED, "needs_hash": true, "finding": entity.ScanFinding_SCAN_FINDING_NOT_CHECKED,
-			"actual_size": 0, "actual_hash": nil, "checked_at_ns": 0, "detail": "",
-			"preview_error": ""}).Error; err != nil {
-			return err
-		}
-		// The work path is the only writer here, so one count replaces the bulk reset's results.
-		if err := r.recountResults(ctx); err != nil {
-			return err
-		}
-		// Indexing retains native paths; content endpoints are bound only while feeding ACP.
-		return r.resolveMediaSources(ctx, session)
+// runIndexedScope reads again the originals an Archive's companion Scan lists, which Preview needs.
+func (r *runner) runIndexedScope(ctx context.Context, config *Config, scope *Scope) error {
+	r.setPhase(entity.JobPhase_JOB_PHASE_INDEXING)
+	return r.readOriginals(ctx, config, scope, r.indexedSource(config), r.compareIndexed)
+}
+
+// readOriginals composes the steps the flows over original files share. Preview follows the rows
+// whose content facts this attempt already saved, so it overlaps content reading and comparison.
+// Comparison relates whatever the read observed to what the Job knew before it, also when the read
+// stopped early, so the entries a failed Scan retains report their classification.
+func (r *runner) readOriginals(
+	ctx context.Context, config *Config, scope *Scope, source *contentSource, compare func(context.Context, *Config, *Scope) error,
+) error {
+	previews := r.startPreviews(ctx, config, scope)
+	defer previews.stop()
+	if err := r.readContent(ctx, config, scope, source, previews.settled); err != nil {
+		previews.stop()
+		return errors.Join(err, compare(context.WithoutCancel(ctx), config, scope))
 	}
-	physical, ok := session.(mediapkg.InventorySession)
-	if !ok {
-		return fmt.Errorf("Media does not provide fresh inventory enumeration")
-	}
-	if err := physical.WalkInventory(ctx, func(file *mediapkg.InventoryEntry) error {
-		facts, err := executor.InspectLocationFacts(file.Info)
-		if err != nil {
-			return err
-		}
-		var row Entry
-		err = r.db.WithContext(ctx).Where("location_id = 0 AND path = ?", file.Path).First(&row).Error
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
-		}
-		// The discovered counters replace this row's earlier contribution, if it had one.
-		var found executor.Counts
-		var results resultCounts
-		if err == nil {
-			results.add(&row, -1)
-			if row.Change != entity.ScanChange_SCAN_CHANGE_REMOVED {
-				found = executor.Counts{Files: -1, Bytes: -row.Size}
-			}
-		}
-		row.Path = file.Path
-		row.Size, row.Mode, row.MtimeNS = facts.SizeBytes, facts.Mode, facts.MtimeNs
-		placementUnchanged := bytes.Equal(row.Storage.GetOrder(), file.Storage.GetOrder()) && proto.Equal(row.Storage.GetMetadata(), file.Storage.GetMetadata())
-		row.Storage = file.Storage
-		row.StorageOrder = append([]byte{}, file.Storage.GetOrder()...)
-		row.Change = entity.ScanChange_SCAN_CHANGE_ADDED
-		if row.PositionID > 0 {
-			row.Change = entity.ScanChange_SCAN_CHANGE_CHANGED
-		}
-		source, err := session.Source(mediapkg.ReadRequest{Path: file.Path, Storage: file.Storage})
-		if err == nil {
-			err = source.Validate()
-		}
-		if err != nil {
-			return err
-		}
-		row.SourcePath = source.Path
-		row.NeedsHash = config.Spec.SignaturePolicy != entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY
-		// A forced read changes evidence acquisition, not whether equal content is an inventory change.
-		p := row.Expected
-		metadataUnchanged := p != nil && p.SizeBytes == row.Size && p.Mode == row.Mode && p.MtimeNs == row.MtimeNS
-		if metadataUnchanged && placementUnchanged {
-			row.Change = entity.ScanChange_SCAN_CHANGE_UNCHANGED
-		}
-		if config.Spec.SignaturePolicy != entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ {
-			if metadataUnchanged {
-				row.SHA256, row.Signature = p.Sha256, p.Signature
-				row.NeedsHash = len(row.SHA256) != 32 && row.NeedsHash
-			}
-			if source.Path != "" && session.Capabilities().Read != mediapkg.AccessSequential {
-				cached, valid, err := reusableSignature(row.SourcePath)
-				if err != nil {
-					return err
-				}
-				if valid && cached.Size == row.Size && cached.MtimeNS == row.MtimeNS {
-					setHash(&row, cached.SHA256[:])
-				}
-			}
-		}
-		if err := r.db.WithContext(ctx).Save(&row).Error; err != nil {
-			return err
-		}
-		r.advanceCounts(executor.Counts{Files: found.Files + 1, Bytes: found.Bytes + row.Size})
-		results.add(&row, 1)
-		r.advanceResults(results)
-		return nil
-	}); err != nil {
+	if err := previews.release(ctx, scope); err != nil {
 		return err
+	}
+	if err := compare(context.WithoutCancel(ctx), config, scope); err != nil {
+		return err
+	}
+	return previews.finish(ctx, config, scope)
+}
+
+// runMediaScope reads one Media. Its Session finalizes exactly once, and the Scan's line is
+// recorded in the Job's Media record on any outcome.
+func (r *runner) runMediaScope(ctx context.Context, config *Config, scope *Scope) (returnErr error) {
+	defer r.recordMediaScan(ctx, config, scope, &returnErr)
+	session, err := r.openSession(ctx, config)
+	if err != nil {
+		return err
+	}
+	return r.readMediaScope(ctx, config, scope, session)
+}
+
+// readMediaScope reads an open Session and finalizes it. A read that stopped early, on a device
+// error, the read failure limit or a content endpoint member its Session cannot read past, compares
+// what it read, as a complete read would, and finalizes the Session with the stop cause; only a
+// Session that still confirms the medium lets that result count, and the Scan then waits in READY
+// with the cause in the Job log. Any other failure fails the Scan, and the Session still finalizes
+// with its cause.
+func (r *runner) readMediaScope(ctx context.Context, config *Config, scope *Scope, session mediapkg.ReadSession) (returnErr error) {
+	// Every return, and a panic, finalizes the Session exactly once with the cause, so the medium
+	// is released.
+	finalCtx := context.WithoutCancel(ctx)
+	finalized := false
+	defer func() {
+		recovered := recover()
+		if !finalized {
+			cause := returnErr
+			if recovered != nil {
+				cause = fmt.Errorf("panic: %v", recovered)
+			}
+			_, err := session.Finalize(finalCtx, cause)
+			returnErr = errors.Join(returnErr, err)
+		}
+		if recovered != nil {
+			panic(recovered)
+		}
+	}()
+
+	readErr, err := r.readMedia(ctx, config, scope, session)
+	var kept error
+	switch {
+	case readErr != nil && keepsIncompleteRead(ctx, readErr):
+		r.logResult("Scan read stopped before it reached every file; the result keeps what it read", time.Time{}, readErr,
+			logrus.Fields{"unlisted": scope.Unlisted})
+		kept = readErr
+		err = r.compareMedia(finalCtx, config, scope)
+	case readErr != nil:
+		err = errors.Join(readErr, r.compareMedia(finalCtx, config, scope))
+	}
+	if err != nil {
+		return errors.Join(kept, err)
+	}
+	// Physical identity finalization gates a Media Scan's result, which the user applies later.
+	r.setPhase(entity.JobPhase_JOB_PHASE_FINALIZING_MEDIA)
+	finalized = true
+	if err := r.finalizeMedia(finalCtx, session, kept); err != nil {
+		return errors.Join(kept, err)
 	}
 	return nil
 }
 
-// resolveMediaSources stores the physical source path of every frozen verification entry for
-// this attempt. A path the prepared Medium no longer offers is an independent per-file finding,
-// because verification compares the frozen baseline against what is physically present; a device
-// failure is not an observation of any remaining path.
-func (r *runner) resolveMediaSources(ctx context.Context, session mediapkg.ReadSession) error {
-	var after int64
-	for {
-		var rows []*Entry
-		if err := r.db.WithContext(ctx).Where("needs_hash = ? AND published = ? AND change != ?", true, false, entity.ScanChange_SCAN_CHANGE_REMOVED).
-			Where("id > ?", after).Order("id").Limit(batchSize).Find(&rows).Error; err != nil {
+// readMedia lists the Media, reads its content and compares it with the Library record. readErr is
+// the failure that stopped the listing or the content read before the comparison; err is a
+// comparison or Preview failure after a complete read.
+func (r *runner) readMedia(ctx context.Context, config *Config, scope *Scope, session mediapkg.ReadSession) (readErr, err error) {
+	r.setPhase(entity.JobPhase_JOB_PHASE_INDEXING)
+	scope.Skipped, err = r.walkInventory(ctx, session, chooseMediaRead(config, session))
+	// A listing that skipped an entry or stopped, however it ended, leaves the recorded copies it
+	// did not report unread, never gone. A skipped entry does not stop the content read of the
+	// files that were listed.
+	if len(scope.Skipped) > 0 || err != nil {
+		scope.Unlisted = true
+	}
+	if err != nil {
+		return err, nil
+	}
+
+	previews := r.startPreviews(ctx, config, scope)
+	defer previews.stop()
+	if err := r.readContent(ctx, config, scope, r.mediaSource(config, session), previews.settled); err != nil {
+		previews.stop()
+		return err, nil
+	}
+	if err := previews.release(ctx, scope); err != nil {
+		return nil, err
+	}
+	if err := r.compareMedia(context.WithoutCancel(ctx), config, scope); err != nil {
+		return nil, err
+	}
+	if !previews.enabled() {
+		return nil, nil
+	}
+	// A Media Scan's comparison recounts its result while Preview may still record a failure;
+	// counting again once Preview has finished keeps every one.
+	err = previews.finish(ctx, config, scope)
+	return nil, errors.Join(err, r.recountResults(context.WithoutCancel(ctx)))
+}
+
+// previewRun is the Preview that overlaps a scope's content read. It never stops the read: its own
+// failure fails the scope only after the read and the comparison finish. A disabled Preview has no
+// settled rows and nothing to wait for.
+type previewRun struct {
+	runner  *runner
+	settled *settledRows
+	wait    func() error
+	stop    func()
+}
+
+// startPreviews starts the scope's Preview when the Job asks for it. A failed read stops Preview
+// before the comparison, and cancellation stops it before the scope returns.
+func (r *runner) startPreviews(ctx context.Context, config *Config, scope *Scope) *previewRun {
+	previews := &previewRun{runner: r, wait: func() error { return nil }, stop: func() {}}
+	if !previewEnabled(config.Spec.PreviewPolicy) {
+		return previews
+	}
+	previews.settled = newSettledRows()
+	previewCtx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- r.generatePreviews(previewCtx, config, scope, previews.settled) }()
+	var once sync.Once
+	var previewErr error
+	previews.wait = func() error {
+		once.Do(func() { previewErr = <-done; cancel() })
+		return previewErr
+	}
+	previews.stop = func() { cancel(); _ = previews.wait() }
+	return previews
+}
+
+func (p *previewRun) enabled() bool { return p.settled != nil }
+
+// release lets Preview follow every row the read left, up to the last one before the comparison
+// starts. The comparison adds rows of its own, which Preview never sees, so the entries Preview
+// counts as skipped do not depend on how far it got when the comparison wrote them.
+func (p *previewRun) release(ctx context.Context, scope *Scope) error {
+	if !p.enabled() {
+		return nil
+	}
+	// Like the comparison it precedes, the bound survives the operator's stop.
+	var last sql.NullInt64
+	if err := p.runner.scopeQuery(context.WithoutCancel(ctx), scope).Model(&Entry{}).Select("MAX(id)").Scan(&last).Error; err != nil {
+		return err
+	}
+	p.settled.finish(last.Int64)
+	return nil
+}
+
+// finish reports Preview once it is the only remaining work, after every content fact is known and
+// its remaining generation workload can be classified, and waits for it.
+func (p *previewRun) finish(ctx context.Context, config *Config, scope *Scope) error {
+	if !p.enabled() {
+		return nil
+	}
+	p.runner.setPhase(entity.JobPhase_JOB_PHASE_GENERATING_PREVIEWS)
+	err := p.runner.classifyPreviews(ctx, config, scope)
+	return errors.Join(p.wait(), err)
+}
+
+// keepsIncompleteRead reports a Media read that stopped partway, whose result a Media Scan keeps: a
+// lost or unavailable device or Session, an I/O error that ended the listing or the read, or the read
+// failure limit. A cancellation, and any other error, still fails the Scan.
+func keepsIncompleteRead(ctx context.Context, err error) bool {
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+		return false
+	}
+	return mediapkg.IsReadUnavailable(err) || mediapkg.IsReadIOError(err) || errors.Is(err, executor.ErrReadFailureLimit)
+}
+
+// walkInventory is the read core's enumeration. It records every file the Media lists, with its
+// metadata, stored size, storage and source path, or that file's own read failure, and knows no
+// Job kind or Library record: an observation enters the manifest unclassified until the Job compares
+// it after the read. choose is the Job's step that decides, per observation, what the content read
+// must still learn.
+//
+// An I/O error on one file, directory or child is that item's own failure: a file gets its finding
+// and a directory is skipped with its subtree, or a child that cannot be inspected is skipped, which
+// the skipped entries report. The listing stops after ReadFailureLimit such failures in a row, or on
+// any error that shows the device is gone or is not an I/O error.
+func (r *runner) walkInventory(
+	ctx context.Context, session mediapkg.ReadSession, choose func(row *Entry, file *mediapkg.InventoryEntry) error,
+) (skipped []SkippedEntry, _ error) {
+	var failures executor.ReadFailures
+	var stoppedAtSkipped bool
+	err := session.WalkInventory(ctx, func(file *mediapkg.InventoryEntry) error {
+		// An entry the listing could not read is skipped, and the entry that stops the listing is
+		// skipped too, so the result knows where the listing ended.
+		if file.Err != nil && file.Info == nil {
+			skipped = append(skipped, SkippedEntry{Path: skippedPath(file), Reason: file.Err.Error()})
+			err := r.skipUnreadable(&failures, file)
+			stoppedAtSkipped = err != nil
 			return err
 		}
-		if len(rows) == 0 {
-			return nil
+
+		// A file whose facts cannot be represented keeps the size it has and fails on its own.
+		facts, err := executor.InspectLocationFacts(file.Info)
+		if err != nil {
+			facts = &entity.LocationFileFacts{SizeBytes: file.Info.Size(), Mode: uint32(file.Info.Mode())}
 		}
-		var results resultCounts
-		for _, row := range rows {
-			results.add(row, -1)
-			after = row.ID
-			source, err := session.Source(mediapkg.ReadRequest{Path: row.Path, Storage: row.Storage})
-			if err == nil {
-				err = source.Validate()
-			}
-			if err == nil {
-				row.SourcePath = source.Path
-				continue
-			}
-			if isDeviceReadError(err) {
+		row := &Entry{Path: file.Path, MatchedFinding: entity.ScanFinding_SCAN_FINDING_NOT_CHECKED,
+			ObservedSize: facts.SizeBytes, ObservedStoredSize: file.StoredSize, ObservedOrder: append([]byte{}, file.Storage.GetOrder()...),
+			ObservedDetail: &entity.ScanObservedDetail{Mode: facts.Mode, MtimeNs: facts.MtimeNs, Storage: file.Storage.GetMetadata()}}
+		if err == nil {
+			err = file.Err
+		}
+		if err == nil {
+			err = r.resolveListed(session, row, file, choose)
+		}
+
+		// A failure of this file alone is its finding; the comparison classifies it as unreadable.
+		if err != nil {
+			if err := r.recordMediaFailure(row, err); err != nil {
 				return err
 			}
-			r.logResult("Scan content file failed", time.Time{}, err, logrus.Fields{
-				"path": row.Path, "location_id": row.LocationID,
-			})
-			recordReadFinding(row, err)
 		}
-		if err := r.saveEntries(ctx, rows); err != nil {
+		if err := r.db.WithContext(ctx).Create(row).Error; err != nil {
 			return err
 		}
-		for _, row := range rows {
-			results.add(row, 1)
+		r.advanceCounts(executor.Counts{Files: 1, Bytes: row.ObservedSize})
+		r.advanceResults(addedResults([]*Entry{row}))
+
+		// The file that reaches the limit keeps its own finding; the limit then stops the listing.
+		return failures.Next(err)
+	})
+	// A stop that left no skipped row of its own, at a file that has its row or inside the Backend's
+	// walker, is carried by the listing root, so every stop makes the result incomplete.
+	if err != nil && !stoppedAtSkipped {
+		skipped = append(skipped, SkippedEntry{Path: ".", Reason: err.Error()})
+	}
+	return skipped, err
+}
+
+// recordMediaFailure is a Media listing's rule for one file's failure: a device that is gone stops
+// the listing, and any other failure is the file's own.
+func (r *runner) recordMediaFailure(row *Entry, cause error) error {
+	if stop := deviceGone(cause); stop != nil {
+		r.logFileFailure(row, cause)
+		return stop
+	}
+	return r.recordFileFailure(row, cause)
+}
+
+// resolveListed binds one listed file to its source and applies the Job's choice of what its content
+// read must still learn.
+func (r *runner) resolveListed(
+	session mediapkg.ReadSession, row *Entry, file *mediapkg.InventoryEntry, choose func(row *Entry, file *mediapkg.InventoryEntry) error,
+) error {
+	source, err := session.Source(mediapkg.ReadRequest{Path: file.Path, Storage: file.Storage})
+	if err == nil {
+		err = source.Validate()
+	}
+	if err != nil {
+		return err
+	}
+	row.observed().SourcePath = source.Path
+	return choose(row, file)
+}
+
+// skipUnreadable decides what a failed entry does to the listing. An I/O error that does not show the
+// device is gone is the entry's own failure: it is logged and counts toward the limit, and the listing
+// goes on without it. Any other error stops the listing, as does the failure that reaches the limit.
+func (r *runner) skipUnreadable(failures *executor.ReadFailures, file *mediapkg.InventoryEntry) error {
+	if !mediapkg.IsReadIOError(file.Err) || mediapkg.IsReadUnavailable(file.Err) {
+		return file.Err
+	}
+	// The root has no relative path; its error names the opened path.
+	path := file.Path
+	var pathErr *fs.PathError
+	if path == "" && errors.As(file.Err, &pathErr) {
+		path = pathErr.Path
+	}
+	r.logResult("Scan listing skipped an entry it could not read", time.Time{}, file.Err, logrus.Fields{"path": path})
+	return failures.Next(file.Err)
+}
+
+// skippedPath is the manifest path of a skipped entry; the Media's root has the empty listing path.
+func skippedPath(file *mediapkg.InventoryEntry) string {
+	if file.Path == "" {
+		return "."
+	}
+	return file.Path
+}
+
+// chooseMediaRead is a Media Scan's step between observing an entry and reading its content, and
+// it reads no Library record. Media without a signature cache are read completely; on Media with
+// one, a valid cache entry is reused unless the user asked to read everything, and KNOWN_ONLY reads
+// nothing else.
+func chooseMediaRead(config *Config, session mediapkg.ReadSession) func(row *Entry, file *mediapkg.InventoryEntry) error {
+	policy := config.Spec.SignaturePolicy
+	cache := session.Capabilities().SignatureCache
+	return func(row *Entry, file *mediapkg.InventoryEntry) error {
+		row.ObservedUnread = true
+		if !cache || policy == entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ {
+			return nil
 		}
-		r.advanceResults(results)
+		row.ObservedUnread = policy != entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY
+		if row.ObservedDetail.GetSourcePath() == "" {
+			return nil
+		}
+		// A compressed copy's plain entry describes its stored bytes; the decoding read reuses its
+		// decoded hash instead.
+		// KNOWN_ONLY records no stored signature: it persists only what it had before.
+		if row.ObservedStoredSize != nil {
+			if policy != entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY {
+				recordMarkedStored(row, file.Signature)
+			}
+			return nil
+		}
+		cached, valid, err := cachedSignature(file.Signature)
+		if err != nil {
+			return err
+		}
+		if describesRow(row, cached, valid) {
+			recordHash(row, cached.SHA256[:])
+		}
+		return nil
 	}
 }
 
-func setHash(entry *Entry, hash []byte) {
-	entry.SHA256 = append([]byte(nil), hash...)
-	entry.NeedsHash = false
-	entry.Signature, _ = library.NewFileSignature(hash, entry.Size)
-	if before := entry.Before; before != nil && before.SizeBytes == entry.Size && bytes.Equal(before.Sha256, hash) && len(before.Signature) > 0 {
-		entry.Signature = before.Signature
+// recordMarkedStored records on a compressed copy's row the signature of its stored bytes when a
+// fresh marker holds it: the marker's top-level hash is the stored bytes' hash that ACP wrote with
+// the copy. A read that decodes the copy hashes the stored bytes itself and replaces it.
+func recordMarkedStored(row *Entry, read mediapkg.SignatureRead) {
+	marker := read.Entry
+	if row.ObservedDetail.GetStorage().GetCompression() == "" || read.Err != nil || read.Status != signature.Fresh ||
+		len(marker.SHA256) != sha256.Size || marker.Decoded == nil || marker.Size != *row.ObservedStoredSize {
+		return
 	}
-	if expected := entry.Expected; expected != nil && expected.SizeBytes == entry.Size && bytes.Equal(expected.Sha256, hash) && len(expected.Signature) > 0 {
-		entry.Signature = expected.Signature
+	stored, err := entity.NewFileSignature(marker.SHA256, marker.Size)
+	if err != nil {
+		return
 	}
-	if expected := entry.Expected; expected != nil && entry.Change == entity.ScanChange_SCAN_CHANGE_UNCHANGED && !bytes.Equal(expected.Sha256, hash) {
-		entry.Change = entity.ScanChange_SCAN_CHANGE_CHANGED
-	}
+	storage := proto.Clone(row.ObservedDetail.GetStorage()).(*entity.StorageMetadata)
+	storage.StoredSignature = stored
+	row.ObservedDetail.Storage = storage
+}
+
+// describesRow reports whether a fresh cached signature states the content the row observed: its
+// size and mtime equal the row's.
+func describesRow(row *Entry, cached signature.Entry, valid bool) bool {
+	return valid && cached.Size == row.ObservedSize && cached.MtimeNS == row.ObservedDetail.GetMtimeNs()
+}
+
+// recordHash records one content observation as the signature that content states.
+// Keeping a prior signature for equal content is the Job's comparison after the read.
+func recordHash(entry *Entry, hash []byte) {
+	entry.ObservedUnread = false
+	entry.ObservedSignature, _ = entity.NewFileSignature(hash, entry.ObservedSize)
 }
 
 func (r *runner) scopeQuery(ctx context.Context, scope *Scope) *gorm.DB {
@@ -349,15 +527,13 @@ func (s *settledRows) advance() {
 	}
 }
 
-// finish releases every remaining row once the content stage has returned.
-func (s *settledRows) finish() {
-	if s == nil {
-		return
-	}
+// finish releases every remaining row up to last, the final ID the scope has, once the content
+// stage has returned.
+func (s *settledRows) finish(last int64) {
 	s.lock.Lock()
 	defer s.lock.Unlock()
 	if !s.final {
-		s.final = true
+		s.final, s.bound = true, max(s.bound, last)
 		close(s.changed)
 	}
 }
@@ -395,12 +571,8 @@ func (r *runner) eachPreviewEntry(ctx context.Context, scope *Scope, settled *se
 			if err != nil {
 				return err
 			}
-			query := r.scopeQuery(work, scope).Where("id > ?", after)
-			if !final {
-				query = query.Where("id <= ?", bound)
-			}
 			var rows []*Entry
-			if err := query.Order("id").Limit(batchSize).Find(&rows).Error; err != nil {
+			if err := r.scopeQuery(work, scope).Where("id > ? AND id <= ?", after, bound).Order("id").Limit(batchSize).Find(&rows).Error; err != nil {
 				return err
 			}
 			if len(rows) == 0 {
@@ -472,7 +644,7 @@ func (r *runner) generatePreviews(ctx context.Context, config *Config, scope *Sc
 	// Traverse bounded pages, allowing skips and reused assets to inform the observed workload mix.
 	return r.eachPreviewEntry(ctx, scope, settled, func(ctx context.Context, row *Entry) error {
 		// Only observed, supported content with usable facts can produce derivative assets.
-		if row.Change == entity.ScanChange_SCAN_CHANGE_REMOVED {
+		if row.MatchedChange == entity.ScanChange_SCAN_CHANGE_REMOVED {
 			return nil
 		}
 		defer func() {
@@ -489,10 +661,7 @@ func (r *runner) generatePreviews(ctx context.Context, config *Config, scope *Sc
 		// The content store answers whether this content already has assets. Nothing about that
 		// answer is stored per entry: the bundle's presence is the fact, and a Job keeps only the
 		// files whose Preview could not be produced.
-		signature, err := library.NewFileSignature(row.SHA256, row.Size)
-		if err != nil {
-			return r.recordPreviewFailure(ctx, row, err.Error())
-		}
+		signature := row.ObservedSignature
 		if config.Spec.PreviewPolicy != entity.PreviewPolicy_PREVIEW_POLICY_REGENERATE_ALL {
 			exists, err := r.exe.Previews().Exists(signature)
 			if err != nil {
@@ -535,7 +704,7 @@ func (r *runner) generatePreviews(ctx context.Context, config *Config, scope *Sc
 				}
 			})
 			_, err := r.exe.Previews().Generate(
-				progressCtx, row.SourcePath, row.SHA256, row.Size, row.MtimeNS, force, config.PreviewJobSettings,
+				progressCtx, row.ObservedDetail.GetSourcePath(), signatureHash(signature), row.ObservedSize, row.ObservedDetail.GetMtimeNs(), force, config.PreviewJobSettings,
 			)
 			r.finishPreviewGeneration(generation, err)
 			if actualGeneration.Load() || err != nil {
@@ -594,70 +763,4 @@ func (r *runner) clearPreviewFailure(ctx context.Context, row *Entry) error {
 		return nil
 	}
 	return r.recordPreviewFailure(ctx, row, "")
-}
-
-func (r *runner) publishScope(ctx context.Context, config *Config, scope *Scope, local *locationStage) error {
-	// Result policy changes only publication; all observations and content work already passed the shared stages.
-	switch config.Spec.ResultPolicy {
-	case entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_ORIGINALS:
-		if local == nil {
-			return fmt.Errorf("original publication requires a Location")
-		}
-		if err := local.publish(ctx, scope); err != nil {
-			return err
-		}
-	case entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_INVENTORY:
-		if _, err := r.exe.Lib().ApplyScan(ctx, config.Spec.MediaId, func(ctx context.Context, yield func(*entity.ScanEntry) error) error {
-			var after string
-			for {
-				var entries []*Entry
-				if err := r.db.WithContext(ctx).Where("location_id = 0 AND path > ? AND change != ?", after, entity.ScanChange_SCAN_CHANGE_UNCHANGED).Order("path").Limit(batchSize).Find(&entries).Error; err != nil {
-					return err
-				}
-				if len(entries) == 0 {
-					return nil
-				}
-				for _, entry := range entries {
-					if err := yield(entry.ToEntity()); err != nil {
-						return err
-					}
-				}
-				after = entries[len(entries)-1].Path
-			}
-		}); err != nil {
-			return err
-		}
-	case entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES:
-		if err := r.publishChecks(ctx, scope); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (r *runner) publishChecks(ctx context.Context, scope *Scope) error {
-	return r.eachEntry(ctx, scope, func(row *Entry) error {
-		if row.Published || row.Finding == entity.ScanFinding_SCAN_FINDING_NOT_CHECKED {
-			return nil
-		}
-		health := entity.PositionHealth_POSITION_HEALTH_UNKNOWN
-		switch row.Finding {
-		case entity.ScanFinding_SCAN_FINDING_MATCH:
-			health = entity.PositionHealth_POSITION_HEALTH_HEALTHY
-		case entity.ScanFinding_SCAN_FINDING_MISMATCH:
-			health = entity.PositionHealth_POSITION_HEALTH_DAMAGED
-		case entity.ScanFinding_SCAN_FINDING_MISSING:
-			health = entity.PositionHealth_POSITION_HEALTH_MISSING
-		case entity.ScanFinding_SCAN_FINDING_UNREADABLE:
-			health = entity.PositionHealth_POSITION_HEALTH_UNREADABLE
-		}
-		if health != entity.PositionHealth_POSITION_HEALTH_UNKNOWN {
-			if err := r.exe.Lib().PublishPositionHealth(ctx, &library.PositionHealthObservation{PositionID: row.PositionID,
-				Health: health, CheckedAtNS: row.CheckedAtNS, JobID: r.job.ID}); err != nil {
-				return err
-			}
-		}
-		row.Published = true
-		return r.db.WithContext(ctx).Save(row).Error
-	})
 }

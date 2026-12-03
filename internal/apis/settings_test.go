@@ -28,7 +28,7 @@ func TestSettingsBrowseEnforcesAdministratorRulesBeforePagination(t *testing.T) 
 	// A large directory exposes only authorized subdirectories, including normal dot directories.
 	ctx := context.Background()
 	api, _, root := setupLocationAPI(t)
-	api.exe = executor.New(nil, api.lib, nil, executor.Paths{
+	api.exe = executor.New(nil, api.lib, api.settings, nil, executor.Paths{
 		Work: api.exe.Paths().Work, Access: []executor.AccessRange{{Root: root, Ignore: "a*/\n!a-allowed/\nsecret/\n!secret/visible/\n"}},
 	}, executor.Scripts{}, nil)
 	service := &locationService{api: api}
@@ -64,7 +64,7 @@ func TestSettingsBrowsePagesAcrossDirectoryReadBatches(t *testing.T) {
 	// Pages over more than one 256-entry read batch return every directory once, in lexical order.
 	ctx := context.Background()
 	api, _, root := setupLocationAPI(t)
-	api.exe = executor.New(nil, api.lib, nil, executor.Paths{
+	api.exe = executor.New(nil, api.lib, api.settings, nil, executor.Paths{
 		Work: api.exe.Paths().Work, Access: []executor.AccessRange{{Root: root}},
 	}, executor.Scripts{}, nil)
 	service := &locationService{api: api}
@@ -97,7 +97,7 @@ func TestLocationIgnoreCannotExpandAccessAndRestoreNeedsNoScanOrRecommendation(t
 	// A non-recommended Location remains a valid destination within administrator policy.
 	ctx := context.Background()
 	api, locations, root := setupLocationAPI(t)
-	api.exe = executor.New(nil, api.lib, nil, executor.Paths{
+	api.exe = executor.New(nil, api.lib, api.settings, nil, executor.Paths{
 		Work: api.exe.Paths().Work, Access: []executor.AccessRange{{Root: root, Ignore: "secret/\n"}},
 	}, executor.Scripts{}, nil)
 	created, err := locations.Create(ctx, &entity.CreateLocationRequest{Location: &entity.Location{
@@ -285,7 +285,7 @@ func TestSettingsDeviceUsesExistingTypedReplacement(t *testing.T) {
 	before, err := service.Get(ctx, &entity.GetSettingsRequest{Group: entity.SettingsGroup_SETTINGS_GROUP_DEVICE})
 	require.NoError(t, err)
 	require.Empty(t, before.GetValue().GetDevice().Devices)
-	builtin := executor.BuiltinTapeReadParameters()
+	builtin := settingspkg.BuiltinTapeReadParameters()
 	require.NotEmpty(t, builtin)
 	requireBuiltin := func(value *entity.DeviceSettings) {
 		t.Helper()
@@ -297,16 +297,18 @@ func TestSettingsDeviceUsesExistingTypedReplacement(t *testing.T) {
 	requireBuiltin(before.GetValue().GetDevice())
 
 	// An echoed or edited built-in list is accepted, dropped and never stored; replies carry the server's list.
-	tape := &entity.TapeDeviceSettings{DefaultFormat: proto.String("tar_pax_v1"), TarWriteOptions: &entity.TarWriteOptions{RecordBytes: proto.Uint32(262144)}}
+	tape := &entity.TapeDeviceSettings{DefaultFormat: proto.String("tar_pax_v1"), TarFormat: &entity.TarFormat{RecordBytes: proto.Uint32(262144)}}
 	value := &entity.DeviceSettings{Devices: []*entity.DeviceConfig{{Device: "/dev/removed", Options: &entity.DeviceConfig_Tape{Tape: tape}}},
 		BuiltinReadParameters: []*entity.TapeReadParameters{{AppliesTo: &entity.TapeReadApplicability{DensityCode: proto.Uint32(0x58)}, SourceReference: "edited"}}}
 	saved, err := service.Update(ctx, &entity.UpdateSettingsRequest{Value: &entity.SettingsValue{Value: &entity.SettingsValue_Device{Device: value}}})
 	require.NoError(t, err)
 	requireBuiltin(saved.GetValue().GetDevice())
-	stored, err := api.lib.Settings().Device.Current(ctx)
+	stored, err := api.settings.Device.Current(ctx)
 	require.NoError(t, err)
-	require.Empty(t, stored.BuiltinReadParameters)
+	requireBuiltin(stored)
+	require.True(t, proto.Equal(settingspkg.BuiltinCompression(), stored.BuiltinCompression))
 	value.BuiltinReadParameters = nil
+	stored.BuiltinReadParameters, stored.BuiltinCompression = nil, nil
 	require.True(t, proto.Equal(value, stored))
 
 	// Saving a preference cannot authorize a removed device and malformed edits cannot replace it.
@@ -316,5 +318,5 @@ func TestSettingsDeviceUsesExistingTypedReplacement(t *testing.T) {
 	after, err := service.Get(ctx, &entity.GetSettingsRequest{Group: entity.SettingsGroup_SETTINGS_GROUP_DEVICE})
 	require.NoError(t, err)
 	require.True(t, proto.Equal(saved.GetValue().GetDevice(), after.GetValue().GetDevice()))
-	require.EqualValues(t, 262144, after.GetValue().GetDevice().Devices[0].GetTape().TarWriteOptions.GetRecordBytes())
+	require.EqualValues(t, 262144, after.GetValue().GetDevice().Devices[0].GetTape().TarFormat.GetRecordBytes())
 }

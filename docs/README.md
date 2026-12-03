@@ -13,7 +13,7 @@ Start with the [contributor rules](../AGENTS.md), the [domain vocabulary](../CON
 [frontend](../frontend/README.md), [Preview helper](../previewworker/README.md) and its
 [build recipes](../previewworker/build/README.md), the
 [LTFS file backend adapters](../e2e/ltfs-file-backend/README.md) and the
-[cartridge memory fixtures](../internal/media/tape/testdata/README.md).
+[cartridge memory fixtures](../internal/device/tape/testdata/README.md).
 
 ## Pre-stable Compatibility
 
@@ -59,7 +59,7 @@ published stable upgrade policy.
 - [Upgrade from v0.1.x](operations/migration.md)
 - [Offline migration](operations/offline-migration.md)
 - [Locations](operations/locations.md)
-- [Library and mounted Volumes](operations/library.md)
+- [Library and Volumes](operations/library.md)
 - [Archive, Restore and Scan](operations/jobs.md)
 - [Devices and Tape operations](operations/devices.md)
 - [Tape scripts](operations/tape-scripts.md)
@@ -89,6 +89,7 @@ published stable upgrade policy.
 
 - [Tape capacity and safe completion](research/tape-capacity.md)
 - [Tar on Tape](research/tar-tape.md)
+- [Tar compression](research/tar-compression.md)
 - [Tape read ordering](research/tape-read-ordering.md)
 - [Optical disc archives](research/optical-discs.md)
 

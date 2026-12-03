@@ -6,28 +6,18 @@ import (
 	"fmt"
 	"math"
 	"sync"
-	"syscall"
 	"time"
 
-	"github.com/samuelncui/yatm/internal/media/tape"
+	"github.com/samuelncui/yatm/internal/compression"
+	"github.com/samuelncui/yatm/internal/device/tape"
 )
 
-// TarCapacityOptions contains attempt-local qualified cost and observation facts.
-// Cost is a monotone cumulative native-byte cost, including record and filemark overhead.
+// TarCapacityOptions contains attempt-local qualified capacity and observation facts.
 type TarCapacityOptions struct {
 	Initial *tape.CapacitySample
-	// Observe calls its callback synchronously when granting a query lifetime, before native submission.
-	Observe  func(context.Context, func() error) (*tape.CapacitySample, bool, error)
+	// Observe runs one query to its native settlement.
+	Observe  func(context.Context) (*tape.CapacitySample, error)
 	Interval time.Duration
-	Cost     func(encodedBytes, records uint64, filemarks uint32) (uint64, error)
-}
-
-type tarCapacityWriter interface {
-	WriteObserved(context.Context, []byte, func() error) (tape.RecordResult, error)
-}
-
-type tarCapacityIssue struct {
-	returned uint64
 }
 
 type tarCapacityRefusal struct {
@@ -45,38 +35,34 @@ func (*tarCapacityRefusal) Unwrap() error { return ErrTargetNoSpace }
 type tarCapacityBudget struct {
 	mu                           sync.Mutex
 	options                      TarCapacityOptions
-	recordBytes, closure         uint64
+	closure                      uint64
 	reservedBytes, returnedBytes uint64
-	reservedCost, returnedCost   uint64
-	available                    uint64
-	lastIssue                    time.Time
-	known, closed                bool
-	failure                      error
-	cancel                       context.CancelFunc
-	worker                       sync.WaitGroup
+	// limit is the most the last sample admits as reserved bytes plus the closure: its remaining bytes
+	// plus the returned prefix it already excludes.
+	limit  uint64
+	known  bool
+	cancel context.CancelFunc
+	worker sync.WaitGroup
 }
 
-func newTarCapacityBudget(options *TarCapacityOptions, mode tape.RecordMode) (*tarCapacityBudget, error) {
+func newTarCapacityBudget(options *TarCapacityOptions, mode tape.RecordMode, compressed *Compression) (*tarCapacityBudget, error) {
 	if options == nil {
 		return nil, nil
 	}
-	if options.Cost == nil || options.Interval < 0 || options.Observe != nil && options.Interval == 0 {
-		return nil, errors.New("tar capacity requires a cost policy and a valid observation cadence")
+	if options.Interval < 0 || options.Observe != nil && options.Interval == 0 {
+		return nil, errors.New("tar capacity requires a valid observation cadence")
 	}
-	// Reserve both end blocks, fixed-mode final padding and the terminating filemark.
+	// Reserve both end blocks, the final record's padding and the terminating filemark.
 	// Charging up to two additional records is conservative even when the trailer shares a member record.
 	recordBytes := uint64(mode.MaximumBytes)
-	closureBytes := uint64(1024)
-	if mode.FixedBytes != 0 {
-		closureBytes += recordBytes - 512
+	closureBytes := 1024 + recordBytes - 512
+	if compressed != nil {
+		// The end blocks' frame, then a padding frame that may run through one more full record.
+		closureBytes = compression.Bound(compressed.Stream.Algorithm, 1024) + recordBytes + compression.MinPaddingBytes - 1
 	}
-	closure, err := options.Cost(closureBytes, (closureBytes+recordBytes-1)/recordBytes, 1)
-	if err != nil {
-		return nil, fmt.Errorf("calculate tar completion capacity reserve failed, %w", err)
-	}
-	b := &tarCapacityBudget{options: *options, recordBytes: recordBytes, closure: closure}
+	b := &tarCapacityBudget{options: *options, closure: closureBytes}
 	if options.Initial != nil {
-		b.publish(options.Initial, tarCapacityIssue{})
+		b.publish(options.Initial, 0)
 	}
 	return b, nil
 }
@@ -94,37 +80,19 @@ func (b *tarCapacityBudget) start() {
 		defer ticker.Stop()
 		for {
 			// Capture only the prefix already known full before this query; overlap remains debited.
-			var snapshot tarCapacityIssue
-			captured := false
-			sample, issued, err := b.options.Observe(ctx, func() error {
-				b.mu.Lock()
-				defer b.mu.Unlock()
-				if b.closed {
-					return context.Canceled
-				}
-				if err := ctx.Err(); err != nil {
-					return err
-				}
-				snapshot = tarCapacityIssue{returned: b.returnedCost}
-				captured = true
-				return nil
-			})
-			err = errors.Join(err, ctx.Err())
+			b.mu.Lock()
+			snapshot := b.returnedBytes
+			b.mu.Unlock()
+			sample, err := b.options.Observe(ctx)
 
-			// Optional capacity sample misses retain cached debits/EW and retry on the ordinary cadence.
-			// Optional absence and clean shutdown cannot hide an unrelated or joined fatal cause.
-			if err != nil {
-				stopping := ctx.Err() != nil
-				if !tarCapacityMiss(err, stopping) {
-					b.mu.Lock()
-					b.failure = errors.Join(b.failure, err)
-					b.mu.Unlock()
-					return
-				}
-				if stopping || tape.CleanUnsupported(err) {
-					return
-				}
-			} else if issued && captured && sample != nil {
+			// A missed sample keeps the cached debits and retries on the ordinary cadence. Any other
+			// failure has latched the terminal gate of the Tape transport, which reports it through the
+			// next device command, so the worker stops. A sample that settles after shutdown began is
+			// discarded.
+			if ctx.Err() != nil || err != nil && (tape.CleanUnsupported(err) || !tape.CapacityMiss(err)) {
+				return
+			}
+			if err == nil && sample != nil {
 				b.publish(sample, snapshot)
 			}
 			select {
@@ -136,143 +104,76 @@ func (b *tarCapacityBudget) start() {
 	}()
 }
 
-func tarCapacityMiss(err error, stopping bool) bool {
-	// Counter payload/deadline/busy and clean attachment resource failures retain the cached budget.
-	if err == context.DeadlineExceeded || err == syscall.EBUSY || err == syscall.EMFILE || err == syscall.ENFILE ||
-		err == syscall.ENOMEM || err == tape.ErrMalformed || stopping && err == context.Canceled {
-		return true
-	}
-	if tape.CleanUnsupported(err) {
-		return true
-	}
-	if wrapped, ok := err.(interface{ Unwrap() error }); ok {
-		return tarCapacityMiss(wrapped.Unwrap(), stopping)
-	}
-	if joined, ok := err.(interface{ Unwrap() []error }); ok {
-		causes := joined.Unwrap()
-		if len(causes) == 0 {
-			return false
-		}
-		for _, cause := range causes {
-			if !tarCapacityMiss(cause, stopping) {
-				return false
-			}
-		}
-		return true
-	}
-	return false
-}
-
-func (b *tarCapacityBudget) cost(bytes uint64) (uint64, error) {
-	records := bytes / b.recordBytes
-	if bytes%b.recordBytes != 0 {
-		records++
-	}
-	return b.options.Cost(bytes, records, 0)
-}
-
-func (b *tarCapacityBudget) err() error {
-	if b == nil {
-		return nil
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.failure
-}
-
 func (b *tarCapacityBudget) reserve(bytes uint64) error {
 	if b == nil {
 		return nil
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.failure != nil {
-		return b.failure
-	}
 	if b.reservedBytes > math.MaxUint64-bytes {
 		return errors.New("tar capacity reservation counter overflow")
 	}
-	cost, err := b.cost(b.reservedBytes + bytes)
-	if err != nil || cost < b.reservedCost {
-		return errors.Join(err, errors.New("tar capacity cost policy is not monotone"))
+	total := b.reservedBytes + bytes
+	if b.known && total+b.closure > b.limit {
+		return &tarCapacityRefusal{wanted: bytes, available: b.available()}
 	}
-	debit := cost - b.reservedCost
-	if b.known && debit > b.available {
-		return &tarCapacityRefusal{wanted: debit, available: b.available}
-	}
-	if b.known {
-		b.available -= debit
-	}
-	b.reservedBytes += bytes
-	b.reservedCost = cost
+	b.reservedBytes = total
 	return nil
 }
 
-func (b *tarCapacityBudget) returned(bytes uint64) error {
-	// Retain full acceptance even when an overlapping query failed after the WRITE was granted.
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.returnedBytes > math.MaxUint64-bytes {
-		b.failure = errors.Join(b.failure, errors.New("tar capacity full-return counter overflow"))
-		return b.failure
+// available returns the bytes the last sample still admits, or zero beyond it; the caller holds mu.
+func (b *tarCapacityBudget) available() uint64 {
+	used := b.reservedBytes + b.closure
+	if b.limit < used {
+		return 0
 	}
-	cost, err := b.cost(b.returnedBytes + bytes)
-	if err != nil || cost < b.returnedCost {
-		b.failure = errors.Join(b.failure, err, errors.New("tar capacity full-return cost is not monotone"))
-		return b.failure
-	}
-	b.returnedBytes += bytes
-	b.returnedCost = cost
-	return b.failure
+	return b.limit - used
 }
 
-func (b *tarCapacityBudget) publish(sample *tape.CapacitySample, issue tarCapacityIssue) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	// Absolute samples replace a budget; neither lifetime admissions nor old samples replenish it.
-	now := time.Now()
-	if sample.Partition != 0 {
-		b.known = false
-		return false
-	}
-	if sample.IssuedAt.IsZero() || sample.CompletedAt.Before(sample.IssuedAt) || sample.CompletedAt.After(now) ||
-		!sample.IssuedAt.After(b.lastIssue) || sample.IssuedAt.After(now) {
-		return false
-	}
-	if sample.RemainingBytes == nil || sample.Quality != tape.CapacityEstimate {
-		return false
-	}
-	if issue.returned > b.returnedCost || issue.returned > b.reservedCost {
-		return false
-	}
-
-	// Subtract separately to avoid overflow; WRITEs returned during the query are debited again.
-	deductions := []uint64{b.reservedCost - issue.returned, b.closure}
-	available := *sample.RemainingBytes
-	for _, debit := range deductions {
-		if debit >= available {
-			available = 0
-			break
-		}
-		available -= debit
-	}
-	b.available, b.known = available, true
-	b.lastIssue = sample.IssuedAt
-	return true
-}
-
-func (b *tarCapacityBudget) stop() error {
+// release returns the unwritten part of an earlier reservation, such as a compression bound above
+// the bytes a member actually produced, so that later admissions can use it.
+func (b *tarCapacityBudget) release(bytes uint64) error {
 	if b == nil {
 		return nil
 	}
 	b.mu.Lock()
-	b.closed = true
-	b.mu.Unlock()
+	defer b.mu.Unlock()
+	// Only outstanding reservations can be released; accepted bytes stay debited.
+	if bytes > b.reservedBytes-b.returnedBytes {
+		return errors.New("tar capacity release exceeds outstanding reservations")
+	}
+	b.reservedBytes -= bytes
+	return nil
+}
+
+func (b *tarCapacityBudget) returned(bytes uint64) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.returnedBytes += bytes
+}
+
+// publish replaces the budget with an absolute sample taken after returned bytes were accepted. WRITEs
+// returned during the query stay debited.
+func (b *tarCapacityBudget) publish(sample *tape.CapacitySample, returned uint64) bool {
+	if sample.RemainingBytes == nil || sample.Quality != tape.CapacityEstimate {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.limit = *sample.RemainingBytes + returned
+	b.known = true
+	return true
+}
+
+func (b *tarCapacityBudget) stop() {
+	if b == nil {
+		return
+	}
 	if b.cancel != nil {
 		b.cancel()
 	}
 	b.worker.Wait()
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.failure
 }

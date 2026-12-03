@@ -31,11 +31,11 @@ func TestArchiveCopyEstimateComesFromACPWorkEvents(t *testing.T) {
 	require.NoError(t, err)
 	runner := value.(*jobArchiveRunner)
 	// Reach the copying phase through the same transitions a Media attempt makes.
-	require.NoError(t, runner.transition(archiveStatePreparingMedia))
-	require.NoError(t, runner.transition(archiveStateCopying))
+	require.NoError(t, runner.state.Transition(executor.MediaOperationPreparingMedia))
+	require.NoError(t, runner.state.Transition(executor.MediaOperationCopying))
 
 	// Initialize the durable base the way a request or a new attempt does.
-	runner.getProgress()
+	runner.progress.Get()
 	synctest.Test(t, func(t *testing.T) {
 		// The bubble's fake clock makes every sample an exact five-second productive window. The
 		// attempt stays incomplete on purpose, so a remaining time exists to be estimated.

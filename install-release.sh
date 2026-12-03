@@ -444,12 +444,12 @@ report_script_templates() {
     name="${path##*/}"
     name="${name%.local}"
     if [[ ! -f "$templates/$name" ]]; then
-      echo "Manual check: configured Tape script $script has no bundled template to compare."
+      echo "Manual check: configured script $script has no bundled template to compare."
     elif ! diff -q -- "$templates/$name" "$path" > /dev/null 2>&1; then
-      echo "Manual check: configured Tape script $script differs from bundled template templates/scripts/$name:"
+      echo "Manual check: configured script $script differs from bundled template templates/scripts/$name:"
       diff -u --label "templates/scripts/$name" --label "$script" -- "$templates/$name" "$path" || true
     fi
-  done < <(jq -r '.tape_scripts[]?' "$TMP_DIRECTORY/preflight.json")
+  done < <(jq -r '.scripts[]?' "$TMP_DIRECTORY/preflight.json")
 
   # Helpers beside the configured scripts, such as get_device, are compared by their template name.
   local directory template

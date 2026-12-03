@@ -8,7 +8,6 @@ import (
 
 	querystring "github.com/bytedance/go-querystring-parser"
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/dataformat"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -317,7 +316,7 @@ func parseFileTime(value string) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("parse File mtime %q failed, %w", value, err)
 	}
-	stamp, err := dataformat.Nanoseconds(modified)
+	stamp, err := entity.Nanoseconds(modified)
 	if err != nil {
 		return 0, fmt.Errorf("parse File mtime %q failed, %w", value, err)
 	}
@@ -366,7 +365,7 @@ func escapeLike(value string, wildcard bool) string {
 
 // Only code-owned column names reach this expression. A current unsigned original never falls back to history.
 func fileFactColumn(name string) clause.Column {
-	expression := fmt.Sprintf("(CASE WHEN EXISTS (SELECT 1 FROM file_locations WHERE file_id = files.id) THEN (SELECT %s FROM file_locations WHERE file_id = files.id) ELSE (SELECT %s FROM file_versions WHERE file_id = files.id ORDER BY last_archived_at_ns DESC, id DESC LIMIT 1) END)", name, name)
+	expression := fmt.Sprintf("(CASE WHEN EXISTS (SELECT 1 FROM file_locations WHERE file_id = files.id) THEN (SELECT %s FROM file_locations WHERE file_id = files.id) ELSE (SELECT %s FROM file_versions WHERE file_id = files.id ORDER BY (SELECT MAX(archived_at_ns) FROM file_version_archives WHERE version_id = file_versions.id) DESC, id DESC LIMIT 1) END)", name, name)
 	switch name {
 	case "size":
 		expression = fmt.Sprintf("(CASE WHEN files.kind = %d THEN 0 ELSE %s END)", entity.FileKind_FILE_KIND_DIRECTORY, expression)

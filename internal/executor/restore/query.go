@@ -171,13 +171,14 @@ func (a *jobRestoreRunner) queryFiles(ctx context.Context, param *entity.ListRes
 		candidate := newCopyCandidate(copy, &output)
 		items = append(items, &entity.RestoreItem{
 			Id: copy.ID, Status: copy.Status, SizeBytes: candidate.Size,
-			ResultFileId: output.ResultFileID, Linked: output.Linked, Damaged: output.Damaged,
-			ActualSha256: output.ActualHash, ActualSizeBytes: output.ActualSize, ResultMessage: output.ResultMessage,
+			ResultFileId: output.ResultDetail.GetResultFileId(), Linked: output.ResultLinked, Damaged: output.ResultDamaged,
+			ActualSha256: signatureHash(output.ResultDetail.GetActualSignature()), ActualSizeBytes: output.ResultDetail.GetActualSize(),
+			ResultMessage: output.ResultDetail.GetMessage(),
 			File: &entity.RestoreFile{
-				FileId: candidate.FileID, FileVersionId: candidate.FileVersionID, Sha256: candidate.Hash, TargetPath: candidate.TargetPath,
+				FileId: candidate.FileID, FileVersionId: candidate.FileVersionID, Sha256: signatureHash(candidate.Signature), TargetPath: candidate.TargetPath,
 			},
 			Candidate: &entity.RestoreCandidate{
-				Id: copy.ID, MediaId: copy.MediaID, MediaPath: copy.MediaPath,
+				Id: copy.ID, MediaId: copy.MediaID, MediaPath: copy.PlacementPath,
 			},
 		})
 	}
@@ -199,12 +200,12 @@ func (s *restoreSummary) add(pending bool, output *File, n int64) {
 		s.pending += n
 		return
 	}
-	if output != nil && output.Damaged {
+	if output != nil && output.ResultDamaged {
 		s.damaged += n
 	} else {
 		s.verified += n
 	}
-	if output == nil || !output.Linked {
+	if output == nil || !output.ResultLinked {
 		s.unlinked += n
 	}
 }
@@ -262,9 +263,9 @@ func (a *jobRestoreRunner) countSummary(ctx context.Context) (restoreSummary, er
 		UnlinkedFiles int64
 	}
 	if err := a.db.WithContext(ctx).Table("(?) AS completed", items).Joins("LEFT JOIN files ON files.item_id = completed.item_id").
-		Select("COALESCE(SUM(CASE WHEN COALESCE(damaged, ?) = ? THEN 1 ELSE 0 END), 0) AS verified_files, "+
-			"COALESCE(SUM(CASE WHEN damaged = ? THEN 1 ELSE 0 END), 0) AS damaged_files, "+
-			"COALESCE(SUM(CASE WHEN COALESCE(linked, ?) = ? THEN 1 ELSE 0 END), 0) AS unlinked_files", false, false, true, false, false).
+		Select("COALESCE(SUM(CASE WHEN COALESCE(result_damaged, ?) = ? THEN 1 ELSE 0 END), 0) AS verified_files, "+
+			"COALESCE(SUM(CASE WHEN result_damaged = ? THEN 1 ELSE 0 END), 0) AS damaged_files, "+
+			"COALESCE(SUM(CASE WHEN COALESCE(result_linked, ?) = ? THEN 1 ELSE 0 END), 0) AS unlinked_files", false, false, true, false, false).
 		Scan(&counts).Error; err != nil {
 		return restoreSummary{}, fmt.Errorf("query Restore result summary failed, %w", err)
 	}

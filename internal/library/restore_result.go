@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
-	"strconv"
-	"strings"
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/resource"
@@ -26,15 +24,15 @@ const (
 
 // RestoreResult is the outcome returned by a successful Library publication.
 type RestoreResult struct {
-	SourceFileID    int64          `json:"source_file_id"`
-	SourceVersionID int64          `json:"source_version_id"`
-	ResultFileID    int64          `json:"result_file_id"`
-	LocationID      int64          `json:"location_id"`
-	Path            string         `json:"path"`
-	Signature       []byte         `json:"signature"`
-	ExpectedHash    []byte         `json:"expected_hash"`
-	ExpectedSize    int64          `json:"expected_size"`
-	ActualHash      []byte         `json:"actual_hash"`
+	SourceFileID    int64  `json:"source_file_id"`
+	SourceVersionID int64  `json:"source_version_id"`
+	ResultFileID    int64  `json:"result_file_id"`
+	LocationID      int64  `json:"location_id"`
+	Path            string `json:"path"`
+	Signature       []byte `json:"signature"`
+	ExpectedSize    int64  `json:"expected_size"`
+	// ActualSignature names the content the written output holds.
+	ActualSignature []byte         `json:"actual_signature"`
 	ActualSize      int64          `json:"actual_size"`
 	Outcome         RestoreOutcome `json:"outcome"`
 }
@@ -51,16 +49,6 @@ type RestorePublication struct {
 	Version *FileVersion
 }
 
-// RestoredName marks an independent recovered item without changing the source's organization.
-func RestoredName(name string, versionID int64) string {
-	ext := path.Ext(name)
-	stem := strings.TrimSuffix(name, ext)
-	if stem == "" {
-		stem, ext = name, ""
-	}
-	return stem + ".restored." + strconv.FormatInt(versionID, 36) + ext
-}
-
 func (l *Library) PublishRestore(ctx context.Context, publication *RestorePublication) (*RestoreResult, error) {
 	// Reject incomplete caller facts before changing Library organization.
 	if publication == nil {
@@ -70,7 +58,7 @@ func (l *Library) PublishRestore(ctx context.Context, publication *RestorePublic
 	if result.SourceFileID <= 0 || result.SourceVersionID <= 0 || result.LocationID <= 0 {
 		return nil, fmt.Errorf("Restore publication identities are invalid")
 	}
-	if len(result.Signature) == 0 || len(result.ExpectedHash) != 32 || len(result.ActualHash) != 32 || result.ExpectedSize < 0 || result.ActualSize < 0 {
+	if len(result.Signature) == 0 || len(result.ActualSignature) == 0 || result.ExpectedSize < 0 || result.ActualSize < 0 {
 		return nil, fmt.Errorf("Restore publication content facts are incomplete")
 	}
 	if err := entity.ValidateRelativePath(result.Path); err != nil {
@@ -89,7 +77,7 @@ func (l *Library) PublishRestore(ctx context.Context, publication *RestorePublic
 		// A frozen Job remains authoritative after catalog history is merged or removed.
 		// Saved content facts are immutable, so one comparison covers both the frozen and stored version.
 		var version FileVersion
-		err := tx.Where("id = ? AND file_id = ?", result.SourceVersionID, result.SourceFileID).First(&version).Error
+		err := tx.Select(versionDatesSelect).Where("id = ? AND file_id = ?", result.SourceVersionID, result.SourceFileID).First(&version).Error
 		sourceExists := err == nil
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
@@ -100,12 +88,12 @@ func (l *Library) PublishRestore(ctx context.Context, publication *RestorePublic
 			return err
 		}
 		if version.ID != result.SourceVersionID || version.FileID != result.SourceFileID || version.Size != result.ExpectedSize ||
-			!bytes.Equal(version.Signature, result.Signature) || !bytes.Equal(version.Hash, result.ExpectedHash) {
+			!bytes.Equal(version.Signature, result.Signature) {
 			return fmt.Errorf("Restore source version identity changed")
 		}
 
 		// Damaged and ignored outputs return their outcome without creating original associations.
-		matched := result.ExpectedSize == result.ActualSize && bytes.Equal(result.ExpectedHash, result.ActualHash)
+		matched := bytes.Equal(result.Signature, result.ActualSignature)
 		if !matched {
 			if result.Outcome != RestoreDamaged {
 				return fmt.Errorf("Restore output does not match the selected version")
@@ -118,7 +106,7 @@ func (l *Library) PublishRestore(ctx context.Context, publication *RestorePublic
 			return nil
 		}
 		if publication.Original == nil || !fs.FileMode(publication.Original.Mode).IsRegular() ||
-			publication.Original.Size != result.ActualSize || !bytes.Equal(publication.Original.Hash, result.ActualHash) {
+			publication.Original.Size != result.ActualSize || !bytes.Equal(publication.Original.Signature, result.ActualSignature) {
 			return fmt.Errorf("Restore output observation is incomplete")
 		}
 
@@ -136,7 +124,7 @@ func (l *Library) PublishRestore(ctx context.Context, publication *RestorePublic
 		}
 		result.ResultFileID, result.Outcome = version.FileID, RestoreReconnected
 		if !publication.Reconnect || !sourceExists || original.FileID != 0 {
-			file, err := newRestoredFile(tx, publication.ParentID, publication.Name, version.ID)
+			file, err := newRestoredFile(tx, publication.ParentID, publication.Name)
 			if err != nil {
 				return err
 			}
@@ -155,7 +143,7 @@ func (l *Library) PublishRestore(ctx context.Context, publication *RestorePublic
 		if err := tx.Create(&observation).Error; err != nil {
 			return err
 		}
-		if err := replaceTrackingKeys(tx, result.ResultFileID, location.ID, publication.Tracking); err != nil {
+		if err := replaceTrackingKeys(tx, result.ResultFileID, publication.Tracking); err != nil {
 			return err
 		}
 		for parent := path.Dir(result.Path); parent != "."; parent = path.Dir(parent) {
@@ -178,7 +166,7 @@ func (l *Library) PublishRestore(ctx context.Context, publication *RestorePublic
 	return &result, nil
 }
 
-func newRestoredFile(tx *gorm.DB, parentID int64, name string, versionID int64) (*File, error) {
+func newRestoredFile(tx *gorm.DB, parentID int64, name string) (*File, error) {
 	// Freeze the source's logical parent; never guess another placement after it disappears.
 	if parentID != 0 {
 		var parent fileRow
@@ -193,26 +181,17 @@ func newRestoredFile(tx *gorm.DB, parentID int64, name string, versionID int64) 
 		return nil, fmt.Errorf("Restore Library filename is invalid, %w", err)
 	}
 
-	// Only a new name receives suffixes; existing organization and annotations are untouched.
-	base := RestoredName(name, versionID)
-	ext := path.Ext(base)
-	stem := strings.TrimSuffix(base, ext)
-	for suffix := 1; ; suffix++ {
-		candidate := base
-		if suffix > 1 {
-			candidate = fmt.Sprintf("%s (%d)%s", stem, suffix, ext)
-		}
-		var count int64
-		if err := tx.Model(ModelFile).Where("parent_id = ? AND name = ?", parentID, candidate).Count(&count).Error; err != nil {
-			return nil, err
-		}
-		if count != 0 {
-			continue
-		}
-		file := &File{ParentID: parentID, Name: candidate, Kind: entity.FileKind_FILE_KIND_REGULAR}
-		if err := createFileRow(tx, file); err != nil {
-			return nil, err
-		}
-		return file, nil
+	// Only a new name is numbered; existing organization and annotations are untouched.
+	candidate, err := entity.ResolveName(name, func(candidate string) (bool, error) {
+		stored, err := storedChild(tx, parentID, candidate)
+		return stored != nil, err
+	})
+	if err != nil {
+		return nil, err
 	}
+	file := &File{ParentID: parentID, Name: candidate, Kind: entity.FileKind_FILE_KIND_REGULAR}
+	if err := createFileRow(tx, file); err != nil {
+		return nil, err
+	}
+	return file, nil
 }

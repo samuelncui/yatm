@@ -5,19 +5,20 @@ import DialogContentText from "@mui/material/DialogContentText";
 import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
 
-import { ArchiveTapeWriteMode, DeviceReason, TapeRecordMode } from "@/entity";
+import { ArchiveWriteMode, DeviceReason, TapeRecordMode } from "@/entity";
+import { ArchiveCompressionSection } from "@/components/compression-options";
 import { Feedback } from "@/components/feedback";
 import { MediaInspectResult } from "@/components/media-inspect";
 import { tapeEncryption } from "@/components/media-inspector";
 import { SettingsSection } from "@/components/settings-page";
 import { DeviceInspectionResult, TapeDeviceChoice } from "@/components/tape-device-choice";
-import { isWritableTapeFormat, ltfsUnsupported, ltfsUnsupportedReason, tapeFormatOf } from "@/components/tape-format";
-import { TarWriteOptionsFields } from "@/components/tar-write-options";
+import { isWritableTapeFormat, ltfsUnsupported, ltfsUnsupportedReason, tapeFormatOf, tapeProfileOf, tapeTarOf } from "@/components/tape-format";
+import { TarFormatFields } from "@/components/tar-format";
 import type { ArchiveTape } from "@/components/use-archive-tape";
 
 /** The Tape choice of the Archive Media dialog; `useArchiveTape` owns its state and checks. */
 export const ArchiveTapeFields = ({ tape, submitting }: { tape: ArchiveTape; submitting: boolean }) => {
-  const { form, existing, tar, inspection } = tape;
+  const { form, tar, inspection } = tape;
   // A drive known to lack an LTO-5 or later density offers only Tar.
   const noLtfs = ltfsUnsupported(tape.deviceReport);
   const format = form.format;
@@ -33,9 +34,6 @@ export const ArchiveTapeFields = ({ tape, submitting }: { tape: ArchiveTape; sub
         onRefresh={tape.refreshDevices}
       />
       {tape.devicesError && <Feedback severity="error">{tape.devicesError}</Feedback>}
-      {existing && !isWritableTapeFormat(tapeFormatOf(existing)) && (
-        <Alert severity="warning">{t`This Tape cannot be appended. Delete its Media metadata before formatting it.`}</Alert>
-      )}
       {form.device && (
         <>
           <TextField
@@ -44,7 +42,7 @@ export const ArchiveTapeFields = ({ tape, submitting }: { tape: ArchiveTape; sub
             margin="normal"
             label={t`Tape format`}
             value={form.format}
-            disabled={submitting || form.mode === ArchiveTapeWriteMode.APPEND}
+            disabled={submitting || form.mode === ArchiveWriteMode.APPEND}
             helperText={noLtfs ? ltfsUnsupportedReason() : undefined}
             onChange={(event) => tape.changeFormat(event.target.value)}
           >
@@ -63,11 +61,11 @@ export const ArchiveTapeFields = ({ tape, submitting }: { tape: ArchiveTape; sub
               disabled={submitting}
               onChange={(event) => tape.changeMode(Number(event.target.value))}
             >
-              <MenuItem value={ArchiveTapeWriteMode.UNSPECIFIED} disabled>
+              <MenuItem value={ArchiveWriteMode.UNSPECIFIED} disabled>
                 {t`Select Tape action`}
               </MenuItem>
-              <MenuItem value={ArchiveTapeWriteMode.FORMAT}>{t({ message: "FORMAT", context: "Tape action" })}</MenuItem>
-              <MenuItem value={ArchiveTapeWriteMode.APPEND}>{t({ message: "APPEND", context: "Tape action" })}</MenuItem>
+              <MenuItem value={ArchiveWriteMode.FORMAT}>{t({ message: "FORMAT", context: "Tape action" })}</MenuItem>
+              <MenuItem value={ArchiveWriteMode.APPEND}>{t({ message: "APPEND", context: "Tape action" })}</MenuItem>
             </TextField>
           )}
           <TapeBarcodeFields tape={tape} submitting={submitting} />
@@ -78,6 +76,7 @@ export const ArchiveTapeFields = ({ tape, submitting }: { tape: ArchiveTape; sub
           {tar && tape.writeDetail && <Feedback severity="error">{tape.writeDetail}</Feedback>}
           <TapeProfileNotes tape={tape} />
           {tape.formatMode && <FormatFields tape={tape} submitting={submitting} />}
+          <ArchiveCompressionSection value={form.compression} disabled={submitting} onChange={tape.changeCompression} />
           {tar && tape.deviceReport && (
             <SettingsSection title={t`Device details`} collapsible>
               <DeviceInspectionResult reply={tape.deviceReport} />
@@ -120,14 +119,14 @@ const TapeBarcodeFields = ({ tape, submitting }: { tape: ArchiveTape; submitting
 /** The recorded profile APPEND keeps, and how encryption is handled. */
 const TapeProfileNotes = ({ tape }: { tape: ArchiveTape }) => {
   const { existing } = tape;
-  const existingProfile = existing?.profile?.kind.oneofKind === "tape" ? existing.profile.kind.tape : undefined;
-  const existingTar = existingProfile?.tar;
+  const existingProfile = tapeProfileOf(existing);
+  const existingTar = tapeTarOf(existingProfile);
   const appendFormat = existing ? tapeFormatOf(existing) : "";
   const recordBytes = String(existingTar?.recordBytes);
   const encryption = existing ? String(tapeEncryption(existing)) : "";
   return (
     <>
-      {tape.form.mode === ArchiveTapeWriteMode.APPEND && existing && (
+      {tape.form.mode === ArchiveWriteMode.APPEND && existing && (
         <Alert severity="info">
           {[t`APPEND uses ${appendFormat} and its immutable cartridge profile.`, existingTar && t`Records ${recordBytes} bytes.`, t`Encryption: ${encryption}.`]
             .filter(Boolean)
@@ -161,12 +160,12 @@ const FormatFields = ({ tape, submitting }: { tape: ArchiveTape; submitting: boo
       )}
       <Alert severity="warning">{t`FORMAT erases the Tape. Confirm its barcode before starting.`}</Alert>
       <TextField
-        required
         margin="normal"
         label={t`Tape Name`}
         fullWidth
         value={tape.form.name}
         disabled={submitting}
+        helperText={t`Empty uses the Tape's barcode.`}
         onChange={(event) => tape.changeName(event.target.value)}
       />
       <TextField
@@ -180,7 +179,7 @@ const FormatFields = ({ tape, submitting }: { tape: ArchiveTape; submitting: boo
       />
       {tape.tar && (
         <SettingsSection title={t`Advanced`} collapsible hasError={!!optionError} description={t`Tar records ${recordMode} · ${recordSize}`}>
-          <TarWriteOptionsFields value={tape.form.options} effective={effectiveOptions} disabled={submitting} onChange={tape.changeOptions} />
+          <TarFormatFields value={tape.form.options} concrete disabled={submitting} onChange={tape.changeOptions} />
         </SettingsSection>
       )}
     </>

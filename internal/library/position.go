@@ -18,41 +18,53 @@ var (
 )
 
 type Position struct {
-	ID        int64  `gorm:"primaryKey;autoIncrement" json:"id,omitempty"`
-	Signature []byte `gorm:"type:varbinary(256);index:idx_positions_signature" json:"signature,omitempty"`
-	MediaID   int64  `gorm:"index:idx_positions_media_parent,priority:1;index:idx_positions_media_files,priority:1" json:"media_id,omitempty"`
-	Path      string `gorm:"type:varchar(4096);index:idx_positions_media_parent,priority:3,length:380" json:"path,omitempty"`
-
-	ParentPath string `gorm:"type:varchar(4096);index:idx_positions_media_parent,priority:2,length:380" json:"parent_path,omitempty"`
-	IsDir      bool   `gorm:"not null;default:false;index:idx_positions_media_files,priority:2" json:"is_dir,omitempty"`
-
-	Mode        uint32 `json:"mode,omitempty"`
-	MtimeNS     int64  `json:"mtime_ns,string"`
+	ID          int64  `gorm:"primaryKey;autoIncrement" json:"id,omitempty"`
+	MediaID     int64  `gorm:"index:idx_positions_media_parent,priority:1;index:idx_positions_media_files,priority:1" json:"media_id,omitempty"`
+	Path        string `gorm:"type:varchar(4096);index:idx_positions_media_parent,priority:3,length:380" json:"path,omitempty"`
+	IsDir       bool   `gorm:"not null;default:false;index:idx_positions_media_files,priority:2" json:"is_dir,omitempty"`
 	WrittenAtNS int64  `gorm:"index:idx_positions_media_files,priority:3" json:"written_at_ns,string"`
-	Size        int64  `json:"size,omitempty"`
-	Hash        []byte `gorm:"type:varbinary(32)" json:"hash,omitempty"` // sha256
 
-	StorageOrder    []byte                  `gorm:"type:varbinary(32);not null;default:''" json:"storage_order,omitempty"`
+	// ParentPath is derived from Path on save for the directory index; it is not exported.
+	ParentPath string `gorm:"type:varchar(4096);index:idx_positions_media_parent,priority:2,length:380" json:"-"`
+
+	// Content: the signature identifies it, and Size is the content size SQL sums.
+	Signature []byte `gorm:"type:varbinary(256);index:idx_positions_signature" json:"signature,omitempty"`
+	Size      int64  `json:"size,omitempty"`
+	// StoredSize is the bytes a copy YATM compressed occupies on Media; nil means the copy is stored as is.
+	StoredSize *int64 `json:"stored_size,omitempty"`
+
+	// FileDetail holds the file attributes of the copy on its Media.
+	FileDetail *entity.PositionFile `gorm:"type:bytes;size:16777215" json:"file_detail,omitempty"`
+	// StorageMetadata holds where and how the copy sits on its Media; the read order derives from it.
 	StorageMetadata *entity.StorageMetadata `gorm:"type:bytes;size:16777215" json:"storage_metadata,omitempty"`
 
-	Health      entity.PositionHealth `gorm:"not null;default:1;index:idx_positions_health" json:"health,omitempty"`
-	CheckedAtNS int64                 `json:"checked_at_ns,string"`
-	HealthJobID int64                 `json:"health_job_id,omitempty"`
+	// Health is the latest read of the copy's content; only its status is filtered by SQL.
+	HealthStatus entity.PositionHealth        `gorm:"not null;default:2;index:idx_positions_health" json:"health_status,omitempty"`
+	HealthDetail *entity.PositionHealthDetail `gorm:"type:bytes;size:16777215" json:"health_detail,omitempty"`
 }
 
 func (position *Position) BeforeSave(*gorm.DB) error {
-	// An omitted health is an unchecked Position, not a new inventory outcome.
-	if position.Health == entity.PositionHealth_POSITION_HEALTH_UNSPECIFIED {
-		position.Health = entity.PositionHealth_POSITION_HEALTH_UNKNOWN
+	// A copy just written or first found has nothing to compare with and is healthy.
+	if position.HealthStatus == entity.PositionHealth_POSITION_HEALTH_UNSPECIFIED {
+		position.HealthStatus = entity.PositionHealth_POSITION_HEALTH_HEALTHY
 	}
-
-	// Both inserts and inventory updates persist a non-null ordering key on every supported SQL driver.
-	if position.StorageOrder == nil {
-		position.StorageOrder = []byte{}
-	}
+	position.ParentPath = positionParentPath(position.Path)
 	position.Signature = nullableSignature(position.Signature)
 	return nil
 }
+
+// positionParentPath derives the directory index key of a Position: the parent directory's path with
+// its trailing slash, or empty for a top-level entry. Directory Paths end with a slash.
+func positionParentPath(value string) string {
+	value = strings.TrimSuffix(value, "/")
+	if index := strings.LastIndexByte(value, '/'); index >= 0 {
+		return value[:index+1]
+	}
+	return ""
+}
+
+// StorageOrder derives the key that orders the read of this copy on its Media.
+func (position *Position) StorageOrder() []byte { return entity.StorageOrder(position.StorageMetadata) }
 
 // PositionSource yields physical file positions in path order.
 type PositionSource func(context.Context, func(*Position) error) error
@@ -164,12 +176,11 @@ func BuildPositionTree(ctx context.Context, source PositionSource, yield func(*P
 			}
 			stack = append(stack, &Position{
 				MediaID: position.MediaID, Path: directoryPaths[index], ParentPath: parentPath,
-				IsDir: true, Mode: uint32(fs.ModeDir | fs.ModePerm), StorageOrder: []byte{},
+				IsDir: true, FileDetail: &entity.PositionFile{Mode: uint32(fs.ModeDir | fs.ModePerm)},
 			})
 		}
 
 		position.IsDir = false
-		position.StorageOrder = append([]byte{}, position.StorageOrder...)
 		if len(stack) == 0 {
 			position.ParentPath = ""
 		} else {
@@ -186,8 +197,8 @@ func BuildPositionTree(ctx context.Context, source PositionSource, yield func(*P
 func addPositionSummary(target, child *Position) {
 	// Unknown zero values must not hide known pre-epoch child times.
 	target.Size += child.Size
-	if child.MtimeNS != 0 && (target.MtimeNS == 0 || target.MtimeNS < child.MtimeNS) {
-		target.MtimeNS = child.MtimeNS
+	if mtime := child.FileDetail.GetMtimeNs(); mtime != 0 && (target.FileDetail.GetMtimeNs() == 0 || target.FileDetail.GetMtimeNs() < mtime) {
+		target.FileDetail.MtimeNs = mtime
 	}
 	if child.WrittenAtNS != 0 && (target.WrittenAtNS == 0 || target.WrittenAtNS < child.WrittenAtNS) {
 		target.WrittenAtNS = child.WrittenAtNS
@@ -306,4 +317,11 @@ func rebuildMediaPositionIndex(ctx context.Context, tx *gorm.DB, mediaID int64) 
 		return err
 	}
 	return flush()
+}
+
+// MediaPathEntry reports whether a Position, a derived directory included, holds path on the Media.
+func (l *Library) MediaPathEntry(ctx context.Context, mediaID int64, path string) (exists, directory bool, err error) {
+	var position Position
+	result := l.readDB().WithContext(ctx).Select("id", "is_dir").Where("media_id = ? AND path = ?", mediaID, path).Limit(1).Find(&position)
+	return result.RowsAffected > 0, position.IsDir, result.Error
 }

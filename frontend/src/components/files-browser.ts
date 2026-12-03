@@ -20,6 +20,7 @@ import {
 
 export const allowsFileOperation = (file: FileData | null | undefined, kind: FileOperationKind): boolean =>
   !!file && Array.isArray(file.allowedOperations) && file.allowedOperations.includes(kind);
+export const inLibraryTrash = (file: FileData | null | undefined): boolean => !!file && file.inLibraryTrash === true;
 export const filesEntryLibraryID = (entry?: FilesEntry): bigint | undefined =>
   entry?.reference?.target.oneofKind === "fileId" ? entry.reference.target.fileId : entry?.associatedFileId;
 
@@ -110,6 +111,7 @@ export function filesEntryData(entry: FilesEntry, index?: number): FileData {
     libraryFileID: filesEntryLibraryID(entry),
     operationReference: entry.reference,
     allowedOperations: operations,
+    ...(entry.inLibraryTrash ? { inLibraryTrash: true } : {}),
     status: !isDir ? filesStatusIndicator(entry.status) : undefined,
     ...(location
       ? {

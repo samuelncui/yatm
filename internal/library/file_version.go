@@ -1,9 +1,9 @@
 package library
 
 import (
-	"bytes"
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/samuelncui/yatm/entity"
 	"gorm.io/gorm"
@@ -11,15 +11,29 @@ import (
 
 // FileVersion retains one File's archived content, independently of physical copies.
 type FileVersion struct {
-	ID                int64  `gorm:"primaryKey;autoIncrement" json:"id"`
-	FileID            int64  `gorm:"not null;uniqueIndex:idx_file_versions_content,priority:1;index:idx_file_versions_history,priority:1" json:"file_id"`
-	Signature         []byte `gorm:"type:varbinary(256);not null;uniqueIndex:idx_file_versions_content,priority:2;index:idx_file_versions_signature" json:"signature"`
-	Hash              []byte `gorm:"type:varbinary(32)" json:"hash"`
-	Size              int64  `json:"size"`
-	Mode              uint32 `json:"mode"`
-	MtimeNS           int64  `json:"mtime_ns,string"`
-	FirstArchivedAtNS *int64 `json:"first_archived_at_ns,omitempty,string"`
-	LastArchivedAtNS  *int64 `gorm:"index:idx_file_versions_history,priority:2" json:"last_archived_at_ns,omitempty,string"`
+	ID        int64  `gorm:"primaryKey;autoIncrement" json:"id"`
+	FileID    int64  `gorm:"not null;uniqueIndex:idx_file_versions_content,priority:1" json:"file_id"`
+	Signature []byte `gorm:"type:varbinary(256);not null;uniqueIndex:idx_file_versions_content,priority:2;index:idx_file_versions_signature" json:"signature"`
+	Size      int64  `json:"size"`
+	Mode      uint32 `json:"mode"`
+	MtimeNS   int64  `json:"mtime_ns,string"`
+
+	// FirstArchivedAtNS and LastArchivedAtNS are computed from file_version_archives, the only record
+	// of when a version was saved: queries that need them select versionDatesSelect. Recording a
+	// version also reads them as the save times to record.
+	FirstArchivedAtNS *int64 `gorm:"->;-:migration" json:"-"`
+	LastArchivedAtNS  *int64 `gorm:"->;-:migration" json:"-"`
+}
+
+// versionDatesSelect selects a version with its earliest and latest save times.
+const versionDatesSelect = "file_versions.*, " +
+	"(SELECT MIN(archived_at_ns) FROM file_version_archives WHERE version_id = file_versions.id) AS first_archived_at_ns, " +
+	"(SELECT MAX(archived_at_ns) FROM file_version_archives WHERE version_id = file_versions.id) AS last_archived_at_ns"
+
+// versionLastArchivedSQL is the latest save time of the version in the given table alias, which orders
+// a File's versions from the most recently saved.
+func versionLastArchivedSQL(alias string) string {
+	return fmt.Sprintf("(SELECT MAX(archived_at_ns) FROM file_version_archives WHERE version_id = %s.id)", alias)
 }
 
 func (v *FileVersion) BeforeSave(*gorm.DB) error {
@@ -29,15 +43,21 @@ func (v *FileVersion) BeforeSave(*gorm.DB) error {
 	return nil
 }
 
+// AfterCreate records the save times a new version was created with as its archive observations.
+func (v *FileVersion) AfterCreate(tx *gorm.DB) error {
+	return recordVersionArchives(tx, v.ID, v.FirstArchivedAtNS, v.LastArchivedAtNS)
+}
+
 func (v *FileVersion) ToEntity() *entity.FileVersion {
-	return &entity.FileVersion{Id: v.ID, FileId: v.FileID, Signature: v.Signature, Sha256: v.Hash,
+	return &entity.FileVersion{Id: v.ID, FileId: v.FileID, Signature: v.Signature, Sha256: contentHash(v.Signature),
 		SizeBytes: v.Size, Mode: v.Mode, MtimeNs: v.MtimeNS,
 		FirstArchivedAtNs: v.FirstArchivedAtNS, LastArchivedAtNs: v.LastArchivedAtNS}
 }
 
-// HasRestoreIntegrity is a Restore consumer requirement, not a signature admission rule.
+// HasRestoreIntegrity is a Restore consumer requirement, not a signature admission rule: the content
+// must be named by a version-1 signature.
 func (v *FileVersion) HasRestoreIntegrity() bool {
-	return len(v.Hash) == 32 && v.Size >= 0
+	return entity.ValidateFileSignature(v.Signature) == nil
 }
 
 // recordVersion belongs to the transaction publishing archive inventory or a covered original.
@@ -66,30 +86,31 @@ func recordRegularVersion(tx *gorm.DB, value *FileVersion) (*FileVersion, error)
 		if err := tx.Create(value).Error; err != nil {
 			return nil, fmt.Errorf("create FileVersion failed, %w", err)
 		}
-		if err := recordVersionArchives(tx, value.ID, value.FirstArchivedAtNS, value.LastArchivedAtNS); err != nil {
-			return nil, err
-		}
 		return value, nil
 	}
 
-	// A repeated copy changes only the last successful operation time, not saved content.
-	if stored.Size != value.Size || !bytes.Equal(stored.Hash, value.Hash) {
-		return nil, fmt.Errorf("archived content facts disagree, file_version_id=%d", stored.ID)
-	}
-	if value.LastArchivedAtNS != nil {
-		if stored.LastArchivedAtNS == nil || *value.LastArchivedAtNS > *stored.LastArchivedAtNS {
-			stored.LastArchivedAtNS = value.LastArchivedAtNS
-			if err := tx.Model(&stored).Update("last_archived_at_ns", stored.LastArchivedAtNS).Error; err != nil {
-				return nil, fmt.Errorf("update last archive time failed, %w", err)
-			}
-		}
-	}
-
-	// Retain each evidenced save, including intermediate returns to this content state.
+	// A repeated copy adds only a save time, not saved content; retain each evidenced save, including
+	// intermediate returns to this content state.
 	if err := recordVersionArchives(tx, stored.ID, value.FirstArchivedAtNS, value.LastArchivedAtNS); err != nil {
 		return nil, err
 	}
+	if err := tx.Select(versionDatesSelect).First(&stored, stored.ID).Error; err != nil {
+		return nil, fmt.Errorf("read archived content failed, %w", err)
+	}
 	return &stored, nil
+}
+
+// CountFileVersions counts the saved versions of the given Files.
+func (l *Library) CountFileVersions(ctx context.Context, fileIDs []int64) (int64, error) {
+	var total int64
+	for batch := range slices.Chunk(uniqueFileIDs(fileIDs), batchSize) {
+		var count int64
+		if err := l.readDB().WithContext(ctx).Model(&FileVersion{}).Where("file_id IN ?", batch).Count(&count).Error; err != nil {
+			return 0, fmt.Errorf("count saved versions failed, %w", err)
+		}
+		total += count
+	}
+	return total, nil
 }
 
 func (l *Library) GetFileVersion(ctx context.Context, id int64) (*FileVersion, error) {
@@ -97,7 +118,7 @@ func (l *Library) GetFileVersion(ctx context.Context, id int64) (*FileVersion, e
 		return nil, fmt.Errorf("invalid FileVersion ID %d", id)
 	}
 	var value FileVersion
-	if err := l.readDB().WithContext(ctx).First(&value, id).Error; err != nil {
+	if err := l.readDB().WithContext(ctx).Select(versionDatesSelect).First(&value, id).Error; err != nil {
 		return nil, fmt.Errorf("get FileVersion failed, %w", err)
 	}
 	return &value, nil
@@ -106,7 +127,7 @@ func (l *Library) GetFileVersion(ctx context.Context, id int64) (*FileVersion, e
 // LatestFileVersion selects saved content by its most recent successful archive, not row creation order.
 func (l *Library) LatestFileVersion(ctx context.Context, fileID int64) (*FileVersion, error) {
 	var version FileVersion
-	if err := l.readDB().WithContext(ctx).Where("file_id = ?", fileID).Order("last_archived_at_ns DESC, id DESC").First(&version).Error; err != nil {
+	if err := l.readDB().WithContext(ctx).Select(versionDatesSelect).Where("file_id = ?", fileID).Order(versionLastArchivedSQL("file_versions") + " DESC, id DESC").First(&version).Error; err != nil {
 		return nil, fmt.Errorf("File %d has no saved version: %w", fileID, err)
 	}
 	return &version, nil
@@ -118,8 +139,8 @@ func (l *Library) ListFileVersions(ctx context.Context, fileID, after int64, lim
 		return nil, false, fmt.Errorf("invalid FileVersion page")
 	}
 	var values []*FileVersion
-	if err := l.readDB().WithContext(ctx).Where("file_id = ? AND id > ?", fileID, after).
-		Order("id").Limit(limit + 1).Find(&values).Error; err != nil {
+	if err := l.readDB().WithContext(ctx).Select(versionDatesSelect).Where("file_id = ? AND file_versions.id > ?", fileID, after).
+		Order("file_versions.id").Limit(limit + 1).Find(&values).Error; err != nil {
 		return nil, false, fmt.Errorf("list FileVersions failed, %w", err)
 	}
 

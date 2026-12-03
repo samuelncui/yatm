@@ -28,8 +28,6 @@ service FilesService {
   rpc ListIdenticalRows(ListIdenticalRowsRequest) returns (ListIdenticalRowsResponse) {}
   rpc LookupIdenticalPositions(LookupIdenticalPositionsRequest) returns (LookupIdenticalPositionsResponse) {}
   rpc CloseIdenticalResult(CloseIdenticalResultRequest) returns (CloseIdenticalResultResponse) {}
-  rpc ListIdenticalGroups(ListIdenticalGroupsRequest) returns (ListIdenticalGroupsResponse) {}
-  rpc ListIdenticalMembers(ListIdenticalMembersRequest) returns (ListIdenticalMembersResponse) {}
   rpc KeepIdentical(KeepIdenticalRequest) returns (stream KeepIdenticalResponse) {}
   rpc MergeIdentical(MergeIdenticalRequest) returns (MergeIdenticalResponse) {}
   // Synchronous inventory admission. dryrun reports the same outcomes without writing.
@@ -52,7 +50,7 @@ message ImportPositionsResponse {
   // Logical directory nodes created or reused for those entries.
   int64 directory_count = 2;
   int64 skipped_file_count = 3;
-  // Recorded content already present under the Media's Unforged import directory.
+  // Recorded content whose signature the Library already holds as a File version.
   int64 existing_count = 4;
   // Selected directory roots whose descendants held no recorded content.
   int64 skipped_unsigned_count = 5;
@@ -87,6 +85,9 @@ message FilesEntry {
   // are escaped display text only for invalid UTF-8, kind is known only when observed, and it has no reference
   // or attributes. An empty error denotes an ordinary usable row.
   string error = 10;
+  // Whether a Library entry is the Library Trash or lies below it, by ancestry rather than path
+  // spelling. Absent when the reply did not compute places, and for Location entries.
+  optional bool in_library_trash = 11;
 }
 message FilesOriginal {
   FileOperationRef reference = 1;
@@ -262,16 +263,6 @@ message IdenticalPosition {
 message LookupIdenticalPositionsResponse { repeated IdenticalPosition positions = 1; }
 message CloseIdenticalResultRequest { string result_id = 1; }
 message CloseIdenticalResultResponse {}
-message ListIdenticalGroupsRequest {
-  IdenticalScope scope = 1; string cursor = 2; int32 limit = 3;
-  string result_id = 5;
-}
-message ListIdenticalGroupsResponse {
-  repeated IdenticalGroup groups = 1; string next_cursor = 2;
-  string result_id = 4;
-}
-message ListIdenticalMembersRequest { IdenticalScope scope = 1; string group_id = 2; string cursor = 3; int32 limit = 4; string result_id = 5; }
-message ListIdenticalMembersResponse { IdenticalGroup group = 1; repeated IdenticalMember members = 2; string next_cursor = 3; string result_id = 4; }
 message KeepIdenticalRequest {
   IdenticalScope scope = 1;
   string group_id = 2;
@@ -294,7 +285,9 @@ message MergeIdenticalResponse {
 
 message MkdirFilesRequest { FileOperationRef destination = 1; string name = 2; bool dryrun = 3; }
 message MoveFilesRequest { repeated FileOperationRef sources = 1; FileOperationRef destination = 2; string name = 3; bool dryrun = 4; }
-message RemoveFilesRequest { repeated FileOperationRef sources = 1; bool dryrun = 2; }
+// permanent is required for entries inside the Library Trash, which it removes for good, and
+// rejected anywhere else.
+message RemoveFilesRequest { repeated FileOperationRef sources = 1; bool dryrun = 2; bool permanent = 3; }
 message MkdirFilesResponse { FileOperationResult result = 1; }
 message MoveFilesResponse { FileOperationResult result = 1; }
 message RemoveFilesResponse { FileOperationResult result = 1; }

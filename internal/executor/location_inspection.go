@@ -10,14 +10,12 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// InspectSelections estimates actual selected Location contents without admitting or hashing them.
+// InspectSelections estimates actual selected Location contents for Archive without admitting or
+// hashing them. Restore estimates call the Library's InspectSelection directly.
 func (e *Executor) InspectSelections(ctx context.Context, req *entity.SelectionInspection) (*entity.SelectionInspectionResult, error) {
-	// Keep restore metadata inspection and logical scope filtering in Library.
+	// Keep metadata inspection and logical scope filtering in Library.
 	if req == nil || len(req.Selections)+len(req.FileVersionIds) == 0 || len(req.Selections)+len(req.FileVersionIds) > 1000 {
 		return nil, fmt.Errorf("inspect between 1 and 1000 roots")
-	}
-	if req.Restore {
-		return e.lib.InspectSelection(ctx, req)
 	}
 	if req.VersionPolicy != nil || req.SkipUnmatchedVersions {
 		return nil, fmt.Errorf("version policy requires a Restore selection")

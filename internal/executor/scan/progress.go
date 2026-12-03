@@ -48,7 +48,7 @@ func (r *runner) progressSnapshot(ctx context.Context) (*entity.Progress, error)
 	}
 	// Throughput is meaningful only where ACP is transferring, so every other phase reports none of
 	// it even though the same Progress object keeps the attempt's history.
-	if phase == entity.JobPhase_JOB_PHASE_PROCESSING_CONTENT || phase == entity.JobPhase_JOB_PHASE_VERIFYING_MEDIA {
+	if phase == entity.JobPhase_JOB_PHASE_PROCESSING_CONTENT {
 		result.SpeedBytesPerSecond, result.AverageSpeedBytesPerSecond = live.SpeedBytesPerSecond, live.AverageSpeedBytesPerSecond
 	} else {
 		result.SpeedBytesPerSecond, result.AverageSpeedBytesPerSecond = 0, 0
@@ -81,10 +81,10 @@ func (r *runner) countManifest(ctx context.Context) (manifestCounts, error) {
 	var row struct {
 		FoundFiles, FoundBytes, ProcessedFiles, ProcessedBytes int64
 	}
-	err := r.db.WithContext(ctx).Model(&Entry{}).Where("change != ?", entity.ScanChange_SCAN_CHANGE_REMOVED).Select(
-		"COUNT(*) AS found_files, COALESCE(SUM(size), 0) AS found_bytes, " +
-			"COALESCE(SUM(CASE WHEN needs_hash THEN 0 ELSE 1 END), 0) AS processed_files, " +
-			"COALESCE(SUM(CASE WHEN needs_hash THEN 0 ELSE size END), 0) AS processed_bytes").Scan(&row).Error
+	err := r.db.WithContext(ctx).Model(&Entry{}).Where("matched_change != ?", entity.ScanChange_SCAN_CHANGE_REMOVED).Select(
+		"COUNT(*) AS found_files, COALESCE(SUM(observed_size), 0) AS found_bytes, " +
+			"COALESCE(SUM(CASE WHEN observed_unread THEN 0 ELSE 1 END), 0) AS processed_files, " +
+			"COALESCE(SUM(CASE WHEN observed_unread THEN 0 ELSE observed_size END), 0) AS processed_bytes").Scan(&row).Error
 	return manifestCounts{
 		found:     executor.Counts{Files: row.FoundFiles, Bytes: row.FoundBytes},
 		processed: executor.Counts{Files: row.ProcessedFiles, Bytes: row.ProcessedBytes},
@@ -118,22 +118,42 @@ func (r *runner) resetCounts() {
 // counts them before its first write and its work path advances them from its own writes, so a
 // progress request never aggregates the manifest.
 type resultCounts struct {
-	changes         [entity.ScanChange_SCAN_CHANGE_UNCHANGED + 1]int64
-	findings        [entity.ScanFinding_SCAN_FINDING_UNVERIFIABLE + 1]int64
-	bytes           int64
-	previewFailures int64
+	changes  [entity.ScanChange_SCAN_CHANGE_MOVED + 1]int64
+	findings [entity.ScanFinding_SCAN_FINDING_UNVERIFIABLE + 1]int64
+	// unreached counts the entries without a change or a check, which after a Media Scan's comparison
+	// are those its read did not reach; unread counts those among them with a recorded copy.
+	unreached, unread int64
+	bytes             int64
+	previewFailures   int64
+}
+
+// unreadResult is the classification of an entry a Media Scan's read did not reach.
+func unreadResult(change entity.ScanChange, finding entity.ScanFinding) bool {
+	return change == entity.ScanChange_SCAN_CHANGE_UNSPECIFIED && finding == entity.ScanFinding_SCAN_FINDING_NOT_CHECKED
+}
+
+// countUnreached counts n entries the read did not reach; in a Media Scan only an entry with a
+// recorded copy has a matched detail.
+func (c *resultCounts) countUnreached(recorded bool, n int64) {
+	c.unreached += n
+	if recorded {
+		c.unread += n
+	}
 }
 
 // add adds one row's contribution n times; a negative n removes it.
 func (c *resultCounts) add(row *Entry, n int64) {
-	if change := int(row.Change); change >= 0 && change < len(c.changes) {
+	if change := int(row.MatchedChange); change >= 0 && change < len(c.changes) {
 		c.changes[change] += n
 	}
-	if finding := int(row.Finding); finding >= 0 && finding < len(c.findings) {
+	if finding := int(row.MatchedFinding); finding >= 0 && finding < len(c.findings) {
 		c.findings[finding] += n
 	}
-	if row.Change != entity.ScanChange_SCAN_CHANGE_REMOVED {
-		c.bytes += n * row.Size
+	if unreadResult(row.MatchedChange, row.MatchedFinding) {
+		c.countUnreached(row.MatchedDetail != nil, n)
+	}
+	if row.MatchedChange != entity.ScanChange_SCAN_CHANGE_REMOVED {
+		c.bytes += n * row.ObservedSize
 	}
 	if row.PreviewError != "" {
 		c.previewFailures += n
@@ -143,25 +163,29 @@ func (c *resultCounts) add(row *Entry, n int64) {
 // countResults reads every result counter in one statement.
 func (r *runner) countResults(ctx context.Context) (resultCounts, error) {
 	var groups []struct {
-		Change                 entity.ScanChange
-		Finding                entity.ScanFinding
+		MatchedChange          entity.ScanChange
+		MatchedFinding         entity.ScanFinding
+		Recorded               bool
 		Count, Bytes, Failures int64
 	}
 	var counts resultCounts
 	if err := r.db.WithContext(ctx).Model(&Entry{}).
-		Select("change, finding, COUNT(*) AS count, COALESCE(SUM(size), 0) AS bytes, " +
+		Select("matched_change, matched_finding, matched_detail IS NOT NULL AS recorded, COUNT(*) AS count, COALESCE(SUM(observed_size), 0) AS bytes, " +
 			"COALESCE(SUM(CASE WHEN preview_error <> '' THEN 1 ELSE 0 END), 0) AS failures").
-		Group("change, finding").Find(&groups).Error; err != nil {
+		Group("matched_change, matched_finding, matched_detail IS NOT NULL").Find(&groups).Error; err != nil {
 		return resultCounts{}, err
 	}
 	for _, g := range groups {
-		if change := int(g.Change); change >= 0 && change < len(counts.changes) {
+		if change := int(g.MatchedChange); change >= 0 && change < len(counts.changes) {
 			counts.changes[change] += g.Count
 		}
-		if finding := int(g.Finding); finding >= 0 && finding < len(counts.findings) {
+		if finding := int(g.MatchedFinding); finding >= 0 && finding < len(counts.findings) {
 			counts.findings[finding] += g.Count
 		}
-		if g.Change != entity.ScanChange_SCAN_CHANGE_REMOVED {
+		if unreadResult(g.MatchedChange, g.MatchedFinding) {
+			counts.countUnreached(g.Recorded, g.Count)
+		}
+		if g.MatchedChange != entity.ScanChange_SCAN_CHANGE_REMOVED {
 			counts.bytes += g.Bytes
 		}
 		counts.previewFailures += g.Failures
@@ -212,6 +236,8 @@ func (c *resultCounts) merge(d resultCounts) {
 	for i, n := range d.findings {
 		c.findings[i] += n
 	}
+	c.unreached += d.unreached
+	c.unread += d.unread
 	c.bytes += d.bytes
 	c.previewFailures += d.previewFailures
 }
@@ -240,7 +266,7 @@ func (r *runner) advanceCounts(found executor.Counts) {
 // stageInput assembles the stage report one phase may show. A phase without a denominator reports
 // its counters only, and the rule decides whether a percentage or an estimate exists at all.
 func (r *runner) stageInput(ctx context.Context, phase entity.JobPhase) (executor.StageInput, error) {
-	if phase == entity.JobPhase_JOB_PHASE_PROCESSING_CONTENT || phase == entity.JobPhase_JOB_PHASE_VERIFYING_MEDIA {
+	if phase == entity.JobPhase_JOB_PHASE_PROCESSING_CONTENT {
 		// The running attempt is the only owner of these phases: its snapshot carries the scope
 		// denominator and the manifest's cumulative counters.
 		in := r.contentStageInput()
@@ -281,13 +307,8 @@ func (r *runner) stageInput(ctx context.Context, phase entity.JobPhase) (executo
 		in.TotalKnown = true
 		return in, nil
 	case entity.JobPhase_JOB_PHASE_QUEUED:
-		// Verification freezes its baseline before waiting for a drive, so the waiting card reports
-		// what the manifest holds. It never carries a denominator: no work in that phase can advance
-		// a percentage.
-		if !r.checking {
-			return executor.StageInput{Phase: phase}, nil
-		}
-		return executor.StageInput{Phase: phase, Completed: found}, nil
+		// A Media Scan waits for its device before it observes anything.
+		return executor.StageInput{Phase: phase}, nil
 	default:
 		// Enumeration may still add rows, and validation, finalization and publication have no
 		// meaningful denominator, but completed discovery must not disappear.
@@ -329,13 +350,13 @@ func (r *runner) contentStageInput() *executor.StageInput {
 func (r *runner) readContentTotals(ctx context.Context, scope *Scope) (contentTotals, error) {
 	var totals contentTotals
 	var err error
-	if totals.manifest, err = r.entryProgress(ctx, "change != ?", entity.ScanChange_SCAN_CHANGE_REMOVED); err != nil {
+	if totals.manifest, err = r.entryProgress(ctx, "matched_change != ?", entity.ScanChange_SCAN_CHANGE_REMOVED); err != nil {
 		return contentTotals{}, err
 	}
-	if totals.scope, err = r.scopeProgress(ctx, scope, "change != ?", entity.ScanChange_SCAN_CHANGE_REMOVED); err != nil {
+	if totals.scope, err = r.scopeProgress(ctx, scope, "matched_change != ?", entity.ScanChange_SCAN_CHANGE_REMOVED); err != nil {
 		return contentTotals{}, err
 	}
-	if totals.scopeDone, err = r.scopeProgress(ctx, scope, "change != ? AND needs_hash = ?", entity.ScanChange_SCAN_CHANGE_REMOVED, false); err != nil {
+	if totals.scopeDone, err = r.scopeProgress(ctx, scope, "matched_change != ? AND observed_unread = ?", entity.ScanChange_SCAN_CHANGE_REMOVED, false); err != nil {
 		return contentTotals{}, err
 	}
 	return totals, nil
@@ -404,7 +425,7 @@ func (r *runner) samplePreview() {
 func (r *runner) entryProgress(ctx context.Context, predicate string, args ...any) (executor.Counts, error) {
 	var result executor.Counts
 	err := r.db.WithContext(ctx).Model(&Entry{}).Where(predicate, args...).
-		Select("COUNT(*) AS files, COALESCE(SUM(size), 0) AS bytes").Scan(&result).Error
+		Select("COUNT(*) AS files, COALESCE(SUM(observed_size), 0) AS bytes").Scan(&result).Error
 	return result, err
 }
 
@@ -412,6 +433,6 @@ func (r *runner) entryProgress(ctx context.Context, predicate string, args ...an
 func (r *runner) scopeProgress(ctx context.Context, scope *Scope, predicate string, args ...any) (executor.Counts, error) {
 	var result executor.Counts
 	err := r.scopeQuery(ctx, scope).Model(&Entry{}).Where(predicate, args...).
-		Select("COUNT(*) AS files, COALESCE(SUM(size), 0) AS bytes").Scan(&result).Error
+		Select("COUNT(*) AS files, COALESCE(SUM(observed_size), 0) AS bytes").Scan(&result).Error
 	return result, err
 }

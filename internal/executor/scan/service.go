@@ -5,8 +5,8 @@ import (
 	"fmt"
 
 	"github.com/samuelncui/yatm/entity"
+	devicepkg "github.com/samuelncui/yatm/internal/device"
 	"github.com/samuelncui/yatm/internal/executor"
-	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
@@ -32,6 +32,12 @@ func Create(ctx context.Context, exe *executor.Executor, req *entity.CreateScanJ
 	return (&service{exe: exe}).Create(ctx, req)
 }
 
+// Apply uses the public Scan contract to apply a READY Media Scan's result.
+func Apply(ctx context.Context, exe *executor.Executor, req *entity.ApplyScanJobRequest) error {
+	_, err := (&service{exe: exe}).Apply(ctx, req)
+	return err
+}
+
 func validateSpec(spec *entity.ScanJobSpec) error {
 	// Reject unknown policy values before source-specific validation or Job creation.
 	if _, ok := entity.ScanSignaturePolicy_name[int32(spec.SignaturePolicy)]; !ok {
@@ -43,28 +49,77 @@ func validateSpec(spec *entity.ScanJobSpec) error {
 	if _, ok := entity.PreviewPolicy_name[int32(spec.PreviewPolicy)]; !ok {
 		return fmt.Errorf("invalid Scan Preview policy")
 	}
-	if spec.MediaId < 0 {
-		return fmt.Errorf("Scan source identifiers cannot be negative")
-	}
 
-	// Select either physical Media or selections; FreezeSelections validates each selection root.
-	if (spec.MediaId > 0) == (len(spec.Selections) > 0) {
-		return fmt.Errorf("Scan requires Media or selections")
+	// Name either one device or selections; FreezeSelections validates each selection root.
+	if (spec.Target != nil) == (len(spec.Selections) > 0) {
+		return fmt.Errorf("Scan requires a device or selections")
 	}
+	if spec.Target == nil {
+		return nil
+	}
+	target, err := executor.CheckReadTarget(spec.Target, true)
+	if err != nil {
+		return err
+	}
+	spec.Target = target
 
-	// Publication and verification policies must match their source and acquisition guarantees.
-	if spec.ResultPolicy == entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_ORIGINALS && spec.MediaId > 0 {
-		return fmt.Errorf("Media cannot publish originals")
+	// A Media Scan's result is applied by the user, and what it reads follows its device's Media.
+	if spec.ResultPolicy != entity.ScanResultPolicy_SCAN_RESULT_POLICY_UNSPECIFIED {
+		return fmt.Errorf("a Media Scan takes no result policy; its result is applied after the read")
 	}
-	if spec.ResultPolicy == entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_INVENTORY || spec.ResultPolicy == entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES {
-		if spec.MediaId <= 0 {
-			return fmt.Errorf("inventory and copy checks require Media")
+	capabilities, err := deviceCapabilities(spec)
+	if err != nil {
+		return err
+	}
+	if !capabilities.SignatureCache && spec.SignaturePolicy != entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_UNSPECIFIED {
+		return fmt.Errorf("Media without a signature cache are read completely and take no signature policy")
+	}
+	if previewEnabled(spec.PreviewPolicy) && capabilities.Read == mediapkg.AccessSequential {
+		return fmt.Errorf("sequential Media does not support Preview generation")
+	}
+	return validateUnrecordedTape(spec.Target.GetProfile().GetTape())
+}
+
+// validateUnrecordedTape checks the values a Media Scan reads a Tape without a Library record with.
+// Whether they are needed depends on the Tape the drive holds when the Scan identifies it, so only
+// the values given are checked here.
+func validateUnrecordedTape(given *entity.TapeProfile) error {
+	if given == nil {
+		return nil
+	}
+	switch given.FormatName() {
+	case "":
+		if given.EncryptionKey != "" {
+			return fmt.Errorf("a Tape's record options and key are given with its format")
+		}
+		return nil
+	case entity.TapeFormatLTFSV1:
+	case entity.TapeFormatTarPAXV1:
+		if err := entity.ValidateTarProfile(given.GetTar()); err != nil {
+			return err
 		}
 	}
-	if spec.ResultPolicy == entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES && spec.SignaturePolicy != entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ {
-		return fmt.Errorf("copy checks require FORCE_READ")
+	if given.EncryptionKey != "" {
+		return devicepkg.ValidateTapeKey(given.EncryptionKey)
 	}
 	return nil
+}
+
+// deviceCapabilities are the capabilities of the Media a Scan's device holds, derived from the
+// profile kind before the medium is identified; a Volume's type changes only its write access.
+func deviceCapabilities(spec *entity.ScanJobSpec) (mediapkg.Capabilities, error) {
+	var profile *entity.MediaProfile
+	switch spec.GetTarget().GetKind() {
+	case entity.MediaKind_MEDIA_KIND_TAPE:
+		profile = entity.NewTapeProfile(nil, "")
+	case entity.MediaKind_MEDIA_KIND_DISC:
+		profile = entity.NewDiscProfile("")
+	case entity.MediaKind_MEDIA_KIND_VOLUME:
+		profile = entity.NewVolumeProfile("", false)
+	default:
+		return mediapkg.Capabilities{}, fmt.Errorf("Scan device is unspecified")
+	}
+	return mediapkg.CapabilitiesForProfile(profile)
 }
 
 func (s *service) Create(ctx context.Context, req *entity.CreateScanJobRequest) (*entity.CreateScanJobResponse, error) {
@@ -76,10 +131,10 @@ func (s *service) Create(ctx context.Context, req *entity.CreateScanJobRequest) 
 		return nil, fmt.Errorf("Scan specification is missing")
 	}
 	spec := proto.Clone(req.Spec).(*entity.ScanJobSpec)
-	if spec.SignaturePolicy == entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_UNSPECIFIED {
+	if spec.SignaturePolicy == entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_UNSPECIFIED && spec.Target == nil {
 		spec.SignaturePolicy = entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FILL_MISSING
 	}
-	if spec.ResultPolicy == entity.ScanResultPolicy_SCAN_RESULT_POLICY_UNSPECIFIED {
+	if spec.ResultPolicy == entity.ScanResultPolicy_SCAN_RESULT_POLICY_UNSPECIFIED && spec.Target == nil {
 		spec.ResultPolicy = entity.ScanResultPolicy_SCAN_RESULT_POLICY_REPORT_ONLY
 	}
 	if spec.PreviewPolicy == entity.PreviewPolicy_PREVIEW_POLICY_UNSPECIFIED {
@@ -87,6 +142,20 @@ func (s *service) Create(ctx context.Context, req *entity.CreateScanJobRequest) 
 	}
 	if err := validateSpec(spec); err != nil {
 		return nil, err
+	}
+	if spec.Target != nil {
+		// A drive must be a configured device of its kind; a Hard disk is checked when the Scan reads it.
+		if err := s.exe.CheckDeviceConfigured(spec.Target.Kind, spec.Target.Device); err != nil {
+			return nil, err
+		}
+		capabilities, err := deviceCapabilities(spec)
+		if err != nil {
+			return nil, err
+		}
+		// A Media with a signature cache reuses valid entries unless the user asks otherwise.
+		if capabilities.SignatureCache && spec.SignaturePolicy == entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_UNSPECIFIED {
+			spec.SignaturePolicy = entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FILL_MISSING
+		}
 	}
 	if previewEnabled(spec.PreviewPolicy) && s.exe.Previews() == nil {
 		return nil, fmt.Errorf("Preview module is not configured")
@@ -113,46 +182,9 @@ func (s *service) Create(ctx context.Context, req *entity.CreateScanJobRequest) 
 		}
 		config.PreviewJobSettings = previewSettings
 	}
-	target := executor.JobTarget{}
-	// Only explicit roots of one Location give this Job a single primary target.
-	var locationID int64
-	for _, selection := range config.Spec.Selections {
-		local := selection.GetLocation()
-		if local == nil {
-			locationID = 0
-			break
-		}
-		if locationID != 0 && locationID != local.LocationId {
-			locationID = 0
-			break
-		}
-		locationID = local.LocationId
-	}
-	if locationID > 0 {
-		location, err := s.exe.Lib().GetLocation(ctx, locationID)
-		if err != nil {
-			return nil, err
-		}
-		target = executor.JobTarget{LocationID: location.ID, TargetName: location.Name}
-	}
-	if spec.MediaId > 0 {
-		stored, err := s.exe.Lib().GetMedia(ctx, spec.MediaId)
-		if err != nil {
-			return nil, err
-		}
-		capabilities, err := mediapkg.CapabilitiesForProfile(stored.Profile)
-		if err != nil {
-			return nil, err
-		}
-		if previewEnabled(spec.PreviewPolicy) && capabilities.Read == mediapkg.AccessSequential {
-			return nil, fmt.Errorf("sequential Media does not support Preview generation")
-		}
-		config.MediaKind, config.MediaIdentity, config.MediaProfile = stored.Kind, stored.Identity, proto.Clone(stored.Profile).(*entity.MediaProfile)
-		target = executor.JobTarget{MediaID: stored.ID, TargetName: stored.Name}
-	}
 
 	// The complete typed bundle exists before asynchronous indexing starts or Create returns.
-	job, err := s.exe.CreateTargetJob(ctx, entity.JobKind_JOB_KIND_SCAN, req.Priority, target, func(db *gorm.DB) error {
+	job, err := s.exe.CreateJob(ctx, entity.JobKind_JOB_KIND_SCAN, req.Priority, func(db *gorm.DB) error {
 		if err := prepareSchema(db); err != nil {
 			return err
 		}
@@ -162,21 +194,6 @@ func (s *service) Create(ctx context.Context, req *entity.CreateScanJobRequest) 
 		return nil, err
 	}
 	return &entity.CreateScanJobResponse{Job: job.ToEntity()}, nil
-}
-
-func (s *service) ReadMedia(ctx context.Context, req *entity.ReadScanMediaRequest) (*entity.ReadScanMediaResponse, error) {
-	if req == nil || req.Target == nil {
-		return nil, fmt.Errorf("Scan Media target is missing")
-	}
-	target := proto.Clone(req.Target).(*entity.ReadMediaTarget)
-	err := s.exe.StartJob(ctx, req.Id, entity.JobKind_JOB_KIND_SCAN, func(ctx context.Context, value executor.Runner) error {
-		r, ok := value.(*runner)
-		if !ok {
-			return fmt.Errorf("unexpected Scan runner %T", value)
-		}
-		return r.readMedia(ctx, target)
-	})
-	return &entity.ReadScanMediaResponse{}, err
 }
 
 func (s *service) GetProgress(ctx context.Context, req *entity.GetScanJobProgressRequest) (*entity.GetScanJobProgressResponse, error) {
@@ -202,10 +219,30 @@ func (s *service) GetProgress(ctx context.Context, req *entity.GetScanJobProgres
 		reply.MatchedCount, reply.DamagedCount = findings[entity.ScanFinding_SCAN_FINDING_MATCH], findings[entity.ScanFinding_SCAN_FINDING_MISMATCH]
 		reply.MissingCount, reply.UnreadableCount = findings[entity.ScanFinding_SCAN_FINDING_MISSING], findings[entity.ScanFinding_SCAN_FINDING_UNREADABLE]
 		reply.UnverifiableCount = findings[entity.ScanFinding_SCAN_FINDING_UNVERIFIABLE]
+		reply.MovedCount = changes[entity.ScanChange_SCAN_CHANGE_MOVED]
+		unread, unreached := results.unread, results.unreached
 		// Preview outcomes are the attempt's own, like its speed: a content's assets are the
 		// store's answer, so the manifest holds only the entries whose Preview failed and why.
 		reply.PreviewsReadyCount, reply.PreviewsSkippedCount, reply.PreviewsFailedCount = r.previewOutcomes.ready, r.previewOutcomes.skipped, results.previewFailures
 		r.lock.Unlock()
+
+		// A Media Scan reports the medium it identified, so a client knows what applying does.
+		var config Config
+		if err := r.db.WithContext(ctx).Select("id", "media").First(&config, 1).Error; err != nil {
+			return err
+		}
+		if media := config.Media; media != nil {
+			reply.MediaKind, reply.MediaId, reply.MediaIdentity = media.Profile.MediaKind(), media.MediaId, media.Identity
+			// Before the comparison every entry is still without a change; once the Scan reached its
+			// result, those left are what its read did not reach.
+			var record executor.JobRecord
+			if err := r.db.WithContext(ctx).Select("id", "checkpoint").First(&record, 1).Error; err != nil {
+				return err
+			}
+			if record.Checkpoint == entity.JobStatus_JOB_STATUS_READY || record.Checkpoint == entity.JobStatus_JOB_STATUS_COMPLETED {
+				reply.UnreadCount, reply.Incomplete = unread, unreached > 0
+			}
+		}
 
 		// Combine phase-local progress with the shared latest-attempt duration.
 		progress, err := r.progressSnapshot(ctx)
@@ -288,14 +325,10 @@ func (r *runner) describePreviews(ctx context.Context, entries []*entity.ScanEnt
 			continue
 		}
 		entry.Preview = entity.ScanPreviewOutcome_SCAN_PREVIEW_OUTCOME_SKIPPED
-		if len(entry.Sha256) != 32 {
+		if len(signatureHash(entry.Signature)) != 32 {
 			continue
 		}
-		signature, err := library.NewFileSignature(entry.Sha256, entry.SizeBytes)
-		if err != nil {
-			continue
-		}
-		exists, err := r.exe.Previews().Exists(signature)
+		exists, err := r.exe.Previews().Exists(entry.Signature)
 		if err != nil {
 			return err
 		}
@@ -307,11 +340,5 @@ func (r *runner) describePreviews(ctx context.Context, entries []*entity.ScanEnt
 }
 
 func (s *service) useRunner(ctx context.Context, id int64, use func(*runner) error) error {
-	return s.exe.UseJobRunner(ctx, id, entity.JobKind_JOB_KIND_SCAN, func(value executor.Runner) error {
-		r, ok := value.(*runner)
-		if !ok {
-			return fmt.Errorf("unexpected Scan runner %T", value)
-		}
-		return use(r)
-	})
+	return executor.UseJobRunner(ctx, s.exe, id, entity.JobKind_JOB_KIND_SCAN, use)
 }

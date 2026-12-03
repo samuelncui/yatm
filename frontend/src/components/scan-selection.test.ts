@@ -3,7 +3,7 @@ import { FileScope, FileSelection, LocationEntryRef } from "@/entity";
 import { scanSelectionEntry, scanSelectionKey } from "./scan-selection";
 
 it("preserves the selected Library visibility scope and display path", () => {
-  const entry = scanSelectionEntry({ id: "12", name: "Photos", isDir: true }, FileScope.SAVED, "Library", "Albums");
+  const entry = scanSelectionEntry({ id: "12", libraryFileID: 12n, name: "Photos", isDir: true }, FileScope.SAVED, "Library", "Albums");
   expect(entry.path).toBe("Library/Albums/Photos");
   expect(entry.selection.scope).toBe(FileScope.SAVED);
   expect(entry.selection.target).toEqual({ oneofKind: "library", library: { fileId: 12n } });

@@ -40,8 +40,8 @@ func TestMeasureThroughCLIProcessAndRealFilesService(t *testing.T) {
 	require.NoError(t, db.Create(&library.FileVersion{FileID: known.ID, Signature: []byte("saved"), Size: 7}).Error)
 	unknown := &library.File{Name: "unknown"}
 	require.NoError(t, lib.SaveFile(context.Background(), unknown))
-	exe := executor.New(db, lib, nil, executor.Paths{Source: root, Work: filepath.Join(root, "work"), Access: []executor.AccessRange{{Root: root}}}, executor.Scripts{}, nil)
-	api := apis.New(lib, exe)
+	exe := executor.New(db, lib, nil, nil, executor.Paths{Source: root, Work: filepath.Join(root, "work"), Access: []executor.AccessRange{{Root: root}}}, executor.Scripts{}, nil)
+	api := apis.New(lib, exe, nil)
 	var calls atomic.Int64
 	server, recorder := newGRPCWebTestServer(t, func(server *grpc.Server) { api.RegisterLocations(server) }, nil,
 		func(next http.Handler) http.Handler {

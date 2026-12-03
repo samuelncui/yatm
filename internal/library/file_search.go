@@ -111,11 +111,22 @@ func normalizeFileSearchLimit(limit int64) (int, error) {
 
 // ReadFilePaths resolves only page ancestry and never hydrates the parents' content.
 func (l *Library) ReadFilePaths(ctx context.Context, files []*File) (map[int64]string, error) {
+	paths, _, err := l.ReadFilePlaces(ctx, files)
+	return paths, err
+}
+
+// ReadFilePlaces also states which Files are the Trash or lie below it, by their ancestry rather
+// than by the spelling of their path.
+func (l *Library) ReadFilePlaces(ctx context.Context, files []*File) (map[int64]string, map[int64]bool, error) {
 	states, err := l.resolveFilePathStates(ctx, files)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return buildResolvedFilePaths(states), nil
+	trashed := make(map[int64]bool, len(states))
+	for id, state := range states {
+		trashed[id] = state.inTrash
+	}
+	return buildResolvedFilePaths(states), trashed, nil
 }
 
 func (l *Library) resolveFilePathStates(ctx context.Context, files []*File) (map[int64]*filePathState, error) {

@@ -6,6 +6,7 @@ import "progress.proto";
 import "copy_status.proto";
 import "job.proto";
 import "job_storage.proto";
+import "job_scan.proto";
 import "media.proto";
 import "file.proto";
 import "location.proto";
@@ -99,4 +100,11 @@ message ListArchiveJobFilesResponse {
     repeated ArchiveItem items = 1;
     bool has_more = 2;
     optional int64 total_file_count = 3;
+}
+
+// ArchiveCompanionPreview is the companion Preview Scan an Archive creates, stored in its config.
+message ArchiveCompanionPreview {
+  ScanJobSpec spec = 1;
+  int64 job_id = 2;
+  string error = 3;
 }

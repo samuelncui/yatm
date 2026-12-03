@@ -14,6 +14,7 @@ import (
 type fileOperationRunCommand struct {
 	runtime     *runtime
 	kind        entity.FileOperationKind
+	permanent   bool
 	Library     bool     `long:"library" description:"Organize Library metadata instead of physical files"`
 	LocationID  *int64   `long:"location" description:"Location ID; mutually exclusive with --library"`
 	Sources     []string `long:"source" description:"Library File ID or Location-relative path; repeat for multiple selections"`
@@ -22,12 +23,23 @@ type fileOperationRunCommand struct {
 	DryRun      bool     `long:"dryrun" description:"Report the resolved plan without changing files or Library metadata"`
 }
 
+// fileRemoveCommand is rm: the shared options plus the one only a removal has.
+type fileRemoveCommand struct {
+	fileOperationRunCommand
+	Permanent bool `long:"permanent" description:"Delete entries inside the Library Trash for good, with their saved versions, tags, Notes and original associations; with --dryrun, report the file, directory and version counts"`
+}
+
+func (c *fileRemoveCommand) Execute(args []string) error {
+	c.fileOperationRunCommand.permanent = c.Permanent
+	return c.fileOperationRunCommand.Execute(args)
+}
+
 func registerFileOperationCommands(root *flags.Command, rt *runtime) error {
 	// Ordinary file operations finish within the request and stream bounded JSON Lines results.
 	return addCommands(root,
 		commandSpec{name: "mv", description: "Move or rename selected entries", handler: &fileOperationRunCommand{runtime: rt, kind: entity.FileOperationKind_FILE_OPERATION_KIND_MOVE}},
 		commandSpec{name: "mkdir", description: "Create a directory", handler: &fileOperationRunCommand{runtime: rt, kind: entity.FileOperationKind_FILE_OPERATION_KIND_MKDIR}},
-		commandSpec{name: "rm", description: "Move selected entries into Trash", handler: &fileOperationRunCommand{runtime: rt, kind: entity.FileOperationKind_FILE_OPERATION_KIND_REMOVE}},
+		commandSpec{name: "rm", description: "Move selected entries into Trash, or with --permanent delete entries inside the Library Trash for good", handler: &fileRemoveCommand{fileOperationRunCommand: fileOperationRunCommand{runtime: rt, kind: entity.FileOperationKind_FILE_OPERATION_KIND_REMOVE}}},
 	)
 }
 
@@ -53,6 +65,9 @@ func (c *fileOperationRunCommand) Execute(_ []string) error {
 	}
 	if c.kind == entity.FileOperationKind_FILE_OPERATION_KIND_REMOVE && (c.Destination != nil || c.Name != "") {
 		return usageError(fmt.Errorf("rm does not accept destination or name"))
+	}
+	if c.permanent && !c.Library {
+		return usageError(fmt.Errorf("--permanent applies only to rm --library"))
 	}
 	if c.kind == entity.FileOperationKind_FILE_OPERATION_KIND_MOVE && c.Name != "" && len(c.Sources) != 1 {
 		return usageError(fmt.Errorf("name requires exactly one source"))
@@ -91,7 +106,7 @@ func (c *fileOperationRunCommand) Execute(_ []string) error {
 			(*entity.MkdirFilesResponse).GetResult)
 	default:
 		return executeFileOperation(ctx, c.runtime, entity.FilesService_Remove_FullMethodName,
-			&entity.RemoveFilesRequest{Sources: spec.Sources, Dryrun: c.DryRun},
+			&entity.RemoveFilesRequest{Sources: spec.Sources, Dryrun: c.DryRun, Permanent: c.permanent},
 			(*entity.RemoveFilesResponse).GetResult)
 	}
 }

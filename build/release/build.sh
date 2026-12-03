@@ -33,7 +33,7 @@ mkdir -p "$RELEASE_DIRECTORY"
 mkdir -p "$OUTPUT_DIRECTORY/templates/scripts" "$OUTPUT_DIRECTORY/skills/yatm" "$OUTPUT_DIRECTORY/docs/operations"
 
 # Only distributable runtime assets enter the package. User configuration is a template.
-for script in encrypt get_device mkfs mount mount.openltfs readinfo umount; do
+for script in disc_burn disc_info disc_mount disc_umount encrypt get_device mkfs mount mount.openltfs readinfo umount volume_format volume_info volume_mount volume_umount; do
   cp "scripts/$script" "$OUTPUT_DIRECTORY/templates/scripts/"
 done
 mkdir -p "$OUTPUT_DIRECTORY/templates/testing/ltfs-file-backend"

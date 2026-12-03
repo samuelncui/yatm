@@ -71,7 +71,7 @@ func TestMetadataOnlyOriginalCanRelocateWithoutAHash(t *testing.T) {
 	require.Nil(t, rows[0].Signature)
 }
 
-func TestNativeRelocationPreservesOpaqueObservedSignature(t *testing.T) {
+func TestNativeRelocationRetainsTheFile(t *testing.T) {
 	// Model content observed by another supported signature producer, keeping native evidence.
 	ctx := context.Background()
 	exe, source := setupAnalyze(t)
@@ -87,19 +87,18 @@ func TestNativeRelocationPreservesOpaqueObservedSignature(t *testing.T) {
 	keys := tracking[row.FileID]
 	row.Signature = []byte{0, 255, 42}
 	observation := &library.ObservedEntry{Path: row.Path, FileID: row.FileID, Size: row.Size, Mode: row.Mode,
-		MtimeNS: row.MtimeNS, Hash: row.Hash, Signature: row.Signature, TrackingKeys: keys}
-	_, err = exe.Lib().PublishAnalyzed(ctx, source.ID, 9,
+		MtimeNS: row.MtimeNS, Signature: row.Signature, TrackingKeys: keys}
+	_, err = exe.Lib().PublishAnalyzed(ctx, source.ID,
 		func(_ context.Context, yield func(*library.ObservedEntry) error) error { return yield(observation) }, nil)
 	require.NoError(t, err)
 
-	// The path and producer-generated signature miss, so native matching retains both File and opaque content.
+	// The path and producer-generated signature miss, so native matching retains the File.
 	require.NoError(t, os.Rename(filepath.Join(source.RootPath, "first"), filepath.Join(source.RootPath, "moved")))
 	require.Equal(t, entity.JobPhase_JOB_PHASE_COMPLETED, runAnalyze(t, exe, source.ID, true).Phase())
 	current, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, "", 10)
 	require.NoError(t, err)
 	require.Len(t, current, 1)
 	require.Equal(t, rows[0].FileID, current[0].FileID)
-	require.Equal(t, rows[0].Signature, current[0].Signature)
 }
 
 func TestKnownOnlyHashReuseComparesNativeIdentityWithinOneScope(t *testing.T) {
@@ -128,7 +127,7 @@ func TestKnownOnlyHashReuseComparesNativeIdentityWithinOneScope(t *testing.T) {
 			rows, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, "", 10)
 			require.NoError(t, err)
 			row := rows[0]
-			require.Empty(t, row.Hash)
+			require.Empty(t, signatureHash(row.Signature))
 			tracking, err := exe.Lib().ReadFileTrackingKeys(ctx, []int64{row.FileID})
 			require.NoError(t, err)
 			keys := tracking[row.FileID]
@@ -140,8 +139,8 @@ func TestKnownOnlyHashReuseComparesNativeIdentityWithinOneScope(t *testing.T) {
 			hash := sha256.Sum256([]byte("recorded content"))
 			tc.mutate(keys[0])
 			observation := &library.ObservedEntry{Path: row.Path, FileID: row.FileID, Size: row.Size, Mode: row.Mode,
-				MtimeNS: row.MtimeNS, Hash: hash[:], TrackingKeys: keys}
-			_, err = exe.Lib().PublishAnalyzed(ctx, source.ID, 9,
+				MtimeNS: row.MtimeNS, Signature: testSignature(hash[:], row.Size), TrackingKeys: keys}
+			_, err = exe.Lib().PublishAnalyzed(ctx, source.ID,
 				func(_ context.Context, yield func(*library.ObservedEntry) error) error { return yield(observation) }, nil)
 			require.NoError(t, err)
 
@@ -150,9 +149,9 @@ func TestKnownOnlyHashReuseComparesNativeIdentityWithinOneScope(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, row.FileID, current.FileID)
 			if tc.reuse {
-				require.Equal(t, hash[:], current.Hash)
+				require.Equal(t, hash[:], signatureHash(current.Signature))
 			} else {
-				require.Empty(t, current.Hash)
+				require.Empty(t, signatureHash(current.Signature))
 			}
 		})
 	}
@@ -161,16 +160,16 @@ func TestKnownOnlyHashReuseComparesNativeIdentityWithinOneScope(t *testing.T) {
 func TestHashFactsCorrectMetadataOnlyChangeClassification(t *testing.T) {
 	// A valid new cache may disprove an unchanged metadata tuple; it must appear in the Diff.
 	before, after := sha256.Sum256([]byte("before")), sha256.Sum256([]byte("after!"))
-	item := &Item{Size: 6, Mode: 0644, MtimeNS: 1, Change: entity.ScanChange_SCAN_CHANGE_UNCHANGED,
-		Before: &entity.ObservedEntry{SizeBytes: 6, Mode: 0644, MtimeNs: 1, Sha256: before[:], Signature: []byte("opaque")}}
+	item := &Item{ObservedSize: 6, ObservedDetail: &entity.ScanObservedDetail{Mode: 0644, MtimeNs: 1}, MatchedChange: entity.ScanChange_SCAN_CHANGE_UNCHANGED,
+		MatchedDetail: &entity.ScanMatchedDetail{Prior: &entity.ObservedEntry{SizeBytes: 6, Mode: 0644, MtimeNs: 1, Signature: testSignature(before[:], 6)}}}
 	applyHash(item, after[:])
-	require.Equal(t, entity.ScanChange_SCAN_CHANGE_CHANGED, item.Change)
-	require.NotEqual(t, item.Before.Signature, item.Signature)
+	require.Equal(t, entity.ScanChange_SCAN_CHANGE_CHANGED, item.MatchedChange)
+	require.NotEqual(t, item.MatchedDetail.GetPrior().Signature, item.ObservedSignature)
 
-	// Equal observed content keeps its known opaque representation and unchanged classification.
+	// Equal observed content keeps its unchanged classification.
 	applyHash(item, before[:])
-	require.Equal(t, entity.ScanChange_SCAN_CHANGE_UNCHANGED, item.Change)
-	require.Equal(t, item.Before.Signature, item.Signature)
+	require.Equal(t, entity.ScanChange_SCAN_CHANGE_UNCHANGED, item.MatchedChange)
+	require.Equal(t, item.MatchedDetail.GetPrior().Signature, item.ObservedSignature)
 }
 
 func TestAnalyzeVisibleCopiesKeepIndependentOrganization(t *testing.T) {
@@ -239,5 +238,5 @@ func TestAnalyzeBasicPathReplacementClearsPreviousContent(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, old[0].FileID, current[0].FileID)
 	require.Empty(t, current[0].Signature)
-	require.Empty(t, current[0].Hash)
+	require.Empty(t, signatureHash(current[0].Signature))
 }

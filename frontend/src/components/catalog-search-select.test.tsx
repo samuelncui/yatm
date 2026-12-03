@@ -55,7 +55,7 @@ describe("Catalog selection", () => {
     expect(await screen.findByRole("option", { name: "Server match Volume · VOLUME-12" })).toBeInTheDocument();
     expect(mediaList).toHaveBeenCalledTimes(1);
     expect(mediaList).toHaveBeenCalledWith(
-      { param: { oneofKind: "list", list: { query: "VOLUME-12", kinds: [MediaKind.VOLUME, MediaKind.TAPE], afterId: 0n, limit: 30n } } },
+      { param: { oneofKind: "list", list: { query: "VOLUME-12", kinds: [MediaKind.VOLUME, MediaKind.TAPE, MediaKind.DISC], afterId: 0n, limit: 30n } } },
       { abort: expect.any(AbortSignal) },
     );
     expect(screen.getByRole("status", { name: "Selection" })).toHaveTextContent("None");

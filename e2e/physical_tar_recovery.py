@@ -1,6 +1,6 @@
-"""Independent Linux st / mt-st 1.8 reader for the three-file tar baseline, and its fixture oracle.
+"""Independent Linux st / mt-st 1.8 reader for the two-file tar baseline, and its fixture oracle.
 
-Inputs are an explicit device/record policy and the nine-file fixture oracle. An optional fourth
+Inputs are an explicit device/record policy and the nine-file fixture oracle. An optional third
 Tape file from the tar-fill stage is streamed through GNU tar and hashed per member against its
 published size/SHA-256 list, without retaining the payload.
 No YATM program, Catalog, Job bundle or saved physical locator is read.
@@ -343,14 +343,14 @@ class PublicReader:
         versions, aliases, original = self.prepare()
         selected = 0 if self.mode == "variable" else self.record_bytes
         changed = original != selected
-        result = {"scope": "Normal three-file baseline and optional EW-stopped fill file; no reload, seek, empty physical file or fault qualification.",
+        result = {"scope": "Normal two-file baseline and optional EW-stopped fill file; no reload, seek, empty physical file or fault qualification.",
                   "versions": versions, "aliases": aliases, "original_block_bytes": original, "files": []}
         try:
             if changed:
                 self.run("set-record-policy", ["mt", "-f", self.device, "setblk", str(selected)])
             require(parse_status(self.status("selected-status"))["block_bytes"] == selected,
                     "Driver did not retain selected record policy")
-            for number in range(3):
+            for number in range(2):
                 self.run(f"rewind-{number}", ["mt", "-f", self.device, "rewind"])
                 if number:
                     self.run(f"space-{number}", ["mt", "-f", self.device, "fsf", str(number)])
@@ -366,24 +366,16 @@ class PublicReader:
                 extracted.mkdir(mode=0o700)
                 self.run(f"extract-{number}", ["tar", "--warning=missing-zero-blocks", "--same-permissions",
                                               "--no-same-owner", "--xattrs", "-xf", str(archive), "-C", str(extracted)])
-                if number == 0:
-                    paths = {str(path.relative_to(extracted)) for path in extracted.rglob("*")
-                             if not path.is_dir() or path.is_symlink()}
-                    require(paths == {"YATM/identity.json", "YATM/README.txt"}
-                            and all((extracted / path).is_file() and not (extracted / path).is_symlink() for path in paths),
-                            "Label file contents differ")
-                    result["identity"] = json.loads((extracted / "YATM/identity.json").read_text())
-                else:
-                    check_extracted(self.fixture, extracted, ("format", "append")[number - 1])
+                check_extracted(self.fixture, extracted, ("format", "append")[number])
                 result["files"].append({"number": number, "boundary": boundary, "bytes": archive.stat().st_size,
                                         "sha256": file_sha256(archive)})
             if self.fill_members is not None:
-                # The fill file follows the third FILEMARK without another seek.
-                fill = self.stream_fill(3)
-                status = self.status("post-close-3")
+                # The fill file follows the second FILEMARK without another seek.
+                fill = self.stream_fill(2)
+                status = self.status("post-close-2")
                 require(parse_status(status)["block_bytes"] == selected, "Driver record policy changed during fill read")
                 result["fill"] = fill
-                result["files"].append({"number": 3, "boundary": check_boundary(status, 3, fill["bytes"]),
+                result["files"].append({"number": 2, "boundary": check_boundary(status, 2, fill["bytes"]),
                                         "bytes": fill["bytes"], "sha256": fill["sha256"]})
             # This read follows the last independently observed FILEMARK, without another seek.
             tail = self.output / "tail.bin"
@@ -435,7 +427,7 @@ def main(argv=None):
     parser.add_argument("--tape-name", help="Saved Media name supplied to the encryption adapter")
     parser.add_argument("--script-directory", type=Path, help="Original service working directory for local adapter helpers")
     parser.add_argument("--fill-members", type=Path,
-                        help="Published fill members (Tape file 3) as a JSON map of member path to size/sha256")
+                        help="Published fill members (Tape file 2) as a JSON map of member path to size/sha256")
     args = parser.parse_args(argv)
     encryption = (args.encrypt_script, args.key_file, args.barcode, args.tape_name, args.script_directory)
     require(not any(value is not None for value in encryption) or all(value is not None for value in encryption),

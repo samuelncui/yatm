@@ -6,6 +6,7 @@ option go_package = "github.com/samuelncui/yatm/entity;entity";
 
 import "storage.proto";
 import "file.proto";
+import "position.proto";
 
 enum PreviewPolicy {
   PREVIEW_POLICY_UNSPECIFIED = 0;
@@ -30,7 +31,8 @@ message RestoreJobSpec {
   RestoreVersionPolicy version_policy = 6;
   // Explicit consent to omit automatic selections with no matching dated version.
   bool skip_unmatched_versions = 7;
-  // Unset writes the signature cache onto the Media files this Job reads, where they can hold it.
+  // Unset writes the signature cache onto the files this Job reads from Media that keep one,
+  // Volumes; a Restore never writes it onto a Tape or Disc.
   optional bool write_source_signature_cache = 8;
   // Unset writes the signature cache onto restored files.
   optional bool write_target_signature_cache = 9;
@@ -50,20 +52,26 @@ message RestoreDestination {
 }
 
 // ArchiveManifestFile is stored only in an Archive Job database.
+// Its size is only in the item's size column.
 message ArchiveManifestFile {
   string source_path = 1;
-  ExpectedFile expected = 3;
   bool library_selected = 4;
+  // The Library File it archives.
+  int64 file_id = 5;
+  // The known content, when the original was read before.
+  bytes signature = 6;
+  uint32 mode = 7;
+  int64 mtime_ns = 8;
+  // The Location the original was observed in.
+  int64 original_location_id = 9;
 }
+
 
 // ExpectedFile freezes selected content identity without interpreting its signature.
 message ExpectedFile {
   int64 file_id = 1;
   bytes signature = 2;
-  bytes sha256 = 3;
   int64 size_bytes = 4;
-  reserved 5;
-  reserved "file_version_id";
   uint32 mode = 6;
   int64 mtime_ns = 7;
   // Navigation provenance captured with the original observation, not content identity.
@@ -76,6 +84,64 @@ message ArchiveCopyResult {
   uint32 mode = 2;
   int64 mod_time_ns = 3;
   int64 write_time_ns = 4;
-  bytes sha256 = 5;
-  StoragePosition storage = 6;
+  // Placement on Media; the read order derives from it.
+  StorageMetadata storage = 6;
+  // Bytes the copy occupies on Media when YATM compressed it; absent when it is stored as is.
+  optional int64 stored_size_bytes = 7;
+  // The signature of the content the verifying read returned.
+  bytes signature = 8;
+}
+
+// RestoreSelected is the version a Restore Job selected, frozen when the Job is created and stored
+// in files.selected. Its size is only in the file's size column.
+message RestoreSelected {
+  int64 file_version_id = 1;
+  // The File's parent directory and name when the output is linked back to the Library.
+  int64 parent_id = 2;
+  string name = 3;
+  // Whether the output reconnects the File's original; one selected version per File does.
+  bool reconnect = 4;
+  // The logical output path wanted before any collision is resolved.
+  string desired_path = 5;
+  bytes signature = 6;
+  uint32 mode = 7;
+  int64 mtime_ns = 8;
+}
+
+// RestoreOutputStage is how far a Restore output got, stored in files.output_stage.
+enum RestoreOutputStage {
+  RESTORE_OUTPUT_STAGE_UNSPECIFIED = 0;
+  // No complete bytes are recorded.
+  RESTORE_OUTPUT_STAGE_PENDING = 1;
+  // Complete bytes are written and verified; the Media they came from is not yet finalized.
+  RESTORE_OUTPUT_STAGE_READY = 2;
+  // The Media finalized, so the output may be published to the Library.
+  RESTORE_OUTPUT_STAGE_FINALIZED = 3;
+}
+
+// RestoreResultDetail is what a Restore output holds and how it ended, stored in files.result_detail.
+message RestoreResultDetail {
+  // The signature of the written output.
+  bytes actual_signature = 1;
+  int64 actual_size = 2;
+  // What went wrong or how the output ended.
+  string message = 3;
+  // The Library File the output was linked to.
+  int64 result_file_id = 4;
+}
+
+// RestoreCopyPlacement is where a Restore candidate sits on its Media, stored in copies.placement_detail.
+message RestoreCopyPlacement {
+  // The Library copy the row was frozen from.
+  int64 position_id = 1;
+  // The read order derives from it.
+  StorageMetadata storage_metadata = 2;
+  // Bytes the copy occupies on Media when YATM compressed it; absent when it is stored as is.
+  optional int64 stored_size = 3;
+}
+
+// RestoreCopyHealth is what reading a Restore candidate showed, stored in copies.health_detail.
+message RestoreCopyHealth {
+  PositionHealth status = 1;
+  int64 checked_at_ns = 2;
 }

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"math"
-	"strings"
 	"testing"
 	"time"
 
@@ -17,21 +16,13 @@ func TestLibraryNanosecondJSONLRejectsIncompatibleShapes(t *testing.T) {
 	// Keep a complete valid snapshot so only the selected timestamp boundary becomes invalid.
 	_, snapshot := timestampSnapshot(t, 1_700_000_000_123_456_789)
 	for _, field := range []struct{ record, current, old string }{
-		{recordTypeFile, "created_at_ns", "created_at_ms"},
 		{recordTypeFile, "updated_at_ns", "updated_at_ms"},
 		{recordTypeMedia, "created_at_ns", "create_time"},
-		{recordTypePosition, "mtime_ns", "mod_time"},
 		{recordTypePosition, "written_at_ns", "write_time"},
-		{recordTypePosition, "checked_at_ns", "checked_at"},
 		{recordTypeFileVersion, "mtime_ns", "mtime_ns"},
-		{recordTypeFileVersion, "first_archived_at_ns", "first_archived_at_ms"},
-		{recordTypeFileVersion, "last_archived_at_ns", "last_archived_at_ms"},
 		{recordTypeFileVersionArchive, "archived_at_ns", "archived_at_ms"},
 		{recordTypeLocation, "created_at_ns", "created_at_ms"},
-		{recordTypeLocation, "updated_at_ns", "updated_at_ms"},
-		{recordTypeLocation, "last_sync_at_ns", "last_sync_at_ms"},
 		{recordTypeFileLocation, "mtime_ns", "mtime_ns"},
-		{recordTypeTracking, "observed_at_ns", "observed_at_ms"},
 	} {
 		for _, mutation := range []string{"old_key", "number", "overflow", "missing"} {
 			optional := field.current == "first_archived_at_ns" || field.current == "last_archived_at_ns"
@@ -77,12 +68,6 @@ func TestLibraryNanosecondJSONLRejectsIncompatibleShapes(t *testing.T) {
 			})
 		}
 	}
-
-	// Tracking birth time used the same key before this format, so its old numeric shape must fail.
-	_, target := newTestLibrary(t)
-	broken := strings.Replace(string(snapshot), `"birth_ns":"1700000000123456789"`, `"birth_ns":1700000000123456789`, 1)
-	require.NotEqual(t, string(snapshot), broken)
-	require.Error(t, target.Import(context.Background(), strings.NewReader(broken), false))
 }
 
 func legacyTimestampSnapshot(t *testing.T, stamp time.Time, change func(*legacyLibraryFile, *legacyLibraryTape, *legacyLibraryPosition)) []byte {
@@ -113,14 +98,13 @@ func TestLibraryNanosecondLegacyImport(t *testing.T) {
 			}
 			var file fileRow
 			require.NoError(t, db.First(&file, 7).Error)
-			require.Equal(t, want, file.CreatedAtNS)
 			require.Equal(t, want, file.UpdatedAtNS)
 			media, err := lib.GetMedia(context.Background(), 3)
 			require.NoError(t, err)
 			require.Equal(t, want, media.CreatedAtNS)
 			position, err := readTestPosition(lib, 11)
 			require.NoError(t, err)
-			require.Equal(t, want, position.MtimeNS)
+			require.Equal(t, want, position.FileDetail.GetMtimeNs())
 			require.Equal(t, want, position.WrittenAtNS)
 			version, err := lib.LatestFileVersion(context.Background(), 7)
 			require.NoError(t, err)
@@ -135,8 +119,8 @@ func TestLibraryNanosecondLegacyRejectsOutOfRange(t *testing.T) {
 	for _, year := range []int{1600, 3000} {
 		bad := time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC)
 		for name, change := range map[string]func(*legacyLibraryFile, *legacyLibraryTape, *legacyLibraryPosition){
-			"file":      func(file *legacyLibraryFile, _ *legacyLibraryTape, _ *legacyLibraryPosition) { file.ModTime = bad },
-			"created":   func(_ *legacyLibraryFile, tape *legacyLibraryTape, _ *legacyLibraryPosition) { tape.CreateTime = bad },
+			"file":    func(file *legacyLibraryFile, _ *legacyLibraryTape, _ *legacyLibraryPosition) { file.ModTime = bad },
+			"created": func(_ *legacyLibraryFile, tape *legacyLibraryTape, _ *legacyLibraryPosition) { tape.CreateTime = bad },
 			"mtime": func(_ *legacyLibraryFile, _ *legacyLibraryTape, position *legacyLibraryPosition) {
 				position.ModTime = bad
 			},

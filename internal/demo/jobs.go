@@ -37,7 +37,7 @@ func seedJobs(ctx context.Context, exe *executor.Executor, volume *seededVolume)
 		return err
 	}
 
-	// Create a pending Archive whose source files can be written to either mounted Volume.
+	// Create a pending Archive whose source files can be written to either Volume.
 	archive, err := exe.CreateJob(ctx, entity.JobKind_JOB_KIND_ARCHIVE, 30, func(db *gorm.DB) error {
 		// Build the ordinary Archive bundle consumed by its registered runner.
 		if err := db.AutoMigrate(&archivejob.Config{}, &archivejob.Item{}); err != nil {
@@ -81,19 +81,6 @@ func seedJobs(ctx context.Context, exe *executor.Executor, volume *seededVolume)
 		return fmt.Errorf("create Demo Restore Job failed, %w", err)
 	}
 
-	// A completed automatic inventory scan retains its inspectable differences.
-	scan, err := scanjob.Create(ctx, exe, &entity.CreateScanJobRequest{
-		Priority: 10, Spec: &entity.ScanJobSpec{
-			MediaId: volume.media.ID, ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_INVENTORY,
-		},
-	})
-	if err != nil {
-		return fmt.Errorf("create Demo Scan Job failed, %w", err)
-	}
-	if err := waitForStatus(ctx, exe, scan.Job.Id, entity.JobStatus_JOB_STATUS_COMPLETED); err != nil {
-		return err
-	}
-
 	// One Scan collects original content and generates Previews for the prepared Archive sources.
 	preview, err := scanjob.Create(ctx, exe, &entity.CreateScanJobRequest{Priority: 15, Spec: &entity.ScanJobSpec{
 		Selections: selections, ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_ORIGINALS,
@@ -110,7 +97,19 @@ func seedJobs(ctx context.Context, exe *executor.Executor, volume *seededVolume)
 	if err := waitForStatus(ctx, exe, restore.ID, entity.JobStatus_JOB_STATUS_READY); err != nil {
 		return err
 	}
-	return seedRecoveryAndIntegrity(ctx, exe, volume, target.ID, versionIDs[2])
+	if err := seedRecoveryAndIntegrity(ctx, exe, volume, target.ID, versionIDs[2]); err != nil {
+		return err
+	}
+
+	// A Media Scan's result waits, inspectable, for the user to apply it. It is the Volume's last
+	// Scan, so applying it still matches the Library.
+	scan, err := scanjob.Create(ctx, exe, &entity.CreateScanJobRequest{
+		Priority: 10, Spec: &entity.ScanJobSpec{Target: &entity.ReadMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Device: volume.device}},
+	})
+	if err != nil {
+		return fmt.Errorf("create Demo Scan Job failed, %w", err)
+	}
+	return waitForStatus(ctx, exe, scan.Job.Id, entity.JobStatus_JOB_STATUS_READY)
 }
 
 func waitForStatus(ctx context.Context, exe *executor.Executor, id int64, status entity.JobStatus) error {
@@ -135,8 +134,8 @@ func waitForStatus(ctx context.Context, exe *executor.Executor, id int64, status
 			}
 			if job.Status != status {
 				return fmt.Errorf(
-					"Demo Job indexing failed, id=%d status=%s want=%s phase=%s",
-					id, job.Status, status, job.Phase,
+					"Demo Job indexing failed, id=%d status=%s want=%s phase=%s error=%q",
+					id, job.Status, status, job.Phase, job.Error,
 				)
 			}
 			return nil

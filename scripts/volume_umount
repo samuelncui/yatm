@@ -1,0 +1,14 @@
+#!/bin/sh
+# Flush and unmount the hard disk mounted by volume_mount. YATM passes DEVICE and MOUNT_POINT.
+# YATM also runs this after a failed mount, so a mount point that is not mounted counts as unmounted.
+set -eu
+command -v findmnt >/dev/null
+
+if findmnt --mountpoint "${MOUNT_POINT}" >/dev/null; then
+    # Flush only this filesystem; a global sync would also flush every pool on the host.
+    sync -f "${MOUNT_POINT}"
+    # Mounts stacked at the point come off one by one until none remains.
+    while findmnt --mountpoint "${MOUNT_POINT}" >/dev/null; do
+        umount "${MOUNT_POINT}"
+    done
+fi

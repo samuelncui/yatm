@@ -38,16 +38,15 @@ func TestPreparePreservesNanosecondInstants(t *testing.T) {
 	// Current rows retain exact signed values and leave unknown archive operation times absent.
 	var file stagedLibraryFile
 	require.NoError(t, db.Table("files").First(&file, 1).Error)
-	require.Equal(t, int64(-17), file.CreatedAtNS)
 	require.Equal(t, int64(-17), file.UpdatedAtNS)
 	media, err := library.New(db).GetMedia(ctx, 1)
 	require.NoError(t, err)
 	require.Equal(t, legacyTimestampNS, media.CreatedAtNS)
 	var position library.Position
 	require.NoError(t, db.First(&position, 1).Error)
-	require.Equal(t, int64(-17), position.MtimeNS)
+	require.Equal(t, int64(-17), position.FileDetail.GetMtimeNs())
 	require.Equal(t, legacyTimestampNS+2, position.WrittenAtNS)
-	require.Zero(t, position.CheckedAtNS)
+	require.Zero(t, position.HealthDetail.GetCheckedAtNs())
 	var version library.FileVersion
 	require.NoError(t, db.First(&version, "file_id = ?", 1).Error)
 	require.Equal(t, int64(-17), version.MtimeNS)
@@ -64,9 +63,9 @@ func TestPreparePreservesNanosecondInstants(t *testing.T) {
 		name    string
 		columns []string
 	}{
-		{"files", []string{"created_at_ns", "updated_at_ns"}},
+		{"files", []string{"updated_at_ns"}},
 		{"media", []string{"created_at_ns"}},
-		{"positions", []string{"mtime_ns", "written_at_ns", "checked_at_ns"}},
+		{"positions", []string{"written_at_ns"}},
 		{"file_versions", []string{"mtime_ns"}},
 		{"jobs", []string{"created_at_ns", "updated_at_ns", "deleted_at_ns"}},
 	} {
@@ -114,7 +113,6 @@ func TestPreparePreservesZeroTime(t *testing.T) {
 	// Zero source times stay zero.
 	var file stagedLibraryFile
 	require.NoError(t, db.First(&file, 1).Error)
-	require.Zero(t, file.CreatedAtNS)
 	require.Zero(t, file.UpdatedAtNS)
 	require.Zero(t, file.MtimeNS)
 	var media []stagedLibraryMedia
@@ -123,9 +121,9 @@ func TestPreparePreservesZeroTime(t *testing.T) {
 	require.Zero(t, media[0].CreatedAtNS)
 	var position stagedLibraryPosition
 	require.NoError(t, db.First(&position, 1).Error)
-	require.Zero(t, position.MtimeNS)
+	require.Zero(t, position.FileDetail.GetMtimeNs())
 	require.Zero(t, position.WrittenAtNS)
-	require.Zero(t, position.CheckedAtNS)
+	require.Zero(t, position.HealthDetail.GetCheckedAtNs())
 }
 
 func TestPrepareRejectsOutOfRangeLegacyInstants(t *testing.T) {

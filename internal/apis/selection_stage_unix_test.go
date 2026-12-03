@@ -42,7 +42,7 @@ func TestLiveSelectionUsesNativeIdentityAcrossPages(t *testing.T) {
 	first := admittedPage(t, service, id)["original.txt"]
 	note := "continuous managed object"
 	require.NoError(t, api.lib.EditFileMetadata(ctx, []int64{first.Entry.GetAssociatedFileId()}, library.FileMetadataEdit{Note: &note}))
-	locationBefore, err := api.lib.GetLocation(ctx, id)
+	_, err := api.lib.GetLocation(ctx, id)
 	require.NoError(t, err)
 
 	// Resolve an early copy and late rename across batches without publishing a Scan timestamp.
@@ -67,10 +67,8 @@ func TestLiveSelectionUsesNativeIdentityAcrossPages(t *testing.T) {
 	file, err := api.lib.GetFile(ctx, renamed.FileID)
 	require.NoError(t, err)
 	require.Equal(t, note, file.Note)
-	locationAfter, err := api.lib.GetLocation(ctx, id)
+	_, err = api.lib.GetLocation(ctx, id)
 	require.NoError(t, err)
-	require.Equal(t, locationBefore.LastSyncAtNS, locationAfter.LastSyncAtNS)
-	require.Equal(t, locationBefore.LastSyncJobID, locationAfter.LastSyncJobID)
 }
 
 func TestLiveSelectionAllPathsPrecedeOtherSelectedRoots(t *testing.T) {
@@ -89,31 +87,6 @@ func TestLiveSelectionAllPathsPrecedeOtherSelectedRoots(t *testing.T) {
 	moved, err := api.lib.GetFileLocationAtPath(ctx, id, "a-moved.txt")
 	require.NoError(t, err)
 	require.NotEqual(t, first.Entry.GetAssociatedFileId(), moved.FileID)
-}
-
-func TestLiveSelectionCachedHashPreservesOpaqueSignature(t *testing.T) {
-	api, service, dir, id := admissionLocation(t)
-	ctx := context.Background()
-	filename := filepath.Join(dir, "opaque.txt")
-	require.NoError(t, os.WriteFile(filename, []byte("known immutable content"), 0644))
-	cacheContentSignature(t, ctx, filename)
-	first := admittedPage(t, service, id)["opaque.txt"]
-	recorded, err := readOriginal(ctx, api.lib, first.Entry.GetAssociatedFileId())
-	require.NoError(t, err)
-	opaque := []byte{0, 255, 7, 1, 9}
-	_, err = api.lib.AdmitObservations(ctx, id, []*library.ObservedEntry{{FileID: recorded.FileID, Path: "opaque.txt",
-		Size: recorded.Size, Mode: recorded.Mode, MtimeNS: recorded.MtimeNS, Signature: opaque, Hash: recorded.Hash}})
-	require.NoError(t, err)
-	for _, name := range []string{"opaque.txt", "moved.txt"} {
-		if name != "opaque.txt" {
-			require.NoError(t, os.Rename(filename, filepath.Join(dir, name)))
-		}
-		require.NoError(t, api.exe.WalkLiveSelections(ctx, selectionStageDB(t), []*entity.FileSelection{physicalSelection(id, name)}, func(*library.File, string) error { return nil }))
-		original, err := api.lib.GetFileLocationAtPath(ctx, id, name)
-		require.NoError(t, err)
-		require.Equal(t, first.Entry.GetAssociatedFileId(), original.FileID)
-		require.Equal(t, opaque, original.Signature)
-	}
 }
 
 func TestLiveSelectionCopyDoesNotInheritExistingOriginal(t *testing.T) {

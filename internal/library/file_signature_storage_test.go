@@ -51,13 +51,13 @@ func TestOriginalAndPositionEmptySignaturesStoredAsNull(t *testing.T) {
 func TestLibraryOpaqueVersionSignaturesRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	db, source := newTestLibrary(t)
-	encoded, err := NewFileSignature(bytes.Repeat([]byte{1}, 32), 99)
+	encoded, err := entity.NewFileSignature(bytes.Repeat([]byte{1}, 32), 99)
 	require.NoError(t, err)
 	signatures := [][]byte{{0}, {2, 0, 255}, bytes.Repeat([]byte{255}, 256), encoded}
 	for index, signature := range signatures {
 		id := int64(index + 1)
 		createFileRows(t, db, &File{ID: id, Name: fmt.Sprint(index)})
-		require.NoError(t, db.Create(&FileVersion{FileID: id, Signature: signature, Hash: []byte{2}, Size: 7}).Error)
+		require.NoError(t, db.Create(&FileVersion{FileID: id, Signature: signature, Size: 7}).Error)
 	}
 	var snapshot bytes.Buffer
 	require.NoError(t, source.Export(ctx, &snapshot, []entity.LibraryEntityType{entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_FILE}))

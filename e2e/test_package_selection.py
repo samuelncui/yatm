@@ -29,15 +29,13 @@ class SelectionTests(unittest.TestCase):
                                     legacy_package=None, legacy_fixture=None, case=None)
 
     def test_exact_requests_add_only_dependencies_once_in_stable_order(self):
-        self.args.case = ["volume-inventory-import-delete-and-register", "recorded-library-and-live-location-search",
-                          "volume-inventory-import-delete-and-register"]
+        self.args.case = ["lossless-jsonl-export-import", "recorded-library-and-live-location-search",
+                          "lossless-jsonl-export-import"]
         scope = case_scope(self.args)
         self.assertEqual(scope["requested"], self.args.case[:2])
         self.assertEqual(scope["selected"], ["fresh-systemd-installation", "scan-overlap-multiple-locations-and-recreate",
-                                             "recorded-library-and-live-location-search", "volume-archive-restore-and-media-scan",
-                                             "volume-copy-damage-missing-and-health", "volume-inventory-import-delete-and-register"])
-        self.assertEqual(scope["prerequisite"], ["fresh-systemd-installation", "scan-overlap-multiple-locations-and-recreate",
-                                                 "volume-archive-restore-and-media-scan", "volume-copy-damage-missing-and-health"])
+                                             "recorded-library-and-live-location-search", "lossless-jsonl-export-import"])
+        self.assertEqual(scope["prerequisite"], ["fresh-systemd-installation", "scan-overlap-multiple-locations-and-recreate"])
         self.assertTrue(scope["subset"])
         self.assertEqual(scope["executed"], [])
         self.assertIn({"name": "native-preview-assets-and-generation-policies", "reason": "No Preview archive was selected."},

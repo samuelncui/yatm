@@ -16,12 +16,11 @@ import (
 func saveVersionAt(t *testing.T, db *gorm.DB, fileID int64, content string, date int64) *FileVersion {
 	t.Helper()
 	// Use the archive publication boundary so history and immutable content share a transaction.
-	hash := sha256.Sum256([]byte(content))
 	var version *FileVersion
 	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
 		var err error
 		version, err = recordVersion(tx, &FileVersion{FileID: fileID, Signature: []byte("opaque:" + content),
-			Hash: hash[:], Size: int64(len(content)), Mode: 0644, FirstArchivedAtNS: &date, LastArchivedAtNS: &date})
+			Size: int64(len(content)), Mode: 0644, FirstArchivedAtNS: &date, LastArchivedAtNS: &date})
 		return err
 	}))
 	return version
@@ -175,10 +174,10 @@ func TestVersionHistoryArchiveRetryRollsBackUnpublishedDates(t *testing.T) {
 	hash := sha256.Sum256([]byte("content"))
 	input := func(_ context.Context, yield func(*MediaFile) error) error {
 		return yield(&MediaFile{Path: "content.txt", Hash: hash[:], Size: 7,
-			Expected: &entity.ExpectedFile{FileId: file.ID, Signature: []byte("opaque"), Sha256: hash[:], SizeBytes: 7, Mode: 0644}})
+			Expected: &entity.ExpectedFile{FileId: file.ID, Signature: []byte("opaque"), SizeBytes: 7, Mode: 0644}})
 	}
 	media, err := lib.CommitMedia(ctx, &Media{Kind: entity.MediaKind_MEDIA_KIND_VOLUME,
-		Identity: "11111111-1111-1111-1111-111111111111", Profile: (&entity.VolumeMediaProfile{Type: entity.VolumeType_VOLUME_TYPE_HDD}).Pack()}, input)
+		Identity: "11111111-1111-1111-1111-111111111111", Profile: entity.NewVolumeProfile("", false)}, input)
 	require.NoError(t, err)
 	var before []*FileVersionArchive
 	require.NoError(t, db.Order("version_id, archived_at_ns").Find(&before).Error)

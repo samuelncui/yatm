@@ -8,7 +8,7 @@ from urllib.parse import unquote
 import xml.etree.ElementTree as ET
 
 from package_acceptance import require
-from package_physical_evidence import decode_bytes, extent_order, relative_path
+from package_physical_evidence import decode_bytes, extent_order, position_order, relative_path, signature_sha256
 
 
 def json_lines(path):
@@ -114,9 +114,10 @@ class Verification:
             name = Path(file["source_path"]).name
             saved = self.database.execute("SELECT size,hash," + phase + " FROM fixture WHERE name=?", (name,)).fetchone()
             require(saved is not None and not saved[2], "Archive has an unknown or duplicate fixture.")
+            # A prepared Archive records sizes only; content signatures appear once it reads the files.
             require(file["source_path"] == source_directory + "/" + name
                     and int(item.get("size_bytes", 0)) == saved[0]
-                    and decode_bytes(file["expected"]["sha256"]).hex() == saved[1],
+                    and (not submitted or signature_sha256(file["expected"]["signature"]) == saved[1]),
                     "Archive source path, size or hash differs from fixture.")
             file_id = str(file["expected"]["file_id"])
             require(int(file_id) > 0, "Archive has missing File identity.")
@@ -162,7 +163,7 @@ class Verification:
                 continue
             filename = str(relative_path(row["path"]))
             encoded = json.dumps(row, sort_keys=True)
-            self.insert(table, (filename, encoded) if previous else (filename, encoded, decode_bytes(row.get("storage_order"))))
+            self.insert(table, (filename, encoded) if previous else (filename, encoded, position_order(row, int(row.get("size", 0)))))
         require(header and ended, "Library export is incomplete.")
         self.database.commit()
         if not previous:
@@ -188,7 +189,7 @@ class Verification:
                      for row in position.get("storage_metadata", {}).get("ltfs", {}).get("extents", [])]
         normalize = lambda rows: sorted((row["partition"], *(row[key] for key in
                                    ("start_block", "byte_offset", "byte_count", "file_offset_bytes"))) for row in rows)
-        require(normalize(persisted) == normalize(extents) and decode_bytes(position.get("storage_order")) == actual_order,
+        require(normalize(persisted) == normalize(extents) and position_order(position, size) == actual_order,
                 "Persisted extent/order differs from final Index.")
         return extents
 
@@ -204,7 +205,7 @@ class Verification:
             require(position_json is not None and extents_json is not None, "Submitted file missing from Position or final Index.")
             item, position = json.loads(item_json), json.loads(position_json)
             require(int(position.get("size", 0)) == size == int(item.get("size_bytes", 0))
-                    and position["hash"] == item["file"]["expected"]["sha256"], "Position/Index content differs from Archive.")
+                    and position["signature"] == item["file"]["expected"]["signature"], "Position/Index content differs from Archive.")
             extents = self.physical_position(position, size, extents_json, actual_order)
             require(all(row["partition"] == data_partition for row in extents), "Performance file used a different partition.")
             require(stored_order == actual_order and (last_order is None or actual_order > last_order),
@@ -235,7 +236,7 @@ class Verification:
             require(source.execute("PRAGMA quick_check").fetchone() == ("ok",), "Restore database is inconsistent.")
             count = 0
             previous = None
-            for path, order in source.execute("SELECT media_path,storage_order FROM copies WHERE media_id=? ORDER BY storage_order,media_path,id", (int(self.media_id),)):
+            for path, order in source.execute("SELECT placement_path,placement_order FROM copies WHERE media_id=? ORDER BY placement_order,placement_path,id", (int(self.media_id),)):
                 saved = self.database.execute("SELECT p.storage_order FROM archive a JOIN positions p ON a.media_path=p.path "
                                               "WHERE a.media_path=?", (path,)).fetchone()
                 require(saved is not None and saved[0] == order and (previous is None or order > previous),

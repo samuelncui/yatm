@@ -70,11 +70,10 @@ func (l *Library) ImportArchivePositions(ctx context.Context, ids []int64) ([]in
 
 // ImportArchivePositionSelection imports explicit files and the signed regular descendants of selected directories.
 // A nil mediaID leaves the selection unrestricted; a set one rejects roots from another Media.
-// dryRun reports the same outcomes without creating Files, versions or directory nodes.
-func (l *Library) ImportArchivePositionSelection(ctx context.Context, ids []int64, mediaID *int64, dryRun bool) (_ *ArchiveImportResult, rerr error) {
+// dryRun admits in the same transaction and rolls it back, so it reports the real outcomes and keeps nothing.
+func (l *Library) ImportArchivePositionSelection(ctx context.Context, ids []int64, mediaID *int64, dryRun bool) (*ArchiveImportResult, error) {
 	// Classify candidates and publish only the new Files in the selected ranges.
 	result := new(ArchiveImportResult)
-	var planned *gorm.DB
 	run := func(tx *gorm.DB) error {
 		// Resolve the complete request before admitting any candidate.
 		roots, err := resolveArchiveImportRoots(tx, ids, mediaID)
@@ -83,11 +82,11 @@ func (l *Library) ImportArchivePositionSelection(ctx context.Context, ids []int6
 		}
 		admit := func(tx *gorm.DB, media *Media, copy *Position) error {
 			// Existing candidates contribute only to the report, never another suffixed File.
-			create, err := countArchiveImport(tx, planned, media, copy, result)
+			create, err := countArchiveImport(tx, media, copy, result)
 			if err != nil {
 				return err
 			}
-			if dryRun || !create {
+			if !create {
 				return nil
 			}
 
@@ -135,20 +134,22 @@ func (l *Library) ImportArchivePositionSelection(ctx context.Context, ids []int6
 		return nil
 	}
 
-	// Reports leave the catalog untouched; real admission rolls back on any failed candidate.
-	if dryRun {
-		stage, closeStage, err := l.openArchiveImportStage(ctx)
-		if err != nil {
-			return nil, err
-		}
-		defer func() { rerr = errors.Join(rerr, closeStage()) }()
-		planned = stage
-		return result, l.readDB().WithContext(ctx).Transaction(run)
-	}
-	if err := resource.WriteTransaction(l.db.WithContext(ctx), func(tx *gorm.DB) error {
+	// A report runs the real admission and rolls it back; any failed candidate rolls back the import.
+	err := resource.WriteTransaction(l.db.WithContext(ctx), func(tx *gorm.DB) error {
 		*result = ArchiveImportResult{}
-		return run(tx)
-	}); err != nil {
+		if err := run(tx); err != nil {
+			return err
+		}
+		if dryRun {
+			return ErrImportDryRun
+		}
+		return nil
+	})
+	if dryRun && errors.Is(err, ErrImportDryRun) {
+		result.FileIDs = nil
+		return result, nil
+	}
+	if err != nil {
 		return nil, err
 	}
 	return result, nil
@@ -203,24 +204,23 @@ func resolveArchiveImportRoots(tx *gorm.DB, ids []int64, mediaID *int64) ([]*Pos
 }
 
 // countArchiveImport classifies one candidate without changing it, so a dry run and the real
-// admission report the same numbers. Repeated admission of recorded content is skipped.
-func countArchiveImport(tx, planned *gorm.DB, media *Media, copy *Position, result *ArchiveImportResult) (bool, error) {
-	// Resolve whether the Media's logical import path is already occupied.
-	directory, err := archiveImportDirectory(media)
-	if err != nil {
-		return false, err
+// admission report the same numbers. A copy whose signature the Library already holds as a version
+// is already imported and adds nothing.
+func countArchiveImport(tx *gorm.DB, media *Media, copy *Position, result *ArchiveImportResult) (bool, error) {
+	var held int64
+	if err := tx.Model(&FileVersion{}).Where("signature = ?", copy.Signature).Limit(1).Count(&held).Error; err != nil {
+		return false, fmt.Errorf("find imported content failed, %w", err)
 	}
-	logicalPath := path.Join("Unforged", directory, copy.Path)
-	admitted, nodes, err := countImportedPath(tx, planned, logicalPath)
-	if err != nil {
-		return false, err
-	}
-	if admitted {
+	if held > 0 {
 		result.ExistingFiles++
 		return false, nil
 	}
 
-	// Count and admit only a new path, preserving the dry-run classification.
+	// Count the logical parents the new File needs before it creates them.
+	nodes, err := countNewImportDirectories(tx, path.Join("Unforged", media.Identity, copy.Path))
+	if err != nil {
+		return false, err
+	}
 	result.Files++
 	result.Directories += nodes
 	return true, nil
@@ -247,18 +247,12 @@ func pruneArchiveImportRoots(roots []*Position) []*Position {
 	return result
 }
 
+// archiveImportDirectory is the Media's identity, which names its import directory as a real File component.
 func archiveImportDirectory(media *Media) (string, error) {
-	// Tape and unnamed Volume imports retain their established identity-based directory.
-	name := media.Name
-	if media.Kind == entity.MediaKind_MEDIA_KIND_TAPE || name == "" {
-		name = media.Identity
+	if err := entity.ValidatePathComponent(media.Identity); err != nil {
+		return "", fmt.Errorf("invalid Media import directory %q, %w", media.Identity, err)
 	}
-
-	// The chosen text is now a real File component, without display-label normalization.
-	if err := entity.ValidatePathComponent(name); err != nil {
-		return "", fmt.Errorf("invalid Media import directory %q, %w", name, err)
-	}
-	return name, nil
+	return media.Identity, nil
 }
 
 func importArchivePosition(tx *gorm.DB, media *Media, copy *Position) (int64, error) {
@@ -270,14 +264,14 @@ func importArchivePosition(tx *gorm.DB, media *Media, copy *Position) (int64, er
 	if err != nil {
 		return 0, err
 	}
-	if _, err := recordRegularVersion(tx, &FileVersion{FileID: file.ID, Signature: copy.Signature, Hash: copy.Hash, Size: copy.Size,
-		Mode: copy.Mode, MtimeNS: copy.MtimeNS}); err != nil {
+	if _, err := recordRegularVersion(tx, &FileVersion{FileID: file.ID, Signature: copy.Signature, Size: copy.Size,
+		Mode: copy.FileDetail.GetMode(), MtimeNS: copy.FileDetail.GetMtimeNs()}); err != nil {
 		return 0, err
 	}
 	return file.ID, nil
 }
 
-// importArchiveFile admits one recorded Position or only accounts for it during a dry run.
+// importArchiveFile admits one recorded Position.
 type importArchiveFile func(tx *gorm.DB, media *Media, copy *Position) error
 
 func importArchiveDirectory(ctx context.Context, tx *gorm.DB, media *Media, directory string, result *ArchiveImportResult, admit importArchiveFile) error {

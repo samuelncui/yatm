@@ -39,15 +39,11 @@ process.on("SIGTERM", () => server.close(() => process.exit(0)));
 `;
 const go = `#!/usr/bin/env node
 ${record}
-import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { copyFileSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 log("go");
 if (process.env.DEMO_TEST_GO_FAIL === args[0]) process.exit(31);
-if (args[0] === "run") {
-  const root = args[args.indexOf("-root") + 1];
-  mkdirSync(root, { recursive: true });
-  writeFileSync(join(root, "config.yaml"), "Demo fixture");
-} else if (args[0] === "build") {
+if (args[0] === "build") {
   const output = args[args.indexOf("-o") + 1];
   mkdirSync(dirname(output), { recursive: true });
   copyFileSync(process.env.DEMO_TEST_BACKEND, output);
@@ -141,8 +137,6 @@ async function fixture(
     await writeFile(join(repo, "frontend/package.json"), '{"type":"module"}');
     await writeFile(join(repo, "frontend/node_modules/vite/bin/vite.js"), vite);
   }
-  await mkdir(join(demoRoot, "frontend"), { recursive: true });
-  await writeFile(join(demoRoot, "frontend/reviewer.txt"), "retained frontend");
 
   const environment = { ...process.env };
   for (const key of Object.keys(environment)) {
@@ -213,7 +207,7 @@ async function childrenStopped(demo) {
     assert.equal(alive(child.pid), false, `${child.kind} must be reaped`);
 }
 
-test("production Demo builds and installs assets and forwards explicit fixture options", async (t) => {
+test("production Demo builds the frontend and serves it with the explicit fixture options", async (t) => {
   const demo = await fixture(t, {
     args: [],
     env: {
@@ -227,11 +221,16 @@ test("production Demo builds and installs assets and forwards explicit fixture o
   const rows = await demo.commands();
   assert.deepEqual(
     rows.map((row) => row.kind),
-    ["go", "pnpm", "go", "backend"],
+    ["pnpm", "go", "backend"],
   );
-  assert.deepEqual(rows[0].args, [
-    "run",
+  assert.deepEqual(rows[0].args, ["--dir", "frontend", "build"]);
+  assert.deepEqual(rows[1].args, [
+    "build",
+    "-o",
+    join(demo.repo, "output/demo/yatm-demo"),
     "./cmd/demo",
+  ]);
+  assert.deepEqual(rows[2].args, [
     "-root",
     demo.demoRoot,
     "-listen",
@@ -241,25 +240,11 @@ test("production Demo builds and installs assets and forwards explicit fixture o
     "/tmp/clip with spaces.mp4",
     "-identical-files",
     "10000",
-  ]);
-  assert.deepEqual(rows[1].args, ["--dir", "frontend", "build"]);
-  assert.deepEqual(rows[2].args, [
-    "build",
-    "-o",
-    join(demo.demoRoot, "yatm-httpd"),
-    "./cmd/httpd",
+    "-frontend",
+    join(demo.repo, "frontend/dist"),
   ]);
   assert.equal(rows[0].cwd, demo.repo);
-  assert.equal(rows[3].cwd, demo.demoRoot);
-  assert.deepEqual(rows[3].args, ["-config", "./config.yaml"]);
-  assert.equal(
-    await readFile(join(demo.demoRoot, "frontend/index.html"), "utf8"),
-    "production frontend",
-  );
-  assert.equal(
-    await readFile(join(demo.demoRoot, "frontend/assets/app.js"), "utf8"),
-    "production assets",
-  );
+  assert.equal(rows[2].cwd, demo.repo);
 });
 
 for (const [signal, code] of [
@@ -273,18 +258,14 @@ for (const [signal, code] of [
     const frontend = rows.find((row) => row.kind === "frontend");
     assert.deepEqual(
       rows.filter((row) => row.kind === "go").map((row) => row.args),
-      [
-        [
-          "run",
-          "./cmd/demo",
-          "-root",
-          demo.demoRoot,
-          "-listen",
-          `127.0.0.1:${demo.backendPort}`,
-        ],
-        ["build", "-o", join(demo.demoRoot, "yatm-httpd"), "./cmd/httpd"],
-      ],
+      [["build", "-o", join(demo.repo, "output/demo/yatm-demo"), "./cmd/demo"]],
     );
+    assert.deepEqual(rows.find((row) => row.kind === "backend").args, [
+      "-root",
+      demo.demoRoot,
+      "-listen",
+      `127.0.0.1:${demo.backendPort}`,
+    ]);
     assert.equal(
       rows.some((row) => row.kind === "pnpm"),
       false,
@@ -298,10 +279,6 @@ for (const [signal, code] of [
     ]);
     assert.equal(frontend.proxy, `http://127.0.0.1:${demo.backendPort}`);
     assert.equal(frontend.cwd, join(demo.repo, "frontend"));
-    assert.equal(
-      await readFile(join(demo.demoRoot, "frontend/reviewer.txt"), "utf8"),
-      "retained frontend",
-    );
     demo.child.kill(signal);
     assert.deepEqual(await demo.exited(), { code, signal: null });
     await childrenStopped(demo);
@@ -331,16 +308,14 @@ for (const [kind, code] of [
   });
 }
 
-for (const stage of ["run", "build"]) {
-  test(`development Demo starts no runtime children after failed Go ${stage}`, async (t) => {
-    const demo = await fixture(t, { env: { DEMO_TEST_GO_FAIL: stage } });
-    assert.deepEqual(await demo.exited(), { code: 31, signal: null });
-    assert.equal(
-      (await demo.commands()).every((row) => row.kind === "go"),
-      true,
-    );
-  });
-}
+test("development Demo starts no runtime children after a failed Go build", async (t) => {
+  const demo = await fixture(t, { env: { DEMO_TEST_GO_FAIL: "build" } });
+  assert.deepEqual(await demo.exited(), { code: 31, signal: null });
+  assert.equal(
+    (await demo.commands()).every((row) => row.kind === "go"),
+    true,
+  );
+});
 
 test("development Demo forwards reset only when explicitly requested", async (t) => {
   const demo = await fixture(t, {
@@ -348,7 +323,7 @@ test("development Demo forwards reset only when explicitly requested", async (t)
   });
   await demo.ready();
   const rows = await demo.commands();
-  assert.equal(rows[0].args.at(-1), "-reset");
+  assert.equal(rows.find((row) => row.kind === "backend").args.at(-1), "-reset");
   assert.deepEqual(rows.find((row) => row.kind === "frontend").args, [
     "--host",
     "localhost",

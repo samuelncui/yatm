@@ -20,30 +20,34 @@ func TestScanNanosecondsRoundTrip(t *testing.T) {
 	// The manifest owns distinct expected, read and observation instants without floating-point conversion.
 	r := newProgressRunner(t)
 	for i, stamp := range []int64{math.MinInt64, 1780000000000123456, 1780000000000123457, math.MaxInt64} {
-		row := &Entry{LocationID: 1, Path: fmt.Sprint(i), MtimeNS: stamp, ReadMtimeNS: stamp, CheckedAtNS: stamp,
-			Expected: &entity.ExpectedFile{MtimeNs: stamp}, Before: &entity.ObservedEntry{MtimeNs: stamp}}
+		row := &Entry{LocationID: 1, Path: fmt.Sprint(i), ObservedDetail: &entity.ScanObservedDetail{MtimeNs: stamp, CheckedAtNs: stamp},
+			MatchedDetail: &entity.ScanMatchedDetail{Prior: &entity.ObservedEntry{MtimeNs: stamp}}}
 		require.NoError(t, r.db.Create(row).Error)
 		var stored Entry
 		require.NoError(t, r.db.First(&stored, row.ID).Error)
-		require.Equal(t, stamp, stored.MtimeNS)
-		require.Equal(t, stamp, stored.ReadMtimeNS)
-		require.Equal(t, stamp, stored.CheckedAtNS)
-		require.Equal(t, stamp, stored.Expected.MtimeNs)
-		require.Equal(t, stamp, stored.Before.MtimeNs)
+		require.Equal(t, stamp, stored.ObservedDetail.GetMtimeNs())
+		require.Equal(t, stamp, stored.ObservedDetail.GetCheckedAtNs())
+		require.Equal(t, stamp, stored.MatchedDetail.GetPrior().MtimeNs)
 		data, err := json.Marshal(&stored)
 		require.NoError(t, err)
 		var decoded Entry
 		require.NoError(t, json.Unmarshal(data, &decoded))
-		require.Equal(t, stamp, decoded.MtimeNS)
-		require.Equal(t, stamp, decoded.CheckedAtNS)
+		require.Equal(t, stamp, decoded.ObservedDetail.GetMtimeNs())
+		require.Equal(t, stamp, decoded.ObservedDetail.GetCheckedAtNs())
 		wire, err := protojson.Marshal(stored.ToEntity())
 		require.NoError(t, err)
 		var entry entity.ScanEntry
 		require.NoError(t, protojson.Unmarshal(wire, &entry))
 		require.Equal(t, stamp, entry.CheckedAtNs)
 	}
+	var stored []*Entry
+	require.NoError(t, r.db.Order("id").Find(&stored).Error)
 	var paths []string
-	require.NoError(t, r.db.Model(&Entry{}).Where("checked_at_ns > ? AND checked_at_ns < ?", int64(1780000000000123456), int64(1780000000001000000)).Pluck("path", &paths).Error)
+	for _, row := range stored {
+		if checked := row.ObservedDetail.GetCheckedAtNs(); checked > 1780000000000123456 && checked < 1780000000001000000 {
+			paths = append(paths, row.Path)
+		}
+	}
 	require.Equal(t, []string{"2"}, paths, "same-millisecond observations remain distinguishable")
 }
 
@@ -65,15 +69,15 @@ func TestScanRejectsUnrepresentableObservedAndReadMtime(t *testing.T) {
 			row, err := local.observation("file", scanTimestampInfo{stamp: stamp}, entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY)
 			require.ErrorContains(t, err, "outside the signed Unix nanosecond range")
 			require.Nil(t, row)
-			// ACP completion must not wrap an actual mtime or overwrite the frozen Verify baseline.
-			stream := &contentStream{ctx: context.Background(), config: &Config{Spec: &entity.ScanJobSpec{ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES}}}
-			baseline := &Entry{MtimeNS: 123, Expected: &entity.ExpectedFile{MtimeNs: 123}}
+			// ACP completion must not wrap an actual mtime or overwrite the recorded copy's facts.
+			stream := &contentStream{ctx: context.Background(), source: locationSource(tapeScanConfig())}
+			baseline := &Entry{ObservedDetail: &entity.ScanObservedDetail{MtimeNs: 123}, MatchedDetail: &entity.ScanMatchedDetail{Prior: &entity.ObservedEntry{MtimeNs: 123}}}
 			write, keep := stream.accept(baseline, acp.Result{Size: 7, Mode: 0644, ModTime: stamp, SHA256: make([]byte, 32)})
 			require.True(t, keep)
 			require.ErrorContains(t, write.cause, "outside the signed Unix nanosecond range")
-			require.EqualValues(t, 123, baseline.MtimeNS)
-			require.EqualValues(t, 123, baseline.Expected.MtimeNs)
-			require.Zero(t, baseline.CheckedAtNS)
+			require.EqualValues(t, 123, baseline.ObservedDetail.GetMtimeNs())
+			require.EqualValues(t, 123, baseline.MatchedDetail.GetPrior().MtimeNs)
+			require.Zero(t, baseline.ObservedDetail.GetCheckedAtNs())
 		})
 	}
 }

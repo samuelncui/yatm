@@ -298,7 +298,7 @@ func TestInstallerReportsScriptsDifferingFromTemplates(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(scripts, name), []byte(content), 0700))
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(root, "preflight.json"),
-		[]byte(`{"tape_scripts":["./scripts/encrypt","./scripts/mount.openltfs.local","./scripts/custom"]}`), 0600))
+		[]byte(`{"scripts":["./scripts/encrypt","./scripts/mount.openltfs.local","./scripts/custom"]}`), 0600))
 	output, err := installerShell(t, `
 TMP_DIRECTORY="$1"
 INSTALL_DIRECTORY="$1/yatm"
@@ -307,9 +307,9 @@ CURRENT_VERSION=v1.0.0-alpha.2
 report_script_templates
 `, "", root)
 	require.NoError(t, err, output)
-	require.Contains(t, output, "Manual check: configured Tape script ./scripts/mount.openltfs.local differs from bundled template templates/scripts/mount.openltfs:")
+	require.Contains(t, output, "Manual check: configured script ./scripts/mount.openltfs.local differs from bundled template templates/scripts/mount.openltfs:")
 	require.Contains(t, output, "-mount new\n+mount old\n")
-	require.Contains(t, output, "Manual check: configured Tape script ./scripts/custom has no bundled template to compare.")
+	require.Contains(t, output, "Manual check: configured script ./scripts/custom has no bundled template to compare.")
 	require.Contains(t, output, "Manual check: unconfigured file scripts/get_device differs from bundled template templates/scripts/get_device;")
 	require.NotContains(t, output, "scripts/encrypt")
 	require.NotContains(t, output, "file scripts/mount ")

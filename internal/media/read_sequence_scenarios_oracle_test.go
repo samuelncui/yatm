@@ -397,13 +397,13 @@ func TestReadSequenceScenarioNominalAdmission(t *testing.T) {
 	scenario.Spans = nil
 	for i, start := range []uint64{10, 20} {
 		scenario.Spans = append(scenario.Spans, readplan.Span{ID: int64(i + 1), Ranges: []readplan.Range{{
-			Start: &entity.TapeBytePosition{LogicalObject: start}, End: &entity.TapeBytePosition{LogicalObject: start + 1}, Stream: tarPrefix(1),
+			Start: &entity.TapeBytePosition{LogicalObject: start}, End: &entity.TapeBytePosition{LogicalObject: start + 1}, Stream: tarStream(0),
 		}}})
 	}
 	base := &readScenarioGuardFixture{ReadOrderProvider: scenario.provider(t),
-		prices: map[[2]uint64]time.Duration{{2, 10}: 10, {11, 20}: 10, {2, 20}: 4, {21, 10}: 4}}
+		prices: map[[2]uint64]time.Duration{{0, 10}: 10, {11, 20}: 10, {0, 20}: 4, {21, 10}: 4}}
 	losing := &readScenarioGuardFixture{ReadOrderProvider: scenario.provider(t),
-		prices: map[[2]uint64]time.Duration{{2, 10}: 10, {11, 20}: 10, {2, 20}: 12, {21, 10}: 12}}
+		prices: map[[2]uint64]time.Duration{{0, 10}: 10, {11, 20}: 10, {0, 20}: 12, {21, 10}: 12}}
 	logical, err := scoreReadScenario(scenario, base, scenario.logical())
 	if err != nil {
 		t.Fatal(err)

@@ -3,6 +3,7 @@ package archive
 import (
 	"context"
 	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,15 +12,14 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
-	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/stretchr/testify/require"
 )
 
 func TestArchivePublishesOnlyCompletedNativeTargets(t *testing.T) {
 	// Library names can alias on the destination while the originals live at distinct native paths.
 	for _, names := range [][2]string{{"Target", "target"}, {"caf\u00e9", "cafe\u0301"}} {
-		for _, kind := range []entity.VolumeType{entity.VolumeType_VOLUME_TYPE_HDD, entity.VolumeType_VOLUME_TYPE_HM_SMR} {
-			t.Run(names[0]+"/"+kind.String(), func(t *testing.T) {
+		for _, sequential := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/sequential=%t", names[0], sequential), func(t *testing.T) {
 				ctx := context.Background()
 				exe := setupTestExecutor(t, executor.Scripts{})
 				contents := map[string][]byte{names[0]: []byte("first"), names[1]: []byte("second")}
@@ -40,8 +40,8 @@ func TestArchivePublishesOnlyCompletedNativeTargets(t *testing.T) {
 				runner := value.(*jobArchiveRunner)
 
 				// Detect the fixture filesystem's rules, then use the ordinary Volume transfer unchanged.
-				root := filepath.Join(exe.Paths().Volumes[0], "archive")
-				require.NoError(t, os.Mkdir(root, 0o755))
+				device, uuid, root := volumesOf(exe).Add(t, "archive", sequential)
+				_ = device
 				probe := filepath.Join(root, names[0])
 				require.NoError(t, os.WriteFile(probe, []byte("probe"), 0o600))
 				first, err := os.Stat(probe)
@@ -50,15 +50,13 @@ func TestArchivePublishesOnlyCompletedNativeTargets(t *testing.T) {
 				require.True(t, err == nil || os.IsNotExist(err))
 				alias := err == nil && os.SameFile(first, second)
 				require.NoError(t, os.Remove(probe))
-				volume, err := mediapkg.InitializeVolume(root, &entity.VolumeMediaProfile{Type: kind})
-				require.NoError(t, err)
 				stored, err := exe.Lib().CreateMedia(ctx, &library.Media{
-					Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: volume.Marker.UUID, Name: "Archive",
-					Profile: volume.Marker.Profile.Pack(), CreatedAtNS: volume.Marker.CreatedAtNS,
+					Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: uuid, Name: "Archive",
+					Profile: entity.NewVolumeProfile("SN", sequential), CreatedAtNS: time.Now().UnixNano(),
 				})
 				require.NoError(t, err)
 				_, err = (&service{exe: exe}).WriteMedia(ctx, &entity.WriteArchiveMediaRequest{
-					Id: created.Job.Id, Target: (&entity.ArchiveVolumeTarget{Uuid: volume.Marker.UUID}).Pack(),
+					Id: created.Job.Id, Target: volumeTarget(exe, uuid),
 				})
 				require.NoError(t, err)
 				require.Eventually(t, func() bool { return !exe.IsRunning(created.Job.Id) }, 15*time.Second, 10*time.Millisecond)
@@ -76,7 +74,7 @@ func TestArchivePublishesOnlyCompletedNativeTargets(t *testing.T) {
 				require.Len(t, positions, want)
 				submitted := 0
 				for _, item := range items {
-					versions, _, err := exe.Lib().ListFileVersions(ctx, item.Data.Expected.FileId, 0, 10)
+					versions, _, err := exe.Lib().ListFileVersions(ctx, item.Data.FileId, 0, 10)
 					require.NoError(t, err)
 					if item.Status == entity.CopyStatus_COPY_STATUS_PENDING {
 						require.Empty(t, versions)
@@ -89,18 +87,18 @@ func TestArchivePublishesOnlyCompletedNativeTargets(t *testing.T) {
 					require.Equal(t, contents[item.TargetPath], actual)
 					require.Len(t, versions, 1)
 					hash := sha256.Sum256(actual)
-					require.Equal(t, hash[:], versions[0].Hash)
+					require.Equal(t, hash[:], positionHash(versions[0].Signature))
 					found := false
 					for _, position := range positions {
 						if position.Path == item.MediaPath {
 							found = true
-							require.Equal(t, hash[:], position.Hash)
+							require.Equal(t, hash[:], positionHash(position.Signature))
 						}
 					}
 					require.True(t, found, "submitted item has no matching Position")
 				}
 				require.Equal(t, want, submitted)
-				if alias && kind == entity.VolumeType_VOLUME_TYPE_HM_SMR {
+				if alias && sequential {
 					require.Equal(t, entity.CopyStatus_COPY_STATUS_SUBMITTED, items[0].Status, "linear targets retain the first exclusive winner")
 				}
 			})

@@ -2,7 +2,7 @@
 
 # YATM aka Yet Another Tape Manager
 
-YATM is an open-source archive manager for LTFS tapes and already-mounted disk Volumes. It separates logical Library organization from physical archive copies, keeping ordinary files recoverable without a YATM-specific storage format.
+YATM is an open-source archive manager for LTFS tapes and hard-disk Volumes. It separates logical Library organization from physical archive copies, keeping ordinary files recoverable without a YATM-specific storage format.
 
 **The v1 Alpha line is intended for evaluation.** It includes live Location file management, persistent saved versions and a unified Scan workflow. See [GitHub Releases](https://github.com/samuelncui/yatm/releases) for available versions, changes and limits. [v0.1.x remains the stable release](https://github.com/samuelncui/yatm/releases/latest).
 
@@ -11,13 +11,13 @@ YATM is an open-source archive manager for LTFS tapes and already-mounted disk V
 - Archive and Restore on Tape, HDD, and HM-SMR Media, with streaming SHA-256 verification through [ACP](https://github.com/samuelncui/acp).
 - LTFS storage-order reads and sequential tar workflows with configurable records;
   both use configured encryption scripts, with public-tool recovery instructions for tar.
-- Auto read order for Tape Restore and Verify: it plans the whole selection to cut tape
+- Auto read order for Tape Restore and Media Scans: it plans the whole selection to cut tape
   positioning, and keeps recorded order when that is fastest. On the tested hardware it substantially
   shortened Restores of files scattered across a tar cartridge; see
   [Faster Restores with Auto Read Order](docs/operations/read-order.md#faster-restores-with-auto-read-order).
 - A logical Library with folders, Tags, notes, paginated boolean search, and [Chonky](https://github.com/TimboKZ/Chonky)-based dual-pane browsing.
 - Content-addressed image/video Previews independent of archive Media.
-- Mounted Volume content access, automatic validated Scan publication, and metadata-only Media deletion.
+- Hard-disk Volume content access, automatic validated Scan publication, and metadata-only Media deletion.
 - Live registered directories, optional basic collection, shared Library/Location organization and query filters, and selected Archive.
 - Durable Archive, Restore and Scan Jobs, typed gRPC services and a scriptable CLI. Scan supports optional hashing, content lookup, previews, inventory publication and recorded-copy verification.
 

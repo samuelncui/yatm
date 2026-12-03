@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/dataformat"
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"google.golang.org/protobuf/proto"
@@ -41,9 +39,6 @@ func (a *jobArchiveRunner) reconcileWriteResult(ctx context.Context, result *med
 		}); err != nil {
 			return errors.Join(errInvalidFinalInventory, err)
 		}
-		if result.VerifiedPrefix {
-			return keepVerifiedPrefix(tx)
-		}
 		unverified, err := resetUnverifiedItems(tx)
 		missing += unverified
 		if err != nil {
@@ -63,9 +58,7 @@ func (a *jobArchiveRunner) reconcileWriteResult(ctx context.Context, result *med
 }
 
 func finalizeStagedPaths(tx *gorm.DB, result *mediapkg.WriteResult) (int64, error) {
-	// Every result reconciles storage; an empty prefix only leaves staged paths unchanged.
-	prefix := result.PathPrefix
-	rewrite := prefix != "." && prefix != ""
+	// Every result reconciles storage; staged Media paths are final.
 	var cursor, missing int64
 	for {
 		// Reuse the existing bounded path-update pass instead of a second inventory or per-file lookup.
@@ -81,10 +74,11 @@ func finalizeStagedPaths(tx *gorm.DB, result *mediapkg.WriteResult) (int64, erro
 		for _, item := range items {
 			// Native nil positioning awaits Inventory; tar's private validator rejects missing evidence.
 			cursor = item.ID
-			storage, err := result.FinalizeStorage(item.Result.Storage)
+			finalized, err := result.FinalizeStorage(storagePosition(item.Result.Storage))
 			if err != nil {
 				return 0, errors.Join(errInvalidFinalInventory, err)
 			}
+			storage := finalized.GetMetadata()
 			if item.Result.Storage != nil && storage == nil {
 				if err := resetOneItem(tx, item.ID); err != nil {
 					return 0, err
@@ -93,19 +87,12 @@ func finalizeStagedPaths(tx *gorm.DB, result *mediapkg.WriteResult) (int64, erro
 				continue
 			}
 
-			// Prefix and any terminal anchor correction share the same ordinary row update.
-			updates := map[string]any{}
-			if rewrite {
-				updates["media_path"] = filepath.ToSlash(filepath.Join(prefix, item.TargetPath))
-			}
-			if !proto.Equal(storage, item.Result.Storage) {
-				item.Result.Storage = storage
-				updates["result"] = item.Result
-			}
-			if len(updates) == 0 {
+			// A terminal anchor correction is an ordinary row update.
+			if proto.Equal(storage, item.Result.Storage) {
 				continue
 			}
-			if err := tx.Model(&Item{}).Where("id = ?", item.ID).Updates(updates).Error; err != nil {
+			item.Result.Storage = storage
+			if err := tx.Model(&Item{}).Where("id = ?", item.ID).Update("result", item.Result).Error; err != nil {
 				return 0, fmt.Errorf("finalize staged Archive path failed, id=%d, %w", item.ID, err)
 			}
 		}
@@ -124,14 +111,24 @@ func attachCompletedStorage(tx *gorm.DB, entry *mediapkg.CompletedFile) error {
 		return nil
 	}
 	item := items[0]
-	if item.Result.Storage != nil {
+	if item.Result.Storage.GetBackend() != nil {
 		return errors.Join(errInvalidFinalInventory, fmt.Errorf("Media inventory contains duplicate path, path=%q", entry.Path))
 	}
-	if item.Result.SizeBytes != entry.Size {
+	// A compressed copy occupies its stored size; any other copy its transferred size.
+	size := item.Result.SizeBytes
+	if item.Result.StoredSizeBytes != nil {
+		size = *item.Result.StoredSizeBytes
+	}
+	if size != entry.Size {
 		return nil
 	}
-	// Attach storage only when the confirmed physical size matches the transferred content.
-	item.Result.Storage = entry.Storage
+	// Attach storage only when the confirmed physical size matches the transferred content; a compressed
+	// copy keeps the algorithm it was written with.
+	recorded := item.Result.Storage
+	item.Result.Storage = entity.WithCompression(entry.Storage.GetMetadata(), recorded.GetCompression())
+	if len(recorded.GetStoredSignature()) != 0 {
+		item.Result.Storage.StoredSignature = recorded.GetStoredSignature()
+	}
 	updated := tx.Model(&Item{}).Where(
 		"id = ? AND status = ?", item.ID, entity.CopyStatus_COPY_STATUS_STAGED,
 	).Update("result", item.Result)
@@ -157,42 +154,13 @@ func resetUnverifiedItems(tx *gorm.DB) (int64, error) {
 		}
 		for _, item := range items {
 			cursor = item.TargetPath
-			if item.Result != nil && item.Result.Storage != nil {
+			if item.Result.GetStorage().GetBackend() != nil {
 				continue
 			}
 			if err := resetOneItem(tx, item.ID); err != nil {
 				return 0, err
 			}
 			reset++
-		}
-	}
-}
-
-func keepVerifiedPrefix(tx *gorm.DB) error {
-	var cursor string
-	closed := false
-	for {
-		var items []*Item
-		if err := tx.Where("status IN ? AND target_path > ?", []entity.CopyStatus{
-			entity.CopyStatus_COPY_STATUS_PENDING, entity.CopyStatus_COPY_STATUS_STAGED,
-		}, cursor).Order("target_path").Limit(batchSize).Find(&items).Error; err != nil {
-			return fmt.Errorf("query Archive verified prefix failed, cursor=%q, %w", cursor, err)
-		}
-		if len(items) == 0 {
-			return nil
-		}
-		for _, item := range items {
-			cursor = item.TargetPath
-			verified := item.Status == entity.CopyStatus_COPY_STATUS_STAGED && item.Result != nil && item.Result.Storage != nil
-			if !closed && verified {
-				continue
-			}
-			closed = true
-			if item.Status == entity.CopyStatus_COPY_STATUS_STAGED {
-				if err := resetOneItem(tx, item.ID); err != nil {
-					return err
-				}
-			}
 		}
 	}
 }
@@ -220,7 +188,7 @@ func targetNoSpaceError(err error) error {
 
 func libraryMedia(value *mediapkg.Descriptor) (*library.Media, error) {
 	// Check runtime instants before admitting the session's metadata into the Library.
-	created, err := dataformat.Nanoseconds(value.CreateTime)
+	created, err := entity.Nanoseconds(value.CreateTime)
 	if err != nil {
 		return nil, err
 	}
@@ -229,4 +197,12 @@ func libraryMedia(value *mediapkg.Descriptor) (*library.Media, error) {
 		CreatedAtNS:   created,
 		CapacityBytes: value.CapacityBytes, WrittenBytes: value.WrittenBytes,
 	}, nil
+}
+
+// storagePosition states a stored placement as the read request the Media layer finalizes.
+func storagePosition(metadata *entity.StorageMetadata) *entity.StoragePosition {
+	if metadata == nil {
+		return nil
+	}
+	return &entity.StoragePosition{Order: entity.StorageOrder(metadata), Metadata: metadata}
 }

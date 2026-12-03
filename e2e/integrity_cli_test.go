@@ -33,8 +33,8 @@ type integrityFixture struct {
 func prepareIntegrityFixture(t *testing.T, ctx context.Context) *integrityFixture {
 	t.Helper()
 	// All catalog and physical publication steps use the shipped server and CLI binaries.
-	connection, root := startBinaryInstallation(t)
-	for _, args := range [][]string{{"--help"}, {"verify", "--help"}, {"verify", "create", "--help"}, {"verify", "run", "--help"}} {
+	connection, root := startVolumeInstallation(t)
+	for _, args := range [][]string{{"--help"}, {"scan", "media", "--help"}, {"scan", "apply", "--help"}} {
 		_, err := connection.run(ctx, args...)
 		require.NoError(t, err)
 	}
@@ -47,19 +47,16 @@ func prepareIntegrityFixture(t *testing.T, ctx context.Context) *integrityFixtur
 	scanned := new(entity.CreateScanJobResponse)
 	cliResult(t, ctx, connection, scanned, "analyze", "create", decimal(registered.Location.Id))
 	waitCLIJob(t, ctx, connection, scanned.Job.Id, false)
-	volume := new(entity.InitializeVolumeResponse)
-	cliResult(t, ctx, connection, volume, "volume", "initialize", filepath.Join(root, "volumes", "disk"), "--name", "Archive", "--type", "hdd")
 	archive := new(entity.CreateArchiveJobResponse)
 	cliResult(t, ctx, connection, archive, "archive", "create", "--location", decimal(registered.Location.Id)+":")
 	waitCLIJob(t, ctx, connection, archive.Job.Id, true)
-	cliResult(t, ctx, connection, new(entity.WriteArchiveMediaResponse), "archive", "write", "volume", decimal(archive.Job.Id), "--uuid", volume.Media.Identity)
-	waitCLIJob(t, ctx, connection, archive.Job.Id, false)
+	volume := writeArchiveVolume(t, ctx, connection, archive.Job.Id, filepath.Join(root, "volumes", "disk"), "Archive")
 
 	// Resolve expected version and copy identities through the public catalog rather than database fixtures.
 	manifest := new(entity.ListArchiveJobFilesResponse)
 	cliResult(t, ctx, connection, manifest, "archive", "files", decimal(archive.Job.Id), "--limit", "10")
 	require.Len(t, manifest.Items, 3)
-	fixture := &integrityFixture{connection: connection, root: root, location: registered.Location, media: volume.Media, files: make(map[string]integrityFile)}
+	fixture := &integrityFixture{connection: connection, root: root, location: registered.Location, media: volume, files: make(map[string]integrityFile)}
 	for _, item := range manifest.Items {
 		versions := new(entity.ListFileVersionsResponse)
 		cliResult(t, ctx, connection, versions, "files", "versions", decimal(item.File.Expected.FileId))
@@ -73,12 +70,19 @@ func prepareIntegrityFixture(t *testing.T, ctx context.Context) *integrityFixtur
 	return fixture
 }
 
+// applyCLIIntegrityCheck applies a READY check's result with the given choices and waits for it to complete.
+func applyCLIIntegrityCheck(t *testing.T, ctx context.Context, fixture *integrityFixture, id int64, choices ...string) {
+	t.Helper()
+	cliResult(t, ctx, fixture.connection, new(entity.ApplyScanJobResponse), append([]string{"scan", "apply", decimal(id)}, choices...)...)
+	waitCLIJob(t, ctx, fixture.connection, id, false)
+}
+
 func runCLIIntegrityCheck(t *testing.T, ctx context.Context, fixture *integrityFixture) int64 {
 	t.Helper()
-	// A mounted Volume completes through the same automatic Scan pipeline.
+	// A forced read of the mounted Volume stops READY with its result; nothing is recorded until it is applied.
 	job := new(entity.CreateScanJobResponse)
-	cliResult(t, ctx, fixture.connection, job, "verify", "create", decimal(fixture.media.Id))
-	waitCLIJob(t, ctx, fixture.connection, job.Job.Id, false)
+	cliResult(t, ctx, fixture.connection, job, "scan", "media", "--device", volumeDeviceOf(fixture.connection, fixture.media.Identity), "--force-rehash")
+	waitCLIJob(t, ctx, fixture.connection, job.Job.Id, true)
 	return job.Job.Id
 }
 
@@ -93,6 +97,7 @@ func TestCLIIntegrityVerification(t *testing.T) {
 	cliResult(t, ctx, connection, progress, "job", "progress", decimal(firstID))
 	require.EqualValues(t, 3, progress.MatchedCount)
 	require.Zero(t, progress.DamagedCount)
+	applyCLIIntegrityCheck(t, ctx, fixture, firstID)
 
 	// External tampering and missing data must not silently become a new expected inventory baseline.
 	damaged, missing := fixture.files["damaged.txt"], fixture.files["missing.txt"]
@@ -103,8 +108,9 @@ func TestCLIIntegrityVerification(t *testing.T) {
 	checkedID := runCLIIntegrityCheck(t, ctx, fixture)
 	cliResult(t, ctx, connection, progress, "job", "progress", decimal(checkedID))
 	require.EqualValues(t, 1, progress.MatchedCount)
-	require.EqualValues(t, 1, progress.DamagedCount)
-	require.EqualValues(t, 1, progress.MissingCount)
+	// The rewritten file keeps its size but not its mtime, so it is changed content; the removed file vanished.
+	require.EqualValues(t, 1, progress.ChangedCount)
+	require.EqualValues(t, 1, progress.RemovedCount)
 	require.Equal(t, progress.Progress.TotalFileCount, progress.Progress.CopiedFileCount)
 
 	// Page all findings forward by order key and confirm the same rows in reverse.
@@ -113,7 +119,7 @@ func TestCLIIntegrityVerification(t *testing.T) {
 	order := []string{}
 	for {
 		page := new(entity.ListScanJobEntriesResponse)
-		cliResult(t, ctx, connection, page, "verify", "entries", decimal(checkedID), "--limit", "1", "--cursor", after, "--include-total")
+		cliResult(t, ctx, connection, page, "scan", "results", decimal(checkedID), "--limit", "1", "--cursor", after, "--include-total")
 		require.EqualValues(t, 3, page.GetTotalEntryCount())
 		for _, entry := range page.Entries {
 			require.NotContains(t, found, entry.PositionId)
@@ -127,17 +133,22 @@ func TestCLIIntegrityVerification(t *testing.T) {
 	}
 	// A descending page walks the same keys backwards, and an offset anchors the last row.
 	backward := new(entity.ListScanJobEntriesResponse)
-	cliResult(t, ctx, connection, backward, "verify", "entries", decimal(checkedID), "--limit", "1", "--cursor", order[len(order)-1], "--order", "desc")
+	cliResult(t, ctx, connection, backward, "scan", "results", decimal(checkedID), "--limit", "1", "--cursor", order[len(order)-1], "--order", "desc")
 	require.Len(t, backward.Entries, 1)
 	require.Equal(t, order[len(order)-2], strconv.FormatInt(backward.Entries[0].Id, 10))
 	anchored := new(entity.ListScanJobEntriesResponse)
-	cliResult(t, ctx, connection, anchored, "verify", "entries", decimal(checkedID), "--limit", "1", "--offset", "2")
+	cliResult(t, ctx, connection, anchored, "scan", "results", decimal(checkedID), "--limit", "1", "--offset", "2")
 	require.Len(t, anchored.Entries, 1)
 	require.Equal(t, order[2], strconv.FormatInt(anchored.Entries[0].Id, 10))
 	require.Len(t, found, 3)
-	require.Equal(t, entity.ScanFinding_SCAN_FINDING_MISMATCH, found[damaged.position.Id].Finding)
-	require.Equal(t, damaged.position.Sha256, found[damaged.position.Id].Sha256)
-	require.NotEqual(t, damaged.position.Sha256, found[damaged.position.Id].ActualHash)
+	changed := found[damaged.position.Id]
+	require.Equal(t, entity.ScanChange_SCAN_CHANGE_CHANGED, changed.Change)
+	require.Equal(t, entity.ScanChange_SCAN_CHANGE_REMOVED, found[missing.position.Id].Change)
+	// The read's content differs from the recorded copy's, which the entry still carries.
+	require.NotEqual(t, damaged.version.Signature, changed.Signature)
+	require.Equal(t, damaged.version.Signature, changed.GetBefore().GetSignature())
+	// The Library still holds its record until the result is applied; marking the change damaged keeps it.
+	applyCLIIntegrityCheck(t, ctx, fixture, checkedID, "--changed", "damaged", "--vanished", "missing")
 	copies := new(entity.ListContentCopiesResponse)
 	cliResult(t, ctx, connection, copies, "files", "copies", "--signature", hex.EncodeToString(damaged.version.Signature))
 	require.Len(t, copies.Positions, 1)
@@ -151,20 +162,27 @@ func TestCLIIntegrityVerification(t *testing.T) {
 	lastID := runCLIIntegrityCheck(t, ctx, fixture)
 	cliResult(t, ctx, connection, progress, "job", "progress", decimal(lastID))
 	require.EqualValues(t, 3, progress.MatchedCount)
+	// The repaired files have their recorded content under a new mtime: they are unchanged, and
+	// applying records the mtime as the copy's own.
+	require.EqualValues(t, 3, progress.UnchangedCount)
+	applyCLIIntegrityCheck(t, ctx, fixture, lastID)
 	cliResult(t, ctx, connection, copies, "files", "copies", "--signature", hex.EncodeToString(damaged.version.Signature))
 	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_HEALTHY, copies.Positions[0].Health)
 	require.Equal(t, damaged.position.Sha256, copies.Positions[0].Sha256)
+	repaired, err := os.Stat(damagedPath)
+	require.NoError(t, err)
+	require.Equal(t, repaired.ModTime().UnixNano(), copies.Positions[0].MtimeNs)
 
-	// Related Jobs are filtered before pagination by immutable resource association and kind.
+	// Jobs are filtered by kind before pagination, newest first.
 	jobs := new(entity.ListJobsResponse)
-	cliResult(t, ctx, connection, jobs, "job", "list", "--media-id", decimal(fixture.media.Id), "--kind", "SCAN", "--limit", "2")
+	cliResult(t, ctx, connection, jobs, "job", "list", "--kind", "SCAN", "--limit", "2")
 	require.Len(t, jobs.Jobs, 2)
 	for _, job := range jobs.Jobs {
 		require.Equal(t, entity.JobKind_JOB_KIND_SCAN, job.Kind)
 		require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, job.Status)
 	}
 	require.Equal(t, lastID, jobs.Jobs[0].Id)
-	cliResult(t, ctx, connection, jobs, "job", "list", "--location-id", decimal(fixture.location.Id), "--kind", "ARCHIVE")
+	cliResult(t, ctx, connection, jobs, "job", "list", "--kind", "ARCHIVE")
 	require.Len(t, jobs.Jobs, 1)
 }
 
@@ -176,7 +194,8 @@ func TestCLIDamagedCopyRecovery(t *testing.T) {
 	connection := fixture.connection
 	file := fixture.files["damaged.txt"]
 	require.NoError(t, os.WriteFile(filepath.Join(fixture.root, "volumes", "disk", filepath.FromSlash(file.position.Path)), []byte("damage"), 0640))
-	runCLIIntegrityCheck(t, ctx, fixture)
+	damagedID := runCLIIntegrityCheck(t, ctx, fixture)
+	applyCLIIntegrityCheck(t, ctx, fixture, damagedID, "--changed", "damaged")
 	destination := new(entity.CreateLocationResponse)
 	cliResult(t, ctx, connection, destination, "location", "create", "--name", "Recovery", "--root", filepath.Join(fixture.root, "restore"))
 	require.False(t, destination.Location.RestoreTarget)
@@ -205,9 +224,7 @@ func TestCLIDamagedCopyRecovery(t *testing.T) {
 		job := new(entity.GetJobResponse)
 		require.NoError(t, decodeCLIOutput(output, job))
 		require.Equal(t, entity.JobStatus_JOB_STATUS_FAILED, job.Job.Status)
-		logs := new(entity.GetJobLogResponse)
-		cliResult(t, ctx, connection, logs, "job", "log", decimal(blocked.Job.Id))
-		require.Contains(t, string(logs.Logs), "has no archived copy")
+		require.Contains(t, cliJobLogText(t, ctx, connection, blocked.Job.Id), "has no archived copy")
 	} else {
 		require.ErrorContains(t, err, "has no archived copy")
 	}
@@ -216,7 +233,7 @@ func TestCLIDamagedCopyRecovery(t *testing.T) {
 	restored := new(entity.CreateRestoreJobResponse)
 	cliResult(t, ctx, connection, restored, "restore", "create", decimal(file.version.Id), "--target-location", decimal(destination.Location.Id), "--directory", "salvage", "--allow-damaged-copies")
 	waitCLIJob(t, ctx, connection, restored.Job.Id, true)
-	cliResult(t, ctx, connection, new(entity.RestoreMediaResponse), "restore", "run", "volume", decimal(restored.Job.Id), "--uuid", fixture.media.Identity)
+	cliResult(t, ctx, connection, new(entity.RestoreMediaResponse), "restore", "run", "volume", decimal(restored.Job.Id), "--device", volumeDeviceOf(connection, fixture.media.Identity))
 	waitCLIJob(t, ctx, connection, restored.Job.Id, false)
 	results := new(entity.ListRestoreJobFilesResponse)
 	cliResult(t, ctx, connection, results, "restore", "files", decimal(restored.Job.Id), "--media-id", decimal(fixture.media.Id))
@@ -245,5 +262,4 @@ func TestCLIDamagedCopyRecovery(t *testing.T) {
 	require.Equal(t, "salvage", entries.Entries[0].Path)
 	require.Equal(t, entity.EntryKind_ENTRY_KIND_DIRECTORY, entries.Entries[0].Kind)
 	cliResult(t, ctx, connection, destination, "location", "get", decimal(destination.Location.Id))
-	require.Zero(t, destination.Location.LastSyncAtNs)
 }

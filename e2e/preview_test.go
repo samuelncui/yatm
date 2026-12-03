@@ -13,7 +13,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/samuelncui/acp"
+	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/apis"
 	"github.com/samuelncui/yatm/internal/executor"
@@ -93,15 +93,16 @@ func runPreviewPolicyJob(
 		Default:  func() (*entity.PreviewSettings, error) { return previewcore.SettingsFromConfig(previewcore.Config{}) },
 		Validate: previewcore.ValidateSettings,
 	})
-	lib := library.NewWithSettings(libraryDB, appSettings)
+	lib := library.NewWithSettings(libraryDB, appSettings.LibraryReader)
 	require.NoError(t, lib.AutoMigrate())
+	require.NoError(t, appSettings.AutoMigrate())
 
 	// Exercise Work-relative storage through the real Scan and helper boundary; runs share one Work.
 	work := filepath.Join(root, "work")
 	require.NoError(t, lib.PrepareTemporary(work))
 	previews, err := previewcore.NewWithSettings(context.Background(), "previews", work, appSettings.Preview.Current)
 	require.NoError(t, err)
-	exe := executor.New(executorDB, lib, nil, executor.Paths{
+	exe := executor.New(executorDB, lib, appSettings, nil, executor.Paths{
 		Work: filepath.Join(databaseRoot, "work"), Source: sourceRoot,
 		Access: []executor.AccessRange{{Root: sourceRoot}},
 	}, executor.Scripts{}, previews)
@@ -109,7 +110,7 @@ func runPreviewPolicyJob(
 
 	// Register and generate from unadmitted real files through CLI, without an Analyze prerequisite.
 	ctx := context.Background()
-	connection := serveCLI(t, apis.New(lib, exe), exe)
+	connection := serveCLI(t, apis.New(lib, exe, appSettings), exe)
 	settings, err := previewcore.SettingsFromConfig(previewcore.Config{Generators: []previewcore.GeneratorConfig{{
 		Kind: "image", Extensions: []string{"png"}, Options: map[string]any{"max_width": width, "max_height": width, "format": "png", "quality": quality},
 	}}})
@@ -136,10 +137,10 @@ func runPreviewPolicyJob(
 	require.NoError(t, err)
 
 	// Read the generated bundle by the same content identity observed by the Scan.
-	cached, valid, err := acp.ReadCachedSignature(filepath.Join(sourceRoot, "image.png"))
+	cached, valid, err := signature.ReadCached(filepath.Join(sourceRoot, "image.png"))
 	require.NoError(t, err)
 	require.True(t, valid)
-	signature, err := library.NewFileSignature(cached.SHA256[:], cached.Size)
+	signature, err := entity.NewFileSignature(cached.SHA256[:], cached.Size)
 	require.NoError(t, err)
 	return previews, signature
 }

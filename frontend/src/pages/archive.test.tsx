@@ -77,8 +77,20 @@ vi.mock("@samuelncui/chonky", async (original) => {
               id: "add_job_selection",
               state: {
                 selectedFilesForAction: [
-                  { id: "7", name: "photo.jpg", allowedOperations: [FileOperationKind.ARCHIVE] },
-                  { id: "8", name: "notes.md", allowedOperations: [FileOperationKind.ARCHIVE] },
+                  {
+                    id: "7",
+                    operationReference: { target: { oneofKind: "fileId" as const, fileId: 7n } },
+                    libraryFileID: 7n,
+                    name: "photo.jpg",
+                    allowedOperations: [FileOperationKind.ARCHIVE],
+                  },
+                  {
+                    id: "8",
+                    operationReference: { target: { oneofKind: "fileId" as const, fileId: 8n } },
+                    libraryFileID: 8n,
+                    name: "notes.md",
+                    allowedOperations: [FileOperationKind.ARCHIVE],
+                  },
                 ],
               },
             })
@@ -90,7 +102,18 @@ vi.mock("@samuelncui/chonky", async (original) => {
           onClick={() =>
             onFileAction({
               id: "add_job_selection",
-              state: { selectedFilesForAction: [{ id: "9", name: "Plans", isDir: true, allowedOperations: [FileOperationKind.ARCHIVE] }] },
+              state: {
+                selectedFilesForAction: [
+                  {
+                    id: "9",
+                    operationReference: { target: { oneofKind: "fileId" as const, fileId: 9n } },
+                    libraryFileID: 9n,
+                    name: "Plans",
+                    isDir: true,
+                    allowedOperations: [FileOperationKind.ARCHIVE],
+                  },
+                ],
+              },
             })
           }
         >
@@ -103,7 +126,15 @@ vi.mock("@samuelncui/chonky", async (original) => {
               payload: {
                 sourceInstanceId: "select-archive",
                 destination: { id: "waitlist:archive" },
-                files: [{ id: "7", name: "photo.jpg", allowedOperations: [FileOperationKind.ARCHIVE] }],
+                files: [
+                  {
+                    id: "7",
+                    operationReference: { target: { oneofKind: "fileId" as const, fileId: 7n } },
+                    libraryFileID: 7n,
+                    name: "photo.jpg",
+                    allowedOperations: [FileOperationKind.ARCHIVE],
+                  },
+                ],
               },
             })
           }
@@ -114,7 +145,11 @@ vi.mock("@samuelncui/chonky", async (original) => {
           onClick={() =>
             onFileAction({
               id: "move_files",
-              payload: { sourceInstanceId: "select-archive", destination: { id: "some-physical-directory" }, files: [{ id: "8", name: "notes.md" }] },
+              payload: {
+                sourceInstanceId: "select-archive",
+                destination: { id: "some-physical-directory" },
+                files: [{ id: "8", operationReference: { target: { oneofKind: "fileId" as const, fileId: 8n } }, libraryFileID: 8n, name: "notes.md" }],
+              },
             })
           }
         >

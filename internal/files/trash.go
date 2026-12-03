@@ -1,0 +1,64 @@
+package files
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"strconv"
+
+	"github.com/google/uuid"
+	"github.com/samuelncui/yatm/internal/executor"
+	"github.com/samuelncui/yatm/internal/library"
+)
+
+// validateTrash accepts the reserved Trash directory; a symlink or file of that name is not it.
+func validateTrash(root string) error {
+	info, err := os.Lstat(filepath.Join(root, library.LocationTrashDirectory))
+	if err != nil {
+		return fmt.Errorf("inspect Trash failed, %w", err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("Trash is not a directory")
+	}
+	return nil
+}
+
+func (s *locationTree) trashTarget(ctx context.Context, item *Item) (string, error) {
+	// Validate boundaries before creating any managed directories.
+	if err := s.op.protectedRange(ctx, s.location, library.LocationTrashDirectory, true); err != nil {
+		return "", err
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	directory := filepath.Join(s.location.RootPath, library.LocationTrashDirectory)
+	if err := ensureTrash(s.location.RootPath); err != nil {
+		return "", err
+	}
+	same, err := executor.SameMount(s.location.RootPath, directory)
+	if err != nil {
+		return "", fmt.Errorf("inspect Trash mount failed, %w", err)
+	}
+	if !same {
+		return "", fmt.Errorf("Trash must be on the Location filesystem")
+	}
+
+	// Operation and item identities reserve an exclusive, collision-free output container.
+	batch := uuid.NewSHA1(s.operationID, []byte(strconv.FormatInt(item.ID, 10))).String()
+	container := path.Join(library.LocationTrashDirectory, batch)
+	if err := os.Mkdir(filepath.Join(s.location.RootPath, filepath.FromSlash(container)), 0700); err != nil {
+		return "", fmt.Errorf("reserve Trash container failed, %w", err)
+	}
+	return path.Join(container, path.Base(item.SourcePath)), nil
+}
+
+// ensureTrash creates the Trash directory on first use. Mkdir is atomic, so concurrent first uses
+// need no lock, and an existing directory is the Trash whatever it holds.
+func ensureTrash(root string) error {
+	if err := os.Mkdir(filepath.Join(root, library.LocationTrashDirectory), 0700); err != nil && !os.IsExist(err) {
+		return fmt.Errorf("create Trash failed, %w", err)
+	}
+	return validateTrash(root)
+}

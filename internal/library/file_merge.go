@@ -153,10 +153,6 @@ func mergeVersions(tx *gorm.DB, sourceID, targetID int64) error {
 
 func mergeVersion(tx *gorm.DB, source, target *FileVersion) error {
 	// Signature is the merge identity; preserve the preferred version's content metadata unchanged.
-	if err := recordVersionArchives(tx, target.ID, target.FirstArchivedAtNS, target.LastArchivedAtNS, source.FirstArchivedAtNS, source.LastArchivedAtNS); err != nil {
-		return err
-	}
-
 	// Copy real save observations in bounded pages; never record the merge time as a save.
 	var after int64
 	hasAfter := false
@@ -182,18 +178,6 @@ func mergeVersion(tx *gorm.DB, source, target *FileVersion) error {
 		hasAfter = true
 	}
 
-	// Preserve the union's actual endpoints after all signed timestamp pages are copied.
-	var endpoints struct {
-		First *int64
-		Last  *int64
-	}
-	if err := tx.Model(&FileVersionArchive{}).Select("MIN(archived_at_ns) AS first, MAX(archived_at_ns) AS last").Where("version_id = ?", target.ID).Scan(&endpoints).Error; err != nil {
-		return err
-	}
-	target.FirstArchivedAtNS, target.LastArchivedAtNS = endpoints.First, endpoints.Last
-	if err := tx.Save(target).Error; err != nil {
-		return err
-	}
 	return removeVersions(tx, tx.Model(&FileVersion{}).Where("id = ?", source.ID))
 }
 

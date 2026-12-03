@@ -99,10 +99,10 @@ func creationFixture(t *testing.T, config *Config) (*service, string) {
 	connection, err := catalog.DB()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, connection.Close()) })
-	exe := executor.New(catalog, nil, nil, executor.Paths{Work: root}, executor.Scripts{}, nil)
+	exe := executor.New(catalog, nil, nil, nil, executor.Paths{Work: root}, executor.Scripts{}, nil)
 	require.NoError(t, exe.AutoMigrate())
 	require.NoError(t, catalog.Model(executor.ModelJob).Create(map[string]any{
-		"id": 7, "executor_id": "local", "catalog_kind": entity.JobKind_JOB_KIND_RESTORE,
+		"id": 7, "executor_id": "local", "kind": entity.JobKind_JOB_KIND_RESTORE,
 		"created_at_ns": 123, "updated_at_ns": 456, "revision": 3, "deleted_at_ns": 0,
 	}).Error)
 	directory, err := exe.EnsureJobWorkPath(context.Background(), 7)
@@ -120,7 +120,7 @@ func creationFixture(t *testing.T, config *Config) (*service, string) {
 	defer stateConnection.Close()
 	require.NoError(t, db.AutoMigrate(&executor.JobRecord{}, &Config{}, &File{}, &Copy{}))
 	require.NoError(t, db.Create(&executor.JobRecord{
-		ID: 1, Kind: entity.JobKind_JOB_KIND_RESTORE, Priority: -23,
+		ID: 1, Priority: -23,
 		Status: entity.JobStatus_JOB_STATUS_FAILED, Checkpoint: entity.JobStatus_JOB_STATUS_READY,
 		Error: "retained failure",
 	}).Error)

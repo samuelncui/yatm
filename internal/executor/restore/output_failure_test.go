@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/executor"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -44,7 +45,7 @@ func TestRestoreUnreadableExistingOutputDoesNotStopIndependentItems(t *testing.T
 			require.NoError(t, os.MkdirAll(filepath.Dir(filename), 0o755))
 			require.NoError(t, os.WriteFile(filename, []byte("first"), 0o600))
 			if scenario.ready {
-				require.NoError(t, runner.stageOutput(ctx, blocked, blocked.Hash, blocked.Size, false))
+				require.NoError(t, runner.stageOutput(ctx, blocked, blocked.Signature, blocked.Size, false))
 			}
 			require.NoError(t, os.Chmod(filename, 0))
 			t.Cleanup(func() { require.NoError(t, os.Chmod(filename, 0o600)) })
@@ -65,7 +66,7 @@ func TestRestoreUnreadableExistingOutputDoesNotStopIndependentItems(t *testing.T
 				}))
 				t.Cleanup(func() { _ = runner.db.Callback().Update().Remove("test:restore-item-failure") })
 			}
-			source := &copyItems{runner: runner, mediaID: blocked.MediaID, batch: 1,
+			source := &copyItems{failures: new(executor.ReadFailures), runner: runner, mediaID: blocked.MediaID, batch: 1,
 				session: &testReadSession{root: "/media", capabilities: mediapkg.Capabilities{Read: mediapkg.AccessConcurrentRandom}}}
 			items, err := source.nextPage(ctx)
 			if scenario.writeFailure {
@@ -81,8 +82,8 @@ func TestRestoreUnreadableExistingOutputDoesNotStopIndependentItems(t *testing.T
 			require.ErrorIs(t, source.failure, os.ErrPermission)
 			var output File
 			require.NoError(t, runner.db.First(&output, blocked.ItemID).Error)
-			require.Contains(t, output.ResultMessage, "permission denied")
-			require.Equal(t, scenario.ready, output.Ready)
+			require.Contains(t, output.ResultDetail.GetMessage(), "permission denied")
+			require.Equal(t, scenario.ready, output.staged())
 			var stored Copy
 			require.NoError(t, runner.db.First(&stored, blocked.ID).Error)
 			require.Equal(t, entity.CopyStatus_COPY_STATUS_PENDING, stored.Status)
@@ -97,7 +98,7 @@ func TestRestoreOutputVerificationKeepsAttemptFailuresFatal(t *testing.T) {
 	// Neither an unsafe output path nor cancellation is a per-file read failure.
 	runner, _, copies := setupVolumeRestore(t, "verification-boundary", map[string][]byte{"file.txt": []byte("saved")})
 	copy := copies[0]
-	_, _, err := runner.outputMatches(context.Background(), "../outside.txt", copy.Hash, copy.Size)
+	_, _, err := runner.outputMatches(context.Background(), "../outside.txt", copy.Signature, copy.Size)
 	require.Error(t, err)
 	var local *restoreItemError
 	require.False(t, errors.As(err, &local))
@@ -105,7 +106,7 @@ func TestRestoreOutputVerificationKeepsAttemptFailuresFatal(t *testing.T) {
 	// A stopped attempt must not turn into a pending item and continue the feed.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, _, err = runner.outputMatches(ctx, copy.TargetPath, copy.Hash, copy.Size)
+	_, _, err = runner.outputMatches(ctx, copy.TargetPath, copy.Signature, copy.Size)
 	require.ErrorIs(t, err, context.Canceled)
 	require.False(t, errors.As(err, &local))
 }

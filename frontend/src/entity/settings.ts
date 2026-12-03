@@ -11,7 +11,8 @@ import { UnknownFieldHandler } from "@protobuf-ts/runtime";
 import type { PartialMessage } from "@protobuf-ts/runtime";
 import { reflectionMergePartial } from "@protobuf-ts/runtime";
 import { MessageType } from "@protobuf-ts/runtime";
-import { TarWriteOptions } from "./media";
+import { TarFormat } from "./media";
+import { CompressionOptions } from "./media";
 /**
  * Device settings attach to deployment-configured names and do not authorize device access.
  *
@@ -30,6 +31,14 @@ export interface DeviceSettings {
      * @generated from protobuf field: repeated yatm.v1.TapeReadParameters builtin_read_parameters = 4
      */
     builtinReadParameters: TapeReadParameters[];
+    /**
+     * Read-only built-in Compression values with every field set: off, Zstandard, the default level and
+     * one worker per available CPU, within 1 to 256. Get returns them; Update ignores client-supplied
+     * values and never stores them.
+     *
+     * @generated from protobuf field: yatm.v1.CompressionOptions builtin_compression = 5
+     */
+    builtinCompression?: CompressionOptions;
 }
 /**
  * @generated from protobuf message yatm.v1.DeviceConfig
@@ -49,8 +58,25 @@ export interface DeviceConfig {
          */
         tape: TapeDeviceSettings;
     } | {
+        oneofKind: "disc";
+        /**
+         * @generated from protobuf field: yatm.v1.DiscDeviceSettings disc = 3
+         */
+        disc: DiscDeviceSettings;
+    } | {
         oneofKind: undefined;
     };
+}
+/**
+ * @generated from protobuf message yatm.v1.DiscDeviceSettings
+ */
+export interface DiscDeviceSettings {
+    /**
+     * Absent reads every burned file back before the Disc is created.
+     *
+     * @generated from protobuf field: optional bool read_back = 1
+     */
+    readBack?: boolean;
 }
 /**
  * @generated from protobuf message yatm.v1.TapeDeviceSettings
@@ -61,9 +87,9 @@ export interface TapeDeviceSettings {
      */
     defaultFormat?: string;
     /**
-     * @generated from protobuf field: optional yatm.v1.TarWriteOptions tar_write_options = 2
+     * @generated from protobuf field: optional yatm.v1.TarFormat tar_format = 2
      */
-    tarWriteOptions?: TarWriteOptions;
+    tarFormat?: TarFormat;
     /**
      * @generated from protobuf field: yatm.v1.TapeReadOrder read_order = 3
      */
@@ -87,6 +113,12 @@ export interface TapeDeviceSettings {
      * @generated from protobuf field: optional uint32 read_planning_seconds = 7
      */
     readPlanningSeconds?: number;
+    /**
+     * Absent fields use DeviceSettings.builtin_compression.
+     *
+     * @generated from protobuf field: yatm.v1.CompressionOptions compression = 9
+     */
+    compression?: CompressionOptions;
 }
 /**
  * @generated from protobuf message yatm.v1.TapeReadParameters
@@ -259,6 +291,42 @@ export interface GeneralSettings {
      * @generated from protobuf field: bool skip_add_media_confirmation = 3
      */
     skipAddMediaConfirmation: boolean;
+}
+/**
+ * The file types Compression leaves as is, for every write. An extension has no dot and is stored
+ * lowercase; the list that is set replaces the built-in value whole.
+ *
+ * @generated from protobuf message yatm.v1.CompressionSettings
+ */
+export interface CompressionSettings {
+    /**
+     * Absent uses builtin_excluded_extensions.
+     *
+     * @generated from protobuf field: yatm.v1.ExtensionList excluded_extensions = 1
+     */
+    excludedExtensions?: ExtensionList;
+    /**
+     * Absent uses the built-in empty list, which allows every extension the excluded list allows.
+     *
+     * @generated from protobuf field: yatm.v1.ExtensionList only_extensions = 2
+     */
+    onlyExtensions?: ExtensionList;
+    /**
+     * Read-only built-in excluded extensions. Get returns them; Update ignores client-supplied values
+     * and never stores them.
+     *
+     * @generated from protobuf field: repeated string builtin_excluded_extensions = 3
+     */
+    builtinExcludedExtensions: string[];
+}
+/**
+ * @generated from protobuf message yatm.v1.ExtensionList
+ */
+export interface ExtensionList {
+    /**
+     * @generated from protobuf field: repeated string extensions = 1
+     */
+    extensions: string[];
 }
 /**
  * Executor preferences: how an attempt drives the pipeline its runner owns.
@@ -484,6 +552,12 @@ export interface SettingsValue {
          */
         general: GeneralSettings;
     } | {
+        oneofKind: "compression";
+        /**
+         * @generated from protobuf field: yatm.v1.CompressionSettings compression = 6
+         */
+        compression: CompressionSettings;
+    } | {
         oneofKind: undefined;
     };
 }
@@ -550,7 +624,11 @@ export enum SettingsGroup {
     /**
      * @generated from protobuf enum value: SETTINGS_GROUP_GENERAL = 5;
      */
-    GENERAL = 5
+    GENERAL = 5,
+    /**
+     * @generated from protobuf enum value: SETTINGS_GROUP_COMPRESSION = 6;
+     */
+    COMPRESSION = 6
 }
 /**
  * Device setting; an unspecified value resolves to LOGICAL for each read attempt.
@@ -576,7 +654,8 @@ class DeviceSettings$Type extends MessageType<DeviceSettings> {
     constructor() {
         super("yatm.v1.DeviceSettings", [
             { no: 1, name: "devices", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => DeviceConfig },
-            { no: 4, name: "builtin_read_parameters", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => TapeReadParameters }
+            { no: 4, name: "builtin_read_parameters", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => TapeReadParameters },
+            { no: 5, name: "builtin_compression", kind: "message", T: () => CompressionOptions }
         ]);
     }
     create(value?: PartialMessage<DeviceSettings>): DeviceSettings {
@@ -598,6 +677,9 @@ class DeviceSettings$Type extends MessageType<DeviceSettings> {
                 case /* repeated yatm.v1.TapeReadParameters builtin_read_parameters */ 4:
                     message.builtinReadParameters.push(TapeReadParameters.internalBinaryRead(reader, reader.uint32(), options));
                     break;
+                case /* yatm.v1.CompressionOptions builtin_compression */ 5:
+                    message.builtinCompression = CompressionOptions.internalBinaryRead(reader, reader.uint32(), options, message.builtinCompression);
+                    break;
                 default:
                     let u = options.readUnknownField;
                     if (u === "throw")
@@ -616,6 +698,9 @@ class DeviceSettings$Type extends MessageType<DeviceSettings> {
         /* repeated yatm.v1.TapeReadParameters builtin_read_parameters = 4; */
         for (let i = 0; i < message.builtinReadParameters.length; i++)
             TapeReadParameters.internalBinaryWrite(message.builtinReadParameters[i], writer.tag(4, WireType.LengthDelimited).fork(), options).join();
+        /* yatm.v1.CompressionOptions builtin_compression = 5; */
+        if (message.builtinCompression)
+            CompressionOptions.internalBinaryWrite(message.builtinCompression, writer.tag(5, WireType.LengthDelimited).fork(), options).join();
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -631,7 +716,8 @@ class DeviceConfig$Type extends MessageType<DeviceConfig> {
     constructor() {
         super("yatm.v1.DeviceConfig", [
             { no: 1, name: "device", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 2, name: "tape", kind: "message", oneof: "options", T: () => TapeDeviceSettings }
+            { no: 2, name: "tape", kind: "message", oneof: "options", T: () => TapeDeviceSettings },
+            { no: 3, name: "disc", kind: "message", oneof: "options", T: () => DiscDeviceSettings }
         ]);
     }
     create(value?: PartialMessage<DeviceConfig>): DeviceConfig {
@@ -656,6 +742,12 @@ class DeviceConfig$Type extends MessageType<DeviceConfig> {
                         tape: TapeDeviceSettings.internalBinaryRead(reader, reader.uint32(), options, (message.options as any).tape)
                     };
                     break;
+                case /* yatm.v1.DiscDeviceSettings disc */ 3:
+                    message.options = {
+                        oneofKind: "disc",
+                        disc: DiscDeviceSettings.internalBinaryRead(reader, reader.uint32(), options, (message.options as any).disc)
+                    };
+                    break;
                 default:
                     let u = options.readUnknownField;
                     if (u === "throw")
@@ -674,6 +766,9 @@ class DeviceConfig$Type extends MessageType<DeviceConfig> {
         /* yatm.v1.TapeDeviceSettings tape = 2; */
         if (message.options.oneofKind === "tape")
             TapeDeviceSettings.internalBinaryWrite(message.options.tape, writer.tag(2, WireType.LengthDelimited).fork(), options).join();
+        /* yatm.v1.DiscDeviceSettings disc = 3; */
+        if (message.options.oneofKind === "disc")
+            DiscDeviceSettings.internalBinaryWrite(message.options.disc, writer.tag(3, WireType.LengthDelimited).fork(), options).join();
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -685,15 +780,62 @@ class DeviceConfig$Type extends MessageType<DeviceConfig> {
  */
 export const DeviceConfig = new DeviceConfig$Type();
 // @generated message type with reflection information, may provide speed optimized methods
+class DiscDeviceSettings$Type extends MessageType<DiscDeviceSettings> {
+    constructor() {
+        super("yatm.v1.DiscDeviceSettings", [
+            { no: 1, name: "read_back", kind: "scalar", opt: true, T: 8 /*ScalarType.BOOL*/ }
+        ]);
+    }
+    create(value?: PartialMessage<DiscDeviceSettings>): DiscDeviceSettings {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        if (value !== undefined)
+            reflectionMergePartial<DiscDeviceSettings>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: DiscDeviceSettings): DiscDeviceSettings {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* optional bool read_back */ 1:
+                    message.readBack = reader.bool();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: DiscDeviceSettings, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* optional bool read_back = 1; */
+        if (message.readBack !== undefined)
+            writer.tag(1, WireType.Varint).bool(message.readBack);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.DiscDeviceSettings
+ */
+export const DiscDeviceSettings = new DiscDeviceSettings$Type();
+// @generated message type with reflection information, may provide speed optimized methods
 class TapeDeviceSettings$Type extends MessageType<TapeDeviceSettings> {
     constructor() {
         super("yatm.v1.TapeDeviceSettings", [
             { no: 1, name: "default_format", kind: "scalar", opt: true, T: 9 /*ScalarType.STRING*/ },
-            { no: 2, name: "tar_write_options", kind: "message", T: () => TarWriteOptions },
+            { no: 2, name: "tar_format", kind: "message", T: () => TarFormat },
             { no: 3, name: "read_order", kind: "enum", T: () => ["yatm.v1.TapeReadOrder", TapeReadOrder, "TAPE_READ_ORDER_"] },
             { no: 4, name: "capacity_poll_interval_seconds", kind: "scalar", opt: true, T: 13 /*ScalarType.UINT32*/ },
             { no: 5, name: "read_parameters", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => TapeReadParameters },
-            { no: 7, name: "read_planning_seconds", kind: "scalar", opt: true, T: 13 /*ScalarType.UINT32*/ }
+            { no: 7, name: "read_planning_seconds", kind: "scalar", opt: true, T: 13 /*ScalarType.UINT32*/ },
+            { no: 9, name: "compression", kind: "message", T: () => CompressionOptions }
         ]);
     }
     create(value?: PartialMessage<TapeDeviceSettings>): TapeDeviceSettings {
@@ -712,8 +854,8 @@ class TapeDeviceSettings$Type extends MessageType<TapeDeviceSettings> {
                 case /* optional string default_format */ 1:
                     message.defaultFormat = reader.string();
                     break;
-                case /* optional yatm.v1.TarWriteOptions tar_write_options */ 2:
-                    message.tarWriteOptions = TarWriteOptions.internalBinaryRead(reader, reader.uint32(), options, message.tarWriteOptions);
+                case /* optional yatm.v1.TarFormat tar_format */ 2:
+                    message.tarFormat = TarFormat.internalBinaryRead(reader, reader.uint32(), options, message.tarFormat);
                     break;
                 case /* yatm.v1.TapeReadOrder read_order */ 3:
                     message.readOrder = reader.int32();
@@ -726,6 +868,9 @@ class TapeDeviceSettings$Type extends MessageType<TapeDeviceSettings> {
                     break;
                 case /* optional uint32 read_planning_seconds */ 7:
                     message.readPlanningSeconds = reader.uint32();
+                    break;
+                case /* yatm.v1.CompressionOptions compression */ 9:
+                    message.compression = CompressionOptions.internalBinaryRead(reader, reader.uint32(), options, message.compression);
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -742,9 +887,9 @@ class TapeDeviceSettings$Type extends MessageType<TapeDeviceSettings> {
         /* optional string default_format = 1; */
         if (message.defaultFormat !== undefined)
             writer.tag(1, WireType.LengthDelimited).string(message.defaultFormat);
-        /* optional yatm.v1.TarWriteOptions tar_write_options = 2; */
-        if (message.tarWriteOptions)
-            TarWriteOptions.internalBinaryWrite(message.tarWriteOptions, writer.tag(2, WireType.LengthDelimited).fork(), options).join();
+        /* optional yatm.v1.TarFormat tar_format = 2; */
+        if (message.tarFormat)
+            TarFormat.internalBinaryWrite(message.tarFormat, writer.tag(2, WireType.LengthDelimited).fork(), options).join();
         /* yatm.v1.TapeReadOrder read_order = 3; */
         if (message.readOrder !== 0)
             writer.tag(3, WireType.Varint).int32(message.readOrder);
@@ -757,6 +902,9 @@ class TapeDeviceSettings$Type extends MessageType<TapeDeviceSettings> {
         /* optional uint32 read_planning_seconds = 7; */
         if (message.readPlanningSeconds !== undefined)
             writer.tag(7, WireType.Varint).uint32(message.readPlanningSeconds);
+        /* yatm.v1.CompressionOptions compression = 9; */
+        if (message.compression)
+            CompressionOptions.internalBinaryWrite(message.compression, writer.tag(9, WireType.LengthDelimited).fork(), options).join();
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -1238,6 +1386,114 @@ class GeneralSettings$Type extends MessageType<GeneralSettings> {
  * @generated MessageType for protobuf message yatm.v1.GeneralSettings
  */
 export const GeneralSettings = new GeneralSettings$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class CompressionSettings$Type extends MessageType<CompressionSettings> {
+    constructor() {
+        super("yatm.v1.CompressionSettings", [
+            { no: 1, name: "excluded_extensions", kind: "message", T: () => ExtensionList },
+            { no: 2, name: "only_extensions", kind: "message", T: () => ExtensionList },
+            { no: 3, name: "builtin_excluded_extensions", kind: "scalar", repeat: 2 /*RepeatType.UNPACKED*/, T: 9 /*ScalarType.STRING*/ }
+        ]);
+    }
+    create(value?: PartialMessage<CompressionSettings>): CompressionSettings {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.builtinExcludedExtensions = [];
+        if (value !== undefined)
+            reflectionMergePartial<CompressionSettings>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: CompressionSettings): CompressionSettings {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* yatm.v1.ExtensionList excluded_extensions */ 1:
+                    message.excludedExtensions = ExtensionList.internalBinaryRead(reader, reader.uint32(), options, message.excludedExtensions);
+                    break;
+                case /* yatm.v1.ExtensionList only_extensions */ 2:
+                    message.onlyExtensions = ExtensionList.internalBinaryRead(reader, reader.uint32(), options, message.onlyExtensions);
+                    break;
+                case /* repeated string builtin_excluded_extensions */ 3:
+                    message.builtinExcludedExtensions.push(reader.string());
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: CompressionSettings, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* yatm.v1.ExtensionList excluded_extensions = 1; */
+        if (message.excludedExtensions)
+            ExtensionList.internalBinaryWrite(message.excludedExtensions, writer.tag(1, WireType.LengthDelimited).fork(), options).join();
+        /* yatm.v1.ExtensionList only_extensions = 2; */
+        if (message.onlyExtensions)
+            ExtensionList.internalBinaryWrite(message.onlyExtensions, writer.tag(2, WireType.LengthDelimited).fork(), options).join();
+        /* repeated string builtin_excluded_extensions = 3; */
+        for (let i = 0; i < message.builtinExcludedExtensions.length; i++)
+            writer.tag(3, WireType.LengthDelimited).string(message.builtinExcludedExtensions[i]);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.CompressionSettings
+ */
+export const CompressionSettings = new CompressionSettings$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class ExtensionList$Type extends MessageType<ExtensionList> {
+    constructor() {
+        super("yatm.v1.ExtensionList", [
+            { no: 1, name: "extensions", kind: "scalar", repeat: 2 /*RepeatType.UNPACKED*/, T: 9 /*ScalarType.STRING*/ }
+        ]);
+    }
+    create(value?: PartialMessage<ExtensionList>): ExtensionList {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.extensions = [];
+        if (value !== undefined)
+            reflectionMergePartial<ExtensionList>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ExtensionList): ExtensionList {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* repeated string extensions */ 1:
+                    message.extensions.push(reader.string());
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: ExtensionList, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* repeated string extensions = 1; */
+        for (let i = 0; i < message.extensions.length; i++)
+            writer.tag(1, WireType.LengthDelimited).string(message.extensions[i]);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.ExtensionList
+ */
+export const ExtensionList = new ExtensionList$Type();
 // @generated message type with reflection information, may provide speed optimized methods
 class JobSettings$Type extends MessageType<JobSettings> {
     constructor() {
@@ -1810,7 +2066,8 @@ class SettingsValue$Type extends MessageType<SettingsValue> {
             { no: 2, name: "preview", kind: "message", oneof: "value", T: () => PreviewSettings },
             { no: 3, name: "job", kind: "message", oneof: "value", T: () => JobSettings },
             { no: 4, name: "device", kind: "message", oneof: "value", T: () => DeviceSettings },
-            { no: 5, name: "general", kind: "message", oneof: "value", T: () => GeneralSettings }
+            { no: 5, name: "general", kind: "message", oneof: "value", T: () => GeneralSettings },
+            { no: 6, name: "compression", kind: "message", oneof: "value", T: () => CompressionSettings }
         ]);
     }
     create(value?: PartialMessage<SettingsValue>): SettingsValue {
@@ -1855,6 +2112,12 @@ class SettingsValue$Type extends MessageType<SettingsValue> {
                         general: GeneralSettings.internalBinaryRead(reader, reader.uint32(), options, (message.value as any).general)
                     };
                     break;
+                case /* yatm.v1.CompressionSettings compression */ 6:
+                    message.value = {
+                        oneofKind: "compression",
+                        compression: CompressionSettings.internalBinaryRead(reader, reader.uint32(), options, (message.value as any).compression)
+                    };
+                    break;
                 default:
                     let u = options.readUnknownField;
                     if (u === "throw")
@@ -1882,6 +2145,9 @@ class SettingsValue$Type extends MessageType<SettingsValue> {
         /* yatm.v1.GeneralSettings general = 5; */
         if (message.value.oneofKind === "general")
             GeneralSettings.internalBinaryWrite(message.value.general, writer.tag(5, WireType.LengthDelimited).fork(), options).join();
+        /* yatm.v1.CompressionSettings compression = 6; */
+        if (message.value.oneofKind === "compression")
+            CompressionSettings.internalBinaryWrite(message.value.compression, writer.tag(6, WireType.LengthDelimited).fork(), options).join();
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);

@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/library"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -40,14 +39,14 @@ func TestPreviewWorkloadStreamsDuplicateGroupsWithoutRowQueries(t *testing.T) {
 			if index == 0 {
 				name += ".txt"
 			}
-			entries = append(entries, &Entry{LocationID: 1, Path: name, SourcePath: name, SHA256: hash[:], Size: 12})
+			entries = append(entries, &Entry{LocationID: 1, Path: name, ObservedDetail: &entity.ScanObservedDetail{SourcePath: name}, ObservedSignature: testSignature(hash[:], 12), ObservedSize: 12})
 		}
 		require.NoError(t, r.db.CreateInBatches(entries, 100).Error)
 	}
 
 	// The content store is the authority: a bundle it already holds removes that group from the
 	// workload, without a row query per entry and without calling the generator.
-	held, err := library.NewFileSignature(sha256Sum("0"), 12)
+	held, err := entity.NewFileSignature(sha256Sum("0"), 12)
 	require.NoError(t, err)
 	p.present[string(held)] = true
 	queries := 0
@@ -77,7 +76,7 @@ func TestPreviewWorkloadCancellationClosesStream(t *testing.T) {
 	r := newJobRunner(t, exe)
 	for index := 0; index < 10; index++ {
 		hash := sha256.Sum256([]byte(fmt.Sprint(index)))
-		require.NoError(t, r.db.Create(&Entry{Path: fmt.Sprint(index), SourcePath: "image.jpg", SHA256: hash[:]}).Error)
+		require.NoError(t, r.db.Create(&Entry{Path: fmt.Sprint(index), ObservedDetail: &entity.ScanObservedDetail{SourcePath: "image.jpg"}, ObservedSignature: testSignature(hash[:], 0)}).Error)
 	}
 	_, err := r.previewWorkload(ctx, frozenLimits(&Config{Spec: &entity.ScanJobSpec{}}), &Scope{})
 	require.ErrorIs(t, err, context.Canceled)

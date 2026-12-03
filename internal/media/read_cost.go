@@ -235,7 +235,7 @@ func (m *ReadCostModel) covers(partition uint32, start, end uint64) bool {
 
 // AccessScore is the nonnegative positioning prediction in seconds for candidate ranking.
 func (m *ReadCostModel) AccessScore(from, to *entity.TapeBytePosition) (float64, bool) {
-	return m.accessScore(from, to, ObjectsAhead(from, to))
+	return m.accessScore(from, to, objectsAhead(from, to))
 }
 
 func (m *ReadCostModel) accessScore(from, to *entity.TapeBytePosition, ahead int64) (float64, bool) {
@@ -247,46 +247,46 @@ func (m *ReadCostModel) accessScore(from, to *entity.TapeBytePosition, ahead int
 	return score, !math.IsNaN(score) && !math.IsInf(score, 0)
 }
 
-// ReadPoint is one physical coordinate resolved through a position map. Offset is the longitudinal
+// readPoint is one physical coordinate resolved through a position map. Offset is the longitudinal
 // distance from the wrap's BOT-side end, measured in logical objects of the wrap's interpolation Span.
-type ReadPoint struct {
+type readPoint struct {
 	Partition, Wrap uint32
 	Direction       ReadWrapDirection
 	Offset, Span    uint64
 }
 
-// Point resolves one logical anchor to its physical wrap and longitudinal offset in this snapshot.
-func (m *ReadCostModel) Point(position *entity.TapeBytePosition) (ReadPoint, bool) {
+// point resolves one logical anchor to its physical wrap and longitudinal offset in this snapshot.
+func (m *ReadCostModel) point(position *entity.TapeBytePosition) (readPoint, bool) {
 	if !m.Valid() {
-		return ReadPoint{}, false
+		return readPoint{}, false
 	}
 	interval, numerator, known := m.position(position)
 	if !known {
-		return ReadPoint{}, false
+		return readPoint{}, false
 	}
-	return ReadPoint{Partition: position.Partition, Wrap: interval.wrap,
+	return readPoint{Partition: position.Partition, Wrap: interval.wrap,
 		Direction: interval.direction, Offset: numerator, Span: interval.span}, true
 }
 
-func (m *ReadCostModel) accessFeatures(from, to *entity.TapeBytePosition, ahead int64) (ReadAccess, bool) {
+func (m *ReadCostModel) accessFeatures(from, to *entity.TapeBytePosition, ahead int64) (readAccess, bool) {
 	// Resolve both explicit coordinates within the same valid snapshot and partition.
 	if from == nil || to == nil || from.Partition != to.Partition {
-		return ReadAccess{}, false
+		return readAccess{}, false
 	}
-	a, known := m.Point(from)
+	a, known := m.point(from)
 	if !known {
-		return ReadAccess{}, false
+		return readAccess{}, false
 	}
-	b, known := m.Point(to)
+	b, known := m.point(to)
 	if !known {
-		return ReadAccess{}, false
+		return readAccess{}, false
 	}
-	return ReadAccessFeatures(a, b, ahead, m.streamingObjects)
+	return readAccessFeatures(a, b, ahead, m.streamingObjects)
 }
 
-// ObjectsAhead returns how many logical objects b lies ahead of a in one partition, or -1 when b is
+// objectsAhead returns how many logical objects b lies ahead of a in one partition, or -1 when b is
 // behind a, in another partition or unknown.
-func ObjectsAhead(a, b *entity.TapeBytePosition) int64 {
+func objectsAhead(a, b *entity.TapeBytePosition) int64 {
 	if a == nil || b == nil || a.Partition != b.Partition || b.LogicalObject < a.LogicalObject ||
 		b.LogicalObject-a.LogicalObject > math.MaxInt64 {
 		return -1
@@ -294,29 +294,29 @@ func ObjectsAhead(a, b *entity.TapeBytePosition) int64 {
 	return int64(b.LogicalObject - a.LogicalObject)
 }
 
-// ReadAccess holds one LOCATE's positioning features: the positioning intercept, the seek-speed
+// readAccess holds one LOCATE's positioning features: the positioning intercept, the seek-speed
 // longitudinal distance in complete spans and the approach reversals, either one for arriving against
 // the target wrap's read direction or the wrap turns a streamed move crosses. ReadObjects counts the
 // logical objects passed at reading speed. A streamed move has only ReadObjects and its wrap turns; a
 // read-speed locate has the intercept and ReadObjects.
-type ReadAccess struct {
+type readAccess struct {
 	Features    [3]float64
 	ReadObjects uint64
 }
 
 // Streamed reports a target reached by continuing to read, without the positioning intercept; its
 // only positioning feature is the wrap turns it crosses.
-func (a ReadAccess) Streamed() bool {
+func (a readAccess) Streamed() bool {
 	return a.Features[0] == 0
 }
 
 // Seconds prices the features with nonnegative terms and the time to pass one object at reading speed.
-func (a ReadAccess) Seconds(c ReadModelCoefficients, readObjectSeconds float64) float64 {
+func (a readAccess) Seconds(c ReadModelCoefficients, readObjectSeconds float64) float64 {
 	f := a.Features
 	return c.Base*f[0] + c.Seek*f[1] + c.ApproachReversal*f[2] + float64(a.ReadObjects)*readObjectSeconds
 }
 
-// ReadAccessFeatures computes the positioning features of a move from a to b, two resolved physical
+// readAccessFeatures computes the positioning features of a move from a to b, two resolved physical
 // points that lie ahead logical objects apart (-1 when b is not logically ahead).
 //
 // A target at most streamingObjects ahead, in any wrap, is reached by continuing to read: it costs the
@@ -328,16 +328,16 @@ func (a ReadAccess) Seconds(c ReadModelCoefficients, readObjectSeconds float64) 
 // the physical longitudinal distance |Δx| at seek speed and adds the positioning intercept, plus a
 // full approach reversal when the signed distance along b's wrap read direction is negative (forward
 // wraps read toward increasing x, reverse wraps toward decreasing x).
-func ReadAccessFeatures(a, b ReadPoint, ahead int64, streamingObjects uint64) (ReadAccess, bool) {
+func readAccessFeatures(a, b readPoint, ahead int64, streamingObjects uint64) (readAccess, bool) {
 	// Points must share a partition and lie within their wraps.
 	if a.Partition != b.Partition || a.Span == 0 || b.Span == 0 || a.Offset > a.Span || b.Offset > b.Span ||
 		!readDirection(a.Direction) || !readDirection(b.Direction) {
-		return ReadAccess{}, false
+		return readAccess{}, false
 	}
 
 	// The drive keeps streaming toward a target close enough ahead, turning at each wrap end on the way.
 	if streamingObjects != 0 && ahead >= 0 && uint64(ahead) <= streamingObjects {
-		return ReadAccess{Features: [3]float64{2: readTurns(a, b)}, ReadObjects: uint64(ahead)}, true
+		return readAccess{Features: [3]float64{2: readTurns(a, b)}, ReadObjects: uint64(ahead)}, true
 	}
 
 	// Resolve the physical distance in complete spans, the motion direction and halves.
@@ -345,7 +345,7 @@ func ReadAccessFeatures(a, b ReadPoint, ahead int64, streamingObjects uint64) (R
 	sameHalf := readNormalizedZone(a.Offset, a.Span) == readNormalizedZone(b.Offset, b.Span)
 
 	// Reading speed covers forward moves within one half of the same wrap interval.
-	access := ReadAccess{Features: [3]float64{1}}
+	access := readAccess{Features: [3]float64{1}}
 	if a.Wrap == b.Wrap && a.Span == b.Span && sameHalf {
 		if a.Direction == ReadWrapForward && b.Offset >= a.Offset {
 			access.ReadObjects = b.Offset - a.Offset
@@ -371,7 +371,7 @@ func ReadAccessFeatures(a, b ReadPoint, ahead int64, streamingObjects uint64) (R
 
 // readTurns counts the wrap turns continuous reading crosses from a to b: logical order runs through
 // a partition's wraps in increasing number.
-func readTurns(a, b ReadPoint) float64 {
+func readTurns(a, b readPoint) float64 {
 	if b.Wrap <= a.Wrap {
 		return 0
 	}
@@ -387,11 +387,11 @@ func (m *ReadCostModel) ReadingSeconds(first, next *entity.TapeBytePosition, obj
 	if first == nil || next == nil || first.Partition != next.Partition || next.LogicalObject <= first.LogicalObject {
 		return 0, false
 	}
-	a, known := m.Point(first)
+	a, known := m.point(first)
 	if !known {
 		return 0, false
 	}
-	b, known := m.Point(next)
+	b, known := m.point(next)
 	if !known {
 		return 0, false
 	}

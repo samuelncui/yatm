@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
 )
 
@@ -32,22 +31,8 @@ func (a *jobArchiveRunner) applyLibrarySpec(ctx context.Context, spec *entity.Ar
 			total += item.Size
 		}
 
-		// Index every selected source Location for catalog Job searches.
-		locations := make(map[int64]bool)
-		var properties []executor.JobProperty
-		for _, item := range batch {
-			id := item.Data.Expected.GetOriginalLocationId()
-			if id == 0 || locations[id] {
-				continue
-			}
-			locations[id] = true
-			properties = append(properties, executor.JobProperty{Key: executor.JobPropertyLocation, Value: id})
-		}
-		if err := a.exe.AddJobProperties(ctx, a.job.ID, properties...); err != nil {
-			return err
-		}
 		batch = batch[:0]
-		a.getProgress().SetGlobalTotal(total, files)
+		a.progress.Get().SetGlobalTotal(total, files)
 		return nil
 	}
 	// Capture current originals in bounded groups instead of repeating Catalog reads per File.
@@ -63,7 +48,7 @@ func (a *jobArchiveRunner) applyLibrarySpec(ctx context.Context, spec *entity.Ar
 			return err
 		}
 		if err := a.exe.CaptureOriginals(ctx, selected, func(id int64, filename string, expected *entity.ExpectedFile) error {
-			batch = append(batch, &Item{Status: entity.CopyStatus_COPY_STATUS_PENDING, Size: expected.SizeBytes, TargetPath: targets[id], Data: &entity.ArchiveManifestFile{SourcePath: filename, Expected: expected, LibrarySelected: true}})
+			batch = append(batch, &Item{Status: entity.CopyStatus_COPY_STATUS_PENDING, Size: expected.SizeBytes, TargetPath: targets[id], Data: &entity.ArchiveManifestFile{SourcePath: filename, LibrarySelected: true, FileId: expected.FileId, Signature: expected.Signature, Mode: expected.Mode, MtimeNs: expected.MtimeNs, OriginalLocationId: expected.OriginalLocationId}})
 			return nil
 		}); err != nil {
 			return err
@@ -113,7 +98,7 @@ func (a *jobArchiveRunner) applyLibrarySpec(ctx context.Context, spec *entity.Ar
 func (a *jobArchiveRunner) skipReachedContent(ctx context.Context, items []*Item, target uint32, skipped map[string]int64) ([]*Item, error) {
 	signatures := make([][]byte, 0, len(items))
 	for _, item := range items {
-		if signature := item.Data.GetExpected().GetSignature(); len(signature) > 0 {
+		if signature := item.Data.GetSignature(); len(signature) > 0 {
 			signatures = append(signatures, signature)
 		}
 	}
@@ -123,7 +108,7 @@ func (a *jobArchiveRunner) skipReachedContent(ctx context.Context, items []*Item
 	}
 	kept := items[:0]
 	for _, item := range items {
-		expected := item.Data.GetExpected()
+		expected := item.Data
 		if len(expected.GetSignature()) > 0 && len(media[string(expected.GetSignature())]) >= int(target) {
 			skipped[item.TargetPath] = expected.GetFileId()
 			continue
@@ -149,7 +134,7 @@ func (a *jobArchiveRunner) uncapturedSelectionIDs(ctx context.Context, ids []int
 	}
 	seen := make(map[string]int64, len(prior)+len(ids))
 	for _, item := range prior {
-		seen[item.TargetPath] = item.Data.GetExpected().GetFileId()
+		seen[item.TargetPath] = item.Data.GetFileId()
 	}
 	for _, target := range targets {
 		if id, ok := skipped[target]; ok {

@@ -50,6 +50,13 @@ completion, first-result-page and total latency, plus allocations. Scan intentio
 would measure a different workload. Catalog setup and Job deletion remain outside the timer.
 The million-entry Scan check verifies completion and all result pages once on the candidate.
 
+An unchanged Volume re-scan uses `go test ./internal/executor/scan -run '^$' -bench
+'^BenchmarkScanVolumeInventoryRescan$' -benchtime=1x -benchmem -count=1`: 10,000 files, or the count in
+`YATM_SCAN_PERF_RESCAN_COUNT` for a larger confirmation run, whose size,
+mode, mtime and hash equal their recorded Positions, so the inventory reads no content and publishes
+nothing; it measures enumeration and the manifest writes. Fixture creation and Job deletion are
+outside timing, and the case fails unless every file is reported unchanged.
+
 Result browsing uses `go test ./internal/executor/scan -run '^$' -bench '^BenchmarkScanListEntries$'
 -benchmem -count=1`: a retained 100,000-entry manifest, first-page counts, forward/reverse
 cursors and far offsets, with warm or reopened runners and Preview presence checks. Fixture

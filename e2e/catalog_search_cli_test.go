@@ -16,8 +16,8 @@ import (
 )
 
 func TestCLICatalogSearch(t *testing.T) {
-	// Use actual server/CLI binaries; only empty fixture directories are created outside public commands.
-	connection, root := startBinaryInstallation(t)
+	// Use actual server/CLI binaries; only fixture directories and one source file are created outside public commands.
+	connection, root := startVolumeInstallation(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
@@ -81,17 +81,20 @@ func TestCLICatalogSearch(t *testing.T) {
 	_, err := connection.run(ctx, "location", "get", "999999")
 	require.Error(t, err)
 
-	// Initialize only isolated mounted directories, never a Tape or hardware device.
+	// Archives initialize only isolated mounted directories, never a Tape or hardware device.
+	require.NoError(t, os.WriteFile(filepath.Join(root, "originals", "Root-000", "seed.txt"), []byte("seed"), 0o644))
 	media := make([]*entity.Media, 0, 5)
 	wantMedia := make([]int64, 0, 4)
 	for index, name := range []string{"Other disk", "Quarterly 100AA", "Quarterly 100%_!", "Quarterly photos", "Quarterly documents"} {
 		directory := filepath.Join(root, "volumes", fmt.Sprintf("catalog-disk-%d", index))
 		require.NoError(t, os.Mkdir(directory, 0o755))
-		reply := new(entity.InitializeVolumeResponse)
-		cliResult(t, ctx, connection, reply, "volume", "initialize", directory, "--name", name, "--type", "hdd")
-		media = append(media, reply.Media)
+		archive := new(entity.CreateArchiveJobResponse)
+		cliResult(t, ctx, connection, archive, "archive", "create", "--location", decimal(locations[0].Id)+":seed.txt")
+		waitCLIJob(t, ctx, connection, archive.Job.Id, true)
+		volume := writeArchiveVolume(t, ctx, connection, archive.Job.Id, directory, name)
+		media = append(media, volume)
 		if strings.HasPrefix(name, "Quarterly") {
-			wantMedia = append(wantMedia, reply.Media.Id)
+			wantMedia = append(wantMedia, volume.Id)
 		}
 	}
 

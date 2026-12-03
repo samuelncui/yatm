@@ -4,8 +4,9 @@ import (
 	"context"
 	"errors"
 
+	devicepkg "github.com/samuelncui/yatm/internal/device"
 	"github.com/samuelncui/yatm/internal/executor"
-	"github.com/samuelncui/yatm/internal/executor/fileops"
+	"github.com/samuelncui/yatm/internal/files"
 	"github.com/samuelncui/yatm/internal/library"
 	settingspkg "github.com/samuelncui/yatm/internal/settings"
 	"google.golang.org/grpc"
@@ -30,8 +31,9 @@ var statusCodes = []struct {
 	{library.ErrNotDirectory, codes.InvalidArgument},
 	{executor.ErrJobNotFound, codes.NotFound},
 	{executor.ErrInvalidRequest, codes.InvalidArgument},
+	{devicepkg.ErrInvalidInput, codes.InvalidArgument},
 	{executor.ErrMeasureExcluded, codes.FailedPrecondition},
-	{fileops.ErrKeepNotMember, codes.InvalidArgument},
+	{files.ErrKeepNotMember, codes.InvalidArgument},
 }
 
 // StatusError maps a handler error to its gRPC status. An error that already carries a status,

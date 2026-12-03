@@ -54,7 +54,7 @@ type StageRule struct {
 // only, whatever the phase, so no waiting phase can display a false percentage.
 func RuleFor(phase entity.JobPhase, denominator *Counts) StageRule {
 	switch phase {
-	case entity.JobPhase_JOB_PHASE_PROCESSING_CONTENT, entity.JobPhase_JOB_PHASE_VERIFYING_MEDIA:
+	case entity.JobPhase_JOB_PHASE_PROCESSING_CONTENT:
 		// Content usually measures bytes, and a scope whose files are all empty measures its items
 		// instead of a false byte percentage.
 		return StageRule{Unit: stageUnit(denominator), Ratio: true, Estimate: true}

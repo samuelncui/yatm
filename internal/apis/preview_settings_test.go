@@ -20,7 +20,7 @@ func TestPreviewSettingsDefaultWithoutWriteAndOmissionPreservesStoredValue(t *te
 	require.NoError(t, err)
 	before := beforeValue.GetValue().GetPreview()
 	require.NotEmpty(t, before.GetGenerators())
-	stored, err := api.lib.Settings().Preview.Read(ctx)
+	stored, err := api.settings.Preview.Read(ctx)
 	require.NoError(t, err)
 	require.False(t, stored.Present, "reading defaults must not persist a migration")
 

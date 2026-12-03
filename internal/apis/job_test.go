@@ -13,6 +13,7 @@ import (
 	"github.com/samuelncui/yatm/internal/executor/archive"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/resource/resourcetest"
+	settingspkg "github.com/samuelncui/yatm/internal/settings"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -25,15 +26,17 @@ func TestJobAPICatalogPollingAndDelete(t *testing.T) {
 	root := t.TempDir()
 	executorDB := resourcetest.OpenCatalog(t)
 	libraryDB := resourcetest.OpenCatalog(t)
-	lib := library.New(libraryDB)
+	appSettings := settingspkg.New(libraryDB, settingspkg.PreviewDefinition{})
+	lib := library.NewWithSettings(libraryDB, appSettings.LibraryReader)
 	require.NoError(t, lib.AutoMigrate())
+	require.NoError(t, appSettings.AutoMigrate())
 	source := filepath.Join(root, "source")
 	paths := executor.Paths{Work: filepath.Join(root, "work"), Access: []executor.AccessRange{{Root: root}}}
-	exe := executor.New(executorDB, lib, nil, paths, executor.Scripts{}, nil)
+	exe := executor.New(executorDB, lib, appSettings, nil, paths, executor.Scripts{}, nil)
 	require.NoError(t, exe.AutoMigrate())
 	require.NoError(t, os.MkdirAll(source, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(source, "file.txt"), []byte("fixture"), 0o644))
-	api := apis.New(lib, exe)
+	api := apis.New(lib, exe, appSettings)
 
 	// Create a typed Bundle and observe its durable projection through the common Job service.
 	job, err := exe.CreateJob(ctx, entity.JobKind_JOB_KIND_ARCHIVE, 7, func(db *gorm.DB) error {

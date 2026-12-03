@@ -16,16 +16,15 @@ type identicalCommand struct {
 	runtime   *runtime
 	operation string
 	identicalScopeOptions
-	Cursor        string  `long:"cursor" description:"Opaque page cursor"`
-	Limit         int32   `long:"limit" description:"Maximum page size (rows default to 100; groups and members default to 20)"`
+	Limit         int32   `long:"limit" description:"Maximum rows in this page (default 100)"`
 	Result        string  `long:"result" description:"Find result ID for paging without recomputing"`
 	Offset        int64   `long:"offset" description:"Zero-based row offset"`
 	IncludeHidden bool    `long:"include-hidden" description:"Include dot-name files in row listing"`
 	SortKey       string  `long:"sort-key" choice:"file-id" choice:"name" choice:"size" default:"size" description:"Member order within each group"`
 	Order         string  `long:"order" choice:"asc" choice:"desc" description:"Member sort direction (size defaults to desc; other keys to asc)"`
 	FileIDs       []int64 `long:"file-id" description:"File ID to locate in a Find result (repeatable)"`
-	Group         string  `long:"group" description:"Group ID from list"`
-	Fingerprint   string  `long:"fingerprint" description:"Complete group fingerprint from list"`
+	Group         string  `long:"group" description:"Group ID from a row listing"`
+	Fingerprint   string  `long:"fingerprint" description:"Complete group fingerprint from a row listing"`
 	Target        int64   `long:"target-file" description:"Library merge target File ID"`
 	KeepLocation  int64   `long:"keep-location" description:"Location containing the survivor"`
 	KeepPath      string  `long:"keep-path" description:"Survivor's Location-relative path"`
@@ -44,7 +43,7 @@ func registerIdenticalCommands(root *flags.Command, rt *runtime) error {
 	if err != nil {
 		return err
 	}
-	for _, operation := range []string{"find", "rows", "positions", "close", "groups", "members", "keep", "merge"} {
+	for _, operation := range []string{"find", "rows", "positions", "close", "keep", "merge"} {
 		if _, err := group.AddCommand(operation, operation+" identical content", "", &identicalCommand{runtime: rt, operation: operation}); err != nil {
 			return err
 		}
@@ -108,11 +107,8 @@ func (c *identicalCommand) Execute(_ []string) error {
 	if err != nil {
 		return err
 	}
-	if (c.operation == "members" || mutation) && c.Group == "" {
+	if mutation && c.Group == "" {
 		return usageError(fmt.Errorf("--group is required"))
-	}
-	if (c.operation == "groups" || c.operation == "members") && c.Cursor != "" && c.Result == "" {
-		return usageError(fmt.Errorf("--result is required with --cursor"))
 	}
 	if (c.operation == "rows" || c.operation == "positions" || c.operation == "close") && c.Result == "" {
 		return usageError(fmt.Errorf("--result is required"))
@@ -148,26 +144,6 @@ func (c *identicalCommand) Execute(_ []string) error {
 		return writeProto(c.runtime.stdout, reply)
 	case "close":
 		reply, err := callRPC[entity.CloseIdenticalResultRequest, entity.CloseIdenticalResultResponse](ctx, c.runtime, entity.FilesService_CloseIdenticalResult_FullMethodName, &entity.CloseIdenticalResultRequest{ResultId: c.Result})
-		if err != nil {
-			return err
-		}
-		return writeProto(c.runtime.stdout, reply)
-	case "groups":
-		limit := c.Limit
-		if limit == 0 {
-			limit = 20
-		}
-		reply, err := callRPC[entity.ListIdenticalGroupsRequest, entity.ListIdenticalGroupsResponse](ctx, c.runtime, entity.FilesService_ListIdenticalGroups_FullMethodName, &entity.ListIdenticalGroupsRequest{Scope: scope, Cursor: c.Cursor, Limit: limit, ResultId: c.Result})
-		if err != nil {
-			return err
-		}
-		return writeProto(c.runtime.stdout, reply)
-	case "members":
-		limit := c.Limit
-		if limit == 0 {
-			limit = 20
-		}
-		reply, err := callRPC[entity.ListIdenticalMembersRequest, entity.ListIdenticalMembersResponse](ctx, c.runtime, entity.FilesService_ListIdenticalMembers_FullMethodName, &entity.ListIdenticalMembersRequest{Scope: scope, GroupId: c.Group, Cursor: c.Cursor, Limit: limit, ResultId: c.Result})
 		if err != nil {
 			return err
 		}

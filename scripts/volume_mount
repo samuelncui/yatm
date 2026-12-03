@@ -1,0 +1,43 @@
+#!/bin/sh
+# Mount a hard disk read-write for YATM. YATM passes DEVICE (the whole disk), MOUNT_POINT and VOLUME_FS
+# and trusts the exit code. The filesystem is on the disk, or on its only partition, as volume_info reads it.
+set -eu
+
+# The device holding the filesystem: the disk, or its only partition when the disk has no filesystem
+# signature or carries a partition table, as volume_info reads it.
+source=$(readlink -f -- "${DEVICE}")
+facts=$(blkid -p -o export "${source}" 2>/dev/null || true)
+if printf '%s\n' "${facts}" | grep -q '^PTTYPE=' || ! printf '%s\n' "${facts}" | grep -q '^TYPE='; then
+    layout=$(lsblk -nrpo NAME,TYPE "${source}")
+    partition=
+    count=0
+    while read -r path kind; do
+        if [ "${kind}" = part ]; then
+            partition=${path}
+            count=$((count + 1))
+        fi
+    done <<EOF_LAYOUT
+${layout}
+EOF_LAYOUT
+    if [ "${count}" -ne 1 ]; then
+        echo "no filesystem on ${DEVICE}" >&2
+        exit 1
+    fi
+    source=${partition}
+fi
+
+# The source device's number, taken before mounting so a wrong DEVICE leaves nothing mounted.
+expected=$(mountpoint -x "${source}")
+mount -t "${VOLUME_FS}" -o rw,nodev,nosuid,noexec "${source}" "${MOUNT_POINT}"
+
+# Verify the mount itself: the expected device (by device number, since findmnt and the configured path
+# may name one device differently), filesystem type and read-write option.
+device=$(findmnt -n -o MAJ:MIN --mountpoint "${MOUNT_POINT}" | tr -d ' ' || true)
+fstype=$(findmnt -n -o FSTYPE --mountpoint "${MOUNT_POINT}" || true)
+options=$(findmnt -n -o OPTIONS --mountpoint "${MOUNT_POINT}" || true)
+case ",${options}," in *,rw,*) writable=yes ;; *) writable=no ;; esac
+if [ "${device}" != "${expected}" ] || [ "${fstype}" != "${VOLUME_FS}" ] || [ "${writable}" != yes ]; then
+    echo "unexpected mount at ${MOUNT_POINT}: device=${device} expected=${expected} fstype=${fstype} options=${options}" >&2
+    umount "${MOUNT_POINT}" || true
+    exit 1
+fi

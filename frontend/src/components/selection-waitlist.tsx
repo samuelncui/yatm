@@ -187,7 +187,15 @@ export const SelectionWaitlist = ({
             if (currentTarget.scrollTop + currentTarget.clientHeight >= currentTarget.scrollHeight - 100) browse.loadMore();
           }}
           loading={directory && browse.loading && browse.entries.length ? "more" : undefined}
-          emptyPlaceholder={directory && browse.loading && !browse.entries.length ? <ListPlaceholder loading label={t`Loading folder…`} /> : undefined}
+          emptyPlaceholder={
+            directory ? (
+              browse.loading && !browse.entries.length ? (
+                <ListPlaceholder loading label={t`Loading folder…`} />
+              ) : undefined
+            ) : (
+              <ListPlaceholder label={t`Select files and choose Add to list, or drag them here.`} />
+            )
+          }
         />
         <FileContextMenu />
       </FileBrowser>

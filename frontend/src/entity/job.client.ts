@@ -6,8 +6,6 @@ import type { ServiceInfo } from "@protobuf-ts/runtime-rpc";
 import { JobService } from "./job";
 import type { ListJobLogLinesResponse } from "./job";
 import type { ListJobLogLinesRequest } from "./job";
-import type { GetJobLogResponse } from "./job";
-import type { GetJobLogRequest } from "./job";
 import type { CancelJobResponse } from "./job";
 import type { CancelJobRequest } from "./job";
 import type { DeleteJobsResponse } from "./job";
@@ -39,10 +37,6 @@ export interface IJobServiceClient {
      * @generated from protobuf rpc: Cancel
      */
     cancel(input: CancelJobRequest, options?: RpcOptions): UnaryCall<CancelJobRequest, CancelJobResponse>;
-    /**
-     * @generated from protobuf rpc: GetLog
-     */
-    getLog(input: GetJobLogRequest, options?: RpcOptions): UnaryCall<GetJobLogRequest, GetJobLogResponse>;
     /**
      * @generated from protobuf rpc: ListLogLines
      */
@@ -86,17 +80,10 @@ export class JobServiceClient implements IJobServiceClient, ServiceInfo {
         return stackIntercept<CancelJobRequest, CancelJobResponse>("unary", this._transport, method, opt, input);
     }
     /**
-     * @generated from protobuf rpc: GetLog
-     */
-    getLog(input: GetJobLogRequest, options?: RpcOptions): UnaryCall<GetJobLogRequest, GetJobLogResponse> {
-        const method = this.methods[4], opt = this._transport.mergeOptions(options);
-        return stackIntercept<GetJobLogRequest, GetJobLogResponse>("unary", this._transport, method, opt, input);
-    }
-    /**
      * @generated from protobuf rpc: ListLogLines
      */
     listLogLines(input: ListJobLogLinesRequest, options?: RpcOptions): UnaryCall<ListJobLogLinesRequest, ListJobLogLinesResponse> {
-        const method = this.methods[5], opt = this._transport.mergeOptions(options);
+        const method = this.methods[4], opt = this._transport.mergeOptions(options);
         return stackIntercept<ListJobLogLinesRequest, ListJobLogLinesResponse>("unary", this._transport, method, opt, input);
     }
 }

@@ -5,15 +5,18 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/media/tape"
+	"github.com/samuelncui/yatm/internal/device/tape"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -28,10 +31,13 @@ type tarPositionDevice struct {
 	unknown                              bool
 	reported                             *tape.Position
 	cleanup                              int
+	// trace lists each motion and the record index of each READ, in order.
+	trace []string
 }
 
 func (d *tarPositionDevice) Read(ctx context.Context, data []byte) (tape.RecordResult, error) {
 	d.reads++
+	d.trace = append(d.trace, fmt.Sprintf("READ %d", d.cursor))
 	if d.reads == d.readFailure {
 		return tape.RecordResult{}, d.readErr
 	}
@@ -39,11 +45,18 @@ func (d *tarPositionDevice) Read(ctx context.Context, data []byte) (tape.RecordR
 }
 func (d *tarPositionDevice) Rewind(ctx context.Context) error {
 	d.rewinds++
+	d.trace = append(d.trace, "REWIND")
 	return d.tarTestDevice.Rewind(ctx)
 }
 func (d *tarPositionDevice) Space(ctx context.Context, code byte, count int32) error {
 	d.spaces++
-	return d.tarTestDevice.Space(ctx, code, count)
+	err := d.tarTestDevice.Space(ctx, code, count)
+	stop := ""
+	if boundary, ok := err.(*tape.SpaceBoundary); ok {
+		stop = fmt.Sprintf(" filemark=%t eod=%t residual=%d", boundary.Filemark, boundary.EOD, boundary.Residual)
+	}
+	d.trace = append(d.trace, fmt.Sprintf("SPACE %d %d%s", code, count, stop))
+	return err
 }
 func (d *tarPositionDevice) AddressBits() uint32 { return d.bits }
 func (d *tarPositionDevice) Position(context.Context) (tape.Position, error) {
@@ -71,6 +84,7 @@ func (d *tarPositionDevice) Position(context.Context) (tape.Position, error) {
 func (d *tarPositionDevice) Locate(_ context.Context, partition uint32, object uint64) error {
 	// An issued rejection leaves the physical cursor unchanged and remains distinguishable from uncertainty.
 	d.locates = append(d.locates, object)
+	d.trace = append(d.trace, fmt.Sprintf("LOCATE %d", object))
 	if d.locateErr != nil {
 		return d.locateErr
 	}
@@ -88,13 +102,12 @@ type tarPositionMember struct {
 	start, end uint64
 }
 
-func tarPositionFixture(t *testing.T, fixed bool, lengths []int, members []tarPositionMember) (*tarPositionDevice, TarSessionOptions, []tarPositionMember) {
+func tarPositionFixture(t *testing.T, fixed bool, recordBytes int, members []tarPositionMember) (*tarPositionDevice, TarSessionOptions, []tarPositionMember) {
 	t.Helper()
 	// Serialize independent standard tar framing, recording boundaries only after its actual padding.
 	var content bytes.Buffer
 	writer := tar.NewWriter(&content)
 	for i := range members {
-		members[i].name = tarPrefix(1) + "/" + members[i].name
 		members[i].start = uint64(content.Len())
 		header := &tar.Header{Name: members[i].name, Size: int64(len(members[i].data)), Mode: 0640, ModTime: time.Unix(1000, 0), Format: tar.FormatPAX}
 		if members[i].attrs != nil {
@@ -118,57 +131,33 @@ func tarPositionFixture(t *testing.T, fixed bool, lengths []int, members []tarPo
 		t.Fatal(err)
 	}
 
-	// Deliberately vary record lengths independently of the configured maximum and logical tar blocks.
-	d := &tarPositionDevice{tarTestDevice: &tarTestDevice{records: []tarTestRecord{{mark: true}}}, base: 100, bits: 64}
+	// Tape file 0 is empty, so Tape file 1 starts at byte zero; every record is full.
+	d := &tarPositionDevice{tarTestDevice: &tarTestDevice{records: []tarTestRecord{{mark: true}}}, bits: 64}
 	data := content.Bytes()
-	for i := 0; len(data) > 0; i++ {
-		size := min(lengths[i%len(lengths)], len(data))
-		record := bytes.Clone(data[:size])
-		data = data[size:]
-		if fixed && len(record) < lengths[0] {
-			record = append(record, make([]byte, lengths[0]-len(record))...)
-		}
+	for len(data) > 0 {
+		record := make([]byte, recordBytes)
+		data = data[copy(record, data):]
 		d.records = append(d.records, tarTestRecord{data: record})
 	}
 	d.records = append(d.records, tarTestRecord{mark: true})
-	maximum := 4096
-	if fixed {
-		maximum = lengths[0]
-	}
-	options := tarTestOptions(t, fixed, maximum)
+	options := tarTestOptions(t, fixed, recordBytes)
 	options.Navigator = d
-	options.Cleanup = func(context.Context) error { d.cleanup++; return nil }
+	options.Release = func(context.Context) error { d.cleanup++; return nil }
 	return d, options, members
 }
 
-func tarPositionAt(t *testing.T, d *tarPositionDevice, offset uint64) *entity.TapeBytePosition {
-	t.Helper()
-	// Expected anchors come from the fixture's physical record lengths, independently of reader state.
-	for i, record := range d.records[1:] {
-		if record.mark {
-			if offset == 0 {
-				return &entity.TapeBytePosition{LogicalObject: d.base + 1 + uint64(i)}
-			}
-			break
-		}
-		if offset < uint64(len(record.data)) {
-			return &entity.TapeBytePosition{LogicalObject: d.base + 1 + uint64(i), OffsetBytes: uint32(offset)}
-		}
-		offset -= uint64(len(record.data))
-	}
-	t.Fatal("fixture offset is outside its content Tape file")
-	return nil
+func tarPositionRequest(member tarPositionMember) ReadRequest {
+	return ReadRequest{Path: member.name, Storage: tarStorage(1, member.start, member.end)}
 }
 
-func tarPositionRequest(t *testing.T, d *tarPositionDevice, member tarPositionMember) ReadRequest {
-	t.Helper()
-	locator := &entity.TarMetadata{TapeFile: 1, HeaderOffsetBytes: member.start, Header: tarPositionAt(t, d, member.start), End: tarPositionAt(t, d, member.end)}
-	return ReadRequest{Path: member.name, Storage: &entity.StoragePosition{Order: entity.TarStorageOrder(locator), Metadata: &entity.StorageMetadata{Backend: &entity.StorageMetadata_Tar{Tar: locator}}}}
+// tarPositionObject is the logical object holding offset of Tape file 1, independently of reader state.
+func tarPositionObject(options TarSessionOptions, offset uint64) uint64 {
+	return 1 + offset/uint64(options.Mode.MaximumBytes)
 }
 
-func readPositionMember(t *testing.T, session InventorySession, request ReadRequest, want []byte) acp.ContentMetadata {
+func readPositionMember(t *testing.T, session ReadSession, request ReadRequest, want []byte) acp.ContentMetadata {
 	t.Helper()
-	// The endpoint must validate its header before yielding bytes and acknowledge physical completion at Close.
+	// The endpoint must validate its header before yielding bytes and its padding at Close.
 	source, err := session.Source(request)
 	if err != nil {
 		t.Fatal(err)
@@ -190,28 +179,24 @@ func readPositionMember(t *testing.T, session InventorySession, request ReadRequ
 
 func TestTarReadPositionRandomOrder(t *testing.T) {
 	for _, fixed := range []bool{false, true} {
-		t.Run(map[bool]string{false: "short variable", true: "fixed"}[fixed], func(t *testing.T) {
-			// A long local PAX chain and large payload cross several differently sized records.
-			lengths := []int{700, 1300, 900, 512}
-			if fixed {
-				lengths = []int{1024}
-			}
-			d, options, members := tarPositionFixture(t, fixed, lengths, []tarPositionMember{
+		t.Run(map[bool]string{false: "variable", true: "fixed"}[fixed], func(t *testing.T) {
+			// A long local PAX chain and large payload cross several full records.
+			d, options, members := tarPositionFixture(t, fixed, 1024, []tarPositionMember{
 				{name: "first", data: []byte("first")},
 				{name: strings.Repeat("long/", 35) + "middle", data: bytes.Repeat([]byte("payload"), 600), attrs: map[string]string{"user.empty": "", "user.binary": string([]byte{0, 255, '\n'})}},
 				{name: "last", data: []byte("last")},
 			})
-			session, err := NewTarReadSession(d, options)
+			session, err := newTarTestReadSession(d, options)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if d.reads+d.rewinds+d.spaces+d.observations+len(d.locates) != 0 {
+			if tarCommands(d) != 0 {
 				t.Fatal("constructor issued physical operations")
 			}
 
-			// Selected reads in nonlogical order use exact anchors rather than a BOT scan or nominal byte division.
+			// Selected reads in nonlogical order locate the objects their offsets name, without a BOT scan.
 			for _, index := range []int{2, 0, 1, 2} {
-				metadata := readPositionMember(t, session, tarPositionRequest(t, d, members[index]), members[index].data)
+				metadata := readPositionMember(t, session, tarPositionRequest(members[index]), members[index].data)
 				for name, value := range members[index].attrs {
 					observed, exists := metadata.Xattrs[name]
 					if !exists || !bytes.Equal(observed, []byte(value)) {
@@ -219,13 +204,13 @@ func TestTarReadPositionRandomOrder(t *testing.T) {
 					}
 				}
 			}
-			if d.observations != 1 {
-				t.Fatalf("per-member position queries=%d", d.observations)
+			if d.observations != 0 {
+				t.Fatalf("reads queried positions=%d", d.observations)
 			}
 			if len(d.locates) == 0 || d.rewinds+d.spaces != 0 {
 				t.Fatalf("locates=%v rewinds=%d spaces=%d", d.locates, d.rewinds, d.spaces)
 			}
-			if err := session.Finalize(context.Background(), nil); err != nil || d.cleanup != 1 {
+			if err := finalizeErr(session.Finalize(context.Background(), nil)); err != nil || d.cleanup != 1 {
 				t.Fatalf("cleanup=%d err=%v", d.cleanup, err)
 			}
 		})
@@ -233,79 +218,231 @@ func TestTarReadPositionRandomOrder(t *testing.T) {
 }
 
 func TestTarReadPositionRetainsEarlierSharedHeader(t *testing.T) {
-	// All three member headers share one record; opening an earlier header must not reread or move Tape.
-	d, options, members := tarPositionFixture(t, false, []int{4096}, []tarPositionMember{{name: "a", data: []byte("a")}, {name: "b", data: []byte("bb")}, {name: "c", data: []byte("ccc")}})
-	session, err := NewTarReadSession(d, options)
+	// All three member headers share Tape file 1's first record; opening an earlier header must not reread or move Tape.
+	d, options, members := tarPositionFixture(t, false, 4096, []tarPositionMember{{name: "a", data: []byte("a")}, {name: "b", data: []byte("bb")}, {name: "c", data: []byte("ccc")}})
+	session, err := newTarTestReadSession(d, options)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, index := range []int{1, 0, 2} {
-		readPositionMember(t, session, tarPositionRequest(t, d, members[index]), members[index].data)
+		readPositionMember(t, session, tarPositionRequest(members[index]), members[index].data)
 	}
-	if d.reads != 1 || len(d.locates) != 1 || d.observations != 1 || d.rewinds+d.spaces != 0 {
+	if d.reads != 1 || len(d.locates) != 0 || d.observations != 0 || d.rewinds+d.spaces != 0 {
 		t.Fatalf("reads=%d locates=%v observations=%d", d.reads, d.locates, d.observations)
 	}
 }
 
 func TestTarReadPositionUsesNextUnreadRecord(t *testing.T) {
-	// A completed member ends exactly at the next physical record; the adjacent header needs no LOCATE.
-	d, options, members := tarPositionFixture(t, false, []int{1024}, []tarPositionMember{{name: "a", data: []byte("a")}, {name: "b", data: []byte("b")}})
-	session, err := NewTarReadSession(d, options)
+	// A completed member ends exactly at the next physical record; the adjacent header needs no motion.
+	d, options, members := tarPositionFixture(t, false, 1024, []tarPositionMember{{name: "a", data: []byte("a")}, {name: "b", data: []byte("b")}})
+	session, err := newTarTestReadSession(d, options)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, member := range members {
-		readPositionMember(t, session, tarPositionRequest(t, d, member), member.data)
+		readPositionMember(t, session, tarPositionRequest(member), member.data)
 	}
-	if d.reads != 2 || len(d.locates) != 1 || d.observations != 1 {
-		t.Fatalf("reads=%d locates=%v observations=%d", d.reads, d.locates, d.observations)
+	if d.reads != 2 || len(d.locates) != 0 || d.observations != 0 || d.spaces != 0 {
+		t.Fatalf("reads=%d locates=%v observations=%d spaces=%d", d.reads, d.locates, d.observations, d.spaces)
 	}
 }
 
-func TestTarReadPositionFallbackBeforeLocate(t *testing.T) {
-	for _, kind := range []string{"missing navigator", "missing anchors", "32 bit range", "unknown position", "unsupported position", "command rejection"} {
+func TestTarReadPositionLadder(t *testing.T) {
+	for _, kind := range []string{"LOCATE", "SPACE without navigator", "SPACE beyond the 32-bit LOCATE range"} {
 		t.Run(kind, func(t *testing.T) {
-			// Keep otherwise proven sequential access available when optional seek evidence is ineligible.
-			d, options, members := tarPositionFixture(t, false, []int{700, 900}, []tarPositionMember{{name: "first", data: []byte("saved")}})
-			request := tarPositionRequest(t, d, members[0])
+			// Records 1-2 hold a, record 3 holds b and record 4 holds c.
+			d, options, members := tarPositionFixture(t, false, 1024, []tarPositionMember{
+				{name: "a", data: bytes.Repeat([]byte("a"), 1500)}, {name: "b", data: []byte("saved")}, {name: "c", data: []byte("later")}})
+			session, err := newTarTestReadSession(d, options)
+			require.NoError(t, err)
+			requests := make([]ReadRequest, len(members))
+			for index, member := range members {
+				requests[index] = tarPositionRequest(member)
+			}
 			switch kind {
-			case "missing navigator":
+			case "SPACE without navigator":
 				options.Navigator = nil
-			case "missing anchors":
-				request.Storage = tarStorage(1, members[0].start)
-				d.positionErr = errors.Join(tape.ErrMalformed, tape.ErrUncertain)
-			case "32 bit range":
-				d.bits = 32
-				d.base = math.MaxUint32
-				request = tarPositionRequest(t, d, members[0])
-				d.positionErr = errors.Join(tape.ErrMalformed, tape.ErrUncertain)
-			case "unknown position":
-				d.unknown = true
-			case "unsupported position":
-				d.positionErr = tape.ErrUnsupported
-			case "command rejection":
-				d.positionErr = &tape.CommandError{Response: tape.Response{Completed: true, Status: 2}, Sense: tape.Sense{Key: 5, ASC: 0x20}}
+				session, err = newTarTestReadSession(d, options)
+				require.NoError(t, err)
+			case "SPACE beyond the 32-bit LOCATE range":
+				// Tape file 1 starts after MaxUint32 earlier objects, so every member needs LOCATE(16).
+				d.bits, d.base = 32, math.MaxUint32
+				options.Offset = math.MaxUint32 * 1024
+				session, err = newTarReadSession(d, options)
+				require.NoError(t, err)
+				for index, member := range members {
+					requests[index] = ReadRequest{Path: member.name, Storage: tarStorage(1, options.Offset+member.start, options.Offset+member.end)}
+				}
 			}
-			session, err := NewTarReadSession(d, options)
-			if err != nil {
-				t.Fatal(err)
+
+			// Forward, backward and forward again inside one Tape file.
+			for _, index := range []int{1, 0, 2} {
+				readPositionMember(t, session, requests[index], members[index].data)
 			}
-			readPositionMember(t, session, request, members[0].data)
-			if (kind == "missing anchors" || kind == "32 bit range") && d.observations != 0 {
-				t.Fatal("ineligible selected read queried optional positioning")
+			require.Zero(t, d.observations+d.rewinds)
+			if kind == "LOCATE" {
+				require.Equal(t, []uint64{3, 1, 4}, d.locates)
+				require.Zero(t, d.spaces)
+			} else {
+				require.Empty(t, d.locates)
+				require.Equal(t, 3, d.spaces)
 			}
-			if len(d.locates) != 0 || d.rewinds != 1 || d.spaces != 1 {
-				t.Fatalf("locates=%v rewinds=%d spaces=%d", d.locates, d.rewinds, d.spaces)
-			}
+			require.NoError(t, finalizeErr(session.Finalize(context.Background(), nil)))
 		})
 	}
 }
 
+// tarTwoTapeFiles writes Tape files 1 and 2 with the real writer after an empty Tape file 0, each
+// holding a (three 1024-byte records with its PAX header), b (two records) and the end blocks'
+// record: Tape file 0's filemark is object 0, file 1 holds objects 1-6 and its filemark 7, and file 2
+// objects 8-13 and its filemark 14.
+func tarTwoTapeFiles(t *testing.T) (*tarPositionDevice, []*CompletedFile, [][]byte) {
+	t.Helper()
+	d := &tarPositionDevice{tarTestDevice: &tarTestDevice{records: []tarTestRecord{{mark: true}}}, bits: 64}
+	var files []*CompletedFile
+	for file := uint64(1); file <= 2; file++ {
+		options := tarTestOptions(t, false, 1024)
+		options.TapeFile = file
+		_, options.Offset = d.fileStart(file)
+		s, err := newTarTestWriteSession(d.tarTestDevice, options)
+		require.NoError(t, err)
+		writeTarTestMember(t, s, "a", bytes.Repeat([]byte("a"), 1500), nil)
+		writeTarTestMember(t, s, "b", []byte("b"), nil)
+		result, err := s.Finalize(context.Background(), nil)
+		require.NoError(t, err)
+		files = append(files, tarTestCompleted(t, s, result)...)
+	}
+	require.Len(t, files, 4)
+	require.Len(t, d.records, 15)
+	require.True(t, d.records[7].mark && d.records[14].mark)
+	_, second := d.fileStart(2)
+	require.Equal(t, second, files[2].Storage.Metadata.GetTar().OffsetBytes)
+	data := [][]byte{bytes.Repeat([]byte("a"), 1500), []byte("b"), bytes.Repeat([]byte("a"), 1500), []byte("b")}
+	return d, files, data
+}
+
+// tarReadsInside requires every READ traced from index from on to lie in Tape file file's records.
+func tarReadsInside(t *testing.T, d *tarPositionDevice, from int, file uint64) {
+	t.Helper()
+	first, _ := d.fileStart(file)
+	end, _ := d.fileStart(file + 1)
+	for _, entry := range d.trace[from:] {
+		var index int
+		if _, err := fmt.Sscanf(entry, "READ %d", &index); err == nil && (index < first || index >= end) {
+			t.Fatalf("READ %d lies outside Tape file %d's records [%d, %d)", index, file, first, end)
+		}
+	}
+}
+
+func TestTarReadWithoutLocateSpacesToOtherTapeFiles(t *testing.T) {
+	// Without a navigator, SPACE over records reaches a later Tape file, stopping at its filemark, and
+	// an earlier one after REWIND from BOT, stopping at Tape file 0's filemark; no record of another Tape file is read.
+	d, files, data := tarTwoTapeFiles(t)
+	session, err := newTarTestReadSession(d, tarTestOptions(t, false, 1024))
+	require.NoError(t, err)
+	for _, index := range []int{3, 1, 2} {
+		readPositionMember(t, session, ReadRequest{Path: files[index].Path, Storage: files[index].Storage}, data[index])
+	}
+	require.Equal(t, []string{
+		"SPACE 0 10 filemark=true eod=false residual=4", "SPACE 0 3", "READ 11", "READ 12",
+		"REWIND", "SPACE 0 4 filemark=true eod=false residual=4", "SPACE 0 3", "READ 4", "READ 5",
+		"SPACE 0 2 filemark=true eod=false residual=1", "READ 8", "READ 9", "READ 10",
+	}, d.trace)
+	require.Zero(t, d.observations)
+	state := session.(*tarReadSession).readState()
+	require.Equal(t, tarStream(2), state.Stream)
+	require.EqualValues(t, 11, state.Position.LogicalObject)
+	require.NoError(t, finalizeErr(session.Finalize(context.Background(), nil)))
+}
+
+func TestTarReadMediumErrorRelocatesAcrossTapeFilesBySpace(t *testing.T) {
+	// A medium error inside a in Tape file 1 ends only that member; b in Tape file 2 is then reached from
+	// BOT, the drive stopping at Tape file 0's filemark and Tape file 1's before the records of file 2.
+	d, files, data := tarTwoTapeFiles(t)
+	d.readFailure, d.readErr = 3, tarCommandError(tape.Sense{Key: 3, ASC: 0x11})
+	session, err := newTarTestReadSession(d, tarTestOptions(t, false, 1024))
+	require.NoError(t, err)
+	source, err := session.Source(ReadRequest{Path: files[0].Path, Storage: files[0].Storage})
+	require.NoError(t, err)
+	reader, err := source.Content.Open(context.Background())
+	require.NoError(t, err)
+	_, err = io.ReadAll(reader)
+	require.True(t, tape.IsMediumError(err))
+	require.ErrorIs(t, reader.Close(), acp.ErrMemberSettled)
+
+	traced := len(d.trace)
+	readPositionMember(t, session, ReadRequest{Path: files[3].Path, Storage: files[3].Storage}, data[3])
+	require.Equal(t, []string{"REWIND", "SPACE 0 10 filemark=true eod=false residual=10",
+		"SPACE 0 10 filemark=true eod=false residual=4", "SPACE 0 3", "READ 11", "READ 12"}, d.trace[traced:])
+	require.NoError(t, finalizeErr(session.Finalize(context.Background(), nil)))
+}
+
+func TestTarReadSpaceDisagreementStopsLane(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		edit  func(*tarPositionDevice)
+		trace []string
+	}{
+		{"end of data", func(d *tarPositionDevice) { d.records = d.records[:8] },
+			[]string{"SPACE 0 10 filemark=true eod=false residual=4", "SPACE 0 3 filemark=false eod=true residual=3"}},
+		{"no filemark where expected", func(d *tarPositionDevice) {
+			d.records = slices.Insert(d.records, 7, make([]tarTestRecord, 4)...)
+		}, []string{"SPACE 0 10"}},
+		{"unexpected filemark", func(d *tarPositionDevice) {
+			d.records = slices.Insert(d.records, 8, tarTestRecord{mark: true})
+		}, []string{"SPACE 0 10 filemark=true eod=false residual=4", "SPACE 0 3 filemark=true eod=false residual=3"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// A filemark count, end of data or residual that does not fit the locator stops the lane before any READ.
+			d, files, _ := tarTwoTapeFiles(t)
+			tc.edit(d)
+			session, err := newTarTestReadSession(d, tarTestOptions(t, false, 1024))
+			require.NoError(t, err)
+			source, err := session.Source(ReadRequest{Path: files[3].Path, Storage: files[3].Storage})
+			require.NoError(t, err)
+			reader, err := source.Content.Open(context.Background())
+			require.Nil(t, reader)
+			require.ErrorIs(t, err, ErrReadUnavailable)
+			require.NotErrorIs(t, err, acp.ErrMemberSettled)
+			require.ErrorContains(t, err, "member locator")
+			require.Equal(t, tc.trace, d.trace)
+
+			// The stopped lane issues no further command.
+			next, err := session.Source(ReadRequest{Path: files[0].Path, Storage: files[0].Storage})
+			require.NoError(t, err)
+			_, err = next.Content.Open(context.Background())
+			require.ErrorIs(t, err, ErrReadUnavailable)
+			require.Equal(t, tc.trace, d.trace)
+			require.NoError(t, finalizeErr(session.Finalize(context.Background(), nil)))
+		})
+	}
+}
+
+func TestTarOffsetsCountEarlierTapeFilesFromBOT(t *testing.T) {
+	// A two-record Tape file 0 shifts every later offset by its bytes and every object by its records.
+	d, options, members := tarPositionFixture(t, false, 1024, []tarPositionMember{{name: "a", data: []byte("a")}, {name: "b", data: bytes.Repeat([]byte("b"), 1500)}})
+	d.records = append([]tarTestRecord{{data: make([]byte, 1024)}, {data: make([]byte, 1024)}}, d.records...)
+	session, err := newTarTestReadSession(d, options)
+	require.NoError(t, err)
+	var entries []*InventoryEntry
+	require.NoError(t, session.WalkInventory(context.Background(), func(entry *InventoryEntry) error { entries = append(entries, entry); return nil }))
+	require.Len(t, entries, 2)
+	for index, entry := range entries {
+		require.True(t, proto.Equal(tarStorage(1, 2048+members[index].start, 2048+members[index].end), entry.Storage))
+	}
+
+	// The second member's record is the fourth after Tape file 0's two records and filemark.
+	readPositionMember(t, session, ReadRequest{Path: entries[1].Path, Storage: entries[1].Storage}, members[1].data)
+	require.Equal(t, []uint64{4}, d.locates)
+	require.Zero(t, d.observations)
+}
+
 func TestTarReadPositionFailureStopsUnstartedSources(t *testing.T) {
-	for _, kind := range []string{"LOCATE rejection", "read error", "mixed observation failure"} {
+	for _, kind := range []string{"LOCATE rejection", "read error"} {
 		t.Run(kind, func(t *testing.T) {
 			// Rejected motion is Session-wide unavailability, not fabricated uncertainty or file corruption.
-			d, options, members := tarPositionFixture(t, false, []int{512}, []tarPositionMember{{name: "file", data: bytes.Repeat([]byte("x"), 1200)}})
+			d, options, members := tarPositionFixture(t, false, 512, []tarPositionMember{
+				{name: "before", data: bytes.Repeat([]byte("p"), 1200)}, {name: "file", data: bytes.Repeat([]byte("x"), 1200)}})
 			cause := errors.New("injected reader failure")
 			switch kind {
 			case "LOCATE rejection":
@@ -314,14 +451,12 @@ func TestTarReadPositionFailureStopsUnstartedSources(t *testing.T) {
 			case "read error":
 				d.readFailure = 2
 				d.readErr = cause
-			case "mixed observation failure":
-				d.positionErr = errors.Join(tape.ErrUnsupported, cause)
 			}
-			session, err := NewTarReadSession(d, options)
+			session, err := newTarTestReadSession(d, options)
 			if err != nil {
 				t.Fatal(err)
 			}
-			source, err := session.Source(tarPositionRequest(t, d, members[0]))
+			source, err := session.Source(tarPositionRequest(members[1]))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -335,7 +470,7 @@ func TestTarReadPositionFailureStopsUnstartedSources(t *testing.T) {
 					t.Fatalf("Close error=%v", closeErr)
 				}
 			}
-			if !errors.Is(err, cause) || errors.Is(err, tape.ErrUncertain) {
+			if !errors.Is(err, cause) || errors.Is(err, tape.ErrUncertain) || errors.Is(err, acp.ErrMemberSettled) {
 				t.Fatalf("first failure=%v", err)
 			}
 			if kind == "LOCATE rejection" && !errors.Is(err, ErrReadUnavailable) {
@@ -343,12 +478,13 @@ func TestTarReadPositionFailureStopsUnstartedSources(t *testing.T) {
 			}
 
 			// Reopening an unstarted source preserves the cause and emits no query, motion or data command.
-			commands := d.reads + d.rewinds + d.spaces + d.observations + len(d.locates)
+			commands := tarCommands(d)
 			_, nextErr := source.Content.Open(context.Background())
-			if !errors.Is(nextErr, ErrReadUnavailable) || !errors.Is(nextErr, cause) || d.reads+d.rewinds+d.spaces+d.observations+len(d.locates) != commands {
+			if !errors.Is(nextErr, ErrReadUnavailable) || !errors.Is(nextErr, cause) || errors.Is(nextErr, acp.ErrMemberSettled) ||
+				tarCommands(d) != commands {
 				t.Fatalf("next error=%v", nextErr)
 			}
-			if err := session.Finalize(context.Background(), nil); err != nil || d.cleanup != 1 {
+			if err := finalizeErr(session.Finalize(context.Background(), nil)); err != nil || d.cleanup != 1 {
 				t.Fatalf("known cleanup error=%v", err)
 			}
 		})
@@ -363,160 +499,308 @@ func TestTarReadPositionCommandFailureScope(t *testing.T) {
 	}{
 		{name: "no medium", sense: tape.Sense{Key: 2, ASC: 0x3a}, unavailable: true},
 		{name: "not ready", sense: tape.Sense{Key: 2, ASC: 4}, unavailable: true},
+		{name: "hardware error", sense: tape.Sense{Key: 4, ASC: 0x44}, unavailable: true},
 		{name: "medium error", sense: tape.Sense{Key: 3, ASC: 0x11}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			// Device-wide rejection stops the lane; an actual medium fault remains the first member observation.
-			d, options, members := tarPositionFixture(t, false, []int{512}, []tarPositionMember{{name: "file", data: []byte("saved")}})
-			cause := &tape.CommandError{Response: tape.Response{Completed: true, Status: 2}, Sense: test.sense}
+			// Device-wide rejection stops the lane; a medium fault in the header record ends only that member.
+			d, options, members := tarPositionFixture(t, false, 512, []tarPositionMember{{name: "file", data: []byte("saved")}})
+			cause := tarCommandError(test.sense)
 			d.readFailure, d.readErr = 1, cause
-			session, err := NewTarReadSession(d, options)
+			session, err := newTarTestReadSession(d, options)
 			if err != nil {
 				t.Fatal(err)
 			}
-			source, err := session.Source(tarPositionRequest(t, d, members[0]))
+			source, err := session.Source(tarPositionRequest(members[0]))
 			if err != nil {
 				t.Fatal(err)
 			}
 			reader, err := source.Content.Open(context.Background())
-			if reader != nil || !errors.Is(err, cause) || errors.Is(err, ErrReadUnavailable) != test.unavailable || errors.Is(err, tape.ErrUncertain) {
+			// Only the member-only medium error lets ACP keep admitting later members.
+			if reader != nil || !errors.Is(err, cause) || errors.Is(err, ErrReadUnavailable) != test.unavailable || errors.Is(err, tape.ErrUncertain) ||
+				errors.Is(err, acp.ErrMemberSettled) == test.unavailable || tape.IsMediumError(err) == test.unavailable {
 				t.Fatalf("first READ failure=%v reader=%v", err, reader)
 			}
 
-			// No unstarted source may retry after either failure, and known cleanup remains independent.
-			commands := d.reads + d.rewinds + d.spaces + d.observations + len(d.locates)
-			_, err = source.Content.Open(context.Background())
-			if !errors.Is(err, ErrReadUnavailable) || !errors.Is(err, cause) || d.reads+d.rewinds+d.spaces+d.observations+len(d.locates) != commands {
-				t.Fatalf("stopped lane issued a command: %v", err)
+			// A stopped lane issues no further command; after a medium error the next Open locates the member.
+			commands := tarCommands(d)
+			if test.unavailable {
+				_, err = source.Content.Open(context.Background())
+				if !errors.Is(err, ErrReadUnavailable) || !errors.Is(err, cause) || errors.Is(err, acp.ErrMemberSettled) ||
+					tarCommands(d) != commands {
+					t.Fatalf("stopped lane issued a command: %v", err)
+				}
+			} else {
+				readPositionMember(t, session, tarPositionRequest(members[0]), members[0].data)
+				if len(d.locates) != 1 || d.locates[0] != 1 || d.rewinds+d.spaces != 0 {
+					t.Fatalf("medium error retry locates=%v rewinds=%d spaces=%d", d.locates, d.rewinds, d.spaces)
+				}
 			}
-			if err := session.Finalize(context.Background(), nil); err != nil || d.cleanup != 1 {
+			if err := finalizeErr(session.Finalize(context.Background(), nil)); err != nil || d.cleanup != 1 {
 				t.Fatalf("known cleanup error=%v", err)
 			}
 		})
 	}
 }
 
-func TestTarReadPositionRejectsActualRecordBoundsAndEnd(t *testing.T) {
-	for _, kind := range []string{"header outside short record", "wrong path", "wrong end"} {
+// tarCommandError returns what tape.Records reports for a failed READ with this current sense:
+// a MEDIUM ERROR is the qualified known failure, and every other sense stays a command error.
+func tarCommandError(sense tape.Sense) error {
+	err := error(&tape.CommandError{Response: tape.Response{Completed: true, Status: 2}, Sense: sense})
+	if sense.Key == 3 {
+		return fmt.Errorf("%w, %w", tape.ErrMediumError, err)
+	}
+	return err
+}
+
+func tarCommands(d *tarPositionDevice) int {
+	return d.reads + d.rewinds + d.spaces + d.observations + len(d.locates)
+}
+
+func TestTarReadMediumErrorEndsOnlyItsMember(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		sense   tape.Sense
+		stopped bool
+	}{
+		// READ one holds the header; the third READ is inside the payload.
+		{name: "payload medium error", sense: tape.Sense{Key: 3, ASC: 0x11}},
+		{name: "payload hardware error", sense: tape.Sense{Key: 4, ASC: 0x44}, stopped: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			// A medium error is the member's own failure; a hardware error still stops the lane.
+			d, options, members := tarPositionFixture(t, false, 512, []tarPositionMember{
+				{name: "a", data: bytes.Repeat([]byte("a"), 1200)}, {name: "b", data: []byte("bb")}, {name: "c", data: []byte("ccc")}})
+			cause := tarCommandError(test.sense)
+			d.readFailure, d.readErr = 3, cause
+			session, err := newTarTestReadSession(d, options)
+			require.NoError(t, err)
+			source, err := session.Source(tarPositionRequest(members[0]))
+			require.NoError(t, err)
+			reader, err := source.Content.Open(context.Background())
+			require.NoError(t, err)
+			_, readErr := io.ReadAll(reader)
+			closeErr := reader.Close()
+			require.ErrorIs(t, readErr, cause)
+			require.ErrorIs(t, closeErr, cause)
+			require.Equal(t, test.stopped, errors.Is(closeErr, ErrReadUnavailable))
+			s := session.(*tarReadSession)
+			require.Equal(t, !test.stopped, errors.Is(closeErr, acp.ErrMemberSettled))
+			require.Equal(t, !test.stopped, errors.Is(readErr, acp.ErrMemberSettled))
+			require.Equal(t, !test.stopped, tape.IsMediumError(readErr))
+
+			if test.stopped {
+				require.ErrorIs(t, readErr, ErrReadUnavailable)
+				require.ErrorIs(t, s.failed, cause)
+				commands := tarCommands(d)
+				next, err := session.Source(tarPositionRequest(members[1]))
+				require.NoError(t, err)
+				_, err = next.Content.Open(context.Background())
+				require.ErrorIs(t, err, ErrReadUnavailable)
+				require.NotErrorIs(t, err, acp.ErrMemberSettled)
+				require.Equal(t, commands, tarCommands(d))
+			} else {
+				// The next member is reached only by LOCATE to the object its offset names; the third follows it.
+				require.True(t, tape.IsMediumError(closeErr))
+				require.NoError(t, s.failed)
+				require.True(t, s.readOrderDisabled)
+				locates := len(d.locates)
+				readPositionMember(t, session, tarPositionRequest(members[1]), members[1].data)
+				require.Equal(t, []uint64{tarPositionObject(options, members[1].start)}, d.locates[locates:])
+				readPositionMember(t, session, tarPositionRequest(members[2]), members[2].data)
+				require.Zero(t, d.rewinds+d.spaces)
+			}
+			require.NoError(t, finalizeErr(session.Finalize(context.Background(), nil)))
+			require.Equal(t, 1, d.cleanup)
+		})
+	}
+}
+
+func TestTarReadMediumErrorRelocation(t *testing.T) {
+	for _, kind := range []string{"SPACE from BOT without LOCATE", "LOCATE rejection"} {
 		t.Run(kind, func(t *testing.T) {
-			// Frozen locators must match actual record lengths, the local header path and exclusive end.
-			d, options, members := tarPositionFixture(t, false, []int{512}, []tarPositionMember{{name: "a", data: []byte("a")}, {name: "b", data: []byte("b")}})
-			request := tarPositionRequest(t, d, members[1])
+			// After a medium error the cursor is untrusted: the next member is reached by LOCATE when the
+			// drive offers it, otherwise by REWIND and SPACE from BOT. A failed LOCATE stops the lane.
+			d, options, members := tarPositionFixture(t, false, 512, []tarPositionMember{
+				{name: "a", data: bytes.Repeat([]byte("a"), 1200)}, {name: "b", data: []byte("bb")}})
+			medium := tarCommandError(tape.Sense{Key: 3, ASC: 0x11})
+			d.readFailure, d.readErr = 3, medium
+			if kind != "LOCATE rejection" {
+				options.Navigator = nil
+			}
+			session, err := newTarTestReadSession(d, options)
+			require.NoError(t, err)
+			source, err := session.Source(tarPositionRequest(members[0]))
+			require.NoError(t, err)
+			reader, err := source.Content.Open(context.Background())
+			require.NoError(t, err)
+			_, err = io.ReadAll(reader)
+			require.ErrorIs(t, err, medium)
+			require.ErrorIs(t, err, acp.ErrMemberSettled)
+			closeErr := reader.Close()
+			require.ErrorIs(t, closeErr, medium)
+			require.ErrorIs(t, closeErr, acp.ErrMemberSettled)
+			require.True(t, tape.IsMediumError(closeErr))
+
+			traced := len(d.trace)
+			if kind != "LOCATE rejection" {
+				// b's header record is object 5: the label filemark stops the first SPACE, four records follow.
+				readPositionMember(t, session, tarPositionRequest(members[1]), members[1].data)
+				require.Equal(t, []string{"REWIND", "SPACE 0 5 filemark=true eod=false residual=5", "SPACE 0 4", "READ 5", "READ 6"},
+					d.trace[traced:])
+				require.NoError(t, session.(*tarReadSession).failed)
+				require.NoError(t, finalizeErr(session.Finalize(context.Background(), nil)))
+				return
+			}
+			d.locateErr = tape.ErrUnsupported
+			next, err := session.Source(tarPositionRequest(members[1]))
+			require.NoError(t, err)
+			file, err := next.Content.Open(context.Background())
+			require.Nil(t, file)
+			require.ErrorIs(t, err, ErrReadUnavailable)
+			require.NotErrorIs(t, err, acp.ErrMemberSettled)
+			require.Equal(t, []string{"LOCATE 5"}, d.trace[traced:], "a failed LOCATE never falls back to SPACE")
+
+			// The failed attempt stops the lane without another command.
+			commands := tarCommands(d)
+			_, err = next.Content.Open(context.Background())
+			require.ErrorIs(t, err, ErrReadUnavailable)
+			require.Equal(t, commands, tarCommands(d))
+			require.NoError(t, finalizeErr(session.Finalize(context.Background(), nil)))
+		})
+	}
+}
+
+func TestTarReadMediumErrorWhileSkippingLocatesSelectedMember(t *testing.T) {
+	for _, rejected := range []bool{false, true} {
+		t.Run(map[bool]string{false: "located", true: "LOCATE rejection"}[rejected], func(t *testing.T) {
+			// Complete quotes choose reading through the gap; its medium error is not the selected member's.
+			d, options, members := tarPositionFixture(t, false, 4096, []tarPositionMember{
+				{name: "first", data: bytes.Repeat([]byte("a"), 3584)}, {name: "gap", data: bytes.Repeat([]byte("b"), 3584)},
+				{name: "selected", data: bytes.Repeat([]byte("c"), 3584)}})
+			options.ReadTiming, options.ReadModel = tarReadTimingFixture(), tarReadModelFixture(t, nil)
+			medium := tarCommandError(tape.Sense{Key: 3, ASC: 0x11})
+			d.readFailure, d.readErr = 2, medium
+			if rejected {
+				d.locateErr = tape.ErrUnsupported
+			}
+			session, err := newTarTestReadSession(d, options)
+			require.NoError(t, err)
+			request := tarPositionRequest(members[2])
+			if !rejected {
+				readPositionMember(t, session, request, members[2].data)
+				require.Equal(t, []uint64{3}, d.locates)
+				require.Equal(t, 3, d.reads)
+				require.NoError(t, session.(*tarReadSession).failed)
+				require.True(t, session.(*tarReadSession).readOrderDisabled)
+				return
+			}
+
+			// Without LOCATE the selected member stays unread and the lane stops.
+			source, err := session.Source(request)
+			require.NoError(t, err)
+			_, err = source.Content.Open(context.Background())
+			require.ErrorIs(t, err, ErrReadUnavailable)
+			require.NotErrorIs(t, err, acp.ErrMemberSettled)
+			require.Equal(t, []uint64{3}, d.locates)
+			require.Equal(t, 2, d.reads)
+			commands := tarCommands(d)
+			_, err = source.Content.Open(context.Background())
+			require.ErrorIs(t, err, ErrReadUnavailable)
+			require.Equal(t, commands, tarCommands(d))
+		})
+	}
+}
+
+func TestTarReadPositionRejectsShortRecordsAndLocatorMismatches(t *testing.T) {
+	for _, kind := range []string{"short record", "wrong path", "wrong end"} {
+		t.Run(kind, func(t *testing.T) {
+			// Records are full, and a frozen locator must match the local header path and exclusive end.
+			d, options, members := tarPositionFixture(t, false, 1024, []tarPositionMember{{name: "a", data: []byte("a")}, {name: "b", data: []byte("b")}})
+			request := tarPositionRequest(members[1])
 			locator := request.Storage.Metadata.GetTar()
 			switch kind {
-			case "header outside short record":
-				locator.Header.OffsetBytes = uint32(locator.HeaderOffsetBytes)
+			case "short record":
+				d.records[2].data = d.records[2].data[:512]
 			case "wrong path":
-				locator.Header = tarPositionAt(t, d, members[0].start)
+				locator.OffsetBytes, locator.EndOffsetBytes = members[0].start, members[0].end
+				request.Storage.Order = entity.TarStorageOrder(locator)
 			case "wrong end":
-				locator.End.OffsetBytes = 512
+				locator.EndOffsetBytes += 512
 			}
-			session, err := NewTarReadSession(d, options)
-			if err != nil {
-				t.Fatal(err)
-			}
+			session, err := newTarTestReadSession(d, options)
+			require.NoError(t, err)
 			source, err := session.Source(request)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			reader, err := source.Content.Open(context.Background())
-			if kind == "wrong end" {
-				if err != nil {
-					t.Fatal(err)
-				}
-				if _, err := io.ReadAll(reader); err != nil {
-					t.Fatal(err)
-				}
-				err = reader.Close()
-			} else if reader != nil {
-				t.Fatal("invalid header exposed payload")
+			require.Nil(t, reader)
+			require.Error(t, err)
+			if kind == "short record" {
+				require.ErrorIs(t, err, ErrReadUnavailable)
 			}
-			if err == nil {
-				t.Fatal("invalid physical locator was accepted")
-			}
-			commands := d.reads + d.rewinds + d.spaces + d.observations + len(d.locates)
+			commands := tarCommands(d)
 			_, err = source.Content.Open(context.Background())
-			if !errors.Is(err, ErrReadUnavailable) || d.reads+d.rewinds+d.spaces+d.observations+len(d.locates) != commands {
-				t.Fatalf("failed lane retried: %v", err)
-			}
+			require.ErrorIs(t, err, ErrReadUnavailable)
+			require.Equal(t, commands, tarCommands(d))
 		})
 	}
 }
 
-func TestTarReadPositionInventoryAnchors(t *testing.T) {
-	for _, unknown := range []bool{false, true} {
-		t.Run(map[bool]string{false: "exact", true: "unknown"}[unknown], func(t *testing.T) {
-			// Only qualified observed object coordinates add anchors; logical inventory remains complete without them.
-			d, options, members := tarPositionFixture(t, false, []int{700, 1300, 512}, []tarPositionMember{{name: "a", data: []byte("a")}, {name: "b", data: bytes.Repeat([]byte("b"), 800)}})
-			d.unknown = unknown
-			session, err := NewTarReadSession(d, options)
-			if err != nil {
-				t.Fatal(err)
-			}
+func TestTarReadPositionInventoryCountsOffsets(t *testing.T) {
+	for _, fixed := range []bool{false, true} {
+		t.Run(map[bool]string{false: "variable", true: "fixed"}[fixed], func(t *testing.T) {
+			// Inventory counts bytes from BOT; it records the same locators without any position query.
+			d, options, members := tarPositionFixture(t, fixed, 512, []tarPositionMember{{name: "a", data: []byte("a")}, {name: "b", data: bytes.Repeat([]byte("b"), 800)}})
+			session, err := newTarTestReadSession(d, options)
+			require.NoError(t, err)
 			var entries []*InventoryEntry
-			if err := session.WalkInventory(context.Background(), func(entry *InventoryEntry) error { entries = append(entries, entry); return nil }); err != nil {
-				t.Fatal(err)
+			require.NoError(t, session.WalkInventory(context.Background(), func(entry *InventoryEntry) error { entries = append(entries, entry); return nil }))
+			require.Len(t, entries, len(members))
+			for index, entry := range entries {
+				require.NoError(t, entity.ValidateTarMetadata(entry.Storage.Metadata.GetTar()))
+				require.True(t, proto.Equal(tarPositionRequest(members[index]).Storage, entry.Storage))
 			}
-			if len(entries) != len(members) {
-				t.Fatalf("entries=%d", len(entries))
-			}
-			for i, entry := range entries {
-				locator := entry.Storage.Metadata.GetTar()
-				if err := entity.ValidateTarMetadata(locator, uint32(options.Mode.MaximumBytes)); err != nil {
-					t.Fatal(err)
-				}
-				if unknown {
-					if locator.Header != nil || locator.End != nil {
-						t.Fatal("unknown address emitted anchors")
-					}
-					continue
-				}
-				expected := tarPositionRequest(t, d, members[i]).Storage.Metadata.GetTar()
-				if !proto.Equal(locator, expected) {
-					t.Fatalf("locator=%v expected=%v", locator, expected)
-				}
-			}
+			require.Zero(t, d.observations)
+			require.Equal(t, 1, d.rewinds)
 		})
 	}
 }
 
-func TestTarReadPositionUnknownObjectKeepsExactFileOrdinal(t *testing.T) {
-	// Unknown object flags invalidate garbage partition/object fields, but not an independently exact file ID.
-	d, options, _ := tarPositionFixture(t, false, []int{1024}, []tarPositionMember{{name: "a", data: []byte("a")}})
-	d.reported = &tape.Position{Partition: math.MaxUint32, Object: math.MaxUint64, File: 2, FileKnown: true}
-	session, err := NewTarReadSession(d, options)
-	if err != nil {
-		t.Fatal(err)
+func TestTarTapeFilesNumberFromZeroAtBOT(t *testing.T) {
+	// The first Tape file starts at BOT with no label before it: it is Tape file 0 at byte 0, object
+	// 0, and the next one follows its filemark.
+	d := &tarPositionDevice{tarTestDevice: &tarTestDevice{}, bits: 64}
+	var files []*CompletedFile
+	for file := uint64(0); file < 2; file++ {
+		options := tarTestOptions(t, false, 1024)
+		options.TapeFile = file
+		_, options.Offset = d.fileStart(file)
+		s, err := newTarTestWriteSession(d.tarTestDevice, options)
+		require.NoError(t, err)
+		writeTarTestMember(t, s, fmt.Sprintf("m%d", file), bytes.Repeat([]byte{byte('a' + file)}, 1500), nil)
+		result, err := s.Finalize(context.Background(), nil)
+		require.NoError(t, err)
+		files = append(files, tarTestCompleted(t, s, result)...)
 	}
-	emitted := 0
-	err = session.WalkInventory(context.Background(), func(*InventoryEntry) error { emitted++; return nil })
-	if !errors.Is(err, ErrReadUnavailable) || emitted != 0 || d.reads != 0 {
-		t.Fatalf("ordinal mismatch err=%v emitted=%d reads=%d", err, emitted, d.reads)
-	}
-}
+	require.Len(t, files, 2)
+	first, second := files[0].Storage.Metadata.GetTar(), files[1].Storage.Metadata.GetTar()
+	require.Zero(t, first.TapeFile)
+	require.Zero(t, first.OffsetBytes)
+	require.EqualValues(t, 1, second.TapeFile)
+	_, secondStart := d.fileStart(1)
+	require.Equal(t, secondStart, second.OffsetBytes)
 
-func TestTarReadPositionInventoryRejectsBeginningAfterSpace(t *testing.T) {
-	// Controlled navigation to content file one cannot remain at partition beginning, even without a file count.
-	d, options, members := tarPositionFixture(t, false, []int{512}, []tarPositionMember{{name: "file", data: []byte("saved")}})
-	d.reported = &tape.Position{Beginning: true, ObjectKnown: true}
-	session, err := NewTarReadSession(d, options)
-	if err != nil {
-		t.Fatal(err)
+	// A fresh inventory rewinds to BOT and reports both Tape files; a selected read of Tape file 0
+	// needs no label before it.
+	session, err := newTarTestReadSession(d, tarTestOptions(t, false, 1024))
+	require.NoError(t, err)
+	var entries []*InventoryEntry
+	require.NoError(t, session.WalkInventory(context.Background(), func(entry *InventoryEntry) error { entries = append(entries, entry); return nil }))
+	require.Len(t, entries, 2)
+	for index, entry := range entries {
+		require.True(t, proto.Equal(files[index].Storage, entry.Storage))
 	}
-	emitted := false
-	err = session.WalkInventory(context.Background(), func(*InventoryEntry) error { emitted = true; return nil })
-	if !errors.Is(err, ErrReadUnavailable) || emitted || d.reads != 0 || d.rewinds != 1 || d.spaces != 1 {
-		t.Fatalf("contradictory inventory error=%v emitted=%t reads=%d rewinds=%d spaces=%d", err, emitted, d.reads, d.rewinds, d.spaces)
-	}
-
-	// Contradictory evidence stops later sources before any query, motion or read can retry it.
-	source, err := session.Source(tarPositionRequest(t, d, members[0]))
-	if err != nil {
-		t.Fatal(err)
-	}
-	commands := d.reads + d.rewinds + d.spaces + d.observations + len(d.locates)
-	_, err = source.Content.Open(context.Background())
-	if !errors.Is(err, ErrReadUnavailable) || d.reads+d.rewinds+d.spaces+d.observations+len(d.locates) != commands {
-		t.Fatalf("stopped inventory lane issued a command: %v", err)
-	}
+	readPositionMember(t, session, ReadRequest{Path: files[1].Path, Storage: files[1].Storage}, bytes.Repeat([]byte{'b'}, 1500))
+	readPositionMember(t, session, ReadRequest{Path: files[0].Path, Storage: files[0].Storage}, bytes.Repeat([]byte{'a'}, 1500))
+	require.NoError(t, finalizeErr(session.Finalize(context.Background(), nil)))
 }

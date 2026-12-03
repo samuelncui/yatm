@@ -20,6 +20,10 @@ database:
 # mapping setting. Adapt the scripts below to the installed LTFS environment.
 tape_devices: []
 
+# Absolute block device paths of optical drives, for example /dev/sr0, or of read-only
+# loop devices holding disc images. Leave empty without optical discs.
+disc_devices: []
+
 # working path settings
 paths:
   # to save logs and write reports
@@ -31,9 +35,6 @@ paths:
       ignore: |
         /private/
     - root: /srv/restored
-  # roots that contain already mounted offline Volumes
-  volumes:
-    - /mnt
 
 # Preview bundles are addressed by content signature. Generation options live in Settings → Preview.
 preview:
@@ -51,5 +52,24 @@ scripts:
   mount: ./scripts/mount
   # umount ltfs path
   umount: ./scripts/umount
-  # read tape barcode for restore jobs
+  # read the loaded tape barcode; used by Archive, Restore and Media inspection
   read_info: ./scripts/readinfo
+  # mount a disc read-only for reading; used only with disc_devices
+  disc_mount: ./scripts/disc_mount
+  # unmount the disc and eject it when the drive has a tray
+  disc_umount: ./scripts/disc_umount
+  # report whether the disc in a Disc device is blank and how many bytes it can take
+  disc_info: ./scripts/disc_info
+  # burn a staged directory to the blank disc as one closed ISO 9660 session
+  disc_burn: ./scripts/disc_burn
+  # report the hard disk in DEVICE (its filesystem UUID, type, serial number, capacity); used only with volume_groups
+  volume_info: ./scripts/volume_info
+  # Script groups for Volumes on hard disks. Leave empty without Volumes. A group is recommended for
+  # the volume_info types listed; name is unique and made of letters, digits, dot, dash and underscore.
+  # format is optional: without it the group cannot format a disk.
+  volume_groups: []
+  #  - name: ext4
+  #    types: [HDD, SSD]
+  #    mount: ./scripts/volume_mount
+  #    umount: ./scripts/volume_umount
+  #    format: ./scripts/volume_format

@@ -237,12 +237,12 @@ func (s *filesService) UpdateMetadata(ctx context.Context, req *entity.UpdateFil
 		}
 		selected = append(selected, file)
 	}
-	paths, err := s.api.lib.ReadFilePaths(ctx, selected)
+	_, trashed, err := s.api.lib.ReadFilePlaces(ctx, selected)
 	if err != nil {
 		return nil, err
 	}
-	for _, logicalPath := range paths {
-		if library.IsTrashPath(logicalPath) {
+	for _, inTrash := range trashed {
+		if inTrash {
 			return nil, status.Error(codes.FailedPrecondition, "trash content cannot be annotated")
 		}
 	}

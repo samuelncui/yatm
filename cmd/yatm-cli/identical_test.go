@@ -16,8 +16,6 @@ type identicalCommandStub struct {
 	rows      *entity.ListIdenticalRowsRequest
 	positions *entity.LookupIdenticalPositionsRequest
 	close     *entity.CloseIdenticalResultRequest
-	groups    *entity.ListIdenticalGroupsRequest
-	members   *entity.ListIdenticalMembersRequest
 	merge     *entity.MergeIdenticalRequest
 	remove    *entity.RemoveFileVersionRequest
 }
@@ -40,11 +38,6 @@ func (s *identicalCommandStub) LookupIdenticalPositions(_ context.Context, reque
 func (s *identicalCommandStub) CloseIdenticalResult(_ context.Context, request *entity.CloseIdenticalResultRequest) (*entity.CloseIdenticalResultResponse, error) {
 	s.close = proto.Clone(request).(*entity.CloseIdenticalResultRequest)
 	return &entity.CloseIdenticalResultResponse{}, nil
-}
-
-func (s *identicalCommandStub) ListIdenticalGroups(_ context.Context, request *entity.ListIdenticalGroupsRequest) (*entity.ListIdenticalGroupsResponse, error) {
-	s.groups = proto.Clone(request).(*entity.ListIdenticalGroupsRequest)
-	return &entity.ListIdenticalGroupsResponse{Groups: []*entity.IdenticalGroup{{Id: "group", Fingerprint: "fingerprint", MemberCount: 3}}}, nil
 }
 
 func TestIdenticalResultCommandsUseOneFindResult(t *testing.T) {
@@ -89,38 +82,9 @@ func TestIdenticalResultCommandsUseOneFindResult(t *testing.T) {
 	require.Equal(t, exitSuccess, exit, stderr)
 	require.Equal(t, entity.IdenticalSortOrder_IDENTICAL_SORT_ORDER_ASC, service.positions.GetSortOrder())
 
-	exit, _, stderr = executeTestCLI(server.URL, "", "identical", "groups", "--result", "result", "--cursor", "later")
-	require.Equal(t, exitSuccess, exit, stderr)
-	require.Equal(t, "result", service.groups.GetResultId())
-	require.Equal(t, "later", service.groups.GetCursor())
-	require.EqualValues(t, 20, service.groups.GetLimit())
-
 	exit, _, stderr = executeTestCLI(server.URL, "", "identical", "close", "--result", "result")
 	require.Equal(t, exitSuccess, exit, stderr)
 	require.Equal(t, "result", service.close.GetResultId())
-}
-
-func TestIdenticalCLIRequiresResultForContinuation(t *testing.T) {
-	// The client must not send a cursor-only request that could start a new global Find.
-	service := &identicalCommandStub{}
-	server, _ := newGRPCWebTestServer(t, func(server *grpc.Server) {
-		entity.RegisterFilesServiceServer(server, service)
-	}, nil, nil)
-	for _, args := range [][]string{
-		{"identical", "groups", "--cursor", "next"},
-		{"identical", "members", "--group", "1", "--cursor", "next"},
-	} {
-		exit, _, stderr := executeTestCLI(server.URL, "", args...)
-		require.Equal(t, exitUsage, exit, stderr)
-		require.Contains(t, stderr, "--result")
-	}
-	require.Nil(t, service.groups)
-	require.Nil(t, service.members)
-}
-
-func (s *identicalCommandStub) ListIdenticalMembers(_ context.Context, request *entity.ListIdenticalMembersRequest) (*entity.ListIdenticalMembersResponse, error) {
-	s.members = proto.Clone(request).(*entity.ListIdenticalMembersRequest)
-	return &entity.ListIdenticalMembersResponse{Group: &entity.IdenticalGroup{Id: request.GroupId}}, nil
 }
 
 func (s *identicalCommandStub) MergeIdentical(_ context.Context, request *entity.MergeIdenticalRequest) (*entity.MergeIdenticalResponse, error) {
@@ -134,27 +98,13 @@ func (s *identicalCommandStub) RemoveVersion(_ context.Context, request *entity.
 }
 
 func TestIdenticalCommandsPreserveScopeAndMutationInputs(t *testing.T) {
-	// The public parser carries opaque group state unchanged and keeps destructive actions explicit.
+	// The public parser carries the group and fingerprint from a row listing unchanged and keeps destructive actions explicit.
 	service := &identicalCommandStub{}
 	server, _ := newGRPCWebTestServer(t, func(server *grpc.Server) {
 		entity.RegisterFilesServiceServer(server, service)
 	}, nil, nil)
 
-	exit, stdout, stderr := executeTestCLI(server.URL, "", "identical", "groups", "--result", "result", "--cursor", "groups-after", "--limit", "2")
-	require.Equal(t, exitSuccess, exit, stderr)
-	require.Contains(t, stdout, "fingerprint")
-	require.True(t, proto.Equal(&entity.ListIdenticalGroupsRequest{
-		Scope: &entity.IdenticalScope{Source: entity.IdenticalSource_IDENTICAL_SOURCE_LIBRARY}, Cursor: "groups-after", Limit: 2, ResultId: "result",
-	}, service.groups))
-
-	exit, _, stderr = executeTestCLI(server.URL, "", "identical", "members", "--source", "locations", "--root", "7", "--root", "8", "--group", "group", "--result", "result", "--cursor", "members-after", "--limit", "3")
-	require.Equal(t, exitSuccess, exit, stderr)
-	require.True(t, proto.Equal(&entity.ListIdenticalMembersRequest{
-		Scope:   &entity.IdenticalScope{Source: entity.IdenticalSource_IDENTICAL_SOURCE_LOCATIONS, Roots: []*entity.IdenticalRoot{{LocationId: 7}, {LocationId: 8}}},
-		GroupId: "group", Cursor: "members-after", Limit: 3, ResultId: "result",
-	}, service.members))
-
-	exit, stdout, stderr = executeTestCLI(server.URL, "", "identical", "merge", "--group", "group", "--fingerprint", "fingerprint", "--target-file", "9")
+	exit, stdout, stderr := executeTestCLI(server.URL, "", "identical", "merge", "--group", "group", "--fingerprint", "fingerprint", "--target-file", "9")
 	require.Equal(t, exitSuccess, exit, stderr)
 	require.Contains(t, stdout, "9")
 	require.True(t, proto.Equal(&entity.MergeIdenticalRequest{

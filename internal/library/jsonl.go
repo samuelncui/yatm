@@ -315,7 +315,7 @@ func importCatalogRecord(ctx context.Context, tx *gorm.DB, record *jsonlInputRec
 	switch record.Type {
 	case recordTypeFile:
 		file := new(File)
-		if err := decodeCatalogJSON(record.Data, file, "created_at_ns", "updated_at_ns"); err != nil {
+		if err := decodeCatalogJSON(record.Data, file, "updated_at_ns"); err != nil {
 			return err
 		}
 		if (file.ID <= 0 && file.ID != TrashFileID) || (file.Kind != entity.FileKind_FILE_KIND_REGULAR && file.Kind != entity.FileKind_FILE_KIND_DIRECTORY) {
@@ -336,7 +336,7 @@ func importCatalogRecord(ctx context.Context, tx *gorm.DB, record *jsonlInputRec
 		return tx.Create(media).Error
 	case recordTypeLocation:
 		source := new(Location)
-		if err := decodeCatalogJSON(record.Data, source, "created_at_ns", "updated_at_ns", "last_sync_at_ns"); err != nil {
+		if err := decodeCatalogJSON(record.Data, source, "created_at_ns"); err != nil {
 			return err
 		}
 		if source.ID <= 0 {
@@ -348,12 +348,12 @@ func importCatalogRecord(ctx context.Context, tx *gorm.DB, record *jsonlInputRec
 		if err := validateLocation(source); err != nil {
 			return err
 		}
-		source.LastJobID, source.LastSyncJobID, source.Revision = 0, 0, 0
+		source.Revision = 0
 		// Preserve explicit zero timestamps while retaining normal Location save hooks.
 		return tx.Session(&gorm.Session{NowFunc: func() time.Time { return time.Unix(0, 0) }}).Create(source).Error
 	case recordTypePosition:
 		value = new(Position)
-		required = []string{"mtime_ns", "written_at_ns", "checked_at_ns"}
+		required = []string{"written_at_ns"}
 	case recordTypeFileVersion:
 		value = new(FileVersion)
 		required = []string{"mtime_ns"}
@@ -365,7 +365,6 @@ func importCatalogRecord(ctx context.Context, tx *gorm.DB, record *jsonlInputRec
 		required = []string{"mtime_ns"}
 	case recordTypeTracking:
 		value = new(FileTrackingKey)
-		required = []string{"observed_at_ns"}
 	default:
 		return fmt.Errorf("unknown Library entity %q", record.Type)
 	}
@@ -382,16 +381,12 @@ func importCatalogRecord(ctx context.Context, tx *gorm.DB, record *jsonlInputRec
 		if err := entity.ValidateRelativePath(strings.TrimSuffix(row.Path, "/")); err != nil {
 			return err
 		}
-		if _, ok := entity.PositionHealth_name[int32(row.Health)]; !ok {
+		if _, ok := entity.PositionHealth_name[int32(row.HealthStatus)]; !ok {
 			return fmt.Errorf("invalid imported Position health")
 		}
-		if row.Health != entity.PositionHealth_POSITION_HEALTH_UNKNOWN && row.CheckedAtNS == 0 {
-			return fmt.Errorf("Position health observation has no check time")
+		if row.HealthDetail != nil {
+			row.HealthDetail.JobId = 0
 		}
-		if row.Health == entity.PositionHealth_POSITION_HEALTH_HEALTHY && len(row.Hash) != 32 {
-			return fmt.Errorf("healthy Position has no usable checksum baseline")
-		}
-		row.HealthJobID = 0
 	case *FileVersion:
 		if row.ID <= 0 {
 			return fmt.Errorf("FileVersion ID is required")
@@ -415,8 +410,8 @@ func validateImportedPositionStorage(ctx context.Context, tx *gorm.DB) error {
 			MediaProfile *entity.MediaProfile `gorm:"type:blob"`
 		}
 		if err := tx.WithContext(ctx).Model(&Position{}).
-			Select("positions.id, positions.path, positions.storage_order, positions.storage_metadata, "+
-				"positions.is_dir, media.profile AS media_profile").
+			Select("positions.id, positions.path, positions.storage_metadata, "+
+				"positions.stored_size, positions.is_dir, media.profile AS media_profile").
 			Joins("JOIN media ON media.id = positions.media_id").
 			Where("positions.id > ?", after).Order("positions.id").Limit(batchSize).Scan(&rows).Error; err != nil {
 			return fmt.Errorf("read imported Position storage failed, %w", err)
@@ -428,7 +423,7 @@ func validateImportedPositionStorage(ctx context.Context, tx *gorm.DB) error {
 		// The completed relationship check guarantees every row has its immutable Media profile.
 		for _, row := range rows {
 			if err := validateStorageMetadata(
-				row.MediaProfile.GetTape(), row.Path, row.StorageOrder, row.StorageMetadata, row.IsDir,
+				row.MediaProfile.GetTape(), row.StorageMetadata, row.StoredSize, row.IsDir,
 			); err != nil {
 				return fmt.Errorf("invalid imported Position storage, id=%d, %w", row.ID, err)
 			}
@@ -712,6 +707,10 @@ func insertJSONLFile(ctx context.Context, tx *gorm.DB, file *File) error {
 	tags, err := normalizeTags(file.Tags)
 	if err != nil {
 		return fmt.Errorf("validate imported File %d Tags failed, %w", file.ID, err)
+	}
+
+	if file.ID == TrashFileID {
+		file.Name = TrashName
 	}
 
 	// Insert the File identity before its dependent Tag relations.

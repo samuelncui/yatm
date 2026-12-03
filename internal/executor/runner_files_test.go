@@ -15,7 +15,7 @@ import (
 )
 
 func TestIdleRunnerFilesReleaseDescriptorsWithoutReplacingHandles(t *testing.T) {
-	exe := New(nil, nil, nil, Paths{Work: t.TempDir()}, Scripts{}, nil)
+	exe := New(nil, nil, nil, nil, Paths{Work: t.TempDir()}, Scripts{}, nil)
 	log, err := exe.NewLogWriter(context.Background(), 1)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, log.Close()) }()
@@ -58,7 +58,7 @@ func TestIdleRunnerFilesReleaseDescriptorsWithoutReplacingHandles(t *testing.T) 
 }
 
 func TestJobLogWriterSerializesWritesAndActivityChanges(t *testing.T) {
-	exe := New(nil, nil, nil, Paths{Work: t.TempDir()}, Scripts{}, nil)
+	exe := New(nil, nil, nil, nil, Paths{Work: t.TempDir()}, Scripts{}, nil)
 	writer, err := exe.NewLogWriter(context.Background(), 1)
 	require.NoError(t, err)
 	var workers sync.WaitGroup
@@ -96,7 +96,7 @@ func TestJobLogWriterSerializesWritesAndActivityChanges(t *testing.T) {
 
 func TestRunnerFilesOpenAndCloseBothBundleHandles(t *testing.T) {
 	// A published bundle supplies the state database the runner opens beside its log.
-	exe := New(nil, nil, nil, Paths{Work: t.TempDir()}, Scripts{}, nil)
+	exe := New(nil, nil, nil, nil, Paths{Work: t.TempDir()}, Scripts{}, nil)
 	dir := exe.jobWorkPath(1)
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "state.db"), nil, 0o644))

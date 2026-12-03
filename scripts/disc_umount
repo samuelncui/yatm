@@ -1,0 +1,10 @@
+#!/bin/sh
+# Unmount the disc mounted by disc_mount; eject it for the next disc when the drive has a tray.
+# YATM also runs this after a failed mount, so a mount point that is not mounted counts as unmounted.
+set -eu
+command -v findmnt >/dev/null
+
+if findmnt --mountpoint "${MOUNT_POINT}" >/dev/null; then
+    umount "${MOUNT_POINT}"
+fi
+eject "${DEVICE}" || echo "eject skipped: ${DEVICE}" >&2

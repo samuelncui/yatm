@@ -104,10 +104,9 @@ func TestIdenticalResultsOutliveConstructionContext(t *testing.T) {
 		cancel()
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, snapshot.Close()) })
-		groups, err := snapshot.Groups("", 10)
+		group, err := snapshot.Group("1")
 		require.NoError(t, err)
-		require.Len(t, groups.Groups, 1)
-		require.EqualValues(t, 2, groups.Groups[0].Count)
+		require.EqualValues(t, 2, group.Count)
 
 		// Explicit release closes the pool and removes only this retained result's directory.
 		pool, err := snapshot.db.DB()

@@ -2,7 +2,6 @@ package library
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"testing"
 
@@ -90,21 +89,15 @@ func TestFileStatusFactsAndOriginalDuplicates(t *testing.T) {
 
 func TestRestorableStatusMatchesPreparation(t *testing.T) {
 	for _, test := range []struct {
-		name       string
-		health     entity.PositionHealth
-		conflict   bool
-		noMedia    bool
-		noBaseline bool
-		want       bool
+		name   string
+		health entity.PositionHealth
+		want   bool
 	}{
-		{name: "unchecked", want: true},
-		{name: "old successful check", health: entity.PositionHealth_POSITION_HEALTH_HEALTHY, want: true},
+		{name: "just written", want: true},
+		{name: "successful check", health: entity.PositionHealth_POSITION_HEALTH_HEALTHY, want: true},
 		{name: "damaged", health: entity.PositionHealth_POSITION_HEALTH_DAMAGED},
 		{name: "missing", health: entity.PositionHealth_POSITION_HEALTH_MISSING},
 		{name: "unreadable", health: entity.PositionHealth_POSITION_HEALTH_UNREADABLE},
-		{name: "conflicting eligible copy", conflict: true},
-		{name: "unregistered media", noMedia: true},
-		{name: "incomplete baseline", noBaseline: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -112,23 +105,14 @@ func TestRestorableStatusMatchesPreparation(t *testing.T) {
 			file := &File{Name: "document"}
 			createFileRows(t, db, file)
 			location := locationTestSource(t, lib)
-			hash := sha256.Sum256([]byte("content"))
-			version := &FileVersion{FileID: file.ID, Signature: []byte("opaque"), Hash: hash[:], Size: 7}
-			if test.noBaseline {
-				version.Hash = nil
-			}
+			version := &FileVersion{FileID: file.ID, Signature: testSignature(t, make([]byte, 32), 7), Size: 7}
 			require.NoError(t, db.Create(version).Error)
-			require.NoError(t, db.Create(&FileLocation{FileID: file.ID, LocationID: location.ID, Path: "document", Signature: version.Signature, Hash: version.Hash, Size: version.Size}).Error)
-			if !test.noMedia {
-				_, err := lib.CreateMedia(ctx, &Media{ID: 1, Kind: entity.MediaKind_MEDIA_KIND_VOLUME,
-					Identity: "11111111-1111-1111-1111-111111111111", Profile: (&entity.VolumeMediaProfile{Type: entity.VolumeType_VOLUME_TYPE_HDD}).Pack()})
-				require.NoError(t, err)
-			}
-			require.NoError(t, db.Create(&Position{MediaID: 1, Path: "saved", Signature: version.Signature, Hash: hash[:],
-				Size: 7, Health: test.health, CheckedAtNS: 1}).Error)
-			if test.conflict {
-				require.NoError(t, db.Create(&Position{MediaID: 1, Path: "conflicting", Signature: version.Signature, Hash: hash[:], Size: 8}).Error)
-			}
+			require.NoError(t, db.Create(&FileLocation{FileID: file.ID, LocationID: location.ID, Path: "document", Signature: version.Signature, Size: version.Size}).Error)
+			_, err := lib.CreateMedia(ctx, &Media{ID: 1, Kind: entity.MediaKind_MEDIA_KIND_VOLUME,
+				Identity: "11111111-1111-1111-1111-111111111111", Profile: entity.NewVolumeProfile("", false)})
+			require.NoError(t, err)
+			require.NoError(t, db.Create(&Position{MediaID: 1, Path: "saved", Signature: version.Signature, HealthStatus: test.health, HealthDetail: &entity.PositionHealthDetail{CheckedAtNs: 1},
+				Size: 7}).Error)
 			facts, err := lib.ReadFileFacts(ctx, []int64{file.ID}, false, true)
 			require.NoError(t, err)
 			status := facts[file.ID]
@@ -148,15 +132,14 @@ func TestStatusRetainsOlderRestorableVersion(t *testing.T) {
 	one, two := &File{Name: "one"}, &File{Name: "two"}
 	createFileRows(t, db, one, two)
 	media, err := lib.CreateMedia(ctx, &Media{Kind: entity.MediaKind_MEDIA_KIND_VOLUME,
-		Identity: "11111111-1111-1111-1111-111111111111", Profile: (&entity.VolumeMediaProfile{Type: entity.VolumeType_VOLUME_TYPE_HDD}).Pack()})
+		Identity: "11111111-1111-1111-1111-111111111111", Profile: entity.NewVolumeProfile("", false)})
 	require.NoError(t, err)
-	hash := sha256.Sum256([]byte("content"))
 	old, latest := int64(1), int64(2)
 	for _, file := range []*File{one, two} {
-		require.NoError(t, db.Create(&FileVersion{FileID: file.ID, Signature: []byte("shared"), Hash: hash[:], Size: 7, LastArchivedAtNS: &old}).Error)
-		require.NoError(t, db.Create(&FileVersion{FileID: file.ID, Signature: []byte("lost"), Hash: hash[:], Size: 7, LastArchivedAtNS: &latest}).Error)
+		require.NoError(t, db.Create(&FileVersion{FileID: file.ID, Signature: []byte("shared"), Size: 7, LastArchivedAtNS: &old}).Error)
+		require.NoError(t, db.Create(&FileVersion{FileID: file.ID, Signature: []byte("lost"), Size: 7, LastArchivedAtNS: &latest}).Error)
 	}
-	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "shared", Signature: []byte("shared"), Hash: hash[:], Size: 7}).Error)
+	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "shared", Signature: []byte("shared"), Size: 7}).Error)
 	facts, err := lib.ReadFileFacts(ctx, []int64{one.ID, two.ID}, false, true)
 	require.NoError(t, err)
 	for _, file := range []*File{one, two} {

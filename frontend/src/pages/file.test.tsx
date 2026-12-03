@@ -159,7 +159,7 @@ vi.mock("@/api", () => ({
   restoreJobCli: { create: restoreCreate },
   fileBase: "/files",
   MODE_DIR: 2147483648n,
-  Root: { id: "0", name: "Root", isDir: true },
+  Root: { id: "0", operationReference: { target: { oneofKind: "fileId" as const, fileId: 0n } }, name: "Root", isDir: true },
   convertSearchResults: (results: any[]) =>
     results.map((result) => ({
       ...convert(result.file),
@@ -211,6 +211,7 @@ import { useFileBrowser } from "@/components/use-file-browser";
 import type { LibraryFileData } from "@/api";
 import { libraryLayouts } from "@/pages/routes";
 import {
+  EntryKind,
   FileKind,
   FileOperationKind,
   FileScope,
@@ -313,7 +314,7 @@ it.each([RenameFileAction, CutFilesAction, EditFileMetadataAction, AddToArchiveL
   async (action) => {
     const { result } = renderHook(() => useFileBrowser(createRef<FileBrowserHandle>(), "missing-capability", vi.fn(), undefined, vi.fn()));
     await waitFor(() => expect(fileGet).toHaveBeenCalled());
-    const file = { id: "8", name: "file.txt" };
+    const file = { id: "8", operationReference: { target: { oneofKind: "fileId" as const, fileId: 8n } }, name: "file.txt" };
     const configured = result.current.browserProps.fileActions.find((value) => value.id === action.id);
     expect(configured && "fileFilter" in configured && configured.fileFilter?.(file)).toBe(false);
     fileGet.mockClear();
@@ -322,6 +323,33 @@ it.each([RenameFileAction, CutFilesAction, EditFileMetadataAction, AddToArchiveL
     expect(fileGet).not.toHaveBeenCalled();
   },
 );
+
+it("offers no rename for a row whose folder accepts no entries, as inside Trash", async () => {
+  const trash = {
+    reference: { target: { oneofKind: "fileId" as const, fileId: -1n } },
+    name: ".trash",
+    path: ".trash",
+    kind: EntryKind.DIRECTORY,
+    operations: [],
+  };
+  listBatches.current = async function* () {
+    yield ListFilesResponse.create({ entries: [], totalEntryCount: 0n, scope: FileScope.ALL, directory: trash, breadcrumbs: [trash] });
+  };
+  const { result } = renderHook(() => useFileBrowser(createRef<FileBrowserHandle>(), "trash-rename", vi.fn(), undefined, vi.fn()));
+  await waitFor(() => expect(result.current.total).toBe(0n));
+  const file = {
+    id: "8",
+    operationReference: { target: { oneofKind: "fileId" as const, fileId: 8n } },
+    name: "file.txt",
+    allowedOperations: [FileOperationKind.MOVE, FileOperationKind.REMOVE],
+  };
+  const rename = result.current.browserProps.fileActions.find((value) => value.id === RenameFileAction.id);
+  expect(rename && "fileFilter" in rename && rename.fileFilter?.(file)).toBe(false);
+  fileGet.mockClear();
+  act(() => result.current.browserProps.onFileAction({ id: RenameFileAction.id, state: { selectedFilesForAction: [file] } } as any));
+  expect(execute).not.toHaveBeenCalled();
+  expect(fileGet).not.toHaveBeenCalled();
+});
 
 it.each([
   ["archive", AddToArchiveListAction],
@@ -340,8 +368,8 @@ it.each([
   );
   const observedRoute = vi.fn();
   const files = [
-    { id: "7", name: "one.jpg", isRegularFile: true, allowedOperations: [FileOperationKind.ARCHIVE] },
-    { id: "8", name: "two.jpg", isRegularFile: true, allowedOperations: [FileOperationKind.ARCHIVE] },
+    { id: "7", libraryFileID: 7n, name: "one.jpg", isRegularFile: true, allowedOperations: [FileOperationKind.ARCHIVE] },
+    { id: "8", libraryFileID: 8n, name: "two.jpg", isRegularFile: true, allowedOperations: [FileOperationKind.ARCHIVE] },
   ];
   function Harness() {
     observedRoute(useLocation().pathname);
@@ -411,8 +439,15 @@ it("rejects a drop on a directory without a writable capability before fetching 
     result.current.browserProps.onFileAction({
       id: ChonkyActions.MoveFiles.id,
       payload: {
-        files: [{ id: "8", name: "file.txt", allowedOperations: [FileOperationKind.MOVE] }],
-        destination: { id: "9", name: "Trash", isDir: true },
+        files: [
+          {
+            id: "8",
+            operationReference: { target: { oneofKind: "fileId" as const, fileId: 8n } },
+            name: "file.txt",
+            allowedOperations: [FileOperationKind.MOVE],
+          },
+        ],
+        destination: { id: "9", operationReference: { target: { oneofKind: "fileId" as const, fileId: 9n } }, name: "Trash", isDir: true },
       },
     } as any),
   );
@@ -476,6 +511,111 @@ it.each([true, false])("submits a Location Trash move without a Library referenc
   if (confirmRemove) expect(screen.getByRole("button", { name: "Working…" })).toBeDisabled();
   await act(async () => finish());
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+describe("deleting from the Library Trash", () => {
+  const trashed = (id: string, name: string, inLibraryTrash = true) => ({
+    id,
+    operationReference: { target: { oneofKind: "fileId" as const, fileId: BigInt(id) } },
+    name,
+    allowedOperations: [FileOperationKind.MOVE, FileOperationKind.REMOVE],
+    ...(inLibraryTrash ? { inLibraryTrash: true } : {}),
+  });
+  const deleteWith = (files: unknown[], confirmRemove: boolean) => {
+    const start = vi.fn().mockResolvedValue(undefined);
+    const operations: FileOperations = { clipboard: undefined, startKeep: vi.fn(), start, setClipboard: vi.fn(), paste: vi.fn() };
+    function Page() {
+      const browser = useFileBrowser(createRef<FileBrowserHandle>(), "trash-pane", vi.fn(), vi.fn(), vi.fn(), undefined, undefined, FileScope.ALL, {
+        operations,
+        confirmRemove,
+      });
+      return (
+        <>
+          <button
+            onClick={() =>
+              browser.browserProps.onFileAction({ id: ChonkyActions.DeleteFiles.id, state: { selectedFilesForAction: files } } as ChonkyFileActionData)
+            }
+          >
+            Delete selection
+          </button>
+          {browser.dialog}
+        </>
+      );
+    }
+    render(
+      <MemoryRouter>
+        <Page />
+      </MemoryRouter>,
+    );
+    return { start };
+  };
+
+  it.each([true, false])("runs a dry run, states its counts and deletes only after confirmation (confirmation setting %s)", async (confirmRemove) => {
+    execute.mockImplementation(() => ({
+      responses: (async function* () {
+        yield operationResponse({ summary: { completed: true, dryrun: true, fileCount: 3n, directoryCount: 1n, versionCount: 5n } });
+      })(),
+    }));
+    const { start } = deleteWith([trashed("7", "old.txt"), trashed("8", "docs")], confirmRemove);
+    await userEvent.click(screen.getByRole("button", { name: "Delete selection" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete permanently?" });
+    expect(execute).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ dryrun: true, permanent: true, sources: [expect.anything(), expect.anything()] }),
+      expect.anything(),
+    );
+    expect(dialog).toHaveTextContent("3 files, 1 folder and 5 saved versions will be deleted permanently. This cannot be undone.");
+    expect(start).not.toHaveBeenCalled();
+
+    await userEvent.click(within(dialog).getByRole("button", { name: "Delete permanently" }));
+    await waitFor(() =>
+      expect(start).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          kind: FileOperationKind.REMOVE,
+          sources: [{ target: { oneofKind: "fileId", fileId: 7n } }, { target: { oneofKind: "fileId", fileId: 8n } }],
+        }),
+        true,
+      ),
+    );
+  });
+
+  it("deletes nothing when the dialog is cancelled or the dry run fails", async () => {
+    execute.mockImplementation(() => ({
+      responses: (async function* () {
+        yield operationResponse({ summary: { completed: true, dryrun: true, fileCount: 1n } });
+      })(),
+    }));
+    const { start } = deleteWith([trashed("7", "old.txt")], true);
+    await userEvent.click(screen.getByRole("button", { name: "Delete selection" }));
+    await userEvent.click(within(await screen.findByRole("dialog", { name: "Delete permanently?" })).getByRole("button", { name: "Cancel" }));
+    expect(start).not.toHaveBeenCalled();
+
+    execute.mockImplementation(() => ({
+      responses: (async function* () {
+        yield operationResponse({ entry: { sourcePath: "old.txt", error: "plan failed" } });
+      })(),
+    }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete selection" }));
+    await waitFor(() => expect(toastError).toHaveBeenCalled());
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("refuses a selection that mixes Trash entries with others before any request", async () => {
+    const { start } = deleteWith([trashed("7", "old.txt"), trashed("9", "live.txt", false)], true);
+    await userEvent.click(screen.getByRole("button", { name: "Delete selection" }));
+    expect(toastInfo).toHaveBeenCalledWith("Select items inside Trash or items outside it, not both.");
+    expect(execute).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("keeps the ordinary Library Delete a move to Trash", async () => {
+    const { start } = deleteWith([trashed("9", "live.txt", false)], false);
+    await userEvent.click(screen.getByRole("button", { name: "Delete selection" }));
+    await waitFor(() => expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: FileOperationKind.REMOVE })));
+    expect(start.mock.calls[0]).toHaveLength(1);
+    expect(execute).not.toHaveBeenCalled();
+  });
 });
 
 beforeEach(() => {
@@ -569,7 +709,9 @@ it.each(["library", "location"] as const)("publishes an entered %s directory in 
   let reply!: (value: any) => void;
   list.mockReturnValueOnce({ response: new Promise((resolve) => (reply = resolve)) });
   const folder =
-    source === "library" ? { id: "7", name: "Subfolder", isDir: true } : { id: "location:camera", name: "camera", isDir: true, physicalPath: "camera/" };
+    source === "library"
+      ? { id: "7", operationReference: { target: { oneofKind: "fileId" as const, fileId: 7n } }, name: "Subfolder", isDir: true }
+      : { id: "location:camera", name: "camera", isDir: true, physicalPath: "camera/" };
   act(() => {
     result.current.browserProps.onFileAction({
       id: ChonkyActions.OpenFiles.id,
@@ -593,7 +735,7 @@ it("folds the breadcrumb back to an opened Library ancestor before its page arri
   const { result } = renderHook(() => useFileBrowser(createRef<FileBrowserHandle>(), "ancestor-pane", vi.fn(), vi.fn(), locateOther));
   await waitFor(() => expect(list).toHaveBeenCalled());
   await waitFor(() => expect(result.current.listProps.loading).toBeUndefined());
-  const open = (file: { id: string; name: string; isDir: boolean }) =>
+  const open = (file: { id: string; operationReference?: unknown; name: string; isDir: boolean }) =>
     act(() => {
       result.current.browserProps.onFileAction({
         id: ChonkyActions.OpenFiles.id,
@@ -602,12 +744,12 @@ it("folds the breadcrumb back to an opened Library ancestor before its page arri
     });
 
   list.mockReturnValueOnce({ response: Promise.resolve({ children: [File.create({ id: 8n, parentId: 7n, name: "child.txt" })] }) });
-  open({ id: "7", name: "Subfolder", isDir: true });
+  open({ id: "7", operationReference: { target: { oneofKind: "fileId" as const, fileId: 7n } }, name: "Subfolder", isDir: true });
   await waitFor(() => expect(result.current.browserProps.folderChain?.map((file) => file?.id)).toEqual(["0", "7"]));
 
   let reply!: (value: any) => void;
   list.mockReturnValueOnce({ response: new Promise((resolve) => (reply = resolve)) });
-  open({ id: "0", name: "Library", isDir: true });
+  open({ id: "0", operationReference: { target: { oneofKind: "fileId" as const, fileId: 0n } }, name: "Library", isDir: true });
   expect(result.current.browserProps.folderChain?.map((file) => file?.id)).toEqual(["0"]);
   expect(result.current.listProps.reading).toBe(true);
   expect(result.current.listProps.loading).toBeUndefined();
@@ -621,7 +763,14 @@ describe("Library action dialogs", () => {
     const ref = createRef<FileBrowserHandle>();
     const Harness = () => {
       const browser = useFileBrowser(ref, "action-dialog", refreshAll, () => {}, locateOther);
-      const selected = [{ id: "8", name: "target.txt", allowedOperations: [FileOperationKind.MOVE, FileOperationKind.REMOVE] }];
+      const selected = [
+        {
+          id: "8",
+          operationReference: { target: { oneofKind: "fileId" as const, fileId: 8n } },
+          name: "target.txt",
+          allowedOperations: [FileOperationKind.MOVE, FileOperationKind.REMOVE],
+        },
+      ];
       return (
         <>
           <button onClick={() => browser.browserProps.onFileAction({ id: actionID, state: { selectedFilesForAction: selected } } as any)}>Request</button>
@@ -679,7 +828,7 @@ describe("Library action dialogs", () => {
     expect(execute).not.toHaveBeenCalled();
     await userEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
     expect(execute).toHaveBeenCalledExactlyOnceWith(
-      { sources: [{ target: { oneofKind: "fileId", fileId: 8n } }], dryrun: false },
+      { sources: [{ target: { oneofKind: "fileId", fileId: 8n } }], dryrun: false, permanent: false },
       { abort: expect.any(AbortSignal) },
     );
   });
@@ -711,7 +860,17 @@ describe.each(["library", "location"])("shared %s organization", (scope) => {
         operations,
         confirmRemove: true,
       });
-      const selected = scope === "library" ? [{ id: "8", name: "target.txt", allowedOperations: [FileOperationKind.MOVE] }] : browser.files.filter(Boolean);
+      const selected =
+        scope === "library"
+          ? [
+              {
+                id: "8",
+                operationReference: { target: { oneofKind: "fileId" as const, fileId: 8n } },
+                name: "target.txt",
+                allowedOperations: [FileOperationKind.MOVE],
+              },
+            ]
+          : browser.files.filter(Boolean);
       return (
         <>
           <button
@@ -1348,7 +1507,14 @@ describe("Library file browser search", () => {
     );
     await waitFor(() => expect(locationEntries).toHaveBeenCalled());
     locationEntries.mockClear();
-    await act(async () => result.current.locate({ id: "8", parentId: "3", name: "target.txt" } as LibraryFileData));
+    await act(async () =>
+      result.current.locate({
+        id: "8",
+        operationReference: { target: { oneofKind: "fileId" as const, fileId: 8n } },
+        parentId: "3",
+        name: "target.txt",
+      } as unknown as LibraryFileData),
+    );
     await waitFor(() => expect(result.current.files[0]?.id).toBe("8"));
     expect(result.current.source.kind).toBe("library");
     expect(locationEntries).not.toHaveBeenCalled();
@@ -1602,6 +1768,7 @@ describe("Library file browser search", () => {
     await act(async () => {
       await result.current.locate({
         id: "8",
+        operationReference: { target: { oneofKind: "fileId" as const, fileId: 8n } },
         name: "/dir/target.txt",
         parentId: "3",
         tags: [],
@@ -1627,12 +1794,19 @@ describe("Library file browser search", () => {
     });
     let locating!: Promise<boolean>;
     act(() => {
-      locating = result.current.locate({ id: "8", name: "target.txt" } as LibraryFileData);
+      locating = result.current.locate({
+        id: "8",
+        operationReference: { target: { oneofKind: "fileId" as const, fileId: 8n } },
+        name: "target.txt",
+      } as unknown as LibraryFileData);
     });
     await act(async () => {
       result.current.browserProps.onFileAction({
         id: ChonkyActions.OpenFiles.id,
-        payload: { targetFile: { id: "4", name: "Chosen folder", isDir: true }, files: [] },
+        payload: {
+          targetFile: { id: "4", operationReference: { target: { oneofKind: "fileId" as const, fileId: 4n } }, name: "Chosen folder", isDir: true },
+          files: [],
+        },
       } as unknown as ChonkyFileActionData);
     });
     await waitFor(() => expect(localStorage.getItem("locate-navigation:library")).toBe("4"));
@@ -1666,8 +1840,16 @@ describe("Library file browser search", () => {
     let oldLocate!: Promise<boolean>;
     let newLocate!: Promise<boolean>;
     act(() => {
-      oldLocate = result.current.locate({ id: "8", name: "old.txt" } as LibraryFileData);
-      newLocate = result.current.locate({ id: "9", name: "new.txt" } as LibraryFileData);
+      oldLocate = result.current.locate({
+        id: "8",
+        operationReference: { target: { oneofKind: "fileId" as const, fileId: 8n } },
+        name: "old.txt",
+      } as unknown as LibraryFileData);
+      newLocate = result.current.locate({
+        id: "9",
+        operationReference: { target: { oneofKind: "fileId" as const, fileId: 9n } },
+        name: "new.txt",
+      } as unknown as LibraryFileData);
     });
     const calls = fileGet.mock.calls.length;
     await act(async () => {
@@ -1726,7 +1908,10 @@ describe("Library file browser search", () => {
     act(() => {
       result.current.browserProps.onFileAction({
         id: ChonkyActions.OpenFiles.id,
-        payload: { targetFile: { id: "0", name: "Root", isDir: true }, files: [] },
+        payload: {
+          targetFile: { id: "0", operationReference: { target: { oneofKind: "fileId" as const, fileId: 0n } }, name: "Root", isDir: true },
+          files: [],
+        },
       } as unknown as ChonkyFileActionData);
     });
 
@@ -1760,10 +1945,16 @@ describe("Library file browser search", () => {
       result.current.browserProps.onFileAction({
         id: ChonkyActions.MoveFiles.id,
         payload: {
-          destination: { id: "9", name: "target", isDir: true, allowedOperations: [FileOperationKind.MKDIR] },
+          destination: {
+            id: "9",
+            operationReference: { target: { oneofKind: "fileId" as const, fileId: 9n } },
+            name: "target",
+            isDir: true,
+            allowedOperations: [FileOperationKind.MKDIR],
+          },
           files: [
-            { id: "7", name: "one", allowedOperations: [FileOperationKind.MOVE] },
-            { id: "8", name: "two", allowedOperations: [FileOperationKind.MOVE] },
+            { id: "7", operationReference: { target: { oneofKind: "fileId" as const, fileId: 7n } }, name: "one", allowedOperations: [FileOperationKind.MOVE] },
+            { id: "8", operationReference: { target: { oneofKind: "fileId" as const, fileId: 8n } }, name: "two", allowedOperations: [FileOperationKind.MOVE] },
           ],
         },
       } as unknown as ChonkyFileActionData);
@@ -1787,8 +1978,12 @@ describe("Library file browser search", () => {
     act(() =>
       result.current.browserProps.onFileAction({
         id: ChonkyActions.MoveFiles.id,
-        payload: { destination: { id: "9", name: "target", isDir: true }, files: [{ id: "8", name: "source" }], copy: true },
-      } as ChonkyFileActionData),
+        payload: {
+          destination: { id: "9", operationReference: { target: { oneofKind: "fileId" as const, fileId: 9n } }, name: "target", isDir: true },
+          files: [{ id: "8", operationReference: { target: { oneofKind: "fileId" as const, fileId: 8n } }, name: "source" }],
+          copy: true,
+        },
+      } as unknown as ChonkyFileActionData),
     );
     expect(toastError).not.toHaveBeenCalled();
     expect(execute).not.toHaveBeenCalled();

@@ -4,15 +4,31 @@ type OneofDeviceConfig interface {
 	isOneofDeviceConfig()
 }
 
+func (x *DiscDeviceSettings) isOneofDeviceConfig() {}
+
 func (x *TapeDeviceSettings) isOneofDeviceConfig() {}
 
 func (x *DeviceConfig) Unpack() OneofDeviceConfig {
 	switch param := x.Options.(type) {
+	case *DeviceConfig_Disc:
+		return param.Disc
 	case *DeviceConfig_Tape:
 		return param.Tape
 	default:
 		return nil
 	}
+}
+
+func (p *DiscDeviceSettings) Pack() *DeviceConfig {
+	return &DeviceConfig{
+		Options: &DeviceConfig_Disc{
+			Disc: p,
+		},
+	}
+}
+
+func (p *DiscDeviceSettings) ToOneof() OneofDeviceConfig {
+	return p
 }
 
 func (p *TapeDeviceSettings) Pack() *DeviceConfig {
@@ -74,6 +90,8 @@ type OneofSettingsValue interface {
 	isOneofSettingsValue()
 }
 
+func (x *CompressionSettings) isOneofSettingsValue() {}
+
 func (x *DeviceSettings) isOneofSettingsValue() {}
 
 func (x *GeneralSettings) isOneofSettingsValue() {}
@@ -86,6 +104,8 @@ func (x *PreviewSettings) isOneofSettingsValue() {}
 
 func (x *SettingsValue) Unpack() OneofSettingsValue {
 	switch param := x.Value.(type) {
+	case *SettingsValue_Compression:
+		return param.Compression
 	case *SettingsValue_Device:
 		return param.Device
 	case *SettingsValue_General:
@@ -99,6 +119,18 @@ func (x *SettingsValue) Unpack() OneofSettingsValue {
 	default:
 		return nil
 	}
+}
+
+func (p *CompressionSettings) Pack() *SettingsValue {
+	return &SettingsValue{
+		Value: &SettingsValue_Compression{
+			Compression: p,
+		},
+	}
+}
+
+func (p *CompressionSettings) ToOneof() OneofSettingsValue {
+	return p
 }
 
 func (p *DeviceSettings) Pack() *SettingsValue {

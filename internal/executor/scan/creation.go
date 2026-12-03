@@ -40,14 +40,19 @@ func (s *service) GetCreation(
 		}
 	}
 
-	// An indexed companion's item manifest cannot recover its original public selection roots.
+	// An indexed companion's item manifest cannot recover its original public selection roots, and a
+	// key given for a Tape without a record is never returned.
 	reply := &entity.GetScanJobCreationResponse{
 		Request: &entity.CreateScanJobRequest{Priority: priority, Spec: config.Spec},
+	}
+	if tape := config.Spec.GetTarget().GetProfile().GetTape(); tape.GetEncryptionKey() != "" {
+		tape.EncryptionKey = ""
+		reply.UnavailableReason = "The encryption key given for the Tape is not returned; give it again."
 	}
 	if config.IndexedInput {
 		reply.UnavailableReason = "This Scan used indexed Archive inputs and did not retain public selection roots. " +
 			"Select the sources again and review the recorded options."
-	} else if config.Spec.GetMediaId() == 0 && len(config.Spec.GetSelections()) == 0 {
+	} else if config.Spec.GetTarget() == nil && len(config.Spec.GetSelections()) == 0 {
 		reply.UnavailableReason = "The original Scan source selections are unavailable; " +
 			"select the sources again and review the options."
 	}

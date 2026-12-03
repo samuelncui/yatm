@@ -1,9 +1,134 @@
 # Devices and Tape Operations
 
-Configure Tape entries under `tape_devices` in the service configuration described in the
-[installation guide](install.md). Device names refer to entries on the server, not paths on the
+Configure Tape entries under `tape_devices` and Disc entries under `disc_devices` in the service
+configuration described in the [installation guide](install.md). Device names refer to entries on the server, not paths on the
 browser or CLI client. LTFS operations retain the configured scripts and their local helpers;
 [upgrades](migration.md#tape-script-adaptation) preserve those adapters.
+
+## Disc Devices
+
+`disc_devices` lists absolute block device paths: an optical drive such as `/dev/sr0`, or a
+read-only loop device holding a disc image. Disc devices are listed with their busy status like Tape
+devices; their only Device setting is **Read back after burning**, and they have no Calibration or
+**Device details**. The list sends no hardware commands. Each entry is leased by its configured
+path, so list each drive once (for example only `/dev/sr0`, not also `/dev/cdrom`). Tape work never
+offers or uses a Disc device.
+
+YATM identifies a disc with `scripts.disc_info`, once for each attempt that reads it, and for a burn
+once before it and once after. The
+filesystem UUID it reports is the Disc's identity. The bundled script uses `blkid` from util-linux,
+and `xorriso` for a blank or unformatted disc; both must be installed on the server.
+
+Disc devices use four scripts configured beside the Tape script keys: `scripts.disc_info` to identify
+a disc, `scripts.disc_mount` and `scripts.disc_umount` for reading, and `scripts.disc_burn` for
+[burning](#burn-a-disc). The bundled templates are [`disc_mount`](../../scripts/disc_mount),
+[`disc_umount`](../../scripts/disc_umount), [`disc_info`](../../scripts/disc_info) and
+[`disc_burn`](../../scripts/disc_burn); the burning templates need `xorriso`. Like Tape scripts they
+are user-owned adapters: YATM trusts only their exit codes and an upgrade never replaces them.
+Installation never runs them. An upgrade does not install them either; [copy them from the release](upgrade.md#new-disc-and-volume-scripts).
+
+- Both receive absolute paths in `DEVICE` and `MOUNT_POINT`; the mount script also receives
+  `DISC_FS`, `iso9660` or `udf`.
+- The mount script mounts `DEVICE` read-only at `MOUNT_POINT` with filesystem type `DISC_FS`, UTF-8
+  names and the kernel's default name tree, and exits nonzero unless that mount took effect. The
+  bundled template verifies the device, filesystem type and read-only option itself and unmounts a
+  mismatch.
+- Mount options such as `norock`, `nojoliet`, `session=` or `unhide` change the file names YATM
+  records and must not be used.
+- The unmount script exits nonzero if the unmount fails and returns only after the mount has ended. YATM also runs it after a failed mount and after every burn, once the burned disc is identified, so a mount point that is not mounted must count as unmounted rather than as a failure.
+  Ejecting is optional; the template ejects when the drive has a tray.
+- The info script receives `DEVICE` and `OUT` and writes one JSON object to `OUT`, for example
+  `{"identity": "2026-11-23-08-15-42-07", "format": "iso9660", "label": "Family Photos", "blank": false}`
+  for a written disc and `{"identity": "", "type": "BD-R", "blank": true, "capacity_bytes": 25025314816}`
+  for a blank one. `identity` is the filesystem UUID, empty when the disc has none or is blank, and
+  `format`, `iso9660` or `udf`, is required with an identity: it is passed to the mount script as
+  `DISC_FS`. `label` is the filesystem label and `type` the medium type, which are shown and never
+  matched. `blank` says whether the disc has never been written and `capacity_bytes` is the space a
+  new session can take (a burn requires both). The key `identity` must be present; unknown keys are
+  ignored and a nonzero exit is a failed probe.
+- The burn script receives `DEVICE`, `FILE_LIST`, `VOLUME_ID` (the Disc's name, which is its label)
+  and `VOLUME_UUID` (16 digits, `YYYYMMDDhhmmsscc` in UTC) and writes the listed files to the blank
+  disc as one ISO 9660 session with Rock Ridge and Joliet names, the given label and the UUID those
+  digits form, then closes the disc. `FILE_LIST` is the absolute path of a text file with one line
+  per file: the path the file takes on the disc, a tab and the absolute path of the file to read its
+  bytes from. In both paths a backslash is written `\\`, a newline `\n`, a carriage return `\r` and a
+  tab `\t`; every other byte stands for itself, so a record never spans lines. The directories on the disc
+  follow from the paths. The listed files are the originals of the files stored as is, which the burn
+  reads directly instead of from a staged copy, and the staged files of compressed copies. A compressed
+  burn stages its copies in a temporary directory under the server's work directory, whose
+  filesystem must support user extended attributes, because ACP marks each compressed copy with one;
+  the write checks that when it opens and fails at once with a message naming the work directory.
+  The bundled
+  script turns each line into one `xorriso -map` command that reads the same escapes. It must not eject: YATM identifies the burned disc with the
+  info script afterwards, which gives the Disc its identity, and then runs the unmount script, which ejects when the drive has a tray.
+
+## Hard disks and Script groups
+
+A Hard disk is a whole disk named by its `/dev/disk/by-id` path. The scripts that identify, mount,
+unmount and format one are configured as `scripts.volume_info` and a list of Script groups,
+`scripts.volume_groups`. The contract below is what the scripts follow. With at least one Script group
+configured, `yatm-cli device list` and the web interface list every Hard disk with its capacity and
+whether it is usable, mounted elsewhere (the detail says where) or claimed by something else (the detail
+says why); without one, no Hard disk is listed. Listing sends no I/O to a disk. Inspecting a usable Hard
+disk (`yatm-cli media inspect volume --device DISK`, or **Properties** on a Volume in Media) identifies it
+with `scripts.volume_info` without mounting it, shows its type, serial number and label, and names the
+Script group recommended for its type. Archive, Restore and Media Scan take a Hard disk as their device: `archive write volume append|format JOB_ID --device DISK`, `restore run volume JOB_ID --device DISK` and `scan media --device DISK`, each with an optional `--script-group`; a Job mounts the disk with the group for the attempt and unmounts it afterwards. Inspecting a Hard disk also lists the existing filesystems, partition tables and member data that `wipefs --no-act` reports on it and its partitions, which is what a FORMAT would erase. `archive write volume format JOB_ID --device DISK --confirm-format DISK` erases the whole disk with the Script group's `format` script (a group without one cannot format, and the group must list the disk's type), after the user repeats the exact device name; it refuses a disk that is a storage-pool, RAID or LVM member, holds LUKS data, or whose filesystem is a registered Volume, and gives the disk a new filesystem whose UUID names the Volume.
+
+```yaml
+scripts:
+  volume_info: ./scripts/volume_info
+  volume_groups:
+    - name: ext4                         # unique; letters, digits, dot, dash and underscore
+      types: [HDD, SSD]                  # volume_info types this group is recommended for
+      mount: ./scripts/volume_mount
+      umount: ./scripts/volume_umount
+      format: ./scripts/volume_format    # optional: without it the group cannot format a disk
+```
+
+Several groups can be configured because disks of different types may need different scripts, for
+example one for host-managed SMR disks. Starting with a configuration that repeats a name, omits
+`mount` or `umount`, recommends one type for two different groups, or has groups without
+`volume_info` fails with a message naming the entry. The bundled templates are
+[`volume_info`](../../scripts/volume_info), [`volume_mount`](../../scripts/volume_mount),
+[`volume_umount`](../../scripts/volume_umount) and [`volume_format`](../../scripts/volume_format), for
+one ext4 filesystem on a whole disk; they need `blkid`, `lsblk`, `blockdev`, `findmnt`, `mountpoint`,
+`mount`, `umount`, `wipefs` and `mkfs.ext4` from util-linux and e2fsprogs. A group for another
+filesystem, such as zoned btrfs or f2fs on a host-managed SMR disk, is user-owned and not bundled.
+Like Tape and Disc scripts they are user-owned adapters: YATM trusts only their exit codes and the info
+JSON, an upgrade never replaces them, and installation never runs them. They run from the service working directory.
+
+- `scripts.volume_info` receives `DEVICE`, the whole disk by its by-id path, and `OUT`, and writes
+  one JSON object to `OUT`, for example `{"identity": "7c3b1a52-0c7e-4a43-9b5e-1f0d2e8a9c11",
+  "format": "ext4", "label": "Archive 01", "type": "HDD", "serial_number": "WD-SER1",
+  "sequential_write": false, "capacity_bytes": 4000787030016}`. `identity` is the filesystem UUID,
+  empty when the disk holds no filesystem YATM can mount, and its key must be present. `format`, the
+  filesystem type, is required with an identity and is passed to the mount script as `VOLUME_FS`.
+  `label`, `type` (`HDD`, `SSD` or `HM-SMR`) and `serial_number` are shown and never matched.
+  `sequential_write` says the disk accepts only sequential writes, and `capacity_bytes` is the size of
+  the whole disk, which listing and inspection show; a Volume's record takes the size of its mounted
+  filesystem instead. Unknown keys are ignored and a nonzero exit is a failed probe. The bundled script
+  reads the signature with `blkid -p` on the disk, or on its only partition when the disk carries a
+  partition table, without mounting. Only a signature `blkid` classes as a filesystem gives an
+  identity: a blank disk, a disk with several partitions, two conflicting signatures, a storage pool,
+  RAID or LVM member, swap and LUKS report an empty identity, and a disk that cannot be read fails the
+  probe instead of looking blank. `HM-SMR` comes from `queue/zoned` being host-managed, otherwise
+  `queue/rotational` gives `HDD` or `SSD`. Partitions are the script's business: YATM sees only the disk.
+- A group's `mount` receives `DEVICE`, `MOUNT_POINT`, an empty directory YATM creates, and
+  `VOLUME_FS`. It mounts the filesystem read-write at `MOUNT_POINT` and exits nonzero unless the
+  mount took effect. The bundled script mounts with `nodev,nosuid,noexec` and verifies the source
+  device, filesystem type and read-write option itself, unmounting a mismatch.
+- A group's `umount` receives `DEVICE` and `MOUNT_POINT`. It flushes and unmounts, and returns only
+  after the mount has ended. YATM also runs it after a failed or canceled mount, so a mount point that
+  is not mounted counts as unmounted rather than as a failure. Spinning the disk down is optional and
+  the script's choice. The bundled script flushes only that filesystem and unmounts every mount stacked
+  at the point.
+- A group's `format` receives `DEVICE` and `VOLUME_LABEL`, the name the user gave, possibly empty. It
+  erases the old signatures and creates one filesystem that the same group's `mount` can mount, and
+  must not mount it. A nonzero exit fails the format. YATM reads the result with `volume_info`. The
+  bundled script resolves `DEVICE` once and refuses anything but a whole physical disk, and a
+  host-managed zoned disk, before it wipes the signatures with `wipefs` (which leaves a mounted or held
+  disk alone), creates one ext4 filesystem with no reserved blocks over the whole disk, and cuts the
+  label to the 16 bytes ext4 keeps at a character boundary.
 
 ## Device Requirements
 
@@ -36,14 +161,14 @@ An estimate is not a guarantee that a file fits. Counter support and measured pe
 separate observations; enabling polling does not mark a device as physically validated.
 
 ```shell
-yatm-cli tape device list
-yatm-cli tape device inspect --device /dev/nst0
+yatm-cli device list
+yatm-cli device inspect --device /dev/nst0
 ```
 
 Raw Tape access requires Linux, the configured device's SCSI generic mapping, suitable permissions,
 and `fuser`. A busy or unknown ownership result must be resolved before
-raw access. `media inspect tape` is a separate LTFS cartridge action that can load the cartridge;
-passive diagnostics do not replace it for LTFS.
+raw access. `media inspect tape` is a separate Tape action that runs the configured `readinfo` adapter, which can
+load the cartridge; passive diagnostics do not replace it.
 
 ## Save Device Settings
 
@@ -53,12 +178,26 @@ for tar records, capacity polling and the planning budget.
 value shows as the one used when unset (Tar, Variable), and choosing an entry stores it. After
 **Device details** report that the drive supports no LTO-5 or later density, the format select offers
 only Tar, and a saved LTFS default shows as unsupported.
+**Compression** has its own collapsed section for a Tape device: a switch, **Algorithm** (Zstandard or LZ4),
+**Level** (Fastest, Default, Better, Best) and **Workers** (1 to 256). Each shows its built-in value
+until you change it, and **Reset to built-in** returns that field to it. The built-in values are off,
+Zstandard, Default and one worker per CPU of the server. The saved values are a Tape device's
+default for later writes; the file types left uncompressed are the global
+[Compression settings](library.md#compression-settings). Disc and Volume have no such setting. An
+Archive's **Choose archive storage** step copies the selected Tape device's switch and values into
+its collapsed **Compression** section, and a Volume's section starts from the built-in values with the
+switch off; change them in place for that write. Each write stores its concrete choice, for Tape
+FORMAT and APPEND alike, and an edit stays when you select another device.
 **Read parameters** has its own collapsed section: a table with one set per density code, plus the
 built-in values for the reported densities without a set, edited in a form, and, for a device in service, **Calibrate…**, which starts a [Calibration](read-order.md#calibration). Save, Cancel and **Refresh devices**
 are below the fields; Refresh devices updates device availability without changing the saved
 Device settings or draft. **Device details** follows in a separate collapsed section. Saving changes
 only persisted Device settings; it performs no hardware operation. Entries removed from service configuration remain editable as inactive Device settings and do not authorize
 access to those devices. Validation errors retain the edited values and reveal the affected fields.
+
+For a Disc device, **Settings → Devices** shows only **Read back after burning**, which is on until
+it is saved off. In Device settings JSON a Disc device's entry is
+`{"device": "/dev/sr0", "disc": {"read_back": false}}`; an absent `read_back` is on.
 
 Read order, the planning budget and read parameters are explained in
 [Faster Restores with Auto read order](read-order.md), which also describes how a
@@ -75,8 +214,12 @@ yatm-cli settings devices --device-json device-settings.json
 For example, a saved tar preference for one configured entry is:
 
 ```json
-{"devices":[{"device":"/dev/nst0","tape":{"defaultFormat":"tar_pax_v1","tarWriteOptions":{"recordMode":"TAPE_RECORD_MODE_VARIABLE","recordBytes":524288},"readOrder":"TAPE_READ_ORDER_LOGICAL"}}]}
+{"devices":[{"device":"/dev/nst0","tape":{"defaultFormat":"tar_pax_v1","tarFormat":{"recordMode":"TAPE_RECORD_MODE_VARIABLE","recordBytes":524288},"readOrder":"TAPE_READ_ORDER_LOGICAL"}}]}
 ```
+
+A device's compression choice is `"compression":{"enabled":true,"algorithm":"lz4","level":"COMPRESSION_LEVEL_BETTER","workers":4}`
+inside its `tape` object; an omitted field uses the built-in value, listed in the read-only
+`builtin_compression` of `settings devices` (which a replacement may echo).
 
 The example size is an explicit preference. Omitted options remain
 absent. `readOrder` accepts `TAPE_READ_ORDER_LOGICAL`
@@ -84,14 +227,13 @@ or `TAPE_READ_ORDER_AUTO`; omission/unspecified uses Logical when the attempt is
 The optional `capacityPollIntervalSeconds` uses Auto when omitted, preserves explicit `0` as Off,
 and accepts custom unsigned 32-bit values of at least `5` seconds.
 
-## Tar Write Options
+## Tar Format
 
 The available formats are `ltfs_v1` and `tar_pax_v1`. Without a saved format, FORMAT uses Tar.
 LTFS needs a drive of LTO-5 or later. When the drive reports its supported densities and none is
 LTO-5 or later, the FORMAT dialog offers only Tar and an LTFS FORMAT is refused before any script
 runs or the Tape moves. A drive that does not report its densities keeps both formats.
-Tar accepts fixed or variable records. FORMAT uses 512 KiB (524288 bytes) unless a saved device size
-or explicit FORMAT override is supplied; APPEND and reads keep the cartridge's recorded size.
+Tar accepts fixed or variable records. The built-in FORMAT size is 512 KiB (524288 bytes), used when the device saves none; the submitted FORMAT carries its concrete values; APPEND and reads keep the cartridge's recorded size.
 Record bytes must be positive, fit an unsigned 32-bit integer,
 and be aligned to 512 bytes. Saving checks this shape; the operation checks the current device,
 driver and transfer limits before allocating buffers or writing. An incompatible size fails rather
@@ -129,7 +271,7 @@ query timeout, busy response, unreadable payload or missing value keeps the cach
 ordinary polling cadence. Repeated misses do not stop Archive or disable later capacity polling.
 Failed capacity samples appear as warnings in the Job log, including the error and consecutive failure
 count; the first successful value after failures logs recovery. Investigate repeated warnings using
-the device and host logs. Skipped busy polls and ordinary shutdown do not generate failure warnings.
+the device and host logs. Ordinary shutdown does not generate failure warnings.
 Actual write errors, medium loss, device resets or unknown native command outcomes stop the
 attempt and withhold all of its Archive results. A write already admitted before a terminal failure may
 finish; a failed optional capacity sample alone does not establish such a failure.
@@ -139,18 +281,20 @@ LTFS and Volume retain their existing capacity paths.
 
 Create and prepare the Archive Job with the normal file selection. Format selection belongs to
 **Choose archive storage → Storage type → Tape**. Select a device and **FORMAT**, review its saved defaults,
-and override them for this operation when needed. Explicit operation values take precedence over
-saved Device settings and the [defaults](#tar-write-options). Validated
+and override them for this operation when needed. The form starts from the
+saved Device settings, or the [built-in values](#tar-format), and the Job stores the values
+submitted. Validated
 passive recommendations can supply other remaining choices. Review the reported limits and any
 admission error.
 
 FORMAT is destructive even when the cartridge memory barcode is empty. Enter the six-character
-alphanumeric barcode and Tape name, then confirm the exact barcode before submission. A reported
+alphanumeric barcode and, optionally, a Tape name; an empty name uses the barcode. Then confirm the
+exact barcode before submission. A reported
 different barcode or an existing Library registration stops FORMAT. To reinitialize registered
 Media, explicitly delete its metadata first; metadata deletion alone never erases Tape contents.
-Raw tar FORMAT uses passive diagnostics and does not require the LTFS cartridge inspection script.
-Like `mkltfs`, it writes the confirmed barcode into an empty cartridge memory barcode and verifies it
-before writing data. A failed write or readback stops FORMAT; it is not retried. A FORMAT that
+Tar FORMAT identifies the cartridge through the `readinfo` script, as LTFS does, and does not use the
+LTFS format or mount scripts. Like `mkltfs`, when `readinfo` reports no barcode it writes the confirmed
+barcode into cartridge memory and verifies it before writing data. A failed write or readback stops FORMAT; it is not retried. A FORMAT that
 ends without publishing any file, for example when it is canceled or reaches early warning before
 the first file completes, registers no Media for tar or LTFS; FORMAT the cartridge again, with the
 same barcode, for the remaining files.
@@ -162,14 +306,16 @@ yatm-cli archive write tape format JOB_ID --device /dev/nst0 \
   --format tar_pax_v1 --record-mode variable --record-bytes 524288
 ```
 
-Omit `--format` to use the selected device's saved format (Tar when none is saved), or supply `--format ltfs_v1` for an
-explicit LTFS override. Tar-only record options are invalid for LTFS. An edited operation choice
+Omit `--format` to send the selected device's saved format (Tar when none is saved), or supply `--format ltfs_v1` for an
+explicit LTFS override. Omitted `--record-mode` and `--record-bytes` are copied from the device's saved tar options, or the built-in values; the server never fills them in. Tar-only record options are invalid for LTFS. An edited operation choice
 is retained while reviewing the form; selecting another device does not erase explicit overrides.
+Omitted `--compression`, `--compression-algorithm`, `--compression-level` and `--compression-workers`
+are likewise copied from the device's saved compression, or the built-in values, for FORMAT and APPEND.
 
 Choose **APPEND** explicitly for an existing registered Tape. Its stored format and tar record
 profile are immutable: current Device write-profile defaults do not apply. The separate capacity
 polling preference still applies to the new attempt. APPEND verifies the loaded identity;
-tar additionally verifies its label/profile and recorded tail before adding an independent archive.
+tar additionally verifies its recorded tail before adding an independent archive.
 A mismatching override fails instead of rewriting the profile.
 
 ```shell
@@ -199,30 +345,117 @@ close a normal archive. File admission does not wait for a space query or pause 
 file. Unknown capacity permits baseline writing; actual EW still stops data writing and may leave
 an incomplete final member. That member stays pending for another explicitly selected cartridge.
 
+## Inspect a Disc
+
+Load a disc and inspect it to see its filesystem label, its filesystem UUID, which is the Disc
+identity, and the matching Disc in the Library, if any. Inspection takes the Disc device's lease
+without waiting, identifies the disc with `scripts.disc_info` without mounting or ejecting it, and creates nothing.
+A disc without a filesystem UUID shows its label but no identity. In the web interface, open
+**Properties** on a Disc in Media and choose its Disc device.
+
+```shell
+yatm-cli media inspect disc --device /dev/sr0
+```
+
+## Read a Disc
+
+Scan and Restore read a Disc through a configured Disc device. Load the disc and name only the
+device; the loaded disc's filesystem UUID selects the Disc. A Scan reads the disc as soon as it
+gets the device and waits in READY for you to apply its result; a disc without a Library record is
+added when you apply it. The UUID alone identifies a disc, so a relabeled disc is still its Disc. A
+Restore fails before the mount script runs when the loaded disc is not one of its pending Discs or
+the drive is empty.
+
+```shell
+yatm-cli scan media --device /dev/sr0
+yatm-cli scan apply JOB_ID
+yatm-cli restore run disc JOB_ID --device /dev/sr0
+```
+
+If the unmount script fails, the device stays unavailable until you investigate and restart the
+service.
+
+## Burn a Disc
+
+An Archive Job burns a new Disc in a configured Disc device. Load a blank disc and name the device:
+
+```shell
+yatm-cli archive write disc JOB_ID --device /dev/sr0 [--name NAME] [--read-back | --no-read-back]
+```
+
+A Disc's name is its volume label, the name other computers show, so it is the name to write on the
+sleeve. It must be a valid ISO 9660 label, at most 32 bytes without control characters, and a longer
+or invalid name is rejected as an invalid request before any attempt starts. A Disc is identified by the filesystem UUID the burned
+disc reports, not by its name, and a Disc you give no name is named after the UUID the burn will use.
+
+YATM checks with `scripts.disc_info` that the disc is blank and copies pending files until the disc is
+full (or, for compressed copies, the work filesystem). A file stored as is is read from its original
+twice, once to hash it and once by the burn, and is not staged; only a compressed copy is written to a
+temporary directory in the work directory first, because the burner needs every file's size before it
+writes the directory. YATM then burns the listed files with `scripts.disc_burn` and
+identifies the burned disc with `scripts.disc_info` again, without mounting; the Disc takes the
+identity it reports. With read-back on, it then mounts the disc
+with `scripts.disc_mount`, reads every burned file and keeps only files whose size and SHA-256 match
+what was copied; those get a healthy check. Files that do not match or cannot be read return to
+pending for the next blank disc, and ten consecutive I/O errors stop the read-back with the unread
+files pending too. The Disc is created with the kept files; with read-back off it is
+created with every burned file and no check.
+
+Read-back starts from the Disc device's **Read back after burning** setting, and the Job's burn
+carries the concrete choice. In the web interface's
+**Choose archive storage** dialog, **Storage type → Disc** prefills it from the chosen device and a
+change applies to that burn only; the CLI sends the device's setting unless it takes `--read-back` or `--no-read-back`. A disc that is
+not blank stops before anything is copied.
+
+Compression is a choice of each burn, off with the built-in values unless it is changed: the dialog
+has the same **Compression** group as a Volume, and the CLI the `--compression`, `--compression-algorithm`,
+`--compression-level` and `--compression-workers` flags. A compressed copy is named `name.yatm.zst` or
+`name.yatm.lz4`, and the disc filesystem cannot mark it, so the Library's algorithm, stored size and stored signature
+are what know it; a disc inventoried without Library records takes it as an ordinary file. The read-back
+decodes it and checks both its content signature and its stored signature.
+A failed burn, or a burned disc that reports no identity, creates no Disc and
+leaves every file pending; load another blank disc. Cancelling the Job before the burn starts burns nothing; once
+the burn runs it finishes, and with read-back on a cancel during the burn or the read-back keeps no
+file, so that disc is wasted. The work directory needs free space for the compressed copies of one
+disc, which is none when compression is off. An original that changes between its hash and the burn
+is caught only by the read-back.
+
+Burning has been checked with disc images, not yet with a physical burner.
+
 ## Load Tape for Restore or Scan
 
-Restore and Media Scan offer automatic identification and a manual Media selection from the Job's
-prepared candidates. Start with automatic identification. For tar it loads the cartridge, as LTFS
-identification does, so one an earlier step ejected but left in the drive is identified without
-reinserting it, then reads the cartridge memory barcode; an empty drive fails with a missing-medium
-reason. If the server requires a hint, retain the
-form, select the expected Media, review it, and submit again. A manual selection supplies expected
-identity and the stored profile; the server still verifies the physical cartridge. It does not
-permit reading an unrelated Tape or bypass a label mismatch.
+Restore and Media Scan name only the drive. The server runs the configured `readinfo` adapter for an
+LTFS and a tar Tape alike, so a cartridge an earlier step ejected but left in the drive is loaded
+and identified without reinserting it. For a Restore the barcode it reports selects the Job's
+pending Tape; for a Scan it selects the Tape's Library record. A barcode that names no pending
+Tape, an empty barcode and an empty drive stop the read. For tar the Session still checks the
+barcode against the Tape's record before reading.
+
+A Scan can also read a Tape the Library has no record of, such as one written by another
+installation, when you give the values of its Media profile from a retained Library export: its
+format, and for tar its record mode, record size and key; an LTFS key is optional. An LTFS Tape's
+profile in the export holds `ltfs`: give `ltfs_v1`. The Scan form
+asks for them when its inspection of the loaded Tape finds no record. Missing values stop the Scan
+before it reads the Tape's filesystem, and a tar Tape written with another record policy fails when its
+records are read. Applying the result creates the record, named after the barcode, with the key and the given record policy.
+Values given for a Tape that has a record are not used.
 
 ```shell
 yatm-cli restore run tape JOB_ID --device /dev/nst0
-yatm-cli restore run tape JOB_ID --device /dev/nst0 --media-id MEDIA_ID
-yatm-cli verify run JOB_ID --device /dev/nst0 --media-id MEDIA_ID
+yatm-cli scan media --device /dev/nst0
+yatm-cli scan media --device /dev/nst0 --format tar_pax_v1 --record-mode fixed --record-bytes 524288 --key-file key.txt
 ```
 
-Tar reads use the stored record policy and sequential physical filemarks; they do not use a
-current FORMAT default or require LTFS `readinfo`. LTFS keeps its configured adapter, identity,
-key, mount and normal unmount path. Exact member seek requires stored physical anchors and an
-applicable standard READ POSITION/LOCATE pairing in the prepared record/partition envelope.
-Missing anchors or optional command support retain sequential reads. Device details reports
-physical validation separately from protocol support. A real
-positioning or record-read failure stops that attempt rather than silently retrying by another path.
+Tar reads use the stored record policy; they do not use a current FORMAT default. LTFS keeps its configured adapter, identity, key, mount and normal unmount path. Each
+tar locator records the member's byte offsets on Tape, from which the read computes the record to
+reach: it uses LOCATE when the drive reports an applicable standard READ POSITION/LOCATE pairing in
+the prepared record/partition envelope, and otherwise spaces over records, counting the filemarks
+between Tape files, without reading other Tape files. Device details reports physical validation
+separately from protocol support. A real positioning or record-read failure, or a SPACE whose
+filemarks or records disagree with the locator, stops that attempt rather than silently retrying by
+another path; a current medium error inside one tar member fails only that file, and the read then
+reaches the next member by LOCATE or, without that pairing, by rewinding and spacing from the
+beginning of the Tape.
 Use `yatm-cli job log-lines JOB_ID` or the Job's log to inspect requested/effective read order and its
 reason. Geometry diagnostics retain unknown freshness; a reported all-wrap command form is not
 proof of a fresh complete map or an ordering recommendation. A reported-wrap count requires a

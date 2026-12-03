@@ -35,7 +35,7 @@ func creationConfigJob(t *testing.T, exe *Executor, status entity.JobStatus) *Jo
 	// Seed retained state directly so the read must not need a cached runner or an attempt.
 	job := createTestCatalogJob(t, exe, entity.JobKind_JOB_KIND_ARCHIVE)
 	require.NoError(t, exe.createBundle(context.Background(), job, &JobRecord{
-		ID: 1, Kind: entity.JobKind_JOB_KIND_ARCHIVE, Priority: -17, Status: status,
+		ID: 1, Priority: -17, Status: status,
 		Checkpoint: entity.JobStatus_JOB_STATUS_READY, Error: "retained reason",
 		LatestAttemptStartedAtNS: new(int64(123)), LatestAttemptFinishedAtNS: new(int64(456)),
 	}, func(db *gorm.DB) error {
@@ -62,7 +62,7 @@ func TestReadJobConfigIsReadOnlyInEveryState(t *testing.T) {
 			exe.paths.Work = work
 			before, err := os.ReadFile(exe.stateDBPath(job.ID))
 			require.NoError(t, err)
-			var catalogBefore jobCatalogRow
+			var catalogBefore jobRow
 			require.NoError(t, exe.db.First(&catalogBefore, job.ID).Error)
 
 			// Probe the actual connection: even an attempted write must fail at SQLite.
@@ -89,7 +89,7 @@ func TestReadJobConfigIsReadOnlyInEveryState(t *testing.T) {
 			after, err := os.ReadFile(exe.stateDBPath(job.ID))
 			require.NoError(t, err)
 			require.Equal(t, before, after)
-			var catalogAfter jobCatalogRow
+			var catalogAfter jobRow
 			require.NoError(t, exe.db.First(&catalogAfter, job.ID).Error)
 			require.Equal(t, catalogBefore, catalogAfter)
 			require.Empty(t, exe.runners)

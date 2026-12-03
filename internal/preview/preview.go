@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/previewprotocol"
 	"github.com/samuelncui/yatm/internal/resource"
 	"google.golang.org/protobuf/proto"
@@ -157,7 +156,7 @@ func (m *Manager) Generate(
 		return nil, ErrDisabled
 	}
 	// Resolve the content-addressed bundle and apply the Job's explicit update policy.
-	signature, err := library.NewFileSignature(sha256, size)
+	signature, err := entity.NewFileSignature(sha256, size)
 	if err != nil {
 		return nil, fmt.Errorf("build Preview signature failed, path=%q, %w", sourcePath, err)
 	}
@@ -313,7 +312,7 @@ func (m *Manager) Open(signature []byte, role string) (*OpenedAsset, error) {
 }
 
 func (m *Manager) bundlePath(signature []byte) (string, error) {
-	if err := library.ValidateFileSignature(signature); err != nil {
+	if err := entity.ValidateFileSignature(signature); err != nil {
 		return "", err
 	}
 	encoded := hex.EncodeToString(signature)

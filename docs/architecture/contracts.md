@@ -42,7 +42,7 @@ values carry their units or count in the name where ambiguity is possible (`size
 meaning is already explicit. Enum values use the full enum type as an `UPPER_SNAKE_CASE` prefix;
 the zero value is `<ENUM_TYPE>_UNSPECIFIED = 0`. Stable published contracts reserve removed field
 numbers and names; the [pre-stable compatibility policy](../README.md#pre-stable-compatibility)
-does not retain reservations solely for earlier v1 Alpha shapes.
+does not retain reservations solely for earlier v1 Alpha shapes. Until v1.0.0, a removed protobuf field or enum value is deleted outright without a `reserved` statement, because the only compatible path is the v0.1.x migration, which reads database tables directly and never these v1 messages.
 These names follow the [protobuf style guide](https://protobuf.dev/programming-guides/style/) and
 [Google API naming guidance](https://google.aip.dev/190); the [IDL check](../../dev/check-idl.go)
 enforces package, type, RPC-envelope and field syntax, plus unambiguous unit and plural cases during
@@ -78,21 +78,33 @@ No surface offers Job-level retry or restart; the [Job lifecycle](jobs.md#shared
 
 ## Tape options and selection
 
-FORMAT resolves explicit fields before saved Device defaults. Unset tar record policy defaults to
-variable records with a 512 KiB (524288-byte) maximum. Native record and transport limits remain mandatory: an incompatible
+A Tape FORMAT target carries concrete values: `ArchiveMediaTarget.profile` names the format (its `tape` profile sets `ltfs`
+or `tar`), and a tar FORMAT requires both `record_mode` and `record_bytes` in `profile.tape.tar` (the saved Device
+setting `tar_format` is the same `TarFormat`). `profile.tape.encryption_key` stays empty: FORMAT generates the key.
+The server fills in nothing and reads no Device settings to resolve the values; a missing value is a field error.
+A blank `name` is the one value a FORMAT may leave out: the new Tape is named after its barcode.
+The submitter chooses the values: the web form and the CLI copy the selected device's saved
+format and tar record policy, or the built-in tar format with variable records of 512 KiB
+(524288 bytes) when none is saved, and the user may change them. Native record and transport limits remain mandatory: an incompatible
 choice fails preparation rather than silently changing the mode or size.
-With no explicit or saved format, FORMAT defaults to tar; LTFS FORMAT requires a drive not known to
+LTFS FORMAT requires a drive not known to
 lack LTO-5 or later densities ([Tape](tape.md#tape)). Unsupported record
 choices and controls are field errors. Tar writes always turn
 [drive compression off](tape.md#drive-compression); APPEND enforces the immutable record policy after
-validating its label and physical tail. Read preparation leaves compression controls untouched. The existing `Scripts.Encrypt` adapter owns encryption setup
+validating its physical tail. Read preparation leaves compression controls untouched. The existing `Scripts.Encrypt` adapter owns encryption setup
 for tar and LTFS. FORMAT generates the existing key representation; APPEND/read uses the saved
-Media key through a temporary 0600 file. Native encryption modes and any observed public algorithm
-are diagnostics, not new write options or key-presence evidence. No extra persistent key copy is made.
+Media key through a temporary 0600 file. Native encryption modes are diagnostics, not new write options or key-presence evidence. No extra persistent key copy is made.
 
-The UI submits its resolved explicit choices. CLI/API omissions use the same server resolution.
-Job admission snapshots Device Settings before asynchronous work or a device wait; subsequent
-saves affect later FORMAT and read attempts. Resolved non-secret choices are visible in diagnostics.
+`ArchiveMediaTarget.compression` is required with every field set, for a Tape, a Volume and a Disc alike; each write chooses its Compression for itself, for FORMAT and APPEND alike, and `ArchiveJobSpec`
+carries none. The UI and the CLI copy the selected Tape device's saved compression
+over the built-in values, or the built-in values with the switch off for a Volume or a Disc, and the user may
+change them. The server rejects a missing or incomplete choice before the Tape, Volume or Disc write
+starts and fills in nothing; a write that turns it on also freezes the Compression Settings'
+extension lists. The write's Compression is frozen before the Media operation waits for its device.
+
+The UI and the CLI submit their concrete choices. Job admission snapshots Device Settings before
+asynchronous work or a device wait; subsequent saves affect later reads and the capacity polling
+cadence of an attempt, not a submitted FORMAT target. Resolved non-secret choices are visible in diagnostics.
 APPEND and reads use the immutable cartridge profile, with conflicting APPEND options rejected.
 Saving Device Settings validates all entries structurally, including inactive entries, without
 opening hardware; deployment configuration alone authorizes devices. Tape read order defaults to
@@ -100,10 +112,28 @@ LOGICAL. AUTO requests a bounded permutation only with an eligible provider; unk
 freshness or costs preserve the complete logical selection. Eligible LTFS uses the same planner
 and retains native file paths; optional raw observations finish before its mount.
 
-A read Media hint selects existing frozen work; it cannot supply expected identity/profile.
-Restore rejects hints outside pending candidates and Scan rejects a hint different from its
-configured Media before device access. Automatic identification and manual hints have the same
-physical identity checks and [Job settlement](jobs.md#shared-lifecycle).
+A read target names the kind and the device and never an expected identity: the Job fills `expected_media_id`,
+`expected_identity` and `expected_profile` from its own records, and a client sends none. A Scan's Tape target may also carry
+`profile` with the format, tar record options and key of a Tape the Library has no record of, which build that
+Tape's profile; a Scan of a recorded Tape does not use it, and Restore and every other kind refuse it. Restore
+identifies the loaded Tape and selects a pending candidate by its barcode, with the physical
+identity checks and [Job settlement](jobs.md#shared-lifecycle) of every read.
+
+## Media targets
+
+Every Media kind is written through one `ArchiveMediaTarget` and read through one `ReadMediaTarget`; `kind` selects the
+medium and `device` is a Tape or Disc device, or a Hard disk's `/dev/disk/by-id` path. `mode` is FORMAT or APPEND:
+
+| Kind | Modes | `identity` | Refused fields |
+| --- | --- | --- | --- |
+| Tape | FORMAT, APPEND | the barcode; required | `read_back`, `script_group` |
+| Volume | FORMAT, APPEND | APPEND: optional filesystem UUID the disk must report; FORMAT: empty | `profile`, `read_back` |
+| Disc | FORMAT (always a new burn) | empty | `profile`, `script_group`; `read_back` is required |
+
+A Volume FORMAT erases the whole Hard disk and gives it a new filesystem; its `name` is the new record's name (the identity when blank) and the device-name confirmation is client-side only. An APPEND to a Volume without a Library record creates the record when the write publishes, named by `name`
+or by the filesystem identity. `script_group` names the Script group that mounts a Hard disk; empty takes the group
+recommended for the disk's type, else the only configured group. A Media Scan of a Hard disk stores its `ReadMediaTarget` in
+`ScanJobSpec.target`. Shape errors are request errors that start no attempt: a refused field or mode, an invalid Tape barcode, format, tar record field or key, a non-Tape profile, an invalid name or label and an incomplete compression choice. Whatever depends on the device or a stored record, such as an APPEND profile equal to the stored one or a disk that differs from the expected identity, fails the attempt and returns the Job for another Media choice.
 
 ## Synchronous operation reports
 

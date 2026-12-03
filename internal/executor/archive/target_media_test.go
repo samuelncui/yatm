@@ -6,11 +6,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
+	"github.com/samuelncui/yatm/internal/executor/executortest"
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/stretchr/testify/require"
@@ -30,7 +33,7 @@ func publishUnknownOriginal(t *testing.T, exe *executor.Executor, name string, c
 	require.NoError(t, err)
 	source := &library.Location{Name: name, RootPath: root, ExecutorID: "local"}
 	require.NoError(t, exe.Lib().CreateLocation(ctx, source))
-	_, err = exe.Lib().PublishAnalyzed(ctx, source.ID, 1, func(_ context.Context, yield func(*library.ObservedEntry) error) error {
+	_, err = exe.Lib().PublishAnalyzed(ctx, source.ID, func(_ context.Context, yield func(*library.ObservedEntry) error) error {
 		return yield(&library.ObservedEntry{Path: "original.txt", Size: info.Size(), Mode: uint32(info.Mode()), MtimeNS: info.ModTime().UnixNano()})
 	}, nil)
 	require.NoError(t, err)
@@ -42,19 +45,39 @@ func publishUnknownOriginal(t *testing.T, exe *executor.Executor, name string, c
 	return file
 }
 
-// newTestVolume registers one new Volume and returns its UUID and Media ID.
+// testVolumes holds the made-up Hard disks of each test Executor.
+var testVolumes sync.Map
+
+func volumesOf(exe *executor.Executor) *executortest.Volumes {
+	volumes, _ := testVolumes.Load(exe)
+	return volumes.(*executortest.Volumes)
+}
+
+// volumeTarget writes to the disk whose filesystem has the identity.
+func volumeTarget(exe *executor.Executor, identity string) *entity.ArchiveMediaTarget {
+	return &entity.ArchiveMediaTarget{
+		Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Device: volumesOf(exe).Device(identity), Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_APPEND,
+		Compression: offCompression(),
+	}
+}
+
+// volumeTargetWith is volumeTarget with the write's own Compression choice.
+func volumeTargetWith(exe *executor.Executor, identity string, compression *entity.CompressionOptions) *entity.ArchiveMediaTarget {
+	target := volumeTarget(exe, identity)
+	target.Compression = compression
+	return target
+}
+
+// newTestVolume registers one new Volume on a made-up disk and returns its identity and Media ID.
 func newTestVolume(t *testing.T, exe *executor.Executor, name string) (string, int64) {
 	t.Helper()
-	root := filepath.Join(exe.Paths().Volumes[0], name)
-	require.NoError(t, os.Mkdir(root, 0o755))
-	volume, err := mediapkg.InitializeVolume(root, &entity.VolumeMediaProfile{Type: entity.VolumeType_VOLUME_TYPE_HDD})
-	require.NoError(t, err)
+	_, identity, _ := volumesOf(exe).Add(t, name, false)
 	media, err := exe.Lib().CreateMedia(context.Background(), &library.Media{
-		Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: volume.Marker.UUID, Name: name,
-		Profile: volume.Marker.Profile.Pack(), CreatedAtNS: volume.Marker.CreatedAtNS,
+		Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: identity, Name: name,
+		Profile: entity.NewVolumeProfile("SN-"+name, false), CreatedAtNS: time.Now().UnixNano(),
 	})
 	require.NoError(t, err)
-	return volume.Marker.UUID, media.ID
+	return identity, media.ID
 }
 
 // writeVolume runs one Archive Media attempt on a registered Volume and returns the settled Job.
@@ -62,7 +85,7 @@ func writeVolume(t *testing.T, exe *executor.Executor, id int64, uuid string) *e
 	t.Helper()
 	ctx := context.Background()
 	_, err := (&service{exe: exe}).WriteMedia(ctx, &entity.WriteArchiveMediaRequest{
-		Id: id, Target: (&entity.ArchiveVolumeTarget{Uuid: uuid}).Pack(),
+		Id: id, Target: volumeTarget(exe, uuid),
 	})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return !exe.IsRunning(id) }, 15*time.Second, 10*time.Millisecond)
@@ -111,7 +134,7 @@ func archiveSkips(t *testing.T, exe *executor.Executor, id int64) (*int64, *int6
 
 func contentMedia(t *testing.T, exe *executor.Executor, content []byte) []int64 {
 	t.Helper()
-	signature, err := library.NewFileSignature(sha256Sum(content), int64(len(content)))
+	signature, err := entity.NewFileSignature(sha256Sum(content), int64(len(content)))
 	require.NoError(t, err)
 	media, err := exe.Lib().ContentMedia(context.Background(), [][]byte{signature})
 	require.NoError(t, err)
@@ -132,7 +155,13 @@ func requireVersion(t *testing.T, exe *executor.Executor, file *library.File, co
 	require.NoError(t, err)
 	require.Len(t, versions, 1)
 	hash := sha256.Sum256(content)
-	require.Equal(t, hash[:], versions[0].Hash)
+	require.Equal(t, hash[:], positionHash(versions[0].Signature))
+}
+
+func TestWriteMediaRejectsAMissingTarget(t *testing.T) {
+	api := &service{exe: setupTestExecutor(t, executor.Scripts{})}
+	_, err := api.WriteMedia(context.Background(), &entity.WriteArchiveMediaRequest{Id: 1})
+	require.ErrorIs(t, err, executor.ErrInvalidRequest)
 }
 
 func TestArchiveTargetMediaCountPreparation(t *testing.T) {
@@ -200,10 +229,9 @@ func TestArchiveTargetMediaCountSkipsContentAlreadyOnTheChosenMedia(t *testing.T
 	_, duplicate, _ := publishArchiveOriginal(t, exe, "duplicate", content)
 
 	// Below the target both are prepared; the chosen Media already holds their content, so the
-	// APPEND completes without opening the Volume, which is no longer mounted.
+	// APPEND leaves both out of the stream and settles them after publication.
 	job := createTargetJob(t, exe, proto.Uint32(2), original, duplicate)
 	require.Len(t, manifestFileIDs(t, exe, job.ID), 2)
-	require.NoError(t, os.Rename(filepath.Join(exe.Paths().Volumes[0], "first"), filepath.Join(t.TempDir(), "unmounted")))
 	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, writeVolume(t, exe, job.ID, uuid).Status)
 	reached, onMedia := archiveSkips(t, exe, job.ID)
 	require.Equal(t, proto.Int64(0), reached)
@@ -225,7 +253,7 @@ func TestArchiveTargetMediaCountOpensMediaForPartialOverlap(t *testing.T) {
 	first := createTargetJob(t, exe, nil, archived)
 	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, writeVolume(t, exe, first.ID, uuid).Status)
 
-	// The overlap settles before opening; the remaining file is still written to the same Volume.
+	// The overlap is left out of the stream; the remaining file is still written to the same Volume.
 	job := createTargetJob(t, exe, proto.Uint32(2), archived, fresh)
 	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, writeVolume(t, exe, job.ID, uuid).Status)
 	reached, onMedia := archiveSkips(t, exe, job.ID)
@@ -304,21 +332,23 @@ func TestArchiveTargetMediaCountAcrossMedia(t *testing.T) {
 
 			// The first Media fills after one file; the later duplicate stays pending.
 			uuid, _ := newTestVolume(t, exe, "first")
-			target := (&entity.ArchiveVolumeTarget{Uuid: uuid}).Pack()
+			target := volumeTarget(exe, uuid)
 			outcome := make(chan error, 1)
 			require.NoError(t, exe.StartJob(ctx, job.ID, entity.JobKind_JOB_KIND_ARCHIVE, func(attempt context.Context, _ executor.Runner) error {
-				err := runner.transition(archiveStatePreparingMedia)
+				err := runner.state.Transition(executor.MediaOperationPreparingMedia)
 				if err == nil {
 					var session mediapkg.WriteSession
-					if session, err = exe.OpenWriteSession(attempt, job.ID, runner.logger, runner.mediaWait, target); err == nil {
+					if session, err = exe.OpenWriteSession(attempt, job.ID, runner.logger, runner.state.MediaWait, target); err == nil {
 						err = runner.archivePreparedMedia(attempt, target, &firstFileSession{WriteSession: session})
 					}
 				}
-				err = errors.Join(err, runner.transition(archiveStateWaitingForMedia))
+				err = errors.Join(err, runner.state.Transition(executor.MediaOperationWaitingForMedia))
 				outcome <- err
 				return err
 			}))
-			require.ErrorIs(t, <-outcome, mediapkg.ErrTargetNoSpace)
+			stopped := <-outcome
+			require.ErrorIs(t, stopped, mediapkg.ErrTargetNoSpace)
+			require.Equal(t, 1, strings.Count(stopped.Error(), mediapkg.ErrTargetNoSpace.Error()), "the no-space reason is reported once")
 			require.Eventually(t, func() bool { return !exe.IsRunning(job.ID) }, 5*time.Second, time.Millisecond)
 			require.Len(t, manifestFileIDs(t, exe, job.ID), 3)
 
@@ -332,5 +362,17 @@ func TestArchiveTargetMediaCountAcrossMedia(t *testing.T) {
 			require.Len(t, manifestFileIDs(t, exe, job.ID), int(tc.copies))
 			requireVersion(t, exe, duplicate, content)
 		})
+	}
+}
+
+func TestWriteMediaRejectsADiscNameThatIsNoLabelAsARequestError(t *testing.T) {
+	// A Disc's name is its volume label; one that cannot be is refused before any attempt starts.
+	exe := setupTestExecutor(t, executor.Scripts{})
+	for _, name := range []string{strings.Repeat("a", 33), "two\nlines"} {
+		_, err := (&service{exe: exe}).WriteMedia(context.Background(), &entity.WriteArchiveMediaRequest{
+			Id: 1, Target: &entity.ArchiveMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_DISC, Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT, Device: "/dev/sr0", Name: name, ReadBack: proto.Bool(false), Compression: offCompression()},
+		})
+		require.ErrorIs(t, err, executor.ErrInvalidRequest, name)
+		require.ErrorContains(t, err, "burn Disc name is invalid", name)
 	}
 }

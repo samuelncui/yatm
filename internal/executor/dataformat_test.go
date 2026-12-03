@@ -24,10 +24,10 @@ func TestExecutorRejectsUnsupportedBundleBeforeWrites(t *testing.T) {
 			db, err := resource.OpenSQLite(catalogPath)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, resource.CloseDB(db)) })
-			exe := New(db, &library.Library{}, nil, Paths{Work: t.TempDir()}, Scripts{}, nil)
+			exe := New(db, &library.Library{}, nil, nil, Paths{Work: t.TempDir()}, Scripts{}, nil)
 			require.NoError(t, exe.AutoMigrate())
 			job := createTestCatalogJob(t, exe, kind)
-			require.NoError(t, exe.createBundle(ctx, job, &JobRecord{ID: 1, Kind: kind, Status: entity.JobStatus_JOB_STATUS_COMPLETED}, func(db *gorm.DB) error {
+			require.NoError(t, exe.createBundle(ctx, job, &JobRecord{ID: 1, Status: entity.JobStatus_JOB_STATUS_COMPLETED}, func(db *gorm.DB) error {
 				return db.Exec("CREATE TABLE retained_evidence (id INTEGER PRIMARY KEY)").Error
 			}))
 			metadataPath := filepath.Join(exe.jobWorkPath(job.ID), "job.json")
@@ -70,9 +70,9 @@ func TestStartupRepairsProjectionWithoutDraftRevisionBackfill(t *testing.T) {
 	ctx := context.Background()
 	exe := setupTestExecutor(t)
 	job := createTestCatalogJob(t, exe, entity.JobKind_JOB_KIND_ARCHIVE)
-	require.NoError(t, exe.createBundle(ctx, job, &JobRecord{ID: 1, Kind: entity.JobKind_JOB_KIND_ARCHIVE, Status: entity.JobStatus_JOB_STATUS_COMPLETED}, func(*gorm.DB) error { return nil }))
+	require.NoError(t, exe.createBundle(ctx, job, &JobRecord{ID: 1, Status: entity.JobStatus_JOB_STATUS_COMPLETED}, func(*gorm.DB) error { return nil }))
 	require.NoError(t, exe.AutoMigrate())
-	var stored jobCatalogRow
+	var stored jobRow
 	require.NoError(t, exe.db.First(&stored, job.ID).Error)
 	require.Zero(t, stored.Revision)
 

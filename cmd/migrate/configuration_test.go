@@ -110,6 +110,7 @@ func TestConfigurationPlanRejectsStaleConfigurationAndSettings(t *testing.T) {
 	require.NoError(t, err)
 	lib := library.New(db)
 	require.NoError(t, lib.AutoMigrate())
+	require.NoError(t, configurationSettings(db).AutoMigrate())
 	filename := filepath.Join(root, "config.yaml")
 	require.NoError(t, os.WriteFile(filename, []byte("paths:\n  source: "+filepath.Join(root, "source")+"\n  target: "+filepath.Join(root, "restore")+"\n"), 0o600))
 	plan, err := planConfiguration(ctx, db, filename)
@@ -158,6 +159,7 @@ func TestConfigurationPlanPreservesExplicitAccessAndSavedPreferences(t *testing.
 	require.NoError(t, err)
 	lib := library.New(db)
 	require.NoError(t, lib.AutoMigrate())
+	require.NoError(t, configurationSettings(db).AutoMigrate())
 	preview, err := configurationSettings(db).Preview.Current(ctx)
 	require.NoError(t, err)
 	preview.Generators = []*entity.PreviewGeneratorSettings{{Enabled: true, Extensions: []*entity.PreviewExtension{{Name: "jpg", Enabled: true}}, Options: &entity.PreviewGeneratorSettings_Image{Image: &entity.ImagePreviewSettings{MaxWidth: 99, MaxHeight: 99, Format: "png", Quality: 80}}}}

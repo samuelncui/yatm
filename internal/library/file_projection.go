@@ -38,7 +38,7 @@ func hydrateFileViews(tx *gorm.DB, files ...*File) error {
 			found[original.FileID] = true
 			for _, file := range byID[original.FileID] {
 				file.Mode, file.ModTime, file.Size = original.Mode, time.Unix(0, original.MtimeNS), original.Size
-				file.Hash, file.Signature = original.Hash, original.Signature
+				file.Hash, file.Signature = contentHash(original.Signature), original.Signature
 			}
 		}
 		missing := make([]int64, 0, len(batch)-len(found))
@@ -52,13 +52,13 @@ func hydrateFileViews(tx *gorm.DB, files ...*File) error {
 		}
 		var versions []*FileVersion
 		if err := projection.Table("file_versions AS v").Select("v.*").Where("v.file_id IN ?", missing).
-			Where("v.id = (SELECT latest.id FROM file_versions latest WHERE latest.file_id = v.file_id ORDER BY latest.last_archived_at_ns DESC, latest.id DESC LIMIT 1)").Scan(&versions).Error; err != nil {
+			Where("v.id = (SELECT latest.id FROM file_versions latest WHERE latest.file_id = v.file_id ORDER BY (SELECT MAX(archived_at_ns) FROM file_version_archives WHERE version_id = latest.id) DESC, latest.id DESC LIMIT 1)").Scan(&versions).Error; err != nil {
 			return err
 		}
 		for _, version := range versions {
 			for _, file := range byID[version.FileID] {
 				file.Mode, file.ModTime, file.Size = version.Mode, time.Unix(0, version.MtimeNS), version.Size
-				file.Hash, file.Signature = version.Hash, version.Signature
+				file.Hash, file.Signature = contentHash(version.Signature), version.Signature
 			}
 		}
 	}

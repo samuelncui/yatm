@@ -11,7 +11,6 @@ import (
 
 	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/dataformat"
 	"github.com/samuelncui/yatm/internal/library"
 )
 
@@ -26,13 +25,12 @@ func VerifyObservedContent(ctx context.Context, filename string) (*entity.Expect
 	}
 	submitErr := engine.Submit(source)
 	closeErr := engine.Close()
-	waitErr := engine.Wait()
 
 	// The item's own validation failure is the finding; the run merely stopped because of it.
 	if err := source.failure(); err != nil {
 		return nil, err
 	}
-	if err := errors.Join(submitErr, waitErr, closeErr); err != nil {
+	if err := errors.Join(submitErr, closeErr); err != nil {
 		return nil, err
 	}
 	result := source.expected()
@@ -73,12 +71,12 @@ func (s *observedHash) complete(result acp.Result) {
 		s.fail(result.Err)
 		return
 	}
-	signature, err := library.NewFileSignature(result.SHA256, result.Size)
+	signature, err := entity.NewFileSignature(result.SHA256, result.Size)
 	if err != nil {
 		s.fail(err)
 		return
 	}
-	mtime, err := dataformat.Nanoseconds(result.ModTime)
+	mtime, err := entity.Nanoseconds(result.ModTime)
 	if err != nil {
 		s.fail(err)
 		return
@@ -86,7 +84,7 @@ func (s *observedHash) complete(result acp.Result) {
 
 	s.lock.Lock()
 	defer s.lock.Unlock()
-	s.result = &entity.ExpectedFile{Signature: signature, Sha256: result.SHA256, SizeBytes: result.Size,
+	s.result = &entity.ExpectedFile{Signature: signature, SizeBytes: result.Size,
 		Mode: uint32(result.Mode), MtimeNs: mtime}
 }
 
@@ -198,7 +196,6 @@ func (e *Executor) captureOriginalBatch(ctx context.Context, tracker *Tracker, i
 		}
 		position := item.Position()
 		position.FileID = id
-		preserveObservedSignature(position, original)
 		groups[location.ID] = append(groups[location.ID], position)
 		infos[id], filenames[id] = observed, full
 	}
@@ -221,7 +218,7 @@ func (e *Executor) captureOriginalBatch(ctx context.Context, tracker *Tracker, i
 		if original == nil {
 			continue
 		}
-		expected := &entity.ExpectedFile{FileId: id, Signature: original.Signature, Sha256: original.Hash, SizeBytes: original.Size,
+		expected := &entity.ExpectedFile{FileId: id, Signature: original.Signature, SizeBytes: original.Size,
 			Mode: original.Mode, MtimeNs: original.MtimeNS, OriginalLocationId: original.LocationID}
 		if err := yield(id, filenames[id], expected); err != nil {
 			return err

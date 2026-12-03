@@ -50,9 +50,10 @@ class CapacityTests(unittest.TestCase):
             row = {"size_bytes": capacity.BOUNDARY_CHUNK_BYTES,
                    "status": "COPY_STATUS_SUBMITTED" if number < submitted else "COPY_STATUS_PENDING",
                    "file": {"source_path": "/owned/fixtures/source/" + name, "target_path": name,
-                            "expected": {"sha256": base64.b64encode(bytes([number]) * 32).decode(),
-                                         "file_id": str(number + 10)}}}
+                            "expected": {"file_id": str(number + 10)}}}
             if number < submitted:
+                # Only an item the Archive has read carries its content signature.
+                row["file"]["expected"]["signature"] = base64.b64encode(b"\x01" + bytes([number]) * 32 + bytes(8)).decode()
                 row["media_id"] = "3"
                 row["file"]["media_path"] = "archive/" + name
             rows.append(row)
@@ -78,7 +79,7 @@ class CapacityTests(unittest.TestCase):
             elif change == "size":
                 items[0]["size_bytes"] -= 1
             elif change == "hash":
-                items[0]["file"]["expected"]["sha256"] = "AA=="
+                items[0]["file"]["expected"]["signature"] = base64.b64encode(b"\x01" + bytes([9]) * 32 + bytes(8)).decode()
             elif change == "media":
                 items[0]["media_id"] = "9"
             else:
@@ -156,7 +157,7 @@ class CapacityTests(unittest.TestCase):
             self.cases.capture_result({"id": "5"}, result)
         saved = json.loads((self.cases.evidence / "capacity/write-result.json").read_text())
         self.assertEqual(saved["items"], items)
-        self.assertEqual(saved["completed_prefix"], [item["file"]["target_path"] for item in items[:2]])
+        self.assertEqual(saved["published_items"], items[:2])
         self.assertEqual(saved["progress"]["progress"]["current_file"], "chunk-002.bin")
         self.assertEqual(saved["library"], {"retained": {}})
         self.assertIn("finalIndex", saved["errors"])
@@ -251,8 +252,7 @@ class CapacityTests(unittest.TestCase):
                 continue
             name = item["file"]["media_path"]
             positions[name] = {"path": name, "media_id": 3, "size": 3,
-                               "hash": item["file"]["expected"]["sha256"],
-                               "storage_order": base64.b64encode(b"b" + struct.pack(">QQ", number + 1, 0)).decode(),
+                               "signature": item["file"]["expected"]["signature"],
                                "storage_metadata": {"ltfs": {"extents": [{"partition": "b", "startBlock": str(number + 1),
                                                                          "byteOffset": "0", "byteCount": "3"}]}}}
             files.append(f"<file><name>chunk-{number:03d}.bin</name><length>3</length><extentinfo><extent>"
@@ -269,7 +269,7 @@ class CapacityTests(unittest.TestCase):
         (directory / "TST001.schema").write_bytes(xml)
         current = {"status": "JOB_STATUS_READY", "error": "no space", "phase": "JOB_PHASE_UNSPECIFIED"}
         self.test.one.side_effect = lambda *args: {"job": current} if args[1] == "get" else {"progress": {}}
-        for defect in (None, "report", "index", "staged", "suffix-media", "prefix"):
+        for defect in (None, "report", "index", "staged", "suffix-media"):
             selected, index, report = copy.deepcopy(items), xml, {"media_id": "3", "file_count": 2, "bytes": 6}
             if defect == "report":
                 report["bytes"] = 9
@@ -279,12 +279,8 @@ class CapacityTests(unittest.TestCase):
                 selected[-1]["status"] = "COPY_STATUS_STAGED"
             elif defect == "suffix-media":
                 selected[-1]["media_id"] = "3"
-            elif defect == "prefix":
-                selected[0]["status"] = "COPY_STATUS_PENDING"
-                selected[0].pop("media_id")
-                selected[0]["file"].pop("media_path")
             (directory / "TST001.schema").write_bytes(index)
-            (directory / "yatm-report.json").write_text(json.dumps(report))
+            (directory.parent.parent / "media.jsonl").write_text(json.dumps(report) + "\n")
             with self.subTest(defect=defect), \
                     mock.patch.object(self.cases, "archive_items", side_effect=[selected, []] if defect in (None, "report") else [selected]), \
                     mock.patch.object(self.cases, "export", return_value=positions), \

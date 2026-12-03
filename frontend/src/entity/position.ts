@@ -62,6 +62,47 @@ export interface Position {
      * @generated from protobuf field: int64 health_job_id = 25
      */
     healthJobId: bigint;
+    /**
+     * Bytes the copy occupies on Media when YATM compressed it. Absent means the copy is stored
+     * as is and occupies size_bytes.
+     *
+     * @generated from protobuf field: optional int64 stored_size_bytes = 26
+     */
+    storedSizeBytes?: bigint;
+}
+/**
+ * PositionFile is the file attributes of a copy on its Media, stored in positions.file_detail.
+ *
+ * @generated from protobuf message yatm.v1.PositionFile
+ */
+export interface PositionFile {
+    /**
+     * @generated from protobuf field: uint32 mode = 1
+     */
+    mode: number;
+    /**
+     * @generated from protobuf field: int64 mtime_ns = 2
+     */
+    mtimeNs: bigint;
+}
+/**
+ * PositionHealthDetail accompanies positions.health_status, stored in positions.health_detail.
+ *
+ * @generated from protobuf message yatm.v1.PositionHealthDetail
+ */
+export interface PositionHealthDetail {
+    /**
+     * When the copy was written, first found, or last compared.
+     *
+     * @generated from protobuf field: int64 checked_at_ns = 1
+     */
+    checkedAtNs: bigint;
+    /**
+     * The Job that did it.
+     *
+     * @generated from protobuf field: int64 job_id = 2
+     */
+    jobId: bigint;
 }
 /**
  * @generated from protobuf enum yatm.v1.PositionHealth
@@ -71,10 +112,6 @@ export enum PositionHealth {
      * @generated from protobuf enum value: POSITION_HEALTH_UNSPECIFIED = 0;
      */
     UNSPECIFIED = 0,
-    /**
-     * @generated from protobuf enum value: POSITION_HEALTH_UNKNOWN = 1;
-     */
-    UNKNOWN = 1,
     /**
      * @generated from protobuf enum value: POSITION_HEALTH_HEALTHY = 2;
      */
@@ -107,7 +144,8 @@ class Position$Type extends MessageType<Position> {
             { no: 22, name: "signature", kind: "scalar", T: 12 /*ScalarType.BYTES*/ },
             { no: 23, name: "health", kind: "enum", T: () => ["yatm.v1.PositionHealth", PositionHealth, "POSITION_HEALTH_"] },
             { no: 24, name: "checked_at_ns", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 25, name: "health_job_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
+            { no: 25, name: "health_job_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 26, name: "stored_size_bytes", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
         ]);
     }
     create(value?: PartialMessage<Position>): Position {
@@ -169,6 +207,9 @@ class Position$Type extends MessageType<Position> {
                 case /* int64 health_job_id */ 25:
                     message.healthJobId = reader.int64().toBigInt();
                     break;
+                case /* optional int64 stored_size_bytes */ 26:
+                    message.storedSizeBytes = reader.int64().toBigInt();
+                    break;
                 default:
                     let u = options.readUnknownField;
                     if (u === "throw")
@@ -217,6 +258,9 @@ class Position$Type extends MessageType<Position> {
         /* int64 health_job_id = 25; */
         if (message.healthJobId !== 0n)
             writer.tag(25, WireType.Varint).int64(message.healthJobId);
+        /* optional int64 stored_size_bytes = 26; */
+        if (message.storedSizeBytes !== undefined)
+            writer.tag(26, WireType.Varint).int64(message.storedSizeBytes);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -227,3 +271,113 @@ class Position$Type extends MessageType<Position> {
  * @generated MessageType for protobuf message yatm.v1.Position
  */
 export const Position = new Position$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class PositionFile$Type extends MessageType<PositionFile> {
+    constructor() {
+        super("yatm.v1.PositionFile", [
+            { no: 1, name: "mode", kind: "scalar", T: 13 /*ScalarType.UINT32*/ },
+            { no: 2, name: "mtime_ns", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
+        ]);
+    }
+    create(value?: PartialMessage<PositionFile>): PositionFile {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.mode = 0;
+        message.mtimeNs = 0n;
+        if (value !== undefined)
+            reflectionMergePartial<PositionFile>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: PositionFile): PositionFile {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* uint32 mode */ 1:
+                    message.mode = reader.uint32();
+                    break;
+                case /* int64 mtime_ns */ 2:
+                    message.mtimeNs = reader.int64().toBigInt();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: PositionFile, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* uint32 mode = 1; */
+        if (message.mode !== 0)
+            writer.tag(1, WireType.Varint).uint32(message.mode);
+        /* int64 mtime_ns = 2; */
+        if (message.mtimeNs !== 0n)
+            writer.tag(2, WireType.Varint).int64(message.mtimeNs);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.PositionFile
+ */
+export const PositionFile = new PositionFile$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class PositionHealthDetail$Type extends MessageType<PositionHealthDetail> {
+    constructor() {
+        super("yatm.v1.PositionHealthDetail", [
+            { no: 1, name: "checked_at_ns", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 2, name: "job_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
+        ]);
+    }
+    create(value?: PartialMessage<PositionHealthDetail>): PositionHealthDetail {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.checkedAtNs = 0n;
+        message.jobId = 0n;
+        if (value !== undefined)
+            reflectionMergePartial<PositionHealthDetail>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: PositionHealthDetail): PositionHealthDetail {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* int64 checked_at_ns */ 1:
+                    message.checkedAtNs = reader.int64().toBigInt();
+                    break;
+                case /* int64 job_id */ 2:
+                    message.jobId = reader.int64().toBigInt();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: PositionHealthDetail, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* int64 checked_at_ns = 1; */
+        if (message.checkedAtNs !== 0n)
+            writer.tag(1, WireType.Varint).int64(message.checkedAtNs);
+        /* int64 job_id = 2; */
+        if (message.jobId !== 0n)
+            writer.tag(2, WireType.Varint).int64(message.jobId);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.PositionHealthDetail
+ */
+export const PositionHealthDetail = new PositionHealthDetail$Type();

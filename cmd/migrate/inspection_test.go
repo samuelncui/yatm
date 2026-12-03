@@ -326,3 +326,70 @@ func TestWithinRootIsLexicallyLocal(t *testing.T) {
 		require.Equal(t, want, withinRoot(root, path), path)
 	}
 }
+
+func TestInspectionReportsDiscScriptsOnlyWithDiscDevices(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	conf := &config.Config{Listen: ":8080"}
+	conf.Database.Dialect = "sqlite"
+	conf.Database.DSN = filepath.Join(root, "catalog.db")
+	conf.Paths.Work = root
+	conf.Scripts.DiscMount = filepath.Join(root, "disc_mount")
+	conf.Scripts.DiscUmount = filepath.Join(root, "disc_umount")
+	conf.Scripts.DiscInfo = filepath.Join(root, "disc_info")
+	conf.Scripts.DiscBurn = filepath.Join(root, "disc_burn")
+
+	// Without Disc devices the scripts are neither reported nor required.
+	report, err := inspectInstallation(context.Background(), nil, conf, filepath.Join(root, "config.yaml"), root, true, 0)
+	require.NoError(t, err)
+	require.NotContains(t, report.Scripts, conf.Scripts.DiscMount)
+
+	conf.DiscDevices = []string{"/dev/sr0"}
+	_, err = inspectInstallation(context.Background(), nil, conf, filepath.Join(root, "config.yaml"), root, true, 0)
+	require.ErrorContains(t, err, "configured script must be an executable file")
+
+	require.NoError(t, os.WriteFile(conf.Scripts.DiscMount, []byte("#!/bin/sh\n"), 0o700))
+	require.NoError(t, os.WriteFile(conf.Scripts.DiscUmount, []byte("#!/bin/sh\n"), 0o700))
+	require.NoError(t, os.WriteFile(conf.Scripts.DiscInfo, []byte("#!/bin/sh\n"), 0o700))
+	require.NoError(t, os.WriteFile(conf.Scripts.DiscBurn, []byte("#!/bin/sh\n"), 0o700))
+	report, err = inspectInstallation(context.Background(), nil, conf, filepath.Join(root, "config.yaml"), root, true, 0)
+	require.NoError(t, err)
+	require.Equal(t, []string{conf.Scripts.DiscMount, conf.Scripts.DiscUmount, conf.Scripts.DiscInfo, conf.Scripts.DiscBurn}, report.Scripts[len(report.Scripts)-4:])
+}
+
+func TestInspectionRequiresVolumeScriptsOnlyWithGroups(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	conf := &config.Config{Listen: ":8080"}
+	conf.Database.Dialect = "sqlite"
+	conf.Database.DSN = filepath.Join(root, "catalog.db")
+	conf.Paths.Work = root
+	conf.Scripts.VolumeInfo = filepath.Join(root, "volume_info")
+	inspect := func() (*installationReport, error) {
+		return inspectInstallation(context.Background(), nil, conf, filepath.Join(root, "config.yaml"), root, true, 0)
+	}
+
+	// Without a group the scripts are neither reported nor required.
+	report, err := inspect()
+	require.NoError(t, err)
+	require.NotContains(t, report.Scripts, conf.Scripts.VolumeInfo)
+
+	// With a group, volume_info and the group's scripts must be executable; an unset format is skipped.
+	conf.Scripts.VolumeGroups = []config.VolumeGroup{{Name: "ext4", Mount: filepath.Join(root, "volume_mount"), Umount: filepath.Join(root, "volume_umount")}}
+	_, err = inspect()
+	require.ErrorContains(t, err, "configured script must be an executable file")
+	for _, name := range []string{"volume_info", "volume_mount"} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte("#!/bin/sh\n"), 0o700))
+	}
+	_, err = inspect()
+	require.ErrorContains(t, err, "volume_umount")
+	require.NoError(t, os.WriteFile(filepath.Join(root, "volume_umount"), []byte("#!/bin/sh\n"), 0o700))
+	report, err = inspect()
+	require.NoError(t, err)
+	require.Equal(t, []string{conf.Scripts.VolumeInfo, conf.Scripts.VolumeGroups[0].Mount, conf.Scripts.VolumeGroups[0].Umount}, report.Scripts[len(report.Scripts)-3:])
+
+	// A format script is required once named.
+	conf.Scripts.VolumeGroups[0].Format = filepath.Join(root, "volume_format")
+	_, err = inspect()
+	require.ErrorContains(t, err, "volume_format")
+}

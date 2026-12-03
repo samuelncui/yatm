@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
+	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
@@ -39,12 +39,14 @@ func setupAnalyzeCatalog(t *testing.T, previews executor.Previewer) (*executor.E
 	require.NoError(t, err)
 	db, err := resource.OpenSQLite(filepath.Join(root, "catalog.db"))
 	require.NoError(t, err)
-	l := library.NewWithSettings(db, testSettings(t, db))
+	settings := testSettings(t, db)
+	l := library.NewWithSettings(db, settings.LibraryReader)
 	require.NoError(t, l.AutoMigrate())
+	require.NoError(t, settings.AutoMigrate())
 	sourceRoot := filepath.Join(root, "source")
 	require.NoError(t, os.Mkdir(sourceRoot, 0755))
 	exe := executor.New(
-		db, l, nil, executor.Paths{Source: sourceRoot, Work: filepath.Join(root, "work"), Access: []executor.AccessRange{{Root: sourceRoot}}},
+		db, l, settings, nil, executor.Paths{Source: sourceRoot, Work: filepath.Join(root, "work"), Access: []executor.AccessRange{{Root: sourceRoot}}},
 		executor.Scripts{}, previews,
 	)
 	require.NoError(t, exe.AutoMigrate())
@@ -185,6 +187,75 @@ func TestAnalyzeForceRehashesMetadataStableContent(t *testing.T) {
 	require.EqualValues(t, 6, rows[0].Size)
 }
 
+func TestLocationChangeFollowsReadContent(t *testing.T) {
+	// The comparison after the read reports a known original by the content this Scan read, whatever
+	// the read policy, a missing recorded signature or a native replacement suggested before it.
+	fill, force, known := entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FILL_MISSING,
+		entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ, entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY
+	unchanged, changed := entity.ScanChange_SCAN_CHANGE_UNCHANGED, entity.ScanChange_SCAN_CHANGE_CHANGED
+	// keepTimes writes content to the file's own inode or, for a native replacement, to a new inode
+	// renamed over it; either way the size, mode and mtime stay those the first Scan recorded.
+	keepTimes := func(content string, replace bool) func(*testing.T, *library.Location) {
+		return func(t *testing.T, source *library.Location) {
+			filename := filepath.Join(source.RootPath, "file")
+			info, err := os.Stat(filename)
+			require.NoError(t, err)
+			target := filename
+			if replace {
+				target = filepath.Join(source.RootPath, "replacement")
+			}
+			require.NoError(t, os.WriteFile(target, []byte(content), info.Mode()))
+			require.NoError(t, os.Chtimes(target, info.ModTime(), info.ModTime()))
+			require.NoError(t, os.Rename(target, filename))
+		}
+	}
+	for _, tc := range []struct {
+		name          string
+		first, second entity.ScanSignaturePolicy
+		mutate        func(*testing.T, *library.Location)
+		native        bool
+		want          entity.ScanChange
+	}{
+		{name: "forced read of unchanged content", first: fill, second: force, want: unchanged},
+		{name: "forced read of rewritten content", first: fill, second: force, mutate: keepTimes("after!", false), want: changed},
+		{name: "original without a recorded signature", first: known, second: fill, want: changed},
+		{name: "native replacement with equal content", first: fill, second: fill, mutate: keepTimes("before", true), native: true, want: unchanged},
+		{name: "native replacement with other content", first: fill, second: fill, mutate: keepTimes("after!", true), native: true, want: changed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			exe, source := setupAnalyze(t)
+			writeAnalyzeFile(t, source, "file", "before")
+			spec := func(policy entity.ScanSignaturePolicy) *entity.ScanJobSpec {
+				return &entity.ScanJobSpec{ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_ORIGINALS,
+					Selections: scanLocationSelections(source.ID), SignaturePolicy: policy}
+			}
+			first, _ := runAnalysis(t, exe, spec(tc.first))
+			require.Equal(t, entity.JobPhase_JOB_PHASE_COMPLETED, first.Phase())
+			if tc.native {
+				// A replacement is recognized only through the native identity the first Scan recorded.
+				original, err := exe.Lib().GetFileLocationAtPath(ctx, source.ID, "file")
+				require.NoError(t, err)
+				evidence, err := exe.Lib().ReadFileTrackingKeys(ctx, []int64{original.FileID})
+				require.NoError(t, err)
+				require.NotEmpty(t, evidence[original.FileID], "this filesystem reports no native identity")
+			}
+			if tc.mutate != nil {
+				tc.mutate(t, source)
+			}
+
+			r, progress := runAnalysis(t, exe, spec(tc.second))
+			require.Equal(t, entity.JobPhase_JOB_PHASE_COMPLETED, r.Phase())
+			var entry Entry
+			require.NoError(t, r.db.Where("path = ?", "file").First(&entry).Error)
+			require.Equal(t, tc.want, entry.MatchedChange)
+			require.EqualValues(t, map[bool]int64{true: 1}[tc.want == unchanged], progress.UnchangedCount)
+			require.EqualValues(t, map[bool]int64{true: 1}[tc.want == changed], progress.ChangedCount)
+			requireResultsMatch(t, r)
+		})
+	}
+}
+
 func TestScanSignatureCacheFollowsTheJobChoice(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -212,13 +283,14 @@ func TestScanSignatureCacheFollowsTheJobChoice(t *testing.T) {
 				rows, err := exe.Lib().LocationOriginalsPage(context.Background(), source.ID, "", 10)
 				require.NoError(t, err)
 				require.Len(t, rows, 1)
-				require.NotEmpty(t, rows[0].Hash, "the Scan read the original either way")
+				require.NotEmpty(t, signatureHash(rows[0].Signature), "the Scan read the original either way")
 
-				signature, valid, err := acp.ReadCachedSignature(filepath.Join(source.RootPath, "file"))
+				entry, valid, err := signature.ReadCached(filepath.Join(source.RootPath, "file"))
 				require.NoError(t, err)
 				require.Equal(t, tc.writes, valid, policy.String())
 				if tc.writes {
-					require.Equal(t, sha256.Sum256([]byte("content")), signature.SHA256)
+					contentSum := sha256.Sum256([]byte("content"))
+					require.Equal(t, contentSum[:], entry.SHA256)
 				}
 			}
 		})

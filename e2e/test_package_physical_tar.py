@@ -32,13 +32,18 @@ def library_export(key, name="Test Tape"):
     """Private Library export reply; API Media replies carry only encryption_key_saved."""
     return [{"type": "header", "format": "yatm-library-backup"},
             {"type": "media", "data": {"id": 9, "identity": "TST001", "name": name,
-                                       "profile": {"tape": {"encryption": key}}}},
+                                       "profile": {"tape": {"encryption_key": key}}}},
             {"type": "end"}]
 
 
 def recovery_response(argv):
     return SimpleNamespace(stdout=b"/owned/tmp/public-key.12345678\n" if argv[0] == "mktemp" else b"")
 
+
+
+def signature(digest, size=0):
+    """A base64 content signature: version byte, SHA-256 and big-endian size."""
+    return base64.b64encode(b"\x01" + digest + size.to_bytes(8, "big")).decode()
 
 class TarArgumentsTests(unittest.TestCase):
     def setUp(self):
@@ -104,7 +109,7 @@ class TarArgumentsTests(unittest.TestCase):
                 remote.assert_not_called()
                 start.assert_not_called()
 
-    def test_tar_configuration_installs_encrypt_and_owner_check_requires_it(self):
+    def test_tar_configuration_installs_readinfo_and_encrypt_and_owner_check_requires_them(self):
         controller = PhysicalAcceptance(self.arguments())
         state = self.state(controller.args)
         controller.root, controller.install = state["remote_root"], state["install"]
@@ -120,13 +125,15 @@ class TarArgumentsTests(unittest.TestCase):
             controller.configure_tape()
         self.assertEqual([call.args[0] for call in invoke.call_args_list if call.args[0][0] == "cat"],
                          [["cat", controller.root + "/config.yaml"],
+                          ["cat", controller.root + "/package/templates/scripts/readinfo"],
                           ["cat", controller.root + "/package/templates/scripts/encrypt"]])
-        self.assertEqual(write.call_args_list[0].args, (controller.root + "/tape-scripts/encrypt", adapter))
+        self.assertEqual(write.call_args_list[0].args, (controller.root + "/tape-scripts/readinfo", adapter))
+        self.assertEqual(write.call_args_list[1].args, (controller.root + "/tape-scripts/encrypt", adapter))
         configured = json.loads(write.call_args.args[1])
-        expected_scripts = {"encrypt": controller.root + "/tape-scripts/encrypt"}
+        expected_scripts = {"read_info": controller.root + "/tape-scripts/readinfo", "encrypt": controller.root + "/tape-scripts/encrypt"}
         self.assertEqual(configured["scripts"], expected_scripts)
         self.assertEqual(configured["tape_devices"], ["/dev/nst0"])
-        for scripts in (expected_scripts, {}, {**expected_scripts, "mount": "production-script"}):
+        for scripts in (expected_scripts, {}, {"encrypt": expected_scripts["encrypt"]}, {**expected_scripts, "mount": "production-script"}):
             configured["scripts"] = scripts
             with mock.patch.object(controller, "remote_batch", return_value=[
                     SimpleNamespace(stdout=(controller.install + "/" + controller.service).encode()),
@@ -142,20 +149,20 @@ class TarArgumentsTests(unittest.TestCase):
     def test_cli_keys_are_redacted_before_transcripts_but_retained_only_in_memory(self):
         controller = PhysicalAcceptance(self.arguments())
         key = "v1:" + "ab" * 32
-        raw = json.dumps({"media": [{"profile": {"tape": {"format": "tar_pax_v1", "encryption": key}}}]}).encode()
+        raw = json.dumps({"media": [{"profile": {"tape": {"tar": {}, "encryption_key": key}}}]}).encode()
         result = subprocess.CompletedProcess(["stub-cli"], 0, raw, ("adapter error " + key).encode())
         record = controller.command_record(["stub-cli"])
         returned = controller.command_result(record, (result, 0.1), 0, 5)
         self.assertEqual(returned.stdout, raw)
         self.assertNotIn(key.encode(), (controller.args.out / record["stdout"]).read_bytes())
         self.assertNotIn(key.encode(), (controller.args.out / record["stderr"]).read_bytes())
-        self.assertNotIn("encryption", json.loads((controller.args.out / record["stdout"]).read_bytes())["media"][0]["profile"]["tape"])
+        self.assertNotIn("encryption_key", json.loads((controller.args.out / record["stdout"]).read_bytes())["media"][0]["profile"]["tape"])
         self.assertNotIn(key, (controller.args.out / "report.json").read_text())
         controller.install, controller.url = "/owned/install", "http://127.0.0.1:23456"
         with mock.patch.object(controller, "invoke", return_value=(result, 0.1)):
             private = controller.private_cli("media", "list")
             public = controller.one("media", "list")
-        self.assertEqual(private[0]["media"][0]["profile"]["tape"]["encryption"], key)
+        self.assertEqual(private[0]["media"][0]["profile"]["tape"]["encryption_key"], key)
         self.assertNotIn(key, json.dumps(public))
         for transcript in controller.args.out.glob("*.std*"):
             self.assertNotIn(key.encode(), transcript.read_bytes())
@@ -229,7 +236,7 @@ class TarWorkflowTests(unittest.TestCase):
                                                 {"present": True, "length": 32, "value": "TST001"}])
         self.cases.refused_write = mock.Mock(return_value={"refusal": "cli"})
         self.cases.check_append_log = mock.Mock(return_value={"tail_verified": True})
-        profile = {"format": "tar_pax_v1", "tar": {"initialization_id": "frozen",
+        profile = {"tar": {
                    "record_mode": "TAPE_RECORD_MODE_VARIABLE", "record_bytes": self.test.args.record_bytes}}
         captured = self.directory / "captured"
         captured.mkdir()
@@ -263,7 +270,7 @@ class TarWorkflowTests(unittest.TestCase):
             mock.call("restore-full", ["append/one", "format/one", "format/two"]),
             mock.call("restore-selected", ["append/one", "format/two"])])
         self.cases.read_orders.assert_called_once_with(["append/one", "format/one", "format/two"])
-        self.assertEqual(self.cases.scan.call_args_list, [mock.call(verify=False), mock.call(verify=True)])
+        self.assertEqual(self.cases.scan.call_args_list, [mock.call()])
         self.cases.public_recovery.assert_called_once()
         self.assertTrue(self.state["restore_complete"])
 
@@ -294,11 +301,11 @@ class TarWorkflowTests(unittest.TestCase):
         self.cases.restore_selection.assert_called_once()
 
     def test_full_and_selected_restore_keep_two_identification_routes(self):
-        item = {"file": {"expected": {"file_id": "3", "sha256": "YQ=="}, "media_path": "archive/member"}, "size_bytes": "1"}
+        item = {"file": {"expected": {"file_id": "3", "signature": signature(hashlib.sha256(b"a").digest())}, "media_path": "archive/member"}, "size_bytes": "1"}
         self.state.update(format_items={"format/one": item}, append_items={})
         row = {"file": {"file_id": "3", "file_version_id": "4", "target_path": "format/one"},
                "status": "COPY_STATUS_COMPLETED", "candidate": {"media_id": "9", "media_path": "archive/member"},
-               "actual_sha256": "YQ==", "actual_size_bytes": "1"}
+               "actual_sha256": base64.b64encode(hashlib.sha256(b"a").digest()).decode(), "actual_size_bytes": "1"}
         self.cases.settled = mock.Mock()
         self.cases.check_device_released = mock.Mock()
         self.cases.capture_job = mock.Mock()
@@ -314,11 +321,14 @@ class TarWorkflowTests(unittest.TestCase):
             self.assertEqual(selection["identification"], "automatic cartridge memory barcode")
             self.assertGreaterEqual(selection["seconds"], 0)
 
-    def test_position_checks_reject_hash_member_and_unpaired_anchor_false_positives(self):
-        items = {"format/one": {"file": {"expected": {"sha256": "YQ=="}, "media_path": "archive/one"}, "size_bytes": "1"}}
-        position = {"hash": "YQ==", "size": 1, "storage_metadata": {"tar": {"tape_file": "1"}}}
-        self.assertEqual(self.cases.check_positions({"archive/one": position}, items)["paired_anchors"], 0)
-        for changed in ({"hash": "Yg=="}, {"size": 2}, {"storage_metadata": {"tar": {"header": {"logical_object": "2"}}}}):
+    def test_position_checks_reject_hash_member_and_offset_false_positives(self):
+        items = {"format/one": {"file": {"expected": {"signature": signature(hashlib.sha256(b"a").digest())}, "media_path": "archive/one"}, "size_bytes": "1"}}
+        # protojson names are camelCase and omit zero values.
+        locator = {"offsetBytes": "512", "endOffsetBytes": "1024"}
+        position = {"signature": signature(hashlib.sha256(b"a").digest()), "size": 1, "storage_metadata": {"tar": locator}}
+        self.assertEqual(self.cases.check_positions({"archive/one": position}, items)["members"], 1)
+        for changed in ({"signature": signature(hashlib.sha256(b"b").digest())}, {"size": 2}, {"storage_metadata": {"tar": {"tapeFile": "0"}}},
+                        {"storage_metadata": {"tar": {**locator, "endOffsetBytes": "0"}}}):
             with self.subTest(changed=changed), self.assertRaises(RuntimeError):
                 self.cases.check_positions({"archive/one": {**position, **changed}}, items)
         with self.assertRaises(RuntimeError):
@@ -334,15 +344,13 @@ class TarWorkflowTests(unittest.TestCase):
     def test_media_and_library_evidence_never_save_encoded_key(self):
         key = "v1:" + "ab" * 32
         profile = {"format": "tar_pax_v1",
-                   "tar": {"initialization_id": "frozen", "record_mode": "TAPE_RECORD_MODE_VARIABLE",
-                           "record_bytes": 262144, "encryption_algorithm": "AES"}}
+                   "tar": {"record_mode": "TAPE_RECORD_MODE_VARIABLE", "record_bytes": 262144}}
         media = {"id": "9", "identity": "TST001", "encryption_key_saved": True,
                  "profile": {"tape": {**profile, "unknown_secret": key}}}
         self.test.one.return_value = {"media": [media]}
         identifier, public = self.cases.media()
         self.assertEqual(identifier, "9")
         self.assertNotIn(key, json.dumps(public))
-        self.assertEqual(public["tar"]["encryption_algorithm"], "AES")
         self.assertNotIn("unknown_secret", public)
         # Media replies only report whether the Library retains the key.
         del media["encryption_key_saved"]
@@ -350,7 +358,7 @@ class TarWorkflowTests(unittest.TestCase):
             self.cases.media()
         self.test.private_cli.assert_not_called()
         # The Library export still carries the key; its one key field must not reach evidence.
-        profile["encryption"] = key
+        profile["encryption_key"] = key
         self.test.cli.return_value = [{"type": "header", "format": "yatm-library-backup"},
                                       {"type": "media", "data": {"profile": {"tape": profile}}}, {"type": "end"}]
         self.cases.export("public-library.jsonl")
@@ -409,15 +417,13 @@ class TarWorkflowTests(unittest.TestCase):
         self.test.remote.assert_not_called()
 
     def test_public_reader_uses_saved_key_and_incomplete_oracle_keeps_service_stopped(self):
-        profile = {"initialization_id": "frozen", "record_mode": "TAPE_RECORD_MODE_VARIABLE", "record_bytes": 262144}
+        profile = {"record_mode": "TAPE_RECORD_MODE_VARIABLE", "record_bytes": 262144}
         self.state["tar_profile"] = {"format": "tar_pax_v1", "tar": profile}
         self.test.private_cli.return_value = library_export("v1:" + "ab" * 32)
-        review = {"identity": {"format": "tar_pax_v1", "barcode": "TST001", "profile": profile},
-                  "record_setting_restored": True, "end": "DRIVER_REPORTED_EOD", "files": [{"boundary": "FILEMARK"}] * 3}
+        review = {"record_setting_restored": True, "end": "DRIVER_REPORTED_EOD", "files": [{"boundary": "FILEMARK"}] * 2}
         self.cases.check_device_released = mock.Mock()
         self.test.remote.side_effect = lambda argv, **kwargs: recovery_response(argv)
-        for mutation in ({"end": "UNKNOWN"}, {"record_setting_restored": False}, {"files": []},
-                         {"identity": {"format": "tar_pax_v1", "barcode": "OTHER1", "profile": profile}}):
+        for mutation in ({"end": "UNKNOWN"}, {"record_setting_restored": False}, {"files": []}):
             self.cases.keep_json("public-recovery/review.json", {**review, **mutation})
             with self.subTest(mutation=mutation), self.assertRaisesRegex(RuntimeError, "acceptance is incomplete"):
                 self.cases.public_recovery()
@@ -435,11 +441,10 @@ class TarWorkflowTests(unittest.TestCase):
                               "--encrypt-script", "--key-file", "--barcode", "--tape-name", "--script-directory"])
 
     def test_public_recovery_copies_only_bounded_receipts_and_keeps_payload_on_host(self):
-        profile = {"initialization_id": "frozen", "record_mode": "TAPE_RECORD_MODE_VARIABLE", "record_bytes": 262144}
+        profile = {"record_mode": "TAPE_RECORD_MODE_VARIABLE", "record_bytes": 262144}
         self.state["tar_profile"] = {"format": "tar_pax_v1", "tar": profile}
         self.test.private_cli.return_value = library_export("v1:" + "ab" * 32)
-        review = {"identity": {"format": "tar_pax_v1", "barcode": "TST001", "profile": profile},
-                  "record_setting_restored": True, "end": "DRIVER_REPORTED_EOD", "files": [{"boundary": "FILEMARK"}] * 3}
+        review = {"record_setting_restored": True, "end": "DRIVER_REPORTED_EOD", "files": [{"boundary": "FILEMARK"}] * 2}
         self.cases.keep_json("public-recovery/review.json", review)
         output = "/owned/tmp/public-recovery"
         receipts = ["review.json", "commands.json", "read-1.out", "read-1.err"]
@@ -477,11 +482,10 @@ class TarWorkflowTests(unittest.TestCase):
 
     def test_public_recovery_waits_without_watchdog_and_cleans_local_key_on_success_or_failure(self):
         key = "ab" * 32
-        profile = {"initialization_id": "frozen", "record_mode": "TAPE_RECORD_MODE_VARIABLE", "record_bytes": 262144}
+        profile = {"record_mode": "TAPE_RECORD_MODE_VARIABLE", "record_bytes": 262144}
         self.state["tar_profile"] = {"format": "tar_pax_v1", "tar": profile}
         self.test.private_cli.return_value = library_export("v1:" + key, name="Tape name *")
-        review = {"identity": {"format": "tar_pax_v1", "barcode": "TST001", "profile": profile},
-                  "record_setting_restored": True, "end": "DRIVER_REPORTED_EOD", "files": [{"boundary": "FILEMARK"}] * 3}
+        review = {"record_setting_restored": True, "end": "DRIVER_REPORTED_EOD", "files": [{"boundary": "FILEMARK"}] * 2}
         self.cases.keep_json("public-recovery/review.json", review)
         for failure in (False, True):
             seen = []
@@ -570,7 +574,7 @@ class PublicBoundaryTests(unittest.TestCase):
                                "--fixture", "/unused/fixture", "--out", "/unused/output", "--key-file", "/unused/key"])
             reader.assert_not_called()
 
-    def test_three_file_copy_requires_actual_filemarks_and_eod(self):
+    def test_two_file_copy_requires_actual_filemarks_and_eod(self):
         for mode in ("fixed", "variable"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
                 output = Path(directory) / "reader"
@@ -589,14 +593,9 @@ class PublicBoundaryTests(unittest.TestCase):
                     elif name.startswith("post-close-"):
                         observed = status(file=int(name.rsplit("-", 1)[1]) + 1, size=selected)
                     elif name == "post-tail":
-                        observed = status("EOD ONLINE", file=3, block=-1, size=selected)
+                        observed = status("EOD ONLINE", file=2, block=-1, size=selected)
                     elif name == "restored-status":
-                        observed = status("EOD ONLINE", file=3, block=-1, size=1024)
-                    elif name == "extract-0":
-                        label = output / "file-0" / "extracted" / "YATM"
-                        label.mkdir()
-                        (label / "identity.json").write_text('{"format":"tar_pax_v1"}')
-                        (label / "README.txt").write_text("Public recovery fixture")
+                        observed = status("EOD ONLINE", file=2, block=-1, size=1024)
                     return subprocess.CompletedProcess(argv, expected, observed.encode(), b"")
 
                 with mock.patch.object(reader, "run", side_effect=command) as run, \
@@ -604,10 +603,10 @@ class PublicBoundaryTests(unittest.TestCase):
                         mock.patch("physical_tar_recovery.check_extracted") as check:
                     result = reader.read()
                 reads = [call.args[1] for call in run.call_args_list if call.args[0].startswith("read-")]
-                self.assertEqual(len(reads), 4)
+                self.assertEqual(len(reads), 3)
                 self.assertTrue(all("conv=excl" in argv and not any(arg.startswith("count=") for arg in argv)
                                     for argv in reads))
-                self.assertEqual([row["boundary"] for row in result["files"]], ["FILEMARK"] * 3)
+                self.assertEqual([row["boundary"] for row in result["files"]], ["FILEMARK"] * 2)
                 self.assertEqual(result["end"], "DRIVER_REPORTED_EOD")
                 self.assertTrue(result["record_setting_restored"])
                 self.assertEqual([call.args[2] for call in check.call_args_list], ["format", "append"])
@@ -934,7 +933,7 @@ class TarMamTests(unittest.TestCase):
                                   "8D", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "09", "00", "00"])
         self.assertEqual(order, ["fuser", "sg_read_attr", "sg_raw", "sg_read_attr"])
         self.assertTrue(self.state["barcode_cleared"])
-        self.assertEqual(self.test.one.call_args_list[-1].args, ("tape", "device", "inspect", "--device", "/dev/nst0"))
+        self.assertEqual(self.test.one.call_args_list[-1].args, ("device", "inspect", "--device", "/dev/nst0"))
         receipt = json.loads((self.directory / "physical-evidence/mam/clear-write.json").read_text())
         self.assertEqual(receipt["parameters_hex"], "00 00 00 05 08 06 01 00 00")
         self.assertEqual(receipt["before"]["value"], "OLD001")
@@ -1004,7 +1003,7 @@ class TarMamTests(unittest.TestCase):
         prepared = [{"status": "COPY_STATUS_PENDING"}]
         job = {"id": "3", "status": "JOB_STATUS_READY"}
         self.cases.media = mock.Mock(return_value=("9", {"tar": {}}))
-        self.cases.export = mock.Mock(return_value={"archives/1": {}})
+        self.cases.export = mock.Mock(return_value={"format/one": {}})
         self.cases.archive_items = mock.Mock(return_value=[{"status": "COPY_STATUS_SUBMITTED", "media_id": "9"}]
                                              if published else prepared)
         self.cases.wait_idle = mock.Mock(return_value=settled)
@@ -1127,7 +1126,7 @@ class TarFillTests(unittest.TestCase):
                                          capacity_file_mib=[1, 1, 1], capacity_source_reflink=False)
         self.test.root, self.test.install = "/owned", "/owned/install"
         self.state = {"media_id": "9", "source_location": "1", "restore_complete": True, "tar_recovery_complete": True,
-                      "format_items": {"format/one": {"file": {"media_path": "archives/0000000000000001/format/one"}}},
+                      "format_items": {"format/one": {"file": {"media_path": "format/one"}}},
                       "append_items": {}}
         self.cases = TarCases(self.test, self.state, mock.Mock())
         for name in ("device_settings", "ensure_ready", "check_device_released", "settled", "check_positions",
@@ -1148,16 +1147,16 @@ class TarFillTests(unittest.TestCase):
             rows.append({"id": str(number + 1), "status": status, "size_bytes": str(1 << 20),
                          **({"media_id": "9"} if submitted else {}),
                          "file": {"source_path": "/owned/fixtures/source/" + name, "target_path": name,
-                                  "media_path": "archives/0000000000000003/" + name if submitted else "",
+                                  "media_path": name if submitted else "",
                                   "expected": {"file_id": str(number + 10),
-                                               "sha256": base64.b64encode(bytes.fromhex(f"{number:064x}")).decode()}}})
+                                               "signature": signature(bytes.fromhex(f"{number:064x}"))}}})
         return rows
 
     def run_fill(self, statuses, terminal, remaining="2097152"):
         pending = ["COPY_STATUS_PENDING"] * 3
         self.cases.archive_items = mock.Mock(side_effect=[self.items(pending), self.items(statuses)])
-        earlier = {"archives/0000000000000001/format/one": {"hash": "x"}}
-        later = {**earlier, **{"archives/0000000000000003/capacity/chunk-000.bin": {}}}
+        earlier = {"format/one": {"hash": "x"}}
+        later = {**earlier, **{"capacity/chunk-000.bin": {}}}
         self.cases.export = mock.Mock(side_effect=[earlier, later])
         self.cases.wait_idle = mock.Mock(return_value=terminal)
         self.test.one.return_value = {"tape": {"features": [{"feature": "DEVICE_FEATURE_KIND_CAPACITY",
@@ -1232,15 +1231,15 @@ class TarFillTests(unittest.TestCase):
 
 
 class TarFillReaderTests(unittest.TestCase):
-    members = {"archives/0000000000000003/capacity/chunk-000.bin": {"size": 3, "sha256": hashlib.sha256(b"abc").hexdigest()}}
+    members = {"capacity/chunk-000.bin": {"size": 3, "sha256": hashlib.sha256(b"abc").hexdigest()}}
 
     def record(self, name, data, size=None):
         return {"name": name, "size": len(data) if size is None else size, "received": len(data),
                 "sha256": hashlib.sha256(data).hexdigest()}
 
     def test_fill_check_accepts_only_complete_published_members_and_an_unpublished_tail(self):
-        name = "archives/0000000000000003/capacity/chunk-000.bin"
-        tail = self.record("archives/0000000000000003/capacity/chunk-001.bin", b"ab", size=9)
+        name = "capacity/chunk-000.bin"
+        tail = self.record("capacity/chunk-001.bin", b"ab", size=9)
         result = check_fill([self.record("./" + name, b"abc"), tail], self.members)
         self.assertEqual(result["published_checked"], 1)
         self.assertEqual(result["unpublished_tail"], [tail])
@@ -1274,7 +1273,7 @@ class TarFillReaderTests(unittest.TestCase):
 
                 def wait(self):
                     if self.argv[0] == "tar":
-                        name = "archives/0000000000000003/capacity/chunk-000.bin"
+                        name = "capacity/chunk-000.bin"
                         self.output.write((json.dumps({"name": name, "size": 3, "received": 3,
                                                        "sha256": hashlib.sha256(b"abc").hexdigest()}) + "\n").encode())
                         return 2
@@ -1293,7 +1292,7 @@ class TarFillReaderTests(unittest.TestCase):
                              [("read-3", 0, False), ("hash-3", 2, False)])
             self.assertFalse(reader.unsettled)
 
-    def test_four_file_read_requires_fill_filemark_before_eod(self):
+    def test_three_file_read_requires_fill_filemark_before_eod(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "reader"
             output.mkdir()
@@ -1312,18 +1311,13 @@ class TarFillReaderTests(unittest.TestCase):
                 elif name.startswith("post-close-"):
                     observed = status(file=int(name.rsplit("-", 1)[1]) + 1)
                 elif name == "post-tail":
-                    observed = status("EOD ONLINE", file=4, block=-1)
-                elif name == "extract-0":
-                    label = output / "file-0" / "extracted" / "YATM"
-                    label.mkdir()
-                    (label / "identity.json").write_text('{"format":"tar_pax_v1"}')
-                    (label / "README.txt").write_text("label")
+                    observed = status("EOD ONLINE", file=3, block=-1)
                 return subprocess.CompletedProcess(argv, expected, observed.encode(), b"")
 
             with mock.patch.object(reader, "run", side_effect=command), mock.patch("physical_tar_recovery.check_extracted"):
                 result = reader.read()
-            reader.stream_fill.assert_called_once_with(3)
-            self.assertEqual([row["boundary"] for row in result["files"]], ["FILEMARK"] * 4)
+            reader.stream_fill.assert_called_once_with(2)
+            self.assertEqual([row["boundary"] for row in result["files"]], ["FILEMARK"] * 3)
             self.assertEqual((result["end"], result["fill"]["published_checked"]), ("DRIVER_REPORTED_EOD", 1))
 
 

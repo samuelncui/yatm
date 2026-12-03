@@ -9,9 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/dataformat"
 	"github.com/samuelncui/yatm/internal/resource"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -22,12 +20,6 @@ import (
 var ModelMedia = new(Media)
 
 const maxMediaPageSize = 1000
-
-const (
-	TapeFormatLTFSV0   = "ltfs_v0"
-	TapeFormatLTFSV1   = "ltfs_v1"
-	TapeFormatTarPAXV1 = "tar_pax_v1"
-)
 
 // Media is the common Library identity for Tape and mounted offline Volumes.
 type Media struct {
@@ -93,18 +85,19 @@ func (Media) TableName() string {
 
 // MediaFile is one physical file yielded into a Library commit.
 type MediaFile struct {
-	Expected  *entity.ExpectedFile
-	Path      string
-	Size      int64
-	Mode      fs.FileMode
-	ModTime   time.Time
-	WriteTime time.Time
-	Hash      []byte
+	Expected *entity.ExpectedFile
+	Path     string
+	Size     int64
+	// StoredSize is the bytes a compressed copy occupies on Media; nil means the copy is stored as is.
+	StoredSize *int64
+	Mode       fs.FileMode
+	ModTime    time.Time
+	WriteTime  time.Time
+	Hash       []byte
 	// CheckedAtNS is supplied only after actual ACP content verification and successful Media Finalize.
 	CheckedAtNS int64
 	HealthJobID int64
 
-	StorageOrder    []byte
 	StorageMetadata *entity.StorageMetadata
 }
 
@@ -152,7 +145,7 @@ func (l *Library) GetMediaByIdentity(
 	// Use Find so a normal identity miss does not emit GORM's record-not-found error log.
 	result := new(Media)
 	query := l.readDB().WithContext(ctx).Where(
-		"kind = ? AND identity = ?", kind, NormalizeMediaIdentity(kind, identity),
+		"kind = ? AND identity = ?", kind, entity.NormalizeMediaIdentity(kind, identity),
 	).Limit(1).Find(result)
 	if query.Error != nil {
 		return nil, fmt.Errorf("get Media by identity failed, kind=%s identity=%q, %w", kind, identity, query.Error)
@@ -413,12 +406,19 @@ func insertMediaFiles(
 	var written int64
 	files := func(ctx context.Context, emit func(*Position) error) error {
 		return source(ctx, func(file *MediaFile) error {
+			// Each file is validated against the previous path before it advances the order cursor.
 			position, err := publishMediaFile(tx, media, file, previous)
 			if err != nil {
 				return err
 			}
 			previous = file.Path
-			written += file.Size
+
+			// A compressed copy adds its stored size to the Media total; a copy stored as is adds its size.
+			occupied := file.Size
+			if file.StoredSize != nil {
+				occupied = *file.StoredSize
+			}
+			written += occupied
 			return emit(position)
 		})
 	}
@@ -442,17 +442,17 @@ func publishMediaFile(tx *gorm.DB, media *Media, file *MediaFile, previous strin
 	if err := validateMediaFile(media, file, previous); err != nil {
 		return nil, err
 	}
-	mtimeNS, err := dataformat.Nanoseconds(file.ModTime)
+	mtimeNS, err := entity.Nanoseconds(file.ModTime)
 	if err != nil {
 		return nil, fmt.Errorf("convert Media file mtime, path=%q: %w", file.Path, err)
 	}
-	writtenAtNS, err := dataformat.Nanoseconds(file.WriteTime)
+	writtenAtNS, err := entity.Nanoseconds(file.WriteTime)
 	if err != nil {
 		return nil, fmt.Errorf("convert Media file write time, path=%q: %w", file.Path, err)
 	}
 	var signature []byte
 	if len(file.Hash) > 0 {
-		signature, err = NewFileSignature(file.Hash, file.Size)
+		signature, err = entity.NewFileSignature(file.Hash, file.Size)
 		if err != nil {
 			return nil, err
 		}
@@ -470,29 +470,31 @@ func publishMediaFile(tx *gorm.DB, media *Media, file *MediaFile, previous strin
 		}
 		mode, versionMtimeNS := uint32(file.Mode), mtimeNS
 		// A recorded identity survives unless the copy read other content; unknown content takes the copy's facts.
-		if KeepsSignature(expected, file.Size, file.Hash) {
+		if KeepsSignature(expected, signature) {
 			signature = expected.Signature
 			mode, versionMtimeNS = expected.Mode, expected.MtimeNs
 		}
 		now := time.Now().UnixNano()
-		if _, err := recordRegularVersion(tx, &FileVersion{FileID: stored.ID, Signature: signature, Hash: file.Hash, Size: file.Size,
+		if _, err := recordRegularVersion(tx, &FileVersion{FileID: stored.ID, Signature: signature, Size: file.Size,
 			Mode: mode, MtimeNS: versionMtimeNS, FirstArchivedAtNS: &now, LastArchivedAtNS: &now}); err != nil {
 			return nil, err
 		}
 	}
 
-	// Physical inventory has no File owner; verified versions resolve it by content.
-	position := &Position{
+	// Physical inventory has no File owner; verified versions resolve it by content. A copy just
+	// written has nothing to compare with and is healthy.
+	checkedAtNS := file.CheckedAtNS
+	if checkedAtNS == 0 {
+		checkedAtNS = writtenAtNS
+	}
+	return &Position{
 		Signature: signature,
-		MediaID:   media.ID, Path: file.Path, Mode: uint32(file.Mode), MtimeNS: mtimeNS,
-		WrittenAtNS: writtenAtNS, Size: file.Size, Hash: file.Hash,
-		StorageOrder: file.StorageOrder, StorageMetadata: file.StorageMetadata,
-	}
-	if file.CheckedAtNS != 0 && len(file.Hash) == 32 {
-		position.Health = entity.PositionHealth_POSITION_HEALTH_HEALTHY
-		position.CheckedAtNS, position.HealthJobID = file.CheckedAtNS, file.HealthJobID
-	}
-	return position, nil
+		MediaID:   media.ID, Path: file.Path, WrittenAtNS: writtenAtNS, Size: file.Size, StoredSize: file.StoredSize,
+		FileDetail:      &entity.PositionFile{Mode: uint32(file.Mode), MtimeNs: mtimeNS},
+		StorageMetadata: file.StorageMetadata,
+		HealthStatus:    entity.PositionHealth_POSITION_HEALTH_HEALTHY,
+		HealthDetail:    &entity.PositionHealthDetail{CheckedAtNs: checkedAtNS, JobId: file.HealthJobID},
+	}, nil
 }
 
 func validateMediaFile(media *Media, file *MediaFile, previous string) error {
@@ -512,18 +514,8 @@ func validateMediaFile(media *Media, file *MediaFile, previous string) error {
 
 	// Immutable cartridge facts select the required physical placement representation.
 	tape := media.Profile.GetTape()
-	if tape == nil {
-		if len(file.StorageOrder) != 0 || file.StorageMetadata != nil {
-			return fmt.Errorf("random-readable Media file has storage order, path=%q", file.Path)
-		}
-		return nil
-	}
-	if err := validateStorageMetadata(tape, file.Path, file.StorageOrder, file.StorageMetadata, false); err != nil {
+	if err := validateStorageMetadata(tape, file.StorageMetadata, file.StoredSize, false); err != nil {
 		return fmt.Errorf("Media storage position is invalid, path=%q, %w", file.Path, err)
-	}
-	if tape.Format == TapeFormatLTFSV1 && file.Size > 0 &&
-		(len(file.StorageOrder) == 0 || file.StorageMetadata == nil) {
-		return fmt.Errorf("sequential Media file has no storage position, path=%q", file.Path)
 	}
 	return nil
 }
@@ -533,7 +525,7 @@ func validateMedia(value *Media) error {
 	if value == nil {
 		return fmt.Errorf("Media is nil")
 	}
-	value.Identity = NormalizeMediaIdentity(value.Kind, value.Identity)
+	value.Identity = entity.NormalizeMediaIdentity(value.Kind, value.Identity)
 	if value.Identity == "" {
 		return fmt.Errorf("Media identity is empty")
 	}
@@ -545,53 +537,38 @@ func validateMedia(value *Media) error {
 	switch value.Kind {
 	case entity.MediaKind_MEDIA_KIND_TAPE:
 		profile := value.Profile.GetTape()
-		if profile == nil || value.Profile.GetVolume() != nil {
+		if profile == nil {
 			return fmt.Errorf("Tape Media profile is invalid")
 		}
-		if profile.Format != TapeFormatLTFSV0 && profile.Format != TapeFormatLTFSV1 && profile.Format != TapeFormatTarPAXV1 {
-			return fmt.Errorf("Tape Media format is unsupported, format=%q", profile.Format)
-		}
-		if profile.Format == TapeFormatTarPAXV1 {
-			if err := entity.ValidateTarMediaProfile(profile); err != nil {
+		switch profile.GetFormat().(type) {
+		case *entity.TapeProfile_Ltfs:
+		case *entity.TapeProfile_Tar:
+			if err := entity.ValidateTarProfile(profile.GetTar()); err != nil {
 				return err
 			}
-		} else if profile.Tar != nil {
-			return fmt.Errorf("LTFS Media cannot carry a tar profile")
+		default:
+			return fmt.Errorf("Tape Media format is unsupported")
 		}
 	case entity.MediaKind_MEDIA_KIND_VOLUME:
-		profile := value.Profile.GetVolume()
-		if profile == nil || value.Profile.GetTape() != nil {
+		if value.Profile.GetVolume() == nil {
 			return fmt.Errorf("Volume Media profile is invalid")
 		}
-		if profile.Type != entity.VolumeType_VOLUME_TYPE_HDD && profile.Type != entity.VolumeType_VOLUME_TYPE_HM_SMR {
-			return fmt.Errorf("Volume Media type is unsupported, type=%s", profile.Type)
+		if err := entity.ValidateVolumeIdentity(value.Identity); err != nil {
+			return fmt.Errorf("Volume Media identity is invalid, %w", err)
 		}
-		identity, err := uuid.Parse(value.Identity)
-		if err != nil {
-			return fmt.Errorf("Volume Media identity is invalid, identity=%q, %w", value.Identity, err)
+	case entity.MediaKind_MEDIA_KIND_DISC:
+		profile := value.Profile.GetDisc()
+		if profile == nil {
+			return fmt.Errorf("Disc Media profile is invalid")
 		}
-		value.Identity = identity.String()
 	default:
 		return fmt.Errorf("unsupported Media kind, kind=%s", value.Kind)
 	}
 	return nil
 }
 
-// NormalizeMediaIdentity returns the stored form of a Media identity.
-func NormalizeMediaIdentity(kind entity.MediaKind, identity string) string {
-	identity = strings.TrimSpace(identity)
-	if kind == entity.MediaKind_MEDIA_KIND_TAPE {
-		return strings.ToUpper(identity)
-	}
-	return identity
-}
-
 // KeepsSignature reports whether an Archive keeps the original's recorded content identity: the copy
-// read the same size and, when a hash was recorded, the same hash. An imported opaque identity without
-// a hash is kept as the observation recorded it.
-func KeepsSignature(expected *entity.ExpectedFile, size int64, hash []byte) bool {
-	if len(expected.Signature) == 0 || expected.SizeBytes != size {
-		return false
-	}
-	return len(expected.Sha256) == 0 || bytes.Equal(expected.Sha256, hash)
+// read the same signature, so the version keeps the original's own mode and mtime.
+func KeepsSignature(expected *entity.ExpectedFile, signature []byte) bool {
+	return len(expected.Signature) != 0 && bytes.Equal(expected.Signature, signature)
 }

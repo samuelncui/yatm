@@ -21,7 +21,7 @@ func TestRestorePreservesLiteralUTF8(t *testing.T) {
 	runner, volume, candidates := setupVolumeRestore(t, "literal", files)
 	ctx := context.Background()
 	_, err := (&service{exe: runner.exe}).RestoreMedia(ctx, &entity.RestoreMediaRequest{
-		Id: runner.job.ID, Target: volume.Pack(),
+		Id: runner.job.ID, Target: volume,
 	})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return !runner.exe.IsRunning(runner.job.ID) }, 10*time.Second, 10*time.Millisecond)
@@ -33,7 +33,7 @@ func TestRestorePreservesLiteralUTF8(t *testing.T) {
 	for _, candidate := range candidates {
 		want, exists := files[candidate.MediaPath]
 		require.True(t, exists, candidate.MediaPath)
-		require.Equal(t, "Unforged/literal/"+candidate.MediaPath, candidate.TargetPath)
+		require.Equal(t, "Unforged/"+volumesOf(runner.exe).Identity(volume.Device)+"/"+candidate.MediaPath, candidate.TargetPath)
 		content, err := os.ReadFile(runner.restoreTarget(candidate.TargetPath))
 		require.NoError(t, err)
 		require.Equal(t, want, content)

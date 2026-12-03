@@ -38,7 +38,7 @@ own products and revisions; support and units must be checked before applying on
 to another. Community observations retain their reported hardware and software scope.
 
 For how YATM currently checks LTFS space, finalizes and reconciles the Index, see the [Tape contract](../architecture/tape.md#tape-capacity),
-[Tape finalization](../../internal/executor/media_tape.go) and
+[Tape finalization](../../internal/media/ltfs_backend.go) and
 [Archive result handling](../../internal/executor/archive/stream.go).
 
 The file-start check only rejects a file when the observation already reports insufficient space.

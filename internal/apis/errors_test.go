@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/samuelncui/yatm/internal/apis"
+	devicepkg "github.com/samuelncui/yatm/internal/device"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/stretchr/testify/require"
@@ -27,6 +28,10 @@ func TestErrorInterceptorsMapSentinelsAndKeepStatuses(t *testing.T) {
 		{name: "sentinel", err: executor.ErrJobNotFound, code: codes.NotFound, message: executor.ErrJobNotFound.Error()},
 		{name: "wrapped sentinel", err: fmt.Errorf("get job failed, id=7, %w", executor.ErrJobNotFound), code: codes.NotFound,
 			message: "get job failed, id=7, job not found"},
+		{name: "invalid request", err: fmt.Errorf("%w: log cursor must not be negative", executor.ErrInvalidRequest), code: codes.InvalidArgument,
+			message: "invalid request: log cursor must not be negative"},
+		{name: "invalid device input", err: fmt.Errorf("%w: inspect Tape device is empty", devicepkg.ErrInvalidInput), code: codes.InvalidArgument,
+			message: "invalid request: inspect Tape device is empty"},
 		{name: "status", err: created, code: codes.OutOfRange, message: "created deep inside"},
 		{name: "wrapped status", err: fmt.Errorf("refresh failed: %w", created), code: codes.OutOfRange},
 		{name: "status beside sentinel", err: errors.Join(created, library.ErrLocationUnverified), code: codes.OutOfRange},

@@ -85,7 +85,7 @@ func TestLocationChildAccessUsesRegisteredRootRanges(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 	require.NoError(t, os.Mkdir(filepath.Join(root, "nested"), 0700))
-	exe := New(nil, nil, nil, Paths{Access: []AccessRange{
+	exe := New(nil, nil, nil, nil, Paths{Access: []AccessRange{
 		{Root: root, Ignore: "*.secret\n/anchored"}, {Root: filepath.Join(root, "nested")},
 	}}, Scripts{}, nil)
 	location := &library.Location{RootPath: root, ExecutorID: "local"}
@@ -115,7 +115,7 @@ func TestObserveFileRowsIsolatesMissingAndExcludedParentsAndLeaves(t *testing.T)
 	}
 	location := &library.Location{Name: "Files", ExecutorID: "local", RootPath: root}
 	require.NoError(t, exe.lib.CreateLocation(context.Background(), location))
-	exe = New(nil, exe.lib, nil, Paths{Access: []AccessRange{{Root: root, Ignore: "/blocked/\n/good/secret\n/good/directory/"}}}, Scripts{}, nil)
+	exe = New(nil, exe.lib, exe.settings, nil, Paths{Access: []AccessRange{{Root: root, Ignore: "/blocked/\n/good/secret\n/good/directory/"}}}, Scripts{}, nil)
 	paths := []string{"missing/file", "good/secret", "blocked/secret", "good/allowed", "good/directory"}
 	facts := make(map[int64]*library.FileReadFacts)
 	for index, name := range paths {
@@ -146,7 +146,7 @@ func TestObserveListedRowsReusesOnlyTheirLocationMetadata(t *testing.T) {
 		locations[i] = &library.Location{Name: fmt.Sprint(i), ExecutorID: "local", RootPath: directory}
 		require.NoError(t, exe.lib.CreateLocation(context.Background(), locations[i]))
 	}
-	exe = New(nil, exe.lib, nil, Paths{Access: []AccessRange{{Root: root}}}, Scripts{}, nil)
+	exe = New(nil, exe.lib, exe.settings, nil, Paths{Access: []AccessRange{{Root: root}}}, Scripts{}, nil)
 	filename := filepath.Join(locations[0].RootPath, "same")
 	require.NoError(t, os.WriteFile(filename, []byte("data"), 0600))
 	read, err := exe.EnumerateLocationDirectory(context.Background(), locations[0].ID, "")

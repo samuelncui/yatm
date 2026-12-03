@@ -13,10 +13,10 @@ import (
 )
 
 func tarReadStreamFile(stream string) (uint64, bool) {
-	if len(stream) != len("archives/")+16 || !strings.HasPrefix(stream, "archives/") {
+	if len(stream) != len("tapefile/")+16 || !strings.HasPrefix(stream, "tapefile/") {
 		return 0, false
 	}
-	hex := stream[len("archives/"):]
+	hex := stream[len("tapefile/"):]
 	for _, digit := range hex {
 		if !(digit >= '0' && digit <= '9' || digit >= 'a' && digit <= 'f') {
 			return 0, false
@@ -37,13 +37,19 @@ func cloneTarReadState(state readplan.State) readplan.State {
 }
 
 func (s *tarReadSession) readRange(locator *entity.TarMetadata) (readplan.Range, bool) {
-	// Exact byte anchors remain authoritative; whole-record rounding belongs to action accounting.
-	interval := readplan.Range{Start: locator.Header, End: locator.End, Stream: tarPrefix(locator.TapeFile)}
+	// Exact byte positions follow from the stored offsets; whole-record rounding belongs to action accounting.
+	recordBytes := uint32(s.options.Mode.MaximumBytes)
+	start, startWithin, startKnown := entity.TarObject(locator.TapeFile, locator.OffsetBytes, recordBytes)
+	end, endWithin, endKnown := entity.TarObject(locator.TapeFile, locator.EndOffsetBytes, recordBytes)
+	if !startKnown || !endKnown {
+		return readplan.Range{}, false
+	}
+	interval := readplan.Range{Stream: tarStream(locator.TapeFile),
+		Start: &entity.TapeBytePosition{LogicalObject: start, OffsetBytes: startWithin},
+		End:   &entity.TapeBytePosition{LogicalObject: end, OffsetBytes: endWithin}}
 	if !s.validReadRange(interval) {
 		return readplan.Range{}, false
 	}
-	interval.Start = proto.Clone(interval.Start).(*entity.TapeBytePosition)
-	interval.End = proto.Clone(interval.End).(*entity.TapeBytePosition)
 	return interval, true
 }
 
@@ -107,15 +113,15 @@ func (s *tarReadSession) evaluateRead(state readplan.State, interval readplan.Ra
 		}
 	}
 
-	// With an eligible LOCATE lane, missing positioning cost cannot justify an avoidable gap READ.
-	// Zero-gap and cached-tail reads need no such comparison; a sequential-only lane keeps read-through.
+	// Missing positioning cost cannot justify an avoidable gap READ: without a known LOCATE quote only
+	// a zero gap continues, and the reader spaces over a gap inside the Tape file instead of reading it.
 	if state.Position != nil && state.Position.Partition == 0 && state.Position.OffsetBytes == 0 && state.Position.LogicalObject <= start {
 		from, fromKnown := tarReadStreamFile(state.Stream)
 		to, _ := tarReadStreamFile(interval.Stream)
 		if fromKnown && to >= from {
 			marks := to - from
 			if marks <= start-state.Position.LogicalObject &&
-				(s.navigator == nil || seekKnown || marks == 0 && start == state.Position.LogicalObject) {
+				(seekKnown || marks == 0 && start == state.Position.LogicalObject) {
 				offer(readplan.MethodContinue, end-state.Position.LogicalObject-marks, marks, 0)
 			}
 		}
@@ -190,36 +196,19 @@ func (s *tarReadSession) readTransferCost(end, records, marks uint64) (time.Dura
 }
 
 func (s *tarReadSession) readState() readplan.State {
-	// Only preparation or controlled traversal can establish the physical file identity.
-	state := readplan.State{}
-	if s.fileKnown {
-		state.Stream = tarPrefix(s.file)
-	}
-	// Host-next and retained bytes remain distinct facts owned by the settled record reader.
+	// Host-next and retained bytes remain distinct facts owned by the settled record reader, whose
+	// counted position establishes the physical file identity.
 	r := s.records
-	if r == nil {
-		return state
+	state := readplan.State{Stream: tarStream(r.file)}
+	if object, known := r.nextObject(); known {
+		state.Position = &entity.TapeBytePosition{LogicalObject: object}
 	}
-	if r.nextKnown {
-		state.Position = &entity.TapeBytePosition{LogicalObject: r.nextObject}
-	}
-	if s.fileKnown && r.known && r.length > 0 && !r.boundary.Filemark && !r.boundary.EOD {
-		state.Cache = &entity.TapeBytePosition{LogicalObject: r.object}
+	if r.retained && !r.boundary.Filemark && !r.boundary.EOD {
+		if object, _, known := entity.TarObject(r.file, r.recordStart(), uint32(len(r.buffer))); known {
+			state.Cache = &entity.TapeBytePosition{LogicalObject: object}
+		}
 	}
 	return state
-}
-
-func (s *tarReadSession) readMemberEnd(locator *entity.TarMetadata) (uint64, bool) {
-	if locator == nil || !s.validReadRange(readplan.Range{Start: locator.Header, End: locator.End, Stream: tarPrefix(locator.TapeFile)}) ||
-		locator.HeaderOffsetBytes < uint64(locator.Header.OffsetBytes) {
-		return 0, false
-	}
-	start := locator.HeaderOffsetBytes - uint64(locator.Header.OffsetBytes)
-	high, span := bits.Mul64(locator.End.LogicalObject-locator.Header.LogicalObject, uint64(s.options.Mode.MaximumBytes))
-	if high != 0 || start > math.MaxUint64-span || start+span > math.MaxUint64-uint64(locator.End.OffsetBytes) {
-		return 0, false
-	}
-	return start + span + uint64(locator.End.OffsetBytes), true
 }
 
 func sameTarReadState(left, right readplan.State) bool {

@@ -50,21 +50,22 @@ func TestLibraryJSONLRoundTrip(t *testing.T) {
 	}))
 	require.NoError(t, source.db.Create(&Media{
 		ID: 7, Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: "ABC007",
-		Profile: (&entity.TapeMediaProfile{Format: TapeFormatLTFSV1}).Pack(), CreatedAtNS: recordedAt.UnixNano(),
+		Profile: entity.NewTapeProfile(nil, ""), CreatedAtNS: recordedAt.UnixNano(),
 	}).Error)
 	require.NoError(t, source.db.Create(&Position{
-		ID: 9, MediaID: 7, Path: "file-001", Mode: 0o644, Size: 1, Hash: hash, WrittenAtNS: recordedAt.UnixNano(),
-		StorageOrder: order,
+		ID: 9, MediaID: 7, Path: "file-001", FileDetail: &entity.PositionFile{Mode: 0o644}, Size: 1, Signature: positionSignature(t, hash, 1), WrittenAtNS: recordedAt.UnixNano(),
+
 		StorageMetadata: (&entity.LtfsMetadata{Extents: []*entity.LtfsExtent{{
 			Partition: "b", StartBlock: 7, ByteCount: 1,
 		}}}).Pack(),
 	}).Error)
 	require.NoError(t, source.db.Create(&Position{
-		ID: 10, MediaID: 7, Path: "directory/", IsDir: true, StorageOrder: []byte{},
+		ID: 10, MediaID: 7, Path: "directory/", IsDir: true,
 	}).Error)
 	require.NoError(t, source.db.Create(&Position{
-		ID: 11, MediaID: 7, Path: "directory/file-002", Mode: 0o644, Size: 2,
-		Hash: hash, WrittenAtNS: recordedAt.UnixNano(), StorageOrder: order,
+		ID: 11, MediaID: 7, Path: "directory/file-002", FileDetail: &entity.PositionFile{Mode: 0o644}, Size: 2, StoredSize: proto.Int64(1),
+		StorageMetadata: &entity.StorageMetadata{Compression: "zstd", StoredSignature: positionSignature(t, hash, 1)},
+		WrittenAtNS:     recordedAt.UnixNano(),
 	}).Error)
 
 	// Stream the snapshot and verify its stable framing and entity order.
@@ -90,6 +91,10 @@ func TestLibraryJSONLRoundTrip(t *testing.T) {
 	require.NoError(t, json.Unmarshal(lines[len(lines)-1], end))
 	require.Equal(t, recordTypeEnd, end.Type)
 
+	// Only the Position whose copy records a stored size carries the field.
+	require.Equal(t, 1, bytes.Count(snapshot.Bytes(), []byte(`"stored_size"`)))
+	require.Equal(t, 1, bytes.Count(snapshot.Bytes(), []byte(`"stored_size":1,`)))
+
 	// Import the complete stream into an empty Library.
 	require.NoError(t, target.Import(ctx, bytes.NewReader(snapshot.Bytes()), false))
 
@@ -108,13 +113,14 @@ func TestLibraryJSONLRoundTrip(t *testing.T) {
 	importedTrash := new(fileRow)
 	require.NoError(t, target.db.Where("id = ?", TrashFileID).First(importedTrash).Error)
 	require.Equal(t, "retained trash metadata", importedTrash.Note)
+	require.Equal(t, TrashName, importedTrash.Name)
 	trashTags, err := target.MGetFileTags(ctx, TrashFileID)
 	require.NoError(t, err)
 	require.Equal(t, []string{"system"}, trashTags[TrashFileID])
 	require.Equal(t, int64(1), mediaCount)
 	importedMedia := new(Media)
 	require.NoError(t, target.db.First(importedMedia, 7).Error)
-	require.Equal(t, TapeFormatLTFSV1, importedMedia.Profile.GetTape().Format)
+	require.NotNil(t, importedMedia.Profile.GetTape().GetLtfs())
 	require.Equal(t, int64(3), positionCount)
 
 	position := new(Position)
@@ -122,13 +128,18 @@ func TestLibraryJSONLRoundTrip(t *testing.T) {
 	require.False(t, target.db.Migrator().HasColumn(&Position{}, "file_id"))
 	require.Equal(t, int64(7), position.MediaID)
 	require.Equal(t, "file-001", position.Path)
-	require.Equal(t, hash, position.Hash)
-	require.Equal(t, order, position.StorageOrder)
+	require.Equal(t, hash, contentHash(position.Signature))
+	require.Equal(t, order, position.StorageOrder())
 	require.Equal(t, uint64(7), position.StorageMetadata.GetLtfs().Extents[0].StartBlock)
+	require.Nil(t, position.StoredSize)
+	stored := new(Position)
+	require.NoError(t, target.db.First(stored, 11).Error)
+	require.Equal(t, proto.Int64(1), stored.StoredSize)
+	require.True(t, proto.Equal(&entity.StorageMetadata{Compression: "zstd", StoredSignature: positionSignature(t, hash, 1)}, stored.StorageMetadata), "the stored signature crosses the export")
 	directory := new(Position)
 	require.NoError(t, target.db.Where("path = ?", "directory/").First(directory).Error)
 	require.True(t, directory.IsDir)
-	require.Empty(t, directory.StorageOrder)
+	require.Empty(t, directory.StorageOrder())
 }
 
 func TestLibraryRejectsPreviousDraftFormatsWithoutMutation(t *testing.T) {
@@ -164,6 +175,7 @@ func TestLibraryJSONLImportPreservesSettings(t *testing.T) {
 	module := settingspkg.New(target.db, settingspkg.PreviewDefinition{Default: func() (*entity.PreviewSettings, error) {
 		return &entity.PreviewSettings{}, nil
 	}})
+	require.NoError(t, module.AutoMigrate())
 	librarySettings := &entity.LibrarySettings{IncludeFilesWithoutVersions: false}
 	generalSettings := &entity.GeneralSettings{ConfirmRemove: false, SkipAddMediaConfirmation: true}
 	previewSettings := &entity.PreviewSettings{Enabled: true, Concurrency: 7}
@@ -207,7 +219,7 @@ func TestLibraryJSONLImportRollsBackTruncatedSnapshot(t *testing.T) {
 	createFileRows(t, lib.db, &File{ID: 1, Name: "existing", Mode: 0o644})
 	snapshot := bytes.NewBufferString(
 		"{\"type\":\"header\",\"format\":\"yatm-library-backup\",\"version\":1,\"entities\":[\"file\"]}\n" +
-			"{\"type\":\"file\",\"data\":{\"id\":2,\"name\":\"replacement\",\"kind\":1,\"created_at_ns\":\"0\",\"updated_at_ns\":\"0\"}}\n",
+			"{\"type\":\"file\",\"data\":{\"id\":2,\"name\":\"replacement\",\"kind\":1,\"updated_at_ns\":\"0\"}}\n",
 	)
 
 	// Reject the missing end marker and roll back the preceding delete and insert.
@@ -229,7 +241,7 @@ func TestLibraryJSONLImportClearsOnlyDeclaredEntities(t *testing.T) {
 	createFileRows(t, lib.db, &File{ID: 1, Name: "file", Mode: 0o644})
 	require.NoError(t, lib.db.Create(&Media{
 		ID: 1, Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: "ABC001",
-		Profile: (&entity.TapeMediaProfile{Format: TapeFormatLTFSV0}).Pack(),
+		Profile: entity.NewTapeProfile(nil, ""),
 	}).Error)
 	snapshot := bytes.NewBufferString(
 		"{\"type\":\"header\",\"format\":\"yatm-library-backup\",\"version\":1,\"entities\":[\"file\"]}\n" +
@@ -282,7 +294,7 @@ func TestLibraryImportsLegacyJSONBackupAndReindexesPositions(t *testing.T) {
 	require.Equal(t, "directory/file.txt", children[0].Path)
 	media := new(Media)
 	require.NoError(t, lib.db.First(media, 2).Error)
-	require.Equal(t, TapeFormatLTFSV0, media.Profile.GetTape().Format)
+	require.NotNil(t, media.Profile.GetTape().GetLtfs())
 }
 
 func TestLibraryLegacyImportConvertsDirectoryModeAtTheBoundary(t *testing.T) {
@@ -301,6 +313,7 @@ func TestLibraryLegacyImportConvertsDirectoryModeAtTheBoundary(t *testing.T) {
 	files, err := lib.ReadFileRows(ctx, []int64{TrashFileID, 9, 10})
 	require.NoError(t, err)
 	require.Equal(t, entity.FileKind_FILE_KIND_DIRECTORY, files[TrashFileID].Kind)
+	require.Equal(t, TrashName, files[TrashFileID].Name)
 	require.Equal(t, entity.FileKind_FILE_KIND_DIRECTORY, files[9].Kind)
 	require.Equal(t, entity.FileKind_FILE_KIND_REGULAR, files[10].Kind)
 	require.EqualValues(t, 9, files[10].ParentID)
@@ -330,15 +343,14 @@ func TestLibraryLegacyJSONImportRollsBackInvalidPositionIndex(t *testing.T) {
 	_, lib := newTestLibrary(t)
 
 	// Seed one complete Library that must survive a rejected replacement snapshot.
-	hash := []byte("01234567890123456789012345678901")
 	recordedAt := time.Unix(100, 0).UTC()
 	createFileRows(t, lib.db, &File{ID: 1, Name: "existing.txt", Mode: 0o644})
 	require.NoError(t, lib.db.Create(&Media{
 		ID: 1, Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: "ABC001",
-		Profile: (&entity.TapeMediaProfile{Format: TapeFormatLTFSV0}).Pack(), CreatedAtNS: recordedAt.UnixNano(),
+		Profile: entity.NewTapeProfile(nil, ""), CreatedAtNS: recordedAt.UnixNano(),
 	}).Error)
 	require.NoError(t, lib.db.Create(&Position{
-		ID: 1, MediaID: 1, Path: "existing.txt", Hash: hash,
+		ID: 1, MediaID: 1, Path: "existing.txt",
 	}).Error)
 
 	// Import a syntactically valid legacy snapshot whose Position cannot be indexed safely.
@@ -385,8 +397,8 @@ func TestLibraryJSONLImportRejectsInvalidSnapshots(t *testing.T) {
 		{
 			name: "unknown tracking evidence",
 			snapshot: `{"type":"header","format":"yatm-library-backup","version":1,"entities":["file","file_version","file_version_archive","location","file_location","file_tracking_key"]}
-{"type":"file","data":{"id":2,"name":"replacement","kind":1,"created_at_ns":"0","updated_at_ns":"0"}}
-{"type":"file_tracking_key","data":{"file_id":2,"kind":"yatm_uuid","scope":"test","key_value":"a2V5","observed_at_ns":"0"}}
+{"type":"file","data":{"id":2,"name":"replacement","kind":1,"updated_at_ns":"0"}}
+{"type":"file_tracking_key","data":{"file_id":2,"kind":"yatm_uuid","scope":"test","key_value":"a2V5"}}
 {"type":"end"}
 `,
 			want: "unsupported tracking evidence",
@@ -440,15 +452,15 @@ func TestLibraryJSONLImportRejectsInvalidSnapshots(t *testing.T) {
 			name: "invalid File metadata",
 			snapshot: "{\"type\":\"header\",\"format\":\"yatm-library-backup\",\"version\":1," +
 				"\"entities\":[\"file\"]}\n" +
-				"{\"type\":\"file\",\"data\":{\"id\":2,\"name\":\"bad\",\"kind\":1,\"created_at_ns\":\"0\",\"updated_at_ns\":\"0\",\"tags\":[\"\"]}}\n{\"type\":\"end\"}\n",
+				"{\"type\":\"file\",\"data\":{\"id\":2,\"name\":\"bad\",\"kind\":1,\"updated_at_ns\":\"0\",\"tags\":[\"\"]}}\n{\"type\":\"end\"}\n",
 			want: "Tag must not be empty",
 		},
 		{
 			name: "duplicate record",
 			snapshot: "{\"type\":\"header\",\"format\":\"yatm-library-backup\",\"version\":1," +
 				"\"entities\":[\"file\"]}\n" +
-				"{\"type\":\"file\",\"data\":{\"id\":2,\"name\":\"a\",\"kind\":1,\"created_at_ns\":\"0\",\"updated_at_ns\":\"0\"}}\n" +
-				"{\"type\":\"file\",\"data\":{\"id\":2,\"name\":\"b\",\"kind\":1,\"created_at_ns\":\"0\",\"updated_at_ns\":\"0\"}}\n{\"type\":\"end\"}\n",
+				"{\"type\":\"file\",\"data\":{\"id\":2,\"name\":\"a\",\"kind\":1,\"updated_at_ns\":\"0\"}}\n" +
+				"{\"type\":\"file\",\"data\":{\"id\":2,\"name\":\"b\",\"kind\":1,\"updated_at_ns\":\"0\"}}\n{\"type\":\"end\"}\n",
 			want: "insert library file records failed",
 		},
 		{
@@ -501,7 +513,7 @@ func TestLibraryJSONLExportPropagatesWriterFailure(t *testing.T) {
 	lib := newJSONLTestLibrary(t)
 	require.NoError(t, lib.db.Create(&Media{
 		ID: 1, Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: "ABC001",
-		Profile: (&entity.TapeMediaProfile{Format: TapeFormatLTFSV0}).Pack(),
+		Profile: entity.NewTapeProfile(nil, ""),
 	}).Error)
 
 	// Allow the header write and fail while emitting the first selected row.
@@ -529,4 +541,11 @@ func (w *failAfterWriter) Write(p []byte) (int, error) {
 	}
 	w.remainingWrites--
 	return len(p), nil
+}
+
+func positionSignature(t *testing.T, hash []byte, size int64) []byte {
+	t.Helper()
+	signature, err := entity.NewFileSignature(hash, size)
+	require.NoError(t, err)
+	return signature
 }

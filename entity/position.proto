@@ -4,7 +4,6 @@ option go_package = "github.com/samuelncui/yatm/entity;entity";
 
 enum PositionHealth {
     POSITION_HEALTH_UNSPECIFIED = 0;
-    POSITION_HEALTH_UNKNOWN = 1;
     POSITION_HEALTH_HEALTHY = 2;
     POSITION_HEALTH_DAMAGED = 3;
     POSITION_HEALTH_MISSING = 4;
@@ -25,4 +24,21 @@ message Position {
     PositionHealth health = 23;
     int64 checked_at_ns = 24;
     int64 health_job_id = 25;
+    // Bytes the copy occupies on Media when YATM compressed it. Absent means the copy is stored
+    // as is and occupies size_bytes.
+    optional int64 stored_size_bytes = 26;
+}
+
+// PositionFile is the file attributes of a copy on its Media, stored in positions.file_detail.
+message PositionFile {
+    uint32 mode = 1;
+    int64 mtime_ns = 2;
+}
+
+// PositionHealthDetail accompanies positions.health_status, stored in positions.health_detail.
+message PositionHealthDetail {
+    // When the copy was written, first found, or last compared.
+    int64 checked_at_ns = 1;
+    // The Job that did it.
+    int64 job_id = 2;
 }

@@ -101,23 +101,23 @@ func TestScanUnreadableOriginalDoesNotStopLaterLocations(t *testing.T) {
 	require.Len(t, rows, 3)
 	for i, row := range rows {
 		if i == 1 {
-			require.Equal(t, entity.ScanFinding_SCAN_FINDING_UNREADABLE, row.Finding)
+			require.Equal(t, entity.ScanFinding_SCAN_FINDING_UNREADABLE, row.MatchedFinding)
 			require.False(t, row.Published)
 			continue
 		}
 		require.True(t, row.Published)
-		require.Positive(t, row.FileID)
-		require.Zero(t, row.PositionID, "a published Location original has no Media Position")
-		require.Len(t, row.SHA256, 32)
+		require.Positive(t, row.MatchedFileID)
+		require.Zero(t, row.MatchedDetail.GetPositionId(), "a published Location original has no Media Position")
+		require.Len(t, signatureHash(row.ObservedSignature), 32)
 	}
 	for i, source := range f.locations {
 		originals, err := f.exe.Lib().LocationOriginalsPage(ctx, source.ID, "", 10)
 		require.NoError(t, err)
 		require.Len(t, originals, 1)
 		if i == 1 {
-			require.Empty(t, originals[0].Hash, "the unreadable file keeps its previous original")
+			require.Empty(t, signatureHash(originals[0].Signature), "the unreadable file keeps its previous original")
 		} else {
-			require.Len(t, originals[0].Hash, 32)
+			require.Len(t, signatureHash(originals[0].Signature), 32)
 		}
 	}
 }
@@ -230,7 +230,7 @@ func TestScanSavedAllOverlapAndTrashKeepSelectionSemantics(t *testing.T) {
 	require.NoError(t, r.db.Order("path").Find(&rows).Error)
 	require.Len(t, rows, 5)
 	for i, row := range rows {
-		require.Equal(t, originals[i].FileID, row.Before.GetFileId())
+		require.Equal(t, originals[i].FileID, row.MatchedDetail.GetPrior().GetFileId())
 	}
 	original, err := readOriginal(ctx, f.exe.Lib(), trashed.ID)
 	require.NoError(t, err)
@@ -313,9 +313,8 @@ func TestScanIgnoredExplicitPathDoesNotPublishAbsence(t *testing.T) {
 	after, err := f.exe.Lib().LocationOriginalsPage(ctx, source.ID, "", 10)
 	require.NoError(t, err)
 	require.Equal(t, before, after)
-	current, err := f.exe.Lib().GetLocation(ctx, source.ID)
+	_, err = f.exe.Lib().GetLocation(ctx, source.ID)
 	require.NoError(t, err)
-	require.Zero(t, current.LastSyncJobID)
 	var count int64
 	require.NoError(t, r.db.Model(&Entry{}).Count(&count).Error)
 	require.Zero(t, count)
@@ -330,17 +329,17 @@ func TestScanMatchingReadsOnlySelectedIdentitiesInGlobalOrder(t *testing.T) {
 	hash := make([]byte, 32)
 	hash[0] = 1
 	for _, row := range old {
-		row.Hash, row.Signature = hash, []byte("opaque")
+		row.Signature = testSignature(hash, row.Size)
 		require.NoError(t, f.db.Save(row).Error)
 	}
 	r := newJobRunner(t, f.exe)
 	r.logger = logrus.New()
 	source := f.locations[0]
 	require.NoError(t, r.db.Create([]*Entry{
-		{LocationID: source.ID, Path: old[0].Path, Change: entity.ScanChange_SCAN_CHANGE_REMOVED, Before: old[0].Observation()},
-		{LocationID: source.ID, Path: old[1].Path, Change: entity.ScanChange_SCAN_CHANGE_REMOVED, Before: old[1].Observation()},
-		{LocationID: source.ID, Path: "new/a", Signature: []byte("opaque"), SHA256: hash, Size: old[0].Size},
-		{LocationID: source.ID, Path: "new/b", Signature: []byte("opaque"), SHA256: hash, Size: old[0].Size},
+		{LocationID: source.ID, Path: old[0].Path, MatchedChange: entity.ScanChange_SCAN_CHANGE_REMOVED, MatchedDetail: &entity.ScanMatchedDetail{Prior: old[0].Observation()}},
+		{LocationID: source.ID, Path: old[1].Path, MatchedChange: entity.ScanChange_SCAN_CHANGE_REMOVED, MatchedDetail: &entity.ScanMatchedDetail{Prior: old[1].Observation()}},
+		{LocationID: source.ID, Path: "new/a", ObservedSignature: testSignature(hash, old[0].Size), ObservedSize: old[0].Size},
+		{LocationID: source.ID, Path: "new/b", ObservedSignature: testSignature(hash, old[0].Size), ObservedSize: old[0].Size},
 	}).Error)
 	var originalRows atomic.Int64
 	require.NoError(t, f.db.Callback().Query().After("gorm:query").Register("test:matching-cost", func(tx *gorm.DB) {
@@ -354,8 +353,8 @@ func TestScanMatchingReadsOnlySelectedIdentitiesInGlobalOrder(t *testing.T) {
 	var matched []*Entry
 	require.NoError(t, r.db.Where("path IN ?", []string{"new/a", "new/b"}).Order("path").Find(&matched).Error)
 	require.Len(t, matched, 2)
-	require.Equal(t, old[1].FileID, matched[0].FileID)
-	require.Equal(t, old[0].FileID, matched[1].FileID)
+	require.Equal(t, old[1].FileID, matched[0].MatchedFileID)
+	require.Equal(t, old[0].FileID, matched[1].MatchedFileID)
 	// Signature candidate selection and three global rounds read only the two selected old identities.
 	require.EqualValues(t, 8, originalRows.Load())
 }
@@ -368,10 +367,10 @@ func TestScanExactPathsWinBeforeRelocation(t *testing.T) {
 	var old []*library.FileLocation
 	require.NoError(t, f.db.Order("file_id").Find(&old).Error)
 	hash := sha256.Sum256([]byte("content"))
-	signature, err := library.NewFileSignature(hash[:], 7)
+	signature, err := entity.NewFileSignature(hash[:], 7)
 	require.NoError(t, err)
 	for _, row := range old {
-		row.Hash, row.Signature = hash[:], signature
+		row.Signature = signature
 		require.NoError(t, f.db.Save(row).Error)
 	}
 	movedPath := "selected/zzz-relocated"
@@ -394,7 +393,7 @@ func TestScanExactPathsWinBeforeRelocation(t *testing.T) {
 	require.Equal(t, old[0].FileID, relocated.FileID)
 	var row Entry
 	require.NoError(t, r.db.Where("path = ?", old[1].Path).First(&row).Error)
-	require.Equal(t, row.Before.GetFileId(), row.After.GetFileId())
+	require.Equal(t, row.MatchedDetail.GetPrior().GetFileId(), row.MatchedFileID)
 }
 
 func TestScanDetachedMatchingRequiresEarlierObservedAbsence(t *testing.T) {
@@ -429,9 +428,8 @@ func TestScanDetachedMatchingRequiresEarlierObservedAbsence(t *testing.T) {
 			require.NoError(t, err)
 			if observeOld {
 				require.Equal(t, old[0].FileID, moved.FileID)
-				complete, err := f.exe.Lib().GetLocation(ctx, f.locations[0].ID)
+				_, err := f.exe.Lib().GetLocation(ctx, f.locations[0].ID)
 				require.NoError(t, err)
-				require.Equal(t, job.ID, complete.LastSyncJobID, "an empty observed Location still publishes its complete range")
 			} else {
 				require.NotEqual(t, old[0].FileID, moved.FileID)
 				retained, err := readOriginal(ctx, f.exe.Lib(), old[0].FileID)

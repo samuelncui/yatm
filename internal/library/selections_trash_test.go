@@ -12,7 +12,7 @@ func TestOriginalSelectionsExcludeTrashWithoutChangingRestoreSources(t *testing.
 	// Explicit Trash descendants are rejected, while a whole-Library walk prunes the subtree.
 	db, lib := newTestLibrary(t)
 	ctx := context.Background()
-	createFileRows(t, db, &File{ID: TrashFileID, Name: ".Trash", Kind: entity.FileKind_FILE_KIND_DIRECTORY})
+	createFileRows(t, db, &File{ID: TrashFileID, Name: ".trash", Kind: entity.FileKind_FILE_KIND_DIRECTORY})
 	trashDirectory := &File{Name: "removed", ParentID: TrashFileID, Kind: entity.FileKind_FILE_KIND_DIRECTORY}
 	createFileRows(t, db, trashDirectory)
 	removed := &File{Name: "old.txt", ParentID: trashDirectory.ID, Kind: entity.FileKind_FILE_KIND_REGULAR}

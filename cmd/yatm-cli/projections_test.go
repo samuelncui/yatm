@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/library"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
@@ -71,7 +70,7 @@ func (s *previewIdentityServer) GetVersion(context.Context, *entity.GetFileVersi
 func TestPreviewGetResolvesOneNamedIdentityToItsSignature(t *testing.T) {
 	// Preview storage is content-addressed, so the command resolves whichever identity the
 	// operator named into a signature and the read itself takes only that signature.
-	signature := bytes.Repeat([]byte{0x7f}, library.SignatureSize)
+	signature := bytes.Repeat([]byte{0x7f}, entity.SignatureSize)
 	for _, tc := range []struct {
 		name     string
 		args     []string
@@ -103,7 +102,7 @@ func TestPreviewGetResolvesOneNamedIdentityToItsSignature(t *testing.T) {
 }
 
 func TestPreviewGetRejectsAnIdentityItCannotResolve(t *testing.T) {
-	signature := bytes.Repeat([]byte{0x7f}, library.SignatureSize)
+	signature := bytes.Repeat([]byte{0x7f}, entity.SignatureSize)
 	for _, tc := range []struct {
 		name   string
 		args   []string

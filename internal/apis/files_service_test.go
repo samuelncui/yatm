@@ -155,10 +155,10 @@ func TestOriginalDetailFollowsTheCurrentRegistration(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, "before", "file.txt"), []byte("before"), 0644))
 	location := &library.Location{Name: "Bound", ExecutorID: "local", RootPath: filepath.Join(root, "before")}
 	require.NoError(t, lib.CreateLocation(ctx, location))
-	exe := executor.New(db, lib, nil, executor.Paths{Access: []executor.AccessRange{{Root: root}}, Work: filepath.Join(root, "work")}, executor.Scripts{}, nil)
+	exe := executor.New(db, lib, nil, nil, executor.Paths{Access: []executor.AccessRange{{Root: root}}, Work: filepath.Join(root, "work")}, executor.Scripts{}, nil)
 	live, err := exe.ObserveLocationEntry(ctx, location.ID, "file.txt")
 	require.NoError(t, err)
-	api := New(lib, exe)
+	api := New(lib, exe, nil)
 	fileID := admitLocationEntry(t, api, live.Reference)
 	location.RootPath = filepath.Join(root, "after")
 	_, err = lib.UpdateLocation(ctx, location)

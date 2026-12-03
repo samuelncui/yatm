@@ -11,7 +11,6 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
-	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/stretchr/testify/require"
 )
 
@@ -39,17 +38,11 @@ func TestArchiveTransfersLiteralUTF8Filenames(t *testing.T) {
 	runner := value.(*jobArchiveRunner)
 
 	// Run the real Archive transfer and publication against a Volume with a literal root name.
-	volumeRoot := filepath.Join(exe.Paths().Volumes[0], " volume\\'\"\n ")
-	require.NoError(t, os.Mkdir(volumeRoot, 0o755))
-	volume, err := mediapkg.InitializeVolume(volumeRoot, &entity.VolumeMediaProfile{Type: entity.VolumeType_VOLUME_TYPE_HDD})
-	require.NoError(t, err)
-	stored, err := exe.Lib().CreateMedia(ctx, &library.Media{
-		Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: volume.Marker.UUID, Name: "Archive",
-		Profile: volume.Marker.Profile.Pack(), CreatedAtNS: volume.Marker.CreatedAtNS,
-	})
-	require.NoError(t, err)
+	uuid, mediaID := newTestVolume(t, exe, "archive")
+	volumeRoot := volumesOf(exe).Dir(uuid)
+	stored := &library.Media{ID: mediaID}
 	_, err = (&service{exe: exe}).WriteMedia(ctx, &entity.WriteArchiveMediaRequest{
-		Id: job.ID, Target: (&entity.ArchiveVolumeTarget{Uuid: volume.Marker.UUID}).Pack(),
+		Id: job.ID, Target: volumeTarget(exe, uuid),
 	})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
@@ -77,20 +70,20 @@ func TestArchiveTransfersLiteralUTF8Filenames(t *testing.T) {
 		seen[item.TargetPath] = true
 		require.Equal(t, entity.CopyStatus_COPY_STATUS_SUBMITTED, item.Status)
 		require.Equal(t, filepath.Join(exe.Paths().Source, filepath.FromSlash(item.TargetPath)), item.Data.SourcePath)
-		actual, err := os.ReadFile(filepath.Join(volume.Root, filepath.FromSlash(item.MediaPath)))
+		actual, err := os.ReadFile(filepath.Join(volumeRoot, filepath.FromSlash(item.MediaPath)))
 		require.NoError(t, err)
 		require.Equal(t, want, actual)
 		position := byPath[item.MediaPath]
 		require.NotNil(t, position)
 		hash := sha256.Sum256(want)
-		require.Equal(t, hash[:], position.Hash)
-		versions, _, err := exe.Lib().ListFileVersions(ctx, item.Data.Expected.FileId, 0, 10)
+		require.Equal(t, hash[:], positionHash(position.Signature))
+		versions, _, err := exe.Lib().ListFileVersions(ctx, item.Data.FileId, 0, 10)
 		require.NoError(t, err)
 		require.Len(t, versions, 1)
-		require.Equal(t, hash[:], versions[0].Hash)
+		require.Equal(t, hash[:], positionHash(versions[0].Signature))
 		file, err := exe.Lib().GetByPath(ctx, 0, "Unforged/Archive/"+item.TargetPath)
 		require.NoError(t, err)
 		require.NotNil(t, file)
-		require.Equal(t, item.Data.Expected.FileId, file.ID)
+		require.Equal(t, item.Data.FileId, file.ID)
 	}
 }

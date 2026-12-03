@@ -47,15 +47,13 @@ type Location struct {
 	Name          string                 `gorm:"type:varchar(256);not null" json:"name"`
 	ExecutorID    string                 `gorm:"type:varchar(128);not null" json:"executor_id"`
 	RootPath      string                 `gorm:"type:varchar(4096);not null" json:"root_path"`
-	Config        *entity.LocationConfig `gorm:"serializer:json;type:string;size:16777215" json:"config"`
+	Config        *entity.LocationConfig `gorm:"type:bytes;size:16777215" json:"config"`
 	RestoreTarget bool                   `json:"restore_target"`
-	Revision      int64                  `gorm:"not null" json:"revision"`
 	CreatedAtNS   int64                  `gorm:"autoCreateTime:nano" json:"created_at_ns,string"`
-	UpdatedAtNS   int64                  `gorm:"autoUpdateTime:nano" json:"updated_at_ns,string"`
-	LastSyncAtNS  int64                  `json:"last_sync_at_ns,string"`
-	LastSyncJobID int64                  `json:"last_sync_job_id"`
-	LastJobID     int64                  `json:"last_job_id"`
-	matcher       *ignore.Matcher
+	// Revision is the time of the last change, kept strictly increasing; edits check it, and the
+	// API's updated time reads it.
+	Revision int64 `gorm:"not null" json:"revision"`
+	matcher  *ignore.Matcher
 }
 
 func (s *Location) CatalogEntity() *entity.Location {
@@ -65,8 +63,7 @@ func (s *Location) CatalogEntity() *entity.Location {
 	}
 	return &entity.Location{Id: s.ID, Name: s.Name, ExecutorId: s.ExecutorID, RootPath: s.RootPath,
 		Config:   config,
-		Revision: s.Revision, CreatedAtNs: s.CreatedAtNS, UpdatedAtNs: s.UpdatedAtNS,
-		LastSyncAtNs: s.LastSyncAtNS, LastSyncJobId: s.LastSyncJobID, LastJobId: s.LastJobID,
+		Revision: s.Revision, CreatedAtNs: s.CreatedAtNS, UpdatedAtNs: s.Revision,
 		RestoreTarget: s.RestoreTarget}
 }
 
@@ -114,18 +111,13 @@ func maxLocationRevision(previous, now int64) int64 {
 	return previous + 1
 }
 
-// RecordLocationAttempt exposes the most recent Job, including failures that retain the old index.
-// The caller holds the source operation gate.
-func (l *Library) RecordLocationAttempt(ctx context.Context, id, jobID int64) (*Location, error) {
+// GetLocationForJob reads the Location a Job is about to admit.
+func (l *Library) GetLocationForJob(ctx context.Context, id int64) (*Location, error) {
 	var source Location
-	err := resource.WriteTransaction(l.db.WithContext(ctx), func(tx *gorm.DB) error {
-		if err := tx.First(&source, id).Error; err != nil {
-			return err
-		}
-		source.LastJobID = jobID
-		return tx.Save(&source).Error
-	})
-	return &source, err
+	if err := l.readDB().WithContext(ctx).First(&source, id).Error; err != nil {
+		return nil, err
+	}
+	return &source, nil
 }
 
 // NormalizeIgnoreRules validates configured gitignore text without rewriting its rules.
@@ -285,10 +277,11 @@ func (l *Library) DeleteLocation(ctx context.Context, id int64, dryRun bool) (*L
 		if dryRun {
 			return nil
 		}
-		if err := tx.Where("location_id = ?", id).Delete(&FileLocation{}).Error; err != nil {
+		if err := tx.Where("file_id IN (?)", tx.Model(&FileLocation{}).Select("file_id").Where("location_id = ?", id)).
+			Delete(&FileTrackingKey{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("location_id = ?", id).Delete(&FileTrackingKey{}).Error; err != nil {
+		if err := tx.Where("location_id = ?", id).Delete(&FileLocation{}).Error; err != nil {
 			return err
 		}
 		return tx.Delete(&stored).Error

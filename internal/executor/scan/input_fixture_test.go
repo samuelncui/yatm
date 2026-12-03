@@ -34,11 +34,12 @@ func newInputFixture(t testing.TB, count, locations int) *inputFixture {
 	db, err := resource.OpenSQLite(filepath.Join(root, "catalog.db"))
 	require.NoError(t, err)
 	settings := settingspkg.New(db, settingspkg.PreviewDefinition{})
-	lib := library.NewWithSettings(db, settings)
+	lib := library.NewWithSettings(db, settings.LibraryReader)
 	require.NoError(t, lib.AutoMigrate())
+	require.NoError(t, settings.AutoMigrate())
 	access := filepath.Join(root, "sources")
 	require.NoError(t, os.Mkdir(access, 0755))
-	exe := executor.New(db, lib, nil, executor.Paths{Source: access, Work: filepath.Join(root, "work"),
+	exe := executor.New(db, lib, settings, nil, executor.Paths{Source: access, Work: filepath.Join(root, "work"),
 		Access: []executor.AccessRange{{Root: access}}}, executor.Scripts{}, nil)
 	require.NoError(t, exe.AutoMigrate())
 	t.Cleanup(func() {
@@ -90,7 +91,7 @@ func newInputFixture(t testing.TB, count, locations int) *inputFixture {
 					Path: "selected/" + name, Mode: uint32(info.Mode()), Size: info.Size(), MtimeNS: info.ModTime().UnixNano()})
 				observed := tracker.Observe(filename, info)
 				for _, key := range observed {
-					key.FileID, key.LocationID = file.ID, source.ID
+					key.FileID = file.ID
 					keys = append(keys, key)
 				}
 			}

@@ -8,7 +8,6 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
-	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/samuelncui/yatm/internal/tools"
 )
 
@@ -44,31 +43,11 @@ func (s *mediaService) List(ctx context.Context, req *entity.ListMediaRequest) (
 		return nil, err
 	}
 
-	// Discover mounted Volumes once for the complete response page.
-	hasVolume := false
-	for _, value := range values {
-		if value.Kind == entity.MediaKind_MEDIA_KIND_VOLUME {
-			hasVolume = true
-			break
-		}
-	}
-	volumes := map[string]*mediapkg.Volume{}
-	if hasVolume {
-		var err error
-		volumes, err = discoverVolumeRuntime(s.api.exe.Paths().Volumes)
-		if err != nil {
-			return nil, fmt.Errorf("discover mounted Volumes failed, %w", err)
-		}
-	}
-
-	// Convert durable Media facts and attach response-only runtime availability.
+	// Convert durable Media facts.
 	result := make([]*entity.Media, 0, len(values))
 	for _, value := range values {
 		converted, err := convertMedia(value)
 		if err != nil {
-			return nil, err
-		}
-		if err := applyVolumeRuntime(value, converted, volumes[value.Identity]); err != nil {
 			return nil, err
 		}
 		result = append(result, converted)

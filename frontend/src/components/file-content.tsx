@@ -20,7 +20,8 @@ import { Link, useNavigate } from "react-router";
 import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
 import StorageRoundedIcon from "@mui/icons-material/StorageRounded";
 import FolderRoundedIcon from "@mui/icons-material/FolderRounded";
-import { filesCli, isMediaOnline, mediaCli } from "@/api";
+import { filesCli, mediaCli } from "@/api";
+import { mediaKindLabel } from "@/media-kind";
 import {
   EntryKind,
   FileOperationKind,
@@ -539,9 +540,8 @@ const CopyList = ({ signature, versionID, fileID }: CopyProps) => {
       )}
       {positions.map((position) => {
         const value = media.get(position.mediaId);
-        const health = position.health ?? PositionHealth.UNKNOWN;
-        const normalCopy = health === PositionHealth.UNKNOWN || health === PositionHealth.HEALTHY;
-        const online = isMediaOnline(value);
+        const health = position.health ?? PositionHealth.HEALTHY;
+        const normalCopy = health === PositionHealth.HEALTHY;
         return (
           <ArchivedCopy className="copy-card" key={String(position.id)} disableGutters elevation={0}>
             <AccordionSummary expandIcon={<ExpandMoreRoundedIcon />} aria-controls={`copy-${position.id}-details`} id={`copy-${position.id}-summary`}>
@@ -550,7 +550,7 @@ const CopyList = ({ signature, versionID, fileID }: CopyProps) => {
                 <span className="copy-heading-text">
                   <strong>{value?.name || value?.identity || t`Archive storage`}</strong>
                   <small>
-                    {value?.kind === MediaKind.TAPE ? t`Tape` : t`Volume`} · {online ? t`Available` : t`Not connected`} · {copyHealthLabel(health)}
+                    {mediaKindLabel(value?.kind ?? MediaKind.VOLUME)} · {t`Not connected`} · {copyHealthLabel(health)}
                   </small>
                 </span>
               </span>
@@ -559,6 +559,8 @@ const CopyList = ({ signature, versionID, fileID }: CopyProps) => {
               <dl className="file-detail-summary">
                 <dt>{t`Storage path`}</dt>
                 <dd className="file-detail-path">{position.path || t`Not recorded`}</dd>
+                <dt>{t`Size on Media`}</dt>
+                <dd>{formatFilesize(sizeOnMedia(position))}</dd>
                 <dt>{t`Written`}</dt>
                 <dd>{contentTime(position.writtenAtNs || undefined)}</dd>
                 <dt>{t`Last check`}</dt>
@@ -572,8 +574,13 @@ const CopyList = ({ signature, versionID, fileID }: CopyProps) => {
                     : t`Not used by normal Restore.`}
                 </Feedback>
               )}
-              {!online && <p className="product-muted">{value?.kind === MediaKind.TAPE ? t`Load this tape to restore` : t`Connect this volume to restore`}</p>}
-              {online && normalCopy && <p className="product-muted">{t`Available for Restore`}</p>}
+              <p className="product-muted">
+                {value?.kind === MediaKind.TAPE
+                  ? t`Load this tape to restore`
+                  : value?.kind === MediaKind.DISC
+                    ? t`Insert this disc to restore`
+                    : t`Connect this volume to restore`}
+              </p>
             </AccordionDetails>
           </ArchivedCopy>
         );
@@ -591,11 +598,13 @@ const CopyList = ({ signature, versionID, fileID }: CopyProps) => {
   );
 };
 
+/** The bytes a copy occupies on Media: its stored size when YATM compressed it, otherwise its size. */
+export const sizeOnMedia = (position: Position): bigint => position.storedSizeBytes ?? position.sizeBytes;
+
 export const copyHealthLabel = (health: PositionHealth) =>
   ({
-    [PositionHealth.UNSPECIFIED]: t`Not checked`,
-    [PositionHealth.UNKNOWN]: t`Not checked`,
-    [PositionHealth.HEALTHY]: t`Last check passed`,
+    [PositionHealth.UNSPECIFIED]: t`Healthy`,
+    [PositionHealth.HEALTHY]: t`Healthy`,
     [PositionHealth.DAMAGED]: t`Damaged`,
     [PositionHealth.MISSING]: t`Missing`,
     [PositionHealth.UNREADABLE]: t`Unreadable`,

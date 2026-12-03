@@ -9,14 +9,20 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/apis"
 	"github.com/samuelncui/yatm/internal/config"
 	"github.com/samuelncui/yatm/internal/executor"
+	"github.com/samuelncui/yatm/internal/executor/executortest"
+	"github.com/samuelncui/yatm/internal/library"
+	"github.com/samuelncui/yatm/internal/resource"
 	"github.com/samuelncui/yatm/internal/resource/resourcetest"
+	settingspkg "github.com/samuelncui/yatm/internal/settings"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -24,6 +30,12 @@ import (
 )
 
 func startBinaryInstallation(t *testing.T) (*cliConnection, string) {
+	t.Helper()
+	return startBinaryInstallationWith(t, nil)
+}
+
+// startBinaryInstallationWith starts the installation after letting the caller adjust its configuration.
+func startBinaryInstallationWith(t *testing.T, adjust func(*config.Config)) (*cliConnection, string) {
 	t.Helper()
 	// Bind only loopback and allocate every installation resource under the test root.
 	root, err := filepath.EvalSymlinks(t.TempDir())
@@ -35,11 +47,14 @@ func startBinaryInstallation(t *testing.T) (*cliConnection, string) {
 	require.NoError(t, err)
 	address := listener.Addr().String()
 	require.NoError(t, listener.Close())
-	conf := config.Config{Domain: "http://" + address, Listen: address, Paths: executor.Paths{
-		Work: filepath.Join(root, "work"), Volumes: []string{filepath.Join(root, "volumes")},
-		Access: []executor.AccessRange{{Root: filepath.Join(root, "originals")}, {Root: filepath.Join(root, "restore")}},
+	conf := config.Config{Domain: "http://" + address, Listen: address, Paths: config.Paths{
+		Work:   filepath.Join(root, "work"),
+		Access: []config.AccessRange{{Root: filepath.Join(root, "originals")}, {Root: filepath.Join(root, "restore")}},
 	}}
 	conf.Database.Dialect, conf.Database.DSN = resourcetest.Dialect(), resourcetest.NewCatalogDSN(t)
+	if adjust != nil {
+		adjust(&conf)
+	}
 	data, err := yaml.Marshal(conf)
 	require.NoError(t, err)
 	filename := filepath.Join(root, "config.yaml")
@@ -104,6 +119,77 @@ func waitCLIJob(t *testing.T, ctx context.Context, connection *cliConnection, id
 	return reply.Job
 }
 
+// startVolumeInstallation is startBinaryInstallation for a flow that uses Volumes: the server runs in
+// this process, because made-up Hard disks are known only to this process's disk provider.
+func startVolumeInstallation(t *testing.T) (*cliConnection, string) {
+	t.Helper()
+	ctx := context.Background()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	for _, path := range []string{"originals/docs", "restore", "volumes/disk"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(root, path), 0o755))
+	}
+	executorDB, err := resource.OpenSQLite(filepath.Join(root, "executor.db"))
+	require.NoError(t, err)
+	libraryDB, err := resource.OpenSQLite(filepath.Join(root, "library.db"))
+	require.NoError(t, err)
+	appSettings := settingspkg.New(libraryDB, settingspkg.PreviewDefinition{})
+	lib := library.NewWithSettings(libraryDB, appSettings.LibraryReader)
+	require.NoError(t, lib.AutoMigrate())
+	require.NoError(t, appSettings.AutoMigrate())
+	paths := executor.Paths{
+		Work:   filepath.Join(root, "work"),
+		Access: []executor.AccessRange{{Root: filepath.Join(root, "originals")}, {Root: filepath.Join(root, "restore")}},
+	}
+	require.NoError(t, lib.PrepareTemporary(paths.Work))
+	volumes := executortest.New(t)
+	var scripts executor.Scripts
+	volumes.Configure(&scripts)
+	exe := executor.New(executorDB, lib, appSettings, nil, paths, scripts, nil)
+	volumes.Use(exe)
+	require.NoError(t, exe.AutoMigrate())
+	require.NoError(t, exe.ReconcileStorage(ctx))
+	connection := serveCLI(t, apis.New(lib, exe, appSettings), exe)
+	connection.volumes, connection.lib = volumes, lib
+	return connection, root
+}
+
+// volumeDevice returns the made-up Hard disk whose files are in directory, attaching it on first use.
+func volumeDevice(t *testing.T, connection *cliConnection, directory, name string) string {
+	t.Helper()
+	if device, ok := connection.disks[directory]; ok {
+		return device
+	}
+	device, _, data := connection.volumes.Add(t, "ata-"+strconv.Itoa(len(connection.disks)), false)
+
+	// The disk's filesystem is the directory the test reads and changes directly.
+	require.NoError(t, os.Remove(data))
+	require.NoError(t, os.Symlink(directory, data))
+	if connection.disks == nil {
+		connection.disks = map[string]string{}
+	}
+	connection.disks[directory] = device
+	return device
+}
+
+// volumeDeviceOf returns the device of the disk whose filesystem has the identity.
+func volumeDeviceOf(connection *cliConnection, identity string) string {
+	return connection.volumes.Device(identity)
+}
+
+// writeArchiveVolume writes the READY Archive to the Volume whose files are in directory, naming the
+// Volume's new record name, and returns the Volume's Media once the write has completed.
+func writeArchiveVolume(t *testing.T, ctx context.Context, connection *cliConnection, jobID int64, directory, name string) *entity.Media {
+	t.Helper()
+	device := volumeDevice(t, connection, directory, name)
+	cliResult(t, ctx, connection, new(entity.WriteArchiveMediaResponse), "archive", "write", "volume", "append", decimal(jobID), "--device", device, "--name", name)
+	waitCLIJob(t, ctx, connection, jobID, false)
+	stored, err := connection.lib.GetMediaByIdentity(ctx, entity.MediaKind_MEDIA_KIND_VOLUME, connection.volumes.Identity(device))
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	return &entity.Media{Id: stored.ID, Kind: stored.Kind, Identity: stored.Identity, Name: stored.Name}
+}
+
 func filesEntryID(entry *entity.FilesEntry) int64 {
 	if id := entry.GetReference().GetFileId(); id != 0 {
 		return id
@@ -113,7 +199,7 @@ func filesEntryID(entry *entity.FilesEntry) int64 {
 
 func TestCLIRegisteredLocationWorkflows(t *testing.T) {
 	// Run a complete Files, Archive and Restore workflow through production binaries.
-	connection, root := startBinaryInstallation(t)
+	connection, root := startVolumeInstallation(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	for name, data := range map[string]string{"a.txt": "same", "b.txt": "same", "docs/c.txt": "second"} {
@@ -182,13 +268,10 @@ func TestCLIRegisteredLocationWorkflows(t *testing.T) {
 	inspection := new(entity.SelectionInspectionResult)
 	cliResult(t, ctx, connection, inspection, "archive", "estimate", "--file-id", decimal(a), "--location", id+":b.txt", "--location", id+":docs", "--location", id+":docs/c.txt")
 	require.EqualValues(t, 3, inspection.FileCount)
-	volume := new(entity.InitializeVolumeResponse)
-	cliResult(t, ctx, connection, volume, "volume", "initialize", filepath.Join(root, "volumes", "disk"), "--name", "Backup disk", "--type", "hdd")
 	archive := new(entity.CreateArchiveJobResponse)
 	cliResult(t, ctx, connection, archive, "archive", "create", "--file-id", decimal(a), "--location", id+":b.txt", "--location", id+":docs", "--location", id+":docs/c.txt")
 	waitCLIJob(t, ctx, connection, archive.Job.Id, true)
-	cliResult(t, ctx, connection, new(entity.WriteArchiveMediaResponse), "archive", "write", "volume", decimal(archive.Job.Id), "--uuid", volume.Media.Identity)
-	waitCLIJob(t, ctx, connection, archive.Job.Id, false)
+	volume := writeArchiveVolume(t, ctx, connection, archive.Job.Id, filepath.Join(root, "volumes", "disk"), "Backup disk")
 	manifest := new(entity.ListArchiveJobFilesResponse)
 	cliResult(t, ctx, connection, manifest, "archive", "files", decimal(archive.Job.Id), "--limit", "10")
 	require.Len(t, manifest.Items, 3)
@@ -206,7 +289,7 @@ func TestCLIRegisteredLocationWorkflows(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, "originals", "a.txt"), []byte("edited original"), 0o640))
 	cliResult(t, ctx, connection, archive, "archive", "create", "--file-id", decimal(a))
 	waitCLIJob(t, ctx, connection, archive.Job.Id, true)
-	cliResult(t, ctx, connection, new(entity.WriteArchiveMediaResponse), "archive", "write", "volume", decimal(archive.Job.Id), "--uuid", volume.Media.Identity)
+	cliResult(t, ctx, connection, new(entity.WriteArchiveMediaResponse), "archive", "write", "volume", "append", decimal(archive.Job.Id), "--device", volumeDeviceOf(connection, volume.Identity))
 	waitCLIJob(t, ctx, connection, archive.Job.Id, false)
 	cliResult(t, ctx, connection, versions, "files", "versions", decimal(a))
 	require.Len(t, versions.Versions, 2)
@@ -220,7 +303,7 @@ func TestCLIRegisteredLocationWorkflows(t *testing.T) {
 	restored := new(entity.CreateRestoreJobResponse)
 	cliResult(t, ctx, connection, restored, "restore", "create", decimal(versions.Versions[0].Id), decimal(versions.Versions[1].Id), "--target-location", decimal(target.Location.Id), "--directory", "results")
 	waitCLIJob(t, ctx, connection, restored.Job.Id, true)
-	cliResult(t, ctx, connection, new(entity.RestoreMediaResponse), "restore", "run", "volume", decimal(restored.Job.Id), "--uuid", volume.Media.Identity)
+	cliResult(t, ctx, connection, new(entity.RestoreMediaResponse), "restore", "run", "volume", decimal(restored.Job.Id), "--device", volumeDeviceOf(connection, volume.Identity))
 	waitCLIJob(t, ctx, connection, restored.Job.Id, false)
 	existing, err := os.ReadFile(output)
 	require.NoError(t, err)
@@ -239,20 +322,22 @@ func TestCLIRegisteredLocationWorkflows(t *testing.T) {
 	cliResult(t, ctx, connection, detail, "files", "get", "--file-id", decimal(a))
 	require.Equal(t, registered.Location.Id, detail.Original.Reference.GetLocation().LocationId)
 
-	// Media inventory Scan and the ordinary Job catalog retain completed work independently of Files reads.
+	// A Media Scan of the Volume and the ordinary Job catalog retain completed work independently of Files reads.
 	mediaScan := new(entity.CreateScanJobResponse)
-	cliResult(t, ctx, connection, mediaScan, "scan", "media", decimal(volume.Media.Id))
+	cliResult(t, ctx, connection, mediaScan, "scan", "media", "--device", volumeDeviceOf(connection, volume.Identity))
+	waitCLIJob(t, ctx, connection, mediaScan.Job.Id, true)
+	cliResult(t, ctx, connection, new(entity.ApplyScanJobResponse), "scan", "apply", decimal(mediaScan.Job.Id))
 	waitCLIJob(t, ctx, connection, mediaScan.Job.Id, false)
 	results := new(entity.ListScanJobEntriesResponse)
 	cliResult(t, ctx, connection, results, "scan", "results", decimal(mediaScan.Job.Id))
 	jobs := new(entity.ListJobsResponse)
-	cliResult(t, ctx, connection, jobs, "job", "list", "--location-id", id, "--kind", "ARCHIVE", "--limit", "2")
+	cliResult(t, ctx, connection, jobs, "job", "list", "--kind", "ARCHIVE", "--limit", "2")
 	require.NotEmpty(t, jobs.Jobs)
 	for _, job := range jobs.Jobs {
 		require.Equal(t, entity.JobKind_JOB_KIND_ARCHIVE, job.Kind)
 		require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, job.Status)
 	}
-	cliResult(t, ctx, connection, new(entity.GetJobLogResponse), "job", "log", decimal(mediaScan.Job.Id))
+	require.NotEmpty(t, cliJobLogText(t, ctx, connection, mediaScan.Job.Id))
 	cliResult(t, ctx, connection, detail, "files", "get", "--file-id", decimal(a))
 	require.Equal(t, registered.Location.Id, detail.Original.Reference.GetLocation().LocationId)
 

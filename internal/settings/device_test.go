@@ -10,10 +10,17 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+// equalStored compares a saved value with a value read back, which also carries the built-in sets.
+func equalStored(want, got *entity.DeviceSettings) bool {
+	got = proto.Clone(got).(*entity.DeviceSettings)
+	got.BuiltinReadParameters, got.BuiltinCompression = nil, nil
+	return proto.Equal(want, got)
+}
+
 func deviceTestValue() *entity.DeviceSettings {
 	return &entity.DeviceSettings{Devices: []*entity.DeviceConfig{{Device: "/dev/inactive",
 		Options: &entity.DeviceConfig_Tape{Tape: &entity.TapeDeviceSettings{DefaultFormat: proto.String("tar_pax_v1"),
-			TarWriteOptions: &entity.TarWriteOptions{RecordMode: entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE.Enum(),
+			TarFormat: &entity.TarFormat{RecordMode: entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE.Enum(),
 				RecordBytes: proto.Uint32(262144)}}}}}}
 }
 
@@ -24,21 +31,35 @@ func TestDeviceSettingsRetainOptionsAndInactiveEntries(t *testing.T) {
 	absent, err := module.Device.Read(ctx)
 	require.NoError(t, err)
 	require.False(t, absent.Present)
-	require.Equal(t, "tar_pax_v1", TapeDefaultFormat(TapeDefaults(absent.Value, "/dev/inactive")))
+	require.Equal(t, "tar_pax_v1", entity.TapeDefaultFormat(entity.TapeDefaults(absent.Value, "/dev/inactive")))
 	value := deviceTestValue()
 	saved, err := module.Device.Save(ctx, value)
 	require.NoError(t, err)
-	saved.Devices[0].GetTape().TarWriteOptions.RecordBytes = nil
+	saved.Devices[0].GetTape().TarFormat.RecordBytes = nil
 
 	// Saving inactive entries needs no hardware and preserves explicit options through protobuf JSON.
 	stored, err := module.Device.Read(ctx)
 	require.NoError(t, err)
 	require.True(t, stored.Present)
-	require.True(t, proto.Equal(value, stored.Value))
-	defaults := TapeDefaults(stored.Value, "/dev/inactive")
-	require.EqualValues(t, 262144, defaults.TarWriteOptions.GetRecordBytes())
-	defaults.TarWriteOptions.RecordBytes = proto.Uint32(512)
-	require.EqualValues(t, 262144, stored.Value.Devices[0].GetTape().TarWriteOptions.GetRecordBytes())
+	require.True(t, equalStored(value, stored.Value))
+	defaults := entity.TapeDefaults(stored.Value, "/dev/inactive")
+	require.EqualValues(t, 262144, defaults.TarFormat.GetRecordBytes())
+	defaults.TarFormat.RecordBytes = proto.Uint32(512)
+	require.EqualValues(t, 262144, stored.Value.Devices[0].GetTape().TarFormat.GetRecordBytes())
+}
+
+func TestDeviceSettingsRoundTripTarFormat(t *testing.T) {
+	module := testModule(t)
+	ctx := context.Background()
+	_, err := module.Device.Save(ctx, deviceTestValue())
+	require.NoError(t, err)
+	var stored row
+	require.NoError(t, module.Device.db.Where(&row{Key: module.Device.definition.key}).First(&stored).Error)
+	require.Contains(t, string(stored.Value), `"tarFormat"`)
+	read, err := module.Device.Read(ctx)
+	require.NoError(t, err)
+	require.True(t, equalStored(deviceTestValue(), read.Value))
+	require.EqualValues(t, 262144, read.Value.Devices[0].GetTape().GetTarFormat().GetRecordBytes())
 }
 
 func TestDeviceSettingsRejectInvalidStructure(t *testing.T) {
@@ -51,9 +72,9 @@ func TestDeviceSettingsRejectInvalidStructure(t *testing.T) {
 		"unknown format":     func(v *entity.DeviceSettings) { v.Devices[0].GetTape().DefaultFormat = proto.String("unknown") },
 		"unknown read order": func(v *entity.DeviceSettings) { v.Devices[0].GetTape().ReadOrder = entity.TapeReadOrder(99) },
 		"unspecified mode": func(v *entity.DeviceSettings) {
-			v.Devices[0].GetTape().TarWriteOptions.RecordMode = entity.TapeRecordMode_TAPE_RECORD_MODE_UNSPECIFIED.Enum()
+			v.Devices[0].GetTape().TarFormat.RecordMode = entity.TapeRecordMode_TAPE_RECORD_MODE_UNSPECIFIED.Enum()
 		},
-		"unaligned size": func(v *entity.DeviceSettings) { v.Devices[0].GetTape().TarWriteOptions.RecordBytes = proto.Uint32(513) },
+		"unaligned size": func(v *entity.DeviceSettings) { v.Devices[0].GetTape().TarFormat.RecordBytes = proto.Uint32(513) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			value := deviceTestValue()
@@ -76,7 +97,7 @@ func TestDeviceReadOrderDefaultsAndOfflinePersistence(t *testing.T) {
 		stored, err := module.Device.Read(ctx)
 		require.NoError(t, err)
 		require.Equal(t, order, stored.Value.Devices[0].GetTape().ReadOrder)
-		defaults := TapeDefaults(stored.Value, "/dev/inactive")
+		defaults := entity.TapeDefaults(stored.Value, "/dev/inactive")
 		if order == entity.TapeReadOrder_TAPE_READ_ORDER_UNSPECIFIED {
 			require.Equal(t, entity.TapeReadOrder_TAPE_READ_ORDER_LOGICAL, TapeDefaultReadOrder(defaults))
 		} else {
@@ -119,8 +140,8 @@ func TestDeviceCapacityPollIntervalOfflinePersistenceAndIsolation(t *testing.T) 
 	absent, err := module.Device.Read(ctx)
 	require.NoError(t, err)
 	require.False(t, absent.Present)
-	require.Equal(t, "tar_pax_v1", TapeDefaultFormat(TapeDefaults(absent.Value, "/dev/inactive")))
-	require.Equal(t, 5*time.Second, TapeCapacityPollInterval(TapeDefaults(absent.Value, "/dev/inactive")))
+	require.Equal(t, "tar_pax_v1", entity.TapeDefaultFormat(entity.TapeDefaults(absent.Value, "/dev/inactive")))
+	require.Equal(t, 5*time.Second, TapeCapacityPollInterval(entity.TapeDefaults(absent.Value, "/dev/inactive")))
 
 	// Saving an inactive device preserves an explicit zero in the existing protobuf JSON group.
 	value := deviceTestValue()
@@ -130,11 +151,11 @@ func TestDeviceCapacityPollIntervalOfflinePersistenceAndIsolation(t *testing.T) 
 	*saved.Devices[0].GetTape().CapacityPollIntervalSeconds = 17
 	stored, err := module.Device.Read(ctx)
 	require.NoError(t, err)
-	require.True(t, proto.Equal(value, stored.Value))
+	require.True(t, equalStored(value, stored.Value))
 	var document row
 	require.NoError(t, module.db.Where(&row{Key: "devices"}).First(&document).Error)
 	require.Contains(t, string(document.Value), `"capacityPollIntervalSeconds":0`)
-	defaults := TapeDefaults(stored.Value, "/dev/inactive")
+	defaults := entity.TapeDefaults(stored.Value, "/dev/inactive")
 	require.NotNil(t, defaults.CapacityPollIntervalSeconds)
 	require.Zero(t, TapeCapacityPollInterval(defaults))
 	*defaults.CapacityPollIntervalSeconds = 5
@@ -148,7 +169,7 @@ func TestDeviceCapacityPollIntervalOfflinePersistenceAndIsolation(t *testing.T) 
 		require.ErrorIs(t, err, ErrInvalid)
 		current, err := module.Device.Current(ctx)
 		require.NoError(t, err)
-		require.True(t, proto.Equal(value, current))
+		require.True(t, equalStored(value, current))
 	}
 
 	// Replacing explicit Off with an omitted preference restores the default without storing five.
@@ -159,4 +180,77 @@ func TestDeviceCapacityPollIntervalOfflinePersistenceAndIsolation(t *testing.T) 
 	require.NoError(t, err)
 	require.Nil(t, current.Devices[0].GetTape().CapacityPollIntervalSeconds)
 	require.Equal(t, 5*time.Second, TapeCapacityPollInterval(current.Devices[0].GetTape()))
+}
+
+func TestDiscReadBackDefaultsOnAndValidates(t *testing.T) {
+	value := &entity.DeviceSettings{Devices: []*entity.DeviceConfig{
+		{Device: "/dev/sr0", Options: &entity.DeviceConfig_Disc{Disc: &entity.DiscDeviceSettings{ReadBack: proto.Bool(false)}}},
+		{Device: "/dev/sr1", Options: &entity.DeviceConfig_Disc{Disc: &entity.DiscDeviceSettings{}}},
+		{Device: "/dev/nst0", Options: &entity.DeviceConfig_Tape{Tape: &entity.TapeDeviceSettings{}}},
+	}}
+	require.NoError(t, ValidateDevice(value))
+
+	// Only an explicit false turns read-back off; an absent setting or entry keeps it on.
+	require.False(t, entity.DiscReadBack(value, "/dev/sr0"))
+	require.True(t, entity.DiscReadBack(value, "/dev/sr1"))
+	require.True(t, entity.DiscReadBack(value, "/dev/sr9"))
+	require.True(t, entity.DiscReadBack(value, "/dev/nst0"))
+
+	// An entry must still hold the settings of one device kind.
+	require.ErrorContains(t, ValidateDevice(&entity.DeviceSettings{Devices: []*entity.DeviceConfig{{Device: "/dev/sr2"}}}), "Device settings are missing")
+}
+
+func TestDeviceGroupOwnsBuiltinReadParameters(t *testing.T) {
+	// The group attaches the built-in sets to every value it returns and never stores them.
+	module := testModule(t)
+	ctx := context.Background()
+	builtin := BuiltinTapeReadParameters()
+	requireBuiltin := func(value *entity.DeviceSettings) {
+		t.Helper()
+		require.Len(t, value.BuiltinReadParameters, len(builtin))
+		for at := range builtin {
+			require.True(t, proto.Equal(builtin[at], value.BuiltinReadParameters[at]))
+		}
+	}
+	current, err := module.Device.Current(ctx)
+	require.NoError(t, err)
+	requireBuiltin(current)
+
+	echoed := &entity.DeviceSettings{BuiltinReadParameters: []*entity.TapeReadParameters{{SourceReference: "edited"}}}
+	saved, err := module.Device.Save(ctx, echoed)
+	require.NoError(t, err)
+	requireBuiltin(saved)
+	require.Len(t, echoed.BuiltinReadParameters, 1, "the caller's value is not modified")
+	var stored row
+	require.NoError(t, module.db.Where(&row{Key: "devices"}).First(&stored).Error)
+	require.NotContains(t, string(stored.Value), "edited")
+	require.NotContains(t, string(stored.Value), TapeBuiltinSourceReference)
+}
+
+func TestDeviceGroupReplaceReadParameters(t *testing.T) {
+	// A set replaces the same density of one device, or is added, and keeps every other setting.
+	module := testModule(t)
+	ctx := context.Background()
+	set := func(source string, density uint32) *entity.TapeReadParameters {
+		return &entity.TapeReadParameters{AppliesTo: &entity.TapeReadApplicability{DensityCode: proto.Uint32(density)}, SourceReference: source}
+	}
+	_, err := module.Device.Save(ctx, &entity.DeviceSettings{Devices: []*entity.DeviceConfig{
+		{Device: "/dev/other", Options: &entity.DeviceConfig_Tape{Tape: &entity.TapeDeviceSettings{ReadParameters: []*entity.TapeReadParameters{set("other", 0x58)}}}},
+		{Device: "/dev/nst0", Options: &entity.DeviceConfig_Tape{Tape: &entity.TapeDeviceSettings{DefaultFormat: proto.String(entity.TapeFormatLTFSV1), ReadParameters: []*entity.TapeReadParameters{set("old", 0x58)}}}},
+	}})
+	require.NoError(t, err)
+	require.NoError(t, module.Device.ReplaceReadParameters(ctx, "/dev/nst0", set("new", 0x58)))
+	require.NoError(t, module.Device.ReplaceReadParameters(ctx, "/dev/nst0", set("added", 0x5a)))
+	require.NoError(t, module.Device.ReplaceReadParameters(ctx, "/dev/nst1", set("fresh", 0x58)))
+	value, err := module.Device.Current(ctx)
+	require.NoError(t, err)
+	require.Len(t, value.Devices, 3)
+	require.Equal(t, "other", value.Devices[0].GetTape().ReadParameters[0].SourceReference)
+	tape := value.Devices[1].GetTape()
+	require.Equal(t, entity.TapeFormatLTFSV1, tape.GetDefaultFormat())
+	require.Len(t, tape.ReadParameters, 2)
+	require.Equal(t, "new", tape.ReadParameters[0].SourceReference)
+	require.Equal(t, "added", tape.ReadParameters[1].SourceReference)
+	require.Equal(t, "/dev/nst1", value.Devices[2].Device)
+	require.Equal(t, "fresh", value.Devices[2].GetTape().ReadParameters[0].SourceReference)
 }

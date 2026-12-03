@@ -3,11 +3,11 @@ package archive
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/hashicorp/go-multierror"
@@ -20,117 +20,78 @@ import (
 	"gorm.io/gorm"
 )
 
-type mediaArchiveReport struct {
-	MediaID          int64  `json:"media_id"`
-	Identity         string `json:"identity"`
-	Name             string `json:"name"`
-	FileCount        int64  `json:"file_count"`
-	Bytes            int64  `json:"bytes"`
-	TerminationError string `json:"termination_error,omitempty"`
-}
-
 const (
 	archiveMediaCheckpointEvent = "archive_media_checkpoint"
 	archiveMediaNoSpaceReason   = "no_space"
 )
 
 func (a *jobArchiveRunner) archiveMedia(ctx context.Context, target *entity.ArchiveMediaTarget) error {
-	// Discard candidates left by an interrupted earlier attempt before preparing the physical Media.
-	if err := a.resetStagedItems(ctx); err != nil {
-		return err
-	}
-	var pending int64
-	if err := a.db.WithContext(ctx).Model(&Item{}).Where("status = ?", entity.CopyStatus_COPY_STATUS_PENDING).Count(&pending).Error; err != nil {
-		return fmt.Errorf("count pending Archive items failed, %w", err)
-	}
-	if pending == 0 {
-		return fmt.Errorf("Archive manifest has no pending items")
-	}
-
-	// Content the chosen registered Media already settles needs no device; settlement completes
-	// the Job when nothing remains pending.
-	if err := a.settleBeforeMedia(ctx, target); err != nil {
-		return err
-	}
-	if err := a.db.WithContext(ctx).Model(&Item{}).Where("status = ?", entity.CopyStatus_COPY_STATUS_PENDING).Count(&pending).Error; err != nil {
-		return fmt.Errorf("count pending Archive items failed, %w", err)
-	}
-	if pending == 0 {
-		return nil
-	}
-	session, err := a.exe.OpenWriteSession(ctx, a.job.ID, a.logger, a.mediaWait, target)
+	session, err := a.openWriteSession(ctx, target)
 	if err != nil {
+		// No Media is prepared yet; this failure ends the Media operation, so record it here.
+		a.recordMedia(ctx, a.mediaRecord(target), err)
 		return err
 	}
 
 	return a.archivePreparedMedia(ctx, target, session)
 }
 
-// settleBeforeMedia applies the write-time skip rules to every pending known-content item before an
-// APPEND choice opens its registered Media. FORMAT is left alone: a new Media holds nothing yet.
-func (a *jobArchiveRunner) settleBeforeMedia(ctx context.Context, target *entity.ArchiveMediaTarget) error {
-	var config Config
-	if err := a.db.WithContext(ctx).First(&config, 1).Error; err != nil {
-		return fmt.Errorf("read Archive config failed, %w", err)
+func (a *jobArchiveRunner) openWriteSession(ctx context.Context, target *entity.ArchiveMediaTarget) (mediapkg.WriteSession, error) {
+	// Discard candidates left by an interrupted earlier attempt before preparing the physical Media.
+	if err := a.resetStagedItems(ctx); err != nil {
+		return nil, err
 	}
-	if config.Spec.GetTargetMediaCount() == 0 {
-		return nil
+	var pending int64
+	if err := a.db.WithContext(ctx).Model(&Item{}).Where("status = ?", entity.CopyStatus_COPY_STATUS_PENDING).Count(&pending).Error; err != nil {
+		return nil, fmt.Errorf("count pending Archive items failed, %w", err)
 	}
-	mediaID, err := a.appendMediaID(ctx, target)
-	if err != nil || mediaID == 0 {
-		return err
+	if pending == 0 {
+		return nil, fmt.Errorf("Archive manifest has no pending items")
 	}
 
-	// Collect the pending known content in bounded pages; settlement reads its Catalog counts.
-	var pending []skippedItem
-	var cursor int64
-	for {
-		var items []*Item
-		if err := a.db.WithContext(ctx).Select("id", "data").Where("status = ? AND id > ?", entity.CopyStatus_COPY_STATUS_PENDING, cursor).
-			Order("id").Limit(batchSize).Find(&items).Error; err != nil {
-			return fmt.Errorf("query pending Archive items failed, %w", err)
-		}
-		if len(items) == 0 {
-			return a.settleSkipped(ctx, mediaID, pending)
-		}
-		for _, item := range items {
-			cursor = item.ID
-			if signature := item.Data.GetExpected().GetSignature(); len(signature) > 0 {
-				pending = append(pending, skippedItem{id: item.ID, signature: signature})
-			}
-		}
+	return a.exe.OpenWriteSession(ctx, a.job.ID, a.logger, a.state.MediaWait, target)
+}
+
+// mediaRecord starts the record of a write with what the target requests.
+func (a *jobArchiveRunner) mediaRecord(target *entity.ArchiveMediaTarget) executor.MediaRecord {
+	return executor.MediaRecord{
+		Operation: "archive", Kind: target.GetKind(), Mode: target.GetMode(), Device: target.GetDevice(),
+		Identity: target.GetIdentity(), Name: target.GetName(),
 	}
 }
 
-// appendMediaID returns the registered Library Media an APPEND choice writes to, or zero for FORMAT
-// and for an identity the Library does not hold; opening the Media reports invalid choices.
-func (a *jobArchiveRunner) appendMediaID(ctx context.Context, target *entity.ArchiveMediaTarget) (int64, error) {
-	var media *library.Media
-	var err error
-	switch {
-	case target.GetTape() != nil:
-		if target.GetTape().GetMode() != entity.ArchiveTapeWriteMode_ARCHIVE_TAPE_WRITE_MODE_APPEND {
-			return 0, nil
-		}
-		media, err = a.exe.Lib().GetMediaByIdentity(ctx, entity.MediaKind_MEDIA_KIND_TAPE, target.GetTape().GetBarcode())
-	case target.GetVolume() != nil:
-		uuid, normalizeErr := mediapkg.NormalizeVolumeUUID(target.GetVolume().GetUuid())
-		if normalizeErr != nil {
-			return 0, nil
-		}
-		media, err = a.exe.Lib().GetMediaByIdentity(ctx, entity.MediaKind_MEDIA_KIND_VOLUME, uuid)
-	}
-	if err != nil || media == nil {
-		return 0, err
-	}
-	return media.ID, nil
+// recordMedia appends the end of a Media operation after the operation's own context may be done.
+func (a *jobArchiveRunner) recordMedia(ctx context.Context, record executor.MediaRecord, err error) {
+	record.Err = err
+	a.exe.RecordMedia(context.WithoutCancel(ctx), a.job.ID, a.logger, record)
 }
 
 // archivePreparedMedia owns content execution, finalization and publication for one prepared Session.
-func (a *jobArchiveRunner) archivePreparedMedia(ctx context.Context, target *entity.ArchiveMediaTarget, session mediapkg.WriteSession) error {
+func (a *jobArchiveRunner) archivePreparedMedia(ctx context.Context, target *entity.ArchiveMediaTarget, session mediapkg.WriteSession) (returnErr error) {
+	// Record the end of this Media operation, whatever its outcome, from what the attempt
+	// established: the target's request, then the prepared and finalized Media, then the published one.
+	record := a.mediaRecord(target)
+	setMedia := func(media *mediapkg.Descriptor) {
+		if media != nil {
+			record.Identity, record.Name, record.MediaID = media.Identity, media.Name, media.ID
+		}
+	}
+	setMedia(session.Media())
+	defer func() {
+		// A panic is the operation's error; record it, then let it continue.
+		recovered := recover()
+		if recovered != nil {
+			returnErr = fmt.Errorf("panic: %v", recovered)
+		}
+		a.recordMedia(ctx, record, returnErr)
+		if recovered != nil {
+			panic(recovered)
+		}
+	}()
+
 	// Track this Media attempt independently until a Library commit publishes verified files. The
 	// attempt identity is fixed here and shared by the sampling work path and the request path.
-	progress := a.getProgress()
+	progress := a.progress.Get()
 	progress.StartSession()
 	a.lock.Lock()
 	a.stageKey = progress.StagePrefix()
@@ -138,43 +99,59 @@ func (a *jobArchiveRunner) archivePreparedMedia(ctx context.Context, target *ent
 	committed := false
 	defer func() {
 		if !committed {
-			a.dropProgress()
+			a.progress.Drop()
 		}
 	}()
 
 	// Run the shared ACP stream and always advance to Backend finalization after copying stops.
 	var skipped []skippedItem
-	copyErr := a.transition(archiveStateCopying)
+	var fileErr error
+	copyErr := a.state.Transition(executor.MediaOperationCopying)
 	if copyErr == nil {
-		skipped, copyErr = a.copyArchiveItems(ctx, session)
-		if transitionErr := a.transition(archiveStateFinalizingMedia); transitionErr != nil {
+		skipped, fileErr, copyErr = a.copyArchiveItems(ctx, session)
+		if transitionErr := a.state.Transition(executor.MediaOperationFinalizingMedia); transitionErr != nil {
 			copyErr = errors.Join(copyErr, transitionErr)
 		}
 	}
 
-	// Let the Backend establish the physical result without inheriting the operation deadline.
+	// Let the Backend establish the physical result without inheriting the operation deadline. It
+	// sees why the stream stopped and whether the Media filled; a file's own failure joins the
+	// attempt's error only afterwards, so it never interrupts the stream.
 	cleanupCtx := context.WithoutCancel(ctx)
-	result, finalizeErr := session.Finalize(cleanupCtx, copyErr)
+	result, finalizeErr := session.Finalize(cleanupCtx, errors.Join(copyErr, targetNoSpaceError(fileErr)))
+	copyErr = errors.Join(copyErr, fileErr)
 	if result != nil && result.Stop != nil && !errors.Is(copyErr, result.Stop) {
 		copyErr = errors.Join(copyErr, result.Stop)
 	}
-	noSpaceErr := targetNoSpaceError(copyErr)
+	if result != nil {
+		setMedia(result.Media)
+	}
+	noSpaceErr := unreportedNoSpace(copyErr)
 	if errors.Is(finalizeErr, mediapkg.ErrFinalizeUnusable) || result == nil {
 		resetErr := a.resetStagedItems(cleanupCtx)
-		if result == nil && finalizeErr == nil {
-			finalizeErr = errors.Join(mediapkg.ErrFinalizeUnusable, fmt.Errorf("Media write session returned no result"))
-		}
 		return errors.Join(copyErr, noSpaceErr, finalizeErr, resetErr)
 	}
 	reconcileErr := a.reconcileWriteResult(cleanupCtx, result)
 	if errors.Is(reconcileErr, mediapkg.ErrFinalizeUnusable) {
+		if result.ReadBack != nil {
+			_, readBackErr := result.ReadBack.Finalize(cleanupCtx, reconcileErr)
+			reconcileErr = errors.Join(reconcileErr, readBackErr)
+		}
 		return errors.Join(copyErr, noSpaceErr, finalizeErr, reconcileErr)
 	}
-	terminationErr := errors.Join(copyErr, noSpaceErr, finalizeErr, reconcileErr)
+	var checked time.Time
+	var readBackErr error
+	if result.ReadBack != nil {
+		checked, readBackErr = a.readBackStaged(ctx, cleanupCtx, result.ReadBack)
+	}
+	terminationErr := errors.Join(copyErr, noSpaceErr, finalizeErr, reconcileErr, readBackErr)
 
 	// Publish only the candidates retained by a usable finalization result; a FORMAT that publishes
 	// no file registers no Media.
-	stored, bytes, files, commitErr := a.commitStagedMedia(cleanupCtx, result.Media)
+	stored, bytes, files, commitErr := a.commitStagedMedia(cleanupCtx, result.Media, checked)
+	if stored != nil {
+		record.MediaID, record.Files, record.Bytes = stored.ID, files, bytes
+	}
 	// Settle the left-out items against the published Catalog, which now includes this attempt's copies.
 	if commitErr == nil {
 		mediaID := result.Media.ID
@@ -188,11 +165,6 @@ func (a *jobArchiveRunner) archivePreparedMedia(ctx context.Context, target *ent
 		progress.CommitSession()
 		committed = true
 		a.logArchiveMediaNoSpaceCheckpoint(cleanupCtx, stored.ID, files, bytes, terminationErr)
-		if err := a.writeMediaReport(cleanupCtx, stored, files, bytes, terminationErr); err != nil {
-			a.logger.WithContext(cleanupCtx).WithError(err).Warnf(
-				"write Archive report failed, media_id=%d", stored.ID,
-			)
-		}
 	}
 	return errors.Join(terminationErr, commitErr)
 }
@@ -218,6 +190,7 @@ func (a *jobArchiveRunner) logArchiveMediaNoSpaceCheckpoint(
 func (a *jobArchiveRunner) commitStagedMedia(
 	ctx context.Context,
 	descriptor *mediapkg.Descriptor,
+	checked time.Time,
 ) (*library.Media, int64, int64, error) {
 	// Count verified staged items before publishing their Media facts.
 	media, err := libraryMedia(descriptor)
@@ -237,12 +210,11 @@ func (a *jobArchiveRunner) commitStagedMedia(
 	}
 
 	// Publish the verified Media and make this Job searchable from its actual destination.
-	stored, err := a.exe.Lib().CommitMedia(ctx, media, a.stagedMediaFiles)
+	stored, err := a.exe.Lib().CommitMedia(ctx, media, func(ctx context.Context, yield func(*library.MediaFile) error) error {
+		return a.stagedMediaFiles(ctx, checked, yield)
+	})
 	if err != nil {
 		return nil, 0, 0, fmt.Errorf("commit Archive Media failed, identity=%q, %w", media.Identity, err)
-	}
-	if err := a.exe.AddJobProperties(ctx, a.job.ID, executor.JobProperty{Key: executor.JobPropertyMedia, Value: stored.ID}); err != nil {
-		return nil, 0, 0, err
 	}
 
 	// Advance submitted state only after successful Library publication.
@@ -258,10 +230,8 @@ func (a *jobArchiveRunner) commitStagedMedia(
 		}
 		return completeSettledJob(tx)
 	})
-	if err != nil {
-		return nil, 0, 0, err
-	}
-	return stored, bytes, files, nil
+	// The Library already published the files when the Job database submit fails, so report them too.
+	return stored, bytes, files, err
 }
 
 // completeSettledJob completes the Job when no manifest item remains pending.
@@ -274,8 +244,7 @@ func completeSettledJob(tx *gorm.DB) error {
 		return nil
 	}
 	// Completion moves the manifest position with the state: both describe the same Job.
-	if err := tx.Model(&executor.JobRecord{}).Where("id = ?", 1).
-		Updates(map[string]any{"status": entity.JobStatus_JOB_STATUS_COMPLETED, "checkpoint": entity.JobStatus_JOB_STATUS_COMPLETED}).Error; err != nil {
+	if err := executor.UpdateJobStatus(tx, entity.JobStatus_JOB_STATUS_READY, entity.JobStatus_JOB_STATUS_COMPLETED); err != nil {
 		return fmt.Errorf("complete Archive Job failed, %w", err)
 	}
 	return nil
@@ -350,7 +319,7 @@ func (a *jobArchiveRunner) settleSkipped(ctx context.Context, mediaID int64, ski
 	if err := a.db.WithContext(ctx).Model(&Item{}).Select("count(id)", "coalesce(sum(size), 0)").Row().Scan(&totalFiles, &totalBytes); err != nil {
 		return fmt.Errorf("query archive total progress failed, %w", err)
 	}
-	a.getProgress().SetGlobalTotal(totalBytes, totalFiles)
+	a.progress.Get().SetGlobalTotal(totalBytes, totalFiles)
 	return nil
 }
 
@@ -369,24 +338,16 @@ func recordArchivedContent(tx *gorm.DB) error {
 		}
 		for _, item := range items {
 			cursor = item.ID
-			expected, result := item.Data.GetExpected(), item.Result
-			if expected == nil || result == nil {
+			result := item.Result
+			if item.Data == nil || result == nil {
 				return fmt.Errorf("staged Archive item is incomplete, id=%d", item.ID)
 			}
-			if bytes.Equal(expected.Sha256, result.Sha256) && expected.SizeBytes == result.SizeBytes && len(expected.Signature) > 0 {
+			if bytes.Equal(item.Data.Signature, result.Signature) {
 				continue
 			}
-			signature := expected.Signature
-			if !library.KeepsSignature(expected, result.SizeBytes, result.Sha256) {
-				var err error
-				if signature, err = library.NewFileSignature(result.Sha256, result.SizeBytes); err != nil {
-					return err
-				}
-			}
 			data := proto.Clone(item.Data).(*entity.ArchiveManifestFile)
-			data.Expected.Signature, data.Expected.Sha256 = signature, result.Sha256
-			data.Expected.SizeBytes, data.Expected.Mode, data.Expected.MtimeNs = result.SizeBytes, result.Mode, result.ModTimeNs
-			if err := tx.Model(&Item{}).Where("id = ?", item.ID).Update("data", data).Error; err != nil {
+			data.Signature, data.Mode, data.MtimeNs = result.Signature, result.Mode, result.ModTimeNs
+			if err := tx.Model(&Item{}).Where("id = ?", item.ID).Updates(map[string]any{"data": data, "size": result.SizeBytes}).Error; err != nil {
 				return fmt.Errorf("record archived content failed, id=%d, %w", item.ID, err)
 			}
 		}
@@ -394,19 +355,20 @@ func recordArchivedContent(tx *gorm.DB) error {
 }
 
 // copyArchiveItems copies the pending manifest to the session and returns the items it left out
-// because their known content needed no copy on this Media.
-func (a *jobArchiveRunner) copyArchiveItems(ctx context.Context, session mediapkg.WriteSession) ([]skippedItem, error) {
+// because their known content needed no copy on this Media, the first failure of a file of its
+// own, and the error that stopped the stream.
+func (a *jobArchiveRunner) copyArchiveItems(ctx context.Context, session mediapkg.WriteSession) (skipped []skippedItem, fileErr, streamErr error) {
 	// One attempt reads its pipeline tunables from the Library settings that own them.
 	settings, err := executor.JobExecutionSettings(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	// The results callback only hands outcomes to the writer; the shared writer stages each batch
 	// of them outside the feed, so the copy pipeline never waits for a database write.
 	reporter, err := newReporter(context.WithoutCancel(ctx), a)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// The writer is drained on every return path; Close is idempotent, so the run path below reads
 	// its terminal error again.
@@ -415,7 +377,7 @@ func (a *jobArchiveRunner) copyArchiveItems(ctx context.Context, session mediapk
 	// an unset choice keeps writing it.
 	var config Config
 	if err := a.db.WithContext(ctx).First(&config, 1).Error; err != nil {
-		return nil, fmt.Errorf("read Archive config failed, %w", err)
+		return nil, nil, fmt.Errorf("read Archive config failed, %w", err)
 	}
 	hashPolicy := acp.HashRead
 	if choice := config.Spec.WriteSignatureCache; choice == nil || *choice {
@@ -423,10 +385,12 @@ func (a *jobArchiveRunner) copyArchiveItems(ctx context.Context, session mediapk
 	}
 
 	source := &copySource{runner: a, session: session, pageSize: int(settings.GetReadBatch()),
-		target: config.Spec.GetTargetMediaCount(), written: make(map[string]bool)}
+		target: config.Spec.GetTargetMediaCount(), written: make(map[string]bool), failures: &reporter.failures}
 	if media := session.Media(); media != nil {
 		source.mediaID = media.ID
 	}
+	source.reservations = session.Reservations()
+	session.ReservePaths(a.manifestPath(ctx))
 	options := []acp.Option{
 		acp.WithHashPolicy(hashPolicy),
 		acp.SetToDevice(mediapkg.DeviceOptions(session.Capabilities().Write)...),
@@ -435,29 +399,32 @@ func (a *jobArchiveRunner) copyArchiveItems(ctx context.Context, session mediapk
 	}
 	engine, err := acp.NewStream(ctx, reporter.onResults, append(options, executor.ACPOptions(settings)...)...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	copyErr := source.consume(ctx, engine)
 
-	// A result no durable row can express does not stop the feed, so the attempt reports it here;
-	// a failed staging write is the writer's terminal error and is reported the same way.
-	for _, err := range []error{reporter.Close(), reporter.err()} {
-		if err == nil || errors.Is(copyErr, err) {
-			continue
-		}
+	// A failed staging write is the writer's terminal error, which stops the stream like the feed's
+	// own stop. A file's own failure does not stop the feed and is reported apart from them.
+	if err := reporter.Close(); err != nil && !errors.Is(copyErr, err) {
 		if copyErr == nil {
 			copyErr = err
 		} else {
 			copyErr = multierror.Append(copyErr, err).ErrorOrNil()
 		}
 	}
-	if copyErr == nil {
-		return source.skipped, nil
+	fileErr = reporter.err()
+	if fileErr != nil {
+		fileErr = fmt.Errorf("Archive file failed, %w", fileErr)
 	}
-	return source.skipped, fmt.Errorf("stream Archive copy failed, %w", copyErr)
+	if copyErr == nil {
+		return source.skipped, fileErr, nil
+	}
+	return source.skipped, fileErr, fmt.Errorf("stream Archive copy failed, %w", copyErr)
 }
 
-func (a *jobArchiveRunner) stagedMediaFiles(ctx context.Context, yield func(*library.MediaFile) error) error {
+// stagedMediaFiles yields the staged files for publication. A nonzero checked time records the
+// read-back that confirmed them as their check.
+func (a *jobArchiveRunner) stagedMediaFiles(ctx context.Context, checked time.Time, yield func(*library.MediaFile) error) error {
 	// This source is consumed only after Media Finalize has admitted the staged results for publication.
 	var cursor string
 	for {
@@ -476,14 +443,21 @@ func (a *jobArchiveRunner) stagedMediaFiles(ctx context.Context, yield func(*lib
 			if item.MediaPath == "" || item.Result == nil {
 				return fmt.Errorf("staged Archive item is incomplete, id=%d", item.ID)
 			}
+			hash, err := entity.SignatureSHA256(item.Result.Signature)
+			if err != nil {
+				return fmt.Errorf("staged Archive item has an invalid signature, id=%d, %w", item.ID, err)
+			}
 			file := &library.MediaFile{
-				Path: item.MediaPath, Size: item.Result.SizeBytes, Mode: fs.FileMode(item.Result.Mode),
-				ModTime: time.Unix(0, item.Result.ModTimeNs), WriteTime: time.Unix(0, item.Result.WriteTimeNs),
-				Hash: item.Result.Sha256, Expected: item.Data.GetExpected(),
+				Path: item.MediaPath, Size: item.Result.SizeBytes, StoredSize: item.Result.StoredSizeBytes,
+				Mode: fs.FileMode(item.Result.Mode), ModTime: time.Unix(0, item.Result.ModTimeNs),
+				WriteTime: time.Unix(0, item.Result.WriteTimeNs), Hash: hash,
+				Expected: item.expected(),
 			}
 			if item.Result.Storage != nil {
-				file.StorageOrder = item.Result.Storage.Order
-				file.StorageMetadata = item.Result.Storage.Metadata
+				file.StorageMetadata = item.Result.Storage
+			}
+			if !checked.IsZero() {
+				file.CheckedAtNS, file.HealthJobID = checked.UnixNano(), a.job.ID
 			}
 			if err := yield(file); err != nil {
 				return err
@@ -511,10 +485,10 @@ func (a *jobArchiveRunner) archiveEventHandler(ctx context.Context) acp.EventHan
 				a.logger.WithContext(ctx).Infof("archive copy indexed, files=%d bytes=%d", value.Files, value.Bytes)
 			}
 		case *acp.EventUpdateProgress:
-			a.getProgress().UpdateSessionCurrent(value.Bytes, value.Files)
+			a.progress.Get().UpdateSessionCurrent(value.Bytes, value.Files)
 			// The event that advances the work counters also samples the copy stage, so the estimate
 			// is produced by work rather than by a client polling.
-			a.sampleStage(a.Phase())
+			a.progress.Sample(a.Phase(), a.stageKey)
 		case *acp.EventReportError:
 			a.logger.WithContext(ctx).Errorf(
 				"archive copy error, source=%q target=%q error=%q",
@@ -524,24 +498,24 @@ func (a *jobArchiveRunner) archiveEventHandler(ctx context.Context) acp.EventHan
 	}
 }
 
-func (a *jobArchiveRunner) writeMediaReport(
-	ctx context.Context,
-	media *library.Media,
-	files, bytes int64,
-	terminationErr error,
-) error {
-	if media.Kind != entity.MediaKind_MEDIA_KIND_TAPE {
+// manifestPath reports whether a file of the Archive ahead of relative is itself named path, so a
+// numbered or suffixed name never takes the target path of a file already written.
+func (a *jobArchiveRunner) manifestPath(ctx context.Context) func(string, string) (bool, error) {
+	return func(path, relative string) (bool, error) {
+		var count int64
+		if err := a.db.WithContext(ctx).Model(&Item{}).Where("target_path = ? AND target_path < ?", path, relative).Count(&count).Error; err != nil {
+			return false, fmt.Errorf("query Archive target path failed, path=%q, %w", path, err)
+		}
+		return count > 0, nil
+	}
+}
+
+// unreportedNoSpace is the no-space marker for err, or nil when err already carries and prints it, so
+// the Job error states the reason once.
+func unreportedNoSpace(err error) error {
+	marker := targetNoSpaceError(err)
+	if marker != nil && errors.Is(err, marker) && strings.Contains(err.Error(), marker.Error()) {
 		return nil
 	}
-	report := &mediaArchiveReport{
-		MediaID: media.ID, Identity: media.Identity, Name: media.Name, FileCount: files, Bytes: bytes,
-	}
-	if terminationErr != nil {
-		report.TerminationError = terminationErr.Error()
-	}
-	data, err := json.Marshal(report)
-	if err != nil {
-		return err
-	}
-	return a.exe.WriteReport(ctx, a.job.ID, media.Identity, data)
+	return marker
 }

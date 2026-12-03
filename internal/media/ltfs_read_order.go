@@ -2,7 +2,6 @@ package media
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"math/bits"
 	"sort"
@@ -23,24 +22,12 @@ type LTFSReadOptions struct {
 	Completion     *ReadCompletion
 	DataEnd        *entity.TapeBytePosition
 	PlanningBudget time.Duration
-	ReadIndex      func(context.Context, func(*LTFSIndexEntry) error) error
 }
 
 type ltfsReadOrderProvider struct {
 	options LTFSReadOptions
 	// origin is the assumed post-mount position, or nil when the position map cannot resolve it.
 	origin *entity.TapeBytePosition
-}
-
-// WalkReadRanges provides current Index extents only when the planner needs missing locations.
-func (p *ltfsReadOrderProvider) WalkReadRanges(ctx context.Context, yield func(readplan.RangeEntry) error) error {
-	if p.options.ReadIndex == nil {
-		return fmt.Errorf("current LTFS Index is unavailable")
-	}
-	return p.options.ReadIndex(ctx, func(entry *LTFSIndexEntry) error {
-		ranges, _ := p.Ranges(ReadRequest{Path: entry.Path, Storage: entry.Storage})
-		return yield(readplan.RangeEntry{Path: entry.Path, Size: entry.Size, Ranges: ranges})
-	})
 }
 
 // NewLTFSReadOrderProvider prices the mounted LTFS reader's last-block cache and ordinary seeks.
@@ -91,7 +78,7 @@ func NewLTFSReadOrderProvider(options LTFSReadOptions) (ReadOrderProvider, strin
 	// object when the map resolves it; otherwise the common first file stays fixed and unquoted.
 	provider := &ltfsReadOrderProvider{options: options}
 	origin := &entity.TapeBytePosition{Partition: options.DataEnd.Partition}
-	if _, known := options.Model.Point(origin); !known {
+	if _, known := options.Model.point(origin); !known {
 		return provider, "LTFS route comparison assumes no Index rewrite and includes rewind/unload; the post-mount position is unresolved, so common initial access is unquoted"
 	}
 	provider.origin = origin

@@ -14,36 +14,27 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-func (r *runner) prepareInputs(ctx context.Context, config *Config, target *entity.ReadMediaTarget) error {
+func (r *runner) prepareInputs(ctx context.Context, config *Config) error {
 	// Frozen Preview selections are read again but never admitted or expanded from mutable Library state.
 	if config.IndexedInput {
 		r.locations = []int64{0}
 		if config.Spec.SignaturePolicy == entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ {
-			if err := r.db.WithContext(ctx).Model(&Entry{}).Where("published = ?", false).Update("needs_hash", true).Error; err != nil {
+			if err := r.db.WithContext(ctx).Model(&Entry{}).Where("published = ?", false).Update("observed_unread", true).Error; err != nil {
 				return err
 			}
 		}
-
-		// Retain parent-owned Location identities in the companion's resource history.
-		seen := make(map[int64]bool)
-		return r.eachEntry(ctx, &Scope{}, func(row *Entry) error {
-			id := row.Expected.GetOriginalLocationId()
-			if id <= 0 || seen[id] {
-				return nil
-			}
-			seen[id] = true
-			return r.exe.AddJobProperties(ctx, r.job.ID, executor.JobProperty{Key: executor.JobPropertyLocation, Value: id})
-		})
+		return nil
 	}
 	r.scopes, r.locations, r.sources = nil, nil, make(map[int64]*library.Location)
-	if config.Spec.MediaId > 0 {
-		r.locations = []int64{0}
-		return r.freezeMedia(ctx, config)
-	}
 	if err := r.db.WithContext(ctx).Where("1 = 1").Delete(&Entry{}).Error; err != nil {
 		return err
 	}
 	r.resetCounts()
+	// A Media Scan observes its whole medium as one scope.
+	if config.Spec.GetTarget() != nil {
+		r.locations = []int64{0}
+		return nil
+	}
 	// Collapse overlapping Location roots before traversal; Library roots retain their own scope.
 	var logical []*entity.FileSelection
 	physical := make(map[int64][]string)
@@ -149,46 +140,6 @@ func (r *runner) prepareLogicalInputs(ctx context.Context, selections []*entity.
 	})
 }
 
-func (r *runner) freezeMedia(ctx context.Context, config *Config) error {
-	// Freeze the expected catalog before physical observation, including explicit Tape selection.
-	if _, err := r.validateMedia(ctx, config); err != nil {
-		return err
-	}
-	if config.BaselineFrozen && config.Spec.ResultPolicy == entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES {
-		return nil
-	}
-	if err := r.db.WithContext(ctx).Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&Entry{}).Error; err != nil {
-		return err
-	}
-	r.resetCounts()
-	if err := r.exe.Lib().SnapshotMediaPositions(ctx, config.Spec.MediaId, func(p *library.Position) error {
-		change := entity.ScanChange_SCAN_CHANGE_REMOVED
-		if config.Spec.ResultPolicy == entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES {
-			change = entity.ScanChange_SCAN_CHANGE_UNCHANGED
-		}
-		entry := &Entry{Path: p.Path, Change: change,
-			Size: p.Size, Mode: p.Mode, MtimeNS: p.MtimeNS, PositionID: p.ID,
-			Expected: &entity.ExpectedFile{Signature: p.Signature, Sha256: p.Hash, SizeBytes: p.Size, Mode: p.Mode, MtimeNs: p.MtimeNS},
-			Storage:  proto.Clone(&entity.StoragePosition{Order: p.StorageOrder, Metadata: p.StorageMetadata}).(*entity.StoragePosition), StorageOrder: append([]byte{}, p.StorageOrder...)}
-		if config.Spec.ResultPolicy == entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES {
-			// Result facts remain the frozen expectation; reads populate only the separate actual fields.
-			entry.SHA256, entry.Signature = p.Hash, p.Signature
-		}
-		if err := r.db.WithContext(ctx).Create(entry).Error; err != nil {
-			return err
-		}
-		if change != entity.ScanChange_SCAN_CHANGE_REMOVED {
-			r.advanceCounts(executor.Counts{Files: 1, Bytes: entry.Size})
-		}
-		r.advanceResults(addedResults([]*Entry{entry}))
-		return nil
-	}); err != nil {
-		return err
-	}
-	config.BaselineFrozen = true
-	return r.db.WithContext(ctx).Model(config).Update("baseline_frozen", true).Error
-}
-
 // IndexedSource supplies an immutable content selection owned by a parent workflow.
 type IndexedSource func(context.Context, func(string, *entity.ExpectedFile) error) error
 
@@ -218,10 +169,14 @@ func CreateIndexed(ctx context.Context, exe *executor.Executor, priority int64, 
 			if !exe.Previews().Supports(filename, previewSettings) {
 				return nil
 			}
-			expected = proto.Clone(expected).(*entity.ExpectedFile)
-			return db.Clauses(clause.OnConflict{DoNothing: true}).Create(&Entry{Path: filename, SourcePath: filename,
-				Change: entity.ScanChange_SCAN_CHANGE_UNCHANGED, Size: expected.SizeBytes, Mode: expected.Mode, MtimeNS: expected.MtimeNs,
-				SHA256: expected.Sha256, Signature: expected.Signature, Expected: expected, NeedsHash: spec.SignaturePolicy != entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY}).Error
+			// The observation starts from the archived facts, which are also what the read is compared with.
+			return db.Clauses(clause.OnConflict{DoNothing: true}).Create(&Entry{Path: filename, MatchedChange: entity.ScanChange_SCAN_CHANGE_UNCHANGED,
+				ObservedSize: expected.SizeBytes, ObservedSignature: expected.Signature,
+				ObservedUnread: spec.SignaturePolicy != entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY,
+				ObservedDetail: &entity.ScanObservedDetail{Mode: expected.Mode, MtimeNs: expected.MtimeNs, SourcePath: filename},
+				MatchedFileID:  expected.FileId,
+				MatchedDetail: &entity.ScanMatchedDetail{Prior: &entity.ObservedEntry{SizeBytes: expected.SizeBytes, Mode: expected.Mode,
+					MtimeNs: expected.MtimeNs, Signature: expected.Signature}}}).Error
 		})
 	})
 }
@@ -236,11 +191,8 @@ func (r *runner) openLocation(ctx context.Context, scope *Scope) (*locationStage
 	if source := r.sources[scope.LocationID]; source != nil {
 		return &locationStage{runner: r, source: source}, nil
 	}
-	source, err := r.exe.Lib().RecordLocationAttempt(ctx, scope.LocationID, r.job.ID)
+	source, err := r.exe.Lib().GetLocationForJob(ctx, scope.LocationID)
 	if err != nil {
-		return nil, err
-	}
-	if err := r.exe.AddJobProperties(ctx, r.job.ID, executor.JobProperty{Key: executor.JobPropertyLocation, Value: source.ID}); err != nil {
 		return nil, err
 	}
 	if _, err := r.exe.CheckLocation(source); err != nil {

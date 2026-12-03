@@ -70,19 +70,6 @@ func (l *Library) ResolveRestoreVersion(
 		return nil, fmt.Errorf("resolve archive history failed, file_id=%d, %w", fileID, err)
 	}
 
-	// Earlier catalog evidence may contain only endpoints; never infer intervening saves from them.
-	for _, column := range []string{"first_archived_at_ns", "last_archived_at_ns"} {
-		var endpoint FileVersionArchive
-		if err := db.Model(&FileVersion{}).Select("id AS version_id, "+column+" AS archived_at_ns").
-			Where("file_id = ? AND "+column+" <= ?", fileID, policy.GetBeforeAtNs()).
-			Order(column + " DESC, id DESC").Limit(1).Find(&endpoint).Error; err != nil {
-			return nil, fmt.Errorf("resolve archive endpoint failed, file_id=%d, %w", fileID, err)
-		}
-		if endpoint.VersionID != 0 && (observed.VersionID == 0 || endpoint.ArchivedAtNS > observed.ArchivedAtNS ||
-			(endpoint.ArchivedAtNS == observed.ArchivedAtNS && endpoint.VersionID > observed.VersionID)) {
-			observed = endpoint
-		}
-	}
 	if observed.VersionID != 0 {
 		version, err := l.GetFileVersion(ctx, observed.VersionID)
 		if err != nil {
@@ -94,7 +81,7 @@ func (l *Library) ResolveRestoreVersion(
 
 	// Unknown dates cannot prove that every backup is later than the requested cutoff.
 	var undated FileVersion
-	if err := db.Model(&FileVersion{}).Where("file_id = ? AND first_archived_at_ns IS NULL", fileID).
+	if err := db.Model(&FileVersion{}).Where("file_id = ? AND NOT EXISTS (SELECT 1 FROM file_version_archives WHERE version_id = file_versions.id)", fileID).
 		Select("id").Limit(1).Find(&undated).Error; err != nil {
 		return nil, fmt.Errorf("resolve undated versions failed, file_id=%d, %w", fileID, err)
 	}

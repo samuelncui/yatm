@@ -6,7 +6,6 @@ import (
 	"os"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/dataformat"
 	"gorm.io/gorm"
 )
 
@@ -31,7 +30,7 @@ func (a *jobArchiveRunner) resetManifest(ctx context.Context) error {
 		Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&Item{}).Error; err != nil {
 		return fmt.Errorf("reset archive manifest failed, %w", err)
 	}
-	a.dropProgress()
+	a.progress.Drop()
 	return nil
 }
 
@@ -45,7 +44,7 @@ func (a *jobArchiveRunner) captureRawInput(ctx context.Context, item *Item) erro
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("content input is not an ordinary file")
 	}
-	mtime, err := dataformat.Nanoseconds(info.ModTime())
+	mtime, err := entity.Nanoseconds(info.ModTime())
 	if err != nil {
 		return err
 	}
@@ -55,7 +54,7 @@ func (a *jobArchiveRunner) captureRawInput(ctx context.Context, item *Item) erro
 		return err
 	}
 	item.Size = info.Size()
-	item.Data.Expected = &entity.ExpectedFile{FileId: file.ID, SizeBytes: info.Size(), Mode: uint32(info.Mode()), MtimeNs: mtime}
+	item.Data.FileId, item.Data.Mode, item.Data.MtimeNs = file.ID, uint32(info.Mode()), mtime
 
 	return nil
 }

@@ -276,7 +276,7 @@ func (e *Executor) observeFileRow(
 	}
 
 	// Native identity shares the metadata observation without opening the file.
-	if !library.TrackingConfirmed(row.Tracking, tracker.Observe(full, info)) {
+	if !library.SameTrackingKeys(row.Tracking, tracker.Observe(full, info)) {
 		return observation, nil
 	}
 	observation.Valid = true

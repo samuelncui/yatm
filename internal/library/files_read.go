@@ -251,7 +251,7 @@ func (l *Library) ReadFileFacts(ctx context.Context, ids []int64, attributes, st
 			var versions []struct{ FileID, Size, MtimeNS int64 }
 			if err := l.readDB().WithContext(ctx).Table("file_versions v").Select("v.file_id, v.size, v.mtime_ns").
 				Where("v.file_id IN ? AND NOT EXISTS (SELECT 1 FROM file_locations o WHERE o.file_id = v.file_id)", batch).
-				Where("v.id = (SELECT latest.id FROM file_versions latest WHERE latest.file_id = v.file_id ORDER BY latest.last_archived_at_ns DESC, latest.id DESC LIMIT 1)").Scan(&versions).Error; err != nil {
+				Where("v.id = (SELECT latest.id FROM file_versions latest WHERE latest.file_id = v.file_id ORDER BY (SELECT MAX(archived_at_ns) FROM file_version_archives WHERE version_id = latest.id) DESC, latest.id DESC LIMIT 1)").Scan(&versions).Error; err != nil {
 				return nil, err
 			}
 			for _, version := range versions {
@@ -273,17 +273,17 @@ func (l *Library) ReadFileFacts(ctx context.Context, ids []int64, attributes, st
 			HasVersions, HasCopies, HasArchive, HasBadCopies                   bool
 			CurrentCopies, CurrentArchive, CurrentBadCopies, LatestUnavailable bool
 		}
-		if err := l.readDB().WithContext(ctx).Table("files").Select(fmt.Sprintf(`files.id AS file_id,
+		if err := l.readDB().WithContext(ctx).Table("files").Select(`files.id AS file_id,
 			EXISTS (SELECT 1 FROM file_versions v WHERE v.file_id = files.id) AS has_versions,
 			EXISTS (SELECT 1 FROM file_versions v JOIN positions p ON p.signature = v.signature WHERE v.file_id = files.id AND p.is_dir = @directory) AS has_copies,
-			EXISTS (SELECT 1 FROM file_versions v WHERE v.file_id = files.id AND %[1]s AND EXISTS (SELECT 1 FROM positions p WHERE p.signature = v.signature AND p.is_dir = @directory AND p.health IN (@healthy,@unchecked))) AS has_archive,
-			EXISTS (SELECT 1 FROM file_versions v JOIN positions p ON p.signature = v.signature WHERE v.file_id = files.id AND p.is_dir = @directory AND p.health NOT IN (@healthy,@unchecked)) AS has_bad_copies,
+			EXISTS (SELECT 1 FROM file_versions v WHERE v.file_id = files.id AND EXISTS (SELECT 1 FROM positions p WHERE p.signature = v.signature AND p.is_dir = @directory AND p.health_status = @healthy)) AS has_archive,
+			EXISTS (SELECT 1 FROM file_versions v JOIN positions p ON p.signature = v.signature WHERE v.file_id = files.id AND p.is_dir = @directory AND p.health_status <> @healthy) AS has_bad_copies,
 			EXISTS (SELECT 1 FROM positions p WHERE p.signature = file_locations.signature AND p.is_dir = @directory) AS current_copies,
-			EXISTS (SELECT 1 FROM positions p WHERE p.signature = file_locations.signature AND p.is_dir = @directory AND p.health IN (@healthy,@unchecked) AND %[2]s) AS current_archive,
-			EXISTS (SELECT 1 FROM positions p WHERE p.signature = file_locations.signature AND p.is_dir = @directory AND p.health NOT IN (@healthy,@unchecked)) AS current_bad_copies,
-			EXISTS (SELECT 1 FROM file_versions v WHERE v.id = (SELECT latest.id FROM file_versions latest WHERE latest.file_id = files.id ORDER BY latest.last_archived_at_ns DESC,latest.id DESC LIMIT 1)
-			AND NOT EXISTS (SELECT 1 FROM positions p WHERE p.signature = v.signature AND p.is_dir = @directory AND p.health IN (@healthy,@unchecked) AND %[1]s)) AS latest_unavailable`, consistentRestoreContentSQL("v"), consistentRestoreContentSQL("file_locations")),
-			sql.Named("directory", false), sql.Named("healthy", entity.PositionHealth_POSITION_HEALTH_HEALTHY), sql.Named("unchecked", entity.PositionHealth_POSITION_HEALTH_UNKNOWN)).
+			EXISTS (SELECT 1 FROM positions p WHERE p.signature = file_locations.signature AND p.is_dir = @directory AND p.health_status = @healthy) AS current_archive,
+			EXISTS (SELECT 1 FROM positions p WHERE p.signature = file_locations.signature AND p.is_dir = @directory AND p.health_status <> @healthy) AS current_bad_copies,
+			EXISTS (SELECT 1 FROM file_versions v WHERE v.id = (SELECT latest.id FROM file_versions latest WHERE latest.file_id = files.id ORDER BY (SELECT MAX(archived_at_ns) FROM file_version_archives WHERE version_id = latest.id) DESC,latest.id DESC LIMIT 1)
+			AND NOT EXISTS (SELECT 1 FROM positions p WHERE p.signature = v.signature AND p.is_dir = @directory AND p.health_status = @healthy)) AS latest_unavailable`,
+			sql.Named("directory", false), sql.Named("healthy", entity.PositionHealth_POSITION_HEALTH_HEALTHY)).
 			Joins("LEFT JOIN file_locations ON file_locations.file_id = files.id").Where("files.id IN ?", batch).Scan(&rows).Error; err != nil {
 			return nil, err
 		}
@@ -310,14 +310,3 @@ func (l *Library) ReadFileAncestors(ctx context.Context, id int64) ([]*File, err
 
 // FileRowTime uses the metadata timestamp only for logical directories.
 func FileRowTime(file *File) int64 { return file.UpdatedAtNS }
-
-// Match Restore preparation: an incomplete baseline or contradictory eligible
-// copy cannot be advertised as restorable, even when another Position matches.
-// The aliases are internal query identifiers, never user input.
-func consistentRestoreContentSQL(alias string) string {
-	return fmt.Sprintf(`LENGTH(%[1]s.hash) = 32 AND %[1]s.size >= 0 AND NOT EXISTS (
-		SELECT 1 FROM positions candidate LEFT JOIN media ON media.id = candidate.media_id
-		WHERE candidate.signature = %[1]s.signature AND candidate.is_dir = @directory
-		AND candidate.health IN (@healthy, @unchecked)
-		AND (candidate.size != %[1]s.size OR candidate.hash IS NULL OR candidate.hash != %[1]s.hash OR media.id IS NULL))`, alias)
-}

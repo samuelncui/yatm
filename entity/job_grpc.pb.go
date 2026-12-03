@@ -23,7 +23,6 @@ const (
 	JobService_List_FullMethodName         = "/yatm.v1.JobService/List"
 	JobService_Delete_FullMethodName       = "/yatm.v1.JobService/Delete"
 	JobService_Cancel_FullMethodName       = "/yatm.v1.JobService/Cancel"
-	JobService_GetLog_FullMethodName       = "/yatm.v1.JobService/GetLog"
 	JobService_ListLogLines_FullMethodName = "/yatm.v1.JobService/ListLogLines"
 )
 
@@ -35,7 +34,6 @@ type JobServiceClient interface {
 	List(ctx context.Context, in *ListJobsRequest, opts ...grpc.CallOption) (*ListJobsResponse, error)
 	Delete(ctx context.Context, in *DeleteJobsRequest, opts ...grpc.CallOption) (*DeleteJobsResponse, error)
 	Cancel(ctx context.Context, in *CancelJobRequest, opts ...grpc.CallOption) (*CancelJobResponse, error)
-	GetLog(ctx context.Context, in *GetJobLogRequest, opts ...grpc.CallOption) (*GetJobLogResponse, error)
 	ListLogLines(ctx context.Context, in *ListJobLogLinesRequest, opts ...grpc.CallOption) (*ListJobLogLinesResponse, error)
 }
 
@@ -83,15 +81,6 @@ func (c *jobServiceClient) Cancel(ctx context.Context, in *CancelJobRequest, opt
 	return out, nil
 }
 
-func (c *jobServiceClient) GetLog(ctx context.Context, in *GetJobLogRequest, opts ...grpc.CallOption) (*GetJobLogResponse, error) {
-	out := new(GetJobLogResponse)
-	err := c.cc.Invoke(ctx, JobService_GetLog_FullMethodName, in, out, opts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 func (c *jobServiceClient) ListLogLines(ctx context.Context, in *ListJobLogLinesRequest, opts ...grpc.CallOption) (*ListJobLogLinesResponse, error) {
 	out := new(ListJobLogLinesResponse)
 	err := c.cc.Invoke(ctx, JobService_ListLogLines_FullMethodName, in, out, opts...)
@@ -109,7 +98,6 @@ type JobServiceServer interface {
 	List(context.Context, *ListJobsRequest) (*ListJobsResponse, error)
 	Delete(context.Context, *DeleteJobsRequest) (*DeleteJobsResponse, error)
 	Cancel(context.Context, *CancelJobRequest) (*CancelJobResponse, error)
-	GetLog(context.Context, *GetJobLogRequest) (*GetJobLogResponse, error)
 	ListLogLines(context.Context, *ListJobLogLinesRequest) (*ListJobLogLinesResponse, error)
 	mustEmbedUnimplementedJobServiceServer()
 }
@@ -129,9 +117,6 @@ func (UnimplementedJobServiceServer) Delete(context.Context, *DeleteJobsRequest)
 }
 func (UnimplementedJobServiceServer) Cancel(context.Context, *CancelJobRequest) (*CancelJobResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Cancel not implemented")
-}
-func (UnimplementedJobServiceServer) GetLog(context.Context, *GetJobLogRequest) (*GetJobLogResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method GetLog not implemented")
 }
 func (UnimplementedJobServiceServer) ListLogLines(context.Context, *ListJobLogLinesRequest) (*ListJobLogLinesResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListLogLines not implemented")
@@ -221,24 +206,6 @@ func _JobService_Cancel_Handler(srv interface{}, ctx context.Context, dec func(i
 	return interceptor(ctx, in, info, handler)
 }
 
-func _JobService_GetLog_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(GetJobLogRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(JobServiceServer).GetLog(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: JobService_GetLog_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(JobServiceServer).GetLog(ctx, req.(*GetJobLogRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 func _JobService_ListLogLines_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListJobLogLinesRequest)
 	if err := dec(in); err != nil {
@@ -279,10 +246,6 @@ var JobService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Cancel",
 			Handler:    _JobService_Cancel_Handler,
-		},
-		{
-			MethodName: "GetLog",
-			Handler:    _JobService_GetLog_Handler,
 		},
 		{
 			MethodName: "ListLogLines",

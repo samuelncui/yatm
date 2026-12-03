@@ -13,7 +13,7 @@ import (
 
 	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/media/tape"
+	"github.com/samuelncui/yatm/internal/device/tape"
 	"github.com/stretchr/testify/require"
 )
 
@@ -56,8 +56,9 @@ type tarWritePositionInfo struct{ tarTestInfo }
 func (tarWritePositionInfo) ModTime() time.Time { return time.Unix(1000, 0) }
 
 func newTarWritePositionDevice() *tarWritePositionDevice {
+	// Tape file 1 follows an empty Tape file 0, so its first object is 1.
 	return &tarWritePositionDevice{tarTestDevice: &tarTestDevice{}, bits: 64,
-		start: tape.Position{Object: 100, File: 1, ObjectKnown: true, FileKnown: true}}
+		start: tape.Position{Object: 1, File: 1, ObjectKnown: true, FileKnown: true}}
 }
 
 func writeTarPositionMember(t *testing.T, session WriteSession, name string, size int) {
@@ -71,13 +72,22 @@ func writeTarPositionMember(t *testing.T, session WriteSession, name string, siz
 	require.NoError(t, writer.Finish(nil))
 }
 
-func TestTarWritePositionsTrackPackedRecordsAndFinalShort(t *testing.T) {
+func tarWriteLocator(t *testing.T, file *CompletedFile) *entity.TarMetadata {
+	t.Helper()
+	locator := file.Storage.Metadata.GetTar()
+	require.NoError(t, entity.ValidateTarMetadata(locator))
+	return locator
+}
+
+func TestTarWritePositionsCountBytesAndPadTheFinalRecord(t *testing.T) {
 	for _, fixed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "variable", true: "fixed"}[fixed], func(t *testing.T) {
-			// Two members share one physical record; position queries occur only at its safe boundaries.
+			// Tape file 1 follows a three-record Tape file 0; two members share one record, and position
+			// queries only check its start and completion.
 			device := newTarWritePositionDevice()
+			device.start.Object = 4
 			options := tarTestOptions(t, fixed, 4096)
-			options.Navigator = device
+			options.Navigator, options.Offset = device, 3*4096
 			session, err := newTarTestWriteSession(device, options)
 			require.NoError(t, err)
 			require.Zero(t, device.queries)
@@ -87,21 +97,16 @@ func TestTarWritePositionsTrackPackedRecordsAndFinalShort(t *testing.T) {
 			result, err := session.Finalize(context.Background(), nil)
 			require.NoError(t, err)
 
-			// A variable final record counts as one object, independent of its shorter byte length.
+			// Both record modes end the Tape file with a full record.
 			files := tarTestCompleted(t, session, result)
 			require.Len(t, files, 2)
 			require.Equal(t, 2, device.queries)
 			require.Len(t, device.records, 2)
-			recordBytes := 3072
-			if fixed {
-				recordBytes = 4096
-			}
-			require.Len(t, device.records[0].data, recordBytes)
+			require.Len(t, device.records[0].data, 4096)
 			for index, file := range files {
-				locator := file.Storage.Metadata.GetTar()
-				require.Equal(t, &entity.TapeBytePosition{LogicalObject: 100, OffsetBytes: uint32(index * 1024)}, locator.Header)
-				require.Equal(t, &entity.TapeBytePosition{LogicalObject: 100, OffsetBytes: uint32((index + 1) * 1024)}, locator.End)
-				require.NoError(t, entity.ValidateTarMetadata(locator, 4096))
+				locator := tarWriteLocator(t, file)
+				require.EqualValues(t, 3*4096+index*1024, locator.OffsetBytes)
+				require.EqualValues(t, 3*4096+(index+1)*1024, locator.EndOffsetBytes)
 			}
 		})
 	}
@@ -110,7 +115,7 @@ func TestTarWritePositionsTrackPackedRecordsAndFinalShort(t *testing.T) {
 func TestTarWritePositionEndAtRecordBoundaryAndLongPAX(t *testing.T) {
 	for _, name := range []string{"boundary", strings.Repeat("long/", 30) + "member"} {
 		t.Run(name, func(t *testing.T) {
-			// Small records force the header/PAX chain and exclusive end across accepted object boundaries.
+			// Small records force the header/PAX chain and exclusive end across accepted record boundaries.
 			device := newTarWritePositionDevice()
 			options := tarTestOptions(t, false, 512)
 			options.Navigator = device
@@ -122,20 +127,19 @@ func TestTarWritePositionEndAtRecordBoundaryAndLongPAX(t *testing.T) {
 			require.NoError(t, err)
 			files := tarTestCompleted(t, session, result)
 			require.Len(t, files, 1)
-			locator := files[0].Storage.Metadata.GetTar()
-			require.Equal(t, &entity.TapeBytePosition{LogicalObject: 100}, locator.Header)
-			require.Equal(t, &entity.TapeBytePosition{LogicalObject: 100 + uint64(memberRecords)}, locator.End)
+			locator := tarWriteLocator(t, files[0])
+			require.Zero(t, locator.OffsetBytes)
+			require.EqualValues(t, memberRecords*512, locator.EndOffsetBytes)
 			require.Equal(t, 2, device.queries)
-			require.NoError(t, entity.ValidateTarMetadata(locator, 512))
 		})
 	}
 }
 
-func TestTarWriteOptionalPositionUnknownOmitsPairedAnchors(t *testing.T) {
+func TestTarWriteOptionalPositionUnknownSkipsTheCheck(t *testing.T) {
 	for _, query := range []int{1, 2} {
 		for _, unsupported := range []bool{false, true} {
 			t.Run(fmt.Sprintf("query%d/%s", query, map[bool]string{false: "GOOD unknown", true: "unsupported"}[unsupported]), func(t *testing.T) {
-				// Clean optional-query absence retains independently proven sequential placement.
+				// Clean optional-query absence leaves the counted locator unchanged.
 				device := newTarWritePositionDevice()
 				device.observe = func(call int, position tape.Position) (tape.Position, error) {
 					if call == query {
@@ -155,12 +159,11 @@ func TestTarWriteOptionalPositionUnknownOmitsPairedAnchors(t *testing.T) {
 				require.NoError(t, err)
 				files := tarTestCompleted(t, session, result)
 				require.Len(t, files, 1)
-				locator := files[0].Storage.Metadata.GetTar()
+				locator := tarWriteLocator(t, files[0])
 				require.Equal(t, query, device.queries)
-				require.Nil(t, locator.Header)
-				require.Nil(t, locator.End)
 				require.EqualValues(t, 1, locator.TapeFile)
-				require.EqualValues(t, 0, locator.HeaderOffsetBytes)
+				require.Zero(t, locator.OffsetBytes)
+				require.EqualValues(t, 1024, locator.EndOffsetBytes)
 			})
 		}
 	}
@@ -200,54 +203,31 @@ func TestTarWritePositionContradictionsNeverPublish(t *testing.T) {
 	}
 }
 
-func TestTarWritePositionWidthAndPreparedStop(t *testing.T) {
-	for _, bits := range []uint32{32, 64} {
-		t.Run(fmt.Sprintf("%d-bit", bits), func(t *testing.T) {
-			// The address of the synchronized next Tape file must never wrap the provider's width.
-			device := newTarWritePositionDevice()
-			device.bits = bits
-			device.start.Object = math.MaxUint64
-			if bits == 32 {
-				device.start.Object = math.MaxUint32
-			}
-			options := tarTestOptions(t, false, 512)
-			options.Navigator = device
-			session, err := newTarTestWriteSession(device, options)
-			require.NoError(t, err)
-			writeTarPositionMember(t, session, "sequential", 1)
-			result, err := session.Finalize(context.Background(), nil)
-			require.NoError(t, err)
-			files := tarTestCompleted(t, session, result)
-			require.Len(t, files, 1)
-			require.Nil(t, files[0].Storage.Metadata.GetTar().Header)
-			require.Nil(t, files[0].Storage.Metadata.GetTar().End)
-			require.Equal(t, 1, device.queries)
-			require.Equal(t, 4, device.writes)
-			require.Equal(t, 1, device.marks)
-		})
-	}
-
-	// A label EW already completed its boundary; no position query or content command follows it.
+func TestTarWritePositionWidth(t *testing.T) {
+	// A 32-bit pair cannot report the completed object past its range, so only the start is checked.
 	device := newTarWritePositionDevice()
-	options := tarTestOptions(t, false, 4096)
-	options.Navigator = device
-	options.Stop = errors.Join(ErrTargetNoSpace, tape.ErrEarlyWarning)
-	options.Complete = func(context.Context, bool) error { return nil }
+	device.bits = 32
+	device.start.Object = math.MaxUint32
+	options := tarTestOptions(t, false, 512)
+	options.Navigator, options.Offset = device, (math.MaxUint32-1)*512
 	session, err := newTarTestWriteSession(device, options)
 	require.NoError(t, err)
-	result, err := session.Finalize(context.Background(), options.Stop)
+	writeTarPositionMember(t, session, "sequential", 1)
+	result, err := session.Finalize(context.Background(), nil)
 	require.NoError(t, err)
-	require.NotNil(t, result)
-	require.Zero(t, device.queries)
-	require.Zero(t, device.writes)
-	require.Zero(t, device.marks)
+	files := tarTestCompleted(t, session, result)
+	require.Len(t, files, 1)
+	require.Equal(t, options.Offset, tarWriteLocator(t, files[0]).OffsetBytes)
+	require.Equal(t, 1, device.queries)
+	require.Equal(t, 4, device.writes)
+	require.Equal(t, 1, device.marks)
 }
 
 func TestTarWritePositionsPublishSettledStop(t *testing.T) {
 	for _, zero := range []bool{false, true} {
 		for _, warning := range []bool{false, true} {
 			t.Run(map[bool]string{false: "accepted", true: "unissued"}[zero]+map[bool]string{false: " cancel", true: " EW"}[warning], func(t *testing.T) {
-				// The first member fits an accepted record; the later command can settle with zero or full acceptance.
+				// The first member fits accepted records; the later command can settle with zero or full acceptance.
 				device := newTarWritePositionDevice()
 				device.writeErrorAt = 3
 				device.rejectWrite = zero
@@ -275,8 +255,9 @@ func TestTarWritePositionsPublishSettledStop(t *testing.T) {
 				require.NoError(t, err)
 				files := tarTestCompleted(t, session, result)
 				require.Len(t, files, 1)
-				require.Equal(t, &entity.TapeBytePosition{LogicalObject: 100}, files[0].Storage.Metadata.GetTar().Header)
-				require.Equal(t, &entity.TapeBytePosition{LogicalObject: 102}, files[0].Storage.Metadata.GetTar().End)
+				locator := tarWriteLocator(t, files[0])
+				require.Zero(t, locator.OffsetBytes)
+				require.EqualValues(t, 1024, locator.EndOffsetBytes)
 				require.Equal(t, 2, device.queries)
 			})
 		}
@@ -284,7 +265,7 @@ func TestTarWritePositionsPublishSettledStop(t *testing.T) {
 }
 
 func TestTarWritePositionLazyEmptyFileAndUnknownOrdinal(t *testing.T) {
-	// A normal empty content archive emits its trailer only after taking a safe start observation.
+	// A Session without a member observes the start but writes no trailer, padding or filemark.
 	device := newTarWritePositionDevice()
 	device.start.FileKnown = false
 	options := tarTestOptions(t, false, 4096)
@@ -295,19 +276,19 @@ func TestTarWritePositionLazyEmptyFileAndUnknownOrdinal(t *testing.T) {
 	result, err := session.Finalize(context.Background(), nil)
 	require.NoError(t, err)
 	require.Empty(t, tarTestCompleted(t, session, result))
-	require.Equal(t, 2, device.queries)
-	require.Equal(t, 1, device.writes)
-	require.Equal(t, 1, device.marks)
+	require.Equal(t, 1, device.queries)
+	require.Zero(t, device.writes)
+	require.Zero(t, device.marks)
 }
 
-func TestTarWritePositionRejectsUnsafeStartAndRecordOverflow(t *testing.T) {
+func TestTarWritePositionRejectsUnsafeStart(t *testing.T) {
 	for name, change := range map[string]func(tape.Position) tape.Position{
 		"partition": func(p tape.Position) tape.Position { p.Partition = 1; return p },
 		"file":      func(p tape.Position) tape.Position { p.File = 2; return p },
-		"beginning": func(p tape.Position) tape.Position { p.Beginning = true; return p },
+		"object":    func(p tape.Position) tape.Position { p.Object = 7; return p },
 	} {
 		t.Run(name, func(t *testing.T) {
-			// The established content Tape file must agree before a header reaches the drive.
+			// The drive must agree with the prepared Tape file and its offset before a header reaches it.
 			device := newTarWritePositionDevice()
 			device.start = change(device.start)
 			options := tarTestOptions(t, false, 512)
@@ -325,31 +306,6 @@ func TestTarWritePositionRejectsUnsafeStartAndRecordOverflow(t *testing.T) {
 			require.Zero(t, device.marks)
 		})
 	}
-
-	// Address exhaustion drops provisional anchors while the remaining writes complete sequentially.
-	device := newTarWritePositionDevice()
-	device.bits = 32
-	device.start.Object = math.MaxUint32 - 2
-	options := tarTestOptions(t, false, 512)
-	options.Navigator = device
-	session, err := newTarTestWriteSession(device, options)
-	require.NoError(t, err)
-	ref, err := session.Target("overflow", 1)
-	require.NoError(t, err)
-	writer, err := ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "overflow", size: 1}}})
-	require.NoError(t, err)
-	_, err = writer.Write([]byte{1})
-	require.NoError(t, err)
-	require.NoError(t, writer.Finish(nil))
-	result, err := session.Finalize(context.Background(), nil)
-	require.NoError(t, err)
-	files := tarTestCompleted(t, session, result)
-	require.Len(t, files, 1)
-	require.Nil(t, files[0].Storage.Metadata.GetTar().Header)
-	require.Nil(t, files[0].Storage.Metadata.GetTar().End)
-	require.Equal(t, 1, device.queries)
-	require.Equal(t, 4, device.writes)
-	require.Equal(t, 1, device.marks)
 }
 
 func TestTarWriteUnknownReportedFileKeepsIndependentOrdinal(t *testing.T) {
@@ -365,10 +321,10 @@ func TestTarWriteUnknownReportedFileKeepsIndependentOrdinal(t *testing.T) {
 	require.NoError(t, err)
 	files := tarTestCompleted(t, session, result)
 	require.Len(t, files, 1)
-	locator := files[0].Storage.Metadata.GetTar()
+	locator := tarWriteLocator(t, files[0])
 	require.EqualValues(t, 1, locator.TapeFile)
-	require.Equal(t, &entity.TapeBytePosition{LogicalObject: 100}, locator.Header)
-	require.Equal(t, &entity.TapeBytePosition{LogicalObject: 100, OffsetBytes: 1024}, locator.End)
+	require.EqualValues(t, 1024, locator.EndOffsetBytes)
+	require.Equal(t, 2, device.queries)
 }
 
 func TestTarWriteUnknownPositionIgnoresUndefinedAddress(t *testing.T) {
@@ -395,10 +351,7 @@ func TestTarWriteUnknownPositionIgnoresUndefinedAddress(t *testing.T) {
 				require.NoError(t, err)
 				files := tarTestCompleted(t, session, result)
 				require.Len(t, files, 1)
-				locator := files[0].Storage.Metadata.GetTar()
-				require.Nil(t, locator.Header)
-				require.Nil(t, locator.End)
-				require.EqualValues(t, 1, locator.TapeFile)
+				require.EqualValues(t, 1, tarWriteLocator(t, files[0]).TapeFile)
 			})
 		}
 	}
@@ -425,8 +378,7 @@ func TestTarWritePositionUnsupportedCommandLeaves(t *testing.T) {
 				require.NoError(t, err)
 				files := tarTestCompleted(t, session, result)
 				require.Len(t, files, 1)
-				require.Nil(t, files[0].Storage.Metadata.GetTar().Header)
-				require.Nil(t, files[0].Storage.Metadata.GetTar().End)
+				require.EqualValues(t, 1024, tarWriteLocator(t, files[0]).EndOffsetBytes)
 			})
 		}
 	}
@@ -525,9 +477,8 @@ func TestTarWriteMixedWarningEvidenceCannotPublish(t *testing.T) {
 			// A permissive provider must not convert a warning joined with real failure into a usable prefix.
 			device := &tarMixedWarningDevice{tarTestDevice: &tarTestDevice{}, cause: cause}
 			options := tarTestOptions(t, false, 512)
-			complete, cleanup := 0, 0
-			options.Complete = func(context.Context, bool) error { complete++; return nil }
-			options.Cleanup = func(context.Context) error { cleanup++; return nil }
+			cleanup := 0
+			options.Release = func(context.Context) error { cleanup++; return nil }
 			session, err := newTarTestWriteSession(device, options)
 			require.NoError(t, err)
 			writeTarPositionMember(t, session, "first", 1)
@@ -539,7 +490,7 @@ func TestTarWriteMixedWarningEvidenceCannotPublish(t *testing.T) {
 			require.Nil(t, result)
 			require.ErrorIs(t, err, ErrFinalizeUnusable)
 			require.ErrorIs(t, err, cause)
-			require.Zero(t, complete)
+			require.Zero(t, device.marks)
 			require.Equal(t, 1, cleanup)
 		})
 	}
@@ -592,7 +543,7 @@ func TestTarWriteObservedEarlyWarningClosesAdmission(t *testing.T) {
 			require.NoError(t, err)
 			require.Empty(t, tarTestCompleted(t, session, result))
 			require.Zero(t, device.writes)
-			require.Equal(t, 1, device.marks)
+			require.Zero(t, device.marks)
 		})
 	}
 }
@@ -616,7 +567,7 @@ func TestTarWriteFinalizeRetainsWarningWithoutPhysicalFailure(t *testing.T) {
 					options := tarTestOptions(t, fixed, 4096)
 					options.Navigator = device
 					cleanups := 0
-					options.Cleanup = func(context.Context) error { cleanups++; return nil }
+					options.Release = func(context.Context) error { cleanups++; return nil }
 					session, err := newTarTestWriteSession(device, options)
 					require.NoError(t, err)
 					writeTarPositionMember(t, session, "member", size)
@@ -637,11 +588,10 @@ func TestTarWriteFinalizeRetainsWarningWithoutPhysicalFailure(t *testing.T) {
 						require.Empty(t, files)
 					} else {
 						require.Len(t, files, 1)
-						require.NotNil(t, files[0].Storage.Metadata.GetTar().Header)
-						require.NotNil(t, files[0].Storage.Metadata.GetTar().End)
+						require.LessOrEqual(t, tarWriteLocator(t, files[0]).EndOffsetBytes, uint64(warningAt*4096))
 					}
-					if !zero && !fixed {
-						require.Less(t, len(device.records[warningAt-1].data), 4096)
+					if !zero {
+						require.Len(t, device.records[warningAt-1].data, 4096, "the final record is padded in both modes")
 					}
 				})
 			}
@@ -668,12 +618,8 @@ func TestTarWriteEmptyFinalizeRetainsObservedWarning(t *testing.T) {
 			require.ErrorIs(t, result.Stop, tape.ErrEarlyWarning)
 			require.Empty(t, tarTestCompleted(t, session, result))
 			require.Zero(t, device.writes)
-			require.Equal(t, 1, device.marks)
-			queries := 1
-			if known {
-				queries = 2
-			}
-			require.Equal(t, queries, device.queries)
+			require.Zero(t, device.marks)
+			require.Equal(t, 1, device.queries)
 		})
 	}
 }
@@ -701,7 +647,7 @@ func TestTarWriteFinalizeCancellationKeepsOnlyAcceptedMembers(t *testing.T) {
 				completed := tarTestCompleted(t, session, result)
 				require.Len(t, completed, map[bool]int{true: 1}[acceptedPrefix])
 				if acceptedPrefix {
-					require.Equal(t, result.PathPrefix+"/first", completed[0].Path)
+					require.Equal(t, "first", completed[0].Path)
 				}
 				require.Equal(t, writes, device.writes)
 				require.Equal(t, 1, device.marks)
@@ -780,4 +726,38 @@ func TestTarWriteUnsupportedQueryFlagsCannotPublish(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestTarWritePositionOfTapeFileZeroStartsAtBOT(t *testing.T) {
+	// Tape file 0 starts at BOT, object 0, where the drive reports the beginning of the partition.
+	device := newTarWritePositionDevice()
+	device.start = tape.Position{Beginning: true, ObjectKnown: true, FileKnown: true}
+	device.observe = func(query int, position tape.Position) (tape.Position, error) {
+		position.Beginning = query == 1
+		return position, nil
+	}
+	options := tarTestOptions(t, false, 4096)
+	options.Navigator, options.TapeFile = device, 0
+	session, err := newTarTestWriteSession(device, options)
+	require.NoError(t, err)
+	writeTarPositionMember(t, session, "first", 1)
+	result, err := session.Finalize(context.Background(), nil)
+	require.NoError(t, err)
+	files := tarTestCompleted(t, session, result)
+	require.Len(t, files, 1)
+	locator := tarWriteLocator(t, files[0])
+	require.Zero(t, locator.TapeFile)
+	require.Zero(t, locator.OffsetBytes)
+
+	// The beginning of the partition contradicts a Tape file that starts after earlier records.
+	device = newTarWritePositionDevice()
+	device.start = tape.Position{Beginning: true, ObjectKnown: true, FileKnown: true}
+	options = tarTestOptions(t, false, 4096)
+	options.Navigator, options.Offset = device, 4096
+	session, err = newTarTestWriteSession(device, options)
+	require.NoError(t, err)
+	ref, err := session.Target("member", 1)
+	require.NoError(t, err)
+	_, err = ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "member", size: 1}}})
+	require.Error(t, err)
 }

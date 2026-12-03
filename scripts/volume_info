@@ -1,0 +1,132 @@
+#!/bin/sh
+# Report the hard disk in DEVICE. YATM passes DEVICE, the whole disk by its /dev/disk/by-id path, and OUT,
+# and trusts the exit code; it runs this once to identify a disk and once more after a format. OUT
+# receives one JSON object:
+#   identity            the filesystem UUID, empty when the disk has no filesystem YATM can mount
+#   format              the filesystem type, required with an identity (YATM passes it to the mount script)
+#   label               the filesystem label, shown only
+#   type                HM-SMR, HDD or SSD, shown only
+#   serial_number       the disk's serial number, shown only
+#   sequential_write    whether the disk accepts only sequential writes (host-managed SMR)
+#   capacity_bytes      the size of the whole disk
+# The filesystem is read from the disk, or from its only partition. A disk with another partition layout,
+# a storage pool, RAID or LVM member, swap or LUKS, or two conflicting signatures has no identity. The disk is never mounted or written.
+# SYSFS names the sysfs root and exists for tests.
+set -eu
+
+# JSON string content: control characters dropped, backslash and double quote escaped.
+json_string() {
+    printf '%s' "$1" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g'
+}
+
+# blkid -o export escapes special characters in a value with a backslash; -d keeps bytes of 128 and above.
+unescape() {
+    printf '%s' "$1" | sed 's/\\\(.\)/\1/g'
+}
+
+# Set fstype, usage, uuid, label and pttype from the signature of device $1, and status from blkid.
+# Status 2 means no signature and 8 two conflicting ones, so neither gives an identity; any other
+# failure, or a disk that cannot be read for status 2, fails the probe rather than looking blank.
+fstype=
+usage=
+uuid=
+label=
+pttype=
+status=0
+probe() {
+    fstype= usage= uuid= label= pttype=
+    status=0
+    facts=$(blkid -p -d -o export "$1") || status=$?
+    case "${status}" in
+    0 | 8) ;;
+    2)
+        if ! head -c 1048576 "$1" >/dev/null; then
+            echo "cannot read $1" >&2
+            exit 1
+        fi
+        ;;
+    *)
+        echo "blkid failed on $1 with status ${status}" >&2
+        exit 1
+        ;;
+    esac
+    while IFS= read -r line; do
+        case "${line}" in
+        TYPE=*) fstype=$(unescape "${line#TYPE=}") ;;
+        USAGE=*) usage=$(unescape "${line#USAGE=}") ;;
+        UUID=*) uuid=$(unescape "${line#UUID=}") ;;
+        LABEL=*) label=$(unescape "${line#LABEL=}") ;;
+        PTTYPE=*) pttype=$(unescape "${line#PTTYPE=}") ;;
+        esac
+    done <<EOF_FACTS
+${facts}
+EOF_FACTS
+}
+
+# Resolve DEVICE once and use only the result.
+disk=$(readlink -f -- "${DEVICE}")
+name=${disk##*/}
+block="${SYSFS:-/sys}/block/${name}"
+
+# Read the signature of the disk. A partition table makes the partition the place to look, even when a
+# stale filesystem superblock also shows at the start of the disk.
+probe "${disk}"
+if [ -n "${pttype}" ]; then
+    fstype= usage= uuid= label=
+fi
+if [ -z "${fstype}" ] && [ "${status}" -ne 8 ]; then
+    # No filesystem on the disk itself: use its partition when it has exactly one.
+    layout=$(lsblk -nrpo NAME,TYPE "${disk}")
+    partition=
+    count=0
+    while read -r path kind; do
+        if [ "${kind}" = part ]; then
+            partition=${path}
+            count=$((count + 1))
+        fi
+    done <<EOF_LAYOUT
+${layout}
+EOF_LAYOUT
+    if [ "${count}" -eq 1 ]; then
+        probe "${partition}"
+    fi
+fi
+
+# Only blkid's own filesystem class carries an identity; swap, RAID, LVM, LUKS and the like do not.
+if [ "${usage}" = filesystem ] && [ -n "${fstype}" ]; then
+    identity=${uuid}
+else
+    identity=
+fi
+
+# The capacity of the whole disk.
+size=$(blockdev --getsize64 "${disk}")
+case "${size}" in
+'' | *[!0-9]*)
+    echo "unreadable size of ${disk}: ${size}" >&2
+    exit 1
+    ;;
+esac
+
+zoned=$(cat "${block}/queue/zoned" 2>/dev/null || true)
+rotational=$(cat "${block}/queue/rotational" 2>/dev/null || true)
+sequential=false
+disk_type=
+if [ "${zoned}" = host-managed ]; then
+    sequential=true
+    disk_type=HM-SMR
+elif [ "${rotational}" = 1 ]; then
+    disk_type=HDD
+elif [ "${rotational}" = 0 ]; then
+    disk_type=SSD
+fi
+serial=$(lsblk -dno SERIAL "${disk}" 2>/dev/null | head -n 1 | tr -d '\n' | sed 's/^ *//; s/ *$//' || true)
+
+if [ -n "${identity}" ]; then
+    filesystem=$(printf '"identity":"%s","format":"%s","label":"%s",' \
+        "$(json_string "${identity}")" "$(json_string "${fstype}")" "$(json_string "${label}")")
+else
+    filesystem='"identity":"",'
+fi
+printf '{%s"type":"%s","serial_number":"%s","sequential_write":%s,"capacity_bytes":%s}\n' \
+    "${filesystem}" "$(json_string "${disk_type}")" "$(json_string "${serial}")" "${sequential}" "${size}" > "${OUT}"

@@ -60,7 +60,7 @@ func (a *jobArchiveRunner) queryFiles(ctx context.Context, param *entity.ListArc
 				SourcePath: item.Data.SourcePath,
 				MediaPath:  item.MediaPath,
 				TargetPath: item.TargetPath,
-				Expected:   item.Data.Expected,
+				Expected:   item.expected(),
 			},
 		})
 	}

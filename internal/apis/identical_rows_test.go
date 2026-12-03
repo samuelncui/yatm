@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/executor/fileops"
+	"github.com/samuelncui/yatm/internal/files"
 	"github.com/samuelncui/yatm/internal/resource"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -32,7 +32,7 @@ func TestIdenticalRetainedLocationRowsAfterMove(t *testing.T) {
 	// The normal operation updates the original association without rebuilding the Find result.
 	require.NoError(t, os.Mkdir(filepath.Join(dir, "moved"), 0755))
 	var summary *entity.FileOperationSummary
-	require.NoError(t, fileops.Move(s.api.exe, &entity.MoveFilesRequest{
+	require.NoError(t, files.Move(s.api.exe, &entity.MoveFilesRequest{
 		Sources: []*entity.FileOperationRef{entry.Reference},
 		Destination: &entity.FileOperationRef{Target: &entity.FileOperationRef_Location{
 			Location: &entity.LocationEntryRef{LocationId: scope.Roots[0].LocationId, Path: "moved"}}},
@@ -58,63 +58,7 @@ func TestIdenticalRetainedLocationRowsAfterMove(t *testing.T) {
 	require.Nil(t, retained.Status, "a current observation of the moved original does not describe the retained path")
 	require.Nil(t, retained.SizeBytes)
 	require.Nil(t, retained.MtimeNs)
-	members, err := s.ListIdenticalMembers(ctx, &entity.ListIdenticalMembersRequest{
-		Scope: scope, ResultId: found.ResultId, GroupId: before.Rows[0].Group.Id, Limit: 1})
-	require.NoError(t, err)
-	require.Equal(t, retained, members.Members[0].Entry)
 	require.FileExists(t, filepath.Join(dir, original.Path))
-}
-
-func TestIdenticalContinuationsRequireRetainedResult(t *testing.T) {
-	// An initial legacy page may create a result, but later pages must not collect again.
-	s, scope, dir := identicalFixture(t)
-	for _, name := range []string{"d.txt", "e.txt"} {
-		filename := filepath.Join(dir, name)
-		require.NoError(t, os.WriteFile(filename, []byte("other content"), 0644))
-		cacheContentSignature(t, context.Background(), filename)
-	}
-	admittedPage(t, &locationService{api: s.api}, scope.Roots[0].LocationId)
-	temp := resource.TemporaryRoot(s.api.exe.Paths().Work)
-
-	// Both legacy first-page methods still work without a result ID.
-	groups, err := s.ListIdenticalGroups(context.Background(), &entity.ListIdenticalGroupsRequest{Scope: scope, Limit: 1})
-	require.NoError(t, err)
-	require.NotEmpty(t, groups.ResultId)
-	require.NotEmpty(t, groups.NextCursor)
-	legacyMembers, err := s.ListIdenticalMembers(context.Background(), &entity.ListIdenticalMembersRequest{
-		Scope: scope, GroupId: groups.Groups[0].Id, Limit: 1})
-	require.NoError(t, err)
-	require.NotEmpty(t, legacyMembers.ResultId)
-	_, err = s.CloseIdenticalResult(context.Background(), &entity.CloseIdenticalResultRequest{ResultId: legacyMembers.ResultId})
-	require.NoError(t, err)
-	members, err := s.ListIdenticalMembers(context.Background(), &entity.ListIdenticalMembersRequest{
-		Scope: scope, GroupId: groups.Groups[0].Id, ResultId: groups.ResultId, Limit: 1})
-	require.NoError(t, err)
-	require.NotEmpty(t, members.NextCursor)
-
-	// A missing ID fails before allocating another temporary SQLite result.
-	_, err = s.ListIdenticalGroups(context.Background(), &entity.ListIdenticalGroupsRequest{Scope: scope, Cursor: groups.NextCursor, Limit: 1})
-	require.Equal(t, codes.InvalidArgument, status.Code(err))
-	_, err = s.ListIdenticalMembers(context.Background(), &entity.ListIdenticalMembersRequest{
-		Scope: scope, GroupId: groups.Groups[0].Id, Cursor: members.NextCursor, Limit: 1})
-	require.Equal(t, codes.InvalidArgument, status.Code(err))
-	require.Len(t, s.api.identicalResults.sessions, 1)
-	entries, err := os.ReadDir(temp)
-	require.NoError(t, err)
-	require.Len(t, entries, 1)
-
-	// An expired ID also fails without building a replacement result.
-	_, err = s.CloseIdenticalResult(context.Background(), &entity.CloseIdenticalResultRequest{ResultId: groups.ResultId})
-	require.NoError(t, err)
-	_, err = s.ListIdenticalGroups(context.Background(), &entity.ListIdenticalGroupsRequest{
-		Scope: scope, ResultId: groups.ResultId, Cursor: groups.NextCursor, Limit: 1})
-	require.Equal(t, codes.OutOfRange, status.Code(err))
-	_, err = s.ListIdenticalMembers(context.Background(), &entity.ListIdenticalMembersRequest{
-		Scope: scope, GroupId: groups.Groups[0].Id, ResultId: groups.ResultId, Cursor: members.NextCursor, Limit: 1})
-	require.Equal(t, codes.OutOfRange, status.Code(err))
-	entries, err = os.ReadDir(temp)
-	require.NoError(t, err)
-	require.Empty(t, entries)
 }
 
 func TestIdenticalServiceCloseRemovesRetainedSQLite(t *testing.T) {
@@ -168,15 +112,6 @@ func TestIdenticalFindRowsLookupAndClose(t *testing.T) {
 	_, err = s.ListIdenticalRows(context.Background(), &entity.ListIdenticalRowsRequest{ResultId: found.ResultId, Limit: 201})
 	require.Equal(t, codes.InvalidArgument, status.Code(err))
 	_, err = s.LookupIdenticalPositions(context.Background(), &entity.LookupIdenticalPositionsRequest{ResultId: found.ResultId, FileIds: make([]int64, 1001)})
-	require.Equal(t, codes.InvalidArgument, status.Code(err))
-	groups, err := s.ListIdenticalGroups(context.Background(), &entity.ListIdenticalGroupsRequest{Scope: scope, ResultId: found.ResultId})
-	require.NoError(t, err)
-	require.Equal(t, found.ResultId, groups.ResultId)
-	members, err := s.ListIdenticalMembers(context.Background(), &entity.ListIdenticalMembersRequest{Scope: scope,
-		GroupId: groups.Groups[0].Id, ResultId: found.ResultId, Limit: 1})
-	require.NoError(t, err)
-	require.Equal(t, found.ResultId, members.ResultId)
-	_, err = s.ListIdenticalGroups(context.Background(), &entity.ListIdenticalGroupsRequest{Scope: &entity.IdenticalScope{Source: entity.IdenticalSource_IDENTICAL_SOURCE_LIBRARY}, ResultId: found.ResultId})
 	require.Equal(t, codes.InvalidArgument, status.Code(err))
 	_, err = s.CloseIdenticalResult(context.Background(), &entity.CloseIdenticalResultRequest{ResultId: found.ResultId})
 	require.NoError(t, err)
@@ -258,25 +193,22 @@ func TestIdenticalResultExpiryAndActiveReader(t *testing.T) {
 	require.Equal(t, codes.OutOfRange, status.Code(err))
 }
 
-func TestIdenticalResultLimitAndLegacyResultIDs(t *testing.T) {
-	// Legacy pages create a retained result; a third result evicts the oldest inactive one.
+func TestIdenticalResultLimitEvictsOldestInactive(t *testing.T) {
+	// A third result evicts the oldest inactive one.
 	s, scope, _ := identicalFixture(t)
-	first, err := s.ListIdenticalGroups(context.Background(), &entity.ListIdenticalGroupsRequest{Scope: scope, Limit: 1})
-	require.NoError(t, err)
-	require.NotEmpty(t, first.ResultId)
-	second, err := s.ListIdenticalMembers(context.Background(), &entity.ListIdenticalMembersRequest{Scope: scope,
-		GroupId: first.Groups[0].Id, Limit: 1})
-	require.NoError(t, err)
-	require.NotEmpty(t, second.ResultId)
-	third, err := s.FindIdentical(context.Background(), &entity.FindIdenticalRequest{Scope: scope})
-	require.NoError(t, err)
-	require.NotEmpty(t, third.ResultId)
-	_, err = s.ListIdenticalRows(context.Background(), &entity.ListIdenticalRowsRequest{ResultId: first.ResultId})
+	var ids []string
+	for range 3 {
+		found, err := s.FindIdentical(context.Background(), &entity.FindIdenticalRequest{Scope: scope})
+		require.NoError(t, err)
+		require.NotEmpty(t, found.ResultId)
+		ids = append(ids, found.ResultId)
+	}
+	_, err := s.ListIdenticalRows(context.Background(), &entity.ListIdenticalRowsRequest{ResultId: ids[0]})
 	require.Equal(t, codes.OutOfRange, status.Code(err))
-	_, err = s.CloseIdenticalResult(context.Background(), &entity.CloseIdenticalResultRequest{ResultId: second.ResultId})
-	require.NoError(t, err)
-	_, err = s.CloseIdenticalResult(context.Background(), &entity.CloseIdenticalResultRequest{ResultId: third.ResultId})
-	require.NoError(t, err)
+	for _, id := range ids[1:] {
+		_, err = s.CloseIdenticalResult(context.Background(), &entity.CloseIdenticalResultRequest{ResultId: id})
+		require.NoError(t, err)
+	}
 }
 
 func TestIdenticalResultCapacityRejectsBeforeBuild(t *testing.T) {
@@ -336,8 +268,4 @@ func TestIdenticalResultRowsSurviveMergeAndTrim(t *testing.T) {
 	require.Nil(t, after.Rows[0].Member.Entry.Status)
 	require.Empty(t, after.Rows[0].Member.Entry.Operations)
 	require.Nil(t, after.Rows[0].Member.Entry.SizeBytes)
-	members, err := s.ListIdenticalMembers(ctx, &entity.ListIdenticalMembersRequest{Scope: scope, GroupId: group.Id,
-		ResultId: found.ResultId, Limit: 3})
-	require.NoError(t, err)
-	require.Len(t, members.Members, 3)
 }

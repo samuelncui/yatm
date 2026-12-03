@@ -27,7 +27,7 @@ type installationReport struct {
 	ServerURL       string        `json:"server_url"`
 	BackupPaths     []string      `json:"backup_paths"`
 	PreviewRoot     string        `json:"preview_root,omitempty"`
-	TapeScripts     []string      `json:"tape_scripts"`
+	Scripts         []string      `json:"scripts"`
 	Warnings        []string      `json:"warnings"`
 	MigrationReport string        `json:"migration_report"`
 }
@@ -41,7 +41,7 @@ func installedSchema(db *gorm.DB) (legacy.Schema, error) {
 
 func inspectFreshInstallation(conf *config.Config, root string) (*installationReport, error) {
 	// Resolve the future installation paths without opening or creating service resources.
-	report := &installationReport{Schema: legacy.SchemaEmpty, BackupPaths: []string{}, TapeScripts: []string{}, Warnings: []string{}}
+	report := &installationReport{Schema: legacy.SchemaEmpty, BackupPaths: []string{}, Scripts: []string{}, Warnings: []string{}}
 	root, err := filepath.Abs(root)
 	if err != nil {
 		return report, err
@@ -78,8 +78,8 @@ func inspectFreshInstallation(conf *config.Config, root string) (*installationRe
 		return report, err
 	}
 	report.MigrationReport = filepath.Join(work, "migration-report.json")
-	if len(conf.TapeDevices) > 0 {
-		report.Warnings = append(report.Warnings, "Review configured Tape devices and scripts before first use. Installation does not execute Tape scripts or validate physical Tape readiness.")
+	if len(conf.TapeDevices) > 0 || len(conf.DiscDevices) > 0 {
+		report.Warnings = append(report.Warnings, "Review configured devices and scripts before first use. Installation does not execute device scripts or validate physical readiness.")
 	}
 	return report, nil
 }
@@ -156,7 +156,7 @@ func inspectInstallation(
 	servicePID int,
 ) (*installationReport, error) {
 	// Report version and access information without changing service admission.
-	report := &installationReport{BackupPaths: []string{}, TapeScripts: []string{}, Warnings: []string{}}
+	report := &installationReport{BackupPaths: []string{}, Scripts: []string{}, Warnings: []string{}}
 	report.MigrationReport, _ = filepath.Abs(filepath.Join(conf.Paths.Work, "migration-report.json"))
 	var err error
 	report.Schema, err = installedSchema(db)
@@ -218,17 +218,31 @@ func inspectBackupScope(conf *config.Config, configPath, root string, report *in
 		return err
 	}
 	paths := []string{configPath, dbPath, conf.Paths.Work, legacy.LegacyLTFSIndexRoot(conf.Scripts.Mount, ".")}
-	for _, script := range []string{conf.Scripts.Encrypt, conf.Scripts.Mkfs, conf.Scripts.Mount, conf.Scripts.Umount, conf.Scripts.ReadInfo} {
+	// Tape scripts are always kept; Disc scripts matter only with Disc devices and Volume scripts with
+	// a Script group. A script must be executable once a device of its kind is configured.
+	tape := []string{conf.Scripts.Encrypt, conf.Scripts.Mkfs, conf.Scripts.Mount, conf.Scripts.Umount, conf.Scripts.ReadInfo}
+	var optional []string
+	if len(conf.DiscDevices) > 0 {
+		optional = []string{conf.Scripts.DiscMount, conf.Scripts.DiscUmount, conf.Scripts.DiscInfo, conf.Scripts.DiscBurn}
+	}
+	if len(conf.Scripts.VolumeGroups) > 0 {
+		optional = append(optional, conf.Scripts.VolumeInfo)
+		for _, group := range conf.Scripts.VolumeGroups {
+			optional = append(optional, group.Mount, group.Umount, group.Format)
+		}
+	}
+	for index, script := range append(tape, optional...) {
 		if script == "" {
 			continue
 		}
-		report.TapeScripts = append(report.TapeScripts, script)
+		report.Scripts = append(report.Scripts, script)
 		paths = append(paths, script)
-		if len(conf.TapeDevices) > 0 {
-			info, err := os.Stat(script)
-			if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
-				return fmt.Errorf("configured Tape script must be an executable file: %s", script)
-			}
+		if index < len(tape) && len(conf.TapeDevices) == 0 {
+			continue
+		}
+		info, err := os.Stat(script)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+			return fmt.Errorf("configured script must be an executable file: %s", script)
 		}
 	}
 	if len(conf.TapeDevices) > 0 {
@@ -242,7 +256,7 @@ func inspectBackupScope(conf *config.Config, configPath, root string, report *in
 	if err != nil {
 		return err
 	}
-	for _, business := range append([]string{conf.Paths.Source, conf.Paths.Target}, conf.Paths.Volumes...) {
+	for _, business := range []string{conf.Paths.Source, conf.Paths.Target} {
 		if err := inspectBusinessPath(canonicalRoot, business); err != nil {
 			return err
 		}
@@ -389,7 +403,7 @@ func inspectUpgradeDirectory(path string) error {
 }
 
 func inspectBusinessPath(root, path string) error {
-	// Registered originals, restore output and Volume roots remain outside software replacement.
+	// Registered originals and restore output remain outside software replacement.
 	if path == "" {
 		return nil
 	}

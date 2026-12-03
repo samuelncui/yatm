@@ -19,15 +19,12 @@ import (
 const _ = grpc.SupportPackageIsVersion7
 
 const (
-	MediaService_List_FullMethodName                 = "/yatm.v1.MediaService/List"
-	MediaService_Inspect_FullMethodName              = "/yatm.v1.MediaService/Inspect"
-	MediaService_Delete_FullMethodName               = "/yatm.v1.MediaService/Delete"
-	MediaService_ListPositions_FullMethodName        = "/yatm.v1.MediaService/ListPositions"
-	MediaService_InitializeVolume_FullMethodName     = "/yatm.v1.MediaService/InitializeVolume"
-	MediaService_RegisterVolume_FullMethodName       = "/yatm.v1.MediaService/RegisterVolume"
-	MediaService_ListVolumeCandidates_FullMethodName = "/yatm.v1.MediaService/ListVolumeCandidates"
-	MediaService_ListDevices_FullMethodName          = "/yatm.v1.MediaService/ListDevices"
-	MediaService_InspectDevice_FullMethodName        = "/yatm.v1.MediaService/InspectDevice"
+	MediaService_List_FullMethodName          = "/yatm.v1.MediaService/List"
+	MediaService_Inspect_FullMethodName       = "/yatm.v1.MediaService/Inspect"
+	MediaService_Delete_FullMethodName        = "/yatm.v1.MediaService/Delete"
+	MediaService_ListPositions_FullMethodName = "/yatm.v1.MediaService/ListPositions"
+	MediaService_ListDevices_FullMethodName   = "/yatm.v1.MediaService/ListDevices"
+	MediaService_InspectDevice_FullMethodName = "/yatm.v1.MediaService/InspectDevice"
 )
 
 // MediaServiceClient is the client API for MediaService service.
@@ -38,9 +35,6 @@ type MediaServiceClient interface {
 	Inspect(ctx context.Context, in *InspectMediaRequest, opts ...grpc.CallOption) (*InspectMediaResponse, error)
 	Delete(ctx context.Context, in *DeleteMediaRequest, opts ...grpc.CallOption) (*DeleteMediaResponse, error)
 	ListPositions(ctx context.Context, in *ListMediaPositionsRequest, opts ...grpc.CallOption) (*ListMediaPositionsResponse, error)
-	InitializeVolume(ctx context.Context, in *InitializeVolumeRequest, opts ...grpc.CallOption) (*InitializeVolumeResponse, error)
-	RegisterVolume(ctx context.Context, in *RegisterVolumeRequest, opts ...grpc.CallOption) (*RegisterVolumeResponse, error)
-	ListVolumeCandidates(ctx context.Context, in *ListVolumeCandidatesRequest, opts ...grpc.CallOption) (*ListVolumeCandidatesResponse, error)
 	ListDevices(ctx context.Context, in *ListDevicesRequest, opts ...grpc.CallOption) (*ListDevicesResponse, error)
 	InspectDevice(ctx context.Context, in *InspectDeviceRequest, opts ...grpc.CallOption) (*InspectDeviceResponse, error)
 }
@@ -89,33 +83,6 @@ func (c *mediaServiceClient) ListPositions(ctx context.Context, in *ListMediaPos
 	return out, nil
 }
 
-func (c *mediaServiceClient) InitializeVolume(ctx context.Context, in *InitializeVolumeRequest, opts ...grpc.CallOption) (*InitializeVolumeResponse, error) {
-	out := new(InitializeVolumeResponse)
-	err := c.cc.Invoke(ctx, MediaService_InitializeVolume_FullMethodName, in, out, opts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *mediaServiceClient) RegisterVolume(ctx context.Context, in *RegisterVolumeRequest, opts ...grpc.CallOption) (*RegisterVolumeResponse, error) {
-	out := new(RegisterVolumeResponse)
-	err := c.cc.Invoke(ctx, MediaService_RegisterVolume_FullMethodName, in, out, opts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *mediaServiceClient) ListVolumeCandidates(ctx context.Context, in *ListVolumeCandidatesRequest, opts ...grpc.CallOption) (*ListVolumeCandidatesResponse, error) {
-	out := new(ListVolumeCandidatesResponse)
-	err := c.cc.Invoke(ctx, MediaService_ListVolumeCandidates_FullMethodName, in, out, opts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 func (c *mediaServiceClient) ListDevices(ctx context.Context, in *ListDevicesRequest, opts ...grpc.CallOption) (*ListDevicesResponse, error) {
 	out := new(ListDevicesResponse)
 	err := c.cc.Invoke(ctx, MediaService_ListDevices_FullMethodName, in, out, opts...)
@@ -142,9 +109,6 @@ type MediaServiceServer interface {
 	Inspect(context.Context, *InspectMediaRequest) (*InspectMediaResponse, error)
 	Delete(context.Context, *DeleteMediaRequest) (*DeleteMediaResponse, error)
 	ListPositions(context.Context, *ListMediaPositionsRequest) (*ListMediaPositionsResponse, error)
-	InitializeVolume(context.Context, *InitializeVolumeRequest) (*InitializeVolumeResponse, error)
-	RegisterVolume(context.Context, *RegisterVolumeRequest) (*RegisterVolumeResponse, error)
-	ListVolumeCandidates(context.Context, *ListVolumeCandidatesRequest) (*ListVolumeCandidatesResponse, error)
 	ListDevices(context.Context, *ListDevicesRequest) (*ListDevicesResponse, error)
 	InspectDevice(context.Context, *InspectDeviceRequest) (*InspectDeviceResponse, error)
 	mustEmbedUnimplementedMediaServiceServer()
@@ -165,15 +129,6 @@ func (UnimplementedMediaServiceServer) Delete(context.Context, *DeleteMediaReque
 }
 func (UnimplementedMediaServiceServer) ListPositions(context.Context, *ListMediaPositionsRequest) (*ListMediaPositionsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListPositions not implemented")
-}
-func (UnimplementedMediaServiceServer) InitializeVolume(context.Context, *InitializeVolumeRequest) (*InitializeVolumeResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method InitializeVolume not implemented")
-}
-func (UnimplementedMediaServiceServer) RegisterVolume(context.Context, *RegisterVolumeRequest) (*RegisterVolumeResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method RegisterVolume not implemented")
-}
-func (UnimplementedMediaServiceServer) ListVolumeCandidates(context.Context, *ListVolumeCandidatesRequest) (*ListVolumeCandidatesResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method ListVolumeCandidates not implemented")
 }
 func (UnimplementedMediaServiceServer) ListDevices(context.Context, *ListDevicesRequest) (*ListDevicesResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListDevices not implemented")
@@ -266,60 +221,6 @@ func _MediaService_ListPositions_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
-func _MediaService_InitializeVolume_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(InitializeVolumeRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(MediaServiceServer).InitializeVolume(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: MediaService_InitializeVolume_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(MediaServiceServer).InitializeVolume(ctx, req.(*InitializeVolumeRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _MediaService_RegisterVolume_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(RegisterVolumeRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(MediaServiceServer).RegisterVolume(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: MediaService_RegisterVolume_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(MediaServiceServer).RegisterVolume(ctx, req.(*RegisterVolumeRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _MediaService_ListVolumeCandidates_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ListVolumeCandidatesRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(MediaServiceServer).ListVolumeCandidates(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: MediaService_ListVolumeCandidates_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(MediaServiceServer).ListVolumeCandidates(ctx, req.(*ListVolumeCandidatesRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 func _MediaService_ListDevices_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListDevicesRequest)
 	if err := dec(in); err != nil {
@@ -378,18 +279,6 @@ var MediaService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListPositions",
 			Handler:    _MediaService_ListPositions_Handler,
-		},
-		{
-			MethodName: "InitializeVolume",
-			Handler:    _MediaService_InitializeVolume_Handler,
-		},
-		{
-			MethodName: "RegisterVolume",
-			Handler:    _MediaService_RegisterVolume_Handler,
-		},
-		{
-			MethodName: "ListVolumeCandidates",
-			Handler:    _MediaService_ListVolumeCandidates_Handler,
 		},
 		{
 			MethodName: "ListDevices",

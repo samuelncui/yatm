@@ -161,9 +161,9 @@ func setupFilesListBenchmark(t testing.TB) (*filesService, *entity.FileOperation
 	}
 
 	// Wire the public Files service around the same Library and physical Location.
-	exe := executor.New(db, lib, nil, executor.Paths{Access: []executor.AccessRange{{Root: root}}, Work: filepath.Join(root, "work")}, executor.Scripts{}, nil)
+	exe := executor.New(db, lib, nil, nil, executor.Paths{Access: []executor.AccessRange{{Root: root}}, Work: filepath.Join(root, "work")}, executor.Scripts{}, nil)
 	directory := &entity.FileOperationRef{Target: &entity.FileOperationRef_Location{Location: &entity.LocationEntryRef{LocationId: location.ID, Path: "archive/2026/september"}}}
-	return &filesService{api: New(lib, exe)}, directory, db
+	return &filesService{api: New(lib, exe, nil)}, directory, db
 }
 
 // benchmarkIgnoreRules is a realistic Location Ignore rule set with many rules.

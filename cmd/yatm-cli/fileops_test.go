@@ -32,6 +32,8 @@ type fileOperationStub struct {
 	entity.UnimplementedFilesServiceServer
 	execute func(*entity.FileOperationSpec, operationTestStream) error
 	get     func(context.Context, *entity.GetFileRequest) (*entity.FilesDetail, error)
+	// removed receives each Remove request as sent, including its dry-run and permanent options.
+	removed func(*entity.RemoveFilesRequest)
 }
 
 func (s *fileOperationStub) Get(ctx context.Context, request *entity.GetFileRequest) (*entity.GetFileResponse, error) {
@@ -53,6 +55,9 @@ func (s *fileOperationStub) Move(r *entity.MoveFilesRequest, stream entity.Files
 	}})
 }
 func (s *fileOperationStub) Remove(r *entity.RemoveFilesRequest, stream entity.FilesService_RemoveServer) error {
+	if s.removed != nil {
+		s.removed(r)
+	}
 	return s.execute(&entity.FileOperationSpec{Kind: entity.FileOperationKind_FILE_OPERATION_KIND_REMOVE, Sources: r.Sources}, operationTestStreamAdapter{stream.Context(), func(result *entity.FileOperationResult) error {
 		return stream.Send(&entity.RemoveFilesResponse{Result: result})
 	}})
@@ -166,6 +171,56 @@ func TestFileOperationCLIValidatesIntentBeforeAnyRequest(t *testing.T) {
 	} {
 		exit, _, stderr := executeTestCLI("http://127.0.0.1:1", "", args...)
 		require.Equal(t, exitUsage, exit, stderr)
+	}
+}
+
+func TestRemovePermanentFlagReachesTheRequestWithDryRunCounts(t *testing.T) {
+	// --permanent is sent as stated, alone or with --dryrun, and the dry run's counts are printed.
+	for _, dryRun := range []bool{false, true} {
+		var sent *entity.RemoveFilesRequest
+		service := &fileOperationStub{
+			removed: func(r *entity.RemoveFilesRequest) { sent = r },
+			execute: func(_ *entity.FileOperationSpec, stream operationTestStream) error {
+				return stream.Send(&entity.FileOperationResult{Summary: &entity.FileOperationSummary{Completed: true, Dryrun: dryRun, FileCount: 3, DirectoryCount: 2, VersionCount: 5}})
+			},
+		}
+		server, _ := newGRPCWebTestServer(t, func(server *grpc.Server) { entity.RegisterFilesServiceServer(server, service) }, nil, nil)
+		args := []string{"rm", "--library", "--source", "7", "--permanent"}
+		if dryRun {
+			args = append(args, "--dryrun")
+		}
+		exit, stdout, stderr := executeTestCLI(server.URL, "", args...)
+		require.Equal(t, exitSuccess, exit, stderr)
+		require.True(t, sent.GetPermanent())
+		require.Equal(t, dryRun, sent.GetDryrun())
+		require.Contains(t, stdout, `"file_count":"3"`)
+		require.Contains(t, stdout, `"version_count":"5"`)
+	}
+
+	// Without the flag the request is an ordinary Remove.
+	var sent *entity.RemoveFilesRequest
+	server, _ := newGRPCWebTestServer(t, func(server *grpc.Server) {
+		entity.RegisterFilesServiceServer(server, &fileOperationStub{
+			removed: func(r *entity.RemoveFilesRequest) { sent = r },
+			execute: func(_ *entity.FileOperationSpec, stream operationTestStream) error {
+				return stream.Send(&entity.FileOperationResult{Summary: &entity.FileOperationSummary{Completed: true}})
+			},
+		})
+	}, nil, nil)
+	exit, _, stderr := executeTestCLI(server.URL, "", "rm", "--library", "--source", "7")
+	require.Equal(t, exitSuccess, exit, stderr)
+	require.False(t, sent.GetPermanent())
+}
+
+func TestPermanentFlagIsRefusedOutsideLibraryRemove(t *testing.T) {
+	for _, args := range [][]string{
+		{"rm", "--location", "4", "--source", "a.txt", "--permanent"},
+		{"mv", "--library", "--source", "7", "--destination", "0", "--permanent"},
+		{"mkdir", "--library", "--destination", "0", "--name", "new", "--permanent"},
+	} {
+		exit, _, stderr := executeTestCLI("http://127.0.0.1:1", "", args...)
+		require.Equal(t, exitUsage, exit, stderr)
+		require.Contains(t, stderr, "permanent")
 	}
 }
 

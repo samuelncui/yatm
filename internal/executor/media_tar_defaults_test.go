@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/media/tape"
 	settingspkg "github.com/samuelncui/yatm/internal/settings"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -23,30 +22,30 @@ func TestBuiltinTarReadParametersUseLoadedMediaDensity(t *testing.T) {
 		{0x5e, 208, 300e6}, {0x60, 280, 300e6}, {0x62, 472, 400e6}, {0x63, 472, 400e6},
 	} {
 		report.GetTape().DensityCode = proto.Uint32(test.density)
-		parameters := builtinTapeReadParameters(report)
+		parameters := settingspkg.BuiltinTapeReadParametersFor(report.GetTape().DensityCode)
 		require.NoError(t, settingspkg.ValidateTapeReadParameters(parameters))
 		require.Equal(t, test.density, parameters.AppliesTo.GetDensityCode())
 		require.Equal(t, test.wraps, parameters.Geometry.GetNominalWraps())
 		require.Equal(t, test.rate, parameters.Reading.GetBytesPerSecond())
 		require.Nil(t, parameters.Reading.FilemarkOverheadSeconds)
-		require.Equal(t, tarBuiltinSourceReference, parameters.SourceReference)
+		require.Equal(t, settingspkg.TapeBuiltinSourceReference, parameters.SourceReference)
 	}
 }
 
 func TestBuiltinTapeReadParametersListPlanningValuesForEveryLayout(t *testing.T) {
 	// The listed sets are exactly what read planning selects for a cartridge of each density without a configured set.
 	_, report, _ := tarReadParametersFixture()
-	listed := BuiltinTapeReadParameters()
-	require.Len(t, listed, len(tarDensities))
+	listed := settingspkg.BuiltinTapeReadParameters()
+	require.Len(t, listed, 12)
 	previous := -1
 	for _, parameters := range listed {
 		density := parameters.GetAppliesTo().GetDensityCode()
 		require.Greater(t, int(density), previous, "ordered by density code")
 		previous = int(density)
 		require.Nil(t, parameters.GetAppliesTo().DriveSerial)
-		require.Equal(t, tarBuiltinSourceReference, parameters.SourceReference)
+		require.Equal(t, settingspkg.TapeBuiltinSourceReference, parameters.SourceReference)
 		report.GetTape().DensityCode = proto.Uint32(density)
-		planned, source, _ := selectTapeReadParameters(&entity.DeviceSettings{}, "/dev/nst0", report)
+		planned, source, _ := settingspkg.SelectTapeReadParameters(&entity.DeviceSettings{}, "/dev/nst0", report)
 		require.Equal(t, "builtin", source)
 		require.True(t, proto.Equal(planned, parameters), "density 0x%x", density)
 	}
@@ -57,60 +56,18 @@ func TestBuiltinTarReadParametersPreserveUnknownFactsAndInputs(t *testing.T) {
 	_, report, _ := tarReadParametersFixture()
 	report.GetTape().DensityCode = proto.Uint32(0x58)
 	originalReport := proto.Clone(report)
-	parameters := builtinTapeReadParameters(report)
+	parameters := settingspkg.BuiltinTapeReadParametersFor(report.GetTape().DensityCode)
 	require.NotNil(t, parameters.Positioning.SeekSecondsPerWrap)
 	*parameters.AppliesTo.DensityCode = 0x60
 	require.True(t, proto.Equal(originalReport, report))
 
 	// An absent density cannot acquire a physical layout, nor an unrecognized one an LTO layout.
 	report.GetTape().DensityCode = nil
-	parameters = builtinTapeReadParameters(report)
+	parameters = settingspkg.BuiltinTapeReadParametersFor(report.GetTape().DensityCode)
 	require.Nil(t, parameters.AppliesTo.DensityCode)
 	require.Nil(t, parameters.Geometry)
 	report.GetTape().DensityCode = proto.Uint32(0xee)
-	parameters = builtinTapeReadParameters(report)
+	parameters = settingspkg.BuiltinTapeReadParametersFor(report.GetTape().DensityCode)
 	require.Nil(t, parameters.Geometry, "unrecognized density cannot silently reuse an LTO layout")
-	require.Equal(t, tarBuiltinSourceReference, parameters.SourceReference)
-}
-
-func TestTarReadModelRequiresKnownRecords(t *testing.T) {
-	// The written Media profile withholds linear interpolation when its record policy is unknown.
-	_, report, profile := tarReadParametersFixture()
-	report.GetTape().DensityCode = proto.Uint32(0x58)
-	parameters := builtinTapeReadParameters(report)
-	geometry, _ := tarReadModelMap(t, []tape.WrapEndpoint{{Wrap: 0, Object: 99}, {Wrap: 1, Object: 189}, {Wrap: 2, Object: 240}})
-	for name, change := range map[string]func(*entity.TarMediaProfile){
-		"unknown record mode": func(p *entity.TarMediaProfile) { p.RecordMode = entity.TapeRecordMode_TAPE_RECORD_MODE_UNSPECIFIED },
-		"unknown record size": func(p *entity.TarMediaProfile) { p.RecordBytes = 0 },
-	} {
-		changed := proto.Clone(profile).(*entity.TarMediaProfile)
-		change(changed)
-		model, reason := tarTestReadModel(parameters, changed, geometry)
-		require.Nil(t, model, name)
-		require.Contains(t, reason, "known written record size", name)
-	}
-	model, reason := tarTestReadModel(parameters, profile, geometry)
-	require.NotNil(t, model, reason)
-}
-
-func TestBuiltinTarReadParametersCompileUsefulObservedPositioning(t *testing.T) {
-	// Real compiler boundaries consume independently supplied reported objects, never nominal-capacity division.
-	_, report, profile := tarReadParametersFixture()
-	report.GetTape().DensityCode = proto.Uint32(0x58)
-	parameters := builtinTapeReadParameters(report)
-	geometry, cleanup := tarReadModelMap(t, []tape.WrapEndpoint{
-		{Wrap: 0, Object: 99}, {Wrap: 1, Object: 189}, {Wrap: 2, Object: 240},
-	})
-	model, reason := tarTestReadModel(parameters, profile, geometry)
-	require.NotNil(t, model, reason)
-	// A move behind the head is never within the streaming distance.
-	score, known := model.AccessScore(&entity.TapeBytePosition{LogicalObject: 170}, &entity.TapeBytePosition{LogicalObject: 1})
-	require.True(t, known)
-	require.Positive(t, score)
-	_, known = model.AccessScore(&entity.TapeBytePosition{LogicalObject: 1}, &entity.TapeBytePosition{LogicalObject: 241})
-	require.False(t, known, "nominal geometry cannot extend the actual EOD")
-
-	// Cleanup must invalidate the exact observed map even for a reusable source-backed parameter table.
-	require.NoError(t, cleanup())
-	require.False(t, model.Valid())
+	require.Equal(t, settingspkg.TapeBuiltinSourceReference, parameters.SourceReference)
 }

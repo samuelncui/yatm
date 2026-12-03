@@ -1,6 +1,6 @@
-# Library and Mounted Volumes
+# Library and Volumes
 
-These workflows cover Library browsing, organization and search, mounted Volumes, metadata backup and identical-file tools under the [daily-use constraints](index.md#daily-use). [Archive, Restore and Scan](jobs.md) owns those Jobs; the [Location guide](locations.md) owns registered originals and live browsing.
+These workflows cover Library browsing, organization and search, Volumes on Hard disks, metadata backup and identical-file tools under the [daily-use constraints](index.md#daily-use). [Archive, Restore and Scan](jobs.md) owns those Jobs; the [Location guide](locations.md) owns registered originals and live browsing.
 
 ## Browse from the CLI
 
@@ -35,18 +35,18 @@ search with its returned `--cursor`. Existing `--file-id` and
 `--location-id`/`--path` selectors remain available without a positional operand.
 These positional paths apply only to `ls`; other commands keep their existing syntax.
 
-## Mounted Volume
+## Volume on a Hard disk
 
-Configure `paths.volumes` in [configuration](../../config.example.yaml) to contain already-mounted roots. Use **Media → Add Volume**:
+Configure a Script group (`scripts.volume_groups`) and `scripts.volume_info` in [configuration](../../config.example.yaml); [Hard disks and Script groups](devices.md#hard-disks-and-script-groups) owns the contract. A Volume is the filesystem of a Hard disk, identified by its filesystem UUID:
 
-1. Choose a disk from the discovered candidates; an unreadable marker stays listed with its reason, and **Enter a path manually…** keeps the previous explicit form.
-2. **Initialize New** creates the immutable marker and Library Media row, prefilling the name and the serial number read from the device. **Register Existing** reads an existing marker after metadata-only deletion and recreates the Media row; the marker and files stay unchanged.
+1. A disk that already has a filesystem needs no preparation. In an Archive's **Choose archive storage**, choose the Hard disk: the dialog identifies it and shows its identity, label, type, serial number, capacity and whether it is registered in the Library, and offers the Script group (the recommended one is preselected) and, for a disk without a record, the name of the new Volume. The publication that adds its first files creates its Library Media, named after the name or the filesystem identity. `yatm-cli archive write volume append JOB_ID --device DISK [--script-group GROUP] [--name NAME]` does the same. Files already on the disk are neither read nor changed. A disk without a filesystem, or one whose filesystem has no Library record, may instead be formatted: the dialog lists the existing data on the disk that FORMAT would erase, refuses storage-pool, RAID, LVM and LUKS members and registered disks, and asks for the device name to be typed again; `yatm-cli archive write volume format JOB_ID --device DISK --confirm-format DISK` does the same. FORMAT erases the whole disk.
+2. A Volume whose Library metadata was deleted is archived to the same way, or recreated by a Media Scan of its disk when you apply the Scan's result, without archiving; the files stay unchanged.
 3. Archive copies ordinary files to the Volume. HDD supports concurrent random writes; HM-SMR writes sequentially.
-4. Restore copies selected FileVersions to a locally confirmed Location and chosen subdirectory; target recommendations are not permissions. [Restore](../architecture/jobs.md#restore) defines automatic association and collision handling.
-5. Scan automatically validates and publishes added, changed, and removed inventory paths. Its completed Job retains paginated changes; **Signatures → Read every file** bypasses caches during observation. Unavailable or failed scans retain the old inventory. There is no Apply step.
-6. Media Delete removes only catalog metadata. Register plus a subsequent Scan can rebuild metadata from an unchanged marker and filesystem.
+4. Restore copies selected FileVersions to a locally confirmed Location and chosen subdirectory; target recommendations are not permissions. [Restore](../architecture/jobs.md#restore) defines automatic association and collision handling. Choose the Hard disk that holds a pending Volume of the Job.
+5. A Media Scan of a Volume reads it and waits for you to apply its result, which records added, changed, removed and moved files by your choices ([Media Inventory and Integrity](jobs.md#media-inventory-and-integrity)); **Signatures → Read every file** bypasses caches. An unavailable or failed Scan leaves the Library unchanged.
+6. Media Delete removes only catalog metadata. A later Archive to the Volume, or applying a Media Scan of it, creates its record again from the unchanged filesystem.
 
-The OS owns mount/unmount/eject. `yatm-cli volume candidates` lists the same discovery candidates. A discovery root or its immediate child can be initialized/registered; duplicate mounted UUIDs, changed profiles, symlink path components, and escapes are rejected. See [Media/I/O](../architecture/media-io.md) for identity, integrity, and capacity guarantees.
+A Job mounts the disk for its attempt and unmounts it afterwards; a disk that is mounted elsewhere or claimed by another system is refused. A Volume is matched to its record by its filesystem UUID alone: one whose reported type, serial number or label differs from the record is still that record's Media, which keeps its recorded profile. Media List shows no mounted state; a Volume's remaining capacity is its capacity minus its written bytes, as for a Tape. See [Media/I/O](../architecture/media-io.md) for identity, integrity, and capacity guarantees.
 
 ## Organization and Search
 
@@ -67,9 +67,9 @@ mtime:>="2026-01-01T00:00:00Z" AND NOT tag:obsolete
 - **Include files without saved versions** affects only Library visibility. Saved-only mode retains editable logical directories and Files with any saved version, including versions whose last copy is lost. Location browsing and duplicate groups are independent.
 - **Library data** exports and imports the Library backup.
 
-**Settings → General** holds the browser-local interface language and the **Confirmations** section. **Confirm Delete** controls the browser's move-to-Trash dialog. Server checks always run; a CLI mutation reports its resolved plan under `--dryrun` and writes when the flag is omitted.
+**Settings → General** holds the browser-local interface language and the **Confirmations** section. **Confirm Delete** controls the browser's move-to-Trash dialog, not the confirmation of a permanent delete from the Library Trash. Server checks always run; a CLI mutation reports its resolved plan under `--dryrun` and writes when the flag is omitted.
 
-The same **Confirmations** section lists the advisory confirmations that offer **Don't show this again**: adding selected inventory entries to the Library, and adding a Media's whole inventory to the Library. Ticking that box in a confirmation unchecks its line here once the action succeeds; check a line to see that confirmation again, or use **Show all confirmations**, then save. The choices are stored on the server, so they apply in every browser. Confirmations that guard a loss (deleting a Job, removing Media, FORMAT and the like) and one-off consents always appear and are not listed.
+The same **Confirmations** section lists the advisory confirmations that offer **Don't show this again**: adding selected inventory entries to the Library, and adding a Media's whole inventory to the Library from the Media page. Ticking that box in a confirmation unchecks its line here once the action succeeds; check a line to see that confirmation again, or use **Show all confirmations**, then save. The choices are stored on the server, so they apply in every browser. Confirmations that guard a loss (deleting a Job, removing Media, FORMAT and the like) and one-off consents always appear and are not listed.
 
     yatm-cli settings library
     yatm-cli settings library --include-files-without-versions=false
@@ -78,6 +78,19 @@ The same **Confirmations** section lists the advisory confirmations that offer *
     yatm-cli ls --file-id 0 --scope saved
 
 The CLI reads the current group before applying supplied fields, so omitted flags preserve other preferences. Startup never silently traverses existing roots. There is no watcher or periodic full scan.
+
+## Compression Settings
+
+**Settings → Compression** holds the file types Compression leaves as is, for every write; they describe file types, not devices.
+
+- **Excluded extensions** are never compressed. The built-in list names already-compressed formats such as `zip`, `jpg` and `mp4`.
+- **Only-compress extensions**, when not empty, restrict Compression to those extensions. The built-in list is empty, which allows every extension the excluded list allows.
+
+A file's last extension is compared case-insensitively. An extension in both lists is excluded, and files below 4 KiB are written as is. Enter extensions without a dot, separated by commas or whitespace. **Reset to built-in** returns one list to its built-in value; an empty list that you save stays empty. The lists apply to later Archive writes.
+
+    yatm-cli settings compression
+    yatm-cli settings compression --excluded-extensions "jpg,mp4" --reset-only-extensions
+    yatm-cli settings compression --only-extensions ""
 
 ## Trim
 
@@ -104,11 +117,8 @@ Open **Tools → Identical files**, or **Find identical files** from Files. Noth
 **Duplicates in Locations** groups known signatures without automatic full-disk hashing. Expanded pages check members and distinguish confirmed, changed and unavailable entries; unopened ranges remain unchecked. Scan selected ranges to improve coverage. Unknown content does not mean unique content. Duplicate Files keep independent organization, tags and Note.
 
 ```shell
-yatm-cli identical groups --source library --limit 20
-yatm-cli identical groups --source locations --root 12 --root 18
-yatm-cli identical groups --source library --result <result-id> --cursor <cursor> --limit 20
-yatm-cli identical members --source library --result <result-id> --group <id> --limit 50
 yatm-cli identical find --source library
+yatm-cli identical find --source locations --root 12 --root 18
 yatm-cli identical rows --result <result-id> --offset 100 --limit 100
 yatm-cli identical rows --result <result-id> --sort-key size --offset 100 --limit 100
 yatm-cli identical positions --result <result-id> --file-id <id>
@@ -118,4 +128,4 @@ yatm-cli identical keep --source locations --root 12 --root 18 --group <id> --fi
 yatm-cli files remove-version --file-id <id> --version-id <id> [--dryrun]
 ```
 
-The first groups or members reply includes a `result_id`; pass it as `--result` with the returned `--cursor` to continue without recalculating. `find` also returns a result ID and row counts for offset reads; `close` releases it early. A result expires after 30 minutes idle or a service restart, and then requires a new Find. Reuse the exact source/root scope and current fingerprint for mutations; changed groups require refresh. Keep acts on the whole current group, including members not yet loaded. Version removal deletes the catalog record only; later existing coverage reconciliation can recreate it.
+`find` returns a `result_id` and row counts; `rows` pages the result by offset, a group header row carries the `--group` ID and `--fingerprint` that `merge` and `keep` take, and `close` releases the result early. A result expires after 30 minutes idle or a service restart, and then requires a new Find. Reuse the exact source/root scope and current fingerprint for mutations; changed groups require refresh. Keep acts on the whole current group, including members not yet loaded. Version removal deletes the catalog record only; later existing coverage reconciliation can recreate it.

@@ -35,6 +35,10 @@ type definition[T proto.Message] struct {
 	key      string
 	defaults func() (T, error)
 	validate func(T) error
+	// strip removes server-owned fields from a value before it is validated and stored.
+	strip func(T)
+	// attach sets server-owned fields on every value handed out.
+	attach func(T)
 }
 
 // Group stores and validates one independently typed Settings value.
@@ -53,14 +57,14 @@ type Module struct {
 	Library Group[*entity.LibrarySettings]
 	Preview Group[*entity.PreviewSettings]
 	Job     Group[*entity.JobSettings]
-	Device  Group[*entity.DeviceSettings]
+	Device  DeviceGroup
+
+	Compression Group[*entity.CompressionSettings]
 }
 
 type row struct {
-	Key         string `gorm:"primaryKey;type:varchar(128)"`
-	Value       []byte `gorm:"type:bytes;size:16777215;not null"`
-	CreatedAtNS int64  `gorm:"autoCreateTime:nano"`
-	UpdatedAtNS int64  `gorm:"autoUpdateTime:nano"`
+	Key   string `gorm:"primaryKey;type:varchar(128)"`
+	Value []byte `gorm:"type:bytes;size:16777215;not null"`
 }
 
 func (row) TableName() string { return "settings" }
@@ -97,10 +101,21 @@ func New(db *gorm.DB, preview PreviewDefinition) *Module {
 		},
 		validate: ValidateJob,
 	})
-	module.Device = newGroup(db, definition[*entity.DeviceSettings]{
+	module.Device.Group = newGroup(db, definition[*entity.DeviceSettings]{
 		key:      "devices",
 		defaults: func() (*entity.DeviceSettings, error) { return &entity.DeviceSettings{}, nil },
 		validate: ValidateDevice,
+		strip:    func(value *entity.DeviceSettings) { value.BuiltinReadParameters, value.BuiltinCompression = nil, nil },
+		attach: func(value *entity.DeviceSettings) {
+			value.BuiltinReadParameters, value.BuiltinCompression = BuiltinTapeReadParameters(), BuiltinCompression()
+		},
+	})
+	module.Compression = newGroup(db, definition[*entity.CompressionSettings]{
+		key:      "compression",
+		defaults: func() (*entity.CompressionSettings, error) { return &entity.CompressionSettings{}, nil },
+		validate: ValidateCompression,
+		strip:    stripCompression,
+		attach:   attachCompression,
 	})
 	return module
 }
@@ -114,10 +129,18 @@ func (m *Module) WithDB(db *gorm.DB) *Module {
 	return New(db, m.previewDefinition)
 }
 
+// LibraryReader returns the Library group's reader, bound to tx when one is given.
+func (m *Module) LibraryReader(tx *gorm.DB) func(context.Context) (*entity.LibrarySettings, error) {
+	if tx == nil {
+		return m.Library.Current
+	}
+	return m.WithDB(tx).Library.Current
+}
+
 // NewWithCatalog keeps committed Settings reads off the Catalog writer connection.
 func NewWithCatalog(write, read *gorm.DB, preview PreviewDefinition) *Module {
 	module := New(write, preview)
-	module.General.reader, module.Library.reader, module.Preview.reader, module.Job.reader, module.Device.reader = read, read, read, read, read
+	module.General.reader, module.Library.reader, module.Preview.reader, module.Job.reader, module.Device.Group.reader, module.Compression.reader = read, read, read, read, read, read
 	return module
 }
 
@@ -155,7 +178,7 @@ func (g Group[T]) Read(ctx context.Context) (Stored[T], error) {
 		if validateErr := g.validate(value); validateErr != nil {
 			return Stored[T]{}, fmt.Errorf("%w, group=%s defaults: %v", ErrStored, g.definition.key, validateErr)
 		}
-		return Stored[T]{Value: clone(value)}, nil
+		return Stored[T]{Value: g.output(value)}, nil
 	}
 
 	// Stored values are complete authoritative documents; malformed values never become defaults.
@@ -170,7 +193,7 @@ func (g Group[T]) Read(ctx context.Context) (Stored[T], error) {
 	if err := g.validate(value); err != nil {
 		return Stored[T]{}, fmt.Errorf("%w, group=%s: %v", ErrStored, g.definition.key, err)
 	}
-	return Stored[T]{Value: clone(value), Present: true}, nil
+	return Stored[T]{Value: g.output(value), Present: true}, nil
 }
 
 // Save validates and atomically replaces one complete Settings group.
@@ -181,6 +204,9 @@ func (g Group[T]) Save(ctx context.Context, value T) (T, error) {
 		return zero, fmt.Errorf("%w, group=%s is missing", ErrInvalid, g.definition.key)
 	}
 	next := clone(value)
+	if g.definition.strip != nil {
+		g.definition.strip(next)
+	}
 	if err := g.validate(next); err != nil {
 		var zero T
 		return zero, fmt.Errorf("%w, group=%s: %v", ErrInvalid, g.definition.key, err)
@@ -194,13 +220,22 @@ func (g Group[T]) Save(ctx context.Context, value T) (T, error) {
 	// One upsert publishes the complete group; this local single-operator surface is last-write-wins.
 	result := g.db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "key"}},
-		DoUpdates: clause.AssignmentColumns([]string{"value", "updated_at_ns"}),
+		DoUpdates: clause.AssignmentColumns([]string{"value"}),
 	}).Create(&row{Key: g.definition.key, Value: data})
 	if result.Error != nil {
 		var zero T
 		return zero, fmt.Errorf("save %s Settings failed, %w", g.definition.key, result.Error)
 	}
-	return clone(next), nil
+	return g.output(next), nil
+}
+
+// output returns an independent copy with the group's server-owned fields attached.
+func (g Group[T]) output(value T) T {
+	out := clone(value)
+	if g.definition.attach != nil {
+		g.definition.attach(out)
+	}
+	return out
 }
 
 func (g Group[T]) validate(value T) error {

@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/executor/fileops"
+	"github.com/samuelncui/yatm/internal/files"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/resource/resourcetest"
 	"github.com/stretchr/testify/require"
@@ -26,6 +26,11 @@ func TestFileGetDistinguishesMissingFilesFromVirtualRoot(t *testing.T) {
 	root, err := listFiles(t, ctx, service, &entity.ListFilesRequest{Directory: ref(0)})
 	require.NoError(t, err)
 	require.Len(t, root.Entries, 1)
+	require.Nil(t, root.Entries[0].InLibraryTrash, "places are reported only when the reply computed them")
+	placed, err := listFiles(t, ctx, service, &entity.ListFilesRequest{Directory: ref(0), Include: []entity.FilesInclude{entity.FilesInclude_FILES_INCLUDE_OPERATIONS}})
+	require.NoError(t, err)
+	require.NotNil(t, placed.Entries[0].InLibraryTrash)
+	require.False(t, placed.Entries[0].GetInLibraryTrash())
 	require.Equal(t, file.ID, root.Entries[0].Reference.GetFileId())
 	_, err = service.Get(ctx, &entity.GetFileRequest{Reference: ref(file.ID + 1)})
 	require.Equal(t, codes.NotFound, status.Code(StatusError(err)))
@@ -39,11 +44,12 @@ func TestFileGetDistinguishesMissingFilesFromVirtualRoot(t *testing.T) {
 	// Trash is a persisted reserved identity, not a second virtual-root sentinel.
 	_, err = service.Get(ctx, &entity.GetFileRequest{Reference: ref(library.TrashFileID)})
 	require.Equal(t, codes.NotFound, status.Code(StatusError(err)))
-	require.NoError(t, fileops.Remove(api.exe, &entity.RemoveFilesRequest{Sources: []*entity.FileOperationRef{ref(file.ID)}},
+	require.NoError(t, files.Remove(api.exe, &entity.RemoveFilesRequest{Sources: []*entity.FileOperationRef{ref(file.ID)}},
 		fileOperationStream{context: ctx, send: func(*entity.FileOperationResult) error { return nil }}))
 	trash, err := listFiles(t, ctx, service, &entity.ListFilesRequest{Directory: ref(library.TrashFileID), Include: []entity.FilesInclude{entity.FilesInclude_FILES_INCLUDE_NAVIGATION}})
 	require.NoError(t, err)
 	require.EqualValues(t, library.TrashFileID, trash.Directory.Reference.GetFileId())
+	require.True(t, trash.Directory.GetInLibraryTrash())
 	require.Len(t, trash.Entries, 1)
 	checkpoint, err := listFiles(t, ctx, service, &entity.ListFilesRequest{Directory: trash.Entries[0].Reference})
 	require.NoError(t, err)
@@ -51,9 +57,11 @@ func TestFileGetDistinguishesMissingFilesFromVirtualRoot(t *testing.T) {
 	require.Equal(t, entity.EntryKind_ENTRY_KIND_DIRECTORY, checkpoint.Entries[0].Kind)
 
 	// Delete and Merge retain each File inside its own container beneath the checkpoint.
-	container, err := listFiles(t, ctx, service, &entity.ListFilesRequest{Directory: checkpoint.Entries[0].Reference})
+	container, err := listFiles(t, ctx, service, &entity.ListFilesRequest{Directory: checkpoint.Entries[0].Reference, Include: []entity.FilesInclude{entity.FilesInclude_FILES_INCLUDE_OPERATIONS}})
 	require.NoError(t, err)
 	require.Len(t, container.Entries, 1)
+	require.NotNil(t, container.Entries[0].InLibraryTrash)
+	require.True(t, container.Entries[0].GetInLibraryTrash())
 	require.Equal(t, file.ID, container.Entries[0].Reference.GetFileId())
 	require.Equal(t, file.Name, container.Entries[0].Name)
 }

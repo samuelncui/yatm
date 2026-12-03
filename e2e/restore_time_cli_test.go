@@ -15,15 +15,15 @@ import (
 
 func TestCLIRestoreRecordedTimePolicy(t *testing.T) {
 	// All business steps use production binaries; only source-file edits are fixture operations.
-	connection, root := startBinaryInstallation(t)
+	connection, root := startVolumeInstallation(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	source := new(entity.CreateLocationResponse)
 	cliResult(t, ctx, connection, source, "location", "create", "--name", "History", "--root", filepath.Join(root, "originals"))
 	target := new(entity.CreateLocationResponse)
 	cliResult(t, ctx, connection, target, "location", "create", "--name", "Restored", "--root", filepath.Join(root, "restore"), "--restore-target")
-	volume := new(entity.InitializeVolumeResponse)
-	cliResult(t, ctx, connection, volume, "volume", "initialize", filepath.Join(root, "volumes", "disk"), "--name", "History disk", "--type", "hdd")
+	volumeRoot := filepath.Join(root, "volumes", "disk")
+	var volume *entity.Media
 	entry := new(entity.FilesDetail)
 	var cutoff int64
 	var versionA, versionC, fileID, parentID, laterID int64
@@ -34,8 +34,7 @@ func TestCLIRestoreRecordedTimePolicy(t *testing.T) {
 		job := new(entity.CreateArchiveJobResponse)
 		cliResult(t, ctx, connection, job, "archive", "create", "--location", decimal(source.Location.Id)+":history.txt")
 		waitCLIJob(t, ctx, connection, job.Job.Id, true)
-		cliResult(t, ctx, connection, new(entity.WriteArchiveMediaResponse), "archive", "write", "volume", decimal(job.Job.Id), "--uuid", volume.Media.Identity)
-		waitCLIJob(t, ctx, connection, job.Job.Id, false)
+		volume = writeArchiveVolume(t, ctx, connection, job.Job.Id, volumeRoot, "History disk")
 		cliResult(t, ctx, connection, entry, "files", "get", "--location-id", decimal(source.Location.Id), "--path", "history.txt")
 		fileID, parentID = *entry.Entry.AssociatedFileId, entry.Organization.Parent.GetFileId()
 		versions := new(entity.ListFileVersionsResponse)
@@ -59,8 +58,7 @@ func TestCLIRestoreRecordedTimePolicy(t *testing.T) {
 	job := new(entity.CreateArchiveJobResponse)
 	cliResult(t, ctx, connection, job, "archive", "create", "--location", decimal(source.Location.Id)+":later.txt")
 	waitCLIJob(t, ctx, connection, job.Job.Id, true)
-	cliResult(t, ctx, connection, new(entity.WriteArchiveMediaResponse), "archive", "write", "volume", decimal(job.Job.Id), "--uuid", volume.Media.Identity)
-	waitCLIJob(t, ctx, connection, job.Job.Id, false)
+	writeArchiveVolume(t, ctx, connection, job.Job.Id, volumeRoot, "History disk")
 	cliResult(t, ctx, connection, entry, "files", "get", "--location-id", decimal(source.Location.Id), "--path", "later.txt")
 	laterID = *entry.Entry.AssociatedFileId
 	before := time.Unix(0, cutoff).UTC().Format(time.RFC3339Nano)
@@ -105,12 +103,12 @@ func TestCLIRestoreRecordedTimePolicy(t *testing.T) {
 		"--skip-unmatched-versions", "--target-location", decimal(target.Location.Id), "--directory", "dated")
 	waitCLIJob(t, ctx, connection, restored.Job.Id, true)
 	manifest := new(entity.ListRestoreJobFilesResponse)
-	cliResult(t, ctx, connection, manifest, "restore", "files", decimal(restored.Job.Id), "--media-id", decimal(volume.Media.Id))
+	cliResult(t, ctx, connection, manifest, "restore", "files", decimal(restored.Job.Id), "--media-id", decimal(volume.Id))
 	require.Len(t, manifest.Items, 1)
 	require.Equal(t, versionA, manifest.Items[0].File.FileVersionId)
 
 	// Confirm the frozen choice through actual CLI restore and output bytes.
-	cliResult(t, ctx, connection, new(entity.RestoreMediaResponse), "restore", "run", "volume", decimal(restored.Job.Id), "--uuid", volume.Media.Identity)
+	cliResult(t, ctx, connection, new(entity.RestoreMediaResponse), "restore", "run", "volume", decimal(restored.Job.Id), "--device", volumeDeviceOf(connection, volume.Identity))
 	waitCLIJob(t, ctx, connection, restored.Job.Id, false)
 	data, err := os.ReadFile(filepath.Join(root, "restore", "dated", "Unforged", "History", "history.txt"))
 	require.NoError(t, err)

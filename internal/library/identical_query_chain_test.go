@@ -38,10 +38,9 @@ func TestIdenticalLongTransitiveChain(t *testing.T) {
 	defer full.Close()
 	require.Equal(t, int64(1), full.GroupCount)
 	require.Equal(t, int64(length+1), full.AllRows)
-	groups, err := full.Groups("", 1)
-	require.NoError(t, err)
-	require.Len(t, groups.Groups, 1)
-	require.Equal(t, int64(length), groups.Groups[0].Count)
+	groups := identicalGroups(t, full)
+	require.Len(t, groups, 1)
+	require.Equal(t, int64(length), groups[0].Count)
 	rows, _, err := full.SortedRows(length, 1, true, entity.IdenticalSortKey_IDENTICAL_SORT_KEY_FILE_ID, entity.IdenticalSortOrder_IDENTICAL_SORT_ORDER_UNSPECIFIED)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
@@ -49,9 +48,9 @@ func TestIdenticalLongTransitiveChain(t *testing.T) {
 	targeted, err := lib.OpenIdenticalComponent(context.Background(), scope, files[length-1].ID)
 	require.NoError(t, err)
 	defer targeted.Close()
-	group, err := targeted.Group(groups.Groups[0].ID)
+	group, err := targeted.Group(groups[0].ID)
 	require.NoError(t, err)
-	require.Equal(t, groups.Groups[0], *group)
+	require.Equal(t, groups[0], *group)
 }
 
 func TestIdenticalDisconnectedGraphOracle(t *testing.T) {

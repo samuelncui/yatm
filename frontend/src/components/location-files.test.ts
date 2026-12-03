@@ -81,6 +81,10 @@ describe("Concurrent live directory reads", () => {
 });
 
 describe("Indexed selection adaptation", () => {
+  it("selects a Library file by the reported Library file ID, not the row ID", () => {
+    const selection = selectionForFile({ id: "row-1", name: "file", libraryFileID: 9n }, FileScope.ALL);
+    expect(selection.target).toEqual({ oneofKind: "library", library: { fileId: 9n } });
+  });
   it("preserves the physical binding and clones its selection", () => {
     const file = locatedFile({ id: "7", name: "logical.txt" }, 4n, "directory/physical.txt");
     const selection = selectionForFile(file, FileScope.SAVED);
@@ -88,6 +92,7 @@ describe("Indexed selection adaptation", () => {
     expect(selection).not.toBe(file.originSelection);
   });
   it("does not silently reinterpret malformed physical rows as Library selections", () => {
+    expect(() => selectionForFile({ id: "7", name: "file" }, FileScope.ALL)).toThrow("no Library file");
     expect(() => selectionForFile({ id: "7", name: "file", physicalLocationID: "4" }, FileScope.ALL)).toThrow("no live selection");
     expect(() => selectionForFile({ id: "7", name: "file", originSelection: { locationId: "4" } }, FileScope.ALL)).toThrow("invalid selection");
   });

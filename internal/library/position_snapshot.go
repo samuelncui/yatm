@@ -33,3 +33,18 @@ func (l *Library) SnapshotMediaPositions(ctx context.Context, mediaID int64, yie
 		}
 	})
 }
+
+// ReadMediaPositions returns the regular-file Positions of one Media by ID, which a caller reads in
+// bounded pages of IDs it already holds.
+func (l *Library) ReadMediaPositions(ctx context.Context, mediaID int64, ids []int64) (map[int64]*Position, error) {
+	var positions []*Position
+	if err := l.readDB().WithContext(ctx).Where("media_id = ? AND is_dir = ? AND id IN ?", mediaID, false, ids).
+		Find(&positions).Error; err != nil {
+		return nil, fmt.Errorf("read Media positions failed, media_id=%d, %w", mediaID, err)
+	}
+	byID := make(map[int64]*Position, len(positions))
+	for _, position := range positions {
+		byID[position.ID] = position
+	}
+	return byID, nil
+}

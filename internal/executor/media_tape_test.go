@@ -9,8 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/yatm/entity"
-	mediapkg "github.com/samuelncui/yatm/internal/media"
+	devicepkg "github.com/samuelncui/yatm/internal/device"
 	"github.com/stretchr/testify/require"
 )
 
@@ -27,14 +26,14 @@ func TestCancelledTapeMountCompletesPhysicalRelease(t *testing.T) {
 			}
 			require.NoError(t, os.WriteFile(unmount, []byte(fmt.Sprintf("#!/bin/sh\nprintf done > \"$TAPE_DIR/released\"\nexit %d\n", exit)), 0o755))
 			device := "fixture-device"
-			exe := New(nil, nil, []string{device}, Paths{}, Scripts{Mount: mount, Umount: unmount}, nil)
+			exe := New(nil, nil, nil, []string{device}, Paths{}, Scripts{Tapes: devicepkg.TapeScripts{Mount: mount, Umount: unmount}}, nil)
 			require.NoError(t, exe.beginAttempt(1, func(error) {}))
 			require.NoError(t, exe.AcquireTapeDevice(context.Background(), 1, device, nil))
-			backend := exe.newMediaBackend(1, nil, nil).(*mediaBackend)
+			backend := exe.newAttemptFixture(1, nil, nil)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			done := make(chan error, 1)
-			go func() { _, err := backend.mountTape(ctx, device, root); done <- err }()
+			go func() { _, err := mustTape(t, backend, device).Mount(ctx, root); done <- err }()
 			require.Eventually(t, func() bool { _, err := os.Stat(filepath.Join(root, "mounted")); return err == nil }, 5*time.Second, time.Millisecond)
 			point, err := os.ReadFile(filepath.Join(root, "mounted"))
 			require.NoError(t, err)
@@ -63,43 +62,11 @@ func TestCancelledTapeMountCompletesPhysicalRelease(t *testing.T) {
 	}
 }
 
-func TestWaitForTapeIndexAcceptsDelayedCapture(t *testing.T) {
-	filename := filepath.Join(t.TempDir(), "ABC001.schema")
-	written := make(chan error, 1)
-	go func() {
-		time.Sleep(50 * time.Millisecond)
-		written <- os.WriteFile(filename, []byte("index"), 0o600)
-	}()
-	require.NoError(t, waitForTapeIndex(context.Background(), filename))
-	require.NoError(t, <-written)
-}
-
-func TestVolumeSessionsRejectSymlinkPaths(t *testing.T) {
-	root := t.TempDir()
-	outside := t.TempDir()
-	volume, err := mediapkg.InitializeVolume(root, &entity.VolumeMediaProfile{
-		Type: entity.VolumeType_VOLUME_TYPE_HDD,
-	})
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(outside, "source.txt"), []byte("source"), 0o644))
-	require.NoError(t, os.Symlink(outside, filepath.Join(root, "linked")))
-
-	read := &volumeReadSession{volume: volume}
-	_, err = read.Source(mediapkg.ReadRequest{Path: "linked/source.txt"})
-	require.ErrorContains(t, err, "contains a symlink")
-
-	write := &volumeWriteSession{
-		volume: volume, pathPrefix: "", available: 1 << 20,
-	}
-	_, err = write.Target("linked/target.txt", 6)
-	require.ErrorContains(t, err, "contains a symlink")
-}
-
 func TestMediaLeaseLivesUntilAttemptEnds(t *testing.T) {
-	exe := New(nil, nil, []string{"/dev/nst0"}, Paths{}, Scripts{}, nil)
+	exe := New(nil, nil, nil, []string{"/dev/nst0"}, Paths{}, Scripts{}, nil)
 	require.NoError(t, exe.beginAttempt(1, func(error) {}))
 	require.NoError(t, exe.beginAttempt(2, func(error) {}))
-	require.NoError(t, exe.AcquireVolume(context.Background(), 1, "volume-id", nil))
+	require.NoError(t, acquireTestVolume(exe, context.Background(), 1, "volume-id", nil))
 	require.NoError(t, exe.AcquireTapeDevice(context.Background(), 1, "/dev/nst0", nil))
 	require.Empty(t, exe.ListAvailableDevices())
 
@@ -107,7 +74,7 @@ func TestMediaLeaseLivesUntilAttemptEnds(t *testing.T) {
 	acquired := make(chan error, 1)
 	waited := make(chan struct{})
 	go func() {
-		acquired <- exe.AcquireVolume(context.Background(), 2, "volume-id", func() { close(waited) })
+		acquired <- acquireTestVolume(exe, context.Background(), 2, "volume-id", func() { close(waited) })
 	}()
 	select {
 	case <-waited:
@@ -131,64 +98,4 @@ func TestMediaLeaseLivesUntilAttemptEnds(t *testing.T) {
 	require.NoError(t, exe.AcquireTapeDevice(context.Background(), 2, "/dev/nst0", nil))
 	exe.endAttempt(2)
 	require.Equal(t, []string{"/dev/nst0"}, exe.ListAvailableDevices())
-}
-
-func TestTapeFinalizeStopsAfterUnmountFailureAndKeepsDeviceUnavailable(t *testing.T) {
-	// A leased Tape with failed unmount has no usable physical result.
-	ctx := context.Background()
-	unmount := filepath.Join(t.TempDir(), "unmount")
-	require.NoError(t, os.WriteFile(unmount, []byte("#!/bin/sh\nexit 1\n"), 0o755))
-	device := "/dev/nst0"
-	exe := New(nil, nil, []string{device}, Paths{}, Scripts{Umount: unmount}, nil)
-	require.NoError(t, exe.beginAttempt(1, func(error) {}))
-	require.NoError(t, exe.AcquireTapeDevice(context.Background(), 1, device, nil))
-	backend := exe.newMediaBackend(1, nil, nil).(*mediaBackend)
-	indexPath := filepath.Join(t.TempDir(), "ABC001.schema")
-	require.NoError(t, os.WriteFile(indexPath, []byte("invalid index"), 0o600))
-	session := &tapeWriteSession{
-		backend: backend, device: device,
-		mountPoint: t.TempDir(), tapeDir: t.TempDir(), indexPath: indexPath,
-		pathPrefix: ".", recycleKey: func() {},
-	}
-
-	// A failed normal unmount invalidates the attempt without waiting for or parsing an Index.
-	result, err := session.Finalize(ctx, mediapkg.ErrTargetNoSpace)
-	require.Nil(t, result)
-	require.ErrorIs(t, err, mediapkg.ErrFinalizeUnusable)
-	require.ErrorContains(t, err, "unmount Tape failed")
-	require.NotContains(t, err.Error(), "LTFS index")
-
-	// Ending the attempt keeps the uncertain physical device unavailable for later work.
-	exe.endAttempt(1)
-	require.Empty(t, exe.ListAvailableDevices())
-}
-
-func TestTapeFinalizeReturnsInvalidPostUnmountIndexForArchiveValidation(t *testing.T) {
-	// A post-unmount Index remains a physical stream for Archive to validate against its manifest.
-	ctx := context.Background()
-	tapeDir := t.TempDir()
-	unmount := filepath.Join(t.TempDir(), "unmount")
-	require.NoError(t, os.WriteFile(unmount, []byte(
-		"#!/bin/sh\ntest \"$DEVICE\" = \"/dev/nst0\"\nprintf 'invalid index\\n' > \"$TAPE_DIR/ABC001.schema\"\n",
-	), 0o755))
-	device := "/dev/nst0"
-	exe := New(nil, nil, []string{device}, Paths{}, Scripts{Umount: unmount}, nil)
-	require.NoError(t, exe.beginAttempt(1, func(error) {}))
-	require.NoError(t, exe.AcquireTapeDevice(context.Background(), 1, device, nil))
-	backend := exe.newMediaBackend(1, nil, nil).(*mediaBackend)
-	session := &tapeWriteSession{
-		backend: backend, barcode: "ABC001", device: device,
-		mountPoint: t.TempDir(), tapeDir: tapeDir, indexPath: filepath.Join(tapeDir, "ABC001.schema"),
-		pathPrefix: ".", recycleKey: func() {},
-	}
-
-	// Finalization exposes the bounded post-unmount Index for Archive to validate before publication.
-	result, err := session.Finalize(ctx, nil)
-	require.NoError(t, err)
-	require.NotNil(t, result)
-	require.NotNil(t, result.Inventory)
-	err = result.Inventory(ctx, func(*mediapkg.CompletedFile) error { return nil })
-	require.ErrorContains(t, err, "parse LTFS index failed")
-	exe.endAttempt(1)
-	require.Equal(t, []string{device}, exe.ListAvailableDevices())
 }

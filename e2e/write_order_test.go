@@ -27,13 +27,13 @@ func requireTapeWriteOrder(
 	for _, item := range items {
 		position := positions[item.File.TargetPath]
 		require.NotNil(t, position, item.File.TargetPath)
-		if len(position.StorageOrder) == 0 {
+		if len(position.StorageOrder()) == 0 {
 			continue
 		}
-		partition := position.StorageOrder[0]
+		partition := position.StorageOrder()[0]
 		expected[partition] = append(expected[partition], item.File.TargetPath)
 		physical[partition] = append(physical[partition], orderedFile{
-			path: item.File.TargetPath, order: position.StorageOrder,
+			path: item.File.TargetPath, order: position.StorageOrder(),
 		})
 	}
 

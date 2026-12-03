@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/dataformat"
 	"github.com/samuelncui/yatm/internal/resource"
 	"gorm.io/gorm"
@@ -84,4 +85,21 @@ func (e *Executor) openStateDB(jobID int64) (*gorm.DB, func(), error) {
 
 func (e *Executor) stateDBPath(jobID int64) string {
 	return filepath.Join(e.jobWorkPath(jobID), "state.db")
+}
+
+// UpdateJobStatus moves the Job record's status and checkpoint from one state to another inside
+// the caller's transaction, in the same order as Executor.UpdateJobStatus; a record in any other
+// state is left unchanged.
+func UpdateJobStatus(tx *gorm.DB, from, to entity.JobStatus) error {
+	return tx.Model(&JobRecord{}).Where("id = ? AND status = ?", singletonJobID, from).
+		Updates(map[string]any{"status": to, "checkpoint": to}).Error
+}
+
+// ReadJobStatus returns the committed status of the Job record in a Job state database.
+func ReadJobStatus(ctx context.Context, db *gorm.DB) (entity.JobStatus, error) {
+	record := new(JobRecord)
+	if err := db.WithContext(ctx).First(record, singletonJobID).Error; err != nil {
+		return entity.JobStatus_JOB_STATUS_UNSPECIFIED, err
+	}
+	return record.Status, nil
 }

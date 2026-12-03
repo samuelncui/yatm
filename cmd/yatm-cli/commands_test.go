@@ -27,14 +27,12 @@ func TestHelpUsesExecutableName(t *testing.T) {
 type stubService struct {
 	entity.UnimplementedMediaServiceServer
 	entity.UnimplementedLibraryServiceServer
-	mediaList        func(context.Context, *entity.ListMediaRequest) (*entity.ListMediaResponse, error)
-	mediaInspect     func(context.Context, *entity.InspectMediaRequest) (*entity.InspectMediaResponse, error)
-	mediaDelete      func(context.Context, *entity.DeleteMediaRequest) (*entity.DeleteMediaResponse, error)
-	volumeInitialize func(context.Context, *entity.InitializeVolumeRequest) (*entity.InitializeVolumeResponse, error)
-	volumeRegister   func(context.Context, *entity.RegisterVolumeRequest) (*entity.RegisterVolumeResponse, error)
-	deviceList       func(context.Context, *entity.ListDevicesRequest) (*entity.ListDevicesResponse, error)
-	deviceInspect    func(context.Context, *entity.InspectDeviceRequest) (*entity.InspectDeviceResponse, error)
-	libraryTrim      func(context.Context, *entity.TrimLibraryRequest) (*entity.TrimLibraryResponse, error)
+	mediaList     func(context.Context, *entity.ListMediaRequest) (*entity.ListMediaResponse, error)
+	mediaInspect  func(context.Context, *entity.InspectMediaRequest) (*entity.InspectMediaResponse, error)
+	mediaDelete   func(context.Context, *entity.DeleteMediaRequest) (*entity.DeleteMediaResponse, error)
+	deviceList    func(context.Context, *entity.ListDevicesRequest) (*entity.ListDevicesResponse, error)
+	deviceInspect func(context.Context, *entity.InspectDeviceRequest) (*entity.InspectDeviceResponse, error)
+	libraryTrim   func(context.Context, *entity.TrimLibraryRequest) (*entity.TrimLibraryResponse, error)
 }
 
 func (s *stubService) List(
@@ -65,26 +63,6 @@ func (s *stubService) Delete(
 		return s.mediaDelete(ctx, request)
 	}
 	return &entity.DeleteMediaResponse{}, nil
-}
-
-func (s *stubService) InitializeVolume(
-	ctx context.Context,
-	request *entity.InitializeVolumeRequest,
-) (*entity.InitializeVolumeResponse, error) {
-	if s.volumeInitialize != nil {
-		return s.volumeInitialize(ctx, request)
-	}
-	return &entity.InitializeVolumeResponse{}, nil
-}
-
-func (s *stubService) RegisterVolume(
-	ctx context.Context,
-	request *entity.RegisterVolumeRequest,
-) (*entity.RegisterVolumeResponse, error) {
-	if s.volumeRegister != nil {
-		return s.volumeRegister(ctx, request)
-	}
-	return &entity.RegisterVolumeResponse{}, nil
 }
 
 func (s *stubService) ListDevices(
@@ -237,7 +215,7 @@ func TestListPaginationRequests(t *testing.T) {
 	// Execute one bounded page request for each shape.
 	commands := [][]string{
 		{"media", "list", "--kind", "volume", "--limit", "5", "--offset", "2"},
-		{"job", "list", "--limit", "4", "--before-id", "99", "--snapshot-revision", "12", "--location-id", "7", "--media-id", "8"},
+		{"job", "list", "--limit", "4", "--before-id", "99", "--snapshot-revision", "12"},
 		{"job", "changes", "--after-revision", "10", "--limit", "3"},
 		{"scan", "results", "8", "--limit", "6", "--cursor", "9", "--order", "desc", "--include-total"},
 	}
@@ -251,8 +229,6 @@ func TestListPaginationRequests(t *testing.T) {
 	require.Equal(t, int64(5), *mediaRequest.GetList().Limit)
 	require.Equal(t, int64(2), *mediaRequest.GetList().Offset)
 	require.Len(t, jobRequests, 2)
-	require.EqualValues(t, 7, jobRequests[0].Filter.GetLocationId())
-	require.EqualValues(t, 8, jobRequests[0].Filter.GetMediaId())
 	require.Equal(t, int64(4), *jobRequests[0].Filter.Limit)
 	require.Equal(t, int64(99), *jobRequests[0].Filter.BeforeId)
 	require.Equal(t, int64(12), *jobRequests[0].Filter.SnapshotRevision)
@@ -265,26 +241,10 @@ func TestListPaginationRequests(t *testing.T) {
 	require.True(t, scanRequest.GetIncludeTotal())
 }
 
-func TestVolumeAndTapeDeviceCommands(t *testing.T) {
-	// Capture both Volume mutations and retain configured Tape devices regardless of availability.
-	var initialized *entity.InitializeVolumeRequest
-	var registered *entity.RegisterVolumeRequest
+func TestTapeDeviceCommands(t *testing.T) {
+	// Retain configured Tape and Disc devices regardless of availability.
 	server, _ := newGRPCWebTestServer(t, func(server *grpc.Server) {
 		registerTestServices(server, &stubService{
-			volumeInitialize: func(
-				_ context.Context,
-				request *entity.InitializeVolumeRequest,
-			) (*entity.InitializeVolumeResponse, error) {
-				initialized = proto.Clone(request).(*entity.InitializeVolumeRequest)
-				return &entity.InitializeVolumeResponse{}, nil
-			},
-			volumeRegister: func(
-				_ context.Context,
-				request *entity.RegisterVolumeRequest,
-			) (*entity.RegisterVolumeResponse, error) {
-				registered = proto.Clone(request).(*entity.RegisterVolumeRequest)
-				return &entity.RegisterVolumeResponse{}, nil
-			},
 			deviceList: func(
 				context.Context,
 				*entity.ListDevicesRequest,
@@ -292,41 +252,83 @@ func TestVolumeAndTapeDeviceCommands(t *testing.T) {
 				return &entity.ListDevicesResponse{Devices: []*entity.DeviceSummary{
 					{Device: "/dev/nst0", Kind: entity.DeviceKind_DEVICE_KIND_TAPE},
 					{Device: "/dev/nst1", Kind: entity.DeviceKind_DEVICE_KIND_TAPE, Busy: true, Detail: "Archive owns the device"},
-				}}, nil
+					{Device: "/dev/sr0", Kind: entity.DeviceKind_DEVICE_KIND_DISC},
+					{Device: "/dev/disk/by-id/ata-A", Kind: entity.DeviceKind_DEVICE_KIND_VOLUME, State: entity.DeviceState_DEVICE_STATE_MOUNTED_ELSEWHERE,
+						CapacityBytes: 8 << 40, Detail: "mounted at /mnt/a"},
+				}, ScriptGroups: []*entity.ScriptGroup{{Name: "ext4", Types: []string{"HDD"}, CanFormat: true}}}, nil
 			},
 		})
 	}, nil, nil)
 
-	// Initialize the mounted server path with its immutable Volume profile.
-	exit, _, stderr := executeTestCLI(
-		server.URL,
-		"",
-		"volume", "initialize", "/srv/volumes/disk-a",
-		"--name", "Disk A", "--type", "hm-smr", "--serial-number", "SER-7",
-	)
-	require.Equal(t, exitSuccess, exit, stderr)
-	require.Equal(t, "/srv/volumes/disk-a", initialized.MountPoint)
-	require.Equal(t, "Disk A", initialized.Name)
-	require.Equal(t, "SER-7", initialized.Profile.SerialNumber)
-	require.Equal(t, entity.VolumeType_VOLUME_TYPE_HM_SMR, initialized.Profile.Type)
-
-	// Register the same server path and preserve its user-facing name.
-	exit, _, stderr = executeTestCLI(
-		server.URL,
-		"",
-		"volume", "register", "/srv/volumes/disk-a", "--name", "Disk A",
-	)
-	require.Equal(t, exitSuccess, exit, stderr)
-	require.Equal(t, "/srv/volumes/disk-a", registered.MountPoint)
-	require.Equal(t, "Disk A", registered.Name)
-
 	// Return configured Tape devices and their independent availability as ProtoJSON.
-	exit, stdout, stderr := executeTestCLI(server.URL, "", "tape", "device", "list")
+	exit, stdout, stderr := executeTestCLI(server.URL, "", "device", "list")
 	require.Equal(t, exitSuccess, exit, stderr)
 	require.JSONEq(t, `{"devices":[
 		{"device":"/dev/nst0","kind":"DEVICE_KIND_TAPE"},
-		{"device":"/dev/nst1","kind":"DEVICE_KIND_TAPE","busy":true,"detail":"Archive owns the device"}
-	]}`, stdout)
+		{"device":"/dev/nst1","kind":"DEVICE_KIND_TAPE","busy":true,"detail":"Archive owns the device"},
+		{"device":"/dev/sr0","kind":"DEVICE_KIND_DISC"},
+		{"device":"/dev/disk/by-id/ata-A","kind":"DEVICE_KIND_VOLUME","state":"DEVICE_STATE_MOUNTED_ELSEWHERE","capacity_bytes":"8796093022208","detail":"mounted at /mnt/a"}
+	],"script_groups":[{"name":"ext4","types":["HDD"],"can_format":true}]}`, stdout)
+}
+
+func TestMediaInspectDiscSendsTheDeviceTarget(t *testing.T) {
+	var target *entity.InspectMediaRequest
+	server, _ := newGRPCWebTestServer(t, func(server *grpc.Server) {
+		registerTestServices(server, &stubService{mediaInspect: func(
+			_ context.Context, request *entity.InspectMediaRequest,
+		) (*entity.InspectMediaResponse, error) {
+			target = request
+			return &entity.InspectMediaResponse{Identity: "4f1c0a2b3c4d5e6f", Profile: entity.NewDiscProfile("PHOTOS")}, nil
+		}})
+	}, nil, nil)
+
+	// The device name is trimmed and the facts print as ProtoJSON.
+	exit, stdout, stderr := executeTestCLI(server.URL, "", "media", "inspect", "disc", "--device", " /dev/sr0 ")
+	require.Equal(t, exitSuccess, exit, stderr)
+	require.Equal(t, "/dev/sr0", target.Device)
+	require.Equal(t, entity.MediaKind_MEDIA_KIND_DISC, target.Kind)
+	require.JSONEq(t, `{"identity":"4f1c0a2b3c4d5e6f","profile":{"label":"PHOTOS","disc":{}}}`, stdout)
+
+	// A missing or blank device is a usage error before any request.
+	target = nil
+	exit, _, _ = executeTestCLI(server.URL, "", "media", "inspect", "disc")
+	require.Equal(t, exitUsage, exit)
+	exit, _, _ = executeTestCLI(server.URL, "", "media", "inspect", "disc", "--device", "  ")
+	require.Equal(t, exitUsage, exit)
+	require.Nil(t, target)
+}
+
+func TestMediaInspectVolumeSendsTheHardDisk(t *testing.T) {
+	var target *entity.InspectMediaRequest
+	server, _ := newGRPCWebTestServer(t, func(server *grpc.Server) {
+		registerTestServices(server, &stubService{mediaInspect: func(
+			_ context.Context, request *entity.InspectMediaRequest,
+		) (*entity.InspectMediaResponse, error) {
+			target = request
+			return &entity.InspectMediaResponse{
+				Identity: "8d1f", Profile: &entity.MediaProfile{Type: "HDD", SerialNumber: "S1", Label: "archive"},
+				RecommendedScriptGroup: "ext4",
+				Signatures:             []*entity.DiskSignature{{Type: "ext4", Uuid: "1111-2222", Label: "OLD", Offset: "0x438"}},
+			}, nil
+		}})
+	}, nil, nil)
+
+	// The device is trimmed; the identified profile and the recommended Script group print as ProtoJSON.
+	exit, stdout, stderr := executeTestCLI(server.URL, "", "media", "inspect", "volume", "--device", " /dev/disk/by-id/ata-A ")
+	require.Equal(t, exitSuccess, exit, stderr)
+	require.Equal(t, "/dev/disk/by-id/ata-A", target.Device)
+	require.Equal(t, entity.MediaKind_MEDIA_KIND_VOLUME, target.Kind)
+	require.JSONEq(t, `{"identity":"8d1f","profile":{"type":"HDD","serial_number":"S1","label":"archive"},"recommended_script_group":"ext4","signatures":[{"type":"ext4","uuid":"1111-2222","label":"OLD","offset":"0x438"}]}`, stdout)
+
+	// The removed --uuid selector, a missing device and a blank device send nothing.
+	target = nil
+	exit, _, _ = executeTestCLI(server.URL, "", "media", "inspect", "volume", "--uuid", "x")
+	require.Equal(t, exitUsage, exit)
+	exit, _, _ = executeTestCLI(server.URL, "", "media", "inspect", "volume")
+	require.Equal(t, exitUsage, exit)
+	exit, _, _ = executeTestCLI(server.URL, "", "media", "inspect", "volume", "--device", "  ")
+	require.Equal(t, exitUsage, exit)
+	require.Nil(t, target)
 }
 
 func TestRPCErrorUsesConnectCode(t *testing.T) {
@@ -347,25 +349,6 @@ func TestRPCErrorUsesConnectCode(t *testing.T) {
 	var output errorOutput
 	require.NoError(t, json.Unmarshal([]byte(stderr), &output))
 	require.Equal(t, "not_found", output.Code)
-}
-
-func TestJobLogReturnsTextAndNextOffset(t *testing.T) {
-	// Serve a bounded binary log page and capture the requested byte offset.
-	server, _ := newGRPCWebTestServer(t, func(server *grpc.Server) {
-		entity.RegisterJobServiceServer(server, &stubJobService{getLog: func(
-			_ context.Context,
-			request *entity.GetJobLogRequest,
-		) (*entity.GetJobLogResponse, error) {
-			require.NotNil(t, request.Offset)
-			require.Equal(t, int64(4), *request.Offset)
-			return &entity.GetJobLogResponse{Logs: []byte("next line\n"), Offset: 14}, nil
-		}})
-	}, nil, nil)
-
-	// Expose log bytes as text and keep the next offset string-safe for agents.
-	exit, stdout, stderr := executeTestCLI(server.URL, "", "job", "log", "7", "--offset", "4")
-	require.Equal(t, exitSuccess, exit, stderr)
-	require.JSONEq(t, `{"logs":"next line\n","offset":"14"}`, stdout)
 }
 
 func TestInvalidArgumentsReturnUsageExit(t *testing.T) {
@@ -395,4 +378,10 @@ func TestInvalidArgumentsReturnUsageExit(t *testing.T) {
 func registerTestServices(server *grpc.Server, service *stubService) {
 	entity.RegisterMediaServiceServer(server, service)
 	entity.RegisterLibraryServiceServer(server, service)
+}
+
+func TestMediaKindsMapsEveryChoice(t *testing.T) {
+	require.Equal(t, []entity.MediaKind{
+		entity.MediaKind_MEDIA_KIND_TAPE, entity.MediaKind_MEDIA_KIND_VOLUME, entity.MediaKind_MEDIA_KIND_DISC,
+	}, mediaKinds([]string{"tape", "volume", "disc"}))
 }

@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/library"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -53,9 +52,9 @@ func TestChooseOutputUsesPathIndexAndPreservesCollisions(t *testing.T) {
 		id := pending[index].ItemID
 		want := desired
 		if index == 1 {
-			want = library.RestoredName(desired, id)
+			want = entity.NumberedName(desired, 1)
 		}
-		target, err := runner.chooseOutput(ctx, id, desired, nil)
+		target, err := runner.chooseOutput(ctx, id, desired, nil, nil)
 		require.NoError(t, err)
 		require.Equal(t, want, target)
 		require.NoFileExists(t, filepath.Join(exe.Paths().Target, target), "preparation never touches the destination")
@@ -69,5 +68,13 @@ func TestChooseOutputUsesPathIndexAndPreservesCollisions(t *testing.T) {
 		require.Contains(t, fmt.Sprint(plan), "COVERING INDEX idx_restore_file_path")
 		require.NotContains(t, fmt.Sprint(plan), "SCAN files")
 	}
+
+	// A shared numbering record keeps only the paths whose numbering moved past the plain name.
+	numbers := make(map[string]int)
+	for index, desired := range []string{"available.txt", "collision.txt"} {
+		_, err := runner.chooseOutput(ctx, pending[index].ItemID, desired, numbers, nil)
+		require.NoError(t, err)
+	}
+	require.Equal(t, map[string]int{"collision.txt": 1}, numbers)
 	require.Error(t, entity.ValidateRelativePath(""), "manifest admission rejects an empty desired path")
 }

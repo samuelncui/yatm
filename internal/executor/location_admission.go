@@ -1,13 +1,12 @@
 package executor
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"os"
 	"sort"
 
-	"github.com/samuelncui/acp"
+	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor/observation"
 	"github.com/samuelncui/yatm/internal/library"
@@ -93,17 +92,15 @@ func (e *Executor) AdmitLocationEntries(ctx context.Context, refs []*entity.Loca
 	return results, nil
 }
 
-func cachedObservedContent(name string, size, mtimeNS int64) (hash, signature []byte, err error) {
+func cachedObservedContent(name string, size, mtimeNS int64) ([]byte, error) {
 	// Disposable cache errors and facts outside the existing observation remain misses.
-	cached, valid, _ := acp.ReadCachedSignature(name)
+	cached, valid, _ := signature.ReadCached(name)
 	if !valid || cached.Size != size || cached.MtimeNS != mtimeNS {
-		return nil, nil, nil
+		return nil, nil
 	}
 
 	// Each observation owns its bytes; deriving a content identity still reports real errors.
-	hash = append([]byte(nil), cached.SHA256[:]...)
-	signature, err = library.NewFileSignature(hash, size)
-	return hash, signature, err
+	return entity.NewFileSignature(cached.SHA256[:], size)
 }
 
 func (e *Executor) absentAdmissionPath(location *library.Location, old *library.FileLocation) bool {
@@ -118,9 +115,8 @@ func (e *Executor) absentAdmissionPath(location *library.Location, old *library.
 	return err == nil
 }
 
-func preserveObservedSignature(observation *library.ObservedEntry, previous *library.FileLocation) {
-	// A valid cache may reproduce content hashes, but must not recode a known opaque signature.
-	if len(observation.Hash) != 0 && len(previous.Signature) != 0 && observation.Size == previous.Size && bytes.Equal(observation.Hash, previous.Hash) {
-		observation.Signature = previous.Signature
-	}
+// signatureHash is the SHA-256 a version-1 signature names; nil for any other signature.
+func signatureHash(signature []byte) []byte {
+	hash, _ := entity.SignatureSHA256(signature)
+	return hash
 }

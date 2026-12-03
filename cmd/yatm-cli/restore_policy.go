@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/dataformat"
 )
 
 type restorePolicyOptions struct {
@@ -35,7 +34,7 @@ func (o restorePolicyOptions) policy(restore bool) (*entity.RestoreVersionPolicy
 	if value.IsZero() {
 		return nil, usageError(fmt.Errorf("before timestamp is outside the signed Unix nanosecond range"))
 	}
-	stamp, err := dataformat.Nanoseconds(value)
+	stamp, err := entity.Nanoseconds(value)
 	if err != nil {
 		return nil, usageError(fmt.Errorf("invalid before timestamp: %w", err))
 	}

@@ -15,7 +15,7 @@ import (
 
 func TestMatchingUsesCompleteOrderedRounds(t *testing.T) {
 	// Deliberately disagreeing evidence distinguishes priority from identity proof.
-	native := Evidence{NativeScope: "executor/filesystem", NativeKey: []byte{1}, BirthNS: 7, Generation: 2}
+	native := Evidence{Scope: "executor/filesystem", Key: []byte{1}, BirthNS: 7, Generation: 2}
 	cases := []struct {
 		name  string
 		old   []Original
@@ -35,9 +35,9 @@ func TestMatchingUsesCompleteOrderedRounds(t *testing.T) {
 		{"native candidates use path order", []Original{{FileID: 9, Evidence: native}, {FileID: 2, Evidence: native}},
 			[]Item{{Path: "z", Evidence: native}, {Path: "a", Evidence: native}, {Path: "b", Evidence: native}}, map[string]int64{"a": 2, "b": 9, "z": 0}},
 		{"native namespace birth and generation are checked", []Original{{FileID: 1, Evidence: native}},
-			[]Item{{Path: "scope", Evidence: Evidence{NativeScope: "other", NativeKey: native.NativeKey, BirthNS: 7, Generation: 2}},
-				{Path: "birth", Evidence: Evidence{NativeScope: native.NativeScope, NativeKey: native.NativeKey, BirthNS: 8, Generation: 2}},
-				{Path: "generation", Evidence: Evidence{NativeScope: native.NativeScope, NativeKey: native.NativeKey, BirthNS: 7, Generation: 3}}},
+			[]Item{{Path: "scope", Evidence: Evidence{Scope: "other", Key: native.Key, BirthNS: 7, Generation: 2}},
+				{Path: "birth", Evidence: Evidence{Scope: native.Scope, Key: native.Key, BirthNS: 8, Generation: 2}},
+				{Path: "generation", Evidence: Evidence{Scope: native.Scope, Key: native.Key, BirthNS: 7, Generation: 3}}},
 			map[string]int64{"scope": 0, "birth": 0, "generation": 0}},
 		{"removed entries cannot be claimed", []Original{{FileID: 1, Path: "gone", Signature: []byte("a")}},
 			[]Item{{Path: "gone", Change: entity.ScanChange_SCAN_CHANGE_REMOVED, Signature: []byte("a")}}, map[string]int64{"gone": 0}},

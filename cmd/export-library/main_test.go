@@ -142,14 +142,14 @@ func TestExportLibrarySelectionsRoundTrip(t *testing.T) {
 	// A Media export must preserve both Tape and Volume identities and their Positions.
 	media := []*library.Media{
 		{ID: 7, Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: "ABC007",
-			Profile: (&entity.TapeMediaProfile{Format: library.TapeFormatLTFSV1}).Pack()},
+			Profile: entity.NewTapeProfile(nil, "")},
 		{ID: 8, Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: "11111111-1111-1111-1111-111111111111",
-			Profile: (&entity.VolumeMediaProfile{Type: entity.VolumeType_VOLUME_TYPE_HDD}).Pack()},
+			Profile: entity.NewVolumeProfile("", false)},
 	}
 	require.NoError(t, db.Create(&media).Error)
 	for _, medium := range media {
 		require.NoError(t, db.Create(&library.Position{
-			ID: medium.ID, MediaID: medium.ID, Path: "saved.txt", Mode: 0644, Size: 7,
+			ID: medium.ID, MediaID: medium.ID, Path: "saved.txt", FileDetail: &entity.PositionFile{Mode: 0644}, Size: 7,
 		}).Error)
 	}
 

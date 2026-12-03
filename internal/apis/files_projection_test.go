@@ -61,8 +61,8 @@ func TestLocationListQueryCostIsPageBatched(t *testing.T) {
 		require.NoError(t, lib.SaveFile(ctx, file))
 		require.NoError(t, db.Create(&library.FileLocation{FileID: file.ID, LocationID: location.ID, Path: name, Size: info.Size(), Mode: uint32(info.Mode()), MtimeNS: info.ModTime().UnixNano()}).Error)
 	}
-	exe := executor.New(db, lib, nil, executor.Paths{Access: []executor.AccessRange{{Root: root}}, Work: filepath.Join(root, "work")}, executor.Scripts{}, nil)
-	service := &filesService{api: New(lib, exe)}
+	exe := executor.New(db, lib, nil, nil, executor.Paths{Access: []executor.AccessRange{{Root: root}}, Work: filepath.Join(root, "work")}, executor.Scripts{}, nil)
+	service := &filesService{api: New(lib, exe, nil)}
 	directory := &entity.FileOperationRef{Target: &entity.FileOperationRef_Location{Location: &entity.LocationEntryRef{LocationId: location.ID}}}
 	trace := &filesQueryLog{Interface: logger.Discard}
 	db.Logger = trace

@@ -16,7 +16,7 @@ type restoreCreateCommand struct {
 	TargetLocation         int64  `long:"target-location" required:"yes" description:"Confirmed destination Location ID"`
 	Directory              string `long:"directory" description:"Destination subdirectory relative to the Location root"`
 	AllowDamagedCopies     bool   `long:"allow-damaged-copies" description:"Permit damaged copies and retain completely read mismatched output without linking"`
-	NoSourceSignatureCache bool   `long:"no-source-signature-cache" description:"Do not write the signature cache onto the Media files this Job reads, such as the files of an LTFS Tape"`
+	NoSourceSignatureCache bool   `long:"no-source-signature-cache" description:"Do not write the signature cache onto the Volume files this Job reads; a Restore never changes a Tape or Disc"`
 	NoTargetSignatureCache bool   `long:"no-target-signature-cache" description:"Do not write the signature cache onto restored files"`
 	Args                   struct {
 		IDs []int64 `positional-arg-name:"VERSION_ID"`
@@ -39,15 +39,21 @@ type restoreFilesCommand struct {
 }
 
 type restoreRunVolumeCommand struct {
-	runtime *runtime
-	UUID    string     `long:"uuid" required:"yes" description:"Mounted Volume UUID"`
-	Args    fileIDArgs `positional-args:"yes"`
+	runtime     *runtime
+	Device      string     `long:"device" required:"yes" value-name:"DISK" description:"Hard disk, as its /dev/disk/by-id path in the device listing; the server identifies its filesystem"`
+	ScriptGroup string     `long:"script-group" description:"Script group that mounts the disk; omitted, the group recommended for the disk's type or the only configured group"`
+	Args        fileIDArgs `positional-args:"yes"`
 }
 
 type restoreRunTapeCommand struct {
 	runtime *runtime
-	MediaID *int64     `long:"media-id" description:"Optional pending Media hint; the server still verifies the loaded Tape label"`
-	Device  string     `long:"device" required:"yes" description:"Server-side Tape device"`
+	Device  string     `long:"device" required:"yes" description:"Server-side Tape device; the server identifies the loaded Tape"`
+	Args    fileIDArgs `positional-args:"yes"`
+}
+
+type restoreRunDiscCommand struct {
+	runtime *runtime
+	Device  string     `long:"device" required:"yes" description:"Server-side Disc device"`
 	Args    fileIDArgs `positional-args:"yes"`
 }
 
@@ -71,8 +77,9 @@ func registerRestoreCommands(root *flags.Command, commandRuntime *runtime) error
 	}
 	return addCommands(
 		run,
-		commandSpec{name: "volume", description: "Restore from a mounted Volume", handler: &restoreRunVolumeCommand{runtime: commandRuntime}},
+		commandSpec{name: "volume", description: "Restore from a Hard disk", handler: &restoreRunVolumeCommand{runtime: commandRuntime}},
 		commandSpec{name: "tape", description: "Restore from a Tape device", handler: &restoreRunTapeCommand{runtime: commandRuntime}},
+		commandSpec{name: "disc", description: "Restore from a Disc device", handler: &restoreRunDiscCommand{runtime: commandRuntime}},
 	)
 }
 
@@ -190,16 +197,16 @@ func (c *restoreFilesCommand) Execute(_ []string) error {
 }
 
 func (c *restoreRunVolumeCommand) Execute(_ []string) error {
-	// Resolve the Job and mounted Volume identities before starting a Restore attempt.
+	// Resolve the Job and the Hard disk before starting a Restore attempt.
 	if err := positiveID("Job ID", c.Args.ID); err != nil {
 		return err
 	}
-	uuid := strings.TrimSpace(c.UUID)
-	if uuid == "" {
-		return usageError(fmt.Errorf("Volume UUID is empty"))
+	device := strings.TrimSpace(c.Device)
+	if device == "" {
+		return usageError(fmt.Errorf("Volume disk device is empty"))
 	}
 
-	// Start one Restore attempt from the selected Volume.
+	// Start one Restore attempt from the selected disk.
 	ctx, cancel := c.runtime.context()
 	defer cancel()
 	reply, err := callRPC[entity.RestoreMediaRequest, entity.RestoreMediaResponse](
@@ -207,7 +214,7 @@ func (c *restoreRunVolumeCommand) Execute(_ []string) error {
 		c.runtime,
 		entity.RestoreJobService_RestoreMedia_FullMethodName,
 		&entity.RestoreMediaRequest{
-			Id: c.Args.ID, Target: (&entity.ReadVolumeTarget{Uuid: uuid}).Pack(),
+			Id: c.Args.ID, Target: &entity.ReadMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Device: device, ScriptGroup: strings.TrimSpace(c.ScriptGroup)},
 		},
 	)
 	if err != nil {
@@ -226,13 +233,6 @@ func (c *restoreRunTapeCommand) Execute(_ []string) error {
 		return usageError(fmt.Errorf("Tape device is empty"))
 	}
 
-	// Validate the optional selection without substituting caller-controlled expected facts.
-	if c.MediaID != nil {
-		if err := positiveID("Media ID", *c.MediaID); err != nil {
-			return err
-		}
-	}
-
 	// Start one Restore attempt from the selected Tape device.
 	ctx, cancel := c.runtime.context()
 	defer cancel()
@@ -241,8 +241,31 @@ func (c *restoreRunTapeCommand) Execute(_ []string) error {
 		c.runtime,
 		entity.RestoreJobService_RestoreMedia_FullMethodName,
 		&entity.RestoreMediaRequest{
-			Id: c.Args.ID, Target: (&entity.ReadTapeTarget{Device: device, MediaId: c.MediaID}).Pack(),
+			Id: c.Args.ID, Target: &entity.ReadMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Device: device},
 		},
+	)
+	if err != nil {
+		return err
+	}
+	return writeProto(c.runtime.stdout, reply)
+}
+
+func (c *restoreRunDiscCommand) Execute(_ []string) error {
+	// The loaded disc's facts select the pending Disc; only the device is named.
+	if err := positiveID("Job ID", c.Args.ID); err != nil {
+		return err
+	}
+	device := strings.TrimSpace(c.Device)
+	if device == "" {
+		return usageError(fmt.Errorf("Disc device is empty"))
+	}
+	ctx, cancel := c.runtime.context()
+	defer cancel()
+	reply, err := callRPC[entity.RestoreMediaRequest, entity.RestoreMediaResponse](
+		ctx,
+		c.runtime,
+		entity.RestoreJobService_RestoreMedia_FullMethodName,
+		&entity.RestoreMediaRequest{Id: c.Args.ID, Target: &entity.ReadMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_DISC, Device: device}},
 	)
 	if err != nil {
 		return err

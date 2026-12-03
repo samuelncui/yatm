@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import {
-  ArchiveTapeWriteMode,
+  ArchiveWriteMode,
   CopyStatus,
   DeviceKind,
   DeviceFeature,
@@ -10,15 +10,13 @@ import {
   DeviceFeatureEvidence,
   TapeGeometryLimits,
   TapeReadOrder,
-  ScanResultPolicy,
-  GetScanJobCreationResponse,
+  CompressionLevel,
   DeviceSettings,
   DeviceSummary,
   GetArchiveJobProgressResponse,
   GetJobRequest,
   GetJobResponse,
   GetRestoreJobProgressResponse,
-  GetScanJobProgressResponse,
   GetSettingsRequest,
   GetSettingsResponse,
   InspectDeviceRequest,
@@ -37,23 +35,21 @@ import {
   MediaKind,
   Progress,
   ReadMediaTarget,
-  ReadScanMediaRequest,
-  ReadScanMediaResponse,
   RestoreMediaRequest,
   RestoreMediaResponse,
   SettingsGroup,
-  TapeMediaProfile,
   TapeRecordMode,
-  TarWriteOptions,
+  TarFormat,
   UpdateSettingsRequest,
   UpdateSettingsResponse,
   WriteArchiveMediaRequest,
   WriteArchiveMediaResponse,
 } from "../src/entity";
+import { tapeProfile } from "../src/test/media-profile";
 
 // Rendered consumer acceptance uses the existing browser runner and generated API messages.
 // It exercises forms and submissions; it does not qualify physical I/O or a release package.
-const baseline = TarWriteOptions.create({ recordMode: TapeRecordMode.VARIABLE, recordBytes: 262144 });
+const baseline = TarFormat.create({ recordMode: TapeRecordMode.VARIABLE, recordBytes: 262144 });
 const devices = [DeviceSummary.create({ device: "drive-a", kind: DeviceKind.TAPE }), DeviceSummary.create({ device: "drive-b", kind: DeviceKind.TAPE })];
 const rawTape = Media.create({
   id: 7n,
@@ -63,14 +59,11 @@ const rawTape = Media.create({
   profile: {
     kind: {
       oneofKind: "tape",
-      tape: TapeMediaProfile.create({
-        format: "tar_pax_v1",
-        tar: { initializationId: "4af327b4-4449-4080-9b6e-c11bf836c6f7", recordMode: TapeRecordMode.VARIABLE, recordBytes: 262144 },
-      }),
+      tape: tapeProfile("tar_pax_v1"),
     },
   },
 });
-const ltfsTape = Media.create({ ...rawTape, profile: { kind: { oneofKind: "tape", tape: TapeMediaProfile.create({ format: "ltfs_v1" }) } } });
+const ltfsTape = Media.create({ ...rawTape, profile: { kind: { oneofKind: "tape", tape: tapeProfile("ltfs_v1") } } });
 
 const fulfill = async (route: Route, data: Uint8Array) => {
   const header = Buffer.alloc(5);
@@ -80,13 +73,6 @@ const fulfill = async (route: Route, data: Uint8Array) => {
   trailerHeader[0] = 0x80;
   trailerHeader.writeUInt32BE(trailer.length, 1);
   await route.fulfill({ contentType: "application/grpc-web+proto", body: Buffer.concat([header, data, trailerHeader, trailer]) });
-};
-const fail = async (route: Route, message: string) => {
-  const trailer = Buffer.from(`grpc-status: 9\r\ngrpc-message: ${encodeURIComponent(message)}\r\n`);
-  const header = Buffer.alloc(5);
-  header[0] = 0x80;
-  header.writeUInt32BE(trailer.length, 1);
-  await route.fulfill({ contentType: "application/grpc-web+proto", body: Buffer.concat([header, trailer]) });
 };
 const requestBytes = (route: Route) => route.request().postDataBuffer()!.subarray(5);
 const select = async (page: Page, scope: Page | Locator, name: string, option: string) => {
@@ -109,19 +95,20 @@ const expectFits = async (scope: Locator) => {
 const fixture = async (page: Page) => {
   const state = {
     settings: DeviceSettings.create({
+      builtinCompression: { enabled: false, algorithm: "zstd", level: CompressionLevel.DEFAULT, workers: 4 },
       devices: [
         {
           device: "drive-a",
           options: {
             oneofKind: "tape",
-            tape: { readOrder: TapeReadOrder.UNSPECIFIED, defaultFormat: "tar_pax_v1", tarWriteOptions: baseline, readParameters: [] },
+            tape: { readOrder: TapeReadOrder.UNSPECIFIED, defaultFormat: "tar_pax_v1", tarFormat: baseline, readParameters: [] },
           },
         },
         {
           device: "drive-b",
           options: {
             oneofKind: "tape",
-            tape: { readOrder: TapeReadOrder.UNSPECIFIED, defaultFormat: "ltfs_v1", tarWriteOptions: { ...baseline, recordBytes: 131072 }, readParameters: [] },
+            tape: { readOrder: TapeReadOrder.UNSPECIFIED, defaultFormat: "ltfs_v1", tarFormat: { ...baseline, recordBytes: 131072 }, readParameters: [] },
           },
         },
       ],
@@ -133,9 +120,7 @@ const fixture = async (page: Page) => {
     writes: [] as WriteArchiveMediaRequest[],
     reads: [] as ReadMediaTarget[],
     settingsUpdates: 0,
-    requireHint: false,
     supportedDensityCodes: [] as number[],
-    scanResultPolicy: ScanResultPolicy.VERIFY_COPIES,
     unexpected: [] as string[],
   };
   await page.route("**/services/**", async (route) => {
@@ -161,14 +146,14 @@ const fixture = async (page: Page) => {
         return fulfill(route, ListDevicesResponse.toBinary(ListDevicesResponse.create({ devices })));
       case "yatm.v1.MediaService/InspectDevice": {
         state.inspections.push(method);
-        // A requested tar write is answered as writable with the saved defaults it would inherit.
+        // A requested tar write is answered as writable.
         const writeTarget = InspectDeviceRequest.fromBinary(requestBytes(route)).writeTarget;
         return fulfill(
           route,
           InspectDeviceResponse.toBinary(
             InspectDeviceResponse.create({
               device: devices[0],
-              ...(writeTarget ? { writable: true, resolvedTarOptions: baseline } : {}),
+              ...(writeTarget ? { writable: true } : {}),
               report: {
                 oneofKind: "tape",
                 tape: {
@@ -217,12 +202,12 @@ const fixture = async (page: Page) => {
       }
       case "yatm.v1.JobService/Get": {
         const request = GetJobRequest.fromBinary(requestBytes(route));
-        const kind = request.id === 20n ? JobKind.ARCHIVE : request.id === 21n ? JobKind.RESTORE : JobKind.SCAN;
+        const kind = request.id === 20n ? JobKind.ARCHIVE : JobKind.RESTORE;
         return fulfill(
           route,
           GetJobResponse.toBinary(
             GetJobResponse.create({
-              job: Job.create({ id: request.id, kind, status: JobStatus.READY, mediaId: kind === JobKind.SCAN ? state.readTape.id : undefined }),
+              job: Job.create({ id: request.id, kind, status: JobStatus.READY }),
             }),
           ),
         );
@@ -237,16 +222,6 @@ const fixture = async (page: Page) => {
           route,
           GetRestoreJobProgressResponse.toBinary(GetRestoreJobProgressResponse.create({ progress: Progress.create({ totalKnown: true, totalFileCount: 1n }) })),
         );
-      case "yatm.v1.ScanJobService/GetCreation":
-        return fulfill(
-          route,
-          GetScanJobCreationResponse.toBinary(GetScanJobCreationResponse.create({ request: { spec: { resultPolicy: state.scanResultPolicy } } })),
-        );
-      case "yatm.v1.ScanJobService/GetProgress":
-        return fulfill(
-          route,
-          GetScanJobProgressResponse.toBinary(GetScanJobProgressResponse.create({ progress: Progress.create({ totalKnown: true, totalFileCount: 1n }) })),
-        );
       case "yatm.v1.RestoreJobService/ListMedia":
         return fulfill(
           route,
@@ -259,13 +234,7 @@ const fixture = async (page: Page) => {
       case "yatm.v1.RestoreJobService/RestoreMedia": {
         const target = RestoreMediaRequest.fromBinary(requestBytes(route)).target!;
         state.reads.push(target);
-        if (state.requireHint && target.backend.oneofKind === "tape" && target.backend.tape.mediaId === undefined)
-          return fail(route, "Select a Media hint before reading this Tape.");
         return fulfill(route, RestoreMediaResponse.toBinary(RestoreMediaResponse.create()));
-      }
-      case "yatm.v1.ScanJobService/ReadMedia": {
-        state.reads.push(ReadScanMediaRequest.fromBinary(requestBytes(route)).target!);
-        return fulfill(route, ReadScanMediaResponse.toBinary(ReadScanMediaResponse.create()));
       }
       default:
         state.unexpected.push(method);
@@ -303,7 +272,7 @@ for (const viewport of [
     await select(page, page, "Default Tape format", "LTFS");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText("Settings saved.")).toBeVisible();
-    expect(state.settings.devices[0].options.oneofKind === "tape" && state.settings.devices[0].options.tape.tarWriteOptions).toEqual({
+    expect(state.settings.devices[0].options.oneofKind === "tape" && state.settings.devices[0].options.tape.tarFormat).toEqual({
       ...baseline,
       recordBytes: 524288,
     });
@@ -388,10 +357,12 @@ for (const viewport of [
     await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`tar-format-top-${viewport.name}.png`) });
     await dialog.getByRole("textbox", { name: "Confirm FORMAT barcode" }).press("Enter");
     await expect.poll(() => state.writes.length).toBe(1);
-    expect(state.writes[0].target?.backend.oneofKind === "tape" && state.writes[0].target.backend.tape).toMatchObject({
-      mode: ArchiveTapeWriteMode.FORMAT,
-      format: "tar_pax_v1",
-      tarOptions: { ...baseline, recordBytes: 524288 },
+    const written = state.writes[0].target;
+    const profile = written?.profile?.kind;
+    expect(written).toMatchObject({ kind: MediaKind.TAPE, mode: ArchiveWriteMode.FORMAT });
+    expect(profile?.oneofKind === "tape" && profile.tape.format.oneofKind === "tar" && profile.tape.format.tar).toMatchObject({
+      ...baseline,
+      recordBytes: 524288,
     });
 
     state.registered = [rawTape];
@@ -406,7 +377,7 @@ for (const viewport of [
     await expect(dialog.getByRole("spinbutton", { name: "Record size (bytes)" })).toHaveCount(0);
     await dialog.getByRole("button", { name: "Start archive", exact: true }).click();
     await expect.poll(() => state.writes.length).toBe(2);
-    expect(state.writes[1].target?.backend.oneofKind === "tape" && state.writes[1].target.backend.tape.tarOptions).toBeUndefined();
+    expect(state.writes[1].target?.profile).toBeUndefined();
     expect(state.unexpected).toEqual([]);
   });
 }
@@ -452,83 +423,36 @@ for (const viewport of [
   { name: "desktop", width: 1440, height: 1000 },
   { name: "narrow", width: 390, height: 844 },
 ]) {
-  test(`tar Restore/Scan support automatic and manual selection while LTFS retains its adapter on ${viewport.name}`, async ({ page }, testInfo) => {
+  test(`tar and LTFS Restores identify the loaded Tape with Media inspection on ${viewport.name}`, async ({ page }, testInfo) => {
     await page.setViewportSize(viewport);
     const state = await fixture(page);
-    for (const [id, openName, startName] of [
-      [21, "Choose archive storage to read", "Start restore"],
-      [22, "Choose Media to read", "Start reading"],
-    ] as const) {
-      await page.goto(`/jobs/${id}`);
-      if (id === 21) await expect(page.getByText("Tar cartridge: pending", { exact: true })).toBeVisible();
-      await page.getByRole("button", { name: openName, exact: true }).click();
-      const dialog = page.getByRole("dialog");
-      await select(page, dialog, "Tape device", "drive-a");
-      await expect(dialog.getByRole("combobox", { name: "Tape Media" })).toContainText("Automatic identification");
-      await dialog.getByRole("button", { name: startName, exact: true }).click();
-      await expect.poll(() => state.reads.length).toBe(id === 21 ? 1 : 3);
-      const automatic = state.reads.at(-1)!;
-      expect(automatic.backend.oneofKind === "tape" && automatic.backend.tape.mediaId).toBeUndefined();
-      expect(automatic.expectedMediaId).toBe(0n);
-      await page.getByRole("button", { name: openName, exact: true }).click();
-      await select(page, dialog, "Tape device", "drive-a");
-      await select(page, dialog, "Tape Media", "Tar cartridge · ABC123");
-      await expectFits(dialog);
-      await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`tar-read-${id}-${viewport.name}.png`) });
-      await dialog.getByRole("button", { name: startName, exact: true }).click();
-      await expect.poll(() => state.reads.length).toBe(id === 21 ? 2 : 4);
-      const hinted = state.reads.at(-1)!;
-      expect(hinted.backend.oneofKind === "tape" && hinted.backend.tape.mediaId).toBe(7n);
-      expect(hinted.expectedMediaId).toBe(0n);
-    }
-    expect(state.cartridgeInspections).toBe(0);
-    for (const [index, format] of ["ltfs_v1", "ltfs_v0"].entries()) {
-      state.readTape = Media.create({ ...ltfsTape, profile: { kind: { oneofKind: "tape", tape: TapeMediaProfile.create({ format }) } } });
-      await page.goto("/jobs/21");
-      await expect(page.getByText("Tar cartridge: pending", { exact: true })).toBeVisible();
-      await page.getByRole("button", { name: "Choose archive storage to read", exact: true }).click();
-      const dialog = page.getByRole("dialog");
-      const rawInspections = state.inspections.length;
-      await select(page, dialog, "Tape device", "drive-a");
-      await expect(dialog.getByRole("button", { name: "Start restore", exact: true })).toBeEnabled();
-      expect(state.cartridgeInspections).toBe(index + 1);
-      expect(state.inspections).toHaveLength(rawInspections);
-      if (format === "ltfs_v0") {
-        await expect(page.getByRole("listbox")).toHaveCount(0);
-        await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`ltfs-v0-read-${viewport.name}.png`) });
-      }
-      await dialog.getByRole("button", { name: "Start restore", exact: true }).click();
-      await expect.poll(() => state.reads.length).toBe(index + 5);
-      expect(state.reads.at(-1)?.expectedMediaId).toBe(7n);
-    }
-    expect(state.unexpected).toEqual([]);
-  });
-}
-
-for (const viewport of [
-  { name: "desktop", width: 1440, height: 1000 },
-  { name: "narrow", width: 390, height: 844 },
-]) {
-  test(`a tar automatic-identification failure retains the form for an explicit Media hint on ${viewport.name}`, async ({ page }) => {
-    await page.setViewportSize(viewport);
-    const state = await fixture(page);
-    state.requireHint = true;
+    await page.goto("/jobs/21");
+    await expect(page.getByText("Tar cartridge: pending", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Choose archive storage to read", exact: true }).click();
+    const tarDialog = page.getByRole("dialog");
+    await select(page, tarDialog, "Tape device", "drive-a");
+    await expect(tarDialog.getByRole("button", { name: "Start restore", exact: true })).toBeEnabled();
+    await expect(tarDialog.getByRole("combobox", { name: "Tape Media" })).toHaveCount(0);
+    await expectFits(tarDialog);
+    await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`tar-read-${viewport.name}.png`) });
+    await tarDialog.getByRole("button", { name: "Start restore", exact: true }).click();
+    await expect.poll(() => state.reads.length).toBe(1);
+    const read = state.reads.at(-1)!;
+    expect(read).toMatchObject({ kind: MediaKind.TAPE, device: "drive-a", expectedMediaId: 0n });
+    expect(state.cartridgeInspections).toBe(1);
+    state.readTape = ltfsTape;
     await page.goto("/jobs/21");
     await expect(page.getByText("Tar cartridge: pending", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Choose archive storage to read", exact: true }).click();
     const dialog = page.getByRole("dialog");
+    const rawInspections = state.inspections.length;
     await select(page, dialog, "Tape device", "drive-a");
+    await expect(dialog.getByRole("button", { name: "Start restore", exact: true })).toBeEnabled();
+    expect(state.cartridgeInspections).toBe(2);
+    expect(state.inspections).toHaveLength(rawInspections);
     await dialog.getByRole("button", { name: "Start restore", exact: true }).click();
-    await expect(dialog.getByText("Select a Media hint before reading this Tape.")).toBeVisible();
-    await expect(dialog.getByRole("combobox", { name: "Tape device" })).toContainText("drive-a");
-    await expect(dialog.getByRole("combobox", { name: "Tape Media" })).toContainText("Automatic identification");
-    await select(page, dialog, "Tape Media", "Tar cartridge · ABC123");
-    await dialog.getByRole("button", { name: "Start restore", exact: true }).click();
-    await expect(dialog).toHaveCount(0);
-    expect(state.reads).toHaveLength(2);
-    expect(state.reads[1].backend.oneofKind === "tape" && state.reads[1].backend.tape.mediaId).toBe(7n);
-    expect(state.cartridgeInspections).toBe(0);
-    expect(state.writes).toEqual([]);
+    await expect.poll(() => state.reads.length).toBe(2);
+    expect(state.reads.at(-1)?.expectedMediaId).toBe(0n);
     expect(state.unexpected).toEqual([]);
   });
 }
@@ -540,27 +464,21 @@ for (const viewport of [
   test(`tar read preparation reports unqualified Auto on ${viewport.name}`, async ({ page }, testInfo) => {
     await page.setViewportSize(viewport);
     const state = await fixture(page);
-    for (const [id, openName, startName] of [
-      [21, "Choose archive storage to read", "Start restore"],
-      [22, "Choose Media to read", "Start reading"],
-    ] as const) {
-      await page.goto(`/jobs/${id}`);
-      if (id === 21) await expect(page.getByText("Tar cartridge: pending", { exact: true })).toBeVisible();
-      await page.getByRole("button", { name: openName, exact: true }).click();
-      const dialog = page.getByRole("dialog");
-      await select(page, dialog, "Tape device", "drive-a");
-      await expect(dialog.getByRole("button", { name: startName, exact: true })).toBeEnabled();
-      await expect(page.getByRole("listbox")).toHaveCount(0);
-      await expectFits(dialog);
-      await dialog.getByRole("button", { name: "Device details", exact: true, expanded: false }).click();
-      const details = dialog;
-      await expect(details.getByText("No qualified geometry/timing model; Auto falls back to Logical")).toBeVisible();
-      await details.getByText("software read order", { exact: true }).scrollIntoViewIfNeeded();
-      await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`tar-read-order-${id}-${viewport.name}.png`) });
-      await details.getByRole("button", { name: "Device details", exact: true, expanded: true }).click();
-      await dialog.getByRole("button", { name: startName, exact: true }).click();
-      await expect.poll(() => state.reads.length).toBe(id === 21 ? 1 : 2);
-    }
+    await page.goto("/jobs/21");
+    await expect(page.getByText("Tar cartridge: pending", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Choose archive storage to read", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await select(page, dialog, "Tape device", "drive-a");
+    await expect(dialog.getByRole("button", { name: "Start restore", exact: true })).toBeEnabled();
+    await expect(page.getByRole("listbox")).toHaveCount(0);
+    await expectFits(dialog);
+    await dialog.getByRole("button", { name: "Device details", exact: true, expanded: false }).click();
+    await expect(dialog.getByText("No qualified geometry/timing model; Auto falls back to Logical")).toBeVisible();
+    await dialog.getByText("software read order", { exact: true }).scrollIntoViewIfNeeded();
+    await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`tar-read-order-${viewport.name}.png`) });
+    await dialog.getByRole("button", { name: "Device details", exact: true, expanded: true }).click();
+    await dialog.getByRole("button", { name: "Start restore", exact: true }).click();
+    await expect.poll(() => state.reads.length).toBe(1);
     expect(state.unexpected).toEqual([]);
   });
 }

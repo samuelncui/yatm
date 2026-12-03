@@ -12,7 +12,7 @@ export function locatedFile(file: FileData, locationId: bigint, path: string, re
     name,
     isHidden: name.startsWith("."),
     draggable: !!reference,
-    droppable: !!reference && !!file.isDir,
+    droppable: !!reference && !!file.isDir && file.droppable !== false,
     openable: true,
     selectable: true,
     physicalPath: path,
@@ -26,8 +26,7 @@ export function locatedFile(file: FileData, locationId: bigint, path: string, re
 }
 
 export function associatedLibraryFileID(file: FileData): string | undefined {
-  if (file.physicalLocationID) return typeof file.libraryFileID === "bigint" ? String(file.libraryFileID) : undefined;
-  return /^\d+$/.test(file.id) ? file.id : undefined;
+  return typeof file.libraryFileID === "bigint" ? String(file.libraryFileID) : undefined;
 }
 
 export function fileLocationReference(file: FileData): LocationEntryRef {
@@ -73,5 +72,6 @@ export function selectionForFile(file: FileData, scope: FileScope): FileSelectio
     return FileSelection.clone(file.originSelection);
   }
   if (file.physicalLocationID !== undefined) throw new Error("File has no live selection. Refresh this folder.");
-  return FileSelection.create({ target: { oneofKind: "library", library: { fileId: BigInt(file.id) } }, scope });
+  if (typeof file.libraryFileID !== "bigint") throw new Error("File has no Library file. Refresh this folder.");
+  return FileSelection.create({ target: { oneofKind: "library", library: { fileId: file.libraryFileID } }, scope });
 }

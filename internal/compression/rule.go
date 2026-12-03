@@ -117,3 +117,18 @@ func ParseAlgorithm(name string) (Algorithm, bool) {
 	}
 	return "", false
 }
+
+// LevelOf maps a wire level to its codec level; an unspecified or unknown value has none.
+func LevelOf(value entity.CompressionLevel) (Level, bool) {
+	switch value {
+	case entity.CompressionLevel_COMPRESSION_LEVEL_FASTEST:
+		return LevelFastest, true
+	case entity.CompressionLevel_COMPRESSION_LEVEL_DEFAULT:
+		return LevelDefault, true
+	case entity.CompressionLevel_COMPRESSION_LEVEL_BETTER:
+		return LevelBetter, true
+	case entity.CompressionLevel_COMPRESSION_LEVEL_BEST:
+		return LevelBest, true
+	}
+	return 0, false
+}

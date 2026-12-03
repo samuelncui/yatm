@@ -42,7 +42,7 @@ func TestRecoveryPreservesDamagedCommittedBundle(t *testing.T) {
 			}
 			job := createTestCatalogJob(t, exe, kind)
 			require.NoError(t, exe.createBundle(ctx, job, &JobRecord{
-				ID: singletonJobID, Kind: kind, Status: test.status, Checkpoint: test.status,
+				ID: singletonJobID, Status: test.status, Checkpoint: test.status,
 			}, func(db *gorm.DB) error {
 				for _, statement := range []string{
 					"CREATE TABLE items (id INTEGER PRIMARY KEY)", "INSERT INTO items (id) VALUES (1)",
@@ -72,7 +72,7 @@ func TestRecoveryPreservesDamagedCommittedBundle(t *testing.T) {
 			// Damage must report an error and preserve every surviving file and catalog entry.
 			require.Error(t, exe.ReconcileStorage(ctx))
 			require.FileExists(t, evidence)
-			var stored jobCatalogRow
+			var stored jobRow
 			require.NoError(t, exe.db.First(&stored, job.ID).Error)
 		})
 	}
@@ -107,6 +107,6 @@ func TestRecoveryPreservesCatalogWhenWholeBundleIsMissing(t *testing.T) {
 
 	// Without the bundle, startup cannot tell whether creation failed or committed evidence was lost.
 	require.ErrorIs(t, exe.ReconcileStorage(context.Background()), ErrBundleMissing)
-	var stored jobCatalogRow
+	var stored jobRow
 	require.NoError(t, exe.db.First(&stored, job.ID).Error)
 }

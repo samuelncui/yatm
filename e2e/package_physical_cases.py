@@ -13,9 +13,9 @@ import re
 
 from package_acceptance import require, sha256
 from package_ltfs_cases import TapeWorkflows
-from package_physical_evidence import (check_positions, check_restore_database, check_signature,
+from package_physical_evidence import (check_positions, named_target, check_restore_database, check_signature,
                                        decode_bytes, format_partition_map, library_positions, parse_index, relative_path,
-                                       seal_evidence, verify_evidence)
+                                       seal_evidence, signature_sha256, verify_evidence)
 
 
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
@@ -107,7 +107,7 @@ class PhysicalEvidence:
         rows = [record["data"] for record in records
                 if record.get("type") == "media" and str(record.get("data", {}).get("id")) == str(media_id)]
         require(len(rows) == 1 and rows[0].get("identity") == identity, "Library export lacks the saved Media.")
-        require(rows[0].get("profile", {}).get("tape", {}).get("encryption"), "Tape profile did not retain encryption.")
+        require(rows[0].get("profile", {}).get("tape", {}).get("encryption_key"), "Tape profile did not retain encryption.")
         return rows[0]
 
     def export(self, name):
@@ -132,6 +132,11 @@ class PhysicalEvidence:
         self.copy_evidence(root + "/job.json", "jobs/" + identifier + "/job.json")
         # Preserve exact bytes; CLI JSON text can replace UTF-8 split across byte pages.
         self.copy_evidence(root + "/job.log", "jobs/" + identifier + "/job.log")
+        # The Media record is a Job artifact of every Media kind, not Tape evidence.
+        record = self.test.remote(["find", root, "-maxdepth", "1", "-name", "media.jsonl", "-type", "f", "-print"]).stdout.decode().strip()
+        if record:
+            require(record == root + "/media.jsonl", "Job artifact escaped its bundle.")
+            self.copy_evidence(record, "jobs/" + identifier + "/media.jsonl")
         self.tape_evidence(identifier)
         return self.evidence / "jobs" / identifier
 
@@ -142,7 +147,8 @@ class PhysicalEvidence:
         # Job profiles and state retain Media keys; evidence keeps same-length placeholders so files stay readable.
         return self.keep(relative, redact_tape_keys(data))
 
-    def check_fixture(self, items, group):
+    def check_fixture(self, items, group, content=True):
+        # A prepared Archive records File IDs and sizes only; content signatures appear once it reads the files.
         expected = {name: value for name, value in self.state["fixture_manifest"].items() if name.startswith(group + "/")}
         found = set()
         for item in items:
@@ -151,13 +157,14 @@ class PhysicalEvidence:
             require(name is not None and name not in found, "Archive changed its physical fixture selection.")
             found.add(name)
             require(int(item.get("size_bytes", 0)) == expected[name]["size"]
-                    and decode_bytes(item["file"]["expected"]["sha256"]).hex() == expected[name]["sha256"],
+                    and (not content
+                         or signature_sha256(item["file"]["expected"]["signature"]) == expected[name]["sha256"]),
                     "Archive manifest differs from generated fixture bytes.")
         require(found == set(expected), "Archive omitted fixture files.")
 
     def check_prepared(self, job, group):
         items = self.archive_items(job)
-        self.check_fixture(items, group)
+        self.check_fixture(items, group, content=False)
         root = self.test.root + "/fixtures/source/"
         expected_paths = {root + name for name in self.state["fixture_manifest"] if name.startswith(group + "/")}
         require({item["file"]["source_path"] for item in items} == expected_paths,
@@ -234,15 +241,15 @@ class PhysicalEvidence:
 
     def cleanup(self):
         check_cleanup_state(self.state)
-        jobs, offset = [], 0
+        jobs, before = [], []
         while True:
-            page = self.test.one("job", "list", "--limit", "100", "--offset", str(offset))
+            page = self.test.one("job", "list", "--limit", "100", *before)
             batch = page.get("jobs", [])
             jobs.extend(batch)
             if not page.get("has_more"):
                 break
             require(batch, "Job listing did not advance.")
-            offset += len(batch)
+            before = ["--before-id", str(batch[-1]["id"])]
         require(all(job.get("status") in ("JOB_STATUS_READY", "JOB_STATUS_COMPLETED", "JOB_STATUS_FAILED")
                     and job.get("phase", "JOB_PHASE_UNSPECIFIED") in ("JOB_PHASE_UNSPECIFIED", "JOB_PHASE_COMPLETED")
                     for job in jobs), "Cannot clean active or uncertain Jobs.")
@@ -296,7 +303,7 @@ class PhysicalCases(PhysicalEvidence, TapeWorkflows):
         return reply
 
     def ejected(self):
-        devices = self.test.one("tape", "device", "list").get("devices", [])
+        devices = self.test.one("device", "list").get("devices", [])
         device = self.device(self.barcode)
         summary = next((summary for summary in devices if summary.get("device") == device), None)
         require(summary is not None, "Device owner remains uncertain; no physical status query attempted.")
@@ -317,9 +324,10 @@ class PhysicalCases(PhysicalEvidence, TapeWorkflows):
             path = raw.decode()
             require(path.startswith(root + "/"), "Job artifact escaped its bundle.")
             relative = str(relative_path(path[len(root) + 1:]))
-            if relative.startswith("tapes/") and (relative.endswith(".schema") or relative.rsplit("/", 1)[-1] in
-                                                 ("ltfs.log", "yatm-report.json", "capacity-before-copy.json",
-                                                  "capacity-before-unmount.json", "sg-trace.jsonl", "sg-trace.jsonl.error")):
+            if relative.startswith("tapes/") and (
+                    relative.endswith(".schema") or relative.rsplit("/", 1)[-1] in
+                    ("ltfs.log", "capacity-before-copy.json", "capacity-before-unmount.json",
+                     "sg-trace.jsonl", "sg-trace.jsonl.error")):
                 self.test.remote(["test", "!", "-L", path])
                 destination = "jobs/" + identifier + "/" + relative
                 if verify:
@@ -333,7 +341,7 @@ class PhysicalCases(PhysicalEvidence, TapeWorkflows):
     def index(self, job):
         root = self.capture_job(job)
         directory = root / "tapes" / self.barcode
-        require((directory / "ltfs.log").is_file() and (directory / "yatm-report.json").is_file(),
+        require((directory / "ltfs.log").is_file() and (root / "media.jsonl").is_file(),
                 "Archive Tape artifacts are incomplete.")
         return parse_index((directory / (self.barcode + ".schema")).read_bytes())
 
@@ -348,7 +356,8 @@ class PhysicalCases(PhysicalEvidence, TapeWorkflows):
         require(updated.get("enabled") and updated.get("command") == settings["command"],
                 "Native Preview settings did not retain the installed command.")
         capabilities = self.test.one("preview", "capabilities")
-        require(capabilities.get("available") and "image" in capabilities.get("kinds", []),
+        image = capabilities.get("input_extensions_by_kind", {}).get("image", {})
+        require(capabilities.get("available") and "png" in image.get("extensions", []),
                 "Installed native Preview does not support the PNG fixture.")
 
     def prepare(self):
@@ -384,14 +393,18 @@ class PhysicalCases(PhysicalEvidence, TapeWorkflows):
         job = self.created("format_job_id", "archive", "create", "--location", self.source + ":dataset",
                            "--preview-policy", "missing-only")
         self.settled(job, "JOB_STATUS_READY")
-        progress = self.test.one("job", "progress", job["id"])
-        require(not progress.get("preview_error") and int(progress.get("preview_job_id", 0)) > 0,
-                "Archive did not create its Preview Scan.")
-        self.save(preview_job_id=str(progress["preview_job_id"]))
-        self.settled(self.job("preview_job_id"))
         self.check_prepared(job, "dataset")
-        self.capture_job(self.job("preview_job_id"))
         self.save(prepare_complete=True)
+
+    def companion_preview(self, job):
+        # The companion Preview Scan starts only after the Archive completes.
+        if "preview_job_id" not in self.state:
+            progress = self.test.one("job", "progress", job["id"])
+            require(not progress.get("preview_error") and int(progress.get("preview_job_id", 0)) > 0,
+                    "Archive did not create its Preview Scan.")
+            self.save(preview_job_id=str(progress["preview_job_id"]))
+        self.settled(self.job("preview_job_id"))
+        self.capture_job(self.job("preview_job_id"))
 
     def baseline(self):
         require(not self.state.get("append_write_started") and not self.state.get("baseline_complete"),
@@ -406,8 +419,9 @@ class PhysicalCases(PhysicalEvidence, TapeWorkflows):
         # A failed evidence check may reuse a completed FORMAT, never repeat it.
         self.settled(job)
         self.ejected()
+        self.companion_preview(job)
         media = self.media(self.barcode)
-        encryption = self.saved_media(media["id"], self.barcode)["profile"]["tape"]["encryption"]
+        encryption = self.saved_media(media["id"], self.barcode)["profile"]["tape"]["encryption_key"]
         encryption_sha256 = hashlib.sha256(encryption.encode()).hexdigest()
         if "media_id" in self.state:
             require(str(media["id"]) == self.state["media_id"]
@@ -452,7 +466,8 @@ class PhysicalCases(PhysicalEvidence, TapeWorkflows):
         current = self.export("library-baseline.jsonl")
         require(len(current) == len(initial) + len(added) and all(current.get(k) == v for k, v in positions.items()),
                 "APPEND changed existing Positions or published extra files.")
-        require(all(i["file"]["media_path"] != i["file"]["target_path"] for i in added), "APPEND omitted its path prefix.")
+        require(all(named_target(i["file"]["target_path"], i["file"]["media_path"]) for i in added),
+                "APPEND did not name its files by their target paths.")
         final_index = self.index(append)
         check_positions(initial, current, final_index, self.state["media_id"], mapping)
         check_positions(added, current, final_index, self.state["media_id"], mapping)
@@ -498,7 +513,7 @@ class PhysicalCases(PhysicalEvidence, TapeWorkflows):
     def check_media(self):
         media = self.media(self.barcode)
         require(str(media["id"]) == self.state["media_id"] and hashlib.sha256(
-            self.saved_media(media["id"], self.barcode)["profile"]["tape"]["encryption"].encode()).hexdigest()
+            self.saved_media(media["id"], self.barcode)["profile"]["tape"]["encryption_key"].encode()).hexdigest()
             == self.state["encryption_sha256"],
             "APPEND/restart changed the Tape identity or encryption profile.")
 
@@ -539,7 +554,7 @@ class PhysicalCases(PhysicalEvidence, TapeWorkflows):
         hashes = {}
         for item in restored:
             archived = expected[str(item["file"]["file_id"])]
-            digest = decode_bytes(archived["file"]["expected"]["sha256"]).hex()
+            digest = signature_sha256(archived["file"]["expected"]["signature"])
             size = int(archived.get("size_bytes", 0))
             require(item["status"] == "COPY_STATUS_COMPLETED" and not item.get("damaged")
                     and str(item["candidate"]["media_id"]) == self.state["media_id"]
@@ -551,8 +566,10 @@ class PhysicalCases(PhysicalEvidence, TapeWorkflows):
             actual = self.test.remote(["sha256sum", "--", path], timeout=3600).stdout.decode().split()[0]
             actual_size = int(self.test.remote(["stat", "-c", "%s", "--", path]).stdout)
             require(actual == digest and actual_size == size, "Actual restored bytes differ from source.")
-            signature = self.test.remote(["getfattr", "--only-values", "-n", "user.acp.signature", "--", path]).stdout
-            check_signature(signature, size, digest)
+            if size:
+                # A zero-length file has no content to cache, so ACP writes it no signature.
+                signature = self.test.remote(["getfattr", "--only-values", "-n", "user.acp.signature", "--", path]).stdout
+                check_signature(signature, size, digest)
             hashes[relative] = {"size": size, "sha256": digest}
         positions = self.export("library-restored-" + directory + ".jsonl")
         root = self.capture_job(job)

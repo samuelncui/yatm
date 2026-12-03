@@ -1,0 +1,28 @@
+#!/bin/sh
+# Burn the files listed in FILE_LIST to the blank disc in DEVICE as one closed ISO 9660 session with
+# Rock Ridge and Joliet names. YATM passes DEVICE, FILE_LIST, VOLUME_ID (the label) and VOLUME_UUID
+# (16 digits that become the filesystem UUID) and trusts the exit code; it identifies the burned disc
+# afterwards.
+#
+# FILE_LIST is a text file with one line per file: the path the file takes on the disc, a tab, and the
+# path of the file on disk to read it from. In both paths a backslash is written \\, a newline \n, a
+# carriage return \r and a tab \t; every other byte stands for itself. Directories on the disc are
+# created as the paths need them. This script turns each line into one xorriso -map command, which
+# reads the same escapes inside double quotes, with a double quote written as \x22.
+set -eu
+
+commands=$(mktemp)
+trap 'rm -f "${commands}"' EXIT
+LC_ALL=C awk -F '\t' '{
+    gsub(/"/, "\\x22", $1)
+    gsub(/"/, "\\x22", $2)
+    printf "-map \"%s\" \"%s\"\n", $2, $1
+}' "${FILE_LIST}" > "${commands}"
+
+xorriso -report_about SORRY -abort_on FAILURE -return_with FAILURE 32 \
+    -backslash_codes in_double_quotes \
+    -outdev "${DEVICE}" \
+    -volid "${VOLUME_ID}" -volume_date uuid "${VOLUME_UUID}" \
+    -joliet on \
+    -options_from_file "${commands}" \
+    -close on -commit

@@ -7,6 +7,10 @@ msgstr ""
 "X-Generator: @lingui/cli\n"
 "Language: zh-CN\n"
 
+#. placeholder {0}: drive.device
+msgid "{0} (busy)"
+msgstr "{0}（忙）"
+
 #. placeholder {0}: row.name
 msgid "{0} information"
 msgstr "{0}说明"
@@ -89,6 +93,9 @@ msgstr "{fileCount} 个恢复项"
 msgid "{fileCount} restore items"
 msgstr "{fileCount} 个恢复项"
 
+msgid "{fileTotal, plural, one {# file} other {# files}}, {directoryTotal, plural, one {# folder} other {# folders}} and {versionTotal, plural, one {# saved version} other {# saved versions}} will be deleted permanently. This cannot be undone."
+msgstr "{fileTotal, plural, other {# 个文件}}、{directoryTotal, plural, other {# 个文件夹}}和 {versionTotal, plural, other {# 个已保存版本}}将被永久删除，且无法撤销。"
+
 msgid "{first}; {second}"
 msgstr "{first}；{second}"
 
@@ -101,11 +108,11 @@ msgstr "{format} · 不支持"
 msgid "{gigabytes} GB"
 msgstr "{gigabytes} GB"
 
+msgid "{identity} has no Library record. Applying creates it and adds its {added} readable files as healthy copies."
+msgstr "资料库中没有 {identity} 的记录。应用后会创建这条记录，并把其中 {added} 个可读取的文件加入为完好的副本。"
+
 msgid "{ignoredCount} outputs match Ignore rules. They will be restored without linking them to Library files."
 msgstr "{ignoredCount} 个输出匹配忽略规则，将被恢复但不会关联到资料库文件。"
-
-msgid "{jobsName} · Jobs"
-msgstr "{jobsName} · 任务"
 
 msgid "{kind} · {read} read · {write} write · {availability}"
 msgstr "{kind} · 读取：{read} · 写入：{write} · {availability}"
@@ -135,14 +142,11 @@ msgstr "{label}：{message}"
 msgid "{label}: {value}"
 msgstr "{label}：{value}"
 
+msgid "{mediaName} · {mediaKind}"
+msgstr "{mediaName} · {mediaKind}"
+
 msgid "{mediaName} · Properties"
 msgstr "{mediaName} · 属性"
-
-msgid "{mediaName} · Tape"
-msgstr "{mediaName} · 磁带"
-
-msgid "{mediaName} · Volume"
-msgstr "{mediaName} · 卷"
 
 msgid "{megabytes} MB"
 msgstr "{megabytes} MB"
@@ -304,11 +308,20 @@ msgstr "512 KiB（默认）"
 msgid "A directory on the computer running YATM, within the administrator's allowed roots."
 msgstr "运行 YATM 的计算机上的目录，须在管理员允许的根目录之内。"
 
+msgid "A field you have not changed uses its built-in value."
+msgstr "未修改的字段使用其内置值。"
+
 msgid "A file operation is already in progress for this group."
 msgstr "此分组已有文件操作正在进行。"
 
+msgid "A Hard disk that is a member of a storage pool, a RAID or LVM, or that holds LUKS data is refused, and so is one whose filesystem is registered in the Library."
+msgstr "属于存储池、RAID 或 LVM 成员，或含有 LUKS 数据的硬盘会被拒绝，文件系统已登记在资料库中的硬盘也会被拒绝。"
+
 msgid "A read uses the set for the loaded cartridge's density code, otherwise built-in values. Missing values stay unknown."
 msgstr "读取时使用与已加载磁带密度代码对应的参数集，否则使用内置值。缺失的值保持未知。"
+
+msgid "A Tape cannot generate Previews. Choose another device or turn Previews off."
+msgstr "磁带无法生成预览。请选择其他设备，或关闭预览。"
 
 #. placeholder {0}: format(Number(stage.remainingSeconds) * 1000)
 msgid "About {0}"
@@ -320,9 +333,6 @@ msgstr "访问"
 msgctxt "Device field"
 msgid "Access identity"
 msgstr "访问标识"
-
-msgid "Action"
-msgstr "操作"
 
 msgctxt "file action group"
 msgid "Actions"
@@ -337,6 +347,10 @@ msgstr "添加另一个标签"
 msgid "Add context about this file"
 msgstr "添加关于此文件的说明"
 
+msgid "Add existing inventory to Library"
+msgstr "将现有清单添加到资料库"
+
+msgctxt "file action"
 msgid "Add existing inventory to Library"
 msgstr "将现有清单添加到资料库"
 
@@ -390,16 +404,6 @@ msgctxt "file action"
 msgid "Add to Restore list"
 msgstr "添加到恢复列表"
 
-msgid "Add Volume"
-msgstr "添加卷"
-
-msgctxt "file action"
-msgid "Add Volume"
-msgstr "添加卷"
-
-msgid "Add Volume failed"
-msgstr "添加卷失败"
-
 msgctxt "Scan change"
 msgid "added"
 msgstr "新增"
@@ -444,6 +448,9 @@ msgstr "高级预览"
 msgid "Advanced runtime"
 msgstr "高级运行时"
 
+msgid "Algorithm"
+msgstr "算法"
+
 msgid "Algorithm indexes apply to this device. A key instance counter does not establish key presence or a matching recovery key."
 msgstr "算法索引仅适用于此设备。密钥实例计数不能证明密钥存在或恢复密钥匹配。"
 
@@ -459,12 +466,6 @@ msgstr "全部级别"
 
 msgid "All locations"
 msgstr "所有存储位置"
-
-msgid "All related Jobs"
-msgstr "全部相关任务"
-
-msgid "All resources"
-msgstr "全部资源"
 
 msgid "All types"
 msgstr "全部类型"
@@ -482,23 +483,27 @@ msgstr "允许损坏副本"
 msgid "Allowed directories"
 msgstr "允许的目录"
 
-msgid "Already in the Library as {registeredName}."
-msgstr "已在资料库中，名称为 {registeredName}。"
-
 msgid "already set"
 msgstr "已设置"
 
 msgid "Also added once for each wrap turn crossed while reading."
 msgstr "读取时每越过一次 wrap 转向也会附加一次。"
 
-msgid "An existing marker was found. Register recreates only its Library Media; the marker and files stay unchanged."
-msgstr "发现已有标记。注册只会重新创建其资料库介质；标记和文件保持不变。"
+msgid "An extension appears twice in this list."
+msgstr "扩展名在此列表中重复出现。"
+
+msgid "An extension is written without a dot or slash and is at most 255 bytes."
+msgstr "扩展名不带点和斜杠，且不超过 255 字节。"
 
 msgid "Another file operation is in progress"
 msgstr "另一个文件操作正在进行"
 
 msgid "Any archived content"
 msgstr "任意归档内容"
+
+msgctxt "Hard disk action"
+msgid "APPEND"
+msgstr "APPEND"
 
 msgctxt "Tape action"
 msgid "APPEND"
@@ -513,11 +518,26 @@ msgstr "适用性：{applicability}"
 msgid "Applies to this browser only."
 msgstr "仅对此浏览器生效。"
 
+msgid "Apply"
+msgstr "应用"
+
 msgid "Apply current policy to all"
 msgstr "将当前策略应用于全部"
 
 msgid "Apply filters"
 msgstr "应用筛选"
+
+msgid "Apply result"
+msgstr "应用结果"
+
+msgid "Apply the Scan result"
+msgstr "应用扫描结果"
+
+msgid "Applying adds the files this Scan found."
+msgstr "应用后会加入此次扫描找到的文件。"
+
+msgid "Applying…"
+msgstr "正在应用…"
 
 msgid "Approximate time for the current work stage. Later stages are excluded."
 msgstr "当前工作阶段的预计耗时，不含后续阶段。"
@@ -578,17 +598,8 @@ msgstr "自动（5 秒）"
 msgid "Auto plans the selection when positions and costs apply; otherwise it reads in logical order."
 msgstr "当位置和代价信息适用时，自动规划所选内容的读取顺序；否则按逻辑顺序读取。"
 
-msgid "Automatic identification"
-msgstr "自动识别"
-
-msgid "Automatic identification uses the Tape's cartridge memory barcode, and the matching Media supplies its saved key. YATM does not try multiple keys."
-msgstr "自动识别使用磁带盒内存中的条码，由匹配的介质提供其已保存的密钥。YATM 不会尝试多个密钥。"
-
 msgid "Available"
 msgstr "可用"
-
-msgid "Available for Restore"
-msgstr "可用于恢复"
 
 msgid "Average Speed"
 msgstr "平均速度"
@@ -602,8 +613,11 @@ msgstr "返回"
 msgid "Back to folder"
 msgstr "返回文件夹"
 
-msgid "Back to Location"
-msgstr "返回存储位置"
+msgid "Best"
+msgstr "最好"
+
+msgid "Better"
+msgstr "较好"
 
 msgid "Browse directories"
 msgstr "浏览目录"
@@ -618,6 +632,18 @@ msgstr "缓冲写入"
 
 msgid "Built-in"
 msgstr "内置"
+
+msgid "Built-in: {builtinAlgorithm}"
+msgstr "内置值：{builtinAlgorithm}"
+
+msgid "Built-in: {builtinLevel}"
+msgstr "内置值：{builtinLevel}"
+
+msgid "Built-in: {builtinSwitch}"
+msgstr "内置值：{builtinSwitch}"
+
+msgid "Built-in: {builtinWorkers}"
+msgstr "内置值：{builtinWorkers}"
 
 msgctxt "Device report"
 msgid "busy"
@@ -695,21 +721,17 @@ msgstr "已变更"
 msgid "Changed"
 msgstr "已变更"
 
+msgid "Changed content ({changedCount})"
+msgstr "内容已变化（{changedCount}）"
+
 msgid "Changes not archived"
 msgstr "更改尚未归档"
 
 msgid "Check failed"
 msgstr "检查失败"
 
-msgctxt "file action"
-msgid "Check integrity"
-msgstr "检查完整性"
-
 msgid "Check passed"
 msgstr "校验通过"
-
-msgid "Check recorded copies"
-msgstr "检查已记录的副本"
 
 msgid "Check results"
 msgstr "检查结果"
@@ -744,8 +766,8 @@ msgstr "选择密度代码"
 msgid "Choose a density code."
 msgstr "请选择密度代码。"
 
-msgid "Choose a disk…"
-msgstr "选择磁盘…"
+msgid "Choose a Hard disk to read its facts and identity without mounting it."
+msgstr "选择一块硬盘，不挂载即可读取其信息和标识。"
 
 msgid "Choose a Preview option before preparing."
 msgstr "准备前请先选择预览选项。"
@@ -768,6 +790,9 @@ msgstr "选择要读取的归档介质"
 msgid "Choose directory"
 msgstr "选择目录"
 
+msgid "Choose Fastest, Default, Better or Best."
+msgstr "请选择最快、默认、较好或最好。"
+
 msgctxt "file action"
 msgid "Choose file"
 msgstr "选择文件"
@@ -784,9 +809,6 @@ msgstr "选择文件和文件夹"
 msgid "Choose files or a destination first"
 msgstr "请先选择文件或目标"
 
-msgid "Choose Fixed or Variable, or inherit the device default."
-msgstr "请选择定长或变长，或继承设备默认值。"
-
 msgid "Choose folder…"
 msgstr "选择文件夹…"
 
@@ -798,9 +820,6 @@ msgstr "请选择逻辑或自动读取顺序。"
 
 msgid "Choose LTFS or Tar before using this default."
 msgstr "请先选择 LTFS 或 Tar，再使用此默认值。"
-
-msgid "Choose Media to read"
-msgstr "选择要读取的介质"
 
 msgid "Choose one Scan source."
 msgstr "请选择一个扫描来源。"
@@ -816,6 +835,9 @@ msgstr "请先选择 Tar，再使用此默认值。"
 
 msgid "Choose version"
 msgstr "选择版本"
+
+msgid "Choose Zstandard or LZ4."
+msgstr "请选择 Zstandard 或 LZ4。"
 
 msgid "Clean up"
 msgstr "清理"
@@ -870,6 +892,12 @@ msgstr "已完成"
 msgid "Completion"
 msgstr "完成"
 
+msgid "Compress files"
+msgstr "压缩文件"
+
+msgid "Compression"
+msgstr "压缩"
+
 msgid "Concurrency"
 msgstr "并发数"
 
@@ -884,9 +912,6 @@ msgstr "并发随机"
 
 msgid "Configuration"
 msgstr "配置"
-
-msgid "Configured · algorithm not recorded"
-msgstr "已配置 · 未记录算法"
 
 msgid "Confirm adding a Media’s whole inventory to Library"
 msgstr "添加介质的全部清单到资料库前确认"
@@ -903,17 +928,23 @@ msgstr "删除前确认"
 msgid "Confirm FORMAT barcode"
 msgstr "确认 FORMAT 条码"
 
+msgid "Confirm FORMAT device name"
+msgstr "确认 FORMAT 设备名"
+
 msgid "Confirmations"
 msgstr "确认提示"
+
+msgid "Connect the required Hard disk and select it."
+msgstr "连接所需的硬盘并选择它。"
 
 msgid "Connect this volume to restore"
 msgstr "请连接此卷以恢复"
 
-msgid "Content mismatch"
-msgstr "内容不一致"
-
 msgid "Content not checked"
 msgstr "内容未检查"
+
+msgid "Content not compared"
+msgstr "未比较内容"
 
 msgid "Continued line"
 msgstr "续行"
@@ -953,6 +984,9 @@ msgstr "无法将此项目添加到归档列表"
 
 msgid "Could not add this item to the Restore list"
 msgstr "无法将此项目添加到恢复列表"
+
+msgid "Could not apply the result"
+msgstr "无法应用结果"
 
 msgid "Could not browse directory"
 msgstr "无法浏览目录"
@@ -1012,17 +1046,11 @@ msgstr "无法关联此原件"
 msgid "Could not list devices"
 msgstr "无法列出设备"
 
-msgid "Could not list resources"
-msgstr "无法列出资源"
-
 msgid "Could not load archive progress"
 msgstr "无法加载归档进度"
 
 msgid "Could not load archive storage"
 msgstr "无法加载归档存储"
-
-msgid "Could not load archive volumes"
-msgstr "无法加载归档卷"
 
 msgid "Could not load archived copies"
 msgstr "无法加载归档副本"
@@ -1030,23 +1058,26 @@ msgstr "无法加载归档副本"
 msgid "Could not load calibration progress"
 msgstr "无法加载校准进度"
 
+msgid "Could not load devices"
+msgstr "无法加载设备"
+
+msgid "Could not load Disc devices"
+msgstr "无法加载光盘设备"
+
 msgid "Could not load file details"
 msgstr "无法加载文件详情"
 
+msgid "Could not load Hard disks"
+msgstr "无法加载硬盘"
+
 msgid "Could not load Job creation inputs"
 msgstr "无法加载任务的创建输入"
-
-msgid "Could not load Job details"
-msgstr "无法加载任务详情"
 
 msgid "Could not load Job results"
 msgstr "无法加载任务结果"
 
 msgid "Could not load jobs"
 msgstr "无法加载任务"
-
-msgid "Could not load latest analysis"
-msgstr "无法加载最近的分析"
 
 msgid "Could not load location"
 msgstr "无法加载存储位置"
@@ -1056,12 +1087,6 @@ msgstr "无法加载存储位置"
 
 msgid "Could not load metadata"
 msgstr "无法加载元数据"
-
-msgid "Could not load mounted Volumes"
-msgstr "无法加载已挂载的卷"
-
-msgid "Could not load related Jobs"
-msgstr "无法加载相关任务"
 
 msgid "Could not load restore progress"
 msgstr "无法加载恢复进度"
@@ -1101,6 +1126,9 @@ msgstr "无法加载完整的存储位置目录"
 
 msgid "Could not load the last restore target. Choose a target."
 msgstr "无法加载上次的恢复目标。请选择目标。"
+
+msgid "Could not load the scanned Media"
+msgstr "无法加载扫描的介质"
 
 msgid "Could not load this job"
 msgstr "无法加载此任务"
@@ -1177,9 +1205,6 @@ msgstr "无法对相同文件排序"
 msgid "Could not start restore"
 msgstr "无法开始恢复"
 
-msgid "Could not start scan"
-msgstr "无法开始扫描"
-
 msgid "Could not switch hidden files"
 msgstr "无法切换隐藏文件"
 
@@ -1192,9 +1217,6 @@ msgstr "创建"
 msgctxt "file action"
 msgid "Create a folder"
 msgstr "新建文件夹"
-
-msgid "Create a new identity marker and Library Media for an already mounted disk."
-msgstr "为已挂载的磁盘创建新的身份标记和资料库介质。"
 
 msgctxt "file action"
 msgid "Create folder"
@@ -1276,6 +1298,9 @@ msgctxt "Device field"
 msgid "Decryption mode"
 msgstr "解密模式"
 
+msgid "Default"
+msgstr "默认"
+
 msgid "Default Tape format"
 msgstr "默认磁带格式"
 
@@ -1284,9 +1309,6 @@ msgstr "默认值用于之后的磁带 FORMAT 选择。保存设备设置不会�
 
 msgid "Defaults to 512 KiB (524288 bytes) unless set for the device or FORMAT. Sizes must be aligned to 512 bytes."
 msgstr "默认为 512 KiB（524288 字节），除非在设备或 FORMAT 中另行设置。大小必须按 512 字节对齐。"
-
-msgid "Defaults to Variable unless set for the device or FORMAT."
-msgstr "默认为变长，除非在设备或 FORMAT 中另行设置。"
 
 msgid "Delete"
 msgstr "删除"
@@ -1310,8 +1332,14 @@ msgstr "删除任务"
 msgid "Delete Job {jobNumber}?"
 msgstr "删除任务 {jobNumber}？"
 
-msgid "Delete moves selected items to Trash immediately."
-msgstr "删除会立即将所选项移入回收站。"
+msgid "Delete moves selected items to Trash immediately; deleting from the Library Trash still asks first."
+msgstr "删除会立即将所选项移入回收站；从资料库回收站删除仍会先确认。"
+
+msgid "Delete permanently"
+msgstr "永久删除"
+
+msgid "Delete permanently?"
+msgstr "永久删除？"
 
 msgid "Deleting…"
 msgstr "正在删除…"
@@ -1334,9 +1362,6 @@ msgstr "目标路径"
 
 msgid "Details"
 msgstr "详情"
-
-msgid "Details unavailable"
-msgstr "详情不可用"
 
 msgid "Device"
 msgstr "设备"
@@ -1386,17 +1411,23 @@ msgstr "YATM 可读取原件、并可写入恢复输出的目录。"
 msgid "Directory"
 msgstr "目录"
 
+msgid "Disc"
+msgstr "光盘"
+
+msgid "Disc device"
+msgstr "光盘设备"
+
+msgid "Disc drives"
+msgstr "光盘驱动器"
+
+msgid "Disc name"
+msgstr "光盘名称"
+
 msgid "Discard"
 msgstr "放弃"
 
 msgid "Discard unsaved changes?"
 msgstr "放弃未保存的更改？"
-
-msgid "Discovering mounted Volumes"
-msgstr "正在发现已挂载的卷"
-
-msgid "Disk"
-msgstr "磁盘"
 
 msgid "Does not publish Library or inventory changes. Selected reads and Preview generation still run."
 msgstr "不会发布资料库或清单的变更。所选的读取和预览生成仍会执行。"
@@ -1446,6 +1477,18 @@ msgstr "已用时间"
 msgid "Empty for Auto, 0 for Off, otherwise at least 5 seconds."
 msgstr "留空为自动，0 为关闭，否则至少 5 秒。"
 
+msgid "Empty names the Disc after its identity, the filesystem UUID the burn writes. The name is the volume label: at most 32 bytes, no control characters. The disc in the drive must be blank; it is closed after burning."
+msgstr "留空则以光盘的身份（刻录时写入的文件系统 UUID）命名。名称即卷标：最多 32 字节，不含控制字符。光驱里必须是空白盘，刻完后光盘会被关闭。"
+
+msgid "Empty names the Volume after its identity."
+msgstr "留空则以卷的标识命名。"
+
+msgid "Empty names the Volume after its new identity."
+msgstr "留空则以新标识命名该卷。"
+
+msgid "Empty uses the Tape's barcode."
+msgstr "留空则使用磁带条码。"
+
 msgid "Enable generation"
 msgstr "启用生成"
 
@@ -1471,6 +1514,9 @@ msgstr "加密由已配置的加密脚本处理。"
 msgid "Encryption is handled by the configured Encrypt script. A new key is generated for FORMAT."
 msgstr "加密由已配置的加密脚本处理。FORMAT 时会生成新密钥。"
 
+msgid "Encryption key"
+msgstr "加密密钥"
+
 msgctxt "Device field"
 msgid "Encryption mode"
 msgstr "加密模式"
@@ -1478,8 +1524,8 @@ msgstr "加密模式"
 msgid "Encryption: {encryption}."
 msgstr "加密：{encryption}。"
 
-msgid "Encryption: {selectedEncryption}."
-msgstr "加密：{selectedEncryption}。"
+msgid "Encryption: {matchedEncryption}."
+msgstr "加密：{matchedEncryption}。"
 
 msgctxt "Device report"
 msgid "end of wrap position"
@@ -1490,9 +1536,6 @@ msgstr "请输入 0 到 255 的代码，十进制或 0x 十六进制均可。"
 
 msgid "Enter a nonnegative decimal number."
 msgstr "请输入非负的十进制数。"
-
-msgid "Enter a path manually…"
-msgstr "手动输入路径…"
 
 msgid "Enter a valid file extension."
 msgstr "请输入有效的文件扩展名。"
@@ -1527,17 +1570,17 @@ msgstr "估算中…"
 msgid "Evidence: {evidence}"
 msgstr "依据：{evidence}"
 
+msgid "Excluded extensions"
+msgstr "不压缩的扩展名"
+
 msgid "Executable"
 msgstr "可执行文件"
 
 msgid "Execution history and Job attachments will be removed, including recovery files left by older versions. Library files and archive copies are kept."
 msgstr "执行历史和任务附件将被移除，包括旧版本遗留的恢复文件。资料库文件和归档副本会保留。"
 
-msgid "existing marker"
-msgstr "已有标记"
-
-msgid "Existing Volume registered"
-msgstr "已注册现有卷"
+msgid "Existing data on this disk"
+msgstr "此硬盘上已有的数据"
 
 msgid "Explicit device details and the last prepared read, when available. These do not establish the current Tape's effective model."
 msgstr "如有，则显示明确的设备详情和最近的预备读取。这些信息不能确定当前磁带的有效模型。"
@@ -1548,8 +1591,14 @@ msgstr "导出"
 msgid "Export includes the Library, Locations and original links. Import replaces these from the backup; global preferences stay unchanged. Disk files are not restored."
 msgstr "导出内容包括资料库、存储位置和原文件链接。导入将用备份替换这些内容，全局偏好设置保持不变，磁盘上的文件不会被恢复。"
 
+msgid "Extensions"
+msgstr "扩展名"
+
 msgid "Failed"
 msgstr "失败"
+
+msgid "Fastest"
+msgstr "最快"
 
 msgid "File actions"
 msgstr "文件操作"
@@ -1619,6 +1668,15 @@ msgstr "通过相同的当前内容或已保存版本关联的文件。成员的
 
 msgid "Files move into each Location’s .trash folder. Library records and saved versions are kept."
 msgstr "文件将移入各存储位置的 .trash 文件夹，资料库记录和已保存版本予以保留。"
+
+msgid "Files with these extensions are written as is."
+msgstr "具有这些扩展名的文件按原样写入。"
+
+msgid "Filesystem label"
+msgstr "文件系统卷标"
+
+msgid "Filesystem label: {filesystemLabel}"
+msgstr "文件系统卷标：{filesystemLabel}"
 
 msgid "Fills the drive serial from the device details shown on this page and clears the other values. It does not query the device."
 msgstr "用本页显示的设备详情填入驱动器序列号，并清除其他值。此操作不会查询设备。"
@@ -1714,12 +1772,19 @@ msgstr "文件夹名称"
 msgid "Format"
 msgstr "格式"
 
+msgctxt "Hard disk action"
+msgid "FORMAT"
+msgstr "FORMAT"
+
 msgctxt "Tape action"
 msgid "FORMAT"
 msgstr "FORMAT"
 
 msgid "FORMAT erases the Tape. Confirm its barcode before starting."
 msgstr "FORMAT 会擦除磁带。开始前请确认其条码。"
+
+msgid "FORMAT erases the whole Hard disk. Confirm its device name before starting."
+msgstr "FORMAT 会擦除整个硬盘。开始前请确认其设备名。"
 
 msgid "Format ID"
 msgstr "格式 ID"
@@ -1774,8 +1839,20 @@ msgctxt "file action"
 msgid "Go up a directory"
 msgstr "返回上级目录"
 
+msgid "Gone from the Media ({vanishedCount})"
+msgstr "已不在介质上（{vanishedCount}）"
+
 msgid "Group changed. Find again before Keep or Merge."
 msgstr "分组已变化。请先重新查找，再执行保留或合并。"
+
+msgid "Hard disk"
+msgstr "硬盘"
+
+msgid "Hard disk action"
+msgstr "硬盘操作"
+
+msgid "Hard disks"
+msgstr "硬盘"
 
 msgctxt "Device report"
 msgid "hardware encryption"
@@ -1784,17 +1861,14 @@ msgstr "硬件加密"
 msgid "Has an archived copy"
 msgstr "有归档副本"
 
-msgid "HDD · concurrent random read/write"
-msgstr "HDD · 支持并发随机读写"
+msgid "Healthy"
+msgstr "完好"
 
 msgid "Helper {helperVersion}"
 msgstr "辅助程序 {helperVersion}"
 
 msgid "Hide matching files"
 msgstr "隐藏匹配的文件"
-
-msgid "HM-SMR · concurrent random read, sequential write"
-msgstr "HM-SMR · 支持并发随机读，顺序写"
 
 msgid "How far ahead the drive reaches by continuing to read instead of positioning. Empty or 0 never applies."
 msgstr "驱动器通过继续读取而非定位可向前到达的距离。留空或为 0 时不适用。"
@@ -1850,30 +1924,18 @@ msgctxt "Job phase"
 msgid "indexing"
 msgstr "正在索引"
 
-msgid "Inherited: {inheritedBytes} bytes. Sizes must be aligned to 512 bytes."
-msgstr "继承：{inheritedBytes} 字节。大小必须按 512 字节对齐。"
-
-msgid "Inherited: Fixed."
-msgstr "继承：定长。"
-
-msgid "Inherited: Variable."
-msgstr "继承：变长。"
-
-msgid "Initialization ID"
-msgstr "初始化 ID"
-
 msgctxt "Device report"
 msgid "initialize"
 msgstr "初始化"
 
-msgid "Initialize"
-msgstr "初始化"
+msgid "Insert the required Disc and select its device."
+msgstr "请放入所需光盘并选择其设备。"
 
-msgid "Initialize a mounted Volume from Library → Media first."
-msgstr "请先在“资料库 → 介质”中初始化一个已挂载的卷。"
+msgid "Insert this disc to restore"
+msgstr "放入此光盘以恢复"
 
-msgid "Initialize New"
-msgstr "初始化新卷"
+msgid "Inspect Disc failed"
+msgstr "检查光盘失败"
 
 msgid "Inspect Tape failed"
 msgstr "检查磁带失败"
@@ -1902,9 +1964,6 @@ msgstr "任务 ID 无效。"
 msgid "Invalid Location"
 msgstr "无效的存储位置"
 
-msgid "invalid marker"
-msgstr "无效标记"
-
 msgid "Invalid Scan options. Choose the source again."
 msgstr "扫描选项无效。请重新选择来源。"
 
@@ -1929,9 +1988,6 @@ msgstr "任务 {jobNumber}"
 msgid "Job deleted, but the list could not refresh"
 msgstr "任务已删除，但列表无法刷新"
 
-msgid "Job no longer exists"
-msgstr "任务已不存在"
-
 msgid "Job type"
 msgstr "任务类型"
 
@@ -1947,9 +2003,6 @@ msgstr "未返回任务。重试前请先查看任务列表。"
 msgid "Jobs"
 msgstr "任务"
 
-msgid "Jobs unavailable"
-msgstr "任务不可用"
-
 msgid "Keep {keptName} and delete all other {otherCount} members, including members not loaded here."
 msgstr "保留 {keptName}，并删除其余 {otherCount} 个成员，包括未在此处加载的成员。"
 
@@ -1964,6 +2017,9 @@ msgstr "保留失败"
 
 msgid "Keep failed: {keepDetail}"
 msgstr "保留失败：{keepDetail}"
+
+msgid "Keep their records as they are"
+msgstr "保持它们的记录不变"
 
 msgctxt "file action"
 msgid "Keep this"
@@ -1983,6 +2039,9 @@ msgstr "存储在磁带配置中的密钥也会被移除。之后读取加密磁
 msgid "Known data usage · {usageError}"
 msgstr "已知数据用量 · {usageError}"
 
+msgid "Label"
+msgstr "标签"
+
 msgid "Language"
 msgstr "语言"
 
@@ -2001,9 +2060,6 @@ msgstr "最近检查"
 msgid "Last check · Refresh failed"
 msgstr "上次检查 · 刷新失败"
 
-msgid "Last check passed"
-msgstr "最近检查通过"
-
 msgid "Last device details: encryption off."
 msgstr "最近的设备详情：加密已关闭。"
 
@@ -2015,9 +2071,6 @@ msgstr "上次预备读取"
 
 msgid "Last written {lastWritten}"
 msgstr "最后写入于 {lastWritten}"
-
-msgid "Latest analysis"
-msgstr "最近分析"
 
 msgid "Latest archive at or before…"
 msgstr "不晚于指定时间的最新归档…"
@@ -2058,6 +2111,12 @@ msgstr "资料库视图"
 msgid "Library, Locations and original links imported. Global preferences were not changed."
 msgstr "已导入资料库、存储位置和原文件链接，全局偏好设置未更改。"
 
+msgid "Likely damage"
+msgstr "可能损坏"
+
+msgid "Likely damage: content changed while size and modification time did not ({likelyCount})"
+msgstr "可能损坏：内容变了，大小和修改时间都没变（{likelyCount}）"
+
 msgid "Limit for planning one Tape's read order."
 msgstr "规划单盘磁带读取顺序的时间上限。"
 
@@ -2094,6 +2153,9 @@ msgstr "加载更新的"
 
 msgid "Load older"
 msgstr "加载更早的"
+
+msgid "Load the disc into a Disc device to read its facts and identity."
+msgstr "请将光盘放入光盘设备，以读取其文件系统信息和身份。"
 
 msgid "Load the required Tape and select its drive."
 msgstr "请装入所需磁带并选择其驱动器。"
@@ -2165,9 +2227,6 @@ msgstr "正在加载更多介质…"
 msgid "Loading required Media…"
 msgstr "正在加载所需介质…"
 
-msgid "Loading resources…"
-msgstr "正在加载资源…"
-
 msgid "Loading saved versions…"
 msgstr "正在加载已保存版本…"
 
@@ -2179,9 +2238,6 @@ msgstr "正在加载来源…"
 
 msgid "Loading your job…"
 msgstr "正在加载任务…"
-
-msgid "Loading…"
-msgstr "正在加载…"
 
 msgctxt "file browser"
 msgid "Loading…"
@@ -2219,9 +2275,6 @@ msgstr "定位原件 · {fileName}"
 msgid "Location"
 msgstr "存储位置"
 
-msgid "Location · {name}"
-msgstr "存储位置 · {name}"
-
 msgid "Location {id}"
 msgstr "存储位置 {id}"
 
@@ -2233,9 +2286,6 @@ msgstr "存储位置 {locationID}/{path}"
 
 msgid "Location {locationID}/{path}: {reason} Choose a destination."
 msgstr "存储位置 {locationID}/{path}：{reason} 请选择目标位置。"
-
-msgid "Location {locationLabel}"
-msgstr "存储位置 {locationLabel}"
 
 msgid "Location details"
 msgstr "存储位置详情"
@@ -2258,6 +2308,9 @@ msgstr "LTFS · 不支持"
 msgid "LTFS unmount time (s)"
 msgstr "LTFS 卸载时间（秒）"
 
+msgid "LZ4"
+msgstr "LZ4"
+
 msgctxt "Device report"
 msgid "malformed response"
 msgstr "响应格式错误"
@@ -2265,8 +2318,8 @@ msgstr "响应格式错误"
 msgid "Manifest batch (items)"
 msgstr "清单批量（项）"
 
-msgid "marker conflict"
-msgstr "标记冲突"
+msgid "Mark them unreadable"
+msgstr "将它们标记为无法读取"
 
 msgid "Match unknown"
 msgstr "匹配情况未知"
@@ -2332,14 +2385,8 @@ msgstr "在已加载的磁带上测量此驱动器的定位时间，并将其保
 msgid "Media"
 msgstr "介质"
 
-msgid "Media · {name}"
-msgstr "介质 · {name}"
-
-msgid "Media {mediaID} is no longer available. Choose another Media."
-msgstr "介质 {mediaID} 已不可用。请选择其他介质。"
-
-msgid "Media {mediaLabel}"
-msgstr "介质 {mediaLabel}"
+msgid "Media {mediaID} is no longer available. Choose a device."
+msgstr "介质 {mediaID} 已不可用。请选择一个设备。"
 
 msgid "Media archive"
 msgstr "介质归档"
@@ -2418,23 +2465,15 @@ msgstr "更多筛选"
 msgid "More versions"
 msgstr "更多版本"
 
-msgid "Mount Point"
-msgstr "挂载点"
-
-msgid "Mount point: {mountPoint}"
-msgstr "挂载点：{mountPoint}"
-
-msgid "Mount required"
-msgstr "需要挂载"
-
-msgid "Mount this Volume before continuing."
-msgstr "请先挂载此卷再继续。"
-
-msgid "Mounted Volume"
-msgstr "已挂载的卷"
-
 msgid "Move files failed"
 msgstr "移动文件失败"
+
+msgctxt "Scan change"
+msgid "moved"
+msgstr "已移动"
+
+msgid "Moved"
+msgstr "已移动"
 
 msgid "Moved {name} to Trash"
 msgstr "已将 {name} 移至回收站"
@@ -2478,17 +2517,14 @@ msgstr "提前预警前的原生剩余空间：{remaining}"
 msgid "New"
 msgstr "新建"
 
-msgid "new disk"
-msgstr "新磁盘"
+msgid "New files are added, moved copies take their new path, and unchanged copies record their current permissions and modification time, marked healthy when the Scan read them. Choose how to apply each kind of change below."
+msgstr "新文件会被加入，移动的副本改用新路径，内容不变的副本记下当前的权限和修改时间，读过的标为完好。请在下方为每一类变化选择应用方式。"
 
 msgid "New folder"
 msgstr "新建文件夹"
 
 msgid "New tar FORMAT uses this unless the FORMAT overrides it."
 msgstr "新的 tar FORMAT 使用此设置，除非该 FORMAT 另行覆盖。"
-
-msgid "New Volume initialized"
-msgstr "已初始化新卷"
 
 msgid "Next"
 msgstr "下一页"
@@ -2502,21 +2538,30 @@ msgstr "暂无归档结果。"
 msgid "No archived copies recorded."
 msgstr "没有已记录的归档副本。"
 
-msgid "No baseline"
-msgstr "无基准"
+msgid "No device is configured."
+msgstr "未配置设备。"
 
 msgid "No directories."
 msgstr "没有目录。"
 
+msgid "No Disc device is configured."
+msgstr "尚未配置光盘设备。"
+
+msgid "No drive or Hard disk is available."
+msgstr "没有可用的驱动器或硬盘。"
+
+msgid "No existing data was found on this Hard disk."
+msgstr "此硬盘上未发现已有的数据。"
+
 msgid "No file results yet."
 msgstr "暂无文件结果。"
+
+msgid "No Hard disk is listed. Configure a Script group to use Hard disks."
+msgstr "未列出硬盘。请先配置脚本组以使用硬盘。"
 
 msgctxt "file browser"
 msgid "No icon component found. Please follow Chonky installation instructions to provide a pre-made icon component (or a custom icon)."
 msgstr "未找到图标组件。请按照 Chonky 的安装说明提供预制图标组件（或自定义图标）。"
-
-msgid "No Jobs yet"
-msgstr "暂无任务"
 
 msgid "No known archived copy"
 msgstr "没有已知的归档副本"
@@ -2558,9 +2603,6 @@ msgctxt "Device report"
 msgid "no medium"
 msgstr "无介质"
 
-msgid "No mounted disk was found under {rootList}."
-msgstr "在 {rootList} 下未发现已挂载的磁盘。"
-
 msgid "No new Files to add: {skippedRecords}."
 msgstr "没有可添加的新文件：{skippedRecords}。"
 
@@ -2594,6 +2636,12 @@ msgstr "没有可添加到恢复列表的已保存版本。"
 msgid "No saved versions."
 msgstr "没有已保存版本。"
 
+msgid "No Script group can format a Hard disk."
+msgstr "没有可格式化硬盘的脚本组。"
+
+msgid "No Script group is recommended for this type."
+msgstr "没有为此类型推荐的脚本组。"
+
 msgid "No signature cache"
 msgstr "不写入签名缓存"
 
@@ -2602,9 +2650,6 @@ msgstr "不在介质上写入签名缓存"
 
 msgid "No signature cache on restored files"
 msgstr "不在恢复的文件上写入签名缓存"
-
-msgid "No Tape device is configured."
-msgstr "未配置磁带设备。"
 
 msgid "No Tape drive is configured."
 msgstr "尚未配置磁带驱动器。"
@@ -2615,17 +2660,11 @@ msgstr "没有可用的归档"
 msgid "No usable archived copy."
 msgstr "没有可用的归档副本。"
 
-msgid "No verification baseline"
-msgstr "无校验基准"
-
-msgid "No Volume discovery roots are configured (paths.volumes)."
-msgstr "未配置卷发现根目录（paths.volumes）。"
-
-msgid "No YATM marker. Initialize creates this disk's identity marker and Library Media."
-msgstr "没有 YATM 标记。初始化会创建此磁盘的身份标记和资料库介质。"
-
 msgid "Nominal wraps"
 msgstr "标称 wrap 数"
+
+msgid "None"
+msgstr "无"
 
 msgid "Not checked"
 msgstr "未检查"
@@ -2639,6 +2678,12 @@ msgstr "未实现"
 
 msgid "Not processed"
 msgstr "未处理"
+
+msgid "Not read"
+msgstr "未读取"
+
+msgid "Not read: the read did not reach them ({unreadCount})"
+msgstr "未读取：读取没有到达它们（{unreadCount}）"
 
 msgctxt "Device report"
 msgid "not ready"
@@ -2682,11 +2727,17 @@ msgstr "观测时间：{observed}"
 msgid "Off"
 msgstr "关闭"
 
-msgid "Online"
-msgstr "在线"
+msgid "Offset"
+msgstr "偏移"
 
-msgid "Online · {space}"
-msgstr "在线 · {space}"
+msgid "On"
+msgstr "开启"
+
+msgid "On · {algorithm} · {level} · {workers} workers"
+msgstr "开启 · {algorithm} · {level} · {workers} 个线程"
+
+msgid "Only-compress extensions"
+msgstr "只压缩的扩展名"
 
 msgid "Open in Library"
 msgstr "在资料库中打开"
@@ -2897,9 +2948,6 @@ msgstr "预览失败"
 msgid "Previews ready"
 msgstr "预览已就绪"
 
-msgid "Previews require random-readable Media"
-msgstr "预览需要可随机读取的介质"
-
 msgid "Previews skipped"
 msgstr "预览已跳过"
 
@@ -2937,8 +2985,8 @@ msgstr "排队结果"
 msgid "random"
 msgstr "随机"
 
-msgid "Read an existing marker and recreate only its Library Media. Files and marker remain unchanged."
-msgstr "读取已有标记，只重新创建其资料库介质。文件和标记保持不变。"
+msgid "Read back after burning"
+msgstr "刻完回读校验"
 
 msgid "Read every file"
 msgstr "读取每个文件"
@@ -3051,9 +3099,6 @@ msgstr "读取速率（MB/s）"
 msgid "Read rate {readRate}"
 msgstr "读取速率 {readRate}"
 
-msgid "Read scan Media"
-msgstr "读取扫描介质"
-
 msgid "Reading"
 msgstr "读取"
 
@@ -3069,6 +3114,12 @@ msgstr "正在读取此文件夹…"
 msgid "Reading…"
 msgstr "正在读取…"
 
+msgid "Reads every burned file back and keeps only matching files before the Disc is created. A burn can change this for itself."
+msgstr "刻完后把每个文件读一遍，只登记内容一致的文件，再创建光盘。每次刻录可以单独改。"
+
+msgid "Reads every burned file back and keeps only matching files. This choice applies to this burn only."
+msgstr "刻完后把每个文件读一遍，只登记内容一致的文件。这里的选择只对这次刻录有效。"
+
 msgid "Reads source files again to identify previews before copying. The Archive copy hashes content independently."
 msgstr "复制前再次读取源文件以识别预览。归档副本会独立计算内容哈希。"
 
@@ -3079,11 +3130,11 @@ msgstr "就绪"
 msgid "Reason: {reason}"
 msgstr "原因：{reason}"
 
-msgid "Recent Jobs"
-msgstr "最近的任务"
-
 msgid "Recheck source hashes for previews"
 msgstr "为预览重新核对源文件哈希"
+
+msgid "Recommended Script group: {scriptGroup}"
+msgstr "推荐脚本组：{scriptGroup}"
 
 msgid "Record mode"
 msgstr "记录模式"
@@ -3148,24 +3199,11 @@ msgstr "正在刷新设备…"
 msgid "Regenerate all"
 msgstr "全部重新生成"
 
-msgid "Register"
-msgstr "注册"
-
 msgid "Register a directory YATM may read originals from."
 msgstr "登记 YATM 可读取原件的目录。"
 
-msgid "Register Existing"
-msgstr "注册现有卷"
-
 msgid "Related content"
 msgstr "相关内容"
-
-msgid "Related Jobs"
-msgstr "相关任务"
-
-msgctxt "file action"
-msgid "Related Jobs"
-msgstr "相关任务"
 
 msgid "Reload saved settings"
 msgstr "重新加载已保存的设置"
@@ -3263,9 +3301,6 @@ msgstr "将 {label} 重置为内置值"
 msgid "Reset to built-in"
 msgstr "重置为内置值"
 
-msgid "Resource"
-msgstr "资源"
-
 msgid "Restore"
 msgstr "恢复"
 
@@ -3348,6 +3383,7 @@ msgstr "提交前请检查创建表单。"
 msgid "Review the original selections and options, then submit to create a new Job. Priority: {priorityLabel}."
 msgstr "请检查原有的选择与选项，然后提交以创建新任务。优先级：{priorityLabel}。"
 
+msgctxt "file action"
 msgid "Review what will be added"
 msgstr "查看将加入的内容"
 
@@ -3418,6 +3454,9 @@ msgstr "范围"
 
 msgid "Scope · {field}: {value}"
 msgstr "范围 · {field}：{value}"
+
+msgid "Script group"
+msgstr "脚本组"
 
 msgid "Search"
 msgstr "搜索"
@@ -3495,6 +3534,12 @@ msgstr "全选"
 msgid "Select backup"
 msgstr "选择备份"
 
+msgid "Select files and choose Add to list, or drag them here."
+msgstr "选择文件后点击“添加到列表”，或将文件拖到此处。"
+
+msgid "Select items inside Trash or items outside it, not both."
+msgstr "请只选择回收站内的项目，或只选择回收站外的项目。"
+
 msgid "Select one file or folder to rename."
 msgstr "请选择一个文件或文件夹进行重命名。"
 
@@ -3540,8 +3585,8 @@ msgctxt "Device field"
 msgid "Serial number"
 msgstr "序列号"
 
-msgid "Serial Number"
-msgstr "序列号"
+msgid "Serial number: {serialNumber}"
+msgstr "序列号：{serialNumber}"
 
 msgid "Server command path or name. Leave empty to use yatm-preview beside the server, then PATH."
 msgstr "服务器上的命令路径或名称。留空则依次使用服务器旁的 yatm-preview 和 PATH 中的命令。"
@@ -3597,11 +3642,17 @@ msgstr "签名"
 msgid "Size"
 msgstr "大小"
 
+msgid "Size on Media"
+msgstr "介质占用"
+
 msgid "Size unavailable"
 msgstr "大小不可用"
 
 msgid "size unresolved"
 msgstr "大小未确定"
+
+msgid "Sizes must be aligned to 512 bytes."
+msgstr "大小必须按 512 字节对齐。"
 
 msgid "Skip {unmatchedCount} item"
 msgstr "跳过 {unmatchedCount} 项"
@@ -3611,9 +3662,6 @@ msgstr "跳过 {unmatchedCount} 项"
 
 msgid "Skipped: target Media count reached {targetReached} · already on this Media {alreadyOnMedia}"
 msgstr "已跳过：已达目标介质数量 {targetReached} · 已在此介质上 {alreadyOnMedia}"
-
-msgid "SN {serialNumber}"
-msgstr "序列号 {serialNumber}"
 
 msgctxt "Device report"
 msgid "software read order"
@@ -3672,17 +3720,11 @@ msgstr "开始归档"
 msgid "Start calibration"
 msgstr "开始校准"
 
-msgid "Start reading"
-msgstr "开始读取"
-
 msgid "Start restore"
 msgstr "开始恢复"
 
 msgid "Start scan"
 msgstr "开始扫描"
-
-msgid "Status"
-msgstr "状态"
 
 msgid "Stop job"
 msgstr "停止任务"
@@ -3711,8 +3753,8 @@ msgstr "把读取的每个原件的签名存入扩展属性，供之后的读取
 msgid "Stores each restored file's signature in an extended attribute so later reads can reuse it. File content is unchanged."
 msgstr "把每个恢复文件的签名存入扩展属性，供之后的读取复用。文件内容不变。"
 
-msgid "Stores the signature of each file read from a Volume or LTFS Tape on that file. On an LTFS Tape this rewrites its Index."
-msgstr "把从卷或 LTFS 磁带读取的每个文件的签名存放在该文件上。对 LTFS 磁带会重写其 Index。"
+msgid "Stores the signature of each file read from a Volume on that file. A Restore from a Tape or Disc leaves the Media unchanged."
+msgstr "把从卷读取的每个文件的签名存放在该文件上。从磁带或光盘恢复时不会改动介质。"
 
 msgid "Streaming distance"
 msgstr "流式距离"
@@ -3772,17 +3814,20 @@ msgstr "磁带条码与检查到的标识不一致：请求的是 {identity}，�
 msgid "Tape device"
 msgstr "磁带设备"
 
+msgid "Tape drives"
+msgstr "磁带驱动器"
+
 msgid "Tape format"
 msgstr "磁带格式"
-
-msgid "Tape Media"
-msgstr "磁带介质"
 
 msgid "Tape Media page did not advance."
 msgstr "磁带介质分页没有推进。"
 
 msgid "Tape Name"
 msgstr "磁带名称"
+
+msgid "Tapes and Discs keep no signature cache, so the Scan reads and checks every file."
+msgstr "磁带和光盘没有签名缓存，所以扫描会读取并检查每个文件。"
 
 msgid "Tar"
 msgstr "Tar"
@@ -3820,20 +3865,38 @@ msgstr "该次尝试未记录原因。"
 msgid "The configured Encrypt script handles encryption; FORMAT generates a key."
 msgstr "加密由已配置的 Encrypt 脚本处理；FORMAT 会生成密钥。"
 
+msgid "The connected Hard disk does not hold this Job’s required Media."
+msgstr "所连接的硬盘不包含此任务所需的介质。"
+
 msgid "The destination changed. Choose it again."
 msgstr "目标已变更。请重新选择。"
+
+msgid "The Disc's filesystem UUID"
+msgstr "光盘的文件系统 UUID"
 
 msgid "The displayed device details report {reportLabel}, not this set's density code."
 msgstr "当前显示的设备详情报告的是 {reportLabel}，而非此参数集的密度代码。"
 
+msgid "The existing data on this disk will be erased:"
+msgstr "此硬盘上已有的数据将被擦除："
+
 msgid "The extension \"{extension}\" is assigned more than once."
 msgstr "扩展名“{extension}”被重复分配。"
+
+msgid "The file types Compression leaves as is, for every write."
+msgstr "每次写入时压缩保持原样的文件类型。"
 
 msgid "The inserted Tape does not match this Job’s required Media."
 msgstr "已插入的磁带与此任务所需的介质不匹配。"
 
+msgid "The key is v1: followed by 64 hex digits."
+msgstr "密钥格式为 v1: 加 64 位十六进制数字。"
+
 msgid "The last restore target is no longer available. Choose another target."
 msgstr "上次的恢复目标已不可用。请选择其他目标。"
+
+msgid "The Library has no record of this Tape. Take these values from your Library export."
+msgstr "资料库没有这盘磁带的记录。请使用资料库导出内容中的这些值。"
 
 msgid "The original Archive inputs are unavailable."
 msgstr "原始归档输入不可用。"
@@ -3847,14 +3910,35 @@ msgstr "原始恢复输入不可用。"
 msgid "The original selection has no available reference."
 msgstr "原始选择没有可用的引用。"
 
+msgid "The profile.tape.encryption_key value from the Library export."
+msgstr "资料库导出内容中的 profile.tape.encryption_key 值。"
+
+msgid "The read did not reach every file."
+msgstr "读取没有到达所有文件。"
+
+msgid "The read did not reach every file. The result keeps what it read and can still be applied. The results list each entry it did not reach as Not read."
+msgstr "读取没有到达所有文件。结果保留了已读取的内容，仍可应用。结果中把每个未到达的条目列为“未读取”。"
+
 msgid "The recorded density of the cartridges a new set applies to."
 msgstr "新参数集所适用磁带的记录密度。"
 
 msgid "The result changed. Find again."
 msgstr "结果已变化。请重新查找。"
 
+msgid "The result is being applied, but the Job list could not refresh"
+msgstr "结果正在应用，但任务列表无法刷新"
+
 msgid "The saved version record is removed. Archive copies and other versions are kept. A later Scan or Archive may establish this version again."
 msgstr "该已保存版本记录将被移除。归档副本和其他版本会保留。之后的扫描或归档可能会重新建立此版本。"
+
+msgid "The Scan reads the medium and compares it with the Library. Nothing changes until you review the result and apply it."
+msgstr "扫描会读取介质并和资料库比较。在你查看并应用结果之前，什么都不会改变。"
+
+msgid "The Scan reads whatever medium the device holds when it starts."
+msgstr "扫描读取的是它开始时设备里的介质。"
+
+msgid "The scanned Media is missing from the Library."
+msgstr "资料库中没有扫描的介质。"
 
 msgid "The selected files are invalid. Return to Files and select them again."
 msgstr "所选文件无效。请返回文件页面重新选择。"
@@ -3862,17 +3946,26 @@ msgstr "所选文件无效。请返回文件页面重新选择。"
 msgid "The selected Location is unavailable. Choose a Location."
 msgstr "所选存储位置不可用。请重新选择存储位置。"
 
-msgid "The selected Media cannot generate Previews. Choose different Media or turn Previews off."
-msgstr "所选介质无法生成预览。请选择其他介质或关闭预览。"
-
 msgid "The selected source is invalid. Choose a source."
 msgstr "所选来源无效。请选择一个来源。"
 
 msgid "The selections changed while this form was opening. Review them before replacing."
 msgstr "打开此表单期间选择发生了变化。替换前请先检查。"
 
-msgid "The server verifies the loaded Tape against this Job before reading."
-msgstr "读取前，服务器会核对已装入的磁带是否属于此任务。"
+msgid "Their tags and notes are deleted too. Archive copies, previews and original files are kept."
+msgstr "它们的标签和备注也会一并删除；归档副本、预览和原始文件会保留。"
+
+msgid "These are my own edits: remove their records"
+msgstr "这些是我自己的修改：删除它们的记录"
+
+msgid "These are my own edits: take the current content"
+msgstr "这些是我自己的修改：改成现在的内容"
+
+msgid "These are problems: mark them damaged and keep their records"
+msgstr "这些是问题：标为损坏并保留记录"
+
+msgid "These are problems: mark them missing and keep their records"
+msgstr "这些是问题：标为缺失并保留记录"
 
 msgid "These Files already have explicit versions in the Restore list."
 msgstr "这些文件已在恢复列表中指定了明确版本。"
@@ -3904,12 +3997,6 @@ msgstr "此设备已有 {label} 的读取参数；请改为编辑该参数集。
 msgid "This directory cannot be used as a restore destination."
 msgstr "此目录不能用作恢复目标。"
 
-msgid "This directory is not a separately mounted filesystem."
-msgstr "此目录不是单独挂载的文件系统。"
-
-msgid "This disk cannot be registered or initialized."
-msgstr "无法注册或初始化此磁盘。"
-
 msgid "This drive does not support LTFS (needs LTO-5 or later)."
 msgstr "此驱动器不支持 LTFS（需要 LTO-5 或更新版本）。"
 
@@ -3930,6 +4017,9 @@ msgstr "此文件夹为空"
 
 msgid "This group changed. Find again."
 msgstr "此分组已变化。请重新查找。"
+
+msgid "This Hard disk has no filesystem, so it can only be formatted."
+msgstr "此硬盘没有文件系统，只能格式化。"
 
 msgid "This identical result needs a new Find to show accurate rows."
 msgstr "此相同文件结果需要重新查找才能显示准确的行。"
@@ -3960,6 +4050,9 @@ msgstr "此存储位置不可用。"
 
 msgid "This Location no longer exists."
 msgstr "此存储位置已不存在。"
+
+msgid "This Media cannot change in place: changed copies, likely damage included, are marked damaged and vanished copies missing, both keeping their records. New files are added, moved copies take their new path, and unchanged copies record their current permissions and modification time, marked healthy when the Scan read them."
+msgstr "这块介质不能原地修改：内容变了的副本（包括可能损坏的）标为损坏，已不在介质上的副本标为缺失，两者都保留记录。新文件会被加入，移动的副本改用新路径，内容不变的副本记下当前的权限和修改时间，读过的标为完好。"
 
 msgid "This Media is not registered in the Library."
 msgstr "此介质尚未登记到资料库中。"
@@ -3999,9 +4092,6 @@ msgstr "此所选项目不可用。"
 
 msgid "This selection has no directory reference."
 msgstr "此选择没有目录引用。"
-
-msgid "This Tape cannot be appended. Delete its Media metadata before formatting it."
-msgstr "无法向这盘磁带追加。请先删除其介质元数据，再进行格式化。"
 
 msgid "This version cannot currently be restored: no copies available."
 msgstr "此版本目前无法恢复：没有可用的副本。"
@@ -4059,6 +4149,9 @@ msgstr "类型"
 
 msgid "Type a tag and press Enter"
 msgstr "输入标签并按回车键"
+
+msgid "Type: {profileType}"
+msgstr "类型：{profileType}"
 
 msgid "Unable to inspect Media"
 msgstr "无法检查介质"
@@ -4140,14 +4233,8 @@ msgstr "不支持的设置分组"
 msgid "Unsupported type"
 msgstr "不支持的类型"
 
-msgid "Update inventory"
-msgstr "更新清单"
-
 msgid "Update Library originals"
 msgstr "更新资料库原件"
-
-msgid "Updated"
-msgstr "更新时间"
 
 msgid "Updating hidden files"
 msgstr "正在更新隐藏文件"
@@ -4155,14 +4242,14 @@ msgstr "正在更新隐藏文件"
 msgid "Use at most six decimal places (whole bytes)."
 msgstr "最多使用六位小数（整数字节）。"
 
-msgid "Use device default"
-msgstr "使用设备默认值"
-
 msgid "Use memory mapping when Archive and Scan read original file content. Off by default."
 msgstr "归档和扫描读取原始文件内容时使用内存映射。默认关闭。"
 
 msgid "Use mmap for content reads"
 msgstr "读取内容时使用 mmap"
+
+msgid "UUID"
+msgstr "UUID"
 
 msgid "Values override the built-in ones for their density code. Empty fields stay unknown; do not enter 0 for a value you have not measured. Changes take effect after Save."
 msgstr "所填值会覆盖对应密度代码的内置值。留空的字段保持未知；未测量的值请勿填 0。更改在保存后生效。"
@@ -4189,10 +4276,6 @@ msgstr "已校验 · 已关联"
 msgid "Verified · Not linked"
 msgstr "已校验 · 未关联"
 
-msgctxt "Job phase"
-msgid "verifying media"
-msgstr "正在校验介质"
-
 msgid "version {versionId}"
 msgstr "版本 {versionId}"
 
@@ -4218,9 +4301,6 @@ msgctxt "file action"
 msgid "View Details"
 msgstr "查看详情"
 
-msgid "View job"
-msgstr "查看任务"
-
 msgid "View list"
 msgstr "查看列表"
 
@@ -4235,15 +4315,6 @@ msgstr "仅查看结果"
 
 msgid "Volume"
 msgstr "卷"
-
-msgid "Volume added, but the Media list could not refresh"
-msgstr "卷已添加，但介质列表未能刷新"
-
-msgid "Volume type"
-msgstr "卷类型"
-
-msgid "Volume Type"
-msgstr "卷类型"
 
 msgid "Wait for sorting to finish before deleting files."
 msgstr "请等待排序完成后再删除文件。"
@@ -4260,6 +4331,9 @@ msgstr "请等待当前操作完成后再排序。"
 msgid "What Library shows and where its data can go."
 msgstr "资料库显示的内容以及其数据的去向。"
 
+msgid "When not empty, only files with these extensions are compressed. An empty list allows every extension."
+msgstr "列表不为空时，只压缩具有这些扩展名的文件；列表为空则允许所有扩展名。"
+
 msgid "When off, Library shows files with saved versions. Locations are unaffected."
 msgstr "关闭时，资料库只显示有已保存版本的文件，存储位置不受影响。"
 
@@ -4269,11 +4343,20 @@ msgstr "设置后，此参数集不适用于报告其他序列号的驱动器。
 msgid "Whole number of wraps on the cartridge; required to derive geometry from a live wrap report."
 msgstr "磁带上的 wrap 总数（整数）；根据实时 wrap 报告推导几何信息时必需。"
 
+msgid "Workers"
+msgstr "线程数"
+
+msgid "Workers must be a whole number between 1 and 256."
+msgstr "线程数必须是 1 到 256 之间的整数。"
+
 msgid "Working…"
 msgstr "处理中…"
 
 msgid "Write defaults apply to new FORMAT; APPEND and reads keep the Tape's storage profile."
 msgstr "写入默认值用于新的 FORMAT；APPEND 和读取沿用磁带的存储配置。"
+
+msgid "Write extensions without a dot, separated by commas or spaces. A file’s last extension is compared case-insensitively. An extension in both lists is excluded. Files below 4 KiB are written as is."
+msgstr "扩展名不带点，用逗号或空格分隔。比较文件的最后一个扩展名时不区分大小写。同时出现在两个列表中的扩展名不压缩。小于 4 KiB 的文件按原样写入。"
 
 msgctxt "Device field"
 msgid "Write protected"
@@ -4309,3 +4392,6 @@ msgstr "您的存储位置配置尚未保存。"
 
 msgid "Your settings have not been saved."
 msgstr "您的设置尚未保存。"
+
+msgid "Zstandard"
+msgstr "Zstandard"

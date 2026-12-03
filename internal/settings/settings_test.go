@@ -3,7 +3,6 @@ package settings
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/resource/resourcetest"
@@ -21,37 +20,6 @@ func testModule(t *testing.T) *Module {
 	})
 	require.NoError(t, module.AutoMigrate())
 	return module
-}
-
-func TestSettingsSavePreservesNanosecondTimes(t *testing.T) {
-	// Two updates in the same millisecond must retain their distinct source clock values.
-	module := testModule(t)
-	ctx := context.Background()
-	stamp := time.Unix(1791000000, 123456781)
-	module.db.Config.NowFunc = func() time.Time { return stamp }
-	_, err := module.General.Save(ctx, &entity.GeneralSettings{ConfirmRemove: true})
-	require.NoError(t, err)
-	var first row
-	require.NoError(t, module.db.Where(&row{Key: "general"}).First(&first).Error)
-	require.Equal(t, stamp.UnixNano(), first.CreatedAtNS)
-	require.Equal(t, stamp.UnixNano(), first.UpdatedAtNS)
-
-	// The upsert updates only its modification instant and leaves creation unchanged.
-	stamp = stamp.Add(time.Nanosecond)
-	_, err = module.General.Save(ctx, &entity.GeneralSettings{ConfirmRemove: false})
-	require.NoError(t, err)
-	var second row
-	require.NoError(t, module.db.Where(&row{Key: "general"}).First(&second).Error)
-	require.Equal(t, first.CreatedAtNS, second.CreatedAtNS)
-	require.Equal(t, stamp.UnixNano(), second.UpdatedAtNS)
-
-	// SQLite stores the instant as an integer rather than a text or real value.
-	if module.db.Dialector.Name() != "sqlite" {
-		return
-	}
-	var storage string
-	require.NoError(t, module.db.Raw("SELECT typeof(updated_at_ns) FROM settings WHERE key = ?", "general").Scan(&storage).Error)
-	require.Equal(t, "integer", storage)
 }
 
 func TestGroupsShareStorageWithoutSharingBehavior(t *testing.T) {

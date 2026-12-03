@@ -441,7 +441,7 @@ export const IdenticalFiles = () => {
             let failure: unknown;
             let positionError = "";
             try {
-              await stream(filesCli.remove({ sources: [fileOperationReference(file)], dryrun: false }), (outcome) => {
+              await stream(filesCli.remove({ sources: [fileOperationReference(file)], dryrun: false, permanent: false }), (outcome) => {
                 if (outcome.outcome !== FileOperationOutcome.SUCCEEDED && outcome.outcome !== FileOperationOutcome.PUBLICATION_PENDING) return;
                 moved = true;
                 publicationPending ||= outcome.outcome === FileOperationOutcome.PUBLICATION_PENDING;

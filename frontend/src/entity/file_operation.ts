@@ -139,6 +139,21 @@ export interface FileOperationSummary {
      * @generated from protobuf field: bool dryrun = 8
      */
     dryrun: boolean;
+    /**
+     * A permanent Remove's dry run states what it would remove: the Files and directories with all
+     * their descendants, and the saved versions of those Files. Otherwise zero.
+     *
+     * @generated from protobuf field: int64 file_count = 9
+     */
+    fileCount: bigint;
+    /**
+     * @generated from protobuf field: int64 directory_count = 10
+     */
+    directoryCount: bigint;
+    /**
+     * @generated from protobuf field: int64 version_count = 11
+     */
+    versionCount: bigint;
 }
 /**
  * @generated from protobuf message yatm.v1.FileOperationResult
@@ -462,7 +477,10 @@ class FileOperationSummary$Type extends MessageType<FileOperationSummary> {
             { no: 5, name: "unprocessed_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 6, name: "publication_pending_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 7, name: "completed", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
-            { no: 8, name: "dryrun", kind: "scalar", T: 8 /*ScalarType.BOOL*/ }
+            { no: 8, name: "dryrun", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
+            { no: 9, name: "file_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 10, name: "directory_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 11, name: "version_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
         ]);
     }
     create(value?: PartialMessage<FileOperationSummary>): FileOperationSummary {
@@ -475,6 +493,9 @@ class FileOperationSummary$Type extends MessageType<FileOperationSummary> {
         message.publicationPendingCount = 0n;
         message.completed = false;
         message.dryrun = false;
+        message.fileCount = 0n;
+        message.directoryCount = 0n;
+        message.versionCount = 0n;
         if (value !== undefined)
             reflectionMergePartial<FileOperationSummary>(this, message, value);
         return message;
@@ -507,6 +528,15 @@ class FileOperationSummary$Type extends MessageType<FileOperationSummary> {
                     break;
                 case /* bool dryrun */ 8:
                     message.dryrun = reader.bool();
+                    break;
+                case /* int64 file_count */ 9:
+                    message.fileCount = reader.int64().toBigInt();
+                    break;
+                case /* int64 directory_count */ 10:
+                    message.directoryCount = reader.int64().toBigInt();
+                    break;
+                case /* int64 version_count */ 11:
+                    message.versionCount = reader.int64().toBigInt();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -544,6 +574,15 @@ class FileOperationSummary$Type extends MessageType<FileOperationSummary> {
         /* bool dryrun = 8; */
         if (message.dryrun !== false)
             writer.tag(8, WireType.Varint).bool(message.dryrun);
+        /* int64 file_count = 9; */
+        if (message.fileCount !== 0n)
+            writer.tag(9, WireType.Varint).int64(message.fileCount);
+        /* int64 directory_count = 10; */
+        if (message.directoryCount !== 0n)
+            writer.tag(10, WireType.Varint).int64(message.directoryCount);
+        /* int64 version_count = 11; */
+        if (message.versionCount !== 0n)
+            writer.tag(11, WireType.Varint).int64(message.versionCount);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);

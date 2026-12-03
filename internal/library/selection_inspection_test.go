@@ -1,7 +1,6 @@
 package library
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"testing"
@@ -15,7 +14,7 @@ func TestSelectionInspectionCountsWholeTreeWithoutContentReads(t *testing.T) {
 	ctx := context.Background()
 	db, lib := newTestLibrary(t)
 	location := locationTestSource(t, lib)
-	location, err := lib.PublishAnalyzed(ctx, location.ID, 1, func(_ context.Context, yield func(*ObservedEntry) error) error {
+	location, err := lib.PublishAnalyzed(ctx, location.ID, func(_ context.Context, yield func(*ObservedEntry) error) error {
 		for index := 0; index < 125; index++ {
 			if err := yield(&ObservedEntry{Path: fmt.Sprintf("%03d.txt", index), Size: 2, Mode: 0644, MtimeNS: 1}); err != nil {
 				return err
@@ -71,11 +70,11 @@ func TestRestoreEstimateUsesHealthAndReportsIgnoredOutputs(t *testing.T) {
 	require.NoError(t, err)
 	file := &File{Name: "saved.txt", Kind: entity.FileKind_FILE_KIND_REGULAR}
 	require.NoError(t, lib.SaveFile(ctx, file))
-	version := &FileVersion{FileID: file.ID, Signature: []byte("opaque"), Hash: bytes.Repeat([]byte{1}, 32), Size: 7}
+	version := &FileVersion{FileID: file.ID, Signature: testSignature(t, make([]byte, 32), 7), Size: 7}
 	require.NoError(t, db.Create(version).Error)
-	media, err := lib.CreateMedia(ctx, &Media{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: "ESTIMATE", Profile: (&entity.TapeMediaProfile{Format: TapeFormatLTFSV1}).Pack()})
+	media, err := lib.CreateMedia(ctx, &Media{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: "ESTIMATE", Profile: entity.NewTapeProfile(nil, "")})
 	require.NoError(t, err)
-	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "stored.txt", Signature: version.Signature, Hash: version.Hash, Size: 7, Health: entity.PositionHealth_POSITION_HEALTH_DAMAGED}).Error)
+	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "stored.txt", Signature: version.Signature, HealthStatus: entity.PositionHealth_POSITION_HEALTH_DAMAGED, Size: 7}).Error)
 	request := &entity.SelectionInspection{Restore: true, FileVersionIds: []int64{version.ID, version.ID},
 		Destination: &entity.RestoreDestination{LocationId: location.ID, Path: "output"}}
 	reply, err := lib.InspectSelection(ctx, request)
@@ -95,32 +94,24 @@ func TestRestoreEstimateUsesHealthAndReportsIgnoredOutputs(t *testing.T) {
 	require.EqualValues(t, 1, reply.IgnoredOutputCount)
 }
 
-func TestRestoreEstimateRejectsMissingOrContradictoryIntegrityFacts(t *testing.T) {
-	for _, scenario := range []string{"missing baseline", "negative size", "copy hash", "copy size", "missing media"} {
+func TestRestoreEstimateRejectsMissingIntegrityFacts(t *testing.T) {
+	for _, scenario := range []string{"missing baseline", "negative size"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := context.Background()
 			db, lib := newTestLibrary(t)
 			file := &File{Name: "saved.txt", Kind: entity.FileKind_FILE_KIND_REGULAR}
 			require.NoError(t, lib.SaveFile(ctx, file))
-			version := &FileVersion{FileID: file.ID, Signature: []byte{0, 255, 1}, Hash: bytes.Repeat([]byte{1}, 32), Size: 7}
+			version := &FileVersion{FileID: file.ID, Signature: []byte{0, 255, 1}, Size: 7}
 			if scenario == "missing baseline" {
-				version.Hash = nil
+				version.Signature = []byte{0}
 			}
 			if scenario == "negative size" {
 				version.Size = -1
 			}
 			require.NoError(t, db.Create(version).Error)
-			media, err := lib.CreateMedia(ctx, &Media{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: "ESTIMATE", Profile: (&entity.TapeMediaProfile{Format: TapeFormatLTFSV1}).Pack()})
+			media, err := lib.CreateMedia(ctx, &Media{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: "ESTIMATE", Profile: entity.NewTapeProfile(nil, "")})
 			require.NoError(t, err)
-			copy := &Position{MediaID: media.ID, Path: "stored.txt", Signature: version.Signature, Hash: version.Hash, Size: version.Size}
-			switch scenario {
-			case "copy hash":
-				copy.Hash = bytes.Repeat([]byte{2}, 32)
-			case "copy size":
-				copy.Size++
-			case "missing media":
-				copy.MediaID = media.ID + 1
-			}
+			copy := &Position{MediaID: media.ID, Path: "stored.txt", Signature: version.Signature, Size: version.Size}
 			require.NoError(t, db.Create(copy).Error)
 			for _, salvage := range []bool{false, true} {
 				reply, err := lib.InspectSelection(ctx, &entity.SelectionInspection{Restore: true, FileVersionIds: []int64{version.ID}, AllowDamagedCopies: salvage})

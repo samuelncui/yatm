@@ -2,15 +2,12 @@ package apis_test
 
 import (
 	"context"
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/library"
-	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestMediaListPagesAndReportsVolumeRuntime(t *testing.T) {
@@ -20,7 +17,7 @@ func TestMediaListPagesAndReportsVolumeRuntime(t *testing.T) {
 	for index, identity := range []string{"ABC001", "ABC002", "ABC003"} {
 		_, err := fixture.lib.CreateMedia(ctx, &library.Media{
 			Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: identity, Name: identity,
-			Profile:     (&entity.TapeMediaProfile{Format: library.TapeFormatLTFSV0}).Pack(),
+			Profile:     entity.NewTapeProfile(nil, ""),
 			CreatedAtNS: int64(index+1) * 1_000_000_000,
 		})
 		require.NoError(t, err)
@@ -37,26 +34,6 @@ func TestMediaListPagesAndReportsVolumeRuntime(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, second.Media, 2)
 	require.False(t, second.HasMore)
-
-	// A matching mounted marker supplies runtime capacity without changing persisted timestamps.
-	volume, err := entity.NewMediaServiceClient(domainConnection(t, fixture.api)).List(ctx, (&entity.MediaIds{Ids: []int64{fixture.media.Id}}).Pack())
-	require.NoError(t, err)
-	require.Len(t, volume.Media, 1)
-	require.NotNil(t, volume.Media[0].Mounted)
-	require.True(t, volume.Media[0].GetMounted())
-	require.NotNil(t, volume.Media[0].FilesystemAvailableBytes)
-
-	// Losing the marker removes runtime capacity while preserving the catalog Media.
-	require.NoError(t, os.Rename(
-		filepath.Join(fixture.volumeRoot, mediapkg.VolumeMarkerName),
-		filepath.Join(fixture.volumeRoot, ".yatm.offline"),
-	))
-	volume, err = entity.NewMediaServiceClient(domainConnection(t, fixture.api)).List(ctx, (&entity.MediaIds{Ids: []int64{fixture.media.Id}}).Pack())
-	require.NoError(t, err)
-	require.Len(t, volume.Media, 1)
-	require.NotNil(t, volume.Media[0].Mounted)
-	require.False(t, volume.Media[0].GetMounted())
-	require.Nil(t, volume.Media[0].FilesystemAvailableBytes)
 }
 
 func TestMediaPositionsUseStablePathPagination(t *testing.T) {
@@ -68,7 +45,7 @@ func TestMediaPositionsUseStablePathPagination(t *testing.T) {
 
 	limit := int64(2)
 	first, err := entity.NewMediaServiceClient(domainConnection(t, fixture.api)).ListPositions(ctx, &entity.ListMediaPositionsRequest{
-		Id: fixture.media.Id, Limit: &limit,
+		Id: fixture.media.ID, Limit: &limit,
 	})
 	require.NoError(t, err)
 	require.Len(t, first.Positions, 2)
@@ -76,7 +53,7 @@ func TestMediaPositionsUseStablePathPagination(t *testing.T) {
 	require.Equal(t, []string{"a.txt", "b.txt"}, []string{first.Positions[0].Path, first.Positions[1].Path})
 	after := first.Positions[1].Path
 	second, err := entity.NewMediaServiceClient(domainConnection(t, fixture.api)).ListPositions(ctx, &entity.ListMediaPositionsRequest{
-		Id: fixture.media.Id, Limit: &limit, AfterPath: &after,
+		Id: fixture.media.ID, Limit: &limit, AfterPath: &after,
 	})
 	require.NoError(t, err)
 	require.Len(t, second.Positions, 1)
@@ -84,20 +61,28 @@ func TestMediaPositionsUseStablePathPagination(t *testing.T) {
 	require.Equal(t, "c.txt", second.Positions[0].Path)
 }
 
-func TestVolumeInspectRejectsMarkerProfileConflict(t *testing.T) {
+func TestMediaPositionsReportStoredSizeOnlyWhenRecorded(t *testing.T) {
+	// Publish one copy that records a stored size beside one stored as is.
+	ctx := context.Background()
 	fixture := newContentFixture(t)
-	markerPath := filepath.Join(fixture.volumeRoot, mediapkg.VolumeMarkerName)
-	data, err := os.ReadFile(markerPath)
+	media, err := fixture.lib.GetMedia(ctx, fixture.media.ID)
 	require.NoError(t, err)
-	marker := new(mediapkg.VolumeMarker)
-	require.NoError(t, json.Unmarshal(data, marker))
-	marker.Profile.Type = entity.VolumeType_VOLUME_TYPE_HM_SMR
-	data, err = json.MarshalIndent(marker, "", "  ")
+	_, err = fixture.lib.CommitMedia(ctx, media, func(_ context.Context, yield func(*library.MediaFile) error) error {
+		compressed := &library.MediaFile{Path: "compressed.txt", Size: 10, StoredSize: proto.Int64(4), Mode: 0o644,
+			StorageMetadata: &entity.StorageMetadata{Compression: "zstd"}}
+		if err := yield(compressed); err != nil {
+			return err
+		}
+		return yield(&library.MediaFile{Path: "plain.txt", Size: 6, Mode: 0o644})
+	})
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(markerPath, append(data, '\n'), 0o644))
 
-	_, err = entity.NewMediaServiceClient(domainConnection(t, fixture.api)).Inspect(context.Background(), (&entity.InspectMediaVolumeTarget{
-		Uuid: fixture.media.Identity,
-	}).Pack())
-	require.ErrorContains(t, err, "marker conflicts with Library")
+	// The listed Positions keep the field's presence across the RPC boundary.
+	reply, err := entity.NewMediaServiceClient(domainConnection(t, fixture.api)).ListPositions(ctx, &entity.ListMediaPositionsRequest{
+		Id: fixture.media.ID,
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"compressed.txt", "plain.txt"}, []string{reply.Positions[0].Path, reply.Positions[1].Path})
+	require.Equal(t, proto.Int64(4), reply.Positions[0].StoredSizeBytes)
+	require.Nil(t, reply.Positions[1].StoredSizeBytes)
 }

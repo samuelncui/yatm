@@ -34,7 +34,7 @@ export const ChooseVersionDialog = ({
 }) => {
   const fileName = file.name;
   const selectedVersionID = selectedVersion?.id;
-  const { versions, more, loading, failure, load } = useFileVersionPages(BigInt(file.id), selectedVersionID);
+  const { versions, more, loading, failure, load } = useFileVersionPages(file.libraryFileID, selectedVersionID);
   const [selectedID, setSelectedID] = useState(selectedVersionID);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -46,7 +46,7 @@ export const ChooseVersionDialog = ({
     return () => {
       mounted.current = false;
     };
-  }, [file.id, selectedVersionID]);
+  }, [file.libraryFileID, selectedVersionID]);
   const loadError = failure === undefined ? "" : errorMessage(failure, t`Load versions failed`);
   const choices = selectedVersion && !versions.some((version) => version.id === selectedVersion.id) ? [selectedVersion, ...versions] : versions;
   const selected = choices.find((version) => version.id === selectedID);

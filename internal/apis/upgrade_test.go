@@ -14,7 +14,7 @@ import (
 
 func TestUpgradeEndpointsRequireDirectLoopbackAccess(t *testing.T) {
 	// Bind upgrade endpoints to the ordinary API router without a storage installation.
-	api := apis.New(nil, executor.New(nil, nil, nil, executor.Paths{}, executor.Scripts{}, nil))
+	api := apis.New(nil, executor.New(nil, nil, nil, nil, executor.Paths{}, executor.Scripts{}, nil), nil)
 	handler := api.Uploader()
 
 	// Direct local traffic can inspect the upgrade state.

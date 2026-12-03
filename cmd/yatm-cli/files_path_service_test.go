@@ -79,10 +79,10 @@ func TestLSPathsThroughCLIProcessAndRealFilesService(t *testing.T) {
 	location := &library.Location{Name: "Home NAS", ExecutorID: "local", RootPath: physical,
 		Config: &entity.LocationConfig{Ignore: &entity.IgnoreRules{Format: "gitignore", Text: "hidden/"}}}
 	require.NoError(t, lib.CreateLocation(ctx, location))
-	exe := executor.New(db, lib, nil,
+	exe := executor.New(db, lib, nil, nil,
 		executor.Paths{Source: root, Work: filepath.Join(root, "work"), Access: []executor.AccessRange{{Root: physical}}},
 		executor.Scripts{}, nil)
-	api := apis.New(lib, exe)
+	api := apis.New(lib, exe, nil)
 	server, recorder := newGRPCWebTestServer(t, func(server *grpc.Server) { api.RegisterLocations(server) }, nil, nil)
 	var originalFiles int64
 	require.NoError(t, db.Table("files").Count(&originalFiles).Error)
@@ -211,10 +211,10 @@ func TestLSLiteralNamesThroughRealFilesService(t *testing.T) {
 		require.NoError(t, lib.CreateLocation(ctx, &library.Location{Name: fmt.Sprintf("Other %03d", i),
 			ExecutorID: "local", RootPath: filepath.Join(root, "unused", strconv.Itoa(i))}))
 	}
-	exe := executor.New(db, lib, nil,
+	exe := executor.New(db, lib, nil, nil,
 		executor.Paths{Source: root, Work: filepath.Join(root, "work"), Access: []executor.AccessRange{{Root: physical}}},
 		executor.Scripts{}, nil)
-	api := apis.New(lib, exe)
+	api := apis.New(lib, exe, nil)
 	server, recorder := newGRPCWebTestServer(t, func(server *grpc.Server) { api.RegisterLocations(server) }, nil, nil)
 
 	// Colons in plain Library operands retain the same identity with or without a root prefix.

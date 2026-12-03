@@ -24,22 +24,24 @@ if [[ $dev_mode == 1 ]]; then
 fi
 
 cd "${repo_root}"
-prepare_args=(-root "${demo_root}" -listen "${listen}")
+demo_args=(-root "${demo_root}" -listen "${listen}")
 if [[ ${YATM_DEMO_RESET:-0} == 1 ]]; then
-    prepare_args+=(-reset)
+    demo_args+=(-reset)
 fi
 if [[ -n ${YATM_DEMO_VIDEO:-} ]]; then
-    prepare_args+=(-video "${YATM_DEMO_VIDEO}")
+    demo_args+=(-video "${YATM_DEMO_VIDEO}")
 fi
 if [[ ${YATM_DEMO_IDENTICAL_FILES+x} ]]; then
-    prepare_args+=(-identical-files "${YATM_DEMO_IDENTICAL_FILES}")
+    demo_args+=(-identical-files "${YATM_DEMO_IDENTICAL_FILES}")
 fi
-go run ./cmd/demo "${prepare_args[@]}"
 
+# The Demo command prepares the fixture and then serves it, so its made-up Hard disks stay usable.
 if [[ $dev_mode == 0 ]]; then
     pnpm --dir frontend build
+    demo_args+=(-frontend "${repo_root}/frontend/dist")
 fi
-go build -o "${demo_root}/yatm-httpd" ./cmd/httpd
+demo_bin="${repo_root}/output/demo/yatm-demo"
+go build -o "${demo_bin}" ./cmd/demo
 
 if [[ $dev_mode == 1 ]]; then
     backend_pid=
@@ -57,7 +59,7 @@ if [[ $dev_mode == 1 ]]; then
     trap 'exit 130' INT
     trap 'exit 143' TERM
 
-    (cd "${demo_root}" && exec ./yatm-httpd -config ./config.yaml) &
+    "${demo_bin}" "${demo_args[@]}" &
     backend_pid=$!
     (cd "${repo_root}/frontend" && DEV_SERVICE_BASE="http://${listen}" exec node ./node_modules/vite/bin/vite.js \
         --host localhost --port "$frontend_port" --strictPort) &
@@ -75,10 +77,4 @@ if [[ $dev_mode == 1 ]]; then
     exit
 fi
 
-rm -rf "${demo_root}/frontend"
-mkdir -p "${demo_root}/frontend"
-cp frontend/dist/index.html "${demo_root}/frontend/index.html"
-cp -R frontend/dist/assets "${demo_root}/frontend/assets"
-
-cd "${demo_root}"
-exec ./yatm-httpd -config ./config.yaml
+exec "${demo_bin}" "${demo_args[@]}"

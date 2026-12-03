@@ -6,7 +6,6 @@ import (
 	"image/color"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/dataformat"
 	"github.com/samuelncui/yatm/internal/executor"
 	scanjob "github.com/samuelncui/yatm/internal/executor/scan"
 	"github.com/samuelncui/yatm/internal/library"
@@ -31,17 +30,17 @@ func seedImageVersions(
 			return err
 		}
 		original := originals[0]
-		signature, err := library.NewFileSignature(original.Hash, original.Size)
+		signature, err := entity.NewFileSignature(original.Hash, original.Size)
 		if err != nil {
 			return err
 		}
-		mtimeNS, err := dataformat.Nanoseconds(original.ModTime)
+		mtimeNS, err := entity.Nanoseconds(original.ModTime)
 		if err != nil {
 			return fmt.Errorf("convert Demo original mtime failed, %w", err)
 		}
 		_, err = lib.AdmitObservations(ctx, location.ID, []*library.ObservedEntry{{
 			FileID: fileID, Path: original.Path, Size: original.Size, Mode: uint32(original.Mode),
-			MtimeNS: mtimeNS, Hash: original.Hash, Signature: signature,
+			MtimeNS: mtimeNS, Signature: signature,
 		}})
 		if err != nil {
 			return err
@@ -70,15 +69,15 @@ func seedImageVersions(
 			return err
 		}
 		copy := copies[0]
-		signature, err = library.NewFileSignature(copy.Hash, copy.Size)
+		signature, err = entity.NewFileSignature(copy.Hash, copy.Size)
 		if err != nil {
 			return err
 		}
-		mtimeNS, err = dataformat.Nanoseconds(copy.ModTime)
+		mtimeNS, err = entity.Nanoseconds(copy.ModTime)
 		if err != nil {
 			return fmt.Errorf("convert Demo copy mtime failed, %w", err)
 		}
-		copy.Expected = &entity.ExpectedFile{FileId: fileID, Signature: signature, Sha256: copy.Hash,
+		copy.Expected = &entity.ExpectedFile{FileId: fileID, Signature: signature,
 			SizeBytes: copy.Size, Mode: uint32(copy.Mode), MtimeNs: mtimeNS}
 		if _, err := lib.CommitMedia(ctx, volume.media, mediaFileSource(copies)); err != nil {
 			return fmt.Errorf("publish Demo image version failed, %w", err)

@@ -4,10 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"github.com/samuelncui/yatm/internal/library"
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/resource/resourcetest"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -25,7 +25,7 @@ func archivedVersionFixture(t testing.TB, count int) *gorm.DB {
 	for index := 1; index <= count; index++ {
 		name := fmt.Sprintf("file-%06d", index)
 		hash := sha256.Sum256([]byte(name))
-		signature, err := library.NewFileSignature(hash[:], int64(index))
+		signature, err := entity.NewFileSignature(hash[:], int64(index))
 		require.NoError(t, err)
 		files = append(files, &stagedLibraryFile{
 			ID: int64(index), Name: name, Kind: entity.FileKind_FILE_KIND_REGULAR,
@@ -33,8 +33,11 @@ func archivedVersionFixture(t testing.TB, count int) *gorm.DB {
 		})
 		for medium := 1; medium <= 2; medium++ {
 			copies = append(copies, &stagedLibraryPosition{
-				ID: int64((medium-1)*count + index), FileID: int64(index), MediaID: int64(medium), Path: name,
-				Mode: 0o644, MtimeNS: 1234567890000000000, Hash: hash[:], Size: int64(index),
+				Position: library.Position{
+					ID: int64((medium-1)*count + index), MediaID: int64(medium), Path: name, Size: int64(index),
+					FileDetail: &entity.PositionFile{Mode: 0o644, MtimeNs: 1234567890000000000},
+				},
+				FileID: int64(index), Hash: hash[:],
 			})
 		}
 	}
@@ -48,8 +51,8 @@ func TestPrepareArchivedVersionsAcrossPages(t *testing.T) {
 	db := archivedVersionFixture(t, 257)
 	hash := sha256.Sum256([]byte("older content"))
 	require.NoError(t, db.Create([]*stagedLibraryPosition{
-		{ID: 600, FileID: 1, MediaID: 3, Path: "old", Size: 13, Hash: hash[:], Mode: 0o600, MtimeNS: 123},
-		{ID: 601, MediaID: 3, Path: "unowned", Size: 13, Hash: hash[:]},
+		{Position: library.Position{ID: 600, MediaID: 3, Path: "old", Size: 13, FileDetail: &entity.PositionFile{Mode: 0o600, MtimeNs: 123}}, FileID: 1, Hash: hash[:]},
+		{Position: library.Position{ID: 601, MediaID: 3, Path: "unowned", Size: 13}, Hash: hash[:]},
 	}).Error)
 	var before []*stagedLibraryFile
 	require.NoError(t, db.Order("id").Find(&before).Error)
@@ -76,42 +79,13 @@ func TestPrepareArchivedVersionsAcrossPages(t *testing.T) {
 	require.NoError(t, db.Order("id").Find(&copies).Error)
 	require.Len(t, copies, 516)
 	for _, copy := range copies {
-		signature, err := library.NewFileSignature(copy.Hash, copy.Size)
+		signature, err := entity.NewFileSignature(copy.Hash, copy.Size)
 		require.NoError(t, err)
 		require.Equal(t, signature, copy.Signature)
 	}
 	var after []*stagedLibraryFile
 	require.NoError(t, db.Order("id").Find(&after).Error)
 	require.Equal(t, before, after)
-}
-
-func TestPrepareArchivedVersionsRejectsConflictingCopyFacts(t *testing.T) {
-	for _, copies := range []int{2, 257} {
-		t.Run(fmt.Sprint(copies), func(t *testing.T) {
-			// A legacy opaque signature cannot reconcile physically different hashes.
-			db := archivedVersionFixture(t, 1)
-			require.NoError(t, db.Model(&stagedLibraryFile{}).Where("id = ?", 1).Update("hash", nil).Error)
-			if copies > 2 {
-				rows := make([]*stagedLibraryPosition, 0, copies-2)
-				for id := 3; id <= copies; id++ {
-					rows = append(rows, &stagedLibraryPosition{
-						ID: int64(id), FileID: 1, MediaID: int64(id), Path: "file-000001", Size: 1,
-					})
-				}
-				require.NoError(t, db.CreateInBatches(rows, 256).Error)
-				// MySQL cannot read the updated table in an UPDATE subquery, so copy the hash through Go.
-				var first stagedLibraryPosition
-				require.NoError(t, db.First(&first, 1).Error)
-				require.NoError(t, db.Model(&stagedLibraryPosition{}).Where("id > ?", 2).Update("hash", first.Hash).Error)
-			}
-			hash := sha256.Sum256([]byte("conflicting content"))
-			require.NoError(t, db.Model(&stagedLibraryPosition{}).Where("id = ?", copies).Update("hash", hash[:]).Error)
-
-			// The same rejection applies within one page and across a page boundary.
-			err := prepareArchivedVersions(context.Background(), db, &Report{})
-			require.ErrorContains(t, err, "legacy archived facts disagree, File 1")
-		})
-	}
 }
 
 func BenchmarkPrepareArchivedVersions(b *testing.B) {

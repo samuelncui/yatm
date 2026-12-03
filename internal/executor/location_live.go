@@ -12,13 +12,12 @@ import (
 	"strings"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/dataformat"
 	"github.com/samuelncui/yatm/internal/library"
 )
 
 // InspectLocationFacts converts one stat observation without another filesystem read.
 func InspectLocationFacts(info os.FileInfo) (*entity.LocationFileFacts, error) {
-	mtime, err := dataformat.Nanoseconds(info.ModTime())
+	mtime, err := entity.Nanoseconds(info.ModTime())
 	if err != nil {
 		return nil, err
 	}

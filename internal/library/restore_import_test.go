@@ -27,17 +27,16 @@ func restoreImportFixture(t *testing.T) (*Library, *RestoreResult, *RestoreResul
 	// Keep every copy-health state in the snapshot, with installation-local Job links to discard.
 	media := &Media{
 		Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: "IMPORT1",
-		Profile: (&entity.TapeMediaProfile{Format: TapeFormatLTFSV1}).Pack(),
+		Profile: entity.NewTapeProfile(nil, ""),
 	}
 	require.NoError(t, db.Create(media).Error)
 	for index, health := range []entity.PositionHealth{
-		entity.PositionHealth_POSITION_HEALTH_UNKNOWN, entity.PositionHealth_POSITION_HEALTH_HEALTHY,
+		entity.PositionHealth_POSITION_HEALTH_HEALTHY,
 		entity.PositionHealth_POSITION_HEALTH_DAMAGED, entity.PositionHealth_POSITION_HEALTH_MISSING, entity.PositionHealth_POSITION_HEALTH_UNREADABLE,
 	} {
 		require.NoError(t, db.Create(&Position{
-			MediaID: media.ID, Path: fmt.Sprintf("copy-%d.jpg", index), Mode: 0640,
-			Signature: reconnected.Signature, Hash: reconnected.ExpectedHash, Size: reconnected.ExpectedSize,
-			Health: health, CheckedAtNS: int64(1000 + index), HealthJobID: int64(70 + index),
+			MediaID: media.ID, Path: fmt.Sprintf("copy-%d.jpg", index), FileDetail: &entity.PositionFile{Mode: 0640}, HealthStatus: health, HealthDetail: &entity.PositionHealthDetail{CheckedAtNs: int64(1000 + index), JobId: int64(70 + index)},
+			Signature: reconnected.Signature, Size: reconnected.ExpectedSize,
 		}).Error)
 	}
 	return lib, reconnected, independent, unversioned
@@ -61,7 +60,7 @@ func TestRestoreContentAndOriginalsRoundTripAcrossPages(t *testing.T) {
 	for index := 0; index < 2*batchSize+1; index++ {
 		versions = append(versions, &FileVersion{
 			FileID: reconnected.SourceFileID, Signature: []byte(fmt.Sprintf("opaque-%03d\x00", index)),
-			Hash: reconnected.ExpectedHash, Size: reconnected.ExpectedSize, Mode: 0640,
+			Size: reconnected.ExpectedSize, Mode: 0640,
 		})
 	}
 	require.NoError(t, source.db.CreateInBatches(versions, batchSize).Error)
@@ -87,11 +86,11 @@ func TestRestoreContentAndOriginalsRoundTripAcrossPages(t *testing.T) {
 	require.NoError(t, db.Where("is_dir = ?", false).Order("id").Find(&imported).Error)
 	require.Len(t, imported, len(previous))
 	for index, position := range imported {
-		require.Equal(t, previous[index].Health, position.Health)
-		require.Equal(t, previous[index].CheckedAtNS, position.CheckedAtNS)
+		require.Equal(t, previous[index].HealthStatus, position.HealthStatus)
+		require.Equal(t, previous[index].HealthDetail.GetCheckedAtNs(), position.HealthDetail.GetCheckedAtNs())
 		require.Equal(t, previous[index].Signature, position.Signature)
-		require.Equal(t, previous[index].Hash, position.Hash)
-		require.Zero(t, position.HealthJobID)
+		require.Equal(t, contentHash(previous[index].Signature), contentHash(position.Signature))
+		require.Zero(t, position.HealthDetail.GetJobId())
 	}
 
 	// A second export/import preserves every version without dropping later pages.

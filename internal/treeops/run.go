@@ -19,6 +19,27 @@ func (e *Engine) Totals(ctx context.Context) (int64, int64, error) {
 	return summary.Count, summary.Size, err
 }
 
+// Deletions visits the source of every planned Delete in plan order.
+func (e *Engine) Deletions(ctx context.Context, visit func(Node) error) error {
+	var after int64
+	for {
+		var rows []step
+		if err := e.db.WithContext(ctx).Where("kind = ? AND check_only = ? AND id > ?", Delete, false, after).
+			Order("id").Limit(PageSize).Find(&rows).Error; err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if err := visit(row.Source); err != nil {
+				return err
+			}
+			after = row.ID
+		}
+		if len(rows) < PageSize {
+			return nil
+		}
+	}
+}
+
 func (e *Engine) Run(ctx context.Context, emit func(Result) error) error {
 	// Each logical root has a metadata transaction; physical outcomes settle individually.
 	roots, err := e.Roots(ctx)

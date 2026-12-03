@@ -199,7 +199,7 @@ func planConfiguration(ctx context.Context, db *gorm.DB, filename string) (*conf
 	}
 	// A group nobody wrote yet is the one the deployment configuration may seed.
 	if !state.Preview.Present {
-		plan.Preview, err = preview.SettingsFromConfig(conf.Preview)
+		plan.Preview, err = preview.SettingsFromConfig(previewConfig(conf.Preview))
 		if err != nil {
 			return nil, err
 		}
@@ -260,7 +260,7 @@ func applyConfigurationPlan(ctx context.Context, db *gorm.DB, filename string, p
 	// Publish all imported preferences together, without file I/O inside the transaction.
 	if err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		transactionSettings := module.WithDB(tx)
-		lib := library.NewWithSettings(tx, transactionSettings)
+		lib := library.NewWithSettings(tx, transactionSettings.LibraryReader)
 		if plan.ImportLocations {
 			if err := lib.ImportLocationPaths(ctx, "local", plan.Source, plan.Target); err != nil {
 				return err
@@ -284,4 +284,16 @@ func applyConfigurationPlan(ctx context.Context, db *gorm.DB, filename string, p
 		return nil
 	}
 	return os.WriteFile(filename, []byte(plan.YAML), 0600)
+}
+
+// previewConfig maps the configured Preview section onto the Preview package's one-time import input.
+func previewConfig(conf config.Preview) preview.Config {
+	generators := make([]preview.GeneratorConfig, len(conf.Generators))
+	for i, item := range conf.Generators {
+		generators[i] = preview.GeneratorConfig(item)
+	}
+	if conf.Generators == nil {
+		generators = nil
+	}
+	return preview.Config{Root: conf.Root, Generators: generators}
 }

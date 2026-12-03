@@ -158,15 +158,15 @@ describe("JobsBrowser", () => {
       return call({ jobs: [job(1n, 100n, 1n)], revision: 1n, hasMore: false });
     });
     render(
-      <MemoryRouter initialEntries={[`/jobs?kind=${JobKind.ARCHIVE}&location=8`]}>
+      <MemoryRouter initialEntries={[`/jobs?kind=${JobKind.ARCHIVE}`]}>
         <JobsBrowser />
       </MemoryRouter>,
     );
     await act(async () => Promise.resolve());
-    expect(listJobs).toHaveBeenCalledWith({ filter: { kind: JobKind.ARCHIVE, locationId: 8n, limit: 20n } });
+    expect(listJobs).toHaveBeenCalledWith({ filter: { kind: JobKind.ARCHIVE, limit: 20n } });
     expect(screen.getByTestId("job-card")).toBeInTheDocument();
     await act(async () => vi.advanceTimersByTimeAsync(2000));
-    expect(listJobs).toHaveBeenLastCalledWith({ filter: { kind: JobKind.ARCHIVE, locationId: 8n, changedAfterRevision: 1n, limit: 100n } });
+    expect(listJobs).toHaveBeenLastCalledWith({ filter: { kind: JobKind.ARCHIVE, changedAfterRevision: 1n, limit: 100n } });
     expect(screen.getByTestId("job-card")).toBeInTheDocument();
   });
   it("reports an initial catalog failure instead of showing a perpetual loading indicator", async () => {
@@ -443,25 +443,4 @@ describe("JobsBrowser", () => {
     expect((listJobs.mock.calls[1][0] as ListJobsRequest).filter?.changedAfterRevision).toBe(10n);
     expect((listJobs.mock.calls[2][0] as ListJobsRequest).filter?.changedAfterRevision).toBe(12n);
   });
-});
-
-it("retains loaded resource choices across Job filter changes", async () => {
-  listJobs.mockReturnValue(call({ jobs: [], revision: 1n, hasMore: false }));
-  render(
-    <MemoryRouter initialEntries={["/jobs"]}>
-      <JobsBrowser />
-    </MemoryRouter>,
-  );
-  const input = screen.getByRole("combobox", { name: "Resource" });
-  await userEvent.click(input);
-  await userEvent.click(await screen.findByRole("option", { name: "Location · Photos" }));
-  await userEvent.click(screen.getByRole("combobox", { name: "Resource" }));
-  await userEvent.click(await screen.findByRole("option", { name: "Media · Archive" }));
-  expect(screen.getByRole("combobox", { name: "Resource" })).toHaveTextContent("Media · Archive");
-  await userEvent.click(screen.getByRole("button", { name: "Clear" }));
-  await userEvent.click(screen.getByRole("combobox", { name: "Resource" }));
-  expect(screen.getByRole("option", { name: "Location · Photos" })).toBeVisible();
-  expect(screen.getByRole("option", { name: "Media · Archive" })).toBeVisible();
-  expect(listLocations).toHaveBeenCalledOnce();
-  expect(listMedia).toHaveBeenCalledOnce();
 });

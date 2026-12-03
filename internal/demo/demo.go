@@ -14,6 +14,8 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/config"
+	"github.com/samuelncui/yatm/internal/device"
+	"github.com/samuelncui/yatm/internal/device/volumetest"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/preview"
@@ -116,20 +118,30 @@ func Prepare(ctx context.Context, options Options) (returnErr error) {
 		Default:  func() (*entity.PreviewSettings, error) { return preview.SettingsFromConfig(preview.Config{}) },
 		Validate: preview.ValidateSettings,
 	})
-	lib := library.NewWithSettings(db, appSettings)
+	lib := library.NewWithSettings(db, appSettings.LibraryReader)
 	if err := lib.PrepareTemporary(paths.Work); err != nil {
 		return fmt.Errorf("prepare Demo Library temporary storage failed, %w", err)
 	}
 	if err := lib.AutoMigrate(); err != nil {
 		return fmt.Errorf("migrate Demo Library failed, %w", err)
 	}
+	if err := appSettings.AutoMigrate(); err != nil {
+		return fmt.Errorf("migrate Demo Settings failed, %w", err)
+	}
 	previews, err := newPreviewManager(root, paths.Work, videoPath != "")
 	if err != nil {
 		return fmt.Errorf("create Demo Preview manager failed, %w", err)
 	}
 
+	// Volumes live on made-up Hard disks of the stand-in provider and scripts.
+	stand, err := volumetest.Install(filepath.Join(root, "disks"))
+	if err != nil {
+		return fmt.Errorf("create Demo Volume scripts failed, %w", err)
+	}
+	scripts := volumeScripts(stand.Root)
+
 	// Own active Job attempts until they settle, including failed preparation.
-	exe := executor.New(db, lib, []string{"/dev/" + TapeBarcode}, paths, executor.Scripts{}, previews)
+	exe := executor.New(db, lib, appSettings, []string{"/dev/" + TapeBarcode}, paths, executor.Scripts{HardDisks: device.HardDiskScripts{Info: scripts.VolumeInfo, Groups: []device.ScriptGroup{device.ScriptGroup(scripts.VolumeGroups[0])}}}, previews)
 	defer func() {
 		// Job attempts outlive caller cancellation; settle them before the catalog pool closes.
 		for _, id := range exe.RunningJobIDs() {
@@ -153,7 +165,7 @@ func Prepare(ctx context.Context, options Options) (returnErr error) {
 	}
 
 	// Seed physical Media, Library metadata, and operable Job bundles.
-	if err := seed(ctx, lib, exe, paths, root, videoPath, identicalFiles); err != nil {
+	if err := seed(ctx, lib, exe, stand, paths, root, videoPath, identicalFiles); err != nil {
 		return err
 	}
 	if err := seedVersionDates(ctx, lib, db); err != nil {
@@ -270,17 +282,28 @@ func requireEmptyRoot(root string) error {
 func createLayout(root string) (executor.Paths, error) {
 	paths := executor.Paths{
 		Work: filepath.Join(root, "work"), Source: filepath.Join(root, "source"),
-		Target: filepath.Join(root, "target"), Volumes: []string{filepath.Join(root, "volumes")},
+		Target: filepath.Join(root, "target"),
 	}
 	paths.Access = []executor.AccessRange{{Root: paths.Source}, {Root: paths.Target}}
 	for _, directory := range []string{
-		paths.Work, paths.Source, paths.Target, paths.Volumes[0], filepath.Join(root, "offline-shelf"),
+		paths.Work, paths.Source, paths.Target, filepath.Join(root, "disks"), filepath.Join(root, "offline-shelf"),
 	} {
 		if err := os.MkdirAll(directory, defaultPerm); err != nil {
 			return executor.Paths{}, fmt.Errorf("create Demo directory failed, path=%q, %w", directory, err)
 		}
 	}
 	return paths, nil
+}
+
+// volumeScripts names the stand-in Volume scripts laid out in dir, as the server's configuration does.
+func volumeScripts(dir string) config.Scripts {
+	return config.Scripts{
+		VolumeInfo: filepath.Join(dir, "volume_info"),
+		VolumeGroups: []config.VolumeGroup{{
+			Name: "ext4", Types: []string{entity.VolumeTypeHDD, entity.VolumeTypeHMSMR},
+			Mount: filepath.Join(dir, "mount"), Umount: filepath.Join(dir, "umount"), Format: filepath.Join(dir, "format"),
+		}},
+	}
 }
 
 func writeRuntimeFiles(root, listen string) error {
@@ -290,12 +313,14 @@ func writeRuntimeFiles(root, listen string) error {
 	conf.Listen = listen
 	conf.Database.Dialect = "sqlite"
 	conf.Database.DSN = filepath.Join(root, databaseName)
-	conf.Paths = executor.Paths{
-		Work: filepath.Join(root, "work"), Volumes: []string{filepath.Join(root, "volumes")},
-		Access: []executor.AccessRange{{Root: filepath.Join(root, "source")}, {Root: filepath.Join(root, "target")}},
+	conf.Paths = config.Paths{
+		Work:   filepath.Join(root, "work"),
+		Access: []config.AccessRange{{Root: filepath.Join(root, "source")}, {Root: filepath.Join(root, "target")}},
 	}
 	conf.TapeDevices = []string{"/dev/" + TapeBarcode}
 	conf.Scripts.ReadInfo = filepath.Join(root, "read-info.sh")
+	conf.Scripts.VolumeInfo = volumeScripts(filepath.Join(root, "disks")).VolumeInfo
+	conf.Scripts.VolumeGroups = volumeScripts(filepath.Join(root, "disks")).VolumeGroups
 	conf.Preview.Root = filepath.Join(root, "previews")
 	data, err := yaml.Marshal(conf)
 	if err != nil {

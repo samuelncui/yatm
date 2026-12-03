@@ -94,7 +94,7 @@ func (l *Library) WalkRestoreSelections(ctx context.Context, selections []*entit
 		item := &RestoreSelectionItem{File: file, Resolution: resolution, Path: target, Direct: isDirect}
 		if version := resolution.Version; version != nil {
 			item.Version = &FileVersion{ID: version.Id, FileID: version.FileId, Signature: version.Signature,
-				Hash: version.Sha256, Size: version.SizeBytes, Mode: version.Mode, MtimeNS: version.MtimeNs,
+				Size: version.SizeBytes, Mode: version.Mode, MtimeNS: version.MtimeNs,
 				FirstArchivedAtNS: version.FirstArchivedAtNs, LastArchivedAtNS: version.LastArchivedAtNs}
 		}
 		return yield(item)

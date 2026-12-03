@@ -6,28 +6,29 @@ sources and position maps. The
 
 ## Software Read Ordering
 
-The Device's LOGICAL/AUTO preference and parameters are frozen at admission. LOGICAL retains the
+The Device's LOGICAL/AUTO preference and parameters are frozen at admission and reach the
+[LTFS](../../internal/media/ltfs_backend.go) and [tar](../../internal/media/tar_backend.go) Backends as the
+Attempt's Tape settings, with the hook that publishes the prepared-read record. LOGICAL retains the
 manifest order, eligible member seek and the same per-member cost decisions as AUTO. AUTO plans
 all selected pending reads on the loaded Media after identification and Session preparation, before
 feeding ACP. Verified local Restore outputs are excluded first. Other cartridges and explicit Media
 attempts get their own plan; Library edits do not retarget a Job's frozen content or locators.
-Scan with `VERIFY_COPIES` plans its complete frozen baseline without a fresh Inventory traversal.
-Other Scan policies retain their enumeration/read flow. `read_batch` controls delivery to ACP,
+A Media Scan plans its complete content read after its inventory walk; a Location Scan keeps its
+enumeration/read flow. `read_batch` controls delivery to ACP,
 not optimization scope. Native source paths remain native ACP inputs.
-Native paths can still supply Media extents for planning; endpoint close tracking does not determine
-whether those extents are usable.
+Native paths can still supply Media extents for planning.
 
-LTFS prefers the extents already frozen with the selection. When they are missing, including a
-migrated `ltfs_v0` Tape without an old XML capture, the same planning database can fill only the
-missing ranges from this mount's captured Index. The parser verifies the mounted volume UUID and
-Index generation, scans once, and supplies path/size/extent entries. Bounded batch joins retain
-only selected matches; duplicate paths, size differences and incomplete parses keep the complete
-LOGICAL route. Existing valid ranges are not replaced. No Job or Library locator is rewritten,
-and ACP still receives the original native paths. The whole preparation shares the planning
-budget and disposable index; a fully located selection does not open the captured XML.
-Extents must fit the declared file length; sparse holes remain valid. Exceeding the bounded Index
-parser's limits retains complete LOGICAL reading and does not restrict ordinary inventory parsing.
-Native Scan sources retain their Media path and size for this lookup independently of ACP paths.
+LTFS plans with the extents frozen with the selection. A copy whose record has none, such as a
+migrated LTFS copy, and every file a Media Scan lists while reading, because LTFS captures its Index only at unmount, has no ranges to price; it is ordered by
+the start the mounted LTFS reports for it ([LTFS reads](tape.md#ltfs-reads)), never by its path. A
+Restore whose loaded Media still has such a pending copy with content sorts all of that Media's pending copies by
+the order key of their first block, the recorded key or the one built in the same form from the
+reported start, in a disposable SQLite index under `Work/temporary`. It reads them in that LOGICAL
+order, records the reason in the Device read-optimization status and the read-order log, and
+makes no cost plan. A Media Scan's LOGICAL order is the storage order its listing recorded; AUTO
+keeps it because the listed files have no ranges. No Job or Library locator is rewritten, and ACP
+still receives the original native paths. Extents must fit the declared file length; sparse holes
+remain valid.
 
 The [planner](../../internal/media/readplan/plan.go) orders one complete selection in a disposable
 SQLite index under `Work/temporary`; Job and Library locators are never rewritten and ACP receives the
@@ -46,8 +47,7 @@ skipped; LOGICAL is kept with a recorded reason when a member's range, exit stat
 coordinate is unknown, when the current route cannot be priced, or when no lower route is found.
 
 The total includes the prepared initial position to the first file, complete target reads, each
-later transition and the provider's terminal action from the forecast exit. Tar preparation reads
-the identity label and establishes a qualified host-next address; its terminal action is
+later transition and the provider's terminal action from the forecast exit. Tar preparation rewinds, which leaves the counted host-next address at Tape file 0's first object; its terminal action is
 synchronous unload, priced as fixed work plus the physical longitudinal fraction times full-span
 rewind time. Missing completion parameters keep LOGICAL. LTFS delegates completion to the configured
 unmount adapter and prices the same rewind/unload from the final forecast position plus
@@ -79,7 +79,7 @@ modelled; it makes both absolute estimates slightly low without changing the cho
 The cost model applies only to uncompressed content (every tar Media, and LTFS volumes whose label
 records compression off) and has no compression term; its read rate is the density's native rate (or the configured one), because gap reads are discarded on the host and member reads cost the same in every order.
 
-The [cost model](../../internal/media/read_cost.go) prices a LOCATE from a to b in one partition with
+The [cost model](../../internal/media/read_cost.go), built from the read parameters and a position map by [Media](../../internal/media/tape_read_model.go), prices a LOCATE from a to b in one partition with
 nonnegative terms, choosing the first of three ways the drive can arrive:
 
 - Streaming: b is logically ahead of a (its logical object at or after a's) by at most
@@ -118,7 +118,7 @@ Each configured Tape device holds at most one set of read parameters per recorde
 its Device settings, entered by the operator or stored by a [Calibration](#calibrated-parameters). A read uses the set whose density code equals the loaded cartridge's recorded
 density; a set that names a `drive_serial` other than the one the drive reports does not apply, and
 the Prepared read's applicability reason says so. Otherwise the read uses the
-[built-in initial values](../../internal/executor/media_tar_defaults.go): positioning and reading
+[built-in initial values](../../internal/settings/device_builtin.go): positioning and reading
 terms from a fixed calibration sequence on one HP LTO-5 drive, completion timing measured on HP
 LTO-5 and per-density wraps, native rate and rewind. The Prepared read reports the source as
 `configured` or `builtin`; Settings Get returns the built-in set for every density with a known
@@ -156,12 +156,13 @@ numbers; `source_reference` names the Job.
 
 ## LTFS Reads
 
-LTFS uses the same planner with its existing file extents and native ACP paths. Optional device
-facts are acquired under the existing owner before mount; that raw descriptor closes before LTFS
+LTFS uses the same planner with its existing file extents and native ACP paths. The
+[LTFS Backend](../../internal/media/ltfs_backend.go) acquires the optional device facts under the
+lease before mount, from the Device settings the attempt froze; that raw descriptor closes before LTFS
 owns physical I/O. That pre-mount step reads only the geometry facts; it does not read the
 LTFS Labels. A LOGICAL Device does not take it.
 
-Mounted LTFS supplies the written block size, compression policy, volume UUID and partition map.
+Mounted LTFS supplies the written block size, compression policy and partition map.
 The map must be exactly `I:a,D:b`: every known formatter (IBM/OpenLTFS and HPE `mkltfs`) places the
 Index partition `a` on physical partition 0 and the data partition `b` on physical partition 1, so
 that convention fixes the mapping `{a: 0, b: 1}`. Any other map keeps LOGICAL with its reason. A wrong
@@ -196,7 +197,7 @@ Session without a position map, so reading keeps LOGICAL order; cancellation, un
 and medium changes remain preparation errors. No failure triggers LOAD or another motion.
 LTFS obtains the same facts before mounting and closes the raw owner before native reads.
 
-The [CM decoder](../../internal/media/tape/cm_directory.go) selects the tape directory layout of
+The [CM decoder](../../internal/device/tape/cm_directory.go) selects the tape directory layout of
 the cartridge generation, because interchange makes the format a property of the cartridge rather
 than of the drive vendor: Ultrium-1's ECMA-319 half-wrap entries, Ultrium-2's 28-byte entries,
 Ultrium-3 to 5's 16-byte header and Ultrium-6 to 9's 48-byte header, each with its wrap count.
@@ -230,17 +231,26 @@ a sourced nominal wrap count; complete intervals use their own boundaries. A par
 uses the greater of its observed length and typical complete interval length for scale, while actual
 EOD still bounds readable data. Locations whose wrap classification is ambiguous remain unknown.
 Interpolation places objects by count, and LTFS ends every file with a short block, so a wrap of many
-small files holds more objects and misplaces them. An LTFS Session therefore has no position map when
+small files holds more objects and misplaces them. An LTFS Session ([planned in Media](../../internal/media/ltfs_read_prepare.go)) therefore has no position map when
 a full wrap's object count differs from its partition's median by more than 0.5%: that keeps the
 misplacement below 0.5% of a span, 0.48 seconds at the built-in full-span seek and about the held-out
 LTFS positioning error, while recorded HP LTO-5 maps deviate by at most 0.06%. The read keeps LOGICAL.
 
 Tar planning and execution share one full-range evaluator for retained-record reuse, continued READ
-with gap discard/filemarks, and LOCATE plus target reads. Headers, padding, cross-record ends and
-actual host-next/cache state are included. Missing seek costs never justify reading an avoidable
-gap; immediately adjacent or retained records can still be reused. Actual reads validate header,
-path, content length and padding. A safe state mismatch withdraws further estimates; physical I/O
-failure retains the existing Tape error/cleanup boundary. A planned sequence remains a fixed estimate,
+with gap discard/filemarks, and LOCATE plus target reads. A member's range follows from its stored
+offsets: the logical object holding byte `o` of Tape file `n` is `n + o / record_bytes`, because every
+Tape file ends with a full record ([Tape](tape.md#sequential-tar-tape)). Headers, padding, cross-record ends and
+the counted host-next/cache state are included. Missing seek costs never justify reading an avoidable
+gap; immediately adjacent or retained records can still be reused. A continued read crosses a
+filemark only when a LOCATE quote also exists, and reads and discards the records and filemarks
+between without parsing them. Every move that needs SPACE (a gap, another Tape file or a record
+behind the cursor) stays unquoted: the reader then reaches it by SPACE over records, whose time no
+read parameter measures, since the read rate and filemark overhead time reading and a drive may space
+faster or slower than it reads. A Session without LOCATE also has no position map, so it keeps
+LOGICAL order. Actual reads validate header,
+path, content length and padding. A safe state mismatch, or a medium error that ends only its
+member, withdraws further estimates; other physical I/O failure retains the existing
+[Tape error/cleanup boundary](tape.md#sequential-tar-tape). A planned sequence remains a fixed estimate,
 not a physical cursor observation. The optimizer is a heuristic, not a global optimum.
 
 Passive REOWP inspection scopes the A3/1F/45 maintenance CDB family to IBM and HP/HPE Ultrium

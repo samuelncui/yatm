@@ -47,9 +47,8 @@ func TestAnalyzeJobCheckpointFailureKeepsPublishedLibrary(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, entity.JobStatus_JOB_STATUS_FAILED, failed.Status)
 	require.Contains(t, failed.Error, "injected Job checkpoint failure")
-	published, err := exe.Lib().GetLocation(ctx, source.ID)
+	_, err = exe.Lib().GetLocation(ctx, source.ID)
 	require.NoError(t, err)
-	require.Equal(t, job.ID, published.LastSyncJobID)
 	rows, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, "", 10)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
@@ -75,9 +74,8 @@ func TestAnalyzeImportedLocationIsImmediatelyUsable(t *testing.T) {
 	var backup bytes.Buffer
 	require.NoError(t, exe.Lib().Export(ctx, &backup, []entity.LibraryEntityType{entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_FILE, entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_LOCATION, entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_FILE_LOCATION}))
 	require.NoError(t, exe.Lib().Import(ctx, &backup, false))
-	imported, err := exe.Lib().GetLocation(ctx, source.ID)
+	_, err := exe.Lib().GetLocation(ctx, source.ID)
 	require.NoError(t, err)
-	require.Zero(t, imported.LastJobID)
 	require.Equal(t, entity.JobPhase_JOB_PHASE_COMPLETED, runAnalyze(t, exe, source.ID, false).Phase())
 }
 
@@ -244,15 +242,15 @@ func TestAnalyzeUnreadableFilesAreSkippedAndKeepTheirOriginals(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, len(unreadable), progress.UnreadableCount)
 	var rows []*Entry
-	require.NoError(t, r.db.Where("finding = ?", entity.ScanFinding_SCAN_FINDING_UNREADABLE).Order("path").Find(&rows).Error)
+	require.NoError(t, r.db.Where("matched_finding = ?", entity.ScanFinding_SCAN_FINDING_UNREADABLE).Order("path").Find(&rows).Error)
 	require.Len(t, rows, len(unreadable))
 	for i, row := range rows {
 		require.Equal(t, unreadable[i], row.Path)
-		require.Contains(t, row.Detail, "permission denied")
+		require.Contains(t, row.ObservedDetail.GetFailure(), "permission denied")
 		require.False(t, row.Published)
 	}
 	// Tracking evidence still relates the relocated path to its File.
-	require.Equal(t, before["moved-from"].FileID, rows[2].FileID)
+	require.Equal(t, before["moved-from"].FileID, rows[2].MatchedFileID)
 
 	// Unreadable files keep their previous originals, including the old path of the relocated File.
 	after := originals()

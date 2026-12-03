@@ -10,23 +10,17 @@ import (
 	"github.com/samuelncui/yatm/internal/media/readplan"
 )
 
+// ReadOrder offers the provider the preparation decided on while the Session's own state keeps it valid.
 func (s *tarReadSession) ReadOrder(ctx context.Context) (ReadOrderProvider, string, error) {
 	// Missing qualification preserves the existing pipeline without an optional cursor query.
-	if s.options.ReadOrder != entity.TapeReadOrder_TAPE_READ_ORDER_AUTO {
-		return nil, "LOGICAL read order selected", nil
+	if s.options.ReadOrderReason != "" {
+		return nil, s.options.ReadOrderReason, nil
 	}
 	if s.readOrderDisabled {
 		return nil, "tar record consumption no longer matches the read-order model", nil
 	}
 	if !s.readModelAvailable() {
-		reason := s.options.ReadOrderReason
-		if reason == "" {
-			reason = "qualified seek and access-cost model are unavailable"
-		}
-		return nil, reason, nil
-	}
-	if s.options.Finish != nil && s.options.ReadCompletion == nil {
-		return nil, "Normal Tape unload timing is unavailable", nil
+		return nil, "qualified seek and access-cost model are unavailable", nil
 	}
 
 	// An eligible model cannot bypass cancellation or an unavailable physical read lane.
@@ -41,7 +35,7 @@ func (s *tarReadSession) ReadOrder(ctx context.Context) (ReadOrderProvider, stri
 
 type tarReadOrderProvider struct{ session *tarReadSession }
 
-var _ OrderedReadSession = (*tarReadSession)(nil)
+var _ ReadSession = (*tarReadSession)(nil)
 
 // ReadOrderPlanned forwards the planner outcome to the Session owner's optional observer.
 func (s *tarReadSession) ReadOrderPlanned(order entity.TapeReadOrder, reason string) {
@@ -56,21 +50,11 @@ func (p *tarReadOrderProvider) FixedFirstReadState(readplan.Span) (readplan.Stat
 }
 
 func (p *tarReadOrderProvider) Finish(from readplan.State) (time.Duration, bool) {
-	return p.finishCost(from, p.session.options.ReadModel, p.session.options.ReadCompletion)
-}
-
-func (p *tarReadOrderProvider) finishCost(from readplan.State, model *ReadCostModel,
-	completion *ReadCompletion,
-) (time.Duration, bool) {
 	s := p.session
-	if s.failed != nil || s.active || s.finalized || !s.readModelAvailable() || !model.Valid() {
+	if s.failed != nil || s.active || s.finalized || !s.readModelAvailable() {
 		return 0, false
 	}
-	// Prepared production Sessions unload; a content-only adapter may have no physical finish action.
-	if s.options.Finish == nil {
-		return 0, true
-	}
-	return model.UnloadCost(from.Position, completion)
+	return s.options.ReadModel.UnloadCost(from.Position, s.options.ReadCompletion)
 }
 
 func (p *tarReadOrderProvider) ReadPlanningBudget() time.Duration {
@@ -129,17 +113,19 @@ func tarReadRecordEnd(position *entity.TapeBytePosition, bits uint32) (uint64, b
 	return end, true
 }
 
-func (s *tarReadSession) finishReadOrder(end *entity.TapeBytePosition, prediction *readplan.State) {
-	// Use existing reader/locator state; no estimated cursor replaces an observed position.
+func (s *tarReadSession) finishReadOrder(locator *entity.TarMetadata, prediction *readplan.State) {
+	// Use existing reader/locator state; no estimated cursor replaces the counted position.
 	if s.options.ReadModel == nil && s.options.ReadTiming == nil || s.readOrderDisabled {
 		return
 	}
-	if s.records == nil || !s.records.nextKnown {
+	interval, ranged := s.readRange(locator)
+	next, nextKnown := s.records.nextObject()
+	if !ranged || !nextKnown {
 		s.readOrderDisabled = true
 		return
 	}
-	expected, known := tarReadRecordEnd(end, 64)
-	if !known || expected != s.records.nextObject || prediction != nil && !sameTarReadState(s.readState(), *prediction) {
+	expected, known := tarReadRecordEnd(interval.End, 64)
+	if !known || expected != next || prediction != nil && !sameTarReadState(s.readState(), *prediction) {
 		s.readOrderDisabled = true
 	}
 }
@@ -150,7 +136,7 @@ func (p *tarReadOrderProvider) Ranges(request ReadRequest) ([]readplan.Range, bo
 	if !s.readModelAvailable() {
 		return nil, false
 	}
-	locator, err := tarLocator(request, uint32(s.options.Mode.MaximumBytes))
+	locator, err := tarLocator(request)
 	if err != nil {
 		return nil, false
 	}
@@ -174,25 +160,7 @@ func (p *tarReadOrderProvider) Current(ctx context.Context) (readplan.State, boo
 		return readplan.State{}, false, nil
 	}
 	state := s.readState()
-	if state.Position != nil {
-		return state, true, nil
-	}
-
-	// An optional observation supplies a coordinate only, never an invented Tape file or buffer.
-	position, err := s.observe(ctx)
-	if err != nil {
-		s.failed = err
-		return readplan.State{}, false, err
-	}
-	if !position.ObjectKnown {
-		return readplan.State{}, false, nil
-	}
-	if s.records == nil {
-		s.records = s.recordReader(ctx, 0, position.Object, true)
-	} else {
-		s.records.nextObject, s.records.nextKnown = position.Object, true
-	}
-	return s.readState(), true, nil
+	return state, state.Position != nil, nil
 }
 
 func (p *tarReadOrderProvider) Evaluate(from readplan.State, to readplan.Range) (readplan.Transition, bool) {

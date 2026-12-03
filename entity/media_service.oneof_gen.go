@@ -118,49 +118,6 @@ func (p *TapeDeviceReport) ToOneof() OneofInspectDeviceResponse {
 	return p
 }
 
-type OneofInspectMediaRequest interface {
-	isOneofInspectMediaRequest()
-}
-
-func (x *InspectMediaTapeTarget) isOneofInspectMediaRequest() {}
-
-func (x *InspectMediaVolumeTarget) isOneofInspectMediaRequest() {}
-
-func (x *InspectMediaRequest) Unpack() OneofInspectMediaRequest {
-	switch param := x.Target.(type) {
-	case *InspectMediaRequest_Tape:
-		return param.Tape
-	case *InspectMediaRequest_Volume:
-		return param.Volume
-	default:
-		return nil
-	}
-}
-
-func (p *InspectMediaTapeTarget) Pack() *InspectMediaRequest {
-	return &InspectMediaRequest{
-		Target: &InspectMediaRequest_Tape{
-			Tape: p,
-		},
-	}
-}
-
-func (p *InspectMediaTapeTarget) ToOneof() OneofInspectMediaRequest {
-	return p
-}
-
-func (p *InspectMediaVolumeTarget) Pack() *InspectMediaRequest {
-	return &InspectMediaRequest{
-		Target: &InspectMediaRequest_Volume{
-			Volume: p,
-		},
-	}
-}
-
-func (p *InspectMediaVolumeTarget) ToOneof() OneofInspectMediaRequest {
-	return p
-}
-
 type OneofListMediaRequest interface {
 	isOneofListMediaRequest()
 }

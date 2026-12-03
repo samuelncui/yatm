@@ -16,19 +16,23 @@ message LtfsMetadata {
   repeated LtfsExtent extents = 1;
 }
 
-// Addressing uses a device logical object plus its byte offset, never a tar block number.
+// A device logical object plus a byte offset inside it, never a tar block number. Read planning
+// computes these at use; no stored record holds one.
 message TapeBytePosition {
   uint32 partition = 1;
   uint64 logical_object = 2;
   uint32 offset_bytes = 3;
 }
 
+// A tar member's bytes on Tape, counted from the beginning of partition zero.
 message TarMetadata {
+
   uint64 tape_file = 1;
-  uint64 header_offset_bytes = 2;
-  // Exact, reload-stable anchors are present together only when established by the provider.
-  optional TapeBytePosition header = 3;
-  optional TapeBytePosition end = 4;
+  // The member's first byte: its header chain in plain tar, its first frame in a compressed Tape file.
+  uint64 offset_bytes = 5;
+  // The member's exclusive end: after its payload padding in plain tar, after its last frame in a
+  // compressed Tape file.
+  uint64 end_offset_bytes = 6;
 }
 
 message StorageMetadata {
@@ -36,6 +40,12 @@ message StorageMetadata {
     LtfsMetadata ltfs = 1;
     TarMetadata tar = 2;
   }
+  // The algorithm YATM compressed the copy with, "zstd" or "lz4"; empty means it is stored as is.
+  // Volume and Disc copies carry only this part.
+  string compression = 3;
+  // The signature of the bytes the compressed copy occupies on Media, in the Library's file signature
+  // format; empty when the copy is stored as is or its stored bytes were never hashed.
+  bytes stored_signature = 4;
 }
 
 message StoragePosition {

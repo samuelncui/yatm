@@ -27,8 +27,8 @@ percentage or compare AUTO against an artificially random execution order.
 
 The software-only forecast uses the production tar evaluator and optimizer with the frozen paths
 and sizes in ordinary Archive target-path order, assumed nominal 80-wrap uncompressed geometry
-and fixed HP5-derived timing priors. It includes prepared object 2 through final unload, but no
-common label-preparation time.
+and fixed HP5-derived timing priors. It includes the prepared start at the beginning of tape through final
+unload.
 Its `ns/op` measures local planning, index consumption and cleanup; model seconds are predictions,
 not physical Restore timings. Rejected lower central estimates remain distinct from an adopted route:
 

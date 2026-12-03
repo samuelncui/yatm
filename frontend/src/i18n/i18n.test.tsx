@@ -87,7 +87,6 @@ describe("Simplified Chinese", () => {
     expect(chonkyI18n.locale).toBe("zh-CN");
     expect(chonkyI18n.messages).toMatchObject({
       "chonky.actions.scan_files.button.name": "扫描",
-      "chonky.actions.verify_media.button.name": "检查完整性",
       "chonky.actionGroups.Actions": "操作",
       "chonky.fileList.nothingToShow": "暂无内容",
       "chonky.toolbar.visibleFileCount": "{fileCount, plural, =0 {# 项} one {# 项} other {# 项}}",

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	devicepkg "github.com/samuelncui/yatm/internal/device"
 	"github.com/stretchr/testify/require"
 )
 
@@ -22,8 +23,7 @@ func TestCLIQueuedMediaCancellationAndExplicitMediaContinuation(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(f.paths.Source, "file.txt"), []byte("saved"), 0o644))
 	location := new(entity.CreateLocationResponse)
 	cliResult(t, ctx, f.cli, location, "location", "create", "--name", "Originals", "--root", f.paths.Source)
-	volume := new(entity.InitializeVolumeResponse)
-	cliResult(t, ctx, f.cli, volume, "volume", "initialize", f.volumeRoot, "--name", "Archive", "--type", "hdd")
+	// The disk has a filesystem but no record yet; the write creates the record when it publishes.
 	archive := new(entity.CreateArchiveJobResponse)
 	cliResult(t, ctx, f.cli, archive, "archive", "create", "--location", decimal(location.Location.Id)+":file.txt")
 	jobID := archive.Job.Id
@@ -34,10 +34,10 @@ func TestCLIQueuedMediaCancellationAndExplicitMediaContinuation(t *testing.T) {
 			require.Eventually(t, func() bool { return !f.exe.IsRunning(jobID) }, 5*time.Second, time.Millisecond)
 		}
 	})
-	release, err := f.exe.AcquireJobResource(ctx, "volume:"+volume.Media.Identity, nil)
-	require.NoError(t, err)
+	release, acquired := f.exe.Queue().TryAcquire(devicepkg.VolumeKey(f.identity))
+	require.True(t, acquired)
 	defer func() { release() }()
-	write := []string{"archive", "write", "volume", decimal(jobID), "--uuid", volume.Media.Identity}
+	write := []string{"archive", "write", "volume", "append", decimal(jobID), "--device", f.device}
 
 	// A queued READY Job keeps waiting, rejects another Media operation/deletion, and reports no percentage.
 	cliResult(t, ctx, f.cli, new(entity.WriteArchiveMediaResponse), write...)

@@ -9,6 +9,4 @@ message SourceFile {
     string name = 3;
 
     int64 mode = 17;
-    reserved 18, 19;
-    reserved "mtime_ns", "size_bytes";
 }

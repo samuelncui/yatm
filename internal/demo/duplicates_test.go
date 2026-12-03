@@ -173,7 +173,7 @@ func TestPrepareScaledIdenticalFixture(t *testing.T) {
 	// Scaling adds only regular Files; Locations, retained Jobs and curated annotations stay small.
 	requireTableCount(t, db, library.ModelFile, 363+1001-207)
 	requireTableCount(t, db, library.ModelFileTag, 345)
-	requireTableCount(t, db, executor.ModelJob, 13)
+	requireTableCount(t, db, executor.ModelJob, 12)
 	locations, more, err := lib.ListLocations(ctx, library.LocationListFilter{Limit: 10})
 	require.NoError(t, err)
 	require.False(t, more)
@@ -186,8 +186,6 @@ func TestPrepareScaledIdenticalFixture(t *testing.T) {
 		}
 	}
 	require.NotNil(t, shared)
-	require.Positive(t, shared.LastSyncJobID)
-	require.Equal(t, shared.LastJobID, shared.LastSyncJobID)
 	requireReviewIdenticalHistory(t, lib)
 
 	// Retained groups include 501 popular members, 250 pairs and the existing groups of three and four.
@@ -200,16 +198,8 @@ func TestPrepareScaledIdenticalFixture(t *testing.T) {
 	require.EqualValues(t, 1261, snapshot.AllRows)
 	require.EqualValues(t, 1254, snapshot.VisibleRows)
 	counts := make(map[int64]int)
-	for cursor := ""; ; {
-		page, err := snapshot.Groups(cursor, 100)
-		require.NoError(t, err)
-		for _, group := range page.Groups {
-			counts[group.Count]++
-		}
-		if page.NextCursor == "" {
-			break
-		}
-		cursor = page.NextCursor
+	for _, group := range identicalGroups(t, snapshot) {
+		counts[group.Count]++
 	}
 	require.Equal(t, map[int64]int{501: 1, 2: 250, 3: 1, 4: 1}, counts)
 

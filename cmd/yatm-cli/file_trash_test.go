@@ -13,10 +13,10 @@ type fileBrowseService struct {
 }
 
 func (*fileBrowseService) Get(_ context.Context, r *entity.GetFileRequest) (*entity.GetFileResponse, error) {
-	return &entity.GetFileResponse{Detail: &entity.FilesDetail{Entry: &entity.FilesEntry{Reference: r.Reference, Name: ".Trash"}}}, nil
+	return &entity.GetFileResponse{Detail: &entity.FilesDetail{Entry: &entity.FilesEntry{Reference: r.Reference, Name: ".trash"}}}, nil
 }
 func (*fileBrowseService) List(r *entity.ListFilesRequest, stream entity.FilesService_ListServer) error {
-	return stream.Send(&entity.ListFilesResponse{Directory: &entity.FilesEntry{Reference: r.Directory, Name: ".Trash"}})
+	return stream.Send(&entity.ListFilesResponse{Directory: &entity.FilesEntry{Reference: r.Directory, Name: ".trash"}})
 }
 func TestFileBrowseCommandsAcceptReservedTrashID(t *testing.T) {
 	for _, tc := range []struct {

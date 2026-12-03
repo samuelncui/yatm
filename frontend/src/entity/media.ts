@@ -22,59 +22,26 @@ export interface Capabilities {
      * @generated from protobuf field: yatm.v1.MediaAccess write = 2
      */
     write: MediaAccess;
-}
-/**
- * @generated from protobuf message yatm.v1.TapeMediaProfile
- */
-export interface TapeMediaProfile {
     /**
-     * @generated from protobuf field: string serial_number = 1
-     */
-    serialNumber: string;
-    /**
-     * @generated from protobuf field: string encryption = 2
-     */
-    encryption: string;
-    /**
-     * @generated from protobuf field: string format = 3
-     */
-    format: string;
-    /**
-     * @generated from protobuf field: optional yatm.v1.TarMediaProfile tar = 4
-     */
-    tar?: TarMediaProfile;
-}
-/**
- * FORMAT freezes the record policy for one tar cartridge initialization.
- *
- * @generated from protobuf message yatm.v1.TarMediaProfile
- */
-export interface TarMediaProfile {
-    /**
-     * @generated from protobuf field: string initialization_id = 1
-     */
-    initializationId: string;
-    /**
-     * @generated from protobuf field: yatm.v1.TapeRecordMode record_mode = 2
-     */
-    recordMode: TapeRecordMode;
-    /**
-     * @generated from protobuf field: uint32 record_bytes = 3
-     */
-    recordBytes: number;
-    /**
-     * Optional observed public algorithm; the separately retained key controls script preparation.
+     * Whether recorded content can change in place on the Media.
      *
-     * @generated from protobuf field: optional string encryption_algorithm = 5
+     * @generated from protobuf field: bool mutable = 3
      */
-    encryptionAlgorithm?: string;
+    mutable: boolean;
+    /**
+     * Whether files on the Media can carry a signature cache entry that a read may reuse.
+     *
+     * @generated from protobuf field: bool signature_cache = 4
+     */
+    signatureCache: boolean;
 }
 /**
- * Presence distinguishes an omitted default from an explicit choice.
+ * The tar record policy. Presence distinguishes an omitted default from an explicit choice; the
+ * profile of a formatted tar Tape has both fields set.
  *
- * @generated from protobuf message yatm.v1.TarWriteOptions
+ * @generated from protobuf message yatm.v1.TarFormat
  */
-export interface TarWriteOptions {
+export interface TarFormat {
     /**
      * @generated from protobuf field: optional yatm.v1.TapeRecordMode record_mode = 1
      */
@@ -85,40 +52,128 @@ export interface TarWriteOptions {
     recordBytes?: number;
 }
 /**
- * @generated from protobuf message yatm.v1.VolumeMediaProfile
+ * One write's Compression choice. In Device settings an absent field uses the built-in value.
+ *
+ * @generated from protobuf message yatm.v1.CompressionOptions
  */
-export interface VolumeMediaProfile {
+export interface CompressionOptions {
     /**
-     * @generated from protobuf field: string serial_number = 1
+     * @generated from protobuf field: optional bool enabled = 1
      */
-    serialNumber: string;
+    enabled?: boolean;
     /**
-     * @generated from protobuf field: yatm.v1.VolumeType type = 2
+     * "zstd" or "lz4".
+     *
+     * @generated from protobuf field: optional string algorithm = 2
      */
-    type: VolumeType;
+    algorithm?: string;
+    /**
+     * @generated from protobuf field: optional yatm.v1.CompressionLevel level = 3
+     */
+    level?: CompressionLevel;
+    /**
+     * Compressing goroutines, from 1 to 256.
+     *
+     * @generated from protobuf field: optional uint32 workers = 4
+     */
+    workers?: number;
 }
 /**
+ * The facts an identification reports, and what reading and writing a kind need.
+ *
  * @generated from protobuf message yatm.v1.MediaProfile
  */
 export interface MediaProfile {
+    /**
+     * The medium type the identification reports, such as "LTO-8", "BD-R" or "HM-SMR"; shown, never matched.
+     *
+     * @generated from protobuf field: string type = 1
+     */
+    type: string;
+    /**
+     * @generated from protobuf field: string serial_number = 2
+     */
+    serialNumber: string;
+    /**
+     * The filesystem label of a Disc or Volume; a Disc's name.
+     *
+     * @generated from protobuf field: string label = 3
+     */
+    label: string;
     /**
      * @generated from protobuf oneof: kind
      */
     kind: {
         oneofKind: "tape";
         /**
-         * @generated from protobuf field: yatm.v1.TapeMediaProfile tape = 1
+         * @generated from protobuf field: yatm.v1.TapeProfile tape = 4
          */
-        tape: TapeMediaProfile;
+        tape: TapeProfile;
     } | {
         oneofKind: "volume";
         /**
-         * @generated from protobuf field: yatm.v1.VolumeMediaProfile volume = 2
+         * @generated from protobuf field: yatm.v1.VolumeProfile volume = 5
          */
-        volume: VolumeMediaProfile;
+        volume: VolumeProfile;
+    } | {
+        oneofKind: "disc";
+        /**
+         * @generated from protobuf field: yatm.v1.DiscProfile disc = 6
+         */
+        disc: DiscProfile;
     } | {
         oneofKind: undefined;
     };
+}
+/**
+ * @generated from protobuf message yatm.v1.TapeProfile
+ */
+export interface TapeProfile {
+    /**
+     * @generated from protobuf oneof: format
+     */
+    format: {
+        oneofKind: "ltfs";
+        /**
+         * @generated from protobuf field: yatm.v1.LtfsFormat ltfs = 1
+         */
+        ltfs: LtfsFormat;
+    } | {
+        oneofKind: "tar";
+        /**
+         * @generated from protobuf field: yatm.v1.TarFormat tar = 2
+         */
+        tar: TarFormat;
+    } | {
+        oneofKind: undefined;
+    };
+    /**
+     * Generated at FORMAT; Media responses omit it.
+     *
+     * @generated from protobuf field: string encryption_key = 3
+     */
+    encryptionKey: string;
+}
+/**
+ * @generated from protobuf message yatm.v1.LtfsFormat
+ */
+export interface LtfsFormat {
+}
+/**
+ * @generated from protobuf message yatm.v1.VolumeProfile
+ */
+export interface VolumeProfile {
+    /**
+     * The filesystem takes sequential writes only (HM-SMR).
+     *
+     * @generated from protobuf field: bool sequential_write = 1
+     */
+    sequentialWrite: boolean;
+}
+/**
+ * @generated from protobuf message yatm.v1.DiscProfile
+ */
+export interface DiscProfile {
 }
 /**
  * @generated from protobuf message yatm.v1.Media
@@ -161,15 +216,7 @@ export interface Media {
      */
     writtenBytes: bigint;
     /**
-     * @generated from protobuf field: optional bool mounted = 21
-     */
-    mounted?: boolean;
-    /**
-     * @generated from protobuf field: optional int64 filesystem_available_bytes = 22
-     */
-    filesystemAvailableBytes?: bigint;
-    /**
-     * Responses omit profile.tape.encryption; this reports whether the Library retains that key.
+     * Responses omit profile.tape.encryption_key; this reports whether the Library retains that key.
      *
      * @generated from protobuf field: bool encryption_key_saved = 24
      */
@@ -205,126 +252,105 @@ export interface MediaFilter {
     afterId?: bigint;
 }
 /**
- * @generated from protobuf message yatm.v1.ArchiveTapeTarget
- */
-export interface ArchiveTapeTarget {
-    /**
-     * @generated from protobuf field: string device = 1
-     */
-    device: string;
-    /**
-     * @generated from protobuf field: string barcode = 2
-     */
-    barcode: string;
-    /**
-     * @generated from protobuf field: string name = 3
-     */
-    name: string;
-    /**
-     * @generated from protobuf field: yatm.v1.ArchiveTapeWriteMode mode = 4
-     */
-    mode: ArchiveTapeWriteMode;
-    /**
-     * @generated from protobuf field: optional string format = 5
-     */
-    format?: string;
-    /**
-     * @generated from protobuf field: optional yatm.v1.TarWriteOptions tar_options = 6
-     */
-    tarOptions?: TarWriteOptions;
-}
-/**
- * @generated from protobuf message yatm.v1.ArchiveVolumeTarget
- */
-export interface ArchiveVolumeTarget {
-    /**
-     * @generated from protobuf field: string uuid = 1
-     */
-    uuid: string;
-}
-/**
+ * One write of one medium, the same shape for every Media kind.
+ *
  * @generated from protobuf message yatm.v1.ArchiveMediaTarget
  */
 export interface ArchiveMediaTarget {
     /**
-     * @generated from protobuf oneof: backend
+     * @generated from protobuf field: yatm.v1.MediaKind kind = 1
      */
-    backend: {
-        oneofKind: "tape";
-        /**
-         * @generated from protobuf field: yatm.v1.ArchiveTapeTarget tape = 1
-         */
-        tape: ArchiveTapeTarget;
-    } | {
-        oneofKind: "volume";
-        /**
-         * @generated from protobuf field: yatm.v1.ArchiveVolumeTarget volume = 2
-         */
-        volume: ArchiveVolumeTarget;
-    } | {
-        oneofKind: undefined;
-    };
-}
-/**
- * @generated from protobuf message yatm.v1.ReadTapeTarget
- */
-export interface ReadTapeTarget {
+    kind: MediaKind;
     /**
-     * @generated from protobuf field: string device = 1
+     * A Tape or Disc device, or a Hard disk's /dev/disk/by-id path.
+     *
+     * @generated from protobuf field: string device = 2
      */
     device: string;
     /**
-     * Optional selection from the Job's frozen candidates; the Session still proves identity.
-     *
-     * @generated from protobuf field: optional int64 media_id = 2
+     * @generated from protobuf field: yatm.v1.ArchiveWriteMode mode = 3
      */
-    mediaId?: bigint; // Explicit qualified preparation for tar Restore and VERIFY_COPIES only.
-}
-/**
- * @generated from protobuf message yatm.v1.ReadVolumeTarget
- */
-export interface ReadVolumeTarget {
+    mode: ArchiveWriteMode;
     /**
-     * @generated from protobuf field: string uuid = 1
+     * APPEND: the expected identity (Tape: required barcode; Volume: optional filesystem UUID, checked when set).
+     * Tape FORMAT: the barcode to write when the cartridge has none (it must equal the cartridge's when it has one).
+     * Empty for Volume FORMAT and Disc.
+     *
+     * @generated from protobuf field: string identity = 4
      */
-    uuid: string;
+    identity: string;
+    /**
+     * A new record's name; blank takes the identity. A Disc's name is its label.
+     *
+     * @generated from protobuf field: string name = 5
+     */
+    name: string;
+    /**
+     * Tape FORMAT: the format (ltfs, or tar with both record fields); encryption_key must be empty.
+     * Tape APPEND: absent, or equal to the stored format. Volume and Disc: absent.
+     *
+     * @generated from protobuf field: yatm.v1.MediaProfile profile = 6
+     */
+    profile?: MediaProfile;
+    /**
+     * Required, every field set, for every kind.
+     *
+     * @generated from protobuf field: yatm.v1.CompressionOptions compression = 7
+     */
+    compression?: CompressionOptions;
+    /**
+     * Required for Disc (whether the burn reads every file back); refused for other kinds.
+     *
+     * @generated from protobuf field: optional bool read_back = 8
+     */
+    readBack?: boolean;
+    /**
+     * Volume: the Script group to mount (and format) with; empty takes the group recommended for the
+     * disk's type, else the only configured group. Refused for other kinds.
+     *
+     * @generated from protobuf field: string script_group = 9
+     */
+    scriptGroup: string;
 }
 /**
  * @generated from protobuf message yatm.v1.ReadMediaTarget
  */
 export interface ReadMediaTarget {
     /**
-     * @generated from protobuf oneof: backend
+     * @generated from protobuf field: yatm.v1.MediaKind kind = 1
      */
-    backend: {
-        oneofKind: "tape";
-        /**
-         * @generated from protobuf field: yatm.v1.ReadTapeTarget tape = 1
-         */
-        tape: ReadTapeTarget;
-    } | {
-        oneofKind: "volume";
-        /**
-         * @generated from protobuf field: yatm.v1.ReadVolumeTarget volume = 2
-         */
-        volume: ReadVolumeTarget;
-    } | {
-        oneofKind: undefined;
-    };
+    kind: MediaKind;
+    /**
+     * @generated from protobuf field: string device = 2
+     */
+    device: string;
+    /**
+     * Media Scan of a Tape without a Library record: ltfs, or tar with both record fields, and the key
+     * (required for tar). Restore refuses it; Volume and Disc take none.
+     *
+     * @generated from protobuf field: yatm.v1.MediaProfile profile = 3
+     */
+    profile?: MediaProfile;
     /**
      * Populated from the frozen Job manifest by the runner, never trusted from a client.
      *
-     * @generated from protobuf field: int64 expected_media_id = 3
+     * @generated from protobuf field: int64 expected_media_id = 4
      */
     expectedMediaId: bigint;
     /**
-     * @generated from protobuf field: string expected_identity = 4
+     * @generated from protobuf field: string expected_identity = 5
      */
     expectedIdentity: string;
     /**
-     * @generated from protobuf field: yatm.v1.MediaProfile expected_profile = 5
+     * @generated from protobuf field: yatm.v1.MediaProfile expected_profile = 6
      */
     expectedProfile?: MediaProfile;
+    /**
+     * Volume only, as in ArchiveMediaTarget.
+     *
+     * @generated from protobuf field: string script_group = 7
+     */
+    scriptGroup: string;
 }
 /**
  * @generated from protobuf enum yatm.v1.MediaKind
@@ -341,7 +367,11 @@ export enum MediaKind {
     /**
      * @generated from protobuf enum value: MEDIA_KIND_VOLUME = 2;
      */
-    VOLUME = 2
+    VOLUME = 2,
+    /**
+     * @generated from protobuf enum value: MEDIA_KIND_DISC = 3;
+     */
+    DISC = 3
 }
 /**
  * @generated from protobuf enum yatm.v1.MediaAccess
@@ -365,36 +395,19 @@ export enum MediaAccess {
     SEQUENTIAL = 3
 }
 /**
- * @generated from protobuf enum yatm.v1.VolumeType
+ * @generated from protobuf enum yatm.v1.ArchiveWriteMode
  */
-export enum VolumeType {
+export enum ArchiveWriteMode {
     /**
-     * @generated from protobuf enum value: VOLUME_TYPE_UNSPECIFIED = 0;
+     * @generated from protobuf enum value: ARCHIVE_WRITE_MODE_UNSPECIFIED = 0;
      */
     UNSPECIFIED = 0,
     /**
-     * @generated from protobuf enum value: VOLUME_TYPE_HDD = 1;
-     */
-    HDD = 1,
-    /**
-     * @generated from protobuf enum value: VOLUME_TYPE_HM_SMR = 2;
-     */
-    HM_SMR = 2
-}
-/**
- * @generated from protobuf enum yatm.v1.ArchiveTapeWriteMode
- */
-export enum ArchiveTapeWriteMode {
-    /**
-     * @generated from protobuf enum value: ARCHIVE_TAPE_WRITE_MODE_UNSPECIFIED = 0;
-     */
-    UNSPECIFIED = 0,
-    /**
-     * @generated from protobuf enum value: ARCHIVE_TAPE_WRITE_MODE_FORMAT = 1;
+     * @generated from protobuf enum value: ARCHIVE_WRITE_MODE_FORMAT = 1;
      */
     FORMAT = 1,
     /**
-     * @generated from protobuf enum value: ARCHIVE_TAPE_WRITE_MODE_APPEND = 2;
+     * @generated from protobuf enum value: ARCHIVE_WRITE_MODE_APPEND = 2;
      */
     APPEND = 2
 }
@@ -415,18 +428,47 @@ export enum TapeRecordMode {
      */
     VARIABLE = 2
 }
+/**
+ * @generated from protobuf enum yatm.v1.CompressionLevel
+ */
+export enum CompressionLevel {
+    /**
+     * @generated from protobuf enum value: COMPRESSION_LEVEL_UNSPECIFIED = 0;
+     */
+    UNSPECIFIED = 0,
+    /**
+     * @generated from protobuf enum value: COMPRESSION_LEVEL_FASTEST = 1;
+     */
+    FASTEST = 1,
+    /**
+     * @generated from protobuf enum value: COMPRESSION_LEVEL_DEFAULT = 2;
+     */
+    DEFAULT = 2,
+    /**
+     * @generated from protobuf enum value: COMPRESSION_LEVEL_BETTER = 3;
+     */
+    BETTER = 3,
+    /**
+     * @generated from protobuf enum value: COMPRESSION_LEVEL_BEST = 4;
+     */
+    BEST = 4
+}
 // @generated message type with reflection information, may provide speed optimized methods
 class Capabilities$Type extends MessageType<Capabilities> {
     constructor() {
         super("yatm.v1.Capabilities", [
             { no: 1, name: "read", kind: "enum", T: () => ["yatm.v1.MediaAccess", MediaAccess, "MEDIA_ACCESS_"] },
-            { no: 2, name: "write", kind: "enum", T: () => ["yatm.v1.MediaAccess", MediaAccess, "MEDIA_ACCESS_"] }
+            { no: 2, name: "write", kind: "enum", T: () => ["yatm.v1.MediaAccess", MediaAccess, "MEDIA_ACCESS_"] },
+            { no: 3, name: "mutable", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
+            { no: 4, name: "signature_cache", kind: "scalar", T: 8 /*ScalarType.BOOL*/ }
         ]);
     }
     create(value?: PartialMessage<Capabilities>): Capabilities {
         const message = globalThis.Object.create((this.messagePrototype!));
         message.read = 0;
         message.write = 0;
+        message.mutable = false;
+        message.signatureCache = false;
         if (value !== undefined)
             reflectionMergePartial<Capabilities>(this, message, value);
         return message;
@@ -441,6 +483,12 @@ class Capabilities$Type extends MessageType<Capabilities> {
                     break;
                 case /* yatm.v1.MediaAccess write */ 2:
                     message.write = reader.int32();
+                    break;
+                case /* bool mutable */ 3:
+                    message.mutable = reader.bool();
+                    break;
+                case /* bool signature_cache */ 4:
+                    message.signatureCache = reader.bool();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -460,6 +508,12 @@ class Capabilities$Type extends MessageType<Capabilities> {
         /* yatm.v1.MediaAccess write = 2; */
         if (message.write !== 0)
             writer.tag(2, WireType.Varint).int32(message.write);
+        /* bool mutable = 3; */
+        if (message.mutable !== false)
+            writer.tag(3, WireType.Varint).bool(message.mutable);
+        /* bool signature_cache = 4; */
+        if (message.signatureCache !== false)
+            writer.tag(4, WireType.Varint).bool(message.signatureCache);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -471,160 +525,20 @@ class Capabilities$Type extends MessageType<Capabilities> {
  */
 export const Capabilities = new Capabilities$Type();
 // @generated message type with reflection information, may provide speed optimized methods
-class TapeMediaProfile$Type extends MessageType<TapeMediaProfile> {
+class TarFormat$Type extends MessageType<TarFormat> {
     constructor() {
-        super("yatm.v1.TapeMediaProfile", [
-            { no: 1, name: "serial_number", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 2, name: "encryption", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 3, name: "format", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 4, name: "tar", kind: "message", T: () => TarMediaProfile }
-        ]);
-    }
-    create(value?: PartialMessage<TapeMediaProfile>): TapeMediaProfile {
-        const message = globalThis.Object.create((this.messagePrototype!));
-        message.serialNumber = "";
-        message.encryption = "";
-        message.format = "";
-        if (value !== undefined)
-            reflectionMergePartial<TapeMediaProfile>(this, message, value);
-        return message;
-    }
-    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: TapeMediaProfile): TapeMediaProfile {
-        let message = target ?? this.create(), end = reader.pos + length;
-        while (reader.pos < end) {
-            let [fieldNo, wireType] = reader.tag();
-            switch (fieldNo) {
-                case /* string serial_number */ 1:
-                    message.serialNumber = reader.string();
-                    break;
-                case /* string encryption */ 2:
-                    message.encryption = reader.string();
-                    break;
-                case /* string format */ 3:
-                    message.format = reader.string();
-                    break;
-                case /* optional yatm.v1.TarMediaProfile tar */ 4:
-                    message.tar = TarMediaProfile.internalBinaryRead(reader, reader.uint32(), options, message.tar);
-                    break;
-                default:
-                    let u = options.readUnknownField;
-                    if (u === "throw")
-                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
-                    let d = reader.skip(wireType);
-                    if (u !== false)
-                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
-            }
-        }
-        return message;
-    }
-    internalBinaryWrite(message: TapeMediaProfile, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
-        /* string serial_number = 1; */
-        if (message.serialNumber !== "")
-            writer.tag(1, WireType.LengthDelimited).string(message.serialNumber);
-        /* string encryption = 2; */
-        if (message.encryption !== "")
-            writer.tag(2, WireType.LengthDelimited).string(message.encryption);
-        /* string format = 3; */
-        if (message.format !== "")
-            writer.tag(3, WireType.LengthDelimited).string(message.format);
-        /* optional yatm.v1.TarMediaProfile tar = 4; */
-        if (message.tar)
-            TarMediaProfile.internalBinaryWrite(message.tar, writer.tag(4, WireType.LengthDelimited).fork(), options).join();
-        let u = options.writeUnknownFields;
-        if (u !== false)
-            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
-        return writer;
-    }
-}
-/**
- * @generated MessageType for protobuf message yatm.v1.TapeMediaProfile
- */
-export const TapeMediaProfile = new TapeMediaProfile$Type();
-// @generated message type with reflection information, may provide speed optimized methods
-class TarMediaProfile$Type extends MessageType<TarMediaProfile> {
-    constructor() {
-        super("yatm.v1.TarMediaProfile", [
-            { no: 1, name: "initialization_id", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 2, name: "record_mode", kind: "enum", T: () => ["yatm.v1.TapeRecordMode", TapeRecordMode, "TAPE_RECORD_MODE_"] },
-            { no: 3, name: "record_bytes", kind: "scalar", T: 13 /*ScalarType.UINT32*/ },
-            { no: 5, name: "encryption_algorithm", kind: "scalar", opt: true, T: 9 /*ScalarType.STRING*/ }
-        ]);
-    }
-    create(value?: PartialMessage<TarMediaProfile>): TarMediaProfile {
-        const message = globalThis.Object.create((this.messagePrototype!));
-        message.initializationId = "";
-        message.recordMode = 0;
-        message.recordBytes = 0;
-        if (value !== undefined)
-            reflectionMergePartial<TarMediaProfile>(this, message, value);
-        return message;
-    }
-    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: TarMediaProfile): TarMediaProfile {
-        let message = target ?? this.create(), end = reader.pos + length;
-        while (reader.pos < end) {
-            let [fieldNo, wireType] = reader.tag();
-            switch (fieldNo) {
-                case /* string initialization_id */ 1:
-                    message.initializationId = reader.string();
-                    break;
-                case /* yatm.v1.TapeRecordMode record_mode */ 2:
-                    message.recordMode = reader.int32();
-                    break;
-                case /* uint32 record_bytes */ 3:
-                    message.recordBytes = reader.uint32();
-                    break;
-                case /* optional string encryption_algorithm */ 5:
-                    message.encryptionAlgorithm = reader.string();
-                    break;
-                default:
-                    let u = options.readUnknownField;
-                    if (u === "throw")
-                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
-                    let d = reader.skip(wireType);
-                    if (u !== false)
-                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
-            }
-        }
-        return message;
-    }
-    internalBinaryWrite(message: TarMediaProfile, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
-        /* string initialization_id = 1; */
-        if (message.initializationId !== "")
-            writer.tag(1, WireType.LengthDelimited).string(message.initializationId);
-        /* yatm.v1.TapeRecordMode record_mode = 2; */
-        if (message.recordMode !== 0)
-            writer.tag(2, WireType.Varint).int32(message.recordMode);
-        /* uint32 record_bytes = 3; */
-        if (message.recordBytes !== 0)
-            writer.tag(3, WireType.Varint).uint32(message.recordBytes);
-        /* optional string encryption_algorithm = 5; */
-        if (message.encryptionAlgorithm !== undefined)
-            writer.tag(5, WireType.LengthDelimited).string(message.encryptionAlgorithm);
-        let u = options.writeUnknownFields;
-        if (u !== false)
-            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
-        return writer;
-    }
-}
-/**
- * @generated MessageType for protobuf message yatm.v1.TarMediaProfile
- */
-export const TarMediaProfile = new TarMediaProfile$Type();
-// @generated message type with reflection information, may provide speed optimized methods
-class TarWriteOptions$Type extends MessageType<TarWriteOptions> {
-    constructor() {
-        super("yatm.v1.TarWriteOptions", [
+        super("yatm.v1.TarFormat", [
             { no: 1, name: "record_mode", kind: "enum", opt: true, T: () => ["yatm.v1.TapeRecordMode", TapeRecordMode, "TAPE_RECORD_MODE_"] },
             { no: 2, name: "record_bytes", kind: "scalar", opt: true, T: 13 /*ScalarType.UINT32*/ }
         ]);
     }
-    create(value?: PartialMessage<TarWriteOptions>): TarWriteOptions {
+    create(value?: PartialMessage<TarFormat>): TarFormat {
         const message = globalThis.Object.create((this.messagePrototype!));
         if (value !== undefined)
-            reflectionMergePartial<TarWriteOptions>(this, message, value);
+            reflectionMergePartial<TarFormat>(this, message, value);
         return message;
     }
-    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: TarWriteOptions): TarWriteOptions {
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: TarFormat): TarFormat {
         let message = target ?? this.create(), end = reader.pos + length;
         while (reader.pos < end) {
             let [fieldNo, wireType] = reader.tag();
@@ -646,7 +560,7 @@ class TarWriteOptions$Type extends MessageType<TarWriteOptions> {
         }
         return message;
     }
-    internalBinaryWrite(message: TarWriteOptions, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+    internalBinaryWrite(message: TarFormat, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
         /* optional yatm.v1.TapeRecordMode record_mode = 1; */
         if (message.recordMode !== undefined)
             writer.tag(1, WireType.Varint).int32(message.recordMode);
@@ -660,35 +574,41 @@ class TarWriteOptions$Type extends MessageType<TarWriteOptions> {
     }
 }
 /**
- * @generated MessageType for protobuf message yatm.v1.TarWriteOptions
+ * @generated MessageType for protobuf message yatm.v1.TarFormat
  */
-export const TarWriteOptions = new TarWriteOptions$Type();
+export const TarFormat = new TarFormat$Type();
 // @generated message type with reflection information, may provide speed optimized methods
-class VolumeMediaProfile$Type extends MessageType<VolumeMediaProfile> {
+class CompressionOptions$Type extends MessageType<CompressionOptions> {
     constructor() {
-        super("yatm.v1.VolumeMediaProfile", [
-            { no: 1, name: "serial_number", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 2, name: "type", kind: "enum", T: () => ["yatm.v1.VolumeType", VolumeType, "VOLUME_TYPE_"] }
+        super("yatm.v1.CompressionOptions", [
+            { no: 1, name: "enabled", kind: "scalar", opt: true, T: 8 /*ScalarType.BOOL*/ },
+            { no: 2, name: "algorithm", kind: "scalar", opt: true, T: 9 /*ScalarType.STRING*/ },
+            { no: 3, name: "level", kind: "enum", opt: true, T: () => ["yatm.v1.CompressionLevel", CompressionLevel, "COMPRESSION_LEVEL_"] },
+            { no: 4, name: "workers", kind: "scalar", opt: true, T: 13 /*ScalarType.UINT32*/ }
         ]);
     }
-    create(value?: PartialMessage<VolumeMediaProfile>): VolumeMediaProfile {
+    create(value?: PartialMessage<CompressionOptions>): CompressionOptions {
         const message = globalThis.Object.create((this.messagePrototype!));
-        message.serialNumber = "";
-        message.type = 0;
         if (value !== undefined)
-            reflectionMergePartial<VolumeMediaProfile>(this, message, value);
+            reflectionMergePartial<CompressionOptions>(this, message, value);
         return message;
     }
-    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: VolumeMediaProfile): VolumeMediaProfile {
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: CompressionOptions): CompressionOptions {
         let message = target ?? this.create(), end = reader.pos + length;
         while (reader.pos < end) {
             let [fieldNo, wireType] = reader.tag();
             switch (fieldNo) {
-                case /* string serial_number */ 1:
-                    message.serialNumber = reader.string();
+                case /* optional bool enabled */ 1:
+                    message.enabled = reader.bool();
                     break;
-                case /* yatm.v1.VolumeType type */ 2:
-                    message.type = reader.int32();
+                case /* optional string algorithm */ 2:
+                    message.algorithm = reader.string();
+                    break;
+                case /* optional yatm.v1.CompressionLevel level */ 3:
+                    message.level = reader.int32();
+                    break;
+                case /* optional uint32 workers */ 4:
+                    message.workers = reader.uint32();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -701,13 +621,19 @@ class VolumeMediaProfile$Type extends MessageType<VolumeMediaProfile> {
         }
         return message;
     }
-    internalBinaryWrite(message: VolumeMediaProfile, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
-        /* string serial_number = 1; */
-        if (message.serialNumber !== "")
-            writer.tag(1, WireType.LengthDelimited).string(message.serialNumber);
-        /* yatm.v1.VolumeType type = 2; */
-        if (message.type !== 0)
-            writer.tag(2, WireType.Varint).int32(message.type);
+    internalBinaryWrite(message: CompressionOptions, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* optional bool enabled = 1; */
+        if (message.enabled !== undefined)
+            writer.tag(1, WireType.Varint).bool(message.enabled);
+        /* optional string algorithm = 2; */
+        if (message.algorithm !== undefined)
+            writer.tag(2, WireType.LengthDelimited).string(message.algorithm);
+        /* optional yatm.v1.CompressionLevel level = 3; */
+        if (message.level !== undefined)
+            writer.tag(3, WireType.Varint).int32(message.level);
+        /* optional uint32 workers = 4; */
+        if (message.workers !== undefined)
+            writer.tag(4, WireType.Varint).uint32(message.workers);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -715,19 +641,26 @@ class VolumeMediaProfile$Type extends MessageType<VolumeMediaProfile> {
     }
 }
 /**
- * @generated MessageType for protobuf message yatm.v1.VolumeMediaProfile
+ * @generated MessageType for protobuf message yatm.v1.CompressionOptions
  */
-export const VolumeMediaProfile = new VolumeMediaProfile$Type();
+export const CompressionOptions = new CompressionOptions$Type();
 // @generated message type with reflection information, may provide speed optimized methods
 class MediaProfile$Type extends MessageType<MediaProfile> {
     constructor() {
         super("yatm.v1.MediaProfile", [
-            { no: 1, name: "tape", kind: "message", oneof: "kind", T: () => TapeMediaProfile },
-            { no: 2, name: "volume", kind: "message", oneof: "kind", T: () => VolumeMediaProfile }
+            { no: 1, name: "type", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 2, name: "serial_number", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 3, name: "label", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 4, name: "tape", kind: "message", oneof: "kind", T: () => TapeProfile },
+            { no: 5, name: "volume", kind: "message", oneof: "kind", T: () => VolumeProfile },
+            { no: 6, name: "disc", kind: "message", oneof: "kind", T: () => DiscProfile }
         ]);
     }
     create(value?: PartialMessage<MediaProfile>): MediaProfile {
         const message = globalThis.Object.create((this.messagePrototype!));
+        message.type = "";
+        message.serialNumber = "";
+        message.label = "";
         message.kind = { oneofKind: undefined };
         if (value !== undefined)
             reflectionMergePartial<MediaProfile>(this, message, value);
@@ -738,16 +671,31 @@ class MediaProfile$Type extends MessageType<MediaProfile> {
         while (reader.pos < end) {
             let [fieldNo, wireType] = reader.tag();
             switch (fieldNo) {
-                case /* yatm.v1.TapeMediaProfile tape */ 1:
+                case /* string type */ 1:
+                    message.type = reader.string();
+                    break;
+                case /* string serial_number */ 2:
+                    message.serialNumber = reader.string();
+                    break;
+                case /* string label */ 3:
+                    message.label = reader.string();
+                    break;
+                case /* yatm.v1.TapeProfile tape */ 4:
                     message.kind = {
                         oneofKind: "tape",
-                        tape: TapeMediaProfile.internalBinaryRead(reader, reader.uint32(), options, (message.kind as any).tape)
+                        tape: TapeProfile.internalBinaryRead(reader, reader.uint32(), options, (message.kind as any).tape)
                     };
                     break;
-                case /* yatm.v1.VolumeMediaProfile volume */ 2:
+                case /* yatm.v1.VolumeProfile volume */ 5:
                     message.kind = {
                         oneofKind: "volume",
-                        volume: VolumeMediaProfile.internalBinaryRead(reader, reader.uint32(), options, (message.kind as any).volume)
+                        volume: VolumeProfile.internalBinaryRead(reader, reader.uint32(), options, (message.kind as any).volume)
+                    };
+                    break;
+                case /* yatm.v1.DiscProfile disc */ 6:
+                    message.kind = {
+                        oneofKind: "disc",
+                        disc: DiscProfile.internalBinaryRead(reader, reader.uint32(), options, (message.kind as any).disc)
                     };
                     break;
                 default:
@@ -762,12 +710,24 @@ class MediaProfile$Type extends MessageType<MediaProfile> {
         return message;
     }
     internalBinaryWrite(message: MediaProfile, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
-        /* yatm.v1.TapeMediaProfile tape = 1; */
+        /* string type = 1; */
+        if (message.type !== "")
+            writer.tag(1, WireType.LengthDelimited).string(message.type);
+        /* string serial_number = 2; */
+        if (message.serialNumber !== "")
+            writer.tag(2, WireType.LengthDelimited).string(message.serialNumber);
+        /* string label = 3; */
+        if (message.label !== "")
+            writer.tag(3, WireType.LengthDelimited).string(message.label);
+        /* yatm.v1.TapeProfile tape = 4; */
         if (message.kind.oneofKind === "tape")
-            TapeMediaProfile.internalBinaryWrite(message.kind.tape, writer.tag(1, WireType.LengthDelimited).fork(), options).join();
-        /* yatm.v1.VolumeMediaProfile volume = 2; */
+            TapeProfile.internalBinaryWrite(message.kind.tape, writer.tag(4, WireType.LengthDelimited).fork(), options).join();
+        /* yatm.v1.VolumeProfile volume = 5; */
         if (message.kind.oneofKind === "volume")
-            VolumeMediaProfile.internalBinaryWrite(message.kind.volume, writer.tag(2, WireType.LengthDelimited).fork(), options).join();
+            VolumeProfile.internalBinaryWrite(message.kind.volume, writer.tag(5, WireType.LengthDelimited).fork(), options).join();
+        /* yatm.v1.DiscProfile disc = 6; */
+        if (message.kind.oneofKind === "disc")
+            DiscProfile.internalBinaryWrite(message.kind.disc, writer.tag(6, WireType.LengthDelimited).fork(), options).join();
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -778,6 +738,197 @@ class MediaProfile$Type extends MessageType<MediaProfile> {
  * @generated MessageType for protobuf message yatm.v1.MediaProfile
  */
 export const MediaProfile = new MediaProfile$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class TapeProfile$Type extends MessageType<TapeProfile> {
+    constructor() {
+        super("yatm.v1.TapeProfile", [
+            { no: 1, name: "ltfs", kind: "message", oneof: "format", T: () => LtfsFormat },
+            { no: 2, name: "tar", kind: "message", oneof: "format", T: () => TarFormat },
+            { no: 3, name: "encryption_key", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
+        ]);
+    }
+    create(value?: PartialMessage<TapeProfile>): TapeProfile {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.format = { oneofKind: undefined };
+        message.encryptionKey = "";
+        if (value !== undefined)
+            reflectionMergePartial<TapeProfile>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: TapeProfile): TapeProfile {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* yatm.v1.LtfsFormat ltfs */ 1:
+                    message.format = {
+                        oneofKind: "ltfs",
+                        ltfs: LtfsFormat.internalBinaryRead(reader, reader.uint32(), options, (message.format as any).ltfs)
+                    };
+                    break;
+                case /* yatm.v1.TarFormat tar */ 2:
+                    message.format = {
+                        oneofKind: "tar",
+                        tar: TarFormat.internalBinaryRead(reader, reader.uint32(), options, (message.format as any).tar)
+                    };
+                    break;
+                case /* string encryption_key */ 3:
+                    message.encryptionKey = reader.string();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: TapeProfile, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* yatm.v1.LtfsFormat ltfs = 1; */
+        if (message.format.oneofKind === "ltfs")
+            LtfsFormat.internalBinaryWrite(message.format.ltfs, writer.tag(1, WireType.LengthDelimited).fork(), options).join();
+        /* yatm.v1.TarFormat tar = 2; */
+        if (message.format.oneofKind === "tar")
+            TarFormat.internalBinaryWrite(message.format.tar, writer.tag(2, WireType.LengthDelimited).fork(), options).join();
+        /* string encryption_key = 3; */
+        if (message.encryptionKey !== "")
+            writer.tag(3, WireType.LengthDelimited).string(message.encryptionKey);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.TapeProfile
+ */
+export const TapeProfile = new TapeProfile$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class LtfsFormat$Type extends MessageType<LtfsFormat> {
+    constructor() {
+        super("yatm.v1.LtfsFormat", []);
+    }
+    create(value?: PartialMessage<LtfsFormat>): LtfsFormat {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        if (value !== undefined)
+            reflectionMergePartial<LtfsFormat>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: LtfsFormat): LtfsFormat {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: LtfsFormat, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.LtfsFormat
+ */
+export const LtfsFormat = new LtfsFormat$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class VolumeProfile$Type extends MessageType<VolumeProfile> {
+    constructor() {
+        super("yatm.v1.VolumeProfile", [
+            { no: 1, name: "sequential_write", kind: "scalar", T: 8 /*ScalarType.BOOL*/ }
+        ]);
+    }
+    create(value?: PartialMessage<VolumeProfile>): VolumeProfile {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.sequentialWrite = false;
+        if (value !== undefined)
+            reflectionMergePartial<VolumeProfile>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: VolumeProfile): VolumeProfile {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* bool sequential_write */ 1:
+                    message.sequentialWrite = reader.bool();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: VolumeProfile, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* bool sequential_write = 1; */
+        if (message.sequentialWrite !== false)
+            writer.tag(1, WireType.Varint).bool(message.sequentialWrite);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.VolumeProfile
+ */
+export const VolumeProfile = new VolumeProfile$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class DiscProfile$Type extends MessageType<DiscProfile> {
+    constructor() {
+        super("yatm.v1.DiscProfile", []);
+    }
+    create(value?: PartialMessage<DiscProfile>): DiscProfile {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        if (value !== undefined)
+            reflectionMergePartial<DiscProfile>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: DiscProfile): DiscProfile {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: DiscProfile, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.DiscProfile
+ */
+export const DiscProfile = new DiscProfile$Type();
 // @generated message type with reflection information, may provide speed optimized methods
 class Media$Type extends MessageType<Media> {
     constructor() {
@@ -791,8 +942,6 @@ class Media$Type extends MessageType<Media> {
             { no: 17, name: "created_at_ns", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 19, name: "capacity_bytes", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 20, name: "written_bytes", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 21, name: "mounted", kind: "scalar", opt: true, T: 8 /*ScalarType.BOOL*/ },
-            { no: 22, name: "filesystem_available_bytes", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 24, name: "encryption_key_saved", kind: "scalar", T: 8 /*ScalarType.BOOL*/ }
         ]);
     }
@@ -842,12 +991,6 @@ class Media$Type extends MessageType<Media> {
                 case /* int64 written_bytes */ 20:
                     message.writtenBytes = reader.int64().toBigInt();
                     break;
-                case /* optional bool mounted */ 21:
-                    message.mounted = reader.bool();
-                    break;
-                case /* optional int64 filesystem_available_bytes */ 22:
-                    message.filesystemAvailableBytes = reader.int64().toBigInt();
-                    break;
                 case /* bool encryption_key_saved */ 24:
                     message.encryptionKeySaved = reader.bool();
                     break;
@@ -890,12 +1033,6 @@ class Media$Type extends MessageType<Media> {
         /* int64 written_bytes = 20; */
         if (message.writtenBytes !== 0n)
             writer.tag(20, WireType.Varint).int64(message.writtenBytes);
-        /* optional bool mounted = 21; */
-        if (message.mounted !== undefined)
-            writer.tag(21, WireType.Varint).bool(message.mounted);
-        /* optional int64 filesystem_available_bytes = 22; */
-        if (message.filesystemAvailableBytes !== undefined)
-            writer.tag(22, WireType.Varint).int64(message.filesystemAvailableBytes);
         /* bool encryption_key_saved = 24; */
         if (message.encryptionKeySaved !== false)
             writer.tag(24, WireType.Varint).bool(message.encryptionKeySaved);
@@ -994,148 +1131,28 @@ class MediaFilter$Type extends MessageType<MediaFilter> {
  */
 export const MediaFilter = new MediaFilter$Type();
 // @generated message type with reflection information, may provide speed optimized methods
-class ArchiveTapeTarget$Type extends MessageType<ArchiveTapeTarget> {
-    constructor() {
-        super("yatm.v1.ArchiveTapeTarget", [
-            { no: 1, name: "device", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 2, name: "barcode", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 3, name: "name", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 4, name: "mode", kind: "enum", T: () => ["yatm.v1.ArchiveTapeWriteMode", ArchiveTapeWriteMode, "ARCHIVE_TAPE_WRITE_MODE_"] },
-            { no: 5, name: "format", kind: "scalar", opt: true, T: 9 /*ScalarType.STRING*/ },
-            { no: 6, name: "tar_options", kind: "message", T: () => TarWriteOptions }
-        ]);
-    }
-    create(value?: PartialMessage<ArchiveTapeTarget>): ArchiveTapeTarget {
-        const message = globalThis.Object.create((this.messagePrototype!));
-        message.device = "";
-        message.barcode = "";
-        message.name = "";
-        message.mode = 0;
-        if (value !== undefined)
-            reflectionMergePartial<ArchiveTapeTarget>(this, message, value);
-        return message;
-    }
-    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ArchiveTapeTarget): ArchiveTapeTarget {
-        let message = target ?? this.create(), end = reader.pos + length;
-        while (reader.pos < end) {
-            let [fieldNo, wireType] = reader.tag();
-            switch (fieldNo) {
-                case /* string device */ 1:
-                    message.device = reader.string();
-                    break;
-                case /* string barcode */ 2:
-                    message.barcode = reader.string();
-                    break;
-                case /* string name */ 3:
-                    message.name = reader.string();
-                    break;
-                case /* yatm.v1.ArchiveTapeWriteMode mode */ 4:
-                    message.mode = reader.int32();
-                    break;
-                case /* optional string format */ 5:
-                    message.format = reader.string();
-                    break;
-                case /* optional yatm.v1.TarWriteOptions tar_options */ 6:
-                    message.tarOptions = TarWriteOptions.internalBinaryRead(reader, reader.uint32(), options, message.tarOptions);
-                    break;
-                default:
-                    let u = options.readUnknownField;
-                    if (u === "throw")
-                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
-                    let d = reader.skip(wireType);
-                    if (u !== false)
-                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
-            }
-        }
-        return message;
-    }
-    internalBinaryWrite(message: ArchiveTapeTarget, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
-        /* string device = 1; */
-        if (message.device !== "")
-            writer.tag(1, WireType.LengthDelimited).string(message.device);
-        /* string barcode = 2; */
-        if (message.barcode !== "")
-            writer.tag(2, WireType.LengthDelimited).string(message.barcode);
-        /* string name = 3; */
-        if (message.name !== "")
-            writer.tag(3, WireType.LengthDelimited).string(message.name);
-        /* yatm.v1.ArchiveTapeWriteMode mode = 4; */
-        if (message.mode !== 0)
-            writer.tag(4, WireType.Varint).int32(message.mode);
-        /* optional string format = 5; */
-        if (message.format !== undefined)
-            writer.tag(5, WireType.LengthDelimited).string(message.format);
-        /* optional yatm.v1.TarWriteOptions tar_options = 6; */
-        if (message.tarOptions)
-            TarWriteOptions.internalBinaryWrite(message.tarOptions, writer.tag(6, WireType.LengthDelimited).fork(), options).join();
-        let u = options.writeUnknownFields;
-        if (u !== false)
-            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
-        return writer;
-    }
-}
-/**
- * @generated MessageType for protobuf message yatm.v1.ArchiveTapeTarget
- */
-export const ArchiveTapeTarget = new ArchiveTapeTarget$Type();
-// @generated message type with reflection information, may provide speed optimized methods
-class ArchiveVolumeTarget$Type extends MessageType<ArchiveVolumeTarget> {
-    constructor() {
-        super("yatm.v1.ArchiveVolumeTarget", [
-            { no: 1, name: "uuid", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
-        ]);
-    }
-    create(value?: PartialMessage<ArchiveVolumeTarget>): ArchiveVolumeTarget {
-        const message = globalThis.Object.create((this.messagePrototype!));
-        message.uuid = "";
-        if (value !== undefined)
-            reflectionMergePartial<ArchiveVolumeTarget>(this, message, value);
-        return message;
-    }
-    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ArchiveVolumeTarget): ArchiveVolumeTarget {
-        let message = target ?? this.create(), end = reader.pos + length;
-        while (reader.pos < end) {
-            let [fieldNo, wireType] = reader.tag();
-            switch (fieldNo) {
-                case /* string uuid */ 1:
-                    message.uuid = reader.string();
-                    break;
-                default:
-                    let u = options.readUnknownField;
-                    if (u === "throw")
-                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
-                    let d = reader.skip(wireType);
-                    if (u !== false)
-                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
-            }
-        }
-        return message;
-    }
-    internalBinaryWrite(message: ArchiveVolumeTarget, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
-        /* string uuid = 1; */
-        if (message.uuid !== "")
-            writer.tag(1, WireType.LengthDelimited).string(message.uuid);
-        let u = options.writeUnknownFields;
-        if (u !== false)
-            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
-        return writer;
-    }
-}
-/**
- * @generated MessageType for protobuf message yatm.v1.ArchiveVolumeTarget
- */
-export const ArchiveVolumeTarget = new ArchiveVolumeTarget$Type();
-// @generated message type with reflection information, may provide speed optimized methods
 class ArchiveMediaTarget$Type extends MessageType<ArchiveMediaTarget> {
     constructor() {
         super("yatm.v1.ArchiveMediaTarget", [
-            { no: 1, name: "tape", kind: "message", oneof: "backend", T: () => ArchiveTapeTarget },
-            { no: 2, name: "volume", kind: "message", oneof: "backend", T: () => ArchiveVolumeTarget }
+            { no: 1, name: "kind", kind: "enum", T: () => ["yatm.v1.MediaKind", MediaKind, "MEDIA_KIND_"] },
+            { no: 2, name: "device", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 3, name: "mode", kind: "enum", T: () => ["yatm.v1.ArchiveWriteMode", ArchiveWriteMode, "ARCHIVE_WRITE_MODE_"] },
+            { no: 4, name: "identity", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 5, name: "name", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 6, name: "profile", kind: "message", T: () => MediaProfile },
+            { no: 7, name: "compression", kind: "message", T: () => CompressionOptions },
+            { no: 8, name: "read_back", kind: "scalar", opt: true, T: 8 /*ScalarType.BOOL*/ },
+            { no: 9, name: "script_group", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
         ]);
     }
     create(value?: PartialMessage<ArchiveMediaTarget>): ArchiveMediaTarget {
         const message = globalThis.Object.create((this.messagePrototype!));
-        message.backend = { oneofKind: undefined };
+        message.kind = 0;
+        message.device = "";
+        message.mode = 0;
+        message.identity = "";
+        message.name = "";
+        message.scriptGroup = "";
         if (value !== undefined)
             reflectionMergePartial<ArchiveMediaTarget>(this, message, value);
         return message;
@@ -1145,17 +1162,32 @@ class ArchiveMediaTarget$Type extends MessageType<ArchiveMediaTarget> {
         while (reader.pos < end) {
             let [fieldNo, wireType] = reader.tag();
             switch (fieldNo) {
-                case /* yatm.v1.ArchiveTapeTarget tape */ 1:
-                    message.backend = {
-                        oneofKind: "tape",
-                        tape: ArchiveTapeTarget.internalBinaryRead(reader, reader.uint32(), options, (message.backend as any).tape)
-                    };
+                case /* yatm.v1.MediaKind kind */ 1:
+                    message.kind = reader.int32();
                     break;
-                case /* yatm.v1.ArchiveVolumeTarget volume */ 2:
-                    message.backend = {
-                        oneofKind: "volume",
-                        volume: ArchiveVolumeTarget.internalBinaryRead(reader, reader.uint32(), options, (message.backend as any).volume)
-                    };
+                case /* string device */ 2:
+                    message.device = reader.string();
+                    break;
+                case /* yatm.v1.ArchiveWriteMode mode */ 3:
+                    message.mode = reader.int32();
+                    break;
+                case /* string identity */ 4:
+                    message.identity = reader.string();
+                    break;
+                case /* string name */ 5:
+                    message.name = reader.string();
+                    break;
+                case /* yatm.v1.MediaProfile profile */ 6:
+                    message.profile = MediaProfile.internalBinaryRead(reader, reader.uint32(), options, message.profile);
+                    break;
+                case /* yatm.v1.CompressionOptions compression */ 7:
+                    message.compression = CompressionOptions.internalBinaryRead(reader, reader.uint32(), options, message.compression);
+                    break;
+                case /* optional bool read_back */ 8:
+                    message.readBack = reader.bool();
+                    break;
+                case /* string script_group */ 9:
+                    message.scriptGroup = reader.string();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -1169,12 +1201,33 @@ class ArchiveMediaTarget$Type extends MessageType<ArchiveMediaTarget> {
         return message;
     }
     internalBinaryWrite(message: ArchiveMediaTarget, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
-        /* yatm.v1.ArchiveTapeTarget tape = 1; */
-        if (message.backend.oneofKind === "tape")
-            ArchiveTapeTarget.internalBinaryWrite(message.backend.tape, writer.tag(1, WireType.LengthDelimited).fork(), options).join();
-        /* yatm.v1.ArchiveVolumeTarget volume = 2; */
-        if (message.backend.oneofKind === "volume")
-            ArchiveVolumeTarget.internalBinaryWrite(message.backend.volume, writer.tag(2, WireType.LengthDelimited).fork(), options).join();
+        /* yatm.v1.MediaKind kind = 1; */
+        if (message.kind !== 0)
+            writer.tag(1, WireType.Varint).int32(message.kind);
+        /* string device = 2; */
+        if (message.device !== "")
+            writer.tag(2, WireType.LengthDelimited).string(message.device);
+        /* yatm.v1.ArchiveWriteMode mode = 3; */
+        if (message.mode !== 0)
+            writer.tag(3, WireType.Varint).int32(message.mode);
+        /* string identity = 4; */
+        if (message.identity !== "")
+            writer.tag(4, WireType.LengthDelimited).string(message.identity);
+        /* string name = 5; */
+        if (message.name !== "")
+            writer.tag(5, WireType.LengthDelimited).string(message.name);
+        /* yatm.v1.MediaProfile profile = 6; */
+        if (message.profile)
+            MediaProfile.internalBinaryWrite(message.profile, writer.tag(6, WireType.LengthDelimited).fork(), options).join();
+        /* yatm.v1.CompressionOptions compression = 7; */
+        if (message.compression)
+            CompressionOptions.internalBinaryWrite(message.compression, writer.tag(7, WireType.LengthDelimited).fork(), options).join();
+        /* optional bool read_back = 8; */
+        if (message.readBack !== undefined)
+            writer.tag(8, WireType.Varint).bool(message.readBack);
+        /* string script_group = 9; */
+        if (message.scriptGroup !== "")
+            writer.tag(9, WireType.LengthDelimited).string(message.scriptGroup);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -1186,122 +1239,25 @@ class ArchiveMediaTarget$Type extends MessageType<ArchiveMediaTarget> {
  */
 export const ArchiveMediaTarget = new ArchiveMediaTarget$Type();
 // @generated message type with reflection information, may provide speed optimized methods
-class ReadTapeTarget$Type extends MessageType<ReadTapeTarget> {
-    constructor() {
-        super("yatm.v1.ReadTapeTarget", [
-            { no: 1, name: "device", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 2, name: "media_id", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
-        ]);
-    }
-    create(value?: PartialMessage<ReadTapeTarget>): ReadTapeTarget {
-        const message = globalThis.Object.create((this.messagePrototype!));
-        message.device = "";
-        if (value !== undefined)
-            reflectionMergePartial<ReadTapeTarget>(this, message, value);
-        return message;
-    }
-    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ReadTapeTarget): ReadTapeTarget {
-        let message = target ?? this.create(), end = reader.pos + length;
-        while (reader.pos < end) {
-            let [fieldNo, wireType] = reader.tag();
-            switch (fieldNo) {
-                case /* string device */ 1:
-                    message.device = reader.string();
-                    break;
-                case /* optional int64 media_id */ 2:
-                    message.mediaId = reader.int64().toBigInt();
-                    break;
-                default:
-                    let u = options.readUnknownField;
-                    if (u === "throw")
-                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
-                    let d = reader.skip(wireType);
-                    if (u !== false)
-                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
-            }
-        }
-        return message;
-    }
-    internalBinaryWrite(message: ReadTapeTarget, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
-        /* string device = 1; */
-        if (message.device !== "")
-            writer.tag(1, WireType.LengthDelimited).string(message.device);
-        /* optional int64 media_id = 2; */
-        if (message.mediaId !== undefined)
-            writer.tag(2, WireType.Varint).int64(message.mediaId);
-        let u = options.writeUnknownFields;
-        if (u !== false)
-            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
-        return writer;
-    }
-}
-/**
- * @generated MessageType for protobuf message yatm.v1.ReadTapeTarget
- */
-export const ReadTapeTarget = new ReadTapeTarget$Type();
-// @generated message type with reflection information, may provide speed optimized methods
-class ReadVolumeTarget$Type extends MessageType<ReadVolumeTarget> {
-    constructor() {
-        super("yatm.v1.ReadVolumeTarget", [
-            { no: 1, name: "uuid", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
-        ]);
-    }
-    create(value?: PartialMessage<ReadVolumeTarget>): ReadVolumeTarget {
-        const message = globalThis.Object.create((this.messagePrototype!));
-        message.uuid = "";
-        if (value !== undefined)
-            reflectionMergePartial<ReadVolumeTarget>(this, message, value);
-        return message;
-    }
-    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ReadVolumeTarget): ReadVolumeTarget {
-        let message = target ?? this.create(), end = reader.pos + length;
-        while (reader.pos < end) {
-            let [fieldNo, wireType] = reader.tag();
-            switch (fieldNo) {
-                case /* string uuid */ 1:
-                    message.uuid = reader.string();
-                    break;
-                default:
-                    let u = options.readUnknownField;
-                    if (u === "throw")
-                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
-                    let d = reader.skip(wireType);
-                    if (u !== false)
-                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
-            }
-        }
-        return message;
-    }
-    internalBinaryWrite(message: ReadVolumeTarget, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
-        /* string uuid = 1; */
-        if (message.uuid !== "")
-            writer.tag(1, WireType.LengthDelimited).string(message.uuid);
-        let u = options.writeUnknownFields;
-        if (u !== false)
-            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
-        return writer;
-    }
-}
-/**
- * @generated MessageType for protobuf message yatm.v1.ReadVolumeTarget
- */
-export const ReadVolumeTarget = new ReadVolumeTarget$Type();
-// @generated message type with reflection information, may provide speed optimized methods
 class ReadMediaTarget$Type extends MessageType<ReadMediaTarget> {
     constructor() {
         super("yatm.v1.ReadMediaTarget", [
-            { no: 1, name: "tape", kind: "message", oneof: "backend", T: () => ReadTapeTarget },
-            { no: 2, name: "volume", kind: "message", oneof: "backend", T: () => ReadVolumeTarget },
-            { no: 3, name: "expected_media_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 4, name: "expected_identity", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 5, name: "expected_profile", kind: "message", T: () => MediaProfile }
+            { no: 1, name: "kind", kind: "enum", T: () => ["yatm.v1.MediaKind", MediaKind, "MEDIA_KIND_"] },
+            { no: 2, name: "device", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 3, name: "profile", kind: "message", T: () => MediaProfile },
+            { no: 4, name: "expected_media_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 5, name: "expected_identity", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 6, name: "expected_profile", kind: "message", T: () => MediaProfile },
+            { no: 7, name: "script_group", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
         ]);
     }
     create(value?: PartialMessage<ReadMediaTarget>): ReadMediaTarget {
         const message = globalThis.Object.create((this.messagePrototype!));
-        message.backend = { oneofKind: undefined };
+        message.kind = 0;
+        message.device = "";
         message.expectedMediaId = 0n;
         message.expectedIdentity = "";
+        message.scriptGroup = "";
         if (value !== undefined)
             reflectionMergePartial<ReadMediaTarget>(this, message, value);
         return message;
@@ -1311,26 +1267,26 @@ class ReadMediaTarget$Type extends MessageType<ReadMediaTarget> {
         while (reader.pos < end) {
             let [fieldNo, wireType] = reader.tag();
             switch (fieldNo) {
-                case /* yatm.v1.ReadTapeTarget tape */ 1:
-                    message.backend = {
-                        oneofKind: "tape",
-                        tape: ReadTapeTarget.internalBinaryRead(reader, reader.uint32(), options, (message.backend as any).tape)
-                    };
+                case /* yatm.v1.MediaKind kind */ 1:
+                    message.kind = reader.int32();
                     break;
-                case /* yatm.v1.ReadVolumeTarget volume */ 2:
-                    message.backend = {
-                        oneofKind: "volume",
-                        volume: ReadVolumeTarget.internalBinaryRead(reader, reader.uint32(), options, (message.backend as any).volume)
-                    };
+                case /* string device */ 2:
+                    message.device = reader.string();
                     break;
-                case /* int64 expected_media_id */ 3:
+                case /* yatm.v1.MediaProfile profile */ 3:
+                    message.profile = MediaProfile.internalBinaryRead(reader, reader.uint32(), options, message.profile);
+                    break;
+                case /* int64 expected_media_id */ 4:
                     message.expectedMediaId = reader.int64().toBigInt();
                     break;
-                case /* string expected_identity */ 4:
+                case /* string expected_identity */ 5:
                     message.expectedIdentity = reader.string();
                     break;
-                case /* yatm.v1.MediaProfile expected_profile */ 5:
+                case /* yatm.v1.MediaProfile expected_profile */ 6:
                     message.expectedProfile = MediaProfile.internalBinaryRead(reader, reader.uint32(), options, message.expectedProfile);
+                    break;
+                case /* string script_group */ 7:
+                    message.scriptGroup = reader.string();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -1344,21 +1300,27 @@ class ReadMediaTarget$Type extends MessageType<ReadMediaTarget> {
         return message;
     }
     internalBinaryWrite(message: ReadMediaTarget, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
-        /* yatm.v1.ReadTapeTarget tape = 1; */
-        if (message.backend.oneofKind === "tape")
-            ReadTapeTarget.internalBinaryWrite(message.backend.tape, writer.tag(1, WireType.LengthDelimited).fork(), options).join();
-        /* yatm.v1.ReadVolumeTarget volume = 2; */
-        if (message.backend.oneofKind === "volume")
-            ReadVolumeTarget.internalBinaryWrite(message.backend.volume, writer.tag(2, WireType.LengthDelimited).fork(), options).join();
-        /* int64 expected_media_id = 3; */
+        /* yatm.v1.MediaKind kind = 1; */
+        if (message.kind !== 0)
+            writer.tag(1, WireType.Varint).int32(message.kind);
+        /* string device = 2; */
+        if (message.device !== "")
+            writer.tag(2, WireType.LengthDelimited).string(message.device);
+        /* yatm.v1.MediaProfile profile = 3; */
+        if (message.profile)
+            MediaProfile.internalBinaryWrite(message.profile, writer.tag(3, WireType.LengthDelimited).fork(), options).join();
+        /* int64 expected_media_id = 4; */
         if (message.expectedMediaId !== 0n)
-            writer.tag(3, WireType.Varint).int64(message.expectedMediaId);
-        /* string expected_identity = 4; */
+            writer.tag(4, WireType.Varint).int64(message.expectedMediaId);
+        /* string expected_identity = 5; */
         if (message.expectedIdentity !== "")
-            writer.tag(4, WireType.LengthDelimited).string(message.expectedIdentity);
-        /* yatm.v1.MediaProfile expected_profile = 5; */
+            writer.tag(5, WireType.LengthDelimited).string(message.expectedIdentity);
+        /* yatm.v1.MediaProfile expected_profile = 6; */
         if (message.expectedProfile)
-            MediaProfile.internalBinaryWrite(message.expectedProfile, writer.tag(5, WireType.LengthDelimited).fork(), options).join();
+            MediaProfile.internalBinaryWrite(message.expectedProfile, writer.tag(6, WireType.LengthDelimited).fork(), options).join();
+        /* string script_group = 7; */
+        if (message.scriptGroup !== "")
+            writer.tag(7, WireType.LengthDelimited).string(message.scriptGroup);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);

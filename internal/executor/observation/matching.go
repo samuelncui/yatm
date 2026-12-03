@@ -28,7 +28,7 @@ var relocationMatchers = []matcher{
 	}},
 	{"native identity", func(old *Original) (MatchCriteria, bool) {
 		key := old.Evidence
-		if len(key.NativeKey) == 0 || key.NativeScope == "" {
+		if len(key.Key) == 0 || key.Scope == "" {
 			return MatchCriteria{}, false
 		}
 		return MatchCriteria{Kind: MatchNative, Evidence: key}, true

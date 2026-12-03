@@ -19,9 +19,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
+	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/apis"
+	devicepkg "github.com/samuelncui/yatm/internal/device"
 	"github.com/samuelncui/yatm/internal/executor"
 	_ "github.com/samuelncui/yatm/internal/executor/archive"
 	_ "github.com/samuelncui/yatm/internal/executor/restore"
@@ -31,7 +32,6 @@ import (
 	"github.com/samuelncui/yatm/internal/resource"
 	settingspkg "github.com/samuelncui/yatm/internal/settings"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 )
 
 type legacyLibraryBackup struct {
@@ -114,17 +114,18 @@ func TestLTFSArchiveRestore(t *testing.T) {
 		Validate: previewcore.ValidateSettings,
 	}
 	appSettings := settingspkg.New(libraryDB, previewDefinition)
-	lib := library.NewWithSettings(libraryDB, appSettings)
+	lib := library.NewWithSettings(libraryDB, appSettings.LibraryReader)
 	require.NoError(t, lib.AutoMigrate())
+	require.NoError(t, appSettings.AutoMigrate())
 
 	// Keep Executor paths and virtual cartridges inside the test's temporary directory.
-	scripts := executor.Scripts{
+	scripts := executor.Scripts{Tapes: devicepkg.TapeScripts{
 		Encrypt:  testScript(t, "encrypt-noop.sh"),
 		Mkfs:     testScript(t, "mkfs-file.sh"),
 		Mount:    testLTFSFileMount(t),
 		Umount:   testScript(t, "umount-file-failures.sh"),
 		ReadInfo: testScript(t, "read-info-file.sh"),
-	}
+	}}
 	paths := executor.Paths{
 		Work: filepath.Join(root, "work"), Source: filepath.Join(root, "source"), Target: filepath.Join(root, "target"),
 		Access: []executor.AccessRange{{Root: filepath.Join(root, "source")}, {Root: filepath.Join(root, "target")}},
@@ -141,7 +142,7 @@ func TestLTFSArchiveRestore(t *testing.T) {
 	require.NoError(t, err)
 	previews, err := previewcore.NewWithSettings(context.Background(), "", paths.Work, appSettings.Preview.Current)
 	require.NoError(t, err)
-	exe := executor.New(executorDB, lib, []string{failedDevice, device}, paths, scripts, previews)
+	exe := executor.New(executorDB, lib, appSettings, []string{failedDevice, device}, paths, scripts, previews)
 	require.NoError(t, exe.AutoMigrate())
 	require.NoError(t, exe.ReconcileStorage(context.Background()))
 
@@ -162,7 +163,7 @@ func TestLTFSArchiveRestore(t *testing.T) {
 	}
 
 	// Serve the real generated gRPC and HTTP transfer APIs over loopback.
-	api := apis.New(lib, exe)
+	api := apis.New(lib, exe, appSettings)
 	conn := serveCLI(t, api, exe)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -188,11 +189,8 @@ func TestLTFSArchiveRestore(t *testing.T) {
 
 	// Fail once after a real LTFS unmount and verify that no checkpoint was published.
 	_, err = archiveClient.WriteMedia(ctx, &entity.WriteArchiveMediaRequest{
-		Id: archiveID,
-		Target: (&entity.ArchiveTapeTarget{
-			Device: failedDevice, Barcode: "ABC001", Name: "E2E virtual tape",
-			Mode: entity.ArchiveTapeWriteMode_ARCHIVE_TAPE_WRITE_MODE_FORMAT, Format: proto.String(library.TapeFormatLTFSV1),
-		}).Pack(),
+		Id:     archiveID,
+		Target: &entity.ArchiveMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Compression: offCompression(), Device: failedDevice, Identity: "ABC001", Name: "E2E virtual tape", Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT, Profile: entity.NewTapeProfile(nil, "")},
 	})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return !exe.IsRunning(archiveID) }, time.Minute, 100*time.Millisecond)
@@ -213,14 +211,12 @@ func TestLTFSArchiveRestore(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, failedMedia)
 	requireDeviceReleased(t, exe, device)
+	requireDeviceRetained(t, exe, failedDevice)
 
 	// Make the next normal unmount expose an invalid final Index and reject that checkpoint too.
 	_, err = archiveClient.WriteMedia(ctx, &entity.WriteArchiveMediaRequest{
-		Id: archiveID,
-		Target: (&entity.ArchiveTapeTarget{
-			Device: device, Barcode: "ABC001", Name: "E2E virtual tape",
-			Mode: entity.ArchiveTapeWriteMode_ARCHIVE_TAPE_WRITE_MODE_FORMAT, Format: proto.String(library.TapeFormatLTFSV1),
-		}).Pack(),
+		Id:     archiveID,
+		Target: &entity.ArchiveMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Compression: offCompression(), Device: device, Identity: "ABC001", Name: "E2E virtual tape", Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT, Profile: entity.NewTapeProfile(nil, "")},
 	})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return !exe.IsRunning(archiveID) }, time.Minute, 100*time.Millisecond)
@@ -249,11 +245,8 @@ func TestLTFSArchiveRestore(t *testing.T) {
 
 	// A third attempt clears the stale Index and commits through the same fresh virtual device.
 	_, err = archiveClient.WriteMedia(ctx, &entity.WriteArchiveMediaRequest{
-		Id: archiveID,
-		Target: (&entity.ArchiveTapeTarget{
-			Device: device, Barcode: "ABC001", Name: "E2E virtual tape",
-			Mode: entity.ArchiveTapeWriteMode_ARCHIVE_TAPE_WRITE_MODE_FORMAT, Format: proto.String(library.TapeFormatLTFSV1),
-		}).Pack(),
+		Id:     archiveID,
+		Target: &entity.ArchiveMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Compression: offCompression(), Device: device, Identity: "ABC001", Name: "E2E virtual tape", Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT, Profile: entity.NewTapeProfile(nil, "")},
 	})
 	require.NoError(t, err)
 	waitForCompletedJob(t, ctx, jobClient, archiveID)
@@ -274,7 +267,7 @@ func TestLTFSArchiveRestore(t *testing.T) {
 	originalTape, err := lib.GetMediaByIdentity(ctx, entity.MediaKind_MEDIA_KIND_TAPE, "ABC001")
 	require.NoError(t, err)
 	require.NotNil(t, originalTape)
-	require.Equal(t, library.TapeFormatLTFSV1, originalTape.Profile.GetTape().Format)
+	require.NotNil(t, originalTape.Profile.GetTape().GetLtfs())
 
 	// Verify size-only placement survives ACP temporary names and puts only the PNG in the index partition.
 	positions, err := lib.ListMediaFilePositions(ctx, originalTape.ID, "", len(fixtures))
@@ -294,8 +287,8 @@ func TestLTFSArchiveRestore(t *testing.T) {
 	for _, position := range positions {
 		want, ok := wantPartitions[strings.TrimPrefix(targetByMediaPath[position.Path], "Unforged/Archive/")]
 		require.True(t, ok, position.Path)
-		require.Len(t, position.StorageOrder, 17, position.Path)
-		require.Equal(t, want[0], position.StorageOrder[0], position.Path)
+		require.Len(t, position.StorageOrder(), 17, position.Path)
+		require.Equal(t, want[0], position.StorageOrder()[0], position.Path)
 		require.NotNil(t, position.StorageMetadata, position.Path)
 		metadata := position.StorageMetadata.GetLtfs()
 		require.NotNil(t, metadata, position.Path)
@@ -308,8 +301,8 @@ func TestLTFSArchiveRestore(t *testing.T) {
 				firstExtent = extent
 			}
 		}
-		require.Equal(t, firstExtent.StartBlock, binary.BigEndian.Uint64(position.StorageOrder[1:9]), position.Path)
-		require.Equal(t, firstExtent.ByteOffset, binary.BigEndian.Uint64(position.StorageOrder[9:17]), position.Path)
+		require.Equal(t, firstExtent.StartBlock, binary.BigEndian.Uint64(position.StorageOrder()[1:9]), position.Path)
+		require.Equal(t, firstExtent.ByteOffset, binary.BigEndian.Uint64(position.StorageOrder()[9:17]), position.Path)
 		targetPath, ok := targetByMediaPath[position.Path]
 		require.True(t, ok, position.Path)
 		positionsByTarget[targetPath] = position
@@ -325,7 +318,7 @@ func TestLTFSArchiveRestore(t *testing.T) {
 	// Remount the cartridge and verify that LTFS persisted each canonical signature xattr.
 	remountPoint, err := os.MkdirTemp(root, "ltfs-remount-")
 	require.NoError(t, err)
-	mountCmd := exec.CommandContext(ctx, scripts.Mount)
+	mountCmd := exec.CommandContext(ctx, scripts.Tapes.Mount)
 	mountCmd.Env = append(os.Environ(),
 		"DEVICE="+device, "MOUNT_POINT="+remountPoint, "TAPE_DIR="+archiveTapeDir,
 	)
@@ -333,11 +326,12 @@ func TestLTFSArchiveRestore(t *testing.T) {
 	require.NoErrorf(t, err, "remount LTFS cartridge:\n%s", mountOutput)
 	for _, item := range archiveItems {
 		expected := fixtures[filepath.Base(item.File.TargetPath)]
-		cached, hit, readErr := acp.ReadCachedSignature(filepath.Join(remountPoint, filepath.FromSlash(item.File.MediaPath)))
+		cached, hit, readErr := signature.ReadCached(filepath.Join(remountPoint, filepath.FromSlash(item.File.MediaPath)))
 		require.NoError(t, readErr)
 		require.True(t, hit, item.File.MediaPath)
 		require.Equal(t, int64(len(expected)), cached.Size)
-		require.Equal(t, sha256.Sum256(expected), cached.SHA256)
+		wantSum := sha256.Sum256(expected)
+		require.Equal(t, wantSum[:], cached.SHA256)
 	}
 	unmountCmd := exec.CommandContext(ctx, testScript(t, "umount-file.sh"))
 	unmountCmd.Env = append(os.Environ(), "DEVICE="+device, "MOUNT_POINT="+remountPoint, "TAPE_DIR="+archiveTapeDir)
@@ -346,7 +340,7 @@ func TestLTFSArchiveRestore(t *testing.T) {
 	require.NoError(t, os.Remove(remountPoint))
 
 	// Inspect the registered Tape without changing its recorded archive content.
-	inspected, err := mediaClient.Inspect(ctx, (&entity.InspectMediaTapeTarget{Device: device}).Pack())
+	inspected, err := mediaClient.Inspect(ctx, &entity.InspectMediaRequest{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Device: device})
 	require.NoError(t, err)
 	require.Equal(t, "ABC001", inspected.Identity)
 	require.NotNil(t, inspected.Media)
@@ -364,10 +358,8 @@ func TestLTFSArchiveRestore(t *testing.T) {
 	appendArchiveID := appended.Job.Id
 	waitForReadyJob(t, ctx, jobClient, appendArchiveID)
 	_, err = archiveClient.WriteMedia(ctx, &entity.WriteArchiveMediaRequest{
-		Id: appendArchiveID,
-		Target: (&entity.ArchiveTapeTarget{
-			Device: device, Barcode: "ABC001", Mode: entity.ArchiveTapeWriteMode_ARCHIVE_TAPE_WRITE_MODE_APPEND,
-		}).Pack(),
+		Id:     appendArchiveID,
+		Target: &entity.ArchiveMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Compression: offCompression(), Device: device, Identity: "ABC001", Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_APPEND},
 	})
 	require.NoError(t, err)
 	waitForCompletedJob(t, ctx, jobClient, appendArchiveID)
@@ -377,7 +369,7 @@ func TestLTFSArchiveRestore(t *testing.T) {
 	appendedItem := appendedItems.Items[0]
 	require.Equal(t, entity.CopyStatus_COPY_STATUS_SUBMITTED, appendedItem.Status)
 	require.Equal(t, "Unforged/Archive/additional/appended.bin", appendedItem.File.TargetPath)
-	require.NotEqual(t, appendedItem.File.TargetPath, appendedItem.File.MediaPath)
+	require.Equal(t, appendedItem.File.TargetPath, appendedItem.File.MediaPath, "a new name is written without a path prefix")
 	require.Equal(t, originalTape.ID, *appendedItem.MediaId)
 	appendedMedia, err := lib.GetMediaByIdentity(ctx, entity.MediaKind_MEDIA_KIND_TAPE, "ABC001")
 	require.NoError(t, err)
@@ -385,7 +377,27 @@ func TestLTFSArchiveRestore(t *testing.T) {
 	appendedFile, err := lib.GetByPath(ctx, library.Root.ID, appendedItem.File.TargetPath)
 	require.NoError(t, err)
 	require.NotNil(t, appendedFile)
-	require.FileExists(t, filepath.Join(archiveTapeDir, "yatm-report.json"))
+	// The first Job ran three Media operations: the failed unmount, the invalid final Index and the
+	// commit. The failures name no Media; the append Job ran once.
+	records := readMediaRecords(t, paths.Work, archiveID)
+	require.Len(t, records, 3)
+	for _, record := range records[:2] {
+		require.Equal(t, "archive", record.Operation)
+		require.Equal(t, "tape", record.Kind)
+		require.Equal(t, "ABC001", record.Identity)
+		require.Zero(t, record.MediaID)
+		require.NotEmpty(t, record.Error)
+	}
+	require.Equal(t, "archive", records[2].Operation)
+	require.Equal(t, "ABC001", records[2].Identity)
+	require.Equal(t, originalTape.ID, records[2].MediaID)
+	require.Empty(t, records[2].Error)
+	appendRecords := readMediaRecords(t, paths.Work, appendArchiveID)
+	require.Len(t, appendRecords, 1)
+	require.Equal(t, "archive", appendRecords[0].Operation)
+	require.Equal(t, "ABC001", appendRecords[0].Identity)
+	require.Equal(t, originalTape.ID, appendRecords[0].MediaID)
+	require.Empty(t, appendRecords[0].Error)
 	require.FileExists(t, filepath.Join(archiveTapeDir, "ltfs.log"))
 	require.FileExists(t, filepath.Join(archiveTapeDir, "ABC001.schema"))
 
@@ -452,7 +464,7 @@ func TestLTFSArchiveRestore(t *testing.T) {
 	require.NotNil(t, profile)
 	tapes := []*legacyTape{{
 		ID: currentMedia.ID, Barcode: currentMedia.Identity, Name: currentMedia.Name,
-		SerialNumber: profile.SerialNumber, Encryption: profile.Encryption, Format: profile.Format,
+		SerialNumber: currentMedia.Profile.GetSerialNumber(), Encryption: profile.GetEncryptionKey(), Format: profile.FormatName(),
 		CreateTime:    legacyFixtureTime(currentMedia.CreatedAtNS),
 		CapacityBytes: currentMedia.CapacityBytes, WritenBytes: currentMedia.WrittenBytes,
 	}}
@@ -461,7 +473,7 @@ func TestLTFSArchiveRestore(t *testing.T) {
 	var physicalPositions []*library.Position
 	require.NoError(t, libraryDB.Where("is_dir = ?", false).Order("id").Find(&physicalPositions).Error)
 	for _, position := range physicalPositions {
-		require.NotEmpty(t, position.StorageOrder)
+		require.NotEmpty(t, position.StorageOrder())
 		require.NotNil(t, position.StorageMetadata)
 		require.NotEmpty(t, position.StorageMetadata.GetLtfs().Extents)
 	}
@@ -473,9 +485,9 @@ func TestLTFSArchiveRestore(t *testing.T) {
 		require.Len(t, owners, 1, "the legacy fixture uses unambiguous distinct contents")
 		legacyPositions = append(legacyPositions, legacyPosition{
 			ID: position.ID, FileID: owners[0].ID, TapeID: position.MediaID, Path: position.Path,
-			Mode: position.Mode, ModTime: legacyFixtureTime(position.MtimeNS),
+			Mode: position.FileDetail.GetMode(), ModTime: legacyFixtureTime(position.FileDetail.GetMtimeNs()),
 			WriteTime: legacyFixtureTime(position.WrittenAtNS),
-			Size:      position.Size, Hash: position.Hash,
+			Size:      position.Size, Hash: positionSHA256(position.Signature),
 		})
 	}
 	legacyBackup, err := json.Marshal(legacyLibraryBackup{Files: legacyFiles, Tapes: tapes, Positions: legacyPositions})
@@ -484,13 +496,15 @@ func TestLTFSArchiveRestore(t *testing.T) {
 	// Import into a separate Library with production Settings definitions and no Preview manager.
 	legacyDB, err := resource.OpenSQLite(filepath.Join(root, "legacy-import.db"))
 	require.NoError(t, err)
-	legacyLibrary := library.NewWithSettings(legacyDB, settingspkg.New(legacyDB, previewDefinition))
+	legacySettings := settingspkg.New(legacyDB, previewDefinition)
+	legacyLibrary := library.NewWithSettings(legacyDB, legacySettings.LibraryReader)
 	require.NoError(t, legacyLibrary.AutoMigrate())
+	require.NoError(t, legacySettings.AutoMigrate())
 	legacyWork := filepath.Join(root, "legacy-work")
 	require.NoError(t, legacyLibrary.PrepareTemporary(legacyWork))
-	legacyExecutor := executor.New(legacyDB, legacyLibrary, nil, executor.Paths{Work: legacyWork}, executor.Scripts{}, nil)
+	legacyExecutor := executor.New(legacyDB, legacyLibrary, legacySettings, nil, executor.Paths{Work: legacyWork}, executor.Scripts{}, nil)
 	require.NoError(t, legacyExecutor.AutoMigrate())
-	legacyCLI := serveCLI(t, apis.New(legacyLibrary, legacyExecutor), legacyExecutor)
+	legacyCLI := serveCLI(t, apis.New(legacyLibrary, legacyExecutor, legacySettings), legacyExecutor)
 	legacyPath := filepath.Join(root, "legacy-library.json")
 	require.NoError(t, os.WriteFile(legacyPath, legacyBackup, 0o600))
 	_, err = legacyCLI.run(ctx, "library", "import", "--input", legacyPath)
@@ -503,7 +517,7 @@ func TestLTFSArchiveRestore(t *testing.T) {
 	}
 	legacyMedia, err := legacyLibrary.GetMedia(ctx, tapes[0].ID)
 	require.NoError(t, err)
-	require.Equal(t, library.TapeFormatLTFSV0, legacyMedia.Profile.GetTape().Format)
+	require.NotNil(t, legacyMedia.Profile.GetTape().GetLtfs())
 
 	// Restore the archived directory from the same virtual cartridge through a second Job.
 	directory, err := lib.GetByPath(ctx, library.Root.ID, "Unforged/Archive/dataset")
@@ -516,7 +530,7 @@ func TestLTFSArchiveRestore(t *testing.T) {
 	restoreID := restored.Job.Id
 	waitForReadyJob(t, ctx, jobClient, restoreID)
 	_, err = restoreClient.RestoreMedia(ctx, &entity.RestoreMediaRequest{
-		Id: restoreID, Target: (&entity.ReadTapeTarget{Device: device}).Pack(),
+		Id: restoreID, Target: &entity.ReadMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Device: device},
 	})
 	require.NoError(t, err)
 	waitForCompletedJob(t, ctx, jobClient, restoreID)
@@ -527,22 +541,21 @@ func TestLTFSArchiveRestore(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, expected, actual)
 		require.Equal(t, sha256.Sum256(expected), sha256.Sum256(actual))
-		cached, hit, readErr := acp.ReadCachedSignature(restoredPath)
+		cached, hit, readErr := signature.ReadCached(restoredPath)
 		require.NoError(t, readErr)
 		require.True(t, hit, restoredPath)
-		require.Equal(t, sha256.Sum256(expected), cached.SHA256)
+		wantSum := sha256.Sum256(expected)
+		require.Equal(t, wantSum[:], cached.SHA256)
 	}
 	actualAppend, err := os.ReadFile(filepath.Join(paths.Target, "Unforged", "Archive", "additional", "appended.bin"))
 	require.NoError(t, err)
 	require.Equal(t, appendedContent, actualAppend)
 
-	// Read the complete recorded cartridge through the public integrity workflow before reuse.
+	// Read the complete recorded cartridge through the public Media Scan before reuse; a Tape is always read completely.
 	verified := new(entity.CreateScanJobResponse)
-	cliResult(t, ctx, conn, verified, "verify", "create", decimal(originalTape.ID))
+	cliResult(t, ctx, conn, verified, "scan", "media", "--device", device)
 	verifyID := verified.Job.Id
 	waitCLIJob(t, ctx, conn, verifyID, true)
-	cliResult(t, ctx, conn, new(entity.ReadScanMediaResponse), "verify", "run", decimal(verifyID), "--device", device)
-	waitCLIJob(t, ctx, conn, verifyID, false)
 	verifyProgress := new(entity.GetScanJobProgressResponse)
 	cliResult(t, ctx, conn, verifyProgress, "job", "progress", decimal(verifyID))
 	require.EqualValues(t, len(fixtures)+1, verifyProgress.MatchedCount)
@@ -551,16 +564,23 @@ func TestLTFSArchiveRestore(t *testing.T) {
 	require.Zero(t, verifyProgress.MissingCount)
 	require.Zero(t, verifyProgress.UnreadableCount)
 	require.Zero(t, verifyProgress.UnverifiableCount)
+	require.Equal(t, entity.MediaKind_MEDIA_KIND_TAPE, verifyProgress.MediaKind)
+	require.Equal(t, originalTape.ID, verifyProgress.MediaId)
+	require.EqualValues(t, len(fixtures)+1, verifyProgress.UnchangedCount)
+	// The read changes nothing until it is applied; the apply then records every copy as healthy.
+	applyScan(t, ctx, conn, verifyID)
 	var verifiedCount int
 	var afterEntry string
 	for {
 		page := new(entity.ListScanJobEntriesResponse)
-		cliResult(t, ctx, conn, page, "verify", "entries", decimal(verifyID), "--limit", "2", "--cursor", afterEntry)
+		cliResult(t, ctx, conn, page, "scan", "results", decimal(verifyID), "--limit", "2", "--cursor", afterEntry)
 		for _, entry := range page.Entries {
 			require.Greater(t, entry.Id, int64(0))
 			require.Equal(t, entity.ScanFinding_SCAN_FINDING_MATCH, entry.Finding)
-			require.Equal(t, entry.Sha256, entry.ActualHash)
-			require.Equal(t, entry.SizeBytes, entry.ActualSizeBytes)
+			require.Equal(t, entity.ScanChange_SCAN_CHANGE_UNCHANGED, entry.Change)
+			require.NotEmpty(t, entry.Signature)
+			require.Equal(t, entry.Signature, entry.GetBefore().GetSignature())
+			require.Equal(t, entry.SizeBytes, entry.GetBefore().GetSizeBytes())
 			require.Positive(t, entry.CheckedAtNs)
 			copies := new(entity.ListContentCopiesResponse)
 			cliResult(t, ctx, conn, copies, "files", "copies", "--signature", hex.EncodeToString(entry.Signature))
@@ -590,11 +610,8 @@ func TestLTFSArchiveRestore(t *testing.T) {
 	_, err = mediaClient.Delete(ctx, &entity.DeleteMediaRequest{Ids: []int64{originalTape.ID}})
 	require.NoError(t, err)
 	_, err = archiveClient.WriteMedia(ctx, &entity.WriteArchiveMediaRequest{
-		Id: overwriteArchiveID,
-		Target: (&entity.ArchiveTapeTarget{
-			Device: device, Barcode: "ABC001", Name: "Replacement tape",
-			Mode: entity.ArchiveTapeWriteMode_ARCHIVE_TAPE_WRITE_MODE_FORMAT, Format: proto.String(library.TapeFormatLTFSV1),
-		}).Pack(),
+		Id:     overwriteArchiveID,
+		Target: &entity.ArchiveMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Compression: offCompression(), Device: device, Identity: "ABC001", Name: "Replacement tape", Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT, Profile: entity.NewTapeProfile(nil, "")},
 	})
 	require.NoError(t, err)
 	waitForCompletedJob(t, ctx, jobClient, overwriteArchiveID)
@@ -602,7 +619,7 @@ func TestLTFSArchiveRestore(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, replacementTape)
 	require.NotEqual(t, originalTape.ID, replacementTape.ID)
-	require.Equal(t, library.TapeFormatLTFSV1, replacementTape.Profile.GetTape().Format)
+	require.NotNil(t, replacementTape.Profile.GetTape().GetLtfs())
 	replacementStats, err := lib.GetMediaStats(ctx, replacementTape.ID)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), replacementStats.FileCount)
@@ -658,9 +675,7 @@ func waitForCompletedJob(t *testing.T, ctx context.Context, client entity.JobSer
 		}
 		// An idle Job reports no phase; every working phase, including QUEUED, keeps waiting.
 		if job.Phase == entity.JobPhase_JOB_PHASE_UNSPECIFIED {
-			logs, logErr := client.GetLog(ctx, &entity.GetJobLogRequest{Id: id})
-			require.NoError(t, logErr)
-			t.Fatalf("job %d stopped at %s:\n%s", id, job.Status, logs.Logs)
+			t.Fatalf("job %d stopped at %s:\n%s", id, job.Status, jobLogText(t, client, id))
 		}
 		select {
 		case <-ctx.Done():
@@ -683,9 +698,7 @@ func waitForReadyJob(t *testing.T, ctx context.Context, client entity.JobService
 			return
 		}
 		if job.Status == entity.JobStatus_JOB_STATUS_FAILED {
-			logs, logErr := client.GetLog(ctx, &entity.GetJobLogRequest{Id: id})
-			require.NoError(t, logErr)
-			t.Fatalf("job %d stopped while indexing:\n%s", id, logs.Logs)
+			t.Fatalf("job %d stopped while indexing:\n%s", id, jobLogText(t, client, id))
 		}
 		select {
 		case <-ctx.Done():
@@ -695,10 +708,58 @@ func waitForReadyJob(t *testing.T, ctx context.Context, client entity.JobService
 	}
 }
 
+// deviceSummary returns the listing entry of one configured device; ListDevices reports every configured entry.
+func deviceSummary(t *testing.T, exe *executor.Executor, device string) *entity.DeviceSummary {
+	t.Helper()
+	for _, summary := range exe.ListDevices() {
+		if summary.Device == device {
+			return summary
+		}
+	}
+	require.FailNow(t, "device is not listed", device)
+	return nil
+}
+
 func requireDeviceReleased(t *testing.T, exe *executor.Executor, device string) {
 	t.Helper()
-	devices := exe.ListDevices()
-	require.Len(t, devices, 1)
-	require.Equal(t, device, devices[0].Device)
-	require.False(t, devices[0].Busy, "the attempt released the device")
+	require.False(t, deviceSummary(t, exe, device).Busy, "the attempt released the device")
+}
+
+// requireDeviceRetained expects the drive whose unmount script failed to stay unavailable for investigation.
+func requireDeviceRetained(t *testing.T, exe *executor.Executor, device string) {
+	t.Helper()
+	summary := deviceSummary(t, exe, device)
+	require.True(t, summary.Busy, "a failed unmount retains the device")
+	require.Equal(t, "Tape cleanup failed; device retained for investigation", summary.Detail)
+}
+
+func positionSHA256(signature []byte) []byte {
+	hash, _ := entity.SignatureSHA256(signature)
+	return hash
+}
+
+// mediaRecord is one line of a Job's media.jsonl.
+type mediaRecord struct {
+	Operation string `json:"operation"`
+	Kind      string `json:"kind"`
+	Identity  string `json:"identity"`
+	MediaID   int64  `json:"media_id"`
+	Mode      string `json:"mode"`
+	FileCount int64  `json:"file_count"`
+	Bytes     int64  `json:"bytes"`
+	Error     string `json:"error"`
+}
+
+// readMediaRecords returns the lines of the Job's media.jsonl.
+func readMediaRecords(t *testing.T, work string, jobID int64) []mediaRecord {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(work, "jobs", fmt.Sprint(jobID), "media.jsonl"))
+	require.NoError(t, err)
+	var records []mediaRecord
+	for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+		var record mediaRecord
+		require.NoError(t, json.Unmarshal([]byte(line), &record), line)
+		records = append(records, record)
+	}
+	return records
 }

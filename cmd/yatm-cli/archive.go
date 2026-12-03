@@ -7,7 +7,7 @@ import (
 
 	flags "github.com/jessevdk/go-flags"
 	"github.com/samuelncui/yatm/entity"
-	settingspkg "github.com/samuelncui/yatm/internal/settings"
+	"google.golang.org/protobuf/proto"
 )
 
 type archiveCreateCommand struct {
@@ -27,15 +27,42 @@ type archiveFilesCommand struct {
 	Args fileIDArgs `positional-args:"yes"`
 }
 
-type archiveWriteVolumeCommand struct {
+type volumeWriteOptions struct {
+	Device      string `long:"device" required:"yes" value-name:"DISK" description:"Hard disk, as its /dev/disk/by-id path in the device listing"`
+	ScriptGroup string `long:"script-group" description:"Script group that mounts the disk; omitted, the group recommended for the disk's type or the only configured group. FORMAT needs a group that can format"`
+	Name        string `long:"name" description:"Name of the Volume's new Library record; empty uses its identity"`
+}
+
+type archiveWriteVolumeAppendCommand struct {
 	runtime *runtime
-	UUID    string     `long:"uuid" required:"yes" description:"Mounted Volume UUID"`
-	Args    fileIDArgs `positional-args:"yes"`
+	compressionWriteOptions
+	volumeWriteOptions
+	ExpectIdentity string     `long:"expect-identity" value-name:"ID" description:"Fail unless the disk's filesystem UUID is ID"`
+	Args           fileIDArgs `positional-args:"yes"`
+}
+
+type archiveWriteVolumeFormatCommand struct {
+	runtime *runtime
+	compressionWriteOptions
+	volumeWriteOptions
+	ConfirmFormat string     `long:"confirm-format" required:"yes" value-name:"DISK" description:"Exact device name confirmation; FORMAT erases the whole disk"`
+	Args          fileIDArgs `positional-args:"yes"`
+}
+
+type archiveWriteDiscCommand struct {
+	runtime *runtime
+	compressionWriteOptions
+	Device     string     `long:"device" required:"yes" description:"Server-side Disc device holding a blank disc"`
+	Name       string     `long:"name" description:"Name of the new Disc; empty names it after its identity"`
+	ReadBack   bool       `long:"read-back" description:"Read every burned file back before the Disc is created; with neither flag, the device's setting or on"`
+	NoReadBack bool       `long:"no-read-back" description:"Create the Disc without reading the burned files back; with neither flag, the device's setting or on"`
+	Args       fileIDArgs `positional-args:"yes"`
 }
 
 type archiveWriteTapeAppendCommand struct {
 	runtime *runtime
 	tapeWriteOptions
+	compressionWriteOptions
 	Device  string     `long:"device" required:"yes" description:"Server-side Tape device"`
 	Barcode string     `long:"barcode" required:"yes" description:"Expected Tape barcode"`
 	Args    fileIDArgs `positional-args:"yes"`
@@ -44,25 +71,26 @@ type archiveWriteTapeAppendCommand struct {
 type archiveWriteTapeFormatCommand struct {
 	runtime *runtime
 	tapeWriteOptions
+	compressionWriteOptions
 	Device        string     `long:"device" required:"yes" description:"Server-side Tape device"`
 	Barcode       string     `long:"barcode" required:"yes" description:"Tape barcode; supplied when the cartridge memory barcode is empty"`
-	Name          string     `long:"name" required:"yes" description:"Library display name"`
+	Name          string     `long:"name" description:"Library display name; empty uses the barcode"`
 	ConfirmFormat string     `long:"confirm-format" required:"yes" value-name:"BARCODE" description:"Exact Tape barcode confirmation"`
 	Args          fileIDArgs `positional-args:"yes"`
 }
 
 type tapeWriteOptions struct {
-	Format      *string `long:"format" choice:"ltfs_v1" choice:"tar_pax_v1" description:"FORMAT override; APPEND must match the registered profile"`
-	RecordMode  *string `long:"record-mode" choice:"fixed" choice:"variable" description:"Tar record policy; immutable on APPEND"`
-	RecordBytes *uint32 `long:"record-bytes" description:"Tar record size in bytes, aligned to 512; FORMAT omission uses the device default or 524288 (512 KiB)"`
+	Format      *string `long:"format" choice:"ltfs_v1" choice:"tar_pax_v1" description:"FORMAT format; omitted, the device's default format or tar_pax_v1. APPEND must match the registered profile"`
+	RecordMode  *string `long:"record-mode" choice:"fixed" choice:"variable" description:"Tar record policy; omitted on FORMAT, the device's setting or variable. Immutable on APPEND"`
+	RecordBytes *uint32 `long:"record-bytes" description:"Tar record size in bytes, aligned to 512; omitted on FORMAT, the device's setting or 524288 (512 KiB)"`
 }
 
-func (c tapeWriteOptions) options() (*entity.TarWriteOptions, error) {
+func (c tapeWriteOptions) options() (*entity.TarFormat, error) {
 	// An omitted option must remain absent.
 	if c.RecordMode == nil && c.RecordBytes == nil {
 		return nil, nil
 	}
-	options := &entity.TarWriteOptions{RecordBytes: c.RecordBytes}
+	options := &entity.TarFormat{RecordBytes: c.RecordBytes}
 	if c.RecordMode != nil {
 		mode := entity.TapeRecordMode_TAPE_RECORD_MODE_FIXED
 		if *c.RecordMode == "variable" {
@@ -72,27 +100,113 @@ func (c tapeWriteOptions) options() (*entity.TarWriteOptions, error) {
 	}
 
 	// Reject malformed relationships before device access without changing explicit choices.
-	if err := settingspkg.ValidateTarWriteOptions(options); err != nil {
+	if err := entity.ValidateTarFormat(options); err != nil {
 		return nil, usageError(err)
 	}
 	return options, nil
 }
 
-func resolveTapeFormat(ctx context.Context, rt *runtime, device string, explicit *string) (string, error) {
-	// Explicit overrides bypass saved-preference reads.
-	if explicit != nil {
-		return *explicit, nil
-	}
+// compressionWriteOptions are the Compression choice of one Archive write. Every target stores a
+// concrete choice, so an omitted flag takes the value the Archive Media step would copy.
+type compressionWriteOptions struct {
+	Compression          *string `long:"compression" choice:"on" choice:"off" description:"Compress files in this write; omitted on Tape, the device's setting or off, and on a Volume or Disc off"`
+	CompressionAlgorithm *string `long:"compression-algorithm" choice:"zstd" choice:"lz4" description:"Compression algorithm; omitted, the device's setting (Tape only) or zstd"`
+	CompressionLevel     *string `long:"compression-level" choice:"fastest" choice:"default" choice:"better" choice:"best" description:"Compression level; omitted, the device's setting (Tape only) or default"`
+	CompressionWorkers   *uint32 `long:"compression-workers" value-name:"N" description:"Compressing goroutines, 1 to 256; omitted, the device's setting (Tape only) or the built-in count"`
+}
 
-	// Resolve the configured entry's preference through the existing typed Settings RPC.
+const maxCompressionWorkers = 256
+
+// flagged returns only the values the flags set.
+func (c compressionWriteOptions) flagged() (*entity.CompressionOptions, error) {
+	flagged := &entity.CompressionOptions{}
+	if c.CompressionWorkers != nil {
+		if *c.CompressionWorkers < 1 || *c.CompressionWorkers > maxCompressionWorkers {
+			return nil, usageError(fmt.Errorf("compression-workers must be between 1 and %d", maxCompressionWorkers))
+		}
+		flagged.Workers = c.CompressionWorkers
+	}
+	if c.Compression != nil {
+		flagged.Enabled = proto.Bool(*c.Compression == "on")
+	}
+	flagged.Algorithm = c.CompressionAlgorithm
+	if c.CompressionLevel != nil {
+		level := map[string]entity.CompressionLevel{
+			"fastest": entity.CompressionLevel_COMPRESSION_LEVEL_FASTEST,
+			"default": entity.CompressionLevel_COMPRESSION_LEVEL_DEFAULT,
+			"better":  entity.CompressionLevel_COMPRESSION_LEVEL_BETTER,
+			"best":    entity.CompressionLevel_COMPRESSION_LEVEL_BEST,
+		}[*c.CompressionLevel]
+		flagged.Level = &level
+	}
+	return flagged, nil
+}
+
+func compressionComplete(value *entity.CompressionOptions) bool {
+	return value.Enabled != nil && value.Algorithm != nil && value.Level != nil && value.Workers != nil
+}
+
+// resolveCompression layers the flags over the device's saved choice (a Volume or a Disc has none
+// and starts off) over the built-in values. A nil settings means the flags are complete.
+func resolveCompression(flagged *entity.CompressionOptions, settings *entity.DeviceSettings, device string, startsOff bool) *entity.CompressionOptions {
+	saved := entity.TapeDefaults(settings, device).GetCompression()
+	if startsOff {
+		saved = &entity.CompressionOptions{Enabled: proto.Bool(false)}
+	}
+	return entity.MergeCompressionOptions(settings.GetBuiltinCompression(), saved, flagged)
+}
+
+// readDeviceSettings reads the Device settings group.
+func readDeviceSettings(ctx context.Context, rt *runtime) (*entity.DeviceSettings, error) {
 	value, err := getSettings(ctx, rt, entity.SettingsGroup_SETTINGS_GROUP_DEVICE)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if value.GetDevice() == nil {
-		return "", runtimeError("protocol", fmt.Errorf("Device settings reply is missing"))
+		return nil, runtimeError("protocol", fmt.Errorf("Device settings reply is missing"))
 	}
-	return settingspkg.TapeDefaultFormat(settingspkg.TapeDefaults(value.GetDevice(), device)), nil
+	return value.GetDevice(), nil
+}
+
+// tapeCompression returns an APPEND's concrete Compression choice, reading the Device settings only
+// when a flag leaves a value open.
+func tapeCompression(ctx context.Context, rt *runtime, device string, flagged *entity.CompressionOptions) (*entity.CompressionOptions, error) {
+	if compressionComplete(flagged) {
+		return flagged, nil
+	}
+	settings, err := readDeviceSettings(ctx, rt)
+	if err != nil {
+		return nil, err
+	}
+	return resolveCompression(flagged, settings, device, false), nil
+}
+
+// resolveTapeFormatTarget returns the concrete FORMAT format, for tar the record policy, and the
+// Compression choice: the flags, else the device's saved values, else the built-in ones. The Device
+// settings are read once, and only when a flag leaves a value open.
+func resolveTapeFormatTarget(ctx context.Context, rt *runtime, device string, format *string, flagged *entity.TarFormat, flaggedCompression *entity.CompressionOptions) (string, *entity.TarFormat, *entity.CompressionOptions, error) {
+	var settings *entity.DeviceSettings
+	complete := flagged.GetRecordMode() != entity.TapeRecordMode_TAPE_RECORD_MODE_UNSPECIFIED && flagged.RecordBytes != nil
+	if format == nil || (*format == entity.TapeFormatTarPAXV1 && !complete) || !compressionComplete(flaggedCompression) {
+		var err error
+		if settings, err = readDeviceSettings(ctx, rt); err != nil {
+			return "", nil, nil, err
+		}
+	}
+	defaults := entity.TapeDefaults(settings, device)
+	compression := resolveCompression(flaggedCompression, settings, device, false)
+	resolved := entity.TapeDefaultFormat(defaults)
+	if format != nil {
+		resolved = *format
+	}
+	if resolved != entity.TapeFormatTarPAXV1 {
+		return resolved, flagged, compression, nil
+	}
+	options := entity.MergeTarFormat(defaults.GetTarFormat(), flagged)
+	if err := entity.ValidateTarFormat(options); err != nil {
+		return "", nil, nil, usageError(err)
+	}
+	return resolved, options, compression, nil
 }
 
 func registerArchiveCommands(root *flags.Command, commandRuntime *runtime) error {
@@ -112,9 +226,20 @@ func registerArchiveCommands(root *flags.Command, commandRuntime *runtime) error
 	if err != nil {
 		return err
 	}
-	if err := addCommands(write, commandSpec{
-		name: "volume", description: "Write to a mounted Volume", handler: &archiveWriteVolumeCommand{runtime: commandRuntime},
-	}); err != nil {
+	if err := addCommands(write,
+		commandSpec{name: "disc", description: "Burn a new Disc in a Disc device", handler: &archiveWriteDiscCommand{runtime: commandRuntime}},
+	); err != nil {
+		return err
+	}
+	volume, err := addGroup(write, "volume", "Write to a Volume on a Hard disk")
+	if err != nil {
+		return err
+	}
+	if err := addCommands(
+		volume,
+		commandSpec{name: "append", description: "Append to a Hard disk that has a filesystem", handler: &archiveWriteVolumeAppendCommand{runtime: commandRuntime}},
+		commandSpec{name: "format", description: "Erase a Hard disk, give it a new filesystem and write to it", handler: &archiveWriteVolumeFormatCommand{runtime: commandRuntime}},
+	); err != nil {
 		return err
 	}
 	tape, err := addGroup(write, "tape", "Write to a Tape device")
@@ -205,23 +330,98 @@ func (c *archiveFilesCommand) Execute(_ []string) error {
 	return writeProto(c.runtime.stdout, reply)
 }
 
-func (c *archiveWriteVolumeCommand) Execute(_ []string) error {
+func (c *archiveWriteVolumeAppendCommand) Execute(_ []string) error {
+	return writeArchiveVolume(c.runtime, c.Args.ID, c.compressionWriteOptions, c.volumeWriteOptions, entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_APPEND, c.ExpectIdentity)
+}
+
+func (c *archiveWriteVolumeFormatCommand) Execute(_ []string) error {
+	// Confirm the destructive FORMAT before any request.
+	if device := strings.TrimSpace(c.Device); strings.TrimSpace(c.ConfirmFormat) != device {
+		return safetyError(fmt.Errorf("confirm-format must exactly match the Hard disk device, device=%q", device))
+	}
+	return writeArchiveVolume(c.runtime, c.Args.ID, c.compressionWriteOptions, c.volumeWriteOptions, entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT, "")
+}
+
+func writeArchiveVolume(
+	commandRuntime *runtime, jobID int64, compression compressionWriteOptions, options volumeWriteOptions,
+	mode entity.ArchiveWriteMode, identity string,
+) error {
+	if err := positiveID("Job ID", jobID); err != nil {
+		return err
+	}
+	device := strings.TrimSpace(options.Device)
+	if device == "" {
+		return usageError(fmt.Errorf("Volume disk device is empty"))
+	}
+	flagged, err := compression.flagged()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := commandRuntime.context()
+	defer cancel()
+
+	// A Volume starts off with the built-in values; the Device settings are read only for them.
+	var settings *entity.DeviceSettings
+	if !compressionComplete(flagged) {
+		if settings, err = readDeviceSettings(ctx, commandRuntime); err != nil {
+			return err
+		}
+	}
+	reply, err := callRPC[entity.WriteArchiveMediaRequest, entity.WriteArchiveMediaResponse](
+		ctx,
+		commandRuntime,
+		entity.ArchiveJobService_WriteMedia_FullMethodName,
+		&entity.WriteArchiveMediaRequest{Id: jobID, Target: &entity.ArchiveMediaTarget{
+			Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Device: device, Mode: mode,
+			Identity: strings.TrimSpace(identity), Name: strings.TrimSpace(options.Name), ScriptGroup: strings.TrimSpace(options.ScriptGroup),
+			Compression: resolveCompression(flagged, settings, "", true),
+		}},
+	)
+	if err != nil {
+		return err
+	}
+	return writeProto(commandRuntime.stdout, reply)
+}
+
+func (c *archiveWriteDiscCommand) Execute(_ []string) error {
 	if err := positiveID("Job ID", c.Args.ID); err != nil {
 		return err
 	}
-	uuid := strings.TrimSpace(c.UUID)
-	if uuid == "" {
-		return usageError(fmt.Errorf("Volume UUID is empty"))
+	device, name := strings.TrimSpace(c.Device), strings.TrimSpace(c.Name)
+	if device == "" {
+		return usageError(fmt.Errorf("Disc device is empty"))
+	}
+	if c.ReadBack && c.NoReadBack {
+		return usageError(fmt.Errorf("provide at most one of --read-back and --no-read-back"))
+	}
+	flagged, err := c.flagged()
+	if err != nil {
+		return err
 	}
 	ctx, cancel := c.runtime.context()
 	defer cancel()
+
+	// Omitting both read-back flags copies the Disc device's setting; a Disc starts with compression
+	// off and the built-in values, which the Device settings supply.
+	target := &entity.ArchiveMediaTarget{
+		Kind: entity.MediaKind_MEDIA_KIND_DISC, Device: device, Name: name, Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT,
+		ReadBack: proto.Bool(c.ReadBack),
+	}
+	var settings *entity.DeviceSettings
+	if (!c.ReadBack && !c.NoReadBack) || !compressionComplete(flagged) {
+		if settings, err = readDeviceSettings(ctx, c.runtime); err != nil {
+			return err
+		}
+	}
+	if !c.ReadBack && !c.NoReadBack {
+		target.ReadBack = proto.Bool(entity.DiscReadBack(settings, device))
+	}
+	target.Compression = resolveCompression(flagged, settings, device, true)
 	reply, err := callRPC[entity.WriteArchiveMediaRequest, entity.WriteArchiveMediaResponse](
 		ctx,
 		c.runtime,
 		entity.ArchiveJobService_WriteMedia_FullMethodName,
-		&entity.WriteArchiveMediaRequest{
-			Id: c.Args.ID, Target: (&entity.ArchiveVolumeTarget{Uuid: uuid}).Pack(),
-		},
+		&entity.WriteArchiveMediaRequest{Id: c.Args.ID, Target: target},
 	)
 	if err != nil {
 		return err
@@ -238,13 +438,21 @@ func (c *archiveWriteTapeAppendCommand) Execute(_ []string) error {
 	if err != nil {
 		return err
 	}
+	flaggedCompression, err := c.flagged()
+	if err != nil {
+		return err
+	}
 	ctx, cancel := c.runtime.deviceContext()
 	defer cancel()
 	device := strings.TrimSpace(c.Device)
 	if device == "" {
 		return usageError(fmt.Errorf("Tape device is empty"))
 	}
-	barcode := strings.ToUpper(strings.TrimSpace(c.Barcode))
+	compression, err := tapeCompression(ctx, c.runtime, device, flaggedCompression)
+	if err != nil {
+		return err
+	}
+	barcode := entity.NormalizeMediaIdentity(entity.MediaKind_MEDIA_KIND_TAPE, c.Barcode)
 	registered, err := findTapeMedia(ctx, c.runtime, barcode)
 	if err != nil {
 		return err
@@ -252,23 +460,23 @@ func (c *archiveWriteTapeAppendCommand) Execute(_ []string) error {
 	if registered == nil {
 		return runtimeError("not_found", fmt.Errorf("Tape is not registered in the Library, barcode=%q", barcode))
 	}
-	format := registered.GetProfile().GetTape().GetFormat()
+	format := registered.GetProfile().GetTape().FormatName()
 	if c.Format != nil && *c.Format != format {
 		return safetyError(fmt.Errorf("format conflicts with registered Tape profile, format=%q", format))
 	}
-	if format == "ltfs_v1" && options != nil {
+	if format == entity.TapeFormatLTFSV1 && options != nil {
 		return usageError(fmt.Errorf("tar options are not accepted for LTFS"))
 	}
 
 	// Only explicitly supplied APPEND options are checked against the immutable stored profile.
-	target := &entity.ArchiveTapeTarget{
-		Device: device, Barcode: barcode, Mode: entity.ArchiveTapeWriteMode_ARCHIVE_TAPE_WRITE_MODE_APPEND,
-		Format: &format, TarOptions: options,
+	target := &entity.ArchiveMediaTarget{
+		Kind: entity.MediaKind_MEDIA_KIND_TAPE, Device: device, Identity: barcode, Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_APPEND,
+		Profile: tapeTargetProfile(format, options), Compression: compression,
 	}
 
-	// LTFS retains its identity adapter; raw APPEND verifies the immutable label under the lease.
+	// LTFS retains its identity adapter; raw APPEND verifies the recorded tail under the lease.
 	switch format {
-	case "ltfs_v1":
+	case entity.TapeFormatLTFSV1:
 		inspected, err := inspectExpectedTape(ctx, c.runtime, device, barcode)
 		if err != nil {
 			return err
@@ -276,7 +484,7 @@ func (c *archiveWriteTapeAppendCommand) Execute(_ []string) error {
 		if inspected.Media == nil || inspected.Media.Id != registered.Id {
 			return safetyError(fmt.Errorf("inspected Tape does not match its registered Media"))
 		}
-	case "tar_pax_v1":
+	case entity.TapeFormatTarPAXV1:
 		if err := checkTarWrite(ctx, c.runtime, target); err != nil {
 			return err
 		}
@@ -291,9 +499,6 @@ func (c *archiveWriteTapeFormatCommand) Execute(_ []string) error {
 	if err := positiveID("Job ID", c.Args.ID); err != nil {
 		return err
 	}
-	if strings.TrimSpace(c.Name) == "" {
-		return usageError(fmt.Errorf("Tape name is empty"))
-	}
 	barcode, err := entity.NormalizeTapeBarcode(c.Barcode)
 	if err != nil {
 		return usageError(err)
@@ -307,6 +512,10 @@ func (c *archiveWriteTapeFormatCommand) Execute(_ []string) error {
 	if err != nil {
 		return err
 	}
+	flaggedCompression, err := c.flagged()
+	if err != nil {
+		return err
+	}
 
 	// Resolve the selected device's FORMAT preference before selecting its physical adapter.
 	ctx, cancel := c.runtime.deviceContext()
@@ -315,16 +524,16 @@ func (c *archiveWriteTapeFormatCommand) Execute(_ []string) error {
 	if device == "" {
 		return usageError(fmt.Errorf("Tape device is empty"))
 	}
-	format, err := resolveTapeFormat(ctx, c.runtime, device, c.Format)
+	format, options, compression, err := resolveTapeFormatTarget(ctx, c.runtime, device, c.Format, options, flaggedCompression)
 	if err != nil {
 		return err
 	}
-	target := &entity.ArchiveTapeTarget{
-		Device: device, Barcode: barcode, Name: c.Name, Mode: entity.ArchiveTapeWriteMode_ARCHIVE_TAPE_WRITE_MODE_FORMAT,
-		Format: &format, TarOptions: options,
+	target := &entity.ArchiveMediaTarget{
+		Kind: entity.MediaKind_MEDIA_KIND_TAPE, Device: device, Identity: barcode, Name: strings.TrimSpace(c.Name),
+		Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT, Profile: tapeTargetProfile(format, options), Compression: compression,
 	}
 	switch format {
-	case "ltfs_v1":
+	case entity.TapeFormatLTFSV1:
 		if options != nil {
 			return usageError(fmt.Errorf("tar options are not accepted for LTFS"))
 		}
@@ -338,7 +547,7 @@ func (c *archiveWriteTapeFormatCommand) Execute(_ []string) error {
 		if inspected.Media != nil {
 			return safetyError(fmt.Errorf("Tape already exists in the Library; delete its Media metadata explicitly before formatting, barcode=%q", barcode))
 		}
-	case "tar_pax_v1":
+	case entity.TapeFormatTarPAXV1:
 		if err := checkTarWrite(ctx, c.runtime, target); err != nil {
 			return err
 		}
@@ -381,16 +590,28 @@ func writeArchiveTape(
 	ctx context.Context,
 	commandRuntime *runtime,
 	id int64,
-	target *entity.ArchiveTapeTarget,
+	target *entity.ArchiveMediaTarget,
 ) error {
 	reply, err := callRPC[entity.WriteArchiveMediaRequest, entity.WriteArchiveMediaResponse](
 		ctx,
 		commandRuntime,
 		entity.ArchiveJobService_WriteMedia_FullMethodName,
-		&entity.WriteArchiveMediaRequest{Id: id, Target: target.Pack()},
+		&entity.WriteArchiveMediaRequest{Id: id, Target: target},
 	)
 	if err != nil {
 		return err
 	}
 	return writeProto(commandRuntime.stdout, reply)
+}
+
+// tapeTargetProfile is the profile a Tape write names: LTFS, or tar with the record options given, which
+// an APPEND may leave empty to take the registered ones.
+func tapeTargetProfile(format string, options *entity.TarFormat) *entity.MediaProfile {
+	if format != entity.TapeFormatTarPAXV1 {
+		return entity.NewTapeProfile(nil, "")
+	}
+	if options == nil {
+		options = &entity.TarFormat{}
+	}
+	return entity.NewTapeProfile(options, "")
 }

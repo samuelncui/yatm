@@ -30,7 +30,7 @@ func TestTrackerScopesNativeKeysByFilesystemOnce(t *testing.T) {
 		require.Len(t, keys, 1)
 		require.Equal(t, library.TrackingNative, keys[0].Kind)
 		require.True(t, strings.HasPrefix(keys[0].Scope, "fs:") || strings.HasPrefix(keys[0].Scope, "zfs:"), keys[0].Scope)
-		require.Len(t, keys[0].KeyValue, 8)
+		require.Len(t, keys[0].KeyValue, 24)
 		if scope == "" {
 			scope = keys[0].Scope
 		}

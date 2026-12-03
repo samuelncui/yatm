@@ -28,7 +28,7 @@ Use one YATM service for one operator. Avoid conflicting changes to the same fil
 or paths, and keep an operation's selected content, referenced configuration and mounted Media
 unchanged until it finishes. Independent Jobs and internal copying may still run concurrently.
 
-- [Library and mounted Volumes](library.md): organize and search files, register mounted Volumes,
+- [Library and Volumes](library.md): organize and search files, use Volumes on Hard disks,
   back up Library metadata and find identical files.
 - [Archive, Restore and Scan](jobs.md): copy files to Media, restore saved versions and publish
   content facts, inventory and integrity results.

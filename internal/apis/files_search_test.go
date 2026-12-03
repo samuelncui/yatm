@@ -165,7 +165,7 @@ func TestLibrarySearchCatalogContentAndPagination(t *testing.T) {
 		}).Error)
 	}
 	require.NoError(t, db.Create(&library.Position{
-		MediaID: 1, Path: "saved", Signature: []byte("shared"), Health: entity.PositionHealth_POSITION_HEALTH_DAMAGED,
+		MediaID: 1, Path: "saved", Signature: []byte("shared"), HealthStatus: entity.PositionHealth_POSITION_HEALTH_DAMAGED,
 	}).Error)
 	service := &filesService{api: api}
 	directory := &entity.FileOperationRef{Target: &entity.FileOperationRef_FileId{}}

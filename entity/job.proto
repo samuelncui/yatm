@@ -7,7 +7,6 @@ service JobService {
     rpc List(ListJobsRequest) returns (ListJobsResponse) {}
     rpc Delete(DeleteJobsRequest) returns (DeleteJobsResponse) {}
     rpc Cancel(CancelJobRequest) returns (CancelJobResponse) {}
-    rpc GetLog(GetJobLogRequest) returns (GetJobLogResponse) {}
     rpc ListLogLines(ListJobLogLinesRequest) returns (ListJobLogLinesResponse) {}
 }
 
@@ -47,13 +46,8 @@ enum JobPhase {
     JOB_PHASE_FINALIZING_MEDIA = 7;
     JOB_PHASE_COMPLETED = 8;
     JOB_PHASE_GENERATING_PREVIEWS = 9;
-    reserved 12;
-    reserved "JOB_PHASE_VALIDATING_SOURCE";
     JOB_PHASE_PUBLISHING_SOURCE = 13;
-    JOB_PHASE_VERIFYING_MEDIA = 14;
     JOB_PHASE_PROCESSING_CONTENT = 15;
-    reserved 16;
-    reserved "JOB_PHASE_COMPARING_CONTENT";
     JOB_PHASE_CALIBRATING = 17;
 }
 
@@ -76,8 +70,6 @@ message Job {
     JobPhase phase = 8;
     int64 revision = 9;
     optional string target_name = 10;
-    optional int64 location_id = 11;
-    optional int64 media_id = 12;
     string error = 13;
 }
 
@@ -86,10 +78,7 @@ message JobFilter {
     optional int64 changed_after_revision = 3;
     optional int64 snapshot_revision = 4;
     optional int64 limit = 33;
-    optional int64 offset = 34;
     optional int64 before_id = 35;
-    optional int64 location_id = 36;
-    optional int64 media_id = 37;
     optional JobKind kind = 38;
 }
 
@@ -126,16 +115,6 @@ message CancelJobRequest {
 }
 
 message CancelJobResponse {}
-
-message GetJobLogRequest {
-    int64 id = 1;
-    optional int64 offset = 2;
-}
-
-message GetJobLogResponse {
-    bytes logs = 1;
-    int64 offset = 2;
-}
 
 enum JobLogDirection {
     JOB_LOG_DIRECTION_UNSPECIFIED = 0;

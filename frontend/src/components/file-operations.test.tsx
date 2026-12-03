@@ -10,7 +10,7 @@ import {
   FileOperationSummary,
   LocationEntryRef,
 } from "@/entity";
-import { canPasteFiles, fileOperationReference, useFileOperations } from "./file-operations";
+import { canPasteFiles, countPermanentRemoval, fileOperationReference, useFileOperations } from "./file-operations";
 import { filesEntryData } from "./files-browser";
 import { EntryKind, FilesEntry } from "@/entity";
 import { locatedFile } from "./location-files";
@@ -77,7 +77,7 @@ it.each(references)("uses the same request and refresh lifecycle for $target.one
     await act(async () => result.current.start(spec));
     expect(execute).toHaveBeenLastCalledWith(
       kind === FileOperationKind.REMOVE
-        ? { sources: spec.sources, dryrun: false }
+        ? { sources: spec.sources, dryrun: false, permanent: false }
         : kind === FileOperationKind.MKDIR
           ? { destination: spec.destination, name: spec.name, dryrun: false }
           : { sources: spec.sources, destination: spec.destination, name: spec.name, dryrun: false },
@@ -88,6 +88,32 @@ it.each(references)("uses the same request and refresh lifecycle for $target.one
     expect(report).not.toHaveBeenCalled();
     unmount();
   }
+});
+
+it("sends a permanent Remove only when asked, and its dry run reports counts without changing anything", async () => {
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  const { result } = renderHook(() => useFileOperations(refresh));
+  const spec = FileOperationSpec.create({ kind: FileOperationKind.REMOVE, sources: [references[0]] });
+  await act(async () => result.current.start(spec, true));
+  expect(execute).toHaveBeenLastCalledWith({ sources: spec.sources, dryrun: false, permanent: true }, { abort: expect.any(AbortSignal) });
+
+  execute
+    .mockReset()
+    .mockImplementation(() =>
+      stream([
+        operationResponse({ summary: { totalItemCount: 4n, unprocessedCount: 4n } }),
+        operationResponse({ summary: { completed: true, dryrun: true, fileCount: 3n, directoryCount: 1n, versionCount: 5n } }),
+      ]),
+    );
+  await expect(countPermanentRemoval([references[0]])).resolves.toEqual({ files: 3n, directories: 1n, versions: 5n });
+  expect(execute).toHaveBeenCalledExactlyOnceWith({ sources: [references[0]], dryrun: true, permanent: true }, { abort: undefined });
+  expect(refresh).toHaveBeenCalledOnce();
+
+  // A refused plan or an unfinished stream is an error, never a count.
+  execute.mockReset().mockImplementation(() => stream([operationResponse({ entry: { sourcePath: "a", error: "refused" } })]));
+  await expect(countPermanentRemoval([references[0]])).rejects.toThrow("a: refused");
+  execute.mockReset().mockImplementation(() => stream([operationResponse({ summary: { totalItemCount: 1n } })]));
+  await expect(countPermanentRemoval([references[0]])).rejects.toThrow("did not complete");
 });
 
 it("awaits the whole stream, rejects competing operations and never inserts a page progress node", async () => {
@@ -256,7 +282,7 @@ it.each(["library", "location"])("shares cut/paste for %s and clears its clipboa
   const { result } = renderHook(() => useFileOperations(vi.fn()));
   const source =
     scope === "library"
-      ? { id: "8", name: "a.txt" }
+      ? { id: "8", operationReference: { target: { oneofKind: "fileId" as const, fileId: 8n } }, name: "a.txt" }
       : locatedFile({ id: `location-file:3:${location.path}`, name: location.path }, 3n, location.path, location);
   const target = fileOperationReference(source);
   act(() => result.current.setClipboard({ kind: FileOperationKind.MOVE, files: [source] }));

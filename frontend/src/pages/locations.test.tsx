@@ -3,19 +3,18 @@ import { render } from "@/state/test-render";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { FileScope, Location, GetLocationResponse, Job, JobKind, JobStatus } from "@/entity";
+import { FileScope, Location, GetLocationResponse } from "@/entity";
 import { contentTime } from "@/components/content-status";
 import { createAppStore } from "@/state/store";
 import { loadLocations, selectLocations } from "@/state/locations";
 
-const { create, update, get, list, remove, listEntries, getJob } = vi.hoisted(() => ({
+const { create, update, get, list, remove, listEntries } = vi.hoisted(() => ({
   create: vi.fn(),
   update: vi.fn(),
   get: vi.fn(),
   list: vi.fn(),
   remove: vi.fn(),
   listEntries: vi.fn(),
-  getJob: vi.fn(),
 }));
 vi.mock("@/api", async (original) => ({
   ...(await original<typeof import("@/api")>()),
@@ -31,7 +30,6 @@ vi.mock("@/api", async (original) => ({
         })),
       ),
   },
-  jobCli: { get: getJob },
 }));
 import { LocationsBrowser } from "./locations";
 import { streamListing } from "@/test/files-fixture";
@@ -53,14 +51,11 @@ beforeEach(() => {
 });
 describe("Routed Location settings", () => {
   it("distinguishes failed detail requests from inaccessible directories", async () => {
-    list.mockReturnValue(call({ locations: [Location.create({ ...source, lastJobId: 42n })], hasMore: false }));
+    list.mockReturnValue(call({ locations: [source], hasMore: false }));
     get.mockImplementation(() => ({ response: Promise.reject(new Error("Access service unavailable")) }));
-    getJob.mockImplementation(() => ({ response: Promise.reject(new Error("Job service unavailable")) }));
     show("/settings/locations");
     expect(await screen.findByText("Check failed")).toBeInTheDocument();
     expect(screen.getByText("Check failed")).toHaveAttribute("title", "Access service unavailable");
-    expect(screen.getByText("Details unavailable")).toHaveAttribute("title", "Could not load latest analysis");
-    expect(getJob).not.toHaveBeenCalled();
     expect(screen.queryByText("Unavailable", { exact: true })).not.toBeInTheDocument();
     expect(screen.queryByText("Not checked")).not.toBeInTheDocument();
   });
@@ -170,7 +165,7 @@ describe("Routed Location settings", () => {
     get.mockReturnValue(
       call(
         GetLocationResponse.create({
-          location: Location.create({ ...source, lastSyncAtNs: 100000000n }),
+          location: source,
           accessibility: { accessible: false, checkedAtNs: 200000000n },
         }),
       ),
@@ -295,34 +290,6 @@ it("shows the complete configured catalog while bounding live checks to twenty L
   expect(get).toHaveBeenCalledTimes(20);
   await act(async () => resolve(GetLocationResponse.create({ location: locations[0] })));
   await waitFor(() => expect(get).toHaveBeenCalledTimes(21));
-});
-
-it.each([0n, 41n])("uses the current Location's latest Job after returning to Settings with cached Job %s", async (cachedId) => {
-  const store = createAppStore();
-  list.mockReturnValueOnce(call({ locations: [Location.create({ ...source, lastJobId: cachedId })], hasMore: false }));
-  await loadLocations(store);
-  get.mockReturnValue(call(GetLocationResponse.create({ location: Location.create({ ...source, lastJobId: 41n }) })));
-  getJob.mockReturnValueOnce(call({ job: Job.create({ id: 41n, kind: JobKind.SCAN, status: JobStatus.FAILED }) }));
-  const { router } = show("/settings/locations", store);
-  expect(await screen.findByRole("link", { name: "Failed" })).toHaveAttribute("href", "/jobs/41");
-  await userEvent.click(screen.getByRole("link", { name: "Photos" }));
-  await screen.findByRole("textbox", { name: "Name" });
-  get.mockReturnValue(call(GetLocationResponse.create({ location: Location.create({ ...source, lastJobId: 42n }) })));
-  getJob.mockReturnValueOnce(call({ job: Job.create({ id: 42n, kind: JobKind.SCAN, status: JobStatus.COMPLETED }) }));
-  await act(async () => router.navigate("/settings/locations"));
-  expect(await screen.findByRole("link", { name: "Completed" })).toHaveAttribute("href", "/jobs/42");
-  expect(getJob.mock.calls.map(([request]) => request.id)).toEqual([41n, 42n]);
-  expect(list).toHaveBeenCalledOnce();
-  expect(selectLocations(store.getState())[0].lastJobId).toBe(cachedId);
-});
-
-it("reports a failed current Job read without replacing the successful Location observation", async () => {
-  get.mockReturnValue(call(GetLocationResponse.create({ location: Location.create({ ...source, lastJobId: 42n }), accessibility: { accessible: true } })));
-  getJob.mockImplementationOnce(() => ({ response: Promise.reject(new Error("Job service unavailable")) }));
-  show("/settings/locations");
-  expect(await screen.findByText("Details unavailable")).toHaveAttribute("title", "Job service unavailable");
-  expect(screen.getByRole("link", { name: "View job" })).toHaveAttribute("href", "/jobs/42");
-  expect(screen.getByText("Available")).toBeInTheDocument();
 });
 
 it.each(["failure", "missing"])("settles an initial Location %s as an error and retries explicitly", async (result) => {

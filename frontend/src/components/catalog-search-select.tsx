@@ -3,6 +3,7 @@ import { Feedback } from "@/components/feedback";
 import { useEffect, useRef, useState } from "react";
 import { Autocomplete, Box, Button, CircularProgress, Stack, TextField, Typography } from "@mui/material";
 import { mediaCli } from "@/api";
+import { mediaKindLabel } from "@/media-kind";
 import { Location, Media, MediaKind } from "@/entity";
 import { errorMessage } from "@/tools";
 import { SearchPaper, type SearchPaperProps } from "./search-paper";
@@ -188,7 +189,7 @@ const CatalogSearchSelect = <T extends { id: bigint }>({
   );
 };
 
-const allMediaKinds = [MediaKind.VOLUME, MediaKind.TAPE];
+const allMediaKinds = [MediaKind.VOLUME, MediaKind.TAPE, MediaKind.DISC];
 
 /** Searches registered Media; `kinds` must be a stable array, restricting the search to those kinds. */
 export const MediaSearchSelect = ({ kinds = allMediaKinds, ...props }: SelectionProps<Media> & { kinds?: MediaKind[] }) => {
@@ -274,11 +275,7 @@ export const MediaSearchSelect = ({ kinds = allMediaKinds, ...props }: Selection
           : undefined
       }
       name={(item) => item.name || item.identity || `#${item.id}`}
-      detail={(item) =>
-        [item.kind === MediaKind.TAPE ? t`Tape` : t`Volume`, item.name && item.name !== item.identity ? item.identity || `#${item.id}` : ""]
-          .filter(Boolean)
-          .join(" · ")
-      }
+      detail={(item) => [mediaKindLabel(item.kind), item.name && item.name !== item.identity ? item.identity || `#${item.id}` : ""].filter(Boolean).join(" · ")}
     />
   );
 };

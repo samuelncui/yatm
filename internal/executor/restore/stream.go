@@ -6,11 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"iter"
 	"os"
 	"path/filepath"
-	"sync/atomic"
+	"slices"
 	"time"
 
 	"github.com/samuelncui/acp"
@@ -18,38 +17,35 @@ import (
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/media"
 	"github.com/samuelncui/yatm/internal/media/readplan"
+	"google.golang.org/protobuf/proto"
 )
 
+// loadCopyRows returns the next page of the Media's pending copies in the order of idx_copies_media_status_order:
+// the placement order key, which a random-access Media's copies leave empty, then the path.
 func (a *jobRestoreRunner) loadCopyRows(
 	ctx context.Context,
 	mediaID int64,
-	sequential bool,
 	cursorOrder []byte,
 	cursorPath string,
 	cursorID int64,
 	limit int,
 ) ([]*Copy, error) {
-	// Select the next bounded page in the access order required by this Media.
+	// An empty order read back as nil would bind as NULL and end the keyset paging.
+	if cursorOrder == nil {
+		cursorOrder = []byte{}
+	}
 	query := a.db.WithContext(ctx).
 		Where("status = ? AND media_id = ?", entity.CopyStatus_COPY_STATUS_PENDING, mediaID)
 	if cursorID != 0 {
-		if sequential {
-			query = query.Where(
-				"storage_order > ? OR "+
-					"(storage_order = ? AND media_path > ?) OR "+
-					"(storage_order = ? AND media_path = ? AND id > ?)",
-				cursorOrder, cursorOrder, cursorPath, cursorOrder, cursorPath, cursorID,
-			)
-		} else {
-			query = query.Where("media_path > ? OR (media_path = ? AND id > ?)", cursorPath, cursorPath, cursorID)
-		}
+		query = query.Where(
+			"placement_order > ? OR "+
+				"(placement_order = ? AND placement_path > ?) OR "+
+				"(placement_order = ? AND placement_path = ? AND id > ?)",
+			cursorOrder, cursorOrder, cursorPath, cursorOrder, cursorPath, cursorID,
+		)
 	}
 	var copies []*Copy
-	order := "media_path, id"
-	if sequential {
-		order = "storage_order, media_path, id"
-	}
-	if err := query.Order(order).Limit(limit).Find(&copies).Error; err != nil {
+	if err := query.Order("placement_order, placement_path, id").Limit(limit).Find(&copies).Error; err != nil {
 		return nil, fmt.Errorf(
 			"query Restore copy page failed, media_id=%d storage_order=%x media_path=%q id=%d, %w",
 			mediaID,
@@ -66,32 +62,12 @@ func (a *jobRestoreRunner) loadCopyRows(
 // must use. It is pure data, so the results callback recovers the candidate by asserting
 // Result.Job back to this type.
 type copyJob struct {
-	source  string
-	content acp.ContentSource
-	target  string
-	copy    *copyCandidate
-	opened  atomic.Bool
+	*media.ACPSource
+	target string
+	copy   *copyCandidate
 }
-
-func (j *copyJob) Source() string { return j.source }
 
 func (j *copyJob) Targets() []string { return []string{j.target} }
-
-func (j *copyJob) ContentSource() acp.ContentSource {
-	if j.content == nil {
-		return nil
-	}
-	return &restoreTrackedSource{job: j}
-}
-
-type restoreTrackedSource struct{ job *copyJob }
-
-func (s *restoreTrackedSource) Open(ctx context.Context) (fs.File, error) {
-	s.job.opened.Store(true)
-	return s.job.content.Open(ctx)
-}
-
-func (j *copyJob) ContentTargets() []acp.ContentTarget { return nil }
 
 // copyItems feeds a fixed sequential execution order or ordinary random-access manifest pages.
 // Every result is persisted independently by the results callback.
@@ -105,11 +81,30 @@ type copyItems struct {
 	cursorPath  string
 	cursorID    int64
 	failure     error
+	// stopped is why the feed ended before its last page: a lost device, the read failure limit, a
+	// persistence failure or cancellation. A stopped read reads nothing more.
+	stopped     error
 	prepared    bool
 	exhausted   bool
 	sequence    *readplan.Sequence
 	readStarted time.Time
+	// failures orders the files handed to ACP for the buffer's I/O failure limit.
+	failures *executor.ReadFailures
+	// unresolved is the copy whose source failed to resolve in the page being built. It takes its
+	// place in read order once the items before it are handed to ACP.
+	unresolved *resolution
+	// carry holds the candidates of a page left unresolved behind that copy.
+	carry []*copyCandidate
 }
+
+// resolution stands for one source resolution in the read order of the files handed to ACP.
+type resolution struct {
+	copy *copyCandidate
+	err  error
+}
+
+func (r *resolution) Source() string    { return r.copy.MediaPath }
+func (r *resolution) Targets() []string { return nil }
 
 // nextPage returns the next bounded page of transferable candidates, or io.EOF once the
 // manifest is exhausted.
@@ -124,17 +119,37 @@ func (s *copyItems) nextPage(ctx context.Context) ([]acp.Item, error) {
 		s.prepared = true
 	}
 
-	// Resolve only enough ranks to fill this handoff; local skips never discard later ranks.
+	// A source that failed to resolve is settled before anything is resolved after it.
+	for {
+		if err := s.settleUnresolved(); err != nil {
+			return nil, err
+		}
+		items, err := s.resolvePage(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if len(items) > 0 {
+			return items, nil
+		}
+		if s.unresolved == nil {
+			return nil, io.EOF
+		}
+	}
+}
+
+// resolvePage resolves enough ranks to fill one handoff, up to the first copy whose source fails to
+// resolve; local skips never discard later ranks.
+func (s *copyItems) resolvePage(ctx context.Context) ([]acp.Item, error) {
 	items := make([]acp.Item, 0, min(s.batch, batchSize))
-	for len(items) < s.batch {
-		page, err := s.nextCandidates(ctx, s.batch-len(items))
+	for len(items) < s.batch && s.unresolved == nil {
+		page, err := s.takeCandidates(ctx, s.batch-len(items))
 		if err != nil {
 			return nil, err
 		}
 		if len(page) == 0 {
 			break
 		}
-		for _, copy := range page {
+		for i, copy := range page {
 			s.advance(copy)
 			item, err := s.resolve(ctx, copy)
 			if err != nil {
@@ -142,48 +157,76 @@ func (s *copyItems) nextPage(ctx context.Context) ([]acp.Item, error) {
 				if err := s.recordFailure(ctx, copy, err); err != nil {
 					return nil, err
 				}
-				continue
+			} else if item != nil {
+				items = append(items, item)
 			}
-			if item == nil {
-				continue
-			}
-			items = append(items, item)
-			if len(items) == s.batch {
+			if len(items) == s.batch || s.unresolved != nil {
+				s.carry = append(slices.Clone(page[i+1:]), s.carry...)
 				break
 			}
 		}
 	}
-	if len(items) == 0 {
-		return nil, io.EOF
-	}
 	return items, nil
+}
+
+// takeCandidates returns the candidates left behind an unresolved copy before any later page.
+func (s *copyItems) takeCandidates(ctx context.Context, limit int) ([]*copyCandidate, error) {
+	if len(s.carry) == 0 {
+		return s.nextCandidates(ctx, limit)
+	}
+	n := min(limit, len(s.carry))
+	page := s.carry[:n]
+	s.carry = s.carry[n:]
+	return page, nil
+}
+
+// settleUnresolved gives the copy whose source failed its place in read order and applies the read
+// rules to it.
+func (s *copyItems) settleUnresolved() error {
+	failure := s.unresolved
+	if failure == nil {
+		return nil
+	}
+	s.unresolved = nil
+	return s.observeResolution(failure)
+}
+
+// observeResolution records one source resolution as a read outcome and returns the stop it
+// shows: the read failure limit or a lost device. A failure of any other kind stays the copy's own.
+func (s *copyItems) observeResolution(item *resolution) error {
+	s.failures.Issue([]acp.Item{item})
+	stop := s.failures.Observe(item, item.err)
+	if stop == nil && media.IsReadUnavailable(item.err) {
+		stop = fmt.Errorf("restore stopped, a device is unavailable, %w", item.err)
+	}
+	return stop
 }
 
 func (s *copyItems) consume(ctx context.Context, engine *acp.StreamCopyer) (rerr error) {
 	// Always release a partially consumed order after ACP has drained accepted work; a complete
 	// planned read logs its realized time beside the estimates.
 	defer func() {
-		if s.sequence != nil {
-			if rerr == nil {
-				executor.LogReadOrderRealized(ctx, s.runner.logger, "Restore", s.sequence, time.Since(s.readStarted))
-			}
-			rerr = errors.Join(rerr, s.sequence.Close())
-		}
+		rerr = executor.CloseReadOrder(ctx, s.runner.logger, "Restore", s.sequence, s.readStarted, rerr)
 	}()
-	return errors.Join(executor.RunCopyPages(ctx, engine, s.nextPage), s.failure)
+	s.stopped = executor.RunCopyPages(ctx, engine, s.failures, s.nextPage)
+	return errors.Join(s.stopped, s.failure)
 }
 
 func (s *copyItems) prepareSequence(ctx context.Context) error {
 	// Optional estimates choose a complete route before any source is entered.
-	ordered, ok := s.session.(media.OrderedReadSession)
-	var provider media.ReadOrderProvider
-	reason := "LOGICAL: access-cost provider unavailable"
-	if ok {
-		var err error
-		provider, reason, err = ordered.ReadOrder(ctx)
-		if err != nil {
-			return err
-		}
+	provider, reason, err := s.session.ReadOrder(ctx)
+	if err != nil {
+		return err
+	}
+
+	// Copies without recorded extents read in the order of the starts the mounted Media reports,
+	// which leaves the planner nothing to price.
+	unordered, err := s.runner.hasUnorderedCopies(ctx, s.mediaID)
+	if err != nil {
+		return err
+	}
+	if unordered {
+		return s.sortByStart(ctx)
 	}
 
 	// Ordinary LOGICAL reads already have an indexed manifest order and need no disposable copy.
@@ -195,22 +238,100 @@ func (s *copyItems) prepareSequence(ctx context.Context) error {
 
 	// The attempt holds its disposable index under the shared Work temporary root.
 	sequence, err := executor.PlanReadOrder(
-		ctx, s.runner.logger, "Restore", s.runner.exe.Paths().Work, ordered, provider, s.readSpans(ctx, provider),
+		ctx, s.runner.logger, "Restore", s.runner.exe.Paths().Work, s.session, provider, s.readSpans(ctx, provider),
 	)
 	s.sequence, s.readStarted = sequence, time.Now()
 	return err
 }
 
+// sortByStart reads this Media's pending copies in the order of their first blocks: the recorded
+// order key, or for a copy whose record has no extents the start the mounted Media reports. A copy
+// without a reported start fails alone, as a failed read does, unless the read is unavailable. The
+// lookups run in manifest path order ahead of any read: a failed one counts toward the read failure
+// limit and a successful one resets its run.
+func (s *copyItems) sortByStart(ctx context.Context) error {
+	const reason = "LOGICAL: copies without recorded extents follow the start the mounted Media reports"
+	started := time.Now()
+	keys := func(yield func(readplan.Keyed, error) bool) {
+		for copy, err := range s.pendingCopies(ctx) {
+			if err != nil {
+				yield(readplan.Keyed{}, err)
+				return
+			}
+			key := copy.StorageOrder
+			if len(key) == 0 {
+				key, err = s.session.OrderKey(media.ReadRequest{Path: copy.MediaPath})
+				if err != nil {
+					// As in resolve, only a failure is a read outcome; the copy keeps its message
+					// even when the failure stops the read.
+					stop := s.observeResolution(&resolution{copy: copy, err: err})
+					if err := s.runner.observeReadFailure(ctx, copy, err); err != nil {
+						yield(readplan.Keyed{}, err)
+						return
+					}
+					err = &restoreItemError{fmt.Errorf("read Restore Media start failed, %w", err)}
+					if err := s.recordFailure(ctx, copy, err); err != nil {
+						yield(readplan.Keyed{}, err)
+						return
+					}
+					if stop != nil {
+						yield(readplan.Keyed{}, stop)
+						return
+					}
+					continue
+				}
+
+				// The device answered, so the run of consecutive I/O failures ends here.
+				_ = s.observeResolution(&resolution{copy: copy})
+			}
+			if !yield(readplan.Keyed{ID: copy.ID, Key: key}, nil) {
+				return
+			}
+		}
+	}
+	sequence, err := readplan.Sort(ctx, s.runner.exe.Paths().Work, reason, keys)
+	if err != nil {
+		return err
+	}
+	s.session.ReadOrderPlanned(entity.TapeReadOrder_TAPE_READ_ORDER_LOGICAL, reason)
+	s.runner.logger.WithContext(ctx).WithField("read_order", reason).
+		WithField("planning_ns", time.Since(started).Nanoseconds()).Info("Restore read order prepared")
+	s.sequence, s.readStarted = sequence, time.Now()
+	return nil
+}
+
 func (s *copyItems) readSpans(ctx context.Context, provider media.ReadOrderProvider) iter.Seq2[readplan.Span, error] {
 	return func(yield func(readplan.Span, error) bool) {
-		// Read the frozen baseline through indexed keysets, independently of execution page size.
+		for copy, err := range s.pendingCopies(ctx) {
+			if err != nil {
+				yield(readplan.Span{}, err)
+				return
+			}
+			span := readplan.Span{ID: copy.ID}
+			if ranges, known := provider.Ranges(media.ReadRequest{Path: copy.MediaPath,
+				Storage: &entity.StoragePosition{Order: copy.StorageOrder, Metadata: copy.StorageMetadata}}); known {
+				span.Ranges = ranges
+			}
+			if !yield(span, nil) {
+				return
+			}
+		}
+	}
+}
+
+// pendingCopies yields this Media's pending copies that must be read, in the frozen baseline order
+// through indexed keysets, independently of execution page size. Reused outputs do not move the
+// Tape, so they settle before any order is chosen; ordinary reads perform this same check when
+// their next page is resolved.
+func (s *copyItems) pendingCopies(ctx context.Context) iter.Seq2[*copyCandidate, error] {
+	return func(yield func(*copyCandidate, error) bool) {
 		var cursorOrder []byte
 		var cursorPath string
 		var cursorID int64
 		for {
-			page, err := s.runner.loadCopyRows(ctx, s.mediaID, true, cursorOrder, cursorPath, cursorID, batchSize)
+			page, err := s.runner.loadCopyRows(ctx, s.mediaID, cursorOrder, cursorPath, cursorID, batchSize)
 			if err != nil {
-				yield(readplan.Span{}, err)
+				yield(nil, err)
 				return
 			}
 			if len(page) == 0 {
@@ -218,16 +339,14 @@ func (s *copyItems) readSpans(ctx context.Context, provider media.ReadOrderProvi
 			}
 			copies, err := s.runner.copyCandidates(ctx, page)
 			if err != nil {
-				yield(readplan.Span{}, err)
+				yield(nil, err)
 				return
 			}
 			for _, copy := range copies {
-				// Reused outputs do not move the Tape. Settle them before modeling its route;
-				// ordinary reads perform this same check when their next page is resolved.
 				reused, err := s.reuseOutput(ctx, copy)
 				if err != nil {
 					if err := s.recordFailure(ctx, copy, err); err != nil {
-						yield(readplan.Span{}, err)
+						yield(nil, err)
 						return
 					}
 					continue
@@ -235,19 +354,26 @@ func (s *copyItems) readSpans(ctx context.Context, provider media.ReadOrderProvi
 				if reused {
 					continue
 				}
-				span := readplan.Span{ID: copy.ID, Path: copy.MediaPath, Size: copy.Size}
-				if ranges, known := provider.Ranges(media.ReadRequest{Path: copy.MediaPath,
-					Storage: &entity.StoragePosition{Order: copy.StorageOrder, Metadata: copy.StorageMetadata}}); known {
-					span.Ranges = ranges
-				}
-				if !yield(span, nil) {
+				if !yield(copy, nil) {
 					return
 				}
 			}
 			last := page[len(page)-1]
-			cursorOrder, cursorPath, cursorID = last.StorageOrder, last.MediaPath, last.ID
+			cursorOrder, cursorPath, cursorID = last.PlacementOrder, last.PlacementPath, last.ID
 		}
 	}
+}
+
+// hasUnorderedCopies reports whether a pending copy of the Media with content has no recorded order
+// key; an empty file has none and reads before the others, so it never forces a sort by itself.
+func (a *jobRestoreRunner) hasUnorderedCopies(ctx context.Context, mediaID int64) (bool, error) {
+	var ids []int64
+	if err := a.db.WithContext(ctx).Model(&Copy{}).Joins("JOIN files ON files.item_id = copies.item_id").
+		Where("copies.status = ? AND copies.media_id = ? AND copies.placement_order = X'' AND files.size > 0",
+			entity.CopyStatus_COPY_STATUS_PENDING, mediaID).Limit(1).Pluck("copies.id", &ids).Error; err != nil {
+		return false, fmt.Errorf("query unordered Restore copies failed, media_id=%d, %w", mediaID, err)
+	}
+	return len(ids) != 0, nil
 }
 
 func (s *copyItems) nextCandidates(ctx context.Context, limit int) ([]*copyCandidate, error) {
@@ -256,8 +382,7 @@ func (s *copyItems) nextCandidates(ctx context.Context, limit int) ([]*copyCandi
 
 	// Media without a cost plan retain their ordinary indexed manifest query.
 	if s.sequence == nil {
-		copies, err := s.runner.loadCopyRows(ctx, s.mediaID, s.session.Capabilities().Read == media.AccessSequential,
-			s.cursorOrder, s.cursorPath, s.cursorID, limit)
+		copies, err := s.runner.loadCopyRows(ctx, s.mediaID, s.cursorOrder, s.cursorPath, s.cursorID, limit)
 		if err != nil {
 			return nil, err
 		}
@@ -314,9 +439,9 @@ func (s *copyItems) reuseOutput(ctx context.Context, copy *copyCandidate) (bool,
 	if err := s.runner.db.WithContext(ctx).Where("item_id = ?", copy.ItemID).Limit(1).Find(&output).Error; err != nil {
 		return false, err
 	}
-	if output.Ready {
-		if output.ReadMediaID != s.mediaID {
-			return false, fmt.Errorf("pending Restore output requires finalization of Media %d", output.ReadMediaID)
+	if output.staged() {
+		if output.OutputReadMediaID != s.mediaID {
+			return false, fmt.Errorf("pending Restore output requires finalization of Media %d", output.OutputReadMediaID)
 		}
 		// Bytes this Job staged keep the metadata it applied; only a changed output is read again.
 		unchanged, err := s.runner.outputUnchanged(ctx, copy, &output)
@@ -324,7 +449,7 @@ func (s *copyItems) reuseOutput(ctx context.Context, copy *copyCandidate) (bool,
 			return false, err
 		}
 		if !unchanged {
-			matched, _, err := s.runner.outputMatches(ctx, output.Path, output.ActualHash, output.ActualSize)
+			matched, _, err := s.runner.outputMatches(ctx, output.Path, output.ResultDetail.GetActualSignature(), output.ResultDetail.GetActualSize())
 			if err != nil {
 				return false, err
 			}
@@ -332,26 +457,27 @@ func (s *copyItems) reuseOutput(ctx context.Context, copy *copyCandidate) (bool,
 				return false, &restoreItemError{fmt.Errorf("pending Restore output changed: %q", output.Path)}
 			}
 		}
-		return true, s.runner.stageOutput(ctx, copy, output.ActualHash, output.ActualSize, output.Damaged)
+		return true, s.runner.stageOutput(ctx, copy, output.ResultDetail.GetActualSignature(), output.ResultDetail.GetActualSize(), output.ResultDamaged)
 	}
 
 	// Reuse only verified native outputs without reading Media again.
-	matched, exists, err := s.runner.outputMatches(ctx, copy.TargetPath, copy.Hash, copy.Size)
+	matched, exists, err := s.runner.outputMatches(ctx, copy.TargetPath, copy.Signature, copy.Size)
 	if err != nil {
 		return false, err
 	}
 	if matched {
-		if output.ReadMediaID != 0 && output.ReadMediaID != s.mediaID {
-			return false, fmt.Errorf("pending Restore output requires finalization of Media %d", output.ReadMediaID)
+		if output.OutputReadMediaID != 0 && output.OutputReadMediaID != s.mediaID {
+			return false, fmt.Errorf("pending Restore output requires finalization of Media %d", output.OutputReadMediaID)
 		}
-		return true, s.runner.stageOutput(ctx, copy, copy.Hash, copy.Size, false)
+		return true, s.runner.stageOutput(ctx, copy, copy.Signature, copy.Size, false)
 	}
 
 	// Other content at an unclaimed name is a conflict decided when the output is created; a
 	// claimed path holds only this Job's empty output until ACP replaces it.
-	if exists && output.ReadMediaID != 0 && !s.runner.emptyOutput(copy.TargetPath) {
+	if exists && output.OutputReadMediaID != 0 && !s.runner.emptyOutput(copy.TargetPath) {
 		return false, &restoreItemError{fmt.Errorf("reserved Restore output changed: %q", copy.TargetPath)}
 	}
+
 	return false, nil
 }
 
@@ -376,6 +502,7 @@ func (s *copyItems) resolve(ctx context.Context, copy *copyCandidate) (acp.Item,
 		if recordErr := s.runner.observeReadFailure(ctx, copy, err); recordErr != nil {
 			return nil, errors.Join(err, recordErr)
 		}
+		s.unresolved = &resolution{copy: copy, err: err}
 		return nil, &restoreItemError{fmt.Errorf("resolve Restore Media source failed, path=%q, %w", copy.MediaPath, err)}
 	}
 	// Create and record the output before ACP enters its transfer lifecycle.
@@ -385,11 +512,10 @@ func (s *copyItems) resolve(ctx context.Context, copy *copyCandidate) (acp.Item,
 	if err := s.runner.beginOutput(ctx, copy); err != nil {
 		return nil, err
 	}
-	identifier := source.Path
-	if source.Content != nil {
-		identifier = copy.MediaPath
-	}
-	return &copyJob{source: identifier, content: source.Content, target: s.runner.restoreTarget(copy.TargetPath), copy: copy}, nil
+	return &copyJob{
+		ACPSource: media.NewACPSource(copy.MediaPath, source, copy.StorageMetadata, copy.Size, nil),
+		target:    s.runner.restoreTarget(copy.TargetPath), copy: copy,
+	}, nil
 }
 
 func (s *copyItems) recordFailure(ctx context.Context, copy *copyCandidate, err error) error {
@@ -412,17 +538,25 @@ func (a *jobRestoreRunner) observeReadFailure(ctx context.Context, copy *copyCan
 	if errors.Is(readErr, media.ErrReadUnavailable) {
 		return nil
 	}
-	health := entity.PositionHealth_POSITION_HEALTH_UNKNOWN
+	var health entity.PositionHealth
 	switch {
 	case errors.Is(readErr, os.ErrNotExist):
 		health = entity.PositionHealth_POSITION_HEALTH_MISSING
-	case errors.Is(readErr, os.ErrPermission):
+	case errors.Is(readErr, os.ErrPermission), media.IsDecodeFailure(readErr):
+		// A copy whose stored bytes do not decode is unreadable, as a Scan marks it.
 		health = entity.PositionHealth_POSITION_HEALTH_UNREADABLE
 	default:
 		return nil
 	}
-	return a.db.WithContext(ctx).Model(&Copy{}).Where("id = ?", copy.ID).
-		Updates(map[string]any{"health": health, "health_checked_at_ns": time.Now().UnixNano(), "health_published": false}).Error
+	return a.recordHealth(ctx, copy, health)
+}
+
+// recordHealth keeps what reading one copy showed until the Media's session finalizes and it is published.
+func (a *jobRestoreRunner) recordHealth(ctx context.Context, copy *copyCandidate, health entity.PositionHealth) error {
+	return a.db.WithContext(ctx).Model(&Copy{}).Where("id = ?", copy.ID).Updates(map[string]any{
+		"health_pending": true,
+		"health_detail":  &entity.RestoreCopyHealth{Status: health, CheckedAtNs: time.Now().UnixNano()},
+	}).Error
 }
 
 // storeCompletion persists one finished item through the results callback, so a Media attempt
@@ -441,7 +575,7 @@ func (a *jobRestoreRunner) storeCompletion(
 		a.releaseOutput(ctx, job.copy)
 		return itemFailure(result.Err)
 	}
-	damaged, err := a.completeCopy(ctx, job, result)
+	actual, damaged, err := a.completeCopy(ctx, job, result)
 	if err != nil {
 		a.releaseOutput(ctx, job.copy)
 		return err
@@ -453,12 +587,12 @@ func (a *jobRestoreRunner) storeCompletion(
 		}
 	}
 	// The staged facts come from ACP's real transferred bytes, never from a reread target.
-	if err := a.stageOutput(ctx, job.copy, result.SHA256, result.Size, damaged); err != nil {
+	if err := a.stageOutput(ctx, job.copy, actual, result.Size, damaged); err != nil {
 		return err
 	}
 	// The per-file completion line stays where the item's outcome is known, so a stopped attempt
 	// logs exactly the files whose results it recorded.
-	a.logger.WithContext(ctx).Infof("restore file finished, source=%q size=%d", job.source, result.Size)
+	a.logger.WithContext(ctx).Infof("restore file finished, source=%q size=%d", job.Source(), result.Size)
 	return nil
 }
 
@@ -473,58 +607,78 @@ func itemFailure(err error) error {
 
 func (a *jobRestoreRunner) recordItemFailure(ctx context.Context, copy *copyCandidate, err error) error {
 	// Preserve a per-file explanation without resetting ready outputs or other candidates.
-	if writeErr := a.db.WithContext(ctx).Model(&File{}).Where("item_id = ? AND completed = ?", copy.ItemID, false).
-		Update("result_message", err.Error()).Error; writeErr != nil {
+	var output []File
+	if writeErr := a.db.WithContext(ctx).Where("item_id = ? AND result_completed = ?", copy.ItemID, false).Limit(1).Find(&output).Error; writeErr != nil {
 		return writeErr
+	}
+	if len(output) != 0 {
+		detail := proto.Clone(output[0].ResultDetail).(*entity.RestoreResultDetail)
+		if detail == nil {
+			detail = &entity.RestoreResultDetail{}
+		}
+		detail.Message = err.Error()
+		if writeErr := a.db.WithContext(ctx).Model(&File{}).Where("item_id = ?", copy.ItemID).Update("result_detail", detail).Error; writeErr != nil {
+			return writeErr
+		}
 	}
 	a.logger.WithContext(ctx).WithError(err).Warnf("Restore file failed, media_path=%q", copy.MediaPath)
 	return nil
 }
 
 // completeCopy validates one ACP completion against the frozen candidate. It reports
-// whether the transferred bytes are damaged and are still eligible for Restore, and returns
-// an error only when the completion carries no verified output for this candidate.
+// the signature of the transferred bytes and whether they are damaged and still eligible for
+// Restore, and returns an error only when the completion carries no verified output for this candidate.
 func (a *jobRestoreRunner) completeCopy(
 	ctx context.Context,
 	job *copyJob,
 	result acp.Result,
-) (bool, error) {
+) ([]byte, bool, error) {
 	copy := job.copy
 
 	if len(result.Targets) != 1 {
-		return false, itemFailure(fmt.Errorf("restore file did not finish, media_path=%q", copy.MediaPath))
+		return nil, false, itemFailure(fmt.Errorf("restore file did not finish, media_path=%q", copy.MediaPath))
 	}
 	target := &result.Targets[0]
 	if target.Err != nil {
+		if media.IsDecodeFailure(target.Err) {
+			if err := a.observeReadFailure(ctx, copy, target.Err); err != nil {
+				return nil, false, err
+			}
+		}
 		// Target errors keep their identity, so an exhausted destination stays recognizable.
-		return false, itemFailure(fmt.Errorf("restore target failed, media_path=%q, %w", copy.MediaPath, target.Err))
+		return nil, false, itemFailure(fmt.Errorf("restore target failed, media_path=%q, %w", copy.MediaPath, target.Err))
 	}
 	if filepath.Clean(target.Path) != a.restoreTarget(copy.TargetPath) {
-		return false, itemFailure(fmt.Errorf("restore copy result path mismatch, media_path=%q", copy.MediaPath))
+		return nil, false, itemFailure(fmt.Errorf("restore copy result path mismatch, media_path=%q", copy.MediaPath))
 	}
 	if len(result.SHA256) != 32 {
-		return false, itemFailure(fmt.Errorf("Restore returned invalid content hash, media_path=%q", copy.MediaPath))
+		return nil, false, itemFailure(fmt.Errorf("Restore returned invalid content hash, media_path=%q", copy.MediaPath))
 	}
 
 	// Record the read outcome before deciding whether its bytes may be published.
-	damaged := result.Size != copy.Size || !bytes.Equal(result.SHA256, copy.Hash)
+	// The signature of what was read decides health: equal to the recorded one is healthy, any other
+	// damaged.
+	actual, err := entity.NewFileSignature(result.SHA256, result.Size)
+	if err != nil {
+		return nil, false, itemFailure(fmt.Errorf("Restore returned invalid content signature, media_path=%q, %w", copy.MediaPath, err))
+	}
+	damaged := !bytes.Equal(actual, copy.Signature)
 	health := entity.PositionHealth_POSITION_HEALTH_HEALTHY
 	if damaged {
 		health = entity.PositionHealth_POSITION_HEALTH_DAMAGED
 	}
-	if err := a.db.WithContext(ctx).Model(&Copy{}).Where("id = ?", copy.ID).
-		Updates(map[string]any{"health": health, "health_checked_at_ns": time.Now().UnixNano(), "health_published": false}).Error; err != nil {
-		return false, err
+	if err := a.recordHealth(ctx, copy, health); err != nil {
+		return nil, false, err
 	}
 	if !damaged || a.allowDamaged {
-		return damaged, nil
+		return actual, damaged, nil
 	}
 
-	// Only a complete read can produce salvage. ACP owns interrupted-target cleanup, and a
+	// ACP owns interrupted-target cleanup, and a
 	// rejected mismatch is removed so the same operation can retry it.
 	mismatch := fmt.Errorf("restore file checksum mismatch, media_path=%q", copy.MediaPath)
 	if removeErr := os.Remove(a.restoreTarget(copy.TargetPath)); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-		return false, itemFailure(errors.Join(mismatch, removeErr))
+		return nil, false, itemFailure(errors.Join(mismatch, removeErr))
 	}
-	return false, itemFailure(mismatch)
+	return nil, false, itemFailure(mismatch)
 }

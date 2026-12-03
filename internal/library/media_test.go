@@ -31,7 +31,7 @@ func TestLibraryRuntimeSchemaContainsOnlyDeclaredTables(t *testing.T) {
 	slices.Sort(tables)
 
 	// Online catalog tables are Library-owned; execution manifests remain in Job bundles.
-	require.Equal(t, []string{"catalog_metadata", "file_locations", "file_tags", "file_tracking_keys", "file_version_archives", "file_versions", "files", "locations", "media", "positions", "settings"}, tables)
+	require.Equal(t, []string{"catalog_metadata", "file_locations", "file_tags", "file_tracking_keys", "file_version_archives", "file_versions", "files", "locations", "media", "positions"}, tables)
 	require.True(t, db.Migrator().HasColumn(ModelFile, "note"))
 	for _, index := range []string{"idx_files_search_name"} {
 		require.True(t, db.Migrator().HasIndex(ModelFile, index), index)
@@ -56,7 +56,7 @@ func TestTrimPositionsKeepsVolumeMedia(t *testing.T) {
 	db, lib := newTestLibrary(t)
 	volume, err := lib.CreateMedia(ctx, &Media{
 		Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: "d2719f91-4f8f-4e55-b06e-6b3392b33197",
-		Name: "offline", Profile: (&entity.VolumeMediaProfile{Type: entity.VolumeType_VOLUME_TYPE_HDD}).Pack(),
+		Name: "offline", Profile: entity.NewVolumeProfile("", false),
 	})
 	require.NoError(t, err)
 	require.NoError(t, db.Create(&Position{MediaID: volume.ID, Path: "kept.txt"}).Error)
@@ -83,4 +83,23 @@ func TestGetMediaByIdentityTreatsMissingMediaAsExpected(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, media)
 	require.False(t, strings.Contains(strings.ToLower(output.String()), "record not found"), output.String())
+}
+
+func TestVolumeMediaIdentityIsAFilesystemIDAsReported(t *testing.T) {
+	// A Volume is identified by the filesystem ID its disk reports, which is not always a UUID.
+	ctx := context.Background()
+	_, lib := newTestLibrary(t)
+	for _, identity := range []string{"1A2B-3C4D", "9EF04C80-E054-41FC-8D7F-ED195EAB9B47"} {
+		stored, err := lib.CreateMedia(ctx, &Media{
+			Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: identity, Name: identity,
+			Profile: entity.NewVolumeProfile("", false), CreatedAtNS: 1,
+		})
+		require.NoError(t, err, identity)
+		require.Equal(t, identity, stored.Identity)
+	}
+	_, err := lib.CreateMedia(ctx, &Media{
+		Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: "a/b", Name: "bad",
+		Profile: entity.NewVolumeProfile("", false), CreatedAtNS: 1,
+	})
+	require.ErrorContains(t, err, "Volume Media identity is invalid")
 }

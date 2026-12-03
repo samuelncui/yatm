@@ -12,12 +12,14 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	devicepkg "github.com/samuelncui/yatm/internal/device"
+	"github.com/samuelncui/yatm/internal/device/tape"
+	"github.com/samuelncui/yatm/internal/device/tape/tapetest"
 	"github.com/samuelncui/yatm/internal/library"
-	"github.com/samuelncui/yatm/internal/media/tape"
+	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/samuelncui/yatm/internal/resource"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 )
 
 func TestTapeSessionConstructionReleasesOwnedResources(t *testing.T) {
@@ -27,13 +29,11 @@ func TestTapeSessionConstructionReleasesOwnedResources(t *testing.T) {
 		unmountFails  bool
 		unassigned    bool
 		readOrder     bool
-		format        string
 	}{
 		{name: "read encryption failure", failure: "encrypt", read: true},
 		{name: "read mount failure", failure: "mount", read: true},
 		{name: "read success", read: true},
 		{name: "read AUTO preference", read: true, readOrder: true},
-		{name: "read legacy AUTO preference", read: true, readOrder: true, format: library.TapeFormatLTFSV0},
 		{name: "write encryption failure", failure: "encrypt"},
 		{name: "write format failure", failure: "format"},
 		{name: "write mounted index failure", failure: "index"},
@@ -46,41 +46,41 @@ func TestTapeSessionConstructionReleasesOwnedResources(t *testing.T) {
 			exe := setupTestExecutor(t)
 			t.Cleanup(func() { require.NoError(t, resource.CloseDB(exe.db)) })
 			require.NoError(t, exe.lib.AutoMigrate())
-			fixture := newTarDeviceFixture()
-			exe.tapeProvider = fixture
+			fixture := tapetest.NewDrive()
 			exit := func(stage string) int {
 				if test.failure == stage {
 					return 1
 				}
 				return 0
 			}
-			exe.scripts.ReadInfo = writeExecutorTestScript(t, "identity", `printf '{"barcode":"ABC001"}' > "$OUT"`)
+			scripts := devicepkg.TapeScripts{ReadInfo: writeExecutorTestScript(t, "identity", `printf '{"barcode":"ABC001","capacity_bytes":6000000000000}' > "$OUT"`)}
 			if test.unassigned {
-				exe.scripts.ReadInfo = writeExecutorTestScript(t, "unassigned", `printf '{"barcode":""}' > "$OUT"`)
+				scripts.ReadInfo = writeExecutorTestScript(t, "unassigned", `printf '{"barcode":""}' > "$OUT"`)
 			}
-			exe.scripts.Encrypt = writeExecutorTestScript(t, "encrypt", fmt.Sprintf(
+			scripts.Encrypt = writeExecutorTestScript(t, "encrypt", fmt.Sprintf(
 				"printf '%%s' \"$KEY_FILE\" > \"$TAPE_DIR/key-path\"\nexit %d", exit("encrypt")))
-			exe.scripts.Mkfs = writeExecutorTestScript(t, "format", fmt.Sprintf(
+			scripts.Mkfs = writeExecutorTestScript(t, "format", fmt.Sprintf(
 				"printf '%%s\\n' \"$TAPE_BARCODE\" \"$TAPE_NAME\" > \"$TAPE_DIR/formatted\"\nexit %d", exit("format")))
 			mount := "printf '%s' \"$MOUNT_POINT\" > \"$TAPE_DIR/mount-path\"\n"
 			if test.failure == "index" {
 				mount += "mkdir \"$TAPE_DIR/ABC001.schema\"\nprintf keep > \"$TAPE_DIR/ABC001.schema/keep\"\n"
 			}
-			exe.scripts.Mount = writeExecutorTestScript(t, "mount", mount+fmt.Sprintf("exit %d", exit("mount")))
+			scripts.Mount = writeExecutorTestScript(t, "mount", mount+fmt.Sprintf("exit %d", exit("mount")))
 			unmount := "printf released > \"$TAPE_DIR/released\"\n"
 			if test.unmountFails {
 				unmount += "exit 1\n"
 			} else if test.failure == "" && !test.read {
 				unmount += "printf index > \"$TAPE_DIR/ABC001.schema\"\n"
 			}
-			exe.scripts.Umount = writeExecutorTestScript(t, "unmount", unmount)
+			scripts.Umount = writeExecutorTestScript(t, "unmount", unmount)
+			exe.useTapes(scripts, fixture)
 			require.NoError(t, exe.beginAttempt(1, func(error) {}))
 			t.Cleanup(func() { exe.endAttempt(1) })
 			tapeDir := filepath.Join(exe.jobWorkPath(1), "tapes", "ABC001")
 			var diagnostics bytes.Buffer
 			logger := logrus.New()
 			logger.SetOutput(&diagnostics)
-			backend := exe.newMediaBackend(1, logger, nil)
+			backend := exe.newAttemptFixture(1, logger, nil)
 			ctx := context.Background()
 			if test.readOrder {
 				ctx = context.WithValue(ctx, deviceSettingsKey{}, &entity.DeviceSettings{Devices: []*entity.DeviceConfig{{
@@ -89,26 +89,24 @@ func TestTapeSessionConstructionReleasesOwnedResources(t *testing.T) {
 			}
 			var finalize func() error
 			var createErr error
+			var readMedia *mediapkg.Descriptor
 
 			// A successful constructor transfers key/mount ownership to Finalize.
 			if test.read {
 				// Native reads need no Device Settings access, even when an admitted snapshot is present.
 				exe.settings = nil
-				format := test.format
-				if format == "" {
-					format = library.TapeFormatLTFSV1
-				}
 				stored, err := exe.lib.CreateMedia(ctx, &library.Media{
 					Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: "ABC001",
-					Profile: (&entity.TapeMediaProfile{Format: format}).Pack(),
+					Profile: entity.NewTapeProfile(nil, ""),
 				})
 				require.NoError(t, err)
-				target := (&entity.ReadTapeTarget{Device: "/dev/nst0"}).Pack()
+				target := &entity.ReadMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Device: "/dev/nst0"}
 				target.ExpectedMediaId, target.ExpectedIdentity, target.ExpectedProfile = stored.ID, stored.Identity, stored.Profile
 				session, err := openRead(ctx, backend, target)
 				createErr = err
 				if err == nil {
-					finalize = func() error { return session.Finalize(ctx, nil) }
+					readMedia = session.Media()
+					finalize = func() error { return finalizeErr(session.Finalize(ctx, nil)) }
 				}
 				if test.readOrder {
 					require.Contains(t, diagnostics.String(), "requested_read_order=TAPE_READ_ORDER_AUTO")
@@ -116,10 +114,7 @@ func TestTapeSessionConstructionReleasesOwnedResources(t *testing.T) {
 					require.Contains(t, diagnostics.String(), "read_order_reason=")
 				}
 			} else {
-				session, err := openWrite(ctx, backend, (&entity.ArchiveTapeTarget{
-					Device: "/dev/nst0", Barcode: "ABC001", Name: "Test Tape",
-					Mode: entity.ArchiveTapeWriteMode_ARCHIVE_TAPE_WRITE_MODE_FORMAT, Format: proto.String(library.TapeFormatLTFSV1),
-				}).Pack())
+				session, err := openWrite(ctx, backend, &entity.ArchiveMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Compression: offCompression(), Device: "/dev/nst0", Identity: "ABC001", Name: "Test Tape", Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT, Profile: entity.NewTapeProfile(nil, "")})
 				createErr = err
 				if err == nil {
 					finalize = func() error { _, err := session.Finalize(ctx, nil); return err }
@@ -138,6 +133,10 @@ func TestTapeSessionConstructionReleasesOwnedResources(t *testing.T) {
 			if test.failure == "" {
 				require.NoError(t, createErr)
 				require.FileExists(t, string(key))
+				if test.read {
+					// The read Session reports the capacity the identification found, for a Scan to record.
+					require.EqualValues(t, 6_000_000_000_000, readMedia.CapacityBytes)
+				}
 				if !test.read {
 					formatted, err := os.ReadFile(filepath.Join(tapeDir, "formatted"))
 					require.NoError(t, err)
@@ -155,9 +154,9 @@ func TestTapeSessionConstructionReleasesOwnedResources(t *testing.T) {
 
 			// A failure before the mount script unloads natively; a mount failure and later ones use the unmount adapter.
 			nativeUnloads := map[bool]int{true: 1}[test.failure == "encrypt" || test.failure == "format"]
-			require.Equal(t, nativeUnloads, fixture.unloads)
-			require.Zero(t, fixture.loads)
-			require.Equal(t, fixture.opens, fixture.closes)
+			require.Equal(t, nativeUnloads, fixture.Unloads)
+			require.Zero(t, fixture.Loads)
+			require.Equal(t, fixture.Opens, fixture.Closes)
 
 			// Session cleanup never releases the attempt lease or hides physical uncertainty.
 			if pointErr == nil {
@@ -197,43 +196,67 @@ func TestLTFSFailureBeforeMountUnloadsOnlyAMatchingSettledCartridge(t *testing.T
 			exe := setupTestExecutor(t)
 			t.Cleanup(func() { require.NoError(t, resource.CloseDB(exe.db)) })
 			require.NoError(t, exe.lib.AutoMigrate())
-			fixture := newTarDeviceFixture()
+			fixture := tapetest.NewDrive()
+			var provider devicepkg.TapeProvider
 			if !test.rawMissing {
-				exe.tapeProvider = fixture
+				provider = fixture
 			}
-			exe.scripts.ReadInfo = writeExecutorTestScript(t, "identity", fmt.Sprintf(`printf '{"barcode":"%s"}' > "$OUT"`, test.barcode))
-			exe.scripts.Encrypt = writeExecutorTestScript(t, "encrypt", test.encrypt)
-			exe.scripts.Mount = writeExecutorTestScript(t, "mount", "exit 1")
-			exe.scripts.Umount = writeExecutorTestScript(t, "unmount", "exit 0")
+			// A cancelling case signals when its script runs, so the cancel never races the script's start.
+			started := filepath.Join(t.TempDir(), "started")
+			encrypt := test.encrypt
+			if test.cancel {
+				encrypt = fmt.Sprintf("touch %q\n%s", started, encrypt)
+			}
+			exe.useTapes(devicepkg.TapeScripts{
+				ReadInfo: writeExecutorTestScript(t, "identity", fmt.Sprintf(`printf '{"barcode":"%s"}' > "$OUT"`, test.barcode)),
+				Encrypt:  writeExecutorTestScript(t, "encrypt", encrypt),
+				Mount:    writeExecutorTestScript(t, "mount", "exit 1"),
+				Umount:   writeExecutorTestScript(t, "unmount", "exit 0"),
+			}, provider)
 			require.NoError(t, exe.beginAttempt(1, func(error) {}))
-			backend := exe.newMediaBackend(1, logrus.New(), nil)
+			backend := exe.newAttemptFixture(1, logrus.New(), nil)
 			ctx := context.Background()
 			if test.poison {
 				// AUTO observes the drive before mounting; its unknown outcome forbids the unload.
 				ctx = context.WithValue(ctx, deviceSettingsKey{}, &entity.DeviceSettings{Devices: []*entity.DeviceConfig{{
 					Device: "/dev/nst0", Options: &entity.DeviceConfig_Tape{Tape: &entity.TapeDeviceSettings{ReadOrder: entity.TapeReadOrder_TAPE_READ_ORDER_AUTO}},
 				}}})
-				fixture.poison = &tape.UncertainError{Cause: errors.New("fixture outcome unknown")}
+				fixture.Poison = &tape.UncertainError{Cause: errors.New("fixture outcome unknown")}
 			}
 			if test.cancel {
 				var cancel context.CancelFunc
-				ctx, cancel = context.WithTimeout(ctx, 500*time.Millisecond)
+				ctx, cancel = context.WithCancel(ctx)
 				defer cancel()
+				finished := make(chan struct{})
+				defer close(finished)
+				go func() {
+					for {
+						if _, err := os.Stat(started); err == nil {
+							cancel()
+							return
+						}
+						select {
+						case <-finished:
+							return
+						case <-time.After(5 * time.Millisecond):
+						}
+					}
+				}()
 			}
 			stored, err := exe.lib.CreateMedia(context.Background(), &library.Media{
 				Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: "ABC001",
-				Profile: (&entity.TapeMediaProfile{Format: library.TapeFormatLTFSV1}).Pack(),
+				Profile: entity.NewTapeProfile(nil, ""),
 			})
 			require.NoError(t, err)
-			target := (&entity.ReadTapeTarget{Device: "/dev/nst0"}).Pack()
+			target := &entity.ReadMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Device: "/dev/nst0"}
 			target.ExpectedMediaId, target.ExpectedIdentity, target.ExpectedProfile = stored.ID, stored.Identity, stored.Profile
 			_, err = openRead(ctx, backend, target)
 			require.Error(t, err)
-			require.Equal(t, test.unloads, fixture.unloads)
+			require.Equal(t, test.unloads, fixture.Unloads)
 			if test.poison {
-				require.Equal(t, 1, fixture.opens, "no descriptor opens after an unknown outcome")
+				require.Equal(t, 1, fixture.Opens, "no descriptor opens after an unknown outcome")
 			}
-			require.Equal(t, fixture.opens, fixture.closes)
+			require.Equal(t, fixture.Opens, fixture.Closes)
 			exe.endAttempt(1)
 			require.Equal(t, test.available, len(exe.ListAvailableDevices()) == 1)
 		})

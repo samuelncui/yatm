@@ -22,6 +22,7 @@ import { locationFilePage, locationBreadcrumbs, locationDirectoryID, locationPat
 import {
   allowsFileOperation,
   filesEntryData,
+  inLibraryTrash,
   filesPage,
   libraryDirectoryReference,
   listDirectory,
@@ -31,7 +32,7 @@ import type { LocationNavigation } from "@/components/original-location-link";
 import { DirectoryReadError } from "@/components/directory-read-error";
 import { scanSelectionEntry } from "@/components/scan-selection";
 import { collectionOptions, type ScanPrefill } from "@/components/scan-input";
-import { canPasteFiles, fileOperationReference, useFileOperations, type FileOperations } from "@/components/file-operations";
+import { canPasteFiles, countPermanentRemoval, fileOperationReference, useFileOperations, type FileOperations } from "@/components/file-operations";
 import {
   AddLocationFileAction,
   ScanFilesAction,
@@ -631,7 +632,7 @@ export const useFileBrowser = (
           return;
         }
         case RenameFileAction.id: {
-          if (!selectedAllow(FileOperationKind.MOVE)) return;
+          if (!selectedAllow(FileOperationKind.MOVE) || !allowsFileOperation(folderChain.at(-1), FileOperationKind.MKDIR)) return;
           if (selected.length !== 1) {
             toast.info(t`Select one file or folder to rename.`);
             return;
@@ -661,6 +662,39 @@ export const useFileBrowser = (
         case ChonkyActions.DeleteFiles.id: {
           if (!selectedAllow(FileOperationKind.REMOVE)) return;
           if (source.kind === "location" && !organization) return;
+          const trashed = selected.filter(inLibraryTrash).length;
+          if (trashed > 0) {
+            // Deleting from the Library Trash is permanent: the dry run's counts go into a confirmation that settings cannot skip.
+            if (trashed !== selected.length) {
+              toast.info(t`Select items inside Trash or items outside it, not both.`);
+              return;
+            }
+            const sources = selected.map(fileOperationReference);
+            runUIAction(
+              async () => {
+                const { files: fileCount, directories, versions } = await countPermanentRemoval(sources);
+                const fileTotal = Number(fileCount);
+                const directoryTotal = Number(directories);
+                const versionTotal = Number(versions);
+                ask({
+                  title: t`Delete permanently?`,
+                  confirmLabel: t`Delete permanently`,
+                  danger: true,
+                  children: (
+                    <>
+                      <p>
+                        {t`${plural(fileTotal, { one: "# file", other: "# files" })}, ${plural(directoryTotal, { one: "# folder", other: "# folders" })} and ${plural(versionTotal, { one: "# saved version", other: "# saved versions" })} will be deleted permanently. This cannot be undone.`}
+                      </p>
+                      <p>{t`Their tags and notes are deleted too. Archive copies, previews and original files are kept.`}</p>
+                    </>
+                  ),
+                  onConfirm: () => operations.start(FileOperationSpec.create({ kind: FileOperationKind.REMOVE, sources }), true),
+                });
+              },
+              t`Delete failed`,
+            );
+            return;
+          }
           const selectedCount = selected.length;
           const remove = () => operations.start(FileOperationSpec.create({ kind: FileOperationKind.REMOVE, sources: selected.map(fileOperationReference) }));
           const physical = source.kind === "location";
@@ -789,7 +823,8 @@ export const useFileBrowser = (
     const organize = [
       ...(writable ? [CreateFolder] : []),
       paste,
-      { ...RenameFileAction, fileFilter: allows(FileOperationKind.MOVE) },
+      // A rename moves the entry within its folder, so it needs a folder that accepts entries: never Trash.
+      { ...RenameFileAction, fileFilter: (file: FileData | null) => writable && allows(FileOperationKind.MOVE)(file) },
       { ...CutFilesAction, fileFilter: allows(FileOperationKind.MOVE) },
       ChonkyActions.MoveFiles,
       remove,

@@ -2,12 +2,23 @@ import { t } from "@lingui/core/macro";
 import { useEffect, useRef, useState } from "react";
 
 import { mediaCli } from "@/api";
-import { ArchiveTapeWriteMode, DeviceSettings, Media, MediaKind, SettingsGroup, TarWriteOptions, type InspectDeviceResponse } from "@/entity";
+import { concreteCompressionError, resolveCompression } from "@/components/compression-options";
+import {
+  ArchiveWriteMode,
+  CompressionOptions,
+  DeviceSettings,
+  Media,
+  MediaKind,
+  SettingsGroup,
+  TarFormat,
+  ArchiveMediaTarget,
+  type InspectDeviceResponse,
+} from "@/entity";
 import { useMediaInspect } from "@/components/media-inspect";
 import { getSettingsGroup } from "@/components/settings-editor";
 import { soleAvailableDevice } from "@/components/tape-device-choice";
-import { defaultTapeFormat, tapeFormatOf } from "@/components/tape-format";
-import { validateTarWriteOptions } from "@/components/tar-write-options";
+import { defaultTapeFormat, tapeFormatOf, tapeProfileFor } from "@/components/tape-format";
+import { builtInTarFormat, validateConcreteTarFormat } from "@/components/tar-format";
 import { useTapeDevices } from "@/components/use-tape-devices";
 import { errorMessage } from "@/tools";
 
@@ -15,17 +26,19 @@ type TapeForm = {
   device: string;
   barcode: string;
   name: string;
-  mode: ArchiveTapeWriteMode;
+  mode: ArchiveWriteMode;
   format: string;
-  options: TarWriteOptions;
+  options: TarFormat;
+  compression: CompressionOptions;
 };
 const emptyTapeForm = (): TapeForm => ({
   device: "",
   barcode: "",
   name: "",
-  mode: ArchiveTapeWriteMode.UNSPECIFIED,
+  mode: ArchiveWriteMode.UNSPECIFIED,
   format: defaultTapeFormat,
-  options: TarWriteOptions.create(),
+  options: { ...builtInTarFormat },
+  compression: resolveCompression(undefined, undefined),
 });
 
 export type ArchiveTape = ReturnType<typeof useArchiveTape>;
@@ -47,14 +60,16 @@ export const useArchiveTape = ({ opening, onError }: { opening: boolean; onError
   const [checking, setChecking] = useState(false);
   const [confirmation, setConfirmation] = useState("");
   const [checkedBarcode, setCheckedBarcode] = useState("");
-  const [checkedMode, setCheckedMode] = useState(ArchiveTapeWriteMode.UNSPECIFIED);
+  const [checkedMode, setCheckedMode] = useState(ArchiveWriteMode.UNSPECIFIED);
+  const [checkedOptions, setCheckedOptions] = useState<TarFormat | undefined>();
   const checkingBarcode = useRef("");
   const inspection = useMediaInspect();
   const { reply: inspected, loading: inspecting, inspect, reset: resetInspection } = inspection;
   const request = useRef(0);
   const deviceRequest = useRef(0);
   const formatEdited = useRef(false);
-  const editedOptions = useRef<Partial<TarWriteOptions>>({});
+  const editedOptions = useRef<Partial<TarFormat>>({});
+  const editedCompression = useRef<Partial<CompressionOptions>>({});
   useEffect(() => {
     const current = request;
     const currentDevice = deviceRequest;
@@ -67,7 +82,7 @@ export const useArchiveTape = ({ opening, onError }: { opening: boolean; onError
   const inspectTape = async (device: string, identity?: string) => {
     const sequence = ++deviceRequest.current;
     onError("");
-    const reply = await inspect({ oneofKind: "tape", tape: { device } }, identity);
+    const reply = await inspect(MediaKind.TAPE, device, identity);
     if (!reply || sequence !== deviceRequest.current) return;
     if (identity && reply.identity && reply.identity !== identity) {
       const inspectedIdentity = reply.identity;
@@ -83,11 +98,11 @@ export const useArchiveTape = ({ opening, onError }: { opening: boolean; onError
       name: reply.media?.name ?? current.name,
       mode: reply.media
         ? existingFormat === "ltfs_v1"
-          ? ArchiveTapeWriteMode.APPEND
-          : ArchiveTapeWriteMode.UNSPECIFIED
+          ? ArchiveWriteMode.APPEND
+          : ArchiveWriteMode.UNSPECIFIED
         : reply.identity || identity
-          ? ArchiveTapeWriteMode.FORMAT
-          : ArchiveTapeWriteMode.UNSPECIFIED,
+          ? ArchiveWriteMode.FORMAT
+          : ArchiveWriteMode.UNSPECIFIED,
       format: reply.media ? existingFormat : current.format,
     }));
   };
@@ -103,15 +118,29 @@ export const useArchiveTape = ({ opening, onError }: { opening: boolean; onError
     }
   };
   /**
-   * Inspects the drive passively. With a barcode and action, the server also answers that tar write:
-   * the options it inherits (no explicit choices are sent) and whether the write can start.
+   * Inspects the drive passively. With a barcode and action, the server also answers whether that tar
+   * write, with the form's record options for FORMAT, can start.
    */
-  const inspectRaw = async (device: string, barcode?: string, mode = ArchiveTapeWriteMode.UNSPECIFIED) => {
+  const inspectRaw = async (device: string, barcode?: string, mode = ArchiveWriteMode.UNSPECIFIED, options = form.options) => {
     const sequence = ++deviceRequest.current;
     checkingBarcode.current = barcode ?? "";
     setChecking(true);
     onError("");
-    const writeTarget = barcode && mode !== ArchiveTapeWriteMode.UNSPECIFIED ? { device, barcode, name: "", mode, format: "tar_pax_v1" } : undefined;
+    const tarOptions = mode === ArchiveWriteMode.FORMAT ? options : undefined;
+    const compression = form.compression;
+    const writeTarget: ArchiveMediaTarget | undefined =
+      barcode && mode !== ArchiveWriteMode.UNSPECIFIED
+        ? {
+            kind: MediaKind.TAPE,
+            device,
+            mode,
+            identity: barcode,
+            name: "",
+            profile: tarOptions ? tapeProfileFor("tar_pax_v1", tarOptions) : undefined,
+            compression,
+            scriptGroup: "",
+          }
+        : undefined;
     try {
       const [report, existing] = await Promise.all([
         mediaCli.inspectDevice({ device, writeTarget }).response,
@@ -120,10 +149,11 @@ export const useArchiveTape = ({ opening, onError }: { opening: boolean; onError
       if (sequence !== deviceRequest.current) return;
       setDeviceReport(report);
       setCheckedBarcode(barcode ?? "");
-      setCheckedMode(writeTarget ? mode : ArchiveTapeWriteMode.UNSPECIFIED);
+      setCheckedMode(writeTarget ? mode : ArchiveWriteMode.UNSPECIFIED);
+      setCheckedOptions(tarOptions);
       setRegistered(existing);
       if (existing) {
-        setForm((current) => (current.mode === ArchiveTapeWriteMode.APPEND ? { ...current, format: tapeFormatOf(existing), name: existing.name } : current));
+        setForm((current) => (current.mode === ArchiveWriteMode.APPEND ? { ...current, format: tapeFormatOf(existing), name: existing.name } : current));
       }
     } catch (reason) {
       if (sequence === deviceRequest.current) onError(errorMessage(reason, t`Could not inspect Tape`));
@@ -154,10 +184,12 @@ export const useArchiveTape = ({ opening, onError }: { opening: boolean; onError
     setForm(emptyTapeForm());
     formatEdited.current = false;
     editedOptions.current = {};
+    editedCompression.current = {};
     setConfirmation("");
     setChecking(false);
     setCheckedBarcode("");
-    setCheckedMode(ArchiveTapeWriteMode.UNSPECIFIED);
+    setCheckedMode(ArchiveWriteMode.UNSPECIFIED);
+    setCheckedOptions(undefined);
   };
   const selectDevice = (device: string) => {
     if (!defaults) {
@@ -174,13 +206,21 @@ export const useArchiveTape = ({ opening, onError }: { opening: boolean; onError
     const config = defaults?.devices.find((value) => value.device === device)?.options;
     const saved = config?.oneofKind === "tape" ? config.tape : undefined;
     const format = formatEdited.current ? form.format : (saved?.defaultFormat ?? defaultTapeFormat);
+    // The device's saved value, else the built-in one, fills each field; the operator's edits stay.
+    const options: TarFormat = {
+      recordMode: editedOptions.current.recordMode ?? saved?.tarFormat?.recordMode ?? builtInTarFormat.recordMode,
+      recordBytes: editedOptions.current.recordBytes ?? saved?.tarFormat?.recordBytes ?? builtInTarFormat.recordBytes,
+    };
+    // Likewise the device's saved Compression over the built-in values, under the operator's edits.
+    const compression: CompressionOptions = { ...resolveCompression(saved?.compression, defaults.builtinCompression), ...editedCompression.current };
     setForm((current) => ({
       ...current,
       device,
       barcode: "",
       format,
-      mode: format === "tar_pax_v1" ? ArchiveTapeWriteMode.FORMAT : ArchiveTapeWriteMode.UNSPECIFIED,
-      options: { ...saved?.tarWriteOptions, ...editedOptions.current },
+      mode: format === "tar_pax_v1" ? ArchiveWriteMode.FORMAT : ArchiveWriteMode.UNSPECIFIED,
+      options,
+      compression,
     }));
     if (format === "ltfs_v1") void inspectTape(device);
     if (format === "tar_pax_v1") void inspectRaw(device);
@@ -200,7 +240,7 @@ export const useArchiveTape = ({ opening, onError }: { opening: boolean; onError
       setDefaultsError("");
       if (!devices.some((value) => value.device === form.device && !value.busy)) {
         deviceRequest.current++;
-        setForm((value) => ({ ...value, device: "", barcode: "", mode: ArchiveTapeWriteMode.UNSPECIFIED }));
+        setForm((value) => ({ ...value, device: "", barcode: "", mode: ArchiveWriteMode.UNSPECIFIED }));
         resetInspection();
         setRegistered(undefined);
         setDeviceReport(null);
@@ -217,10 +257,10 @@ export const useArchiveTape = ({ opening, onError }: { opening: boolean; onError
     setForm((value) => ({
       ...value,
       format,
-      mode: format === "tar_pax_v1" ? ArchiveTapeWriteMode.FORMAT : ArchiveTapeWriteMode.UNSPECIFIED,
+      mode: format === "tar_pax_v1" ? ArchiveWriteMode.FORMAT : ArchiveWriteMode.UNSPECIFIED,
     }));
     if (format === "ltfs_v1") void inspectTape(form.device, barcode || undefined);
-    else void inspectRaw(form.device, barcode || undefined, ArchiveTapeWriteMode.FORMAT);
+    else void inspectRaw(form.device, barcode || undefined, ArchiveWriteMode.FORMAT);
   };
   const changeBarcode = (value: string) => {
     deviceRequest.current++;
@@ -230,22 +270,34 @@ export const useArchiveTape = ({ opening, onError }: { opening: boolean; onError
     setChecking(false);
     onError("");
     setConfirmation("");
-    setForm((current) => ({ ...current, barcode: value, ...(tar ? {} : { mode: ArchiveTapeWriteMode.UNSPECIFIED }) }));
+    setForm((current) => ({ ...current, barcode: value, ...(tar ? {} : { mode: ArchiveWriteMode.UNSPECIFIED }) }));
   };
   const check = () => (tar ? void inspectRaw(form.device, barcode, form.mode) : void inspectTape(form.device, barcode));
   /** A checked or pending tar barcode is checked again, because the server answers one action. */
-  const changeMode = (mode: ArchiveTapeWriteMode) => {
+  const changeMode = (mode: ArchiveWriteMode) => {
     setForm((value) => ({ ...value, mode }));
     if (tar && barcode && (checkedBarcode === barcode || (checking && checkingBarcode.current === barcode))) void inspectRaw(form.device, barcode, mode);
   };
+  /** Each write chooses its own Compression; the edit stays when another device is selected. */
+  const changeCompression = (compression: CompressionOptions) => {
+    const changed = { ...editedCompression.current };
+    for (const key of ["enabled", "algorithm", "level", "workers"] as const) {
+      if (compression[key] !== form.compression[key]) Object.assign(changed, { [key]: compression[key] });
+    }
+    editedCompression.current = changed;
+    setForm((value) => ({ ...value, compression }));
+  };
   const changeName = (name: string) => setForm((value) => ({ ...value, name }));
-  const changeOptions = (options: TarWriteOptions) => {
+  /** A checked FORMAT barcode is checked again with valid edited options, because the answer covers the options it was given. */
+  const changeOptions = (options: TarFormat) => {
     const changed = { ...editedOptions.current };
     for (const key of ["recordMode", "recordBytes"] as const) {
       if (options[key] !== form.options[key]) Object.assign(changed, { [key]: options[key] });
     }
     editedOptions.current = changed;
     setForm((value) => ({ ...value, options }));
+    const checked = checkedBarcode === barcode || (checking && checkingBarcode.current === barcode);
+    if (tar && formatMode && barcode && checked && !validateConcreteTarFormat(options)) void inspectRaw(form.device, barcode, form.mode, options);
   };
 
   // The opening read publishes devices together with the defaults and Volumes it waits for.
@@ -255,15 +307,13 @@ export const useArchiveTape = ({ opening, onError }: { opening: boolean; onError
   const existing = registered ?? inspected?.media;
   const barcode = form.barcode.trim().toUpperCase();
   const tar = form.format === "tar_pax_v1";
-  const formatMode = form.mode === ArchiveTapeWriteMode.FORMAT;
-  // The server's answer covers the checked barcode and action only; explicit choices override what it inherits.
-  const verdict = deviceReport && checkedBarcode === barcode && checkedMode === form.mode ? deviceReport : null;
-  const inherited = verdict?.resolvedTarOptions;
-  const effectiveOptions: TarWriteOptions = {
-    recordMode: form.options.recordMode ?? inherited?.recordMode,
-    recordBytes: form.options.recordBytes ?? inherited?.recordBytes,
-  };
-  const optionError = validateTarWriteOptions(effectiveOptions);
+  const formatMode = form.mode === ArchiveWriteMode.FORMAT;
+  // The server's answer covers the checked barcode, action and, for FORMAT, record options only.
+  const sameOptions = checkedOptions?.recordMode === form.options.recordMode && checkedOptions?.recordBytes === form.options.recordBytes;
+  const verdict = deviceReport && checkedBarcode === barcode && checkedMode === form.mode && (!formatMode || sameOptions) ? deviceReport : null;
+  const effectiveOptions = form.options;
+  const optionError = validateConcreteTarFormat(effectiveOptions);
+  const compressionIssue = concreteCompressionError(form.compression);
   const writeDetail = verdict && !verdict.writable ? verdict.writeDetail : "";
   const canSubmit =
     !devicesLoading &&
@@ -276,19 +326,24 @@ export const useArchiveTape = ({ opening, onError }: { opening: boolean; onError
         !inspecting &&
         inspected !== null &&
         (inspected.identity === barcode || (formatMode && !existing && !inspected.identity))) &&
-    form.mode !== ArchiveTapeWriteMode.UNSPECIFIED &&
-    (!formatMode || (form.name.trim().length > 0 && confirmation === barcode));
-  const target = () => ({
-    device: form.device,
-    barcode,
-    name: form.name.trim(),
-    mode: form.mode,
-    format: form.format,
-    ...(tar && formatMode ? { tarOptions: { ...form.options, recordMode: effectiveOptions.recordMode } } : {}),
-  });
+    form.mode !== ArchiveWriteMode.UNSPECIFIED &&
+    !compressionIssue &&
+    (!formatMode || confirmation === barcode);
+  // FORMAT states the format; APPEND takes the stored one.
+  const target = (): ArchiveMediaTarget =>
+    ArchiveMediaTarget.create({
+      kind: MediaKind.TAPE,
+      device: form.device,
+      mode: form.mode,
+      identity: barcode,
+      name: form.name.trim(),
+      profile: formatMode ? tapeProfileFor(form.format, tar ? form.options : undefined) : undefined,
+      compression: form.compression,
+    });
 
   return {
     form,
+    defaults,
     devices,
     devicesLoading,
     devicesError,
@@ -316,6 +371,7 @@ export const useArchiveTape = ({ opening, onError }: { opening: boolean; onError
     changeMode,
     changeName,
     changeOptions,
+    changeCompression,
     setConfirmation,
   };
 };

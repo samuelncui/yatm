@@ -19,17 +19,30 @@ Scripts are the environment adaptation boundary: they own LTFS executable paths,
 | `TAPE_DIR` | Per-Job, per-cartridge artifact directory once identity is known; write captured indexes and LTFS diagnostics here. |
 | `OUT` | Output filename for the device-information script's JSON result. |
 
-Device-information scripts write JSON containing `barcode` to `OUT`. The service accepts the
-historical full cartridge label (for example `ABC001L5`), takes its first six characters and normalizes
-the identity to uppercase. Explicit user-supplied Tape identities remain six-character values.
-Successful `{"barcode":""}` output means the cartridge memory barcode is unassigned: FORMAT uses the
+The device-information script (`scripts.read_info`) runs once for each attempt that identifies a
+Tape (Archive, Restore and Media Scan), and its result serves the whole attempt: the Session does not
+run it again. It writes one JSON object to `OUT`. `identity` is the Tape's barcode; the historical
+`barcode` key is accepted as the identity when `identity` is absent, and `identity` wins when both
+are present, so a script that only writes `{"barcode":"ABC001L5"}` works unchanged. The other keys
+report facts YATM shows and never matches on: `type` (such as `LTO-8`), `serial_number`, `label`,
+`format`, `sequential_write` and `capacity_bytes` (an integer, at least 0). Unknown keys are ignored.
+The service accepts the historical full cartridge label (for example `ABC001L5`), takes its first six
+characters and normalizes the identity to uppercase. Explicit user-supplied Tape identities remain
+six-character values. A missing `identity` and `barcode` key is an error.
+Successful output with an empty identity (`{"identity":""}` or `{"barcode":""}`) means the cartridge memory barcode is unassigned: FORMAT uses the
 explicit user-supplied barcode and writes it through the formatting script. APPEND and Restore
 require an existing device identity. An unreadable field or failed probe exits nonzero rather than
 reporting an unassigned barcode. FORMAT still erases existing content regardless of barcode state.
 Check this distinction in customized probes: historical shell pipelines can hide a failed helper
 and return an empty barcode with exit status zero. Preserve local device/helper choices while
-propagating failures; the [bundled probe](../../scripts/readinfo) uses `yatm-lto-info --barcode`, which prints only the
-barcode and exits nonzero when the field is unreadable.
+propagating failures; the [bundled probe](../../scripts/readinfo) uses `yatm-lto-info --json`, which reads the
+cartridge in one drive access and prints the barcode as `identity`, the generation as `type` (`LTO-N`
+from the medium density), the cartridge `serial_number` and `capacity_bytes`, the sum of every partition's maximum capacity (LTFS keeps
+its index on partition 0, so one partition alone understates the cartridge), leaving
+out a fact the cartridge does not report, and exits nonzero when the barcode is unreadable. A cartridge
+without a barcode attribute (absent, or answered with ILLEGAL REQUEST 24h/00h or 20h/00h) prints an empty `identity`. `yatm-lto-info --barcode` still prints only the barcode, and the tool stays a superset of the
+v0.1.x tool: its full report, `--dump`, `--mock` and the `-d` flag remain, because v0.1.x probes parse
+the full report. A configured copy of the script is never replaced; the installer prints its difference from the bundled one.
 Scripts run from the service working directory. Migration resolves literal relative capture options
 from that same directory, independently of `paths.work`; offline backup validation maps this path
 into the preserved installation.
@@ -43,7 +56,7 @@ Choose the bundled mount template that matches the installed LTFS distribution:
 | HPE or older capture-enabled builds using the bare option | [`scripts/mount`](../../scripts/mount) | `-o work_directory="${TAPE_DIR}" -o capture_index` |
 | Current official LTFS using a capture directory | [`scripts/mount.openltfs`](../../scripts/mount.openltfs) | `-o work_directory="${TAPE_DIR}" -o capture_index="${TAPE_DIR}"` |
 
-The mount script must make the current cartridge's captured Index available as `TAPE_DIR/<barcode>.schema`, where `<barcode>` is the mounted cartridge identity. Mount/unmount receive `TAPE_DIR`, not the formatting script's barcode/name inputs. The final Index must describe the completed write before YATM publishes it.
+The mount script must make the current cartridge's captured Index available as `TAPE_DIR/<barcode>.schema`, where `<barcode>` is the mounted cartridge identity. Mount/unmount receive `TAPE_DIR`, not the formatting script's barcode/name inputs. The final Index must describe the completed write before YATM publishes it. Archive needs `capture_index`: it reads that Index after unmount to verify what it wrote and record the extents. A Tape Scan reads it after unmount for the extents of the copies it records, and without it leaves them out. YATM never waits for it after mounting; Restore and Scan list and order files through the mounted filesystem ([LTFS reads](../architecture/tape.md#ltfs-reads)).
 
 Create `TAPE_DIR`, then resolve it to an absolute path before passing LTFS its directory options, so background execution does not reinterpret a relative `paths.work`:
 

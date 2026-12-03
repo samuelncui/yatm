@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
-	"path"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -23,7 +22,6 @@ type ObservedEntry struct {
 	Size         int64
 	Mode         uint32
 	MtimeNS      int64
-	Hash         []byte
 	Signature    []byte
 	TrackingKeys []*FileTrackingKey
 }
@@ -31,7 +29,7 @@ type ObservedEntry struct {
 // Observation states a recorded association as the observation it was published from.
 func (p *FileLocation) Observation() *entity.ObservedEntry {
 	return &entity.ObservedEntry{Path: p.Path, FileId: p.FileID, SizeBytes: p.Size, Mode: p.Mode,
-		MtimeNs: p.MtimeNS, Sha256: p.Hash, Signature: p.Signature}
+		MtimeNs: p.MtimeNS, Signature: p.Signature}
 }
 
 // ObservationManifest supplies a complete validated observation in strict physical path order.
@@ -64,53 +62,45 @@ func importedFileNode(tx *gorm.DB, parentID int64, name string, directory bool) 
 		return nil, fmt.Errorf("imported original component is not valid UTF-8")
 	}
 
-	// Reuse a directory only; every colliding leaf receives a new deterministic name.
-	for suffix := 0; ; suffix++ {
-		candidate := importedFileName(name, directory, suffix)
-		var stored fileRow
-		if err := tx.Where("parent_id = ? AND name = ?", parentID, candidate).Find(&stored).Error; err != nil {
-			return nil, err
+	// Reuse a directory only; every colliding leaf receives the next numbered name.
+	var reused *File
+	candidate, err := entity.ResolveName(name, func(candidate string) (bool, error) {
+		stored, err := storedChild(tx, parentID, candidate)
+		if err != nil || stored == nil {
+			return false, err
 		}
-		if stored.ID != 0 {
-			if directory && stored.Kind == entity.FileKind_FILE_KIND_DIRECTORY {
-				return stored.file(), nil
-			}
-			continue
+		if directory && stored.Kind == entity.FileKind_FILE_KIND_DIRECTORY {
+			reused = stored.file()
+			return false, nil
 		}
-		file := &File{ParentID: parentID, Name: candidate}
-		if !directory {
-			return file, nil
-		}
-		file.Kind = entity.FileKind_FILE_KIND_DIRECTORY
-		file.Mode, file.ModTime = uint32(fs.ModeDir|0755), time.Now()
-		if err := createFileRow(tx, file); err != nil {
-			return nil, err
-		}
+		return true, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if reused != nil {
+		return reused, nil
+	}
+	file := &File{ParentID: parentID, Name: candidate}
+	if !directory {
 		return file, nil
 	}
+	file.Kind = entity.FileKind_FILE_KIND_DIRECTORY
+	file.Mode, file.ModTime = uint32(fs.ModeDir|0755), time.Now()
+	if err := createFileRow(tx, file); err != nil {
+		return nil, err
+	}
+	return file, nil
 }
 
-// importedFileName keeps creation and existing-entry lookup on the same bounded names.
-func importedFileName(name string, directory bool, suffix int) string {
-	if suffix == 0 {
-		return importedNamePrefix(name, 256)
+// storedChild returns the row holding name under parentID, or nil.
+func storedChild(tx *gorm.DB, parentID int64, name string) (*fileRow, error) {
+	var stored fileRow
+	if err := tx.Where("parent_id = ? AND name = ?", parentID, name).Find(&stored).Error; err != nil {
+		return nil, err
 	}
-	extension := ""
-	if !directory {
-		extension = path.Ext(name)
+	if stored.ID == 0 {
+		return nil, nil
 	}
-	marker := fmt.Sprintf(" (%d)", suffix)
-	ext := importedNamePrefix(extension, 256-len(marker))
-	return importedNamePrefix(strings.TrimSuffix(name, extension), 256-len(marker)-len(ext)) + marker + ext
-}
-
-func importedNamePrefix(value string, limit int) string {
-	// Truncate only a newly imported name, at a UTF-8 boundary, to leave room for its suffix.
-	if len(value) <= limit {
-		return value
-	}
-	for limit > 0 && !utf8.RuneStart(value[limit]) {
-		limit--
-	}
-	return value[:limit]
+	return &stored, nil
 }

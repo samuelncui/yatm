@@ -26,7 +26,7 @@ func TestScanReusesRecordedHashOfRenamedOriginal(t *testing.T) {
 	}
 	hash := make([]byte, 32)
 	hash[0] = 7
-	old.Hash, old.Signature = hash, []byte("opaque")
+	old.Signature = testSignature(hash, old.Size)
 	require.NoError(t, f.db.Save(&old).Error)
 	renamed := filepath.Join(source.RootPath, "selected", "renamed")
 	require.NoError(t, os.Rename(filepath.Join(source.RootPath, filepath.FromSlash(old.Path)), renamed))
@@ -37,17 +37,17 @@ func TestScanReusesRecordedHashOfRenamedOriginal(t *testing.T) {
 	require.NoError(t, err)
 	row, err := stage.observation("selected/renamed", info, entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FILL_MISSING)
 	require.NoError(t, err)
-	require.True(t, row.NeedsHash)
+	require.True(t, row.ObservedUnread)
 	require.NoError(t, stage.reuseRelocatedContent(ctx, []*Entry{row}))
-	require.False(t, row.NeedsHash)
-	require.Equal(t, hash, row.SHA256)
-	require.Equal(t, []byte("opaque"), row.Signature)
+	require.False(t, row.ObservedUnread)
+	require.Equal(t, hash, signatureHash(row.ObservedSignature))
+	require.Equal(t, old.Signature, row.ObservedSignature)
 
 	// Changed metadata keeps the read: the same object may hold other content now.
 	row, err = stage.observation("selected/renamed", info, entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FILL_MISSING)
 	require.NoError(t, err)
-	row.MtimeNS++
+	row.ObservedDetail.MtimeNs++
 	require.NoError(t, stage.reuseRelocatedContent(ctx, []*Entry{row}))
-	require.True(t, row.NeedsHash)
-	require.Empty(t, row.SHA256)
+	require.True(t, row.ObservedUnread)
+	require.Empty(t, signatureHash(row.ObservedSignature))
 }

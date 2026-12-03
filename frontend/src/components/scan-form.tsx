@@ -1,6 +1,6 @@
 import { t } from "@lingui/core/macro";
 import { Feedback } from "@/components/feedback";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import {
   Button,
@@ -19,12 +19,16 @@ import {
 } from "@mui/material";
 import Close from "@mui/icons-material/Close";
 import { mediaCli, locationCli, scanJobCli } from "@/api";
-import { FileScope, FileSelection, Location, Media, MediaKind, MediaAccess, PreviewPolicy, ScanJobSpec, ScanResultPolicy, ScanSignaturePolicy } from "@/entity";
+import { FileScope, FileSelection, Location, MediaKind, PreviewPolicy, ScanJobSpec, ScanResultPolicy, ScanSignaturePolicy } from "@/entity";
 import { errorMessage } from "@/tools";
 import { type InitialScan, type ScanOptions } from "./scan-input";
 import { resultForSource } from "./scan-preferences";
-import { LocationSearchSelect, MediaSearchSelect } from "./catalog-search-select";
-import { ImportPositionsDialog, useLibraryAdmission } from "./import-positions-dialog";
+import { LocationSearchSelect } from "./catalog-search-select";
+import { deviceTarget, parseDeviceKey, ScanDeviceSelect, type ScanDevice } from "./scan-device-select";
+import { emptyTapeRead, ScanTapeReadFields, tapeReadComplete, tapeReadProfile, type TapeReadInput } from "./scan-tape-read";
+import { MediaInspectResult, useMediaInspect } from "./media-inspect";
+import { useScriptGroup } from "./script-group-select";
+import { useTapeDevices } from "./use-tape-devices";
 import { PreviewPolicySelect, usePreviewGeneration } from "./preview-policy-select";
 import { ScanSelectionDialog } from "./scan-selection-dialog";
 import { scanSelectionKey, type ScanSelectionEntry } from "./scan-selection";
@@ -34,25 +38,36 @@ import { SettingsSection } from "./settings-page";
 type ScanTarget =
   | { kind: "location"; location: Location | null; partial: boolean; entries: ScanSelectionEntry[] }
   | { kind: "files"; entries: ScanSelectionEntry[] }
-  | { kind: "media"; media: Media | null };
+  // hint is the kind of Media the user started from, before a device is chosen.
+  | { kind: "device"; device: ScanDevice | null; hint?: ScanDevice["kind"] };
 
 const emptyTarget = (kind: ScanTarget["kind"]): ScanTarget => {
   if (kind === "location") return { kind, location: null, partial: false, entries: [] };
-  if (kind === "media") return { kind, media: null };
+  if (kind === "device") return { kind, device: null };
   return { kind, entries: [] };
 };
 
+// The server derives both rules from the Media capabilities: a Tape reads sequentially, so it
+// generates no Previews, and Tapes and Discs keep no signature cache, so they are read completely.
 function previewAvailable(target: ScanTarget) {
-  if (target.kind !== "media") return true;
-  return (
-    !!target.media &&
-    target.media.kind !== MediaKind.TAPE &&
-    [MediaAccess.RANDOM, MediaAccess.CONCURRENT_RANDOM].includes(target.media.capabilities?.read ?? MediaAccess.UNSPECIFIED)
-  );
+  return target.kind !== "device" || target.device?.kind !== "tape";
 }
+const readsCompletely = (target: ScanTarget) => target.kind === "device" && !!target.device && target.device.kind !== "volume";
 
 // All entry points submit through this conversion; labels never become identities.
-export function scanRequest(target: ScanTarget, options: ScanOptions) {
+// `tapeRead` is given only for a Tape the Library has no record of; `scriptGroup` only for a Hard disk.
+export function scanRequest(target: ScanTarget, options: ScanOptions, tapeRead?: TapeReadInput, scriptGroup?: string) {
+  if (target.kind === "device") {
+    const volume = target.device?.kind === "volume";
+    const device = target.device ? deviceTarget(target.device, scriptGroup) : undefined;
+    if (device && target.device?.kind === "tape" && tapeRead) device.profile = tapeReadProfile(tapeRead);
+    return ScanJobSpec.create({
+      target: device,
+      signaturePolicy: volume ? options.signaturePolicy : ScanSignaturePolicy.UNSPECIFIED,
+      previewPolicy: previewAvailable(target) ? options.previewPolicy : PreviewPolicy.NONE,
+      writeSignatureCache: volume ? options.writeSignatureCache : undefined,
+    });
+  }
   const selections = target.kind === "files" || (target.kind === "location" && target.partial) ? target.entries.map((entry) => entry.selection) : [];
   if (target.kind === "location" && !target.partial && target.location) {
     selections.push(
@@ -63,9 +78,8 @@ export function scanRequest(target: ScanTarget, options: ScanOptions) {
     );
   }
   return ScanJobSpec.create({
-    mediaId: target.kind === "media" ? target.media?.id : 0n,
     selections,
-    signaturePolicy: options.resultPolicy === ScanResultPolicy.VERIFY_COPIES ? ScanSignaturePolicy.FORCE_READ : options.signaturePolicy,
+    signaturePolicy: options.signaturePolicy,
     resultPolicy: options.resultPolicy,
     previewPolicy: previewAvailable(target) ? options.previewPolicy : PreviewPolicy.NONE,
     writeSignatureCache: options.writeSignatureCache,
@@ -76,13 +90,20 @@ const removeLabel = (path: string) => t`Remove ${path}`;
 
 export const ScanForm = ({ initial }: { initial: InitialScan }) => {
   const navigate = useNavigate();
-  const [target, setTarget] = useState<ScanTarget>(() => (initial.target.kind === "files" ? initial.target : emptyTarget(initial.target.kind)));
+  const [target, setTarget] = useState<ScanTarget>(() => {
+    const source = initial.target;
+    if (source.kind === "files") return source;
+    if (source.kind === "device") return { kind: "device", device: parseDeviceKey(source.id) };
+    return emptyTarget(source.kind === "media" ? "device" : source.kind);
+  });
   const [options, setOptions] = useState(initial.options);
   const [error, setError] = useState(initial.error);
-  const [loadingTarget, setLoadingTarget] = useState(initial.target.kind !== "files" && !!initial.target.id);
+  const [loadingTarget, setLoadingTarget] = useState((initial.target.kind === "location" || initial.target.kind === "media") && !!initial.target.id);
+  const [tapeRead, setTapeRead] = useState<TapeReadInput>(initial.tapeRead ?? emptyTapeRead);
+  const list = useTapeDevices(t`Could not load devices`, "media");
+  const inspection = useMediaInspect();
   const [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState(false);
-  const admission = useLibraryAdmission(target.kind === "media" ? target.media?.id : undefined);
   const submitting = useRef(false);
   const lookup = useRef<AbortController | null>(null);
   const active = useRef(true);
@@ -94,7 +115,7 @@ export const ScanForm = ({ initial }: { initial: InitialScan }) => {
   }, []);
   useEffect(() => {
     const source = initial.target;
-    if (source.kind === "files" || !source.id) return;
+    if (source.kind === "files" || source.kind === "device" || !source.id) return;
     const controller = new AbortController();
     lookup.current = controller;
     const load = async () => {
@@ -108,11 +129,12 @@ export const ScanForm = ({ initial }: { initial: InitialScan }) => {
       const reply = await mediaCli.list({ param: { oneofKind: "ids", ids: { ids: [BigInt(source.id)] } } }, { abort: controller.signal }).response;
       if (controller.signal.aborted) return;
       const media = reply.media.find((item) => String(item.id) === source.id);
-      if (!media || ![MediaKind.TAPE, MediaKind.VOLUME].includes(media.kind)) {
+      if (!media || ![MediaKind.TAPE, MediaKind.VOLUME, MediaKind.DISC].includes(media.kind)) {
         const mediaID = source.id;
-        throw new Error(t`Media ${mediaID} is no longer available. Choose another Media.`);
+        throw new Error(t`Media ${mediaID} is no longer available. Choose a device.`);
       }
-      setTarget({ kind: "media", media });
+      // A Tape or Disc is read in a drive and a Volume on a Hard disk, which the user chooses.
+      setTarget({ kind: "device", device: null, hint: media.kind === MediaKind.TAPE ? "tape" : media.kind === MediaKind.DISC ? "disc" : "volume" });
     };
     void load()
       .catch((failure) => {
@@ -133,21 +155,53 @@ export const ScanForm = ({ initial }: { initial: InitialScan }) => {
   };
   const update = (patch: Partial<ScanOptions>) => setOptions((current) => ({ ...current, ...patch }));
   const setEntries = (entries: ScanSelectionEntry[]) => {
-    setTarget((current) => (current.kind === "media" ? current : { ...current, entries }));
+    setTarget((current) => (current.kind === "device" ? current : { ...current, entries }));
     setError("");
   };
+  // A Tape drive's loaded cartridge or a Hard disk is inspected when it is chosen. Without a Library
+  // record the user supplies how to read a Tape; with one, nothing more is asked or sent. A Hard disk's
+  // inspection recommends its Script group.
+  const inspectable = target.kind === "device" && target.device && target.device.kind !== "disc" ? target.device : null;
+  const inspectedKind = inspectable?.kind === "volume" ? MediaKind.VOLUME : MediaKind.TAPE;
+  const inspectedDevice = inspectable?.device ?? "";
+  const tapeDevice = inspectable?.kind === "tape" ? inspectedDevice : "";
+  const { inspect, reset: resetInspection } = inspection;
+  const inspectDevice = useCallback(() => void inspect(inspectedKind, inspectedDevice), [inspect, inspectedKind, inspectedDevice]);
+  useEffect(() => {
+    if (inspectedDevice) inspectDevice();
+    else resetInspection();
+  }, [inspectedDevice, inspectDevice, resetInspection]);
+  const inspected = !!tapeDevice && !inspection.loading && !inspection.error && !!inspection.reply;
+  const unrecorded = inspected && !!inspection.reply?.identity && !inspection.reply.media;
+  const scriptGroup = useScriptGroup(list.scriptGroups, inspectable?.kind === "volume" ? inspection.reply?.recommendedScriptGroup : "", initial.scriptGroup);
+  const { reset: resetScriptGroup } = scriptGroup;
+  const chooseDevice = useCallback(
+    (device: ScanDevice) => {
+      setTarget({ kind: "device", device });
+      resetScriptGroup();
+      setError("");
+    },
+    [resetScriptGroup],
+  );
+  const tapeReady = !unrecorded || tapeReadComplete(tapeRead);
   const selectedRange = target.kind === "files" || (target.kind === "location" && target.partial);
-  const entries = target.kind === "media" ? [] : target.entries;
+  const entries = target.kind === "device" ? [] : target.entries;
   const canPreview = previewAvailable(target);
   const generation = usePreviewGeneration();
-  const verifying = options.resultPolicy === ScanResultPolicy.VERIFY_COPIES;
-  // Verification and cache-only reuse never write the cache; the remembered choice stays for other policies.
-  const cacheApplies = !verifying && options.signaturePolicy !== ScanSignaturePolicy.KNOWN_ONLY;
+  const complete = readsCompletely(target);
+  // A complete read of Media without a signature cache, and cache-only reuse, write no cache entry;
+  // the remembered choice stays for other sources.
+  const cacheApplies = !complete && options.signaturePolicy !== ScanSignaturePolicy.KNOWN_ONLY;
   const ready =
     !loadingTarget &&
+    tapeReady &&
     !entries.some((entry) => entry.unavailableReason) &&
     (options.previewPolicy === PreviewPolicy.NONE || (canPreview && generation.available)) &&
-    (target.kind === "media" ? !!target.media : target.kind === "files" ? entries.length > 0 : !!target.location && (!target.partial || entries.length > 0));
+    (target.kind === "device"
+      ? !!target.device && (target.device.kind !== "volume" || !!scriptGroup.value)
+      : target.kind === "files"
+        ? entries.length > 0
+        : !!target.location && (!target.partial || entries.length > 0));
   const priorityLabel = String(initial.priority);
   const entryCount = entries.length;
   const submit = async () => {
@@ -156,7 +210,7 @@ export const ScanForm = ({ initial }: { initial: InitialScan }) => {
     setBusy(true);
     setError("");
     try {
-      const spec = scanRequest(target, options);
+      const spec = scanRequest(target, options, unrecorded ? tapeRead : undefined, scriptGroup.value);
       const reply = await scanJobCli.create({ priority: initial.priority ?? 1n, spec }).response;
       if (!reply.job) throw new Error(t`Job was not returned`);
       if (active.current) navigate(`/jobs/${reply.job.id}`);
@@ -184,7 +238,7 @@ export const ScanForm = ({ initial }: { initial: InitialScan }) => {
           >
             <MenuItem value="location">{t`Location`}</MenuItem>
             <MenuItem value="files">{t`Files`}</MenuItem>
-            <MenuItem value="media">{t`Media`}</MenuItem>
+            <MenuItem value="device">{t`Device`}</MenuItem>
           </TextField>
           {target.kind === "location" && (
             <>
@@ -205,7 +259,22 @@ export const ScanForm = ({ initial }: { initial: InitialScan }) => {
               </TextField>
             </>
           )}
-          {target.kind === "media" && <MediaSearchSelect value={target.media} disabled={busy} onChange={(media) => changeTarget({ kind: "media", media })} />}
+          {target.kind === "device" && !loadingTarget && (
+            <ScanDeviceSelect value={target.device} hint={target.hint} list={list} scriptGroup={scriptGroup} disabled={busy} onChange={chooseDevice} />
+          )}
+          {!!inspectedDevice && (
+            <>
+              <MediaInspectResult reply={inspection.reply} loading={inspection.loading} error={inspection.error} />
+              {inspection.error && (
+                <div>
+                  <Button disabled={busy} onClick={inspectDevice}>
+                    {t`Retry`}
+                  </Button>
+                </div>
+              )}
+              {unrecorded && <ScanTapeReadFields value={tapeRead} disabled={busy} onChange={setTapeRead} />}
+            </>
+          )}
           {loadingTarget && (
             <Stack direction="row" role="status" sx={{ gap: 1, alignItems: "center" }}>
               <CircularProgress size={16} />
@@ -247,51 +316,40 @@ export const ScanForm = ({ initial }: { initial: InitialScan }) => {
               )}
             </>
           )}
-          <TextField
-            select
-            label={t`Results`}
-            helperText={
-              options.resultPolicy === ScanResultPolicy.REPORT_ONLY
-                ? t`Does not publish Library or inventory changes. Selected reads and Preview generation still run.`
-                : undefined
-            }
-            disabled={busy}
-            value={options.resultPolicy}
-            onChange={(event) => update({ resultPolicy: Number(event.target.value) })}
-          >
-            <MenuItem value={ScanResultPolicy.REPORT_ONLY}>{t`View results only`}</MenuItem>
-            {target.kind === "media" ? (
-              [
-                <MenuItem key="inventory" value={ScanResultPolicy.PUBLISH_INVENTORY}>
-                  {t`Update inventory`}
-                </MenuItem>,
-                <MenuItem key="verify" value={ScanResultPolicy.VERIFY_COPIES}>
-                  {t`Check recorded copies`}
-                </MenuItem>,
-              ]
-            ) : (
+          {target.kind === "device" ? (
+            <Typography variant="body2" color="text.secondary">
+              {t`The Scan reads the medium and compares it with the Library. Nothing changes until you review the result and apply it.`}
+            </Typography>
+          ) : (
+            <TextField
+              select
+              label={t`Results`}
+              helperText={
+                options.resultPolicy === ScanResultPolicy.REPORT_ONLY
+                  ? t`Does not publish Library or inventory changes. Selected reads and Preview generation still run.`
+                  : undefined
+              }
+              disabled={busy}
+              value={options.resultPolicy}
+              onChange={(event) => update({ resultPolicy: Number(event.target.value) })}
+            >
+              <MenuItem value={ScanResultPolicy.REPORT_ONLY}>{t`View results only`}</MenuItem>
               <MenuItem value={ScanResultPolicy.PUBLISH_ORIGINALS}>{t`Update Library originals`}</MenuItem>
-            )}
-          </TextField>
+            </TextField>
+          )}
           <PreviewPolicySelect
             generation={generation}
             value={options.previewPolicy}
             disabled={busy || (!canPreview && options.previewPolicy === PreviewPolicy.NONE)}
             onChange={(previewPolicy) => update({ previewPolicy })}
-            helperText={
-              target.kind === "media" && target.media && !canPreview
-                ? target.media.kind === MediaKind.TAPE
-                  ? t`Not supported on Tape`
-                  : t`Previews require random-readable Media`
-                : undefined
-            }
+            helperText={!canPreview ? t`Not supported on Tape` : undefined}
           />
           <SettingsSection
             title={t`Advanced`}
             collapsible
             hasError={!!error}
             description={[
-              verifying || options.signaturePolicy === ScanSignaturePolicy.FORCE_READ
+              complete || options.signaturePolicy === ScanSignaturePolicy.FORCE_READ
                 ? t`Read every file`
                 : options.signaturePolicy === ScanSignaturePolicy.FILL_MISSING
                   ? t`Read new and changed files`
@@ -301,17 +359,23 @@ export const ScanForm = ({ initial }: { initial: InitialScan }) => {
               .filter(Boolean)
               .join(" · ")}
           >
-            <TextField
-              select
-              label={t`Signatures`}
-              value={verifying ? ScanSignaturePolicy.FORCE_READ : options.signaturePolicy}
-              disabled={busy || verifying}
-              onChange={(event) => update({ signaturePolicy: Number(event.target.value) })}
-            >
-              <MenuItem value={ScanSignaturePolicy.KNOWN_ONLY}>{t`Reuse known signatures only`}</MenuItem>
-              <MenuItem value={ScanSignaturePolicy.FILL_MISSING}>{t`Read new and changed files`}</MenuItem>
-              <MenuItem value={ScanSignaturePolicy.FORCE_READ}>{t`Read every file`}</MenuItem>
-            </TextField>
+            {complete ? (
+              <Typography variant="body2" color="text.secondary">
+                {t`Tapes and Discs keep no signature cache, so the Scan reads and checks every file.`}
+              </Typography>
+            ) : (
+              <TextField
+                select
+                label={t`Signatures`}
+                value={options.signaturePolicy}
+                disabled={busy}
+                onChange={(event) => update({ signaturePolicy: Number(event.target.value) })}
+              >
+                <MenuItem value={ScanSignaturePolicy.KNOWN_ONLY}>{t`Reuse known signatures only`}</MenuItem>
+                <MenuItem value={ScanSignaturePolicy.FILL_MISSING}>{t`Read new and changed files`}</MenuItem>
+                <MenuItem value={ScanSignaturePolicy.FORCE_READ}>{t`Read every file`}</MenuItem>
+              </TextField>
+            )}
             <FormControlLabel
               control={
                 <Checkbox
@@ -326,7 +390,7 @@ export const ScanForm = ({ initial }: { initial: InitialScan }) => {
               {t`Stores each read file's signature in an extended attribute so later reads can reuse it. File content is unchanged.`}
             </Typography>
           </SettingsSection>
-          {!verifying && options.signaturePolicy === ScanSignaturePolicy.KNOWN_ONLY && options.previewPolicy !== PreviewPolicy.NONE && (
+          {!complete && options.signaturePolicy === ScanSignaturePolicy.KNOWN_ONLY && options.previewPolicy !== PreviewPolicy.NONE && (
             <Feedback
               severity="info"
               action={
@@ -339,7 +403,7 @@ export const ScanForm = ({ initial }: { initial: InitialScan }) => {
             </Feedback>
           )}
           {!canPreview && options.previewPolicy !== PreviewPolicy.NONE && (
-            <Feedback severity="error">{t`The selected Media cannot generate Previews. Choose different Media or turn Previews off.`}</Feedback>
+            <Feedback severity="error">{t`A Tape cannot generate Previews. Choose another device or turn Previews off.`}</Feedback>
           )}
           {entries.some((entry) => entry.unavailableReason) && (
             <Feedback severity="error">{t`Some selected entries are unavailable. Remove them or select them again before starting.`}</Feedback>
@@ -349,19 +413,8 @@ export const ScanForm = ({ initial }: { initial: InitialScan }) => {
             <Button variant="contained" disabled={busy || !ready} onClick={() => void submit()}>
               {busy ? t`Creating…` : t`Start scan`}
             </Button>
-            {target.kind === "media" && options.resultPolicy === ScanResultPolicy.PUBLISH_INVENTORY && (
-              <>
-                <Button disabled={busy || !target.media || admission.busy || admission.calculating} onClick={admission.ask}>
-                  {t`Add existing inventory to Library`}
-                </Button>
-                <Button disabled={busy || !target.media || admission.busy || admission.calculating} onClick={admission.review}>
-                  {t`Review what will be added`}
-                </Button>
-              </>
-            )}
           </ActionRow>
-          <ImportPositionsDialog admission={admission} name={target.kind === "media" ? target.media?.name : undefined} />
-          {choosing && target.kind !== "media" && (
+          {choosing && target.kind !== "device" && (
             <ScanSelectionDialog
               entries={entries}
               location={target.kind === "location" ? (target.location ?? undefined) : undefined}

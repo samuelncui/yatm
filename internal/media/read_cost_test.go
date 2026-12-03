@@ -54,11 +54,11 @@ var readCostMoves = []struct {
 	{name: "reverse wrap crossing the midpoint seeks", from: 130, to: 180, seek: 50},
 }
 
-func readCostAccess(reads bool, seek, reversal float64, read uint64) ReadAccess {
+func readCostAccess(reads bool, seek, reversal float64, read uint64) readAccess {
 	if reads {
-		return ReadAccess{Features: [3]float64{1}, ReadObjects: read}
+		return readAccess{Features: [3]float64{1}, ReadObjects: read}
 	}
-	return ReadAccess{Features: [3]float64{1, seek / 100, reversal}}
+	return readAccess{Features: [3]float64{1, seek / 100, reversal}}
 }
 
 func TestReadCostModelPositioningTerms(t *testing.T) {
@@ -108,20 +108,20 @@ func TestReadCostModelStreaming(t *testing.T) {
 		for _, test := range []struct {
 			name     string
 			from, to uint64
-			want     ReadAccess
+			want     readAccess
 		}{
-			{name: "streaming at the streaming distance", from: 10, to: 30, want: ReadAccess{ReadObjects: 20}},
-			{name: "same position streams nothing", from: 20, to: 20, want: ReadAccess{}},
-			{name: "beyond the streaming distance is a read-speed locate", from: 10, to: 31, want: ReadAccess{Features: [3]float64{1}, ReadObjects: 21}},
-			{name: "behind never streams", from: 20, to: 10, want: ReadAccess{Features: [3]float64{1, 10 * unit, 1}}},
-			{name: "short move along the target wrap", from: 20, to: 190, want: ReadAccess{Features: [3]float64{1, 10 * unit}}},
-			{name: "motionless wrap change", from: 89, to: 111, want: ReadAccess{Features: [3]float64{1}}},
+			{name: "streaming at the streaming distance", from: 10, to: 30, want: readAccess{ReadObjects: 20}},
+			{name: "same position streams nothing", from: 20, to: 20, want: readAccess{}},
+			{name: "beyond the streaming distance is a read-speed locate", from: 10, to: 31, want: readAccess{Features: [3]float64{1}, ReadObjects: 21}},
+			{name: "behind never streams", from: 20, to: 10, want: readAccess{Features: [3]float64{1, 10 * unit, 1}}},
+			{name: "short move along the target wrap", from: 20, to: 190, want: readAccess{Features: [3]float64{1, 10 * unit}}},
+			{name: "motionless wrap change", from: 89, to: 111, want: readAccess{Features: [3]float64{1}}},
 			{name: "short move against the target wrap", from: 20, to: 170,
-				want: ReadAccess{Features: [3]float64{1, 10 * unit, 1}}},
+				want: readAccess{Features: [3]float64{1, 10 * unit, 1}}},
 			{name: "long move along the target wrap", from: 60, to: 190,
-				want: ReadAccess{Features: [3]float64{1, 50 * unit}}},
+				want: readAccess{Features: [3]float64{1, 50 * unit}}},
 		} {
-			access, known := model.accessFeatures(readModelPosition(test.from), readModelPosition(test.to), ObjectsAhead(readModelPosition(test.from), readModelPosition(test.to)))
+			access, known := model.accessFeatures(readModelPosition(test.from), readModelPosition(test.to), objectsAhead(readModelPosition(test.from), readModelPosition(test.to)))
 			require.True(t, known, test.name)
 			require.Equal(t, test.want.ReadObjects, access.ReadObjects, test.name)
 			require.InDeltaSlice(t, test.want.Features[:], access.Features[:], 1e-12, test.name)
@@ -147,11 +147,11 @@ func TestReadCostModelStreaming(t *testing.T) {
 	profile, _ := readModelFixture()
 	model, err := NewReadCostModel(profile)
 	require.NoError(t, err)
-	access, known := model.accessFeatures(readModelPosition(90), readModelPosition(110), ObjectsAhead(readModelPosition(90), readModelPosition(110)))
+	access, known := model.accessFeatures(readModelPosition(90), readModelPosition(110), objectsAhead(readModelPosition(90), readModelPosition(110)))
 	require.True(t, known)
 	require.False(t, access.Streamed())
-	require.Equal(t, int64(-1), ObjectsAhead(readModelPosition(2), readModelPosition(1)))
-	require.Equal(t, int64(-1), ObjectsAhead(readModelPosition(1), &entity.TapeBytePosition{Partition: 1, LogicalObject: 2}))
+	require.Equal(t, int64(-1), objectsAhead(readModelPosition(2), readModelPosition(1)))
+	require.Equal(t, int64(-1), objectsAhead(readModelPosition(1), &entity.TapeBytePosition{Partition: 1, LogicalObject: 2}))
 }
 
 // readTurnFixture declares three consecutive 100-object wraps with a 150-object streaming distance, 0.01 seconds
@@ -178,10 +178,10 @@ func TestReadCostModelStreamingCrossesWrapTurns(t *testing.T) {
 		from, to uint64
 		turns    float64
 	}{{"within one wrap", 40, 90, 0}, {"across one turn", 90, 110, 1}, {"across two turns", 90, 210, 2}} {
-		access, known := model.accessFeatures(readModelPosition(test.from), readModelPosition(test.to), ObjectsAhead(readModelPosition(test.from), readModelPosition(test.to)))
+		access, known := model.accessFeatures(readModelPosition(test.from), readModelPosition(test.to), objectsAhead(readModelPosition(test.from), readModelPosition(test.to)))
 		require.True(t, known, test.name)
 		require.True(t, access.Streamed(), test.name)
-		require.Equal(t, ReadAccess{Features: [3]float64{2: test.turns}, ReadObjects: test.to - test.from}, access, test.name)
+		require.Equal(t, readAccess{Features: [3]float64{2: test.turns}, ReadObjects: test.to - test.from}, access, test.name)
 		score, known := model.AccessScore(readModelPosition(test.from), readModelPosition(test.to))
 		require.True(t, known, test.name)
 		require.InDelta(t, float64(test.to-test.from)*.01+test.turns*4, score, 1e-12, test.name)
@@ -222,14 +222,14 @@ func TestReadCostModelReadingSecondsPricesWrapTurns(t *testing.T) {
 
 func TestReadAccessReversalOnlyAgainstTargetDirection(t *testing.T) {
 	// A full reversal is added only when the signed distance along the target wrap's direction is negative.
-	from := ReadPoint{Wrap: 0, Direction: ReadWrapForward, Offset: 5000, Span: 10000}
+	from := readPoint{Wrap: 0, Direction: ReadWrapForward, Offset: 5000, Span: 10000}
 	for _, test := range []struct {
 		name   string
 		offset uint64
 		want   float64
 	}{{"against the direction", 4000, 1}, {"motionless", 5000, 0}, {"slightly along", 5050, 0}, {"along", 6000, 0}} {
-		to := ReadPoint{Wrap: 2, Direction: ReadWrapForward, Offset: test.offset, Span: 10000}
-		access, known := ReadAccessFeatures(from, to, -1, 0)
+		to := readPoint{Wrap: 2, Direction: ReadWrapForward, Offset: test.offset, Span: 10000}
+		access, known := readAccessFeatures(from, to, -1, 0)
 		require.True(t, known, test.name)
 		require.InDelta(t, test.want, access.Features[2], 1e-12, test.name)
 	}
@@ -241,7 +241,7 @@ func TestReadCostFeaturesRetainPhysicalFactors(t *testing.T) {
 	model, err := NewReadCostModel(profile)
 	require.NoError(t, err)
 	for _, test := range readCostMoves {
-		access, known := model.accessFeatures(readModelPosition(test.from), readModelPosition(test.to), ObjectsAhead(readModelPosition(test.from), readModelPosition(test.to)))
+		access, known := model.accessFeatures(readModelPosition(test.from), readModelPosition(test.to), objectsAhead(readModelPosition(test.from), readModelPosition(test.to)))
 		require.True(t, known, test.name)
 		want := readCostAccess(test.reads, test.seek, test.reversal, test.read)
 		require.Equal(t, want.ReadObjects, access.ReadObjects, test.name)
@@ -250,7 +250,7 @@ func TestReadCostFeaturesRetainPhysicalFactors(t *testing.T) {
 
 	// A stale map authorizes no features.
 	valid.Store(false)
-	_, known := model.accessFeatures(readModelPosition(20), readModelPosition(270), ObjectsAhead(readModelPosition(20), readModelPosition(270)))
+	_, known := model.accessFeatures(readModelPosition(20), readModelPosition(270), objectsAhead(readModelPosition(20), readModelPosition(270)))
 	require.False(t, known)
 }
 

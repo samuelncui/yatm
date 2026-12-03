@@ -11,6 +11,8 @@ import (
 	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/dataformat"
+	devicepkg "github.com/samuelncui/yatm/internal/device"
+	"github.com/samuelncui/yatm/internal/device/disk"
 	"github.com/samuelncui/yatm/internal/ignore"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/preview"
@@ -77,16 +79,11 @@ func (e *Executor) withJobExecutionSettings(ctx context.Context) (context.Contex
 }
 
 type attempt struct {
-	cancel    context.CancelCauseFunc
-	resources []attemptResource
+	cancel context.CancelCauseFunc
+	// leases are the device leases the attempt holds; the attempt's end releases them.
+	leases    *devicepkg.Leases
 	startedAt time.Time
 	phase     entity.JobPhase
-}
-
-type attemptResource struct {
-	key string
-	// retain keeps a resource held after the attempt ends, for state that needs investigation.
-	retain bool
 }
 
 type jobMutex struct {
@@ -113,12 +110,11 @@ type Executor struct {
 	lib      *library.Library
 	settings *settingspkg.Module
 
-	devices           []string
-	resources         *resourceQueue
-	deviceLock        sync.Mutex
-	deviceKeys        map[string]string
-	deviceUnavailable map[string]string
-	tapeProvider      tapeDeviceProvider
+	tapes            *devicepkg.Tapes
+	discs            *devicepkg.Discs
+	queue            *devicepkg.Queue
+	preparedReadLock sync.Mutex
+	disks            *devicepkg.HardDisks
 
 	runnersLock sync.Mutex
 	runners     map[int64]Runner
@@ -135,18 +131,16 @@ type Executor struct {
 
 	paths    Paths
 	access   []compiledAccessRange
-	scripts  Scripts
 	previews Previewer
-	// Protected by deviceLock; one last prepared observation per configured device, never live I/O state.
+	// Protected by preparedReadLock; one last prepared observation per configured device, never live I/O state.
 	preparedRead map[string]*entity.TapePreparedRead
 }
 
 type Paths struct {
-	Work    string        `yaml:"work"`
-	Access  []AccessRange `yaml:"access"`
-	Source  string        `yaml:"source,omitempty"`
-	Target  string        `yaml:"target,omitempty"`
-	Volumes []string      `yaml:"volumes"`
+	Work   string        `yaml:"work"`
+	Access []AccessRange `yaml:"access"`
+	Source string        `yaml:"source,omitempty"`
+	Target string        `yaml:"target,omitempty"`
 }
 
 type AccessRange struct {
@@ -161,38 +155,39 @@ type compiledAccessRange struct {
 }
 
 type Scripts struct {
-	Encrypt  string `yaml:"encrypt"`
-	Mkfs     string `yaml:"mkfs"`
-	Mount    string `yaml:"mount"`
-	Umount   string `yaml:"umount"`
-	ReadInfo string `yaml:"read_info"`
+	// Tapes are the Tape scripts, which the device layer runs.
+	Tapes devicepkg.TapeScripts
+
+	// Discs are the Disc scripts, which the device layer runs.
+	Discs devicepkg.DiscScripts
+
+	// HardDisks are the Volume's Info script and Script groups, which the device layer runs.
+	HardDisks devicepkg.HardDiskScripts
 }
 
+// UseDiskProvider replaces the provider of the Hard disks a Volume can live on, which defaults to the
+// machine's own. Tests and the Demo use it to offer made-up disks. Call it before the Executor serves.
+func (e *Executor) UseDiskProvider(provider disk.Provider) { e.disks.UseProvider(provider) }
+
 func New(
-	db *gorm.DB, lib *library.Library,
+	db *gorm.DB, lib *library.Library, appSettings *settingspkg.Module,
 	devices []string, paths Paths, scripts Scripts, previews Previewer,
 ) *Executor {
-	// Share the Library-owned Settings module with every attempt admission path.
-	var appSettings *settingspkg.Module
-	if lib != nil {
-		appSettings = lib.Settings()
-	}
 	value := &Executor{
-		db:                db,
-		lib:               lib,
-		settings:          appSettings,
-		devices:           devices,
-		resources:         newResourceQueue(),
-		deviceKeys:        make(map[string]string),
-		deviceUnavailable: make(map[string]string),
-		tapeProvider:      rawTapeProvider{},
-		runners:           make(map[int64]Runner),
-		jobLocks:          make(map[int64]*jobMutex),
-		attempts:          make(map[int64]*attempt),
-		paths:             paths,
-		scripts:           scripts,
-		previews:          previews,
+		db:       db,
+		lib:      lib,
+		settings: appSettings,
+		queue:    devicepkg.NewQueue(),
+		runners:  make(map[int64]Runner),
+		jobLocks: make(map[int64]*jobMutex),
+		attempts: make(map[int64]*attempt),
+		paths:    paths,
+		previews: previews,
 	}
+
+	value.tapes = devicepkg.NewTapes(value.queue, devices, scripts.Tapes, paths.Work)
+	value.discs = devicepkg.NewDiscs(value.queue, nil, scripts.Discs, paths.Work)
+	value.disks = devicepkg.NewHardDisks(value.queue, scripts.HardDisks, paths.Work)
 
 	// Administrator rules are immutable after construction; compile them once.
 	for _, access := range value.AccessRanges() {
@@ -202,10 +197,11 @@ func New(
 }
 
 // NewWithCatalog routes Catalog reads independently of the sole SQLite writer.
-func NewWithCatalog(write, read *gorm.DB, lib *library.Library,
-	devices []string, paths Paths, scripts Scripts, previews Previewer,
+func NewWithCatalog(write, read *gorm.DB, lib *library.Library, appSettings *settingspkg.Module,
+	devices, discDevices []string, paths Paths, scripts Scripts, previews Previewer,
 ) *Executor {
-	value := New(write, lib, devices, paths, scripts, previews)
+	value := New(write, lib, appSettings, devices, paths, scripts, previews)
+	value.discs = devicepkg.NewDiscs(value.queue, discDevices, scripts.Discs, paths.Work)
 	value.reader = read
 	return value
 }
@@ -225,13 +221,13 @@ func (e *Executor) AutoMigrate() error {
 	if err := dataformat.CheckBundles(e.db, e.paths.Work); err != nil {
 		return err
 	}
-	if err := e.db.AutoMigrate(ModelJob, &JobProperty{}); err != nil {
+	if err := e.db.AutoMigrate(ModelJob); err != nil {
 		return err
 	}
 
 	// Continue the published revision sequence; migration already assigns initial revisions.
 	var revision int64
-	if err := e.db.Unscoped().Model(&jobCatalogRow{}).Select("COALESCE(MAX(revision), 0)").Scan(&revision).Error; err != nil {
+	if err := e.db.Unscoped().Model(&jobRow{}).Select("COALESCE(MAX(revision), 0)").Scan(&revision).Error; err != nil {
 		return fmt.Errorf("read current Job revision failed, %w", err)
 	}
 	e.jobRevision = revision
@@ -245,24 +241,10 @@ func (e *Executor) CreateJob(
 	priority int64,
 	initialize func(*gorm.DB) error,
 ) (*Job, error) {
-	return e.createJob(ctx, kind, priority, JobTarget{}, initialize)
+	return e.createJob(ctx, kind, priority, initialize)
 }
 
-// CreateTargetJob captures the immutable navigation target of a resource-scoped Job.
-func (e *Executor) CreateTargetJob(ctx context.Context, kind entity.JobKind, priority int64, target JobTarget, initialize func(*gorm.DB) error) (*Job, error) {
-	// Scan may select a Location, a Media, or multiple resources through its frozen selections; a
-	// Calibration names its device and optionally the Media expected in it.
-	valid := target.LocationID >= 0 && target.MediaID >= 0 && (target.LocationID == 0 || target.MediaID == 0)
-	switch {
-	case valid && kind == entity.JobKind_JOB_KIND_SCAN:
-	case valid && kind == entity.JobKind_JOB_KIND_CALIBRATION && target.LocationID == 0 && target.TargetName != "":
-	default:
-		return nil, fmt.Errorf("Job target does not match its kind")
-	}
-	return e.createJob(ctx, kind, priority, target, initialize)
-}
-
-func (e *Executor) createJob(ctx context.Context, kind entity.JobKind, priority int64, target JobTarget, initialize func(*gorm.DB) error) (_ *Job, rerr error) {
+func (e *Executor) createJob(ctx context.Context, kind entity.JobKind, priority int64, initialize func(*gorm.DB) error) (_ *Job, rerr error) {
 	if priority < 0 {
 		return nil, fmt.Errorf("%w: Job priority must not be negative, value=%d", ErrInvalidRequest, priority)
 	}
@@ -272,13 +254,7 @@ func (e *Executor) createJob(ctx context.Context, kind entity.JobKind, priority 
 	}
 
 	// Allocate the catalog ID before creating the bundle that uses it as its path.
-	row := &jobCatalogRow{
-		ExecutorID:  localExecutorID,
-		TargetName:  target.TargetName,
-		LocationID:  target.LocationID,
-		MediaID:     target.MediaID,
-		CatalogKind: kind,
-	}
+	row := &jobRow{ExecutorID: localExecutorID, Kind: kind}
 	if err := e.db.WithContext(ctx).Create(row).Error; err != nil {
 		return nil, fmt.Errorf("create job catalog failed, %w", err)
 	}
@@ -292,22 +268,9 @@ func (e *Executor) createJob(ctx context.Context, kind entity.JobKind, priority 
 		rerr = errors.Join(rerr, e.cleanupFailedJob(ctx, job.ID))
 	}()
 
-	// Index the primary target before exposing the completed bundle to catalog searches.
-	var properties []JobProperty
-	if target.LocationID > 0 {
-		properties = append(properties, JobProperty{Key: JobPropertyLocation, Value: target.LocationID})
-	}
-	if target.MediaID > 0 {
-		properties = append(properties, JobProperty{Key: JobPropertyMedia, Value: target.MediaID})
-	}
-	if err := e.AddJobProperties(ctx, job.ID, properties...); err != nil {
-		return nil, err
-	}
-
 	// Create the common Job DB before the kind-specific manifest.
 	if err := e.createBundle(ctx, job, &JobRecord{
 		ID:         singletonJobID,
-		Kind:       kind,
 		Status:     entity.JobStatus_JOB_STATUS_PREPARING,
 		Checkpoint: entity.JobStatus_JOB_STATUS_PREPARING,
 		Priority:   priority,
@@ -324,7 +287,7 @@ func (e *Executor) createJob(ctx context.Context, kind entity.JobKind, priority 
 	if err != nil {
 		return nil, err
 	}
-	if err := e.startIndex(job.ID, runner); err != nil {
+	if err := e.startAttempt(job.ID, runner, false, entity.JobStatus_JOB_STATUS_FAILED, runner.Index); err != nil {
 		return nil, err
 	}
 	created.Phase = entity.JobPhase_JOB_PHASE_INDEXING
@@ -332,41 +295,46 @@ func (e *Executor) createJob(ctx context.Context, kind entity.JobKind, priority 
 	return created, nil
 }
 
-func (e *Executor) startIndex(jobID int64, runner Runner) error {
-	// Freeze operator tunables before reserving the attempt or starting its durable clock.
-	indexCtx, cancel := context.WithCancelCause(tools.ShutdownContext)
-	var err error
-	indexCtx, err = e.withJobExecutionSettings(indexCtx)
+// startAttempt freezes the attempt's settings, registers it and runs it asynchronously. Only an
+// attempt that reaches a Device admits the Device settings; failureState is where a failure leaves the Job.
+func (e *Executor) startAttempt(
+	jobID int64, runner Runner, admitDevices bool, failureState entity.JobStatus,
+	run func(context.Context) error,
+) error {
+	// Freeze operator tunables and register the attempt once so duplicate starts fail deterministically.
+	runCtx, cancel := context.WithCancelCause(tools.ShutdownContext)
+	runCtx, err := e.withJobExecutionSettings(runCtx)
+	if err == nil && admitDevices {
+		runCtx, err = e.withDeviceSettings(runCtx)
+	}
 	if err != nil {
 		cancel(context.Canceled)
-		return fmt.Errorf("index job failed, id=%d, %w", jobID, err)
+		return fmt.Errorf("start job failed, id=%d, %w", jobID, err)
 	}
-
-	// Reserve the attempt before recording its durable timing boundary.
 	if err := e.beginAttempt(jobID, cancel); err != nil {
 		cancel(context.Canceled)
-		return fmt.Errorf("index job failed, id=%d, %w", jobID, err)
+		return fmt.Errorf("start job failed, id=%d, %w", jobID, err)
 	}
-	if err := e.startAttemptTiming(indexCtx, jobID); err != nil {
+	if err := e.startAttemptTiming(runCtx, jobID); err != nil {
 		cancel(context.Canceled)
 		e.endAttempt(jobID)
 		runner.Logger().WithError(err).Errorf("start Job attempt timing failed, id=%d", jobID)
 		return err
 	}
 
-	// Include runner cleanup in elapsed time before releasing attempt ownership.
+	// Run asynchronously while keeping shutdown and cancellation observable.
 	tools.Working()
 	go func() {
 		defer tools.Done()
 		defer e.endAttempt(jobID)
 		defer e.finishAttemptTiming(jobID, runner)
 		defer cancel(context.Canceled)
-		err := runner.Index(indexCtx)
-		// Log the failure before publishing FAILED, so a reader that sees the state also finds its cause.
+		err := run(runCtx)
+		// Log the failure before publishing the failure state, so a reader that sees the state also finds its cause.
 		if err != nil {
-			runner.Logger().WithContext(indexCtx).WithError(err).Errorf("job indexing failed, id=%d", jobID)
+			runner.Logger().WithContext(runCtx).WithError(err).Errorf("job attempt failed, id=%d", jobID)
 		}
-		e.recordAttemptResult(indexCtx, jobID, runner, err, entity.JobStatus_JOB_STATUS_FAILED)
+		e.recordAttemptResult(runCtx, jobID, runner, err, failureState)
 	}()
 	return nil
 }
@@ -460,50 +428,13 @@ func (e *Executor) StartJob(
 	if err != nil {
 		return err
 	}
-	// Freeze operator tunables and register the attempt once so duplicate starts fail deterministically.
-	runCtx, cancel := context.WithCancelCause(tools.ShutdownContext)
-	runCtx, err = e.withJobExecutionSettings(runCtx)
-	if err != nil {
-		cancel(context.Canceled)
-		return fmt.Errorf("start job failed, %w", err)
-	}
-	runCtx, err = e.withDeviceSettings(runCtx)
-	if err != nil {
-		cancel(context.Canceled)
-		return fmt.Errorf("start job failed, %w", err)
-	}
-	if err := e.beginAttempt(jobID, cancel); err != nil {
-		cancel(context.Canceled)
-		return fmt.Errorf("start job failed, id=%d, %w", jobID, err)
-	}
-	if err := e.startAttemptTiming(runCtx, jobID); err != nil {
-		cancel(context.Canceled)
-		e.endAttempt(jobID)
-		runner.Logger().WithError(err).Errorf("start Job attempt timing failed, id=%d", jobID)
-		return err
-	}
-
-	// Only Archive and Restore return to Media selection when an admitted Media operation fails.
+	// Archive and Restore return to Media selection, and a Media Scan to its kept result, when an
+	// operation started from READY fails.
 	failureState := entity.JobStatus_JOB_STATUS_FAILED
-	if kind == entity.JobKind_JOB_KIND_ARCHIVE || kind == entity.JobKind_JOB_KIND_RESTORE {
+	if facts, _ := jobFactsOf(kind); facts.ReadyOperations {
 		failureState = entity.JobStatus_JOB_STATUS_READY
 	}
-
-	// Run asynchronously while keeping shutdown and cancellation observable.
-	tools.Working()
-	go func() {
-		defer tools.Done()
-		defer e.endAttempt(jobID)
-		defer e.finishAttemptTiming(jobID, runner)
-		defer cancel(context.Canceled)
-		err := run(runCtx, runner)
-		// Log the failure before publishing the failure state, as indexing does.
-		if err != nil {
-			runner.Logger().WithContext(runCtx).WithError(err).Errorf("job attempt failed, id=%d", jobID)
-		}
-		e.recordAttemptResult(runCtx, jobID, runner, err, failureState)
-	}()
-	return nil
+	return e.startAttempt(jobID, runner, true, failureState, func(ctx context.Context) error { return run(ctx, runner) })
 }
 
 func (e *Executor) Cancel(jobID int64) error {
@@ -546,6 +477,36 @@ func (e *Executor) UseJobRunner(
 		return fmt.Errorf("use job runner failed, id=%d, %w", jobID, err)
 	}
 	return nil
+}
+
+// StartJob starts one asynchronous attempt with the Job's runner of the type its kind registers.
+func StartJob[R Runner](ctx context.Context, e *Executor, jobID int64, kind entity.JobKind, run func(context.Context, R) error) error {
+	return e.StartJob(ctx, jobID, kind, func(ctx context.Context, value Runner) error {
+		runner, err := typedRunner[R](kind, value)
+		if err != nil {
+			return err
+		}
+		return run(ctx, runner)
+	})
+}
+
+// UseJobRunner executes a read with the Job's runner of the type its kind registers.
+func UseJobRunner[R Runner](ctx context.Context, e *Executor, jobID int64, kind entity.JobKind, use func(R) error) error {
+	return e.UseJobRunner(ctx, jobID, kind, func(value Runner) error {
+		runner, err := typedRunner[R](kind, value)
+		if err != nil {
+			return err
+		}
+		return use(runner)
+	})
+}
+
+func typedRunner[R Runner](kind entity.JobKind, value Runner) (R, error) {
+	runner, ok := value.(R)
+	if !ok {
+		return runner, fmt.Errorf("unexpected job runner, kind=%s type=%T", kind, value)
+	}
+	return runner, nil
 }
 
 func (e *Executor) lockJob(jobID int64) func() {
@@ -625,7 +586,7 @@ func (e *Executor) beginAttempt(jobID int64, cancel context.CancelCauseFunc) err
 			return fmt.Errorf("activate Job resources failed, id=%d, %w", jobID, err)
 		}
 	}
-	e.attempts[jobID] = &attempt{cancel: cancel, phase: entity.JobPhase_JOB_PHASE_QUEUED}
+	e.attempts[jobID] = &attempt{cancel: cancel, leases: e.queue.NewLeases(), phase: entity.JobPhase_JOB_PHASE_QUEUED}
 	return nil
 }
 
@@ -646,12 +607,8 @@ func (e *Executor) endAttempt(jobID int64) {
 		}
 	}
 
-	// Release every resource the attempt still holds; retained ones stay unavailable.
-	for _, resource := range current.resources {
-		if !resource.retain {
-			e.resources.release(resource.key)
-		}
-	}
+	// Release every lease the attempt still holds; retained ones stay unavailable.
+	current.leases.Release()
 
 	// Readers and new starts observe settlement only after its final catalog revision exists.
 	if !current.startedAt.IsZero() {
@@ -717,6 +674,9 @@ func (e *Executor) removeRunner(jobID int64) Runner {
 	return runner
 }
 
+// Settings returns the Settings module the Executor was constructed with.
+func (e *Executor) Settings() *settingspkg.Module { return e.settings }
+
 func (e *Executor) Lib() *library.Library {
 	return e.lib
 }
@@ -725,8 +685,9 @@ func (e *Executor) Paths() Paths {
 	return e.paths
 }
 
-func (e *Executor) Scripts() Scripts {
-	return e.scripts
+// Queue is the device lease queue Media sessions share, so a test can hold a device a Job then waits for.
+func (e *Executor) Queue() *devicepkg.Queue {
+	return e.queue
 }
 
 func (e *Executor) Previews() Previewer {

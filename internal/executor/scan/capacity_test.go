@@ -129,5 +129,5 @@ func locationWalkExecutor(t *testing.T, source *library.Location) *executor.Exec
 	root, err := filepath.EvalSymlinks(source.RootPath)
 	require.NoError(t, err)
 	source.RootPath = root
-	return executor.New(nil, nil, nil, executor.Paths{Access: []executor.AccessRange{{Root: root}}}, executor.Scripts{}, nil)
+	return executor.New(nil, nil, nil, nil, executor.Paths{Access: []executor.AccessRange{{Root: root}}}, executor.Scripts{}, nil)
 }

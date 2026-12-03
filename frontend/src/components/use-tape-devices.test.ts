@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { DeviceSummary } from "@/entity";
+import { DeviceKind, DeviceSummary } from "@/entity";
 import { useTapeDevices } from "./use-tape-devices";
 
 const { listDevices } = vi.hoisted(() => ({ listDevices: vi.fn() }));
@@ -65,4 +65,26 @@ it("ignores replies superseded by a newer read or reset", async () => {
   await act(async () => second.finish({ devices: [drive] }));
   expect(await newer).toBeNull();
   expect(result.current).toMatchObject({ devices: null, loading: false, error: "" });
+});
+
+it("lists Disc devices only for a consumer that asks for them", async () => {
+  const disc = DeviceSummary.create({ device: "disc", kind: DeviceKind.DISC });
+  listDevices.mockReturnValue(reply([drive, disc]));
+  const tapeOnly = renderHook(() => useTapeDevices());
+  await act(async () => expect(await tapeOnly.result.current.load()).toEqual([drive]));
+  const withDisc = renderHook(() => useTapeDevices(undefined, "all"));
+  await act(async () => expect(await withDisc.result.current.load()).toEqual([drive, disc]));
+  const discOnly = renderHook(() => useTapeDevices(undefined, "disc"));
+  await act(async () => expect(await discOnly.result.current.load()).toEqual([disc]));
+});
+
+it("lists Hard disks only for a consumer that asks for them", async () => {
+  const hardDisk = DeviceSummary.create({ device: "/dev/disk/by-id/ata-A", kind: DeviceKind.VOLUME });
+  listDevices.mockReturnValue(reply([drive, hardDisk]));
+  for (const kinds of ["tape", "disc", "all"] as const) {
+    const hook = renderHook(() => useTapeDevices(undefined, kinds));
+    await act(async () => expect(await hook.result.current.load()).not.toContain(hardDisk));
+  }
+  const volumeOnly = renderHook(() => useTapeDevices(undefined, "volume"));
+  await act(async () => expect(await volumeOnly.result.current.load()).toEqual([hardDisk]));
 });

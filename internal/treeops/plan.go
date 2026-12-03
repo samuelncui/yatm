@@ -2,11 +2,10 @@ package treeops
 
 import (
 	"context"
-	"errors"
 	"fmt"
-)
 
-var errRetainedFile = errors.New("Trash subtree contains retained Files")
+	"github.com/samuelncui/yatm/entity"
+)
 
 // Prepare freezes every selected root before changing either storage namespace.
 func (e *Engine) Prepare(ctx context.Context, request Request) error {
@@ -149,7 +148,7 @@ func (e *Engine) planRoot(ctx context.Context, root *Root, request Request, dest
 		}
 		if index == len(names)-1 && request.Kind == Move {
 			root.Target = target
-			return e.planMove(ctx, root.ID, root.Source, target, 0)
+			return e.planMove(ctx, root, root.Source, destination, target, 0)
 		}
 		if target.Exists && !target.Directory {
 			return fmt.Errorf("target is not a directory: %q", target.Path)
@@ -166,38 +165,78 @@ func (e *Engine) planRoot(ctx context.Context, root *Root, request Request, dest
 	return nil
 }
 
-func (e *Engine) planMove(ctx context.Context, rootID int64, source, target Node, depth int) error {
-	// Existing leaf names always conflict, including byte-identical content.
-	if target.Exists && (!source.Directory || !target.Directory) {
-		return fmt.Errorf("target already exists: %q", target.Path)
+func (e *Engine) planMove(ctx context.Context, root *Root, source, parent, target Node, depth int) error {
+	// A taken leaf name, even one holding identical content, moves to the next numbered name.
+	rootID := root.ID
+	taken := target.Exists && (!source.Directory || !target.Directory)
+	if !target.Exists {
+		var err error
+		if taken, err = e.reserved(ctx, target.Ref, 0); err != nil {
+			return err
+		}
+	}
+	if taken {
+		var err error
+		if target, err = e.numbered(ctx, parent, target.Name, source.Directory); err != nil {
+			return err
+		}
+		if depth == 0 {
+			root.Target = target
+		}
 	}
 	if !source.Directory {
 		return e.add(ctx, rootID, Move, source, target, false)
 	}
-	if !target.Exists && e.options.NativeMove {
+	if !target.Exists {
 		if err := e.observeTree(ctx, rootID, source, depth); err != nil {
 			return err
 		}
 		return e.add(ctx, rootID, Move, source, target, false)
 	}
 
-	// Directory merging is the same paged algorithm for every provider.
-	if !target.Exists {
-		target.Directory = true
-		if err := e.add(ctx, rootID, Mkdir, Node{}, target, false); err != nil {
-			return err
-		}
-	}
+	// An existing target directory is merged page by page.
 	if err := e.children(ctx, source, depth, func(child Node) error {
 		next, err := e.store.ResolveChild(ctx, target, child.Name, child.Directory)
 		if err != nil {
 			return err
 		}
-		return e.planMove(ctx, rootID, child, next, depth+1)
+		return e.planMove(ctx, root, child, target, next, depth+1)
 	}); err != nil {
 		return err
 	}
 	return e.add(ctx, rootID, RemoveEmpty, source, target, false)
+}
+
+// numbered resolves the first of name and its numbered forms that is free under parent and not the
+// target of a planned step. A directory source also accepts an existing directory, which it merges into.
+func (e *Engine) numbered(ctx context.Context, parent Node, name string, directory bool) (Node, error) {
+	var free Node
+	if _, err := entity.ResolveName(name, func(candidate string) (bool, error) {
+		node, err := e.store.ResolveChild(ctx, parent, candidate, directory)
+		if err != nil {
+			return false, err
+		}
+		if node.Exists {
+			if directory && node.Directory {
+				free = node
+				return false, nil
+			}
+			return true, nil
+		}
+		free = node
+		return e.reserved(ctx, node.Ref, 0)
+	}); err != nil {
+		return Node{}, err
+	}
+	return free, nil
+}
+
+// reserved reports whether a planned step of any root other than except already targets ref; root
+// IDs start at 1, so except 0 matches every root.
+func (e *Engine) reserved(ctx context.Context, ref string, except int64) (bool, error) {
+	var count int64
+	err := e.db.WithContext(ctx).Model(&step{}).Where("root_id <> ? AND check_only = ? AND target_ref = ?", except, false, ref).Count(&count).Error
+	return count != 0, err
 }
 
 func (e *Engine) planDelete(ctx context.Context, rootID int64, source Node, depth int) error {
@@ -209,22 +248,17 @@ func (e *Engine) planDelete(ctx context.Context, rootID int64, source Node, dept
 		return e.add(ctx, rootID, Delete, source, Node{}, false)
 	}
 
-	// Logical deletion detaches one identity; retained files cannot be deleted again.
-	if source.Deletion == Retain {
-		return fmt.Errorf("files in Trash cannot be removed")
+	// Permanent removal is explicit and applies only to entries that may be purged.
+	if (source.Deletion == Purge) != e.options.Purge {
+		if e.options.Purge {
+			return fmt.Errorf("the permanent option applies only to entries inside Trash")
+		}
+		return fmt.Errorf("deleting from Trash is permanent; use the permanent option to delete these entries")
 	}
+
+	// Logical deletion detaches one identity; anything else is removed children first.
 	if source.Deletion == Detach {
 		return e.add(ctx, rootID, Delete, source, Node{}, false)
-	}
-	if source.Deletion == EmptyDirectories {
-		err := e.planEmptyDirectories(ctx, rootID, source, depth)
-		if !errors.Is(err, errRetainedFile) {
-			return err
-		}
-		if err := e.db.WithContext(ctx).Where("root_id = ?", rootID).Delete(&step{}).Error; err != nil {
-			return err
-		}
-		return e.add(ctx, rootID, "", source, Node{}, false)
 	}
 	if source.Directory {
 		if err := e.children(ctx, source, depth, func(child Node) error { return e.planDelete(ctx, rootID, child, depth+1) }); err != nil {
@@ -232,17 +266,6 @@ func (e *Engine) planDelete(ctx context.Context, rootID int64, source Node, dept
 		}
 	}
 	return e.add(ctx, rootID, Delete, source, Node{}, false)
-}
-
-func (e *Engine) planEmptyDirectories(ctx context.Context, rootID int64, source Node, depth int) error {
-	// Files already in Trash are retained; an all-directory subtree may be removed.
-	if !source.Directory {
-		return errRetainedFile
-	}
-	if err := e.children(ctx, source, depth, func(child Node) error { return e.planEmptyDirectories(ctx, rootID, child, depth+1) }); err != nil {
-		return err
-	}
-	return e.add(ctx, rootID, RemoveEmpty, source, Node{}, false)
 }
 
 func (e *Engine) observeTree(ctx context.Context, rootID int64, source Node, depth int) error {
@@ -271,12 +294,11 @@ func (e *Engine) children(ctx context.Context, source Node, depth int, use func(
 func (e *Engine) add(ctx context.Context, rootID int64, kind Kind, source, target Node, checkOnly bool) error {
 	// Reserve complete target slots across roots before any physical mutation begins.
 	if target.Ref != "" && kind != RemoveEmpty {
-		var count int64
-		if err := e.db.WithContext(ctx).Model(&step{}).Where("root_id <> ? AND check_only = ?", rootID, false).
-			Where("target_ref = ?", target.Ref).Count(&count).Error; err != nil {
+		conflict, err := e.reserved(ctx, target.Ref, rootID)
+		if err != nil {
 			return err
 		}
-		if count != 0 {
+		if conflict {
 			return fmt.Errorf("selected targets conflict: %q", target.Path)
 		}
 	}

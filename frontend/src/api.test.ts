@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { convertMedia, convertPositions, MODE_DIR } from "@/api";
-import { Media, MediaAccess, MediaKind, Position, VolumeType } from "@/entity";
+import { Media, MediaAccess, MediaKind, Position } from "@/entity";
+import { tapeProfile } from "@/test/media-profile";
 
 it("keeps original ns for row sorting and converts Media and Position dates only for display", () => {
   const ns = 1_700_000_000_123_999_999n;
@@ -20,22 +21,29 @@ describe("convertMedia", () => {
       identity: "11111111-1111-1111-1111-111111111111",
       name: "Offline Disk",
       capabilities: { read: MediaAccess.CONCURRENT_RANDOM, write: MediaAccess.SEQUENTIAL },
-      profile: { kind: { oneofKind: "volume", volume: { serialNumber: "disk", type: VolumeType.HM_SMR } } },
+      profile: { kind: { oneofKind: "volume", volume: { sequentialWrite: true } } },
     });
     const tape = Media.create({
       id: 2n,
       kind: MediaKind.TAPE,
       identity: "ABC001",
       capabilities: { read: MediaAccess.SEQUENTIAL, write: MediaAccess.SEQUENTIAL },
-      profile: { kind: { oneofKind: "tape", tape: { serialNumber: "", encryption: "key", format: "ltfs_v1" } } },
+      profile: { kind: { oneofKind: "tape", tape: tapeProfile("ltfs_v1", { encryptionKey: "key" }) } },
     });
 
     expect(convertMedia([volume])[0]?.name).toBe("Offline Disk");
-    expect(convertMedia([volume])[0]?.details).toContain("HM-SMR · concurrent random read · sequential write · Mount required");
-    volume.mounted = true;
-    expect(convertMedia([volume])[0]?.details).toContain("HM-SMR · concurrent random read · sequential write · Online");
+    expect(convertMedia([volume])[0]?.details).toContain("HM-SMR · concurrent random read · sequential write · Restore required");
     expect(convertMedia([tape])[0]?.name).toBe("ABC001");
     expect(convertMedia([tape])[0]?.details).toContain("Tape · sequential read · sequential write · Restore required");
+
+    const disc = Media.create({
+      id: 3n,
+      kind: MediaKind.DISC,
+      identity: "disc-digest",
+      capabilities: { read: MediaAccess.RANDOM, write: MediaAccess.SEQUENTIAL },
+      profile: { kind: { oneofKind: "disc", disc: {} }, label: "PHOTOS" },
+    });
+    expect(convertMedia([disc])[0]?.details).toContain("Disc · random read · sequential write · Restore required");
   });
 });
 

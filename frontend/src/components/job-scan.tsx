@@ -5,10 +5,10 @@ import { formattingLocale } from "@/i18n/locale";
 import { dateFromNs } from "@/tools/time";
 import { useCallback, useMemo, useState } from "react";
 import { scanJobCli } from "@/api";
-import { Job, JobStatus, GetScanJobProgressResponse, ScanFinding, ScanPreviewOutcome, ScanChange, ScanEntry } from "@/entity";
+import { Job, JobStatus, GetScanJobProgressResponse, MediaKind, ScanFinding, ScanPreviewOutcome, ScanChange, ScanEntry } from "@/entity";
 import { CancelJobButton, JobProgressCard, isJobRunning } from "@/components/job-progress";
 import { JobResultsDialog, type JobItemView } from "@/components/job-results-dialog";
-import { ReadMediaDialog } from "@/components/read-media-dialog";
+import { ScanApplyDialog } from "@/components/scan-apply-dialog";
 import { useJobProgress } from "@/components/use-job-progress";
 import { JobResultRow, JobResultText } from "@/components/job-file-list-item";
 import type { ProgressRow } from "@/components/job-progress";
@@ -24,26 +24,30 @@ export const ScanCard = ({ job }: { job: Job }) => {
   const rows = useMemo(() => scanExtraRows(scan), [scan]);
   const resultView = useMemo(() => scanResultView(), []);
   const running = isJobRunning(job);
+  // An idle READY Media Scan waits for the user to apply its result.
+  const waiting = job.status === JobStatus.READY && !running && scan.mediaKind !== MediaKind.UNSPECIFIED;
   return (
     <JobProgressCard
       job={job}
       progress={scan.progress ?? null}
       rows={rows}
       onVisibilityChange={setVisible}
-      extras={error && <Feedback severity="error">{error}</Feedback>}
+      extras={
+        <>
+          {error && <Feedback severity="error">{error}</Feedback>}
+          {scan.incomplete && (
+            <Feedback severity="warning">
+              {waiting
+                ? t`The read did not reach every file. The result keeps what it read and can still be applied. The results list each entry it did not reach as Not read.`
+                : t`The read did not reach every file.`}
+            </Feedback>
+          )}
+        </>
+      }
       buttons={
         <>
           {running && <CancelJobButton jobID={job.id} />}
-          {/* A ready Scan whose runner is not working waits for its operator to choose Media. */}
-          {job.status === JobStatus.READY && !running && job.mediaId && (
-            <ReadMediaDialog
-              mediaIDs={[job.mediaId]}
-              operation="scan"
-              onRead={async (target) => {
-                await scanJobCli.readMedia({ id: job.id, target }).response;
-              }}
-            />
-          )}
+          {waiting && <ScanApplyDialog jobID={job.id} scan={scan} />}
           <JobResultsDialog jobId={job.id} title={t`Scan results`} view={resultView} />
         </>
       }
@@ -58,11 +62,13 @@ export const scanExtraRows = (reply: GetScanJobProgressResponse): ProgressRow[] 
   { name: t`Removed`, value: Number(reply.removedCount) },
   ...(
     [
+      ["unreadCount", t`Not read`],
+      ["movedCount", t`Moved`],
       ["matchedCount", t`Checks passed`],
-      ["damagedCount", t`Content mismatch`],
+      ["damagedCount", t`Likely damage`],
       ["missingCount", t`Missing`],
       ["unreadableCount", t`Unreadable`],
-      ["unverifiableCount", t`No baseline`],
+      ["unverifiableCount", t`Content not compared`],
       ["previewsReadyCount", t`Previews ready`],
       ["previewsSkippedCount", t`Previews skipped`],
       ["previewsFailedCount", t`Previews failed`],
@@ -89,23 +95,27 @@ const findingLabels: Record<ScanFinding, MessageDescriptor> = {
   [ScanFinding.UNSPECIFIED]: msg`Not checked`,
   [ScanFinding.NOT_CHECKED]: msg`Not checked`,
   [ScanFinding.MATCH]: msg`Check passed`,
-  [ScanFinding.MISMATCH]: msg`Content mismatch`,
+  [ScanFinding.MISMATCH]: msg`Likely damage`,
   [ScanFinding.MISSING]: msg`Missing`,
   [ScanFinding.UNREADABLE]: msg`Unreadable`,
-  [ScanFinding.UNVERIFIABLE]: msg`No verification baseline`,
+  [ScanFinding.UNVERIFIABLE]: msg`Content not compared`,
 };
-// A not-checked entry reads as what changed about it.
+// An entry reads as what changed about it and, when the read checked it, what the check found.
 const changeLabels: Record<ScanChange, MessageDescriptor> = {
   [ScanChange.UNSPECIFIED]: msg({ message: "unspecified", context: "Scan change" }),
   [ScanChange.ADDED]: msg({ message: "added", context: "Scan change" }),
   [ScanChange.CHANGED]: msg({ message: "changed", context: "Scan change" }),
   [ScanChange.REMOVED]: msg({ message: "removed", context: "Scan change" }),
   [ScanChange.UNCHANGED]: msg({ message: "unchanged", context: "Scan change" }),
+  [ScanChange.MOVED]: msg({ message: "moved", context: "Scan change" }),
 };
 const scanEntryLabel = (entry: ScanEntry) => {
   const previewError = entry.previewError;
+  const notRead = entry.change === ScanChange.UNSPECIFIED && entry.finding === ScanFinding.NOT_CHECKED;
   return [
-    entry.finding !== ScanFinding.NOT_CHECKED ? i18n._(findingLabels[entry.finding]) : i18n._(changeLabels[entry.change]),
+    notRead ? t`Not read` : "",
+    entry.change !== ScanChange.UNSPECIFIED ? i18n._(changeLabels[entry.change]) : "",
+    entry.finding !== ScanFinding.NOT_CHECKED && entry.finding !== ScanFinding.UNSPECIFIED ? i18n._(findingLabels[entry.finding]) : "",
     entry.checkedAtNs ? dateFromNs(entry.checkedAtNs)?.toLocaleString(formattingLocale()) : "",
     entry.preview === ScanPreviewOutcome.READY ? t`Preview ready` : "",
     entry.preview === ScanPreviewOutcome.FAILED ? t`Preview failed: ${previewError}` : "",

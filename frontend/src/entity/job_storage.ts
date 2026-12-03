@@ -10,7 +10,8 @@ import { UnknownFieldHandler } from "@protobuf-ts/runtime";
 import type { PartialMessage } from "@protobuf-ts/runtime";
 import { reflectionMergePartial } from "@protobuf-ts/runtime";
 import { MessageType } from "@protobuf-ts/runtime";
-import { StoragePosition } from "./storage";
+import { PositionHealth } from "./position";
+import { StorageMetadata } from "./storage";
 import { FileSelection } from "./file";
 /**
  * @generated from protobuf message yatm.v1.ArchiveJobSpec
@@ -64,7 +65,8 @@ export interface RestoreJobSpec {
      */
     skipUnmatchedVersions: boolean;
     /**
-     * Unset writes the signature cache onto the Media files this Job reads, where they can hold it.
+     * Unset writes the signature cache onto the files this Job reads from Media that keep one,
+     * Volumes; a Restore never writes it onto a Tape or Disc.
      *
      * @generated from protobuf field: optional bool write_source_signature_cache = 8
      */
@@ -112,6 +114,7 @@ export interface RestoreDestination {
 }
 /**
  * ArchiveManifestFile is stored only in an Archive Job database.
+ * Its size is only in the item's size column.
  *
  * @generated from protobuf message yatm.v1.ArchiveManifestFile
  */
@@ -121,13 +124,35 @@ export interface ArchiveManifestFile {
      */
     sourcePath: string;
     /**
-     * @generated from protobuf field: yatm.v1.ExpectedFile expected = 3
-     */
-    expected?: ExpectedFile;
-    /**
      * @generated from protobuf field: bool library_selected = 4
      */
     librarySelected: boolean;
+    /**
+     * The Library File it archives.
+     *
+     * @generated from protobuf field: int64 file_id = 5
+     */
+    fileId: bigint;
+    /**
+     * The known content, when the original was read before.
+     *
+     * @generated from protobuf field: bytes signature = 6
+     */
+    signature: Uint8Array;
+    /**
+     * @generated from protobuf field: uint32 mode = 7
+     */
+    mode: number;
+    /**
+     * @generated from protobuf field: int64 mtime_ns = 8
+     */
+    mtimeNs: bigint;
+    /**
+     * The Location the original was observed in.
+     *
+     * @generated from protobuf field: int64 original_location_id = 9
+     */
+    originalLocationId: bigint;
 }
 /**
  * ExpectedFile freezes selected content identity without interpreting its signature.
@@ -143,10 +168,6 @@ export interface ExpectedFile {
      * @generated from protobuf field: bytes signature = 2
      */
     signature: Uint8Array;
-    /**
-     * @generated from protobuf field: bytes sha256 = 3
-     */
-    sha256: Uint8Array;
     /**
      * @generated from protobuf field: int64 size_bytes = 4
      */
@@ -189,13 +210,138 @@ export interface ArchiveCopyResult {
      */
     writeTimeNs: bigint;
     /**
-     * @generated from protobuf field: bytes sha256 = 5
+     * Placement on Media; the read order derives from it.
+     *
+     * @generated from protobuf field: yatm.v1.StorageMetadata storage = 6
      */
-    sha256: Uint8Array;
+    storage?: StorageMetadata;
     /**
-     * @generated from protobuf field: yatm.v1.StoragePosition storage = 6
+     * Bytes the copy occupies on Media when YATM compressed it; absent when it is stored as is.
+     *
+     * @generated from protobuf field: optional int64 stored_size_bytes = 7
      */
-    storage?: StoragePosition;
+    storedSizeBytes?: bigint;
+    /**
+     * The signature of the content the verifying read returned.
+     *
+     * @generated from protobuf field: bytes signature = 8
+     */
+    signature: Uint8Array;
+}
+/**
+ * RestoreSelected is the version a Restore Job selected, frozen when the Job is created and stored
+ * in files.selected. Its size is only in the file's size column.
+ *
+ * @generated from protobuf message yatm.v1.RestoreSelected
+ */
+export interface RestoreSelected {
+    /**
+     * @generated from protobuf field: int64 file_version_id = 1
+     */
+    fileVersionId: bigint;
+    /**
+     * The File's parent directory and name when the output is linked back to the Library.
+     *
+     * @generated from protobuf field: int64 parent_id = 2
+     */
+    parentId: bigint;
+    /**
+     * @generated from protobuf field: string name = 3
+     */
+    name: string;
+    /**
+     * Whether the output reconnects the File's original; one selected version per File does.
+     *
+     * @generated from protobuf field: bool reconnect = 4
+     */
+    reconnect: boolean;
+    /**
+     * The logical output path wanted before any collision is resolved.
+     *
+     * @generated from protobuf field: string desired_path = 5
+     */
+    desiredPath: string;
+    /**
+     * @generated from protobuf field: bytes signature = 6
+     */
+    signature: Uint8Array;
+    /**
+     * @generated from protobuf field: uint32 mode = 7
+     */
+    mode: number;
+    /**
+     * @generated from protobuf field: int64 mtime_ns = 8
+     */
+    mtimeNs: bigint;
+}
+/**
+ * RestoreResultDetail is what a Restore output holds and how it ended, stored in files.result_detail.
+ *
+ * @generated from protobuf message yatm.v1.RestoreResultDetail
+ */
+export interface RestoreResultDetail {
+    /**
+     * The signature of the written output.
+     *
+     * @generated from protobuf field: bytes actual_signature = 1
+     */
+    actualSignature: Uint8Array;
+    /**
+     * @generated from protobuf field: int64 actual_size = 2
+     */
+    actualSize: bigint;
+    /**
+     * What went wrong or how the output ended.
+     *
+     * @generated from protobuf field: string message = 3
+     */
+    message: string;
+    /**
+     * The Library File the output was linked to.
+     *
+     * @generated from protobuf field: int64 result_file_id = 4
+     */
+    resultFileId: bigint;
+}
+/**
+ * RestoreCopyPlacement is where a Restore candidate sits on its Media, stored in copies.placement_detail.
+ *
+ * @generated from protobuf message yatm.v1.RestoreCopyPlacement
+ */
+export interface RestoreCopyPlacement {
+    /**
+     * The Library copy the row was frozen from.
+     *
+     * @generated from protobuf field: int64 position_id = 1
+     */
+    positionId: bigint;
+    /**
+     * The read order derives from it.
+     *
+     * @generated from protobuf field: yatm.v1.StorageMetadata storage_metadata = 2
+     */
+    storageMetadata?: StorageMetadata;
+    /**
+     * Bytes the copy occupies on Media when YATM compressed it; absent when it is stored as is.
+     *
+     * @generated from protobuf field: optional int64 stored_size = 3
+     */
+    storedSize?: bigint;
+}
+/**
+ * RestoreCopyHealth is what reading a Restore candidate showed, stored in copies.health_detail.
+ *
+ * @generated from protobuf message yatm.v1.RestoreCopyHealth
+ */
+export interface RestoreCopyHealth {
+    /**
+     * @generated from protobuf field: yatm.v1.PositionHealth status = 1
+     */
+    status: PositionHealth;
+    /**
+     * @generated from protobuf field: int64 checked_at_ns = 2
+     */
+    checkedAtNs: bigint;
 }
 /**
  * @generated from protobuf enum yatm.v1.PreviewPolicy
@@ -217,6 +363,35 @@ export enum PreviewPolicy {
      * @generated from protobuf enum value: PREVIEW_POLICY_REGENERATE_ALL = 3;
      */
     REGENERATE_ALL = 3
+}
+/**
+ * RestoreOutputStage is how far a Restore output got, stored in files.output_stage.
+ *
+ * @generated from protobuf enum yatm.v1.RestoreOutputStage
+ */
+export enum RestoreOutputStage {
+    /**
+     * @generated from protobuf enum value: RESTORE_OUTPUT_STAGE_UNSPECIFIED = 0;
+     */
+    UNSPECIFIED = 0,
+    /**
+     * No complete bytes are recorded.
+     *
+     * @generated from protobuf enum value: RESTORE_OUTPUT_STAGE_PENDING = 1;
+     */
+    PENDING = 1,
+    /**
+     * Complete bytes are written and verified; the Media they came from is not yet finalized.
+     *
+     * @generated from protobuf enum value: RESTORE_OUTPUT_STAGE_READY = 2;
+     */
+    READY = 2,
+    /**
+     * The Media finalized, so the output may be published to the Library.
+     *
+     * @generated from protobuf enum value: RESTORE_OUTPUT_STAGE_FINALIZED = 3;
+     */
+    FINALIZED = 3
 }
 // @generated message type with reflection information, may provide speed optimized methods
 class ArchiveJobSpec$Type extends MessageType<ArchiveJobSpec> {
@@ -508,14 +683,23 @@ class ArchiveManifestFile$Type extends MessageType<ArchiveManifestFile> {
     constructor() {
         super("yatm.v1.ArchiveManifestFile", [
             { no: 1, name: "source_path", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 3, name: "expected", kind: "message", T: () => ExpectedFile },
-            { no: 4, name: "library_selected", kind: "scalar", T: 8 /*ScalarType.BOOL*/ }
+            { no: 4, name: "library_selected", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
+            { no: 5, name: "file_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 6, name: "signature", kind: "scalar", T: 12 /*ScalarType.BYTES*/ },
+            { no: 7, name: "mode", kind: "scalar", T: 13 /*ScalarType.UINT32*/ },
+            { no: 8, name: "mtime_ns", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 9, name: "original_location_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
         ]);
     }
     create(value?: PartialMessage<ArchiveManifestFile>): ArchiveManifestFile {
         const message = globalThis.Object.create((this.messagePrototype!));
         message.sourcePath = "";
         message.librarySelected = false;
+        message.fileId = 0n;
+        message.signature = new Uint8Array(0);
+        message.mode = 0;
+        message.mtimeNs = 0n;
+        message.originalLocationId = 0n;
         if (value !== undefined)
             reflectionMergePartial<ArchiveManifestFile>(this, message, value);
         return message;
@@ -528,11 +712,23 @@ class ArchiveManifestFile$Type extends MessageType<ArchiveManifestFile> {
                 case /* string source_path */ 1:
                     message.sourcePath = reader.string();
                     break;
-                case /* yatm.v1.ExpectedFile expected */ 3:
-                    message.expected = ExpectedFile.internalBinaryRead(reader, reader.uint32(), options, message.expected);
-                    break;
                 case /* bool library_selected */ 4:
                     message.librarySelected = reader.bool();
+                    break;
+                case /* int64 file_id */ 5:
+                    message.fileId = reader.int64().toBigInt();
+                    break;
+                case /* bytes signature */ 6:
+                    message.signature = reader.bytes();
+                    break;
+                case /* uint32 mode */ 7:
+                    message.mode = reader.uint32();
+                    break;
+                case /* int64 mtime_ns */ 8:
+                    message.mtimeNs = reader.int64().toBigInt();
+                    break;
+                case /* int64 original_location_id */ 9:
+                    message.originalLocationId = reader.int64().toBigInt();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -549,12 +745,24 @@ class ArchiveManifestFile$Type extends MessageType<ArchiveManifestFile> {
         /* string source_path = 1; */
         if (message.sourcePath !== "")
             writer.tag(1, WireType.LengthDelimited).string(message.sourcePath);
-        /* yatm.v1.ExpectedFile expected = 3; */
-        if (message.expected)
-            ExpectedFile.internalBinaryWrite(message.expected, writer.tag(3, WireType.LengthDelimited).fork(), options).join();
         /* bool library_selected = 4; */
         if (message.librarySelected !== false)
             writer.tag(4, WireType.Varint).bool(message.librarySelected);
+        /* int64 file_id = 5; */
+        if (message.fileId !== 0n)
+            writer.tag(5, WireType.Varint).int64(message.fileId);
+        /* bytes signature = 6; */
+        if (message.signature.length)
+            writer.tag(6, WireType.LengthDelimited).bytes(message.signature);
+        /* uint32 mode = 7; */
+        if (message.mode !== 0)
+            writer.tag(7, WireType.Varint).uint32(message.mode);
+        /* int64 mtime_ns = 8; */
+        if (message.mtimeNs !== 0n)
+            writer.tag(8, WireType.Varint).int64(message.mtimeNs);
+        /* int64 original_location_id = 9; */
+        if (message.originalLocationId !== 0n)
+            writer.tag(9, WireType.Varint).int64(message.originalLocationId);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -571,7 +779,6 @@ class ExpectedFile$Type extends MessageType<ExpectedFile> {
         super("yatm.v1.ExpectedFile", [
             { no: 1, name: "file_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 2, name: "signature", kind: "scalar", T: 12 /*ScalarType.BYTES*/ },
-            { no: 3, name: "sha256", kind: "scalar", T: 12 /*ScalarType.BYTES*/ },
             { no: 4, name: "size_bytes", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 6, name: "mode", kind: "scalar", T: 13 /*ScalarType.UINT32*/ },
             { no: 7, name: "mtime_ns", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
@@ -582,7 +789,6 @@ class ExpectedFile$Type extends MessageType<ExpectedFile> {
         const message = globalThis.Object.create((this.messagePrototype!));
         message.fileId = 0n;
         message.signature = new Uint8Array(0);
-        message.sha256 = new Uint8Array(0);
         message.sizeBytes = 0n;
         message.mode = 0;
         message.mtimeNs = 0n;
@@ -601,9 +807,6 @@ class ExpectedFile$Type extends MessageType<ExpectedFile> {
                     break;
                 case /* bytes signature */ 2:
                     message.signature = reader.bytes();
-                    break;
-                case /* bytes sha256 */ 3:
-                    message.sha256 = reader.bytes();
                     break;
                 case /* int64 size_bytes */ 4:
                     message.sizeBytes = reader.int64().toBigInt();
@@ -635,9 +838,6 @@ class ExpectedFile$Type extends MessageType<ExpectedFile> {
         /* bytes signature = 2; */
         if (message.signature.length)
             writer.tag(2, WireType.LengthDelimited).bytes(message.signature);
-        /* bytes sha256 = 3; */
-        if (message.sha256.length)
-            writer.tag(3, WireType.LengthDelimited).bytes(message.sha256);
         /* int64 size_bytes = 4; */
         if (message.sizeBytes !== 0n)
             writer.tag(4, WireType.Varint).int64(message.sizeBytes);
@@ -668,8 +868,9 @@ class ArchiveCopyResult$Type extends MessageType<ArchiveCopyResult> {
             { no: 2, name: "mode", kind: "scalar", T: 13 /*ScalarType.UINT32*/ },
             { no: 3, name: "mod_time_ns", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 4, name: "write_time_ns", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 5, name: "sha256", kind: "scalar", T: 12 /*ScalarType.BYTES*/ },
-            { no: 6, name: "storage", kind: "message", T: () => StoragePosition }
+            { no: 6, name: "storage", kind: "message", T: () => StorageMetadata },
+            { no: 7, name: "stored_size_bytes", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 8, name: "signature", kind: "scalar", T: 12 /*ScalarType.BYTES*/ }
         ]);
     }
     create(value?: PartialMessage<ArchiveCopyResult>): ArchiveCopyResult {
@@ -678,7 +879,7 @@ class ArchiveCopyResult$Type extends MessageType<ArchiveCopyResult> {
         message.mode = 0;
         message.modTimeNs = 0n;
         message.writeTimeNs = 0n;
-        message.sha256 = new Uint8Array(0);
+        message.signature = new Uint8Array(0);
         if (value !== undefined)
             reflectionMergePartial<ArchiveCopyResult>(this, message, value);
         return message;
@@ -700,11 +901,14 @@ class ArchiveCopyResult$Type extends MessageType<ArchiveCopyResult> {
                 case /* int64 write_time_ns */ 4:
                     message.writeTimeNs = reader.int64().toBigInt();
                     break;
-                case /* bytes sha256 */ 5:
-                    message.sha256 = reader.bytes();
+                case /* yatm.v1.StorageMetadata storage */ 6:
+                    message.storage = StorageMetadata.internalBinaryRead(reader, reader.uint32(), options, message.storage);
                     break;
-                case /* yatm.v1.StoragePosition storage */ 6:
-                    message.storage = StoragePosition.internalBinaryRead(reader, reader.uint32(), options, message.storage);
+                case /* optional int64 stored_size_bytes */ 7:
+                    message.storedSizeBytes = reader.int64().toBigInt();
+                    break;
+                case /* bytes signature */ 8:
+                    message.signature = reader.bytes();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -730,12 +934,15 @@ class ArchiveCopyResult$Type extends MessageType<ArchiveCopyResult> {
         /* int64 write_time_ns = 4; */
         if (message.writeTimeNs !== 0n)
             writer.tag(4, WireType.Varint).int64(message.writeTimeNs);
-        /* bytes sha256 = 5; */
-        if (message.sha256.length)
-            writer.tag(5, WireType.LengthDelimited).bytes(message.sha256);
-        /* yatm.v1.StoragePosition storage = 6; */
+        /* yatm.v1.StorageMetadata storage = 6; */
         if (message.storage)
-            StoragePosition.internalBinaryWrite(message.storage, writer.tag(6, WireType.LengthDelimited).fork(), options).join();
+            StorageMetadata.internalBinaryWrite(message.storage, writer.tag(6, WireType.LengthDelimited).fork(), options).join();
+        /* optional int64 stored_size_bytes = 7; */
+        if (message.storedSizeBytes !== undefined)
+            writer.tag(7, WireType.Varint).int64(message.storedSizeBytes);
+        /* bytes signature = 8; */
+        if (message.signature.length)
+            writer.tag(8, WireType.LengthDelimited).bytes(message.signature);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -746,3 +953,293 @@ class ArchiveCopyResult$Type extends MessageType<ArchiveCopyResult> {
  * @generated MessageType for protobuf message yatm.v1.ArchiveCopyResult
  */
 export const ArchiveCopyResult = new ArchiveCopyResult$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class RestoreSelected$Type extends MessageType<RestoreSelected> {
+    constructor() {
+        super("yatm.v1.RestoreSelected", [
+            { no: 1, name: "file_version_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 2, name: "parent_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 3, name: "name", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 4, name: "reconnect", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
+            { no: 5, name: "desired_path", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 6, name: "signature", kind: "scalar", T: 12 /*ScalarType.BYTES*/ },
+            { no: 7, name: "mode", kind: "scalar", T: 13 /*ScalarType.UINT32*/ },
+            { no: 8, name: "mtime_ns", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
+        ]);
+    }
+    create(value?: PartialMessage<RestoreSelected>): RestoreSelected {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.fileVersionId = 0n;
+        message.parentId = 0n;
+        message.name = "";
+        message.reconnect = false;
+        message.desiredPath = "";
+        message.signature = new Uint8Array(0);
+        message.mode = 0;
+        message.mtimeNs = 0n;
+        if (value !== undefined)
+            reflectionMergePartial<RestoreSelected>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: RestoreSelected): RestoreSelected {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* int64 file_version_id */ 1:
+                    message.fileVersionId = reader.int64().toBigInt();
+                    break;
+                case /* int64 parent_id */ 2:
+                    message.parentId = reader.int64().toBigInt();
+                    break;
+                case /* string name */ 3:
+                    message.name = reader.string();
+                    break;
+                case /* bool reconnect */ 4:
+                    message.reconnect = reader.bool();
+                    break;
+                case /* string desired_path */ 5:
+                    message.desiredPath = reader.string();
+                    break;
+                case /* bytes signature */ 6:
+                    message.signature = reader.bytes();
+                    break;
+                case /* uint32 mode */ 7:
+                    message.mode = reader.uint32();
+                    break;
+                case /* int64 mtime_ns */ 8:
+                    message.mtimeNs = reader.int64().toBigInt();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: RestoreSelected, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* int64 file_version_id = 1; */
+        if (message.fileVersionId !== 0n)
+            writer.tag(1, WireType.Varint).int64(message.fileVersionId);
+        /* int64 parent_id = 2; */
+        if (message.parentId !== 0n)
+            writer.tag(2, WireType.Varint).int64(message.parentId);
+        /* string name = 3; */
+        if (message.name !== "")
+            writer.tag(3, WireType.LengthDelimited).string(message.name);
+        /* bool reconnect = 4; */
+        if (message.reconnect !== false)
+            writer.tag(4, WireType.Varint).bool(message.reconnect);
+        /* string desired_path = 5; */
+        if (message.desiredPath !== "")
+            writer.tag(5, WireType.LengthDelimited).string(message.desiredPath);
+        /* bytes signature = 6; */
+        if (message.signature.length)
+            writer.tag(6, WireType.LengthDelimited).bytes(message.signature);
+        /* uint32 mode = 7; */
+        if (message.mode !== 0)
+            writer.tag(7, WireType.Varint).uint32(message.mode);
+        /* int64 mtime_ns = 8; */
+        if (message.mtimeNs !== 0n)
+            writer.tag(8, WireType.Varint).int64(message.mtimeNs);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.RestoreSelected
+ */
+export const RestoreSelected = new RestoreSelected$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class RestoreResultDetail$Type extends MessageType<RestoreResultDetail> {
+    constructor() {
+        super("yatm.v1.RestoreResultDetail", [
+            { no: 1, name: "actual_signature", kind: "scalar", T: 12 /*ScalarType.BYTES*/ },
+            { no: 2, name: "actual_size", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 3, name: "message", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 4, name: "result_file_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
+        ]);
+    }
+    create(value?: PartialMessage<RestoreResultDetail>): RestoreResultDetail {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.actualSignature = new Uint8Array(0);
+        message.actualSize = 0n;
+        message.message = "";
+        message.resultFileId = 0n;
+        if (value !== undefined)
+            reflectionMergePartial<RestoreResultDetail>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: RestoreResultDetail): RestoreResultDetail {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* bytes actual_signature */ 1:
+                    message.actualSignature = reader.bytes();
+                    break;
+                case /* int64 actual_size */ 2:
+                    message.actualSize = reader.int64().toBigInt();
+                    break;
+                case /* string message */ 3:
+                    message.message = reader.string();
+                    break;
+                case /* int64 result_file_id */ 4:
+                    message.resultFileId = reader.int64().toBigInt();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: RestoreResultDetail, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* bytes actual_signature = 1; */
+        if (message.actualSignature.length)
+            writer.tag(1, WireType.LengthDelimited).bytes(message.actualSignature);
+        /* int64 actual_size = 2; */
+        if (message.actualSize !== 0n)
+            writer.tag(2, WireType.Varint).int64(message.actualSize);
+        /* string message = 3; */
+        if (message.message !== "")
+            writer.tag(3, WireType.LengthDelimited).string(message.message);
+        /* int64 result_file_id = 4; */
+        if (message.resultFileId !== 0n)
+            writer.tag(4, WireType.Varint).int64(message.resultFileId);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.RestoreResultDetail
+ */
+export const RestoreResultDetail = new RestoreResultDetail$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class RestoreCopyPlacement$Type extends MessageType<RestoreCopyPlacement> {
+    constructor() {
+        super("yatm.v1.RestoreCopyPlacement", [
+            { no: 1, name: "position_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 2, name: "storage_metadata", kind: "message", T: () => StorageMetadata },
+            { no: 3, name: "stored_size", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
+        ]);
+    }
+    create(value?: PartialMessage<RestoreCopyPlacement>): RestoreCopyPlacement {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.positionId = 0n;
+        if (value !== undefined)
+            reflectionMergePartial<RestoreCopyPlacement>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: RestoreCopyPlacement): RestoreCopyPlacement {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* int64 position_id */ 1:
+                    message.positionId = reader.int64().toBigInt();
+                    break;
+                case /* yatm.v1.StorageMetadata storage_metadata */ 2:
+                    message.storageMetadata = StorageMetadata.internalBinaryRead(reader, reader.uint32(), options, message.storageMetadata);
+                    break;
+                case /* optional int64 stored_size */ 3:
+                    message.storedSize = reader.int64().toBigInt();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: RestoreCopyPlacement, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* int64 position_id = 1; */
+        if (message.positionId !== 0n)
+            writer.tag(1, WireType.Varint).int64(message.positionId);
+        /* yatm.v1.StorageMetadata storage_metadata = 2; */
+        if (message.storageMetadata)
+            StorageMetadata.internalBinaryWrite(message.storageMetadata, writer.tag(2, WireType.LengthDelimited).fork(), options).join();
+        /* optional int64 stored_size = 3; */
+        if (message.storedSize !== undefined)
+            writer.tag(3, WireType.Varint).int64(message.storedSize);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.RestoreCopyPlacement
+ */
+export const RestoreCopyPlacement = new RestoreCopyPlacement$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class RestoreCopyHealth$Type extends MessageType<RestoreCopyHealth> {
+    constructor() {
+        super("yatm.v1.RestoreCopyHealth", [
+            { no: 1, name: "status", kind: "enum", T: () => ["yatm.v1.PositionHealth", PositionHealth, "POSITION_HEALTH_"] },
+            { no: 2, name: "checked_at_ns", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
+        ]);
+    }
+    create(value?: PartialMessage<RestoreCopyHealth>): RestoreCopyHealth {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.status = 0;
+        message.checkedAtNs = 0n;
+        if (value !== undefined)
+            reflectionMergePartial<RestoreCopyHealth>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: RestoreCopyHealth): RestoreCopyHealth {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* yatm.v1.PositionHealth status */ 1:
+                    message.status = reader.int32();
+                    break;
+                case /* int64 checked_at_ns */ 2:
+                    message.checkedAtNs = reader.int64().toBigInt();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: RestoreCopyHealth, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* yatm.v1.PositionHealth status = 1; */
+        if (message.status !== 0)
+            writer.tag(1, WireType.Varint).int32(message.status);
+        /* int64 checked_at_ns = 2; */
+        if (message.checkedAtNs !== 0n)
+            writer.tag(2, WireType.Varint).int64(message.checkedAtNs);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.RestoreCopyHealth
+ */
+export const RestoreCopyHealth = new RestoreCopyHealth$Type();

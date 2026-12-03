@@ -26,9 +26,9 @@ func TestJobNanosecondsRoundTrip(t *testing.T) {
 	sqlite := db.Dialector.Name() == "sqlite"
 	require.NoError(t, db.AutoMigrate(ModelJob))
 	for i, stamp := range []int64{math.MinInt64, math.MaxInt64} {
-		row := &jobCatalogRow{ID: int64(i + 1), CreatedAtNS: stamp, UpdatedAtNS: stamp, DeletedAtNS: soft_delete.DeletedAt(math.MaxInt64)}
+		row := &jobRow{ID: int64(i + 1), CreatedAtNS: stamp, UpdatedAtNS: stamp, DeletedAtNS: soft_delete.DeletedAt(math.MaxInt64)}
 		require.NoError(t, db.Create(row).Error)
-		var stored jobCatalogRow
+		var stored jobRow
 		require.NoError(t, db.Unscoped().First(&stored, row.ID).Error)
 		require.Equal(t, stamp, stored.CreatedAtNS)
 		require.Equal(t, stamp, stored.UpdatedAtNS)

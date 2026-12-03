@@ -3,12 +3,15 @@ package executor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/dataformat"
 	"github.com/samuelncui/yatm/internal/resource"
 	"github.com/stretchr/testify/assert"
@@ -30,25 +33,6 @@ func TestUtil_DB(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, db)
 	require.NoError(t, resource.CloseDB(db))
-}
-
-func TestUtil_Key(t *testing.T) {
-	tempDir := t.TempDir()
-	exe := &Executor{paths: Paths{Work: tempDir}}
-
-	enc, keyPath, recycle, err := exe.NewKey()
-	assert.NoError(t, err)
-	assert.NotEmpty(t, enc)
-	assert.NotEmpty(t, keyPath)
-
-	cmd := exe.MakeEncryptCmd(context.Background(), "/dev/nst0", keyPath, "BARCODE", "NAME")
-	assert.NotNil(t, cmd)
-
-	keyPath2, recycle2, err := exe.RestoreKey("v1:test")
-	assert.NoError(t, err)
-	assert.NotEmpty(t, keyPath2)
-	recycle2()
-	recycle()
 }
 
 func TestUtil_Log(t *testing.T) {
@@ -101,21 +85,61 @@ func TestUtil_Progress(t *testing.T) {
 	})
 }
 
-func TestWriteReport(t *testing.T) {
-	// Create an otherwise empty Job root for report publication.
+func TestEnsureTapeWorkPath(t *testing.T) {
+	// The per-Tape directory takes the normalized barcode.
 	ctx := context.Background()
 	exe := &Executor{paths: Paths{Work: t.TempDir()}}
 	require.NoError(t, os.MkdirAll(path.Join(exe.paths.Work, "jobs", "1"), 0o755))
-
-	// Publish the report under its normalized per-Tape path.
-	expected := []byte(`{"tape":"ABC001"}`)
-	require.NoError(t, exe.WriteReport(ctx, 1, " abc001 ", expected))
-	actual, err := os.ReadFile(path.Join(exe.paths.Work, "jobs", "1", "tapes", "ABC001", "yatm-report.json"))
+	dir, err := exe.EnsureTapeWorkPath(ctx, 1, " abc001 ")
 	require.NoError(t, err)
-	require.Equal(t, expected, actual)
+	require.Equal(t, path.Join(exe.paths.Work, "jobs", "1", "tapes", "ABC001"), dir)
 
 	// Barcodes cannot escape the per-Job tapes directory.
 	for _, barcode := range []string{"", ".", "../ABC001", "A/B", "ABC-01", "ABC0017"} {
-		require.Error(t, exe.WriteReport(ctx, 1, barcode, expected))
+		_, err := exe.EnsureTapeWorkPath(ctx, 1, barcode)
+		require.Error(t, err)
 	}
+}
+
+func TestAppendMediaRecord(t *testing.T) {
+	// Each call appends exactly one line and leaves the earlier ones intact.
+	file := path.Join(t.TempDir(), "media.jsonl")
+	require.NoError(t, appendMediaRecord(file, MediaRecord{
+		Operation: "archive", Kind: entity.MediaKind_MEDIA_KIND_TAPE, Device: "/dev/nst0", Identity: "ABC001", Name: "First",
+		MediaID: 3, Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_APPEND, Files: 2, Bytes: 10,
+	}))
+	require.NoError(t, appendMediaRecord(file, MediaRecord{
+		Operation: "restore", Kind: entity.MediaKind_MEDIA_KIND_DISC, Device: "/dev/sr0", Err: errors.New("device lost"),
+	}))
+	require.NoError(t, appendMediaRecord(file, MediaRecord{Operation: "scan", Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Skipped: 2}))
+	data, err := os.ReadFile(file)
+	require.NoError(t, err)
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	require.Len(t, lines, 3)
+
+	var first, second, third map[string]any
+	require.NoError(t, json.Unmarshal([]byte(lines[0]), &first))
+	require.NoError(t, json.Unmarshal([]byte(lines[1]), &second))
+	require.NoError(t, json.Unmarshal([]byte(lines[2]), &third))
+	_, err = time.Parse(time.RFC3339Nano, first["time"].(string))
+	require.NoError(t, err)
+	delete(first, "time")
+	delete(second, "time")
+	delete(third, "time")
+	require.Equal(t, map[string]any{
+		"operation": "archive", "kind": "tape", "device": "/dev/nst0", "identity": "ABC001", "name": "First",
+		"media_id": float64(3), "mode": "append", "file_count": float64(2), "bytes": float64(10),
+	}, first)
+	require.Equal(t, map[string]any{
+		"operation": "restore", "kind": "disc", "device": "/dev/sr0", "identity": "", "name": "",
+		"file_count": float64(0), "bytes": float64(0), "error": "device lost",
+	}, second)
+
+	require.Equal(t, map[string]any{
+		"operation": "scan", "kind": "volume", "device": "", "identity": "", "name": "",
+		"file_count": float64(0), "bytes": float64(0), "skipped": float64(2),
+	}, third)
+
+	// A path that cannot be opened is an error for the caller to warn about.
+	require.Error(t, appendMediaRecord(path.Join(file, "missing", "media.jsonl"), MediaRecord{}))
 }

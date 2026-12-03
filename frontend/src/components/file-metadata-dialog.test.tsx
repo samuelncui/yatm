@@ -33,7 +33,7 @@ const libraryFile = (id: number, name: string, tags: string[] = [], note = "") =
       organization: { tags, note },
     }),
   );
-  return { id: String(id), name };
+  return { id: String(id), operationReference: { target: { oneofKind: "fileId" as const, fileId: BigInt(id) } }, name };
 };
 const pair = (tags: string[] = []) => [libraryFile(7, "one", tags, "one"), libraryFile(8, "two", tags, "two")];
 
@@ -52,7 +52,7 @@ beforeEach(() => {
 describe("FileMetadataDialog", () => {
   it("is offered from the menu only for a multi-file selection", () => {
     const visibility = (count: number) =>
-      EditFileMetadataAction.customVisibility?.({ selectedFilesForAction: pair().slice(0, count) } as Parameters<
+      EditFileMetadataAction.customVisibility?.({ selectedFilesForAction: pair().slice(0, count) } as unknown as Parameters<
         NonNullable<typeof EditFileMetadataAction.customVisibility>
       >[0]);
     expect(visibility(1)).toBe(0);
@@ -171,8 +171,8 @@ describe("FileMetadataDialog", () => {
       <FileMetadataDialog
         open
         files={[
-          { id: "7", name: "locked" },
-          { id: "8", name: "other" },
+          { id: "7", operationReference: { target: { oneofKind: "fileId" as const, fileId: 7n } }, name: "locked" },
+          { id: "8", operationReference: { target: { oneofKind: "fileId" as const, fileId: 8n } }, name: "other" },
         ]}
         onClose={() => {}}
         onSaved={async () => {}}

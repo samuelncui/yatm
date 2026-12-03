@@ -65,10 +65,9 @@ ordinary Logical reading remains available. CM is queried once during preparatio
 its source and any fallback reason appear in the Job log. It stores no per-file wrap assignment.
 CM format support and physical validation have the [documented limits](../research/tape-read-ordering.md#direct-physical-coordinates).
 
-Migrated LTFS tapes do not need a historical XML file for Auto ordering. If selected copies lack
-extents, YATM can use the current Index captured by the mount adapter to fill their planning
-positions. The mounted UUID and Index generation must match. Missing or conflicting Index data
-keeps ordinary Logical reads; it does not alter the saved Job or Library content.
+Migrated LTFS tapes do not need a historical XML file. A copy whose record has no extents is read
+in the order of the start LTFS reports for it on the mounted filesystem, not planned by cost
+([LTFS reads](../architecture/tape.md#ltfs-reads)).
 
 Current **Auto** ordering requires a Tape written without hardware compression. Tar always writes
 with drive compression off; files already compressed before Archive are not excluded.

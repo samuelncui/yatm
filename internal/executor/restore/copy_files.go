@@ -10,23 +10,28 @@ import (
 
 func newCopyCandidate(copy *Copy, file *File) *copyCandidate {
 	var metadata *entity.StorageMetadata
-	if copy.StorageMetadata != nil {
-		metadata = proto.Clone(copy.StorageMetadata).(*entity.StorageMetadata)
+	if stored := copy.PlacementDetail.GetStorageMetadata(); stored != nil {
+		metadata = proto.Clone(stored).(*entity.StorageMetadata)
 	}
+	var stored *int64
+	if detail := copy.PlacementDetail; detail != nil && detail.StoredSize != nil {
+		stored = proto.Int64(detail.GetStoredSize())
+	}
+	selected := file.Selected
 	return &copyCandidate{
 		ID:              copy.ID,
 		ItemID:          copy.ItemID,
 		MediaID:         copy.MediaID,
-		MediaPath:       copy.MediaPath,
-		StorageOrder:    append([]byte{}, copy.StorageOrder...),
+		MediaPath:       copy.PlacementPath,
+		StorageOrder:    copy.PlacementOrder,
 		StorageMetadata: metadata,
+		StoredSize:      stored,
 		FileID:          file.FileID,
-		FileVersionID:   file.FileVersionID,
-		Signature:       file.Signature,
-		Hash:            file.Hash,
+		FileVersionID:   selected.GetFileVersionId(),
+		Signature:       selected.GetSignature(),
 		Size:            file.Size,
-		Mode:            file.Mode,
-		MtimeNS:         file.MtimeNS,
+		Mode:            selected.GetMode(),
+		MtimeNS:         selected.GetMtimeNs(),
 		TargetPath:      file.Path,
 	}
 }
