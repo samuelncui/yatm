@@ -261,15 +261,16 @@ func TestBundledVolumeMountScriptMountsAndVerifies(t *testing.T) {
 		wantErr     bool
 		wantUmount  bool
 	}{
-		{name: "the disk holds the filesystem", diskType: "ext4", layout: "/dev/sda disk\n", mountedDev: "8:0", mountedFS: "ext4", options: "rw,nosuid,nodev,noexec", wantSource: "disk"},
-		{name: "the only partition holds the filesystem", layout: "/dev/sda disk\n/dev/sda1 part\n", mountedDev: "8:1", mountedFS: "ext4", options: "rw,nosuid,nodev,noexec", wantSource: "part"},
-		{name: "a stale filesystem under a partition table", diskType: "ext4", pttype: true, layout: "/dev/sda disk\n/dev/sda1 part\n", mountedDev: "8:1", mountedFS: "ext4", options: "rw,nosuid,nodev,noexec", wantSource: "part"},
+		{name: "the disk holds the filesystem", diskType: "ext4", layout: "/dev/sda disk\n", mountedDev: "/dev/sda", mountedFS: "ext4", options: "rw,nosuid,nodev,noexec", wantSource: "disk"},
+		{name: "a source with a subvolume suffix", diskType: "ext4", layout: "/dev/sda disk\n", mountedDev: "/dev/sda[/data]", mountedFS: "ext4", options: "rw,nosuid,nodev,noexec", wantSource: "disk"},
+		{name: "the only partition holds the filesystem", layout: "/dev/sda disk\n/dev/sda1 part\n", mountedDev: "/dev/sda1", mountedFS: "ext4", options: "rw,nosuid,nodev,noexec", wantSource: "part"},
+		{name: "a stale filesystem under a partition table", diskType: "ext4", pttype: true, layout: "/dev/sda disk\n/dev/sda1 part\n", mountedDev: "/dev/sda1", mountedFS: "ext4", options: "rw,nosuid,nodev,noexec", wantSource: "part"},
 		{name: "two partitions", layout: "/dev/sda disk\n/dev/sda1 part\n/dev/sda2 part\n", wantErr: true},
 		{name: "no filesystem", layout: "/dev/sda disk\n", wantErr: true},
 		{name: "the device number is unknown", diskType: "ext4", layout: "/dev/sda disk\n", numberFails: true, wantErr: true},
-		{name: "another device is mounted", diskType: "ext4", layout: "/dev/sda disk\n", mountedDev: "8:16", mountedFS: "ext4", options: "rw", wantSource: "disk", wantErr: true, wantUmount: true},
-		{name: "another filesystem type", diskType: "ext4", layout: "/dev/sda disk\n", mountedDev: "8:0", mountedFS: "ext3", options: "rw", wantSource: "disk", wantErr: true, wantUmount: true},
-		{name: "mounted read-only", diskType: "ext4", layout: "/dev/sda disk\n", mountedDev: "8:0", mountedFS: "ext4", options: "ro,nosuid", wantSource: "disk", wantErr: true, wantUmount: true},
+		{name: "another device is mounted", diskType: "ext4", layout: "/dev/sda disk\n", mountedDev: "/dev/sdb", mountedFS: "ext4", options: "rw", wantSource: "disk", wantErr: true, wantUmount: true},
+		{name: "another filesystem type", diskType: "ext4", layout: "/dev/sda disk\n", mountedDev: "/dev/sda", mountedFS: "ext3", options: "rw", wantSource: "disk", wantErr: true, wantUmount: true},
+		{name: "mounted read-only", diskType: "ext4", layout: "/dev/sda disk\n", mountedDev: "/dev/sda", mountedFS: "ext4", options: "ro,nosuid", wantSource: "disk", wantErr: true, wantUmount: true},
 		{name: "nothing is mounted", diskType: "ext4", layout: "/dev/sda disk\n", wantSource: "disk", wantErr: true, wantUmount: true},
 		{name: "mount fails", diskType: "ext4", layout: "/dev/sda disk\n", mountFails: true, wantSource: "disk", wantErr: true},
 	} {
@@ -289,7 +290,7 @@ func TestBundledVolumeMountScriptMountsAndVerifies(t *testing.T) {
 			layoutFile := filepath.Join(h.root, "layout")
 			require.NoError(t, os.WriteFile(layoutFile, []byte(layout), 0o644))
 			h.stub("lsblk", fmt.Sprintf("cat %s", strconv.Quote(layoutFile)))
-			number := fmt.Sprintf("case \"$*\" in\n*%s) echo 8:1 ;;\n*) echo 8:0 ;;\nesac", part)
+			number := fmt.Sprintf("case \"$*\" in\n*%s) echo 8:1 ;;\n*sdb) echo 8:16 ;;\n*/dev/sda) echo 8:0 ;;\n*) exit 1 ;;\nesac", part)
 			if test.numberFails {
 				number = "exit 1"
 			}
@@ -300,7 +301,8 @@ func TestBundledVolumeMountScriptMountsAndVerifies(t *testing.T) {
 			}
 			h.stub("mount", fmt.Sprintf("exit %d", status))
 			h.stub("umount", "exit 0")
-			h.stub("findmnt", fmt.Sprintf("case \"$*\" in\n*MAJ:MIN*) echo ' %s' ;;\n*FSTYPE*) echo %s ;;\n*OPTIONS*) echo %s ;;\nesac", test.mountedDev, test.mountedFS, test.options))
+			mountedSource := strings.NewReplacer("/dev/sda1", part, "/dev/sda", disk, "/dev/sdb", filepath.Join(h.root, "dev", "sdb")).Replace(test.mountedDev)
+			h.stub("findmnt", fmt.Sprintf("case \"$*\" in\n*SOURCE*) echo '%s' ;;\n*FSTYPE*) echo %s ;;\n*OPTIONS*) echo %s ;;\nesac", mountedSource, test.mountedFS, test.options))
 
 			output, err := h.run("volume_mount", "MOUNT_POINT="+point, "VOLUME_FS=ext4")
 			if test.wantErr {
@@ -464,6 +466,95 @@ func TestBundledVolumeFormatScriptRefusesWhatIsNotAWholeDisk(t *testing.T) {
 			h.stub("mkfs.ext4", "exit 0")
 
 			output, err := h.run("volume_format", "VOLUME_LABEL=x")
+			require.Error(t, err, output)
+			require.Empty(t, h.lines(), "nothing is wiped or made")
+		})
+	}
+}
+
+func TestBundledZonedVolumeFormatScriptWipesAndMakesOneFilesystem(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		label     string
+		wipeFails bool
+		mkfsFails bool
+		wantMkfs  string
+		wantErr   bool
+	}{
+		{name: "a label", label: "Photos", wantMkfs: "mkfs.btrfs -f -O zoned -L Photos %s"},
+		{name: "no label", wantMkfs: "mkfs.btrfs -f -O zoned %s"},
+		{name: "a long label is cut to 255 bytes", label: strings.Repeat("a", 300), wantMkfs: "mkfs.btrfs -f -O zoned -L " + strings.Repeat("a", 255) + " %s"},
+		{name: "a label is cut at a character boundary", label: "a" + strings.Repeat("归", 100), wantMkfs: "mkfs.btrfs -f -O zoned -L a" + strings.Repeat("归", 84) + " %s"},
+		{name: "wipefs fails", wipeFails: true, wantErr: true},
+		{name: "mkfs fails", mkfsFails: true, wantErr: true, wantMkfs: "mkfs.btrfs -f -O zoned %s"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			h := newVolumeScriptHost(t)
+			h.blockDevice(true)
+			h.sysfs("zoned", "host-managed")
+			wipe := "exit 0"
+			if test.wipeFails {
+				wipe = "exit 1"
+			}
+			mkfs := "exit 0"
+			if test.mkfsFails {
+				mkfs = "exit 1"
+			}
+			h.stub("wipefs", wipe)
+			h.stub("mkfs.btrfs", mkfs)
+			h.stub("mkfs.ext4", "exit 0")
+			h.stub("mount", "exit 1")
+
+			output, err := h.run("volume_format.btrfs-zoned", "VOLUME_LABEL="+test.label)
+			if test.wantErr {
+				require.Error(t, err, output)
+			} else {
+				require.NoError(t, err, output)
+			}
+
+			lines := h.lines()
+			require.Equal(t, "wipefs --all "+h.disk, lines[0])
+			require.False(t, h.called("mount"))
+			require.False(t, h.called("mkfs.ext4"))
+			if test.wantMkfs == "" {
+				require.False(t, h.called("mkfs.btrfs"))
+				return
+			}
+			require.Equal(t, fmt.Sprintf(test.wantMkfs, h.disk), lines[len(lines)-1])
+		})
+	}
+}
+
+func TestBundledZonedVolumeFormatScriptRefusesWhatIsNotAZonedWholeDisk(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		setup func(h *volumeScriptHost)
+	}{
+		{name: "a path that is not a block device", setup: func(h *volumeScriptHost) {
+			require.NoError(t, os.MkdirAll(filepath.Join(h.root, "sys", "block", "sda", "device"), 0o755))
+			h.sysfs("zoned", "host-managed")
+		}},
+		{name: "a block device without a physical device in sysfs", setup: func(h *volumeScriptHost) {
+			h.blockDevice(false)
+			h.sysfs("zoned", "host-managed")
+		}},
+		{name: "a conventional disk", setup: func(h *volumeScriptHost) {
+			h.blockDevice(true)
+			h.sysfs("zoned", "none")
+		}},
+		{name: "a disk that reports no zoned model", setup: func(h *volumeScriptHost) { h.blockDevice(true) }},
+		{name: "a host-aware disk", setup: func(h *volumeScriptHost) {
+			h.blockDevice(true)
+			h.sysfs("zoned", "host-aware")
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			h := newVolumeScriptHost(t)
+			test.setup(h)
+			h.stub("wipefs", "exit 0")
+			h.stub("mkfs.btrfs", "exit 0")
+
+			output, err := h.run("volume_format.btrfs-zoned", "VOLUME_LABEL=x")
 			require.Error(t, err, output)
 			require.Empty(t, h.lines(), "nothing is wiped or made")
 		})

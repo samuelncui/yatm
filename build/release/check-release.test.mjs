@@ -16,7 +16,7 @@ function fixture(t, change = () => {}) {
   const content = path.join(root, "content");
   const files = new Map([
     ...["yatm-httpd", "yatm-cli", "yatm-export-library", "yatm-lto-info", "yatm-migrate", "LICENSE", "README.md", "CONTEXT.md", "templates/config.example.yaml", "templates/yatm-httpd.service", "skills/yatm/SKILL.md", "licenses/dependencies.json", "licenses/THIRD_PARTY_NOTICES"].map((name) => [name, "fixture"]),
-    ...["disc_burn", "disc_info", "disc_mount", "disc_umount", "encrypt", "get_device", "mkfs", "mount", "mount.openltfs", "readinfo", "umount", "volume_format", "volume_info", "volume_mount", "volume_umount"].map((name) => [`templates/scripts/${name}`, "fixture"]),
+    ...["disc_burn", "disc_info", "disc_mount", "disc_umount", "encrypt", "get_device", "mkfs", "mount", "mount.openltfs", "readinfo", "umount", "volume_format", "volume_format.btrfs-zoned", "volume_info", "volume_mount", "volume_umount"].map((name) => [`templates/scripts/${name}`, "fixture"]),
     ...["encrypt", "get_device", "mkfs", "mount", "readinfo", "umount", "README.md"].map((name) => [`templates/testing/ltfs-file-backend/${name}`, "fixture"]),
     ["VERSION", version], ["COMMIT", commit],
     ["licenses/dependencies.json", JSON.stringify([
