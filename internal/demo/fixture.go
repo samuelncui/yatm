@@ -136,6 +136,12 @@ func seed(
 	if err := seedImageVersions(ctx, lib, exe, hdd, daily); err != nil {
 		return err
 	}
+	if err := seedTrash(ctx, lib, hdd, paths.Work); err != nil {
+		return err
+	}
+	if err := seedDisc(ctx, lib, files, hdd.files); err != nil {
+		return err
+	}
 
 	// Park one Location after its current and saved evidence is complete.
 	if err := os.Rename(offline.RootPath, filepath.Join(root, "offline-shelf", "originals")); err != nil {

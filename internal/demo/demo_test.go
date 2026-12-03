@@ -13,6 +13,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/config"
+	discdevice "github.com/samuelncui/yatm/internal/device/disc"
 	"github.com/samuelncui/yatm/internal/executor"
 	archivejob "github.com/samuelncui/yatm/internal/executor/archive"
 	restorejob "github.com/samuelncui/yatm/internal/executor/restore"
@@ -21,7 +22,6 @@ import (
 	previewpkg "github.com/samuelncui/yatm/internal/preview"
 	"github.com/samuelncui/yatm/internal/resource"
 	settingspkg "github.com/samuelncui/yatm/internal/settings"
-	"github.com/samuelncui/yatm/internal/treeops"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -55,8 +55,8 @@ func TestPrepareCreatesOperableReviewFixture(t *testing.T) {
 	// Verify annotations and the large result set used for search pagination.
 	db, err := resource.OpenSQLite(filepath.Join(root, databaseName))
 	require.NoError(t, err)
-	requireTableCount(t, db, library.ModelMedia, 5)
-	requireTableCount(t, db, library.ModelFile, 363)
+	requireTableCount(t, db, library.ModelMedia, 6)
+	requireTableCount(t, db, library.ModelFile, 371)
 	requireTableCount(t, db, library.ModelFileTag, 345)
 	requireTableCount(t, db, executor.ModelJob, 12)
 
@@ -91,6 +91,8 @@ func TestPrepareCreatesOperableReviewFixture(t *testing.T) {
 	tarDirectory, err := lib.GetByPath(context.Background(), library.Root.ID, "Unforged/"+TarTapeBarcode)
 	require.NoError(t, err)
 	require.Nil(t, tarDirectory)
+
+	requireReviewDisc(t, lib)
 
 	// Saved image revisions and the video expose the standard Preview roles.
 	previewFile, err := lib.GetByPath(context.Background(), library.Root.ID, "Photos/archive-room.png")
@@ -332,8 +334,10 @@ func TestPrepareCreatesOperableReviewFixture(t *testing.T) {
 	require.Nil(t, facts[unknown.Files[0].ID].Original.Signature)
 	requireReviewVersionHistory(t, lib, root, current.ID, budget.ID)
 
+	requireReviewTrash(t, lib)
+
 	// Exercise the normal Trash allocation without colliding with the visible dot-directory fixture.
-	trashFile(t, lib, budget.ID)
+	require.NoError(t, trashFile(context.Background(), lib, filepath.Join(root, "work"), budget.ID))
 	parents, err := lib.ReadFileAncestors(context.Background(), budget.ID)
 	require.NoError(t, err)
 	require.NotEmpty(t, parents)
@@ -795,22 +799,6 @@ func requireTableCount(t *testing.T, db *gorm.DB, model any, want int64) {
 	require.Equal(t, want, count)
 }
 
-// trashFile runs the shared logical Remove operation the Files service uses.
-func trashFile(t *testing.T, lib *library.Library, id int64) {
-	t.Helper()
-	ctx := context.Background()
-	temporary, err := resource.OpenTemporaryDB(t.TempDir(), "yatm-demo-remove-")
-	require.NoError(t, err)
-	defer func() { require.NoError(t, temporary.Close()) }()
-	engine, err := treeops.New(ctx, temporary.DB, lib.FileTree(), treeops.Options{}, lib.FileTreeTransaction)
-	require.NoError(t, err)
-	require.NoError(t, engine.Prepare(ctx, treeops.Request{Kind: treeops.Delete, Sources: []string{strconv.FormatInt(id, 10)}}))
-	require.NoError(t, engine.Run(ctx, func(result treeops.Result) error {
-		require.Equal(t, treeops.Succeeded, result.Outcome, result.Error)
-		return nil
-	}))
-}
-
 // identicalGroups lists every group of a full snapshot through its retained row headers.
 func identicalGroups(t *testing.T, s *library.IdenticalSnapshot) []library.IdenticalGroup {
 	t.Helper()
@@ -828,4 +816,56 @@ func identicalGroups(t *testing.T, s *library.IdenticalSnapshot) []library.Ident
 	}
 	require.EqualValues(t, s.GroupCount, len(groups))
 	return groups
+}
+
+// requireReviewTrash checks the retired directory a reviewer finds in the Library Trash: it keeps its
+// Files, and one File keeps two saved versions, so a permanent Delete reports non-zero counts.
+func requireReviewTrash(t *testing.T, lib *library.Library) {
+	t.Helper()
+	ctx := context.Background()
+	rows, err := lib.ListFileRows(ctx, library.TrashFileID, entity.FileScope_FILE_SCOPE_ALL, true, "", "", 100)
+	require.NoError(t, err)
+	retired := false
+	var fileIDs []int64
+	for _, row := range rows.Files {
+		retired = retired || row.Name == retiredDirectory
+		if row.Kind == entity.FileKind_FILE_KIND_REGULAR {
+			fileIDs = append(fileIDs, row.ID)
+		}
+	}
+	require.True(t, retired)
+	require.Len(t, fileIDs, 3)
+	versions, err := lib.CountFileVersions(ctx, fileIDs)
+	require.NoError(t, err)
+	require.EqualValues(t, 4, versions)
+}
+
+// requireReviewDisc checks the Disc keeps a filesystem UUID identity and holds copies of Files that
+// also have Volume copies.
+func requireReviewDisc(t *testing.T, lib *library.Library) {
+	t.Helper()
+	ctx := context.Background()
+	_, uuid := discdevice.BurnUUID(discBurnedAt)
+	disc, err := lib.GetMediaByIdentity(ctx, entity.MediaKind_MEDIA_KIND_DISC, uuid)
+	require.NoError(t, err)
+	require.Equal(t, "Review Disc 01", disc.Name)
+	require.NotNil(t, disc.Profile.GetDisc())
+	require.Regexp(t, `^\d{4}(-\d{2}){6}$`, disc.Identity)
+	positions, err := lib.ListMediaFilePositions(ctx, disc.ID, "", 10)
+	require.NoError(t, err)
+	require.Len(t, positions, len(discFiles))
+
+	// A File's copies list the Disc beside its Volume copy.
+	budget, err := lib.GetByPath(ctx, library.Root.ID, "Projects/aurora/budget.csv")
+	require.NoError(t, err)
+	copies, _, err := lib.ListContentCopies(ctx, budget.Signature, 0, 10)
+	require.NoError(t, err)
+	kinds := map[entity.MediaKind]bool{}
+	for _, copy := range copies {
+		media, err := lib.GetMedia(ctx, copy.MediaID)
+		require.NoError(t, err)
+		kinds[media.Kind] = true
+	}
+	require.True(t, kinds[entity.MediaKind_MEDIA_KIND_DISC])
+	require.True(t, kinds[entity.MediaKind_MEDIA_KIND_VOLUME])
 }
