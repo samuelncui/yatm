@@ -33,7 +33,7 @@ func (w *concurrentExportWriter) Write(data []byte) (int, error) {
 
 func TestLibraryWALExportRestoresOneSnapshotAcrossPages(t *testing.T) {
 	// Keep the actual read pool separate from the sole writer and cross an export page boundary.
-	catalog, err := resource.OpenCatalog("sqlite", filepath.Join(t.TempDir(), "catalog.db"), true, func(db *gorm.DB) error {
+	catalog, err := resource.OpenCatalog("sqlite", filepath.Join(t.TempDir(), "catalog.db"), func(db *gorm.DB) error {
 		return New(db).AutoMigrate()
 	})
 	require.NoError(t, err)

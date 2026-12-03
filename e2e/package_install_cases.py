@@ -34,32 +34,6 @@ def wait_for_service(test):
     test.remote(["systemctl", "is-active", "--quiet", test.service])
 
 
-def sqlite_wal_restart(test, location):
-    path = test.install + "/config.yaml"
-    config = json.loads(test.remote(["cat", path]).stdout)
-    require(config["database"]["sqlite_wal"] is False, "The package fixture did not start in the default SQLite mode.")
-
-    def restart(enabled):
-        test.remote(["systemctl", "stop", test.service])
-        require(test.remote(["systemctl", "show", test.service, "--property", "ActiveState", "--value"]).stdout.strip() == b"inactive",
-                "SQLite mode may only change after the owned service stops.")
-        config["database"]["sqlite_wal"] = enabled
-        test.write(path, json.dumps(config, indent=2).encode() + b"\n")
-        test.remote(["systemctl", "start", test.service])
-        wait_for_service(test)
-
-    restart(True)
-    test.one("files", "metadata", "--location", location + ":changed.txt", "--note", "Persisted through WAL restart")
-    test.remote(["test", "-f", test.install + "/catalog.db-wal"])
-    before = test.cli("library", "export", "--output", "-")
-    restart(False)
-    require(test.remote(["test", "-e", test.install + "/catalog.db-wal"], expected=None).returncode == 1,
-            "Disabling WAL retained an active WAL sidecar.")
-    require(test.cli("library", "export", "--output", "-") == before, "Disabling WAL lost or changed committed Catalog data.")
-    detail = test.one("files", "get", "--location-id", location, "--path", "changed.txt")
-    require(detail["organization"]["note"] == "Persisted through WAL restart", "WAL publication did not survive both restarts.")
-
-
 def installation_replacement(test):
     install = test.install
     hidden = install + "/.acceptance-hidden"

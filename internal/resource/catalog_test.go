@@ -30,21 +30,19 @@ func TestCatalogRelativePathsOpenTheConfiguredFile(t *testing.T) {
 		{name: "escaped", dsn: "sub dir/catalog #100%25.db", path: "sub dir/catalog #100%25.db"},
 		{name: "explicit URI", dsn: "file:./catalog%20file.db?cache=private", path: "catalog file.db"},
 	} {
-		for _, wal := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/wal=%t", test.name, wal), func(t *testing.T) {
-				t.Chdir(t.TempDir())
-				require.NoError(t, os.MkdirAll(filepath.Dir(test.path), 0o700))
-				catalog, err := OpenCatalog("sqlite", test.dsn, wal, admitTestCatalog)
-				require.NoError(t, err)
-				t.Cleanup(func() { require.NoError(t, catalog.Close()) })
-				require.NoError(t, catalog.Write.Exec("CREATE TABLE example (value INTEGER)").Error)
-				require.NoError(t, catalog.Write.Exec("INSERT INTO example VALUES (42)").Error)
-				var value int
-				require.NoError(t, catalog.Read.Raw("SELECT value FROM example").Scan(&value).Error)
-				require.Equal(t, 42, value)
-				require.FileExists(t, test.path)
-			})
-		}
+		t.Run(test.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			require.NoError(t, os.MkdirAll(filepath.Dir(test.path), 0o700))
+			catalog, err := OpenCatalog("sqlite", test.dsn, admitTestCatalog)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, catalog.Close()) })
+			require.NoError(t, catalog.Write.Exec("CREATE TABLE example (value INTEGER)").Error)
+			require.NoError(t, catalog.Write.Exec("INSERT INTO example VALUES (42)").Error)
+			var value int
+			require.NoError(t, catalog.Read.Raw("SELECT value FROM example").Scan(&value).Error)
+			require.Equal(t, 42, value)
+			require.FileExists(t, test.path)
+		})
 	}
 }
 
@@ -52,22 +50,22 @@ func TestCatalogDoubleSlashAbsolutePath(t *testing.T) {
 	if filepath.Separator != '/' {
 		t.Skip("Double-leading-slash local paths use POSIX filesystem semantics")
 	}
-	for _, wal := range []bool{false, true} {
-		t.Run(fmt.Sprintf("wal=%t", wal), func(t *testing.T) {
-			filename := "//" + strings.TrimPrefix(filepath.Join(t.TempDir(), "catalog.db"), "/")
-			catalog, err := OpenCatalog("sqlite", filename, wal, admitTestCatalog)
-			require.NoError(t, err)
-			require.NoError(t, catalog.Close())
-			require.FileExists(t, filename)
-		})
-	}
+	filename := "//" + strings.TrimPrefix(filepath.Join(t.TempDir(), "catalog.db"), "/")
+	catalog, err := OpenCatalog("sqlite", filename, admitTestCatalog)
+	require.NoError(t, err)
+	require.NoError(t, catalog.Close())
+	require.FileExists(t, filename)
 }
 
 func TestCatalogJournalModeAndConnectionLifetime(t *testing.T) {
-	// Reopening with false must undo persisted WAL, not just stop setting it.
+	// Reopening a Catalog, including one left in DELETE mode, selects WAL again.
 	path := filepath.Join(t.TempDir(), "catalog with spaces.db")
-	for _, wal := range []bool{false, true, true, false} {
-		catalog, err := OpenCatalog("sqlite", path, wal, admitTestCatalog)
+	legacy, err := OpenSQLite(path)
+	require.NoError(t, err)
+	require.NoError(t, legacy.Exec("PRAGMA journal_mode=DELETE").Error)
+	require.NoError(t, CloseDB(legacy))
+	for range 2 {
+		catalog, err := OpenCatalog("sqlite", path, admitTestCatalog)
 		require.NoError(t, err)
 		writer, err := catalog.Write.DB()
 		require.NoError(t, err)
@@ -76,14 +74,9 @@ func TestCatalogJournalModeAndConnectionLifetime(t *testing.T) {
 		require.Equal(t, 1, writer.Stats().MaxOpenConnections)
 		var mode string
 		require.NoError(t, catalog.Write.Raw("PRAGMA journal_mode").Scan(&mode).Error)
-		if wal {
-			require.Equal(t, "wal", mode)
-			require.NotSame(t, writer, reader)
-			require.Equal(t, catalogReaders, reader.Stats().MaxOpenConnections)
-		} else {
-			require.Equal(t, "delete", mode)
-			require.Same(t, writer, reader)
-		}
+		require.Equal(t, "wal", mode)
+		require.NotSame(t, writer, reader)
+		require.Equal(t, catalogReaders, reader.Stats().MaxOpenConnections)
 		require.NoError(t, catalog.Close())
 		require.Error(t, writer.Ping())
 		require.Error(t, reader.Ping())
@@ -92,7 +85,7 @@ func TestCatalogJournalModeAndConnectionLifetime(t *testing.T) {
 
 func TestCatalogWALReadersObserveCommittedDataDuringWrite(t *testing.T) {
 	// Hold an uncommitted writer while all read connections access the old snapshot.
-	catalog, err := OpenCatalog("sqlite", filepath.Join(t.TempDir(), "catalog.db"), true, admitTestCatalog)
+	catalog, err := OpenCatalog("sqlite", filepath.Join(t.TempDir(), "catalog.db"), admitTestCatalog)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, catalog.Close()) })
 	require.NoError(t, catalog.Write.Exec("CREATE TABLE example (value INTEGER)").Error)
@@ -128,46 +121,44 @@ func TestCatalogWALReadersObserveCommittedDataDuringWrite(t *testing.T) {
 }
 
 func TestCatalogRejectsFormatBeforeChangingJournalMode(t *testing.T) {
-	// Rejection must not change an existing file's journal mode in either direction.
+	// Rejection must not switch an existing file out of DELETE mode.
 	path := filepath.Join(t.TempDir(), "catalog.db")
-	for _, wal := range []bool{false, true} {
-		catalog, err := OpenCatalog("sqlite", path, wal, admitTestCatalog)
-		require.NoError(t, err)
-		require.NoError(t, catalog.Close())
-		unsupported := errors.New("unsupported test format")
-		_, err = OpenCatalog("sqlite", path, !wal, func(*gorm.DB) error { return unsupported })
-		require.ErrorIs(t, err, unsupported)
+	legacy, err := OpenSQLite(path)
+	require.NoError(t, err)
+	require.NoError(t, legacy.Exec("PRAGMA journal_mode=DELETE").Error)
+	require.NoError(t, CloseDB(legacy))
+	unsupported := errors.New("unsupported test format")
+	_, err = OpenCatalog("sqlite", path, func(*gorm.DB) error { return unsupported })
+	require.ErrorIs(t, err, unsupported)
 
-		db, err := OpenSQLite(path)
-		require.NoError(t, err)
-		var mode string
-		require.NoError(t, db.Raw("PRAGMA journal_mode").Scan(&mode).Error)
-		require.Equal(t, map[bool]string{false: "delete", true: "wal"}[wal], mode)
-		require.NoError(t, CloseDB(db))
-	}
+	db, err := OpenSQLite(path)
+	require.NoError(t, err)
+	var mode string
+	require.NoError(t, db.Raw("PRAGMA journal_mode").Scan(&mode).Error)
+	require.Equal(t, "delete", mode)
+	require.NoError(t, CloseDB(db))
 }
 
-func TestCatalogWALConfigurationRejectsContradictions(t *testing.T) {
+func TestCatalogConfigurationRejectsContradictions(t *testing.T) {
 	for _, test := range []struct {
 		dialect string
 		dsn     string
-		wal     bool
 	}{
-		{"mysql", "", true}, {"sqlite", ":memory:", true}, {"sqlite", "file:test?mode=memory", true},
-		{"sqlite", "file:test?_journal_mode=WAL", false}, {"sqlite", "file:test?_journal=DELETE", true},
-		{"sqlite", "file:test?_pragma=journal_mode(WAL)", false}, {"sqlite", "file:test?_synchronous=NORMAL", true},
-		{"sqlite", "file:test?mode=ro", false}, {"sqlite", "file:test?immutable=1", true},
+		{"sqlite", ":memory:"}, {"sqlite", "file:test?mode=memory"},
+		{"sqlite", "file:test?_journal_mode=DELETE"}, {"sqlite", "file:test?_journal=DELETE"},
+		{"sqlite", "file:test?_pragma=journal_mode(DELETE)"}, {"sqlite", "file:test?_synchronous=NORMAL"},
+		{"sqlite", "file:test?mode=ro"}, {"sqlite", "file:test?immutable=1"},
 	} {
-		t.Run(fmt.Sprintf("%s/%s/%t", test.dialect, test.dsn, test.wal), func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s/%s", test.dialect, test.dsn), func(t *testing.T) {
 			called := false
-			_, err := OpenCatalog(test.dialect, test.dsn, test.wal, func(*gorm.DB) error { called = true; return nil })
+			_, err := OpenCatalog(test.dialect, test.dsn, func(*gorm.DB) error { called = true; return nil })
 			require.Error(t, err)
 			require.False(t, called)
 		})
 	}
 
 	// A matching DSN pragma is removed until the explicit post-validation mode switch.
-	dsn, _, err := catalogSQLiteDSN("file:catalog.db?_journal_mode=WAL&_pragma=journal_mode(WAL)", true)
+	dsn, err := catalogSQLiteDSN("file:catalog.db?_journal_mode=WAL&_pragma=journal_mode(WAL)")
 	require.NoError(t, err)
 	_, query, _ := strings.Cut(dsn, "?")
 	values, err := url.ParseQuery(query)
@@ -181,7 +172,7 @@ func TestCatalogWALConfigurationRejectsContradictions(t *testing.T) {
 func TestCatalogConnectionPolicyOverridesDSNTimeout(t *testing.T) {
 	// Caller timeouts cannot disable the Catalog's bounded busy-wait policy.
 	path := filepath.Join(t.TempDir(), "catalog.db")
-	catalog, err := OpenCatalog("sqlite", path+"?_timeout=0&_busy_timeout=1&_pragma=busy_timeout(2)", true, admitTestCatalog)
+	catalog, err := OpenCatalog("sqlite", path+"?_timeout=0&_busy_timeout=1&_pragma=busy_timeout(2)", admitTestCatalog)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, catalog.Close()) })
 	for _, db := range []*gorm.DB{catalog.Write, catalog.Read} {
@@ -196,7 +187,7 @@ func TestCatalogConnectionPolicyOverridesDSNTimeout(t *testing.T) {
 func TestCatalogWriteContentionReturnsWithoutChangingTheOwner(t *testing.T) {
 	// A second process cannot acquire the sole SQLite writer while an admitted write is open.
 	path := filepath.Join(t.TempDir(), "catalog.db")
-	catalog, err := OpenCatalog("sqlite", path, true, admitTestCatalog)
+	catalog, err := OpenCatalog("sqlite", path, admitTestCatalog)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, catalog.Close()) })
 	require.NoError(t, catalog.Write.Exec("CREATE TABLE example (value INTEGER)").Error)

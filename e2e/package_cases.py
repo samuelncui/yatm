@@ -317,8 +317,7 @@ def run_cases(test):
              ("volume-inventory-import-delete-and-register", "inventory"),
              ("lossless-jsonl-export-import", "backup"))
     names = [name for name, _ in cases] + ["native-preview-assets-and-generation-policies",
-                                         "ltfs-format-append-restore-verify", "ltfs-full-prefix-second-media-restore-verify",
-                                         "sqlite-wal-enable-persist-and-disable"]
+                                         "ltfs-format-append-restore-verify", "ltfs-full-prefix-second-media-restore-verify"]
     if not any(test.wants_case(name) for name in names):
         return
     with test.phase("workflow-fixtures"):
@@ -336,5 +335,3 @@ def run_cases(test):
     else:
         test.report["limits"].append("Official LTFS file-backend acceptance was not run: --ltfs was not selected.")
         test.save()
-    from package_install_cases import sqlite_wal_restart
-    test.case("sqlite-wal-enable-persist-and-disable", lambda: sqlite_wal_restart(test, workflows.locations["source"]))

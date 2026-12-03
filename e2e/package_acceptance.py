@@ -37,7 +37,6 @@ CASE_DEPENDENCIES = {
         "native-preview-assets-and-generation-policies": ("fresh-systemd-installation",),
         "ltfs-format-append-restore-verify": ("fresh-systemd-installation",),
         "ltfs-full-prefix-second-media-restore-verify": ("fresh-systemd-installation",),
-        "sqlite-wal-enable-persist-and-disable": ("scan-overlap-multiple-locations-and-recreate",),
         # Preserve actual Catalog and historical Jobs rather than comparing empty inventories.
         "same-version-replacement-and-complete-backup-recovery": ("scan-overlap-multiple-locations-and-recreate",),
     },
@@ -385,7 +384,7 @@ class Acceptance:
                 ports.append(port)
         self.url = f"http://127.0.0.1:{ports[0]}"
         config = {"domain": self.url, "listen": f"127.0.0.1:{ports[0]}", "debug_listen": f"127.0.0.1:{ports[1]}",
-                  "database": {"dialect": "sqlite", "dsn": "./catalog.db", "sqlite_wal": False},
+                  "database": {"dialect": "sqlite", "dsn": "./catalog.db"},
                   "tape_devices": [], "paths": {"work": self.install + "/work", "volumes": [self.root + "/volumes"],
                                                 "access": [{"root": self.root + "/fixtures"}]},
                   "preview": {"root": self.install + "/work/previews"}}

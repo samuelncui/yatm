@@ -25,8 +25,6 @@ func TestLoadIsReadOnlyAndDoesNotLogConfiguration(t *testing.T) {
 	conf, err := Load(path)
 	require.NoError(t, err)
 	require.Equal(t, "private-credential-placeholder", conf.Database.DSN)
-	require.Nil(t, conf.Database.SQLiteWAL)
-	require.True(t, conf.CatalogWAL(), "SQLite Catalogs use WAL unless configured otherwise")
 	require.Equal(t, "./work", conf.Paths.Work)
 	require.Equal(t, conf, GetConfig(path))
 	require.NotContains(t, logs.String(), "private-credential-placeholder")

@@ -109,7 +109,7 @@ class TarArgumentsTests(unittest.TestCase):
         state = self.state(controller.args)
         controller.root, controller.install = state["remote_root"], state["install"]
         controller.service, controller.url = state["service"], state["url"]
-        config = {"database": {"dialect": "sqlite", "dsn": "./catalog.db", "sqlite_wal": False},
+        config = {"database": {"dialect": "sqlite", "dsn": "./catalog.db"},
                   "paths": {"work": controller.install + "/work", "access": [{"root": controller.root + "/fixtures"}]},
                   "domain": controller.url, "tape_devices": [], "scripts": {"mount": "production-script"}}
         adapter = b"#!/bin/sh\nexit 0\n"
@@ -126,7 +126,6 @@ class TarArgumentsTests(unittest.TestCase):
         expected_scripts = {"encrypt": controller.root + "/tape-scripts/encrypt"}
         self.assertEqual(configured["scripts"], expected_scripts)
         self.assertEqual(configured["tape_devices"], ["/dev/nst0"])
-        self.assertTrue(configured["database"]["sqlite_wal"])
         for scripts in (expected_scripts, {}, {**expected_scripts, "mount": "production-script"}):
             configured["scripts"] = scripts
             with mock.patch.object(controller, "remote_batch", return_value=[

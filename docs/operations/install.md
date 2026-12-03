@@ -118,10 +118,9 @@ Automatic upgrade and the documented offline migration cover standard SQLite lay
 
 ## Service Configuration
 
-`database.sqlite_wal` permits Catalog reads during a write, so a long Library write does not stall the UI or other Jobs; it defaults to true for SQLite.
+The SQLite Catalog always uses WAL, so Catalog reads proceed during a write and a long Library write does not stall the UI or other Jobs.
 Keep the SQLite database on a local disk even when the service runs on a NAS. Do not place it on an
-SMB/NFS share; [Backups](#backups) explains how to copy it safely. Turning the
-option off restores DELETE journal mode on startup; an unsuccessful switch prevents startup.
+SMB/NFS share; [Backups](#backups) explains how to copy it safely.
 
 `paths.access` defines administrator-approved directory roots and optional ordered gitignore exclusions. Daily original/Restore directory choices live in **Settings → Locations**, not YAML. `paths.work` owns execution artifacts and is relative to the service working directory when not absolute. A relative `preview.root` resolves under it, defaulting to `previews`; an absolute Preview root is used directly. `paths.volumes` contains already-mounted archive Volume discovery roots. Restore destinations are not archive Media. See [Location configuration and migration](#locations).
 
