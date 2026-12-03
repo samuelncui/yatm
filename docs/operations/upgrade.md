@@ -2,7 +2,10 @@
 
 Follow these steps to move an existing v1 installation to a newer release. A v0.1.x installation
 follows the [v0.1.x upgrade guide](migration.md) instead; a new installation follows the
-[installation guide](install.md). The examples use `v1.0.0-alpha.4.2` in `/opt/yatm` with the
+[installation guide](install.md). Until the first stable v1 release this guide has no supported use
+between Alpha builds: a newer Alpha may fail to start or to read the data an earlier one stored, and
+nothing detects or converts that data. Install the new Alpha fresh instead; see
+[Pre-stable Compatibility](../README.md#pre-stable-compatibility). The examples use `v1.0.0-alpha.4.2` in `/opt/yatm` with the
 `yatm-httpd.service` unit; add `--install-dir` and `--service` for another installation.
 
 ## Step-by-Step Upgrade
@@ -111,7 +114,7 @@ Every replacement or configuration/data update retains a complete compressed ins
 
 Automatic preflight accepts relative symbolic links whose resolved targets stay inside the archived installation. It rejects absolute symbolic links even when they currently point inside that directory, and links into the excluded `.backup` tree. Such layouts need a reviewed manual backup before upgrade. Initial inspection runs in temporary scratch before the installer creates reports or locks inside the installation; accepted relative links retain their targets in the extracted backup.
 
-Space checks cover the backed-up installation, candidate and migration work on the installation filesystem. External databases, work directories or symlink targets require coordinated manual backup. `.backup/` is excluded from live Location access and Scan. Existing `.yatm-upgrades` enters the first complete archive; after successful acceptance, recognized installer attempts are removed and unrecognized contents are reported and retained.
+Space checks cover the backed-up installation, candidate and migration work on the installation filesystem. External databases, work directories or symlink targets require coordinated manual backup. `.backup/` is excluded from live Location access and Scan.
 
 ## Upgrade Phases
 
@@ -129,7 +132,7 @@ Space checks cover the backed-up installation, candidate and migration work on t
 
 Same-version reruns compare version, commit, complete managed resources and configuration conversion needs. A truly unchanged run verifies readiness and offers the [optional Skill](install.md#optional-agent-skill) without making another archive. Same-version candidate replacements use the full backup flow. Initial installations have no old installation to archive.
 
-The installer has no durable phase-resume protocol. A previously unfinished `.yatm-upgrades/migration.pending.json` blocks entry: finish with its original installer or restore its backup first. After an uncertain mutation in the new flow, recover the complete archive before starting another upgrade.
+The installer has no durable phase-resume protocol. After an uncertain mutation in the new flow, recover the complete archive before starting another upgrade.
 
 ## Readiness Checks
 

@@ -19,7 +19,6 @@ LEGACY=1
 REPORT_FILE="$2/report"
 identify_platform() { :; }
 reject_ambiguous_fresh_root() { :; }
-reject_pending_migration() { :; }
 resolve_version() { :; }
 verify_service_ownership() { :; }
 begin_attempt() { WORK_DIRECTORY="$TEST_ROOT/work"; mkdir "$WORK_DIRECTORY"; }
@@ -29,7 +28,6 @@ prepare_fresh_config() { :; }
 plan_configuration() { :; }
 install_managed_files() { echo fixture-installed; }
 systemctl() { echo "fixture-service:$1"; }
-clean_old_upgrades() { :; }
 clean_work_directory() { :; }
 offer_skill() { :; }
 main
@@ -55,7 +53,6 @@ CURRENT_VERSION=v0.1.21
 RELEASE_VERSION=v1.0.0-alpha.2
 identify_platform() { :; }
 reject_ambiguous_fresh_root() { :; }
-reject_pending_migration() { :; }
 resolve_version() { :; }
 download_release() { :; }
 prepare_preview() { :; }

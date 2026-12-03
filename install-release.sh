@@ -219,12 +219,6 @@ lock_installation() {
   }
   exec 9> "$upgrades/lock"
   flock -n 9 || { fail 'Another installer is using this installation.'; return 1; }
-  # Honor a running older installer before replacing its retained-artifact convention.
-  local old_lock="$INSTALL_DIRECTORY/.yatm-upgrades/lock"
-  if [[ -f "$old_lock" && ! -L "$old_lock" && ! -L "$INSTALL_DIRECTORY/.yatm-upgrades" ]]; then
-    exec 8<> "$old_lock"
-    flock -n 8 || { fail 'An older installer is using this installation.'; return 1; }
-  fi
 }
 
 begin_attempt() {
@@ -233,7 +227,6 @@ begin_attempt() {
   umask 077
   mkdir -p -m 755 "$INSTALL_DIRECTORY"
   lock_installation
-  reject_pending_migration
   ATTEMPT_DIRECTORY="$(mktemp -d "$upgrades/$(date +%Y%m%d%H%M%S).XXXXXX")"
   REPORT_DIRECTORY="$ATTEMPT_DIRECTORY"
   WORK_DIRECTORY="$ATTEMPT_DIRECTORY/.work"
@@ -535,13 +528,6 @@ backup_installation() {
   echo 'Passed: complete backup content and metadata comparison.'
 }
 
-reject_pending_migration() {
-  local marker="$INSTALL_DIRECTORY/.yatm-upgrades/migration.pending.json"
-  [[ ! -e "$marker" && ! -L "$marker" ]] || {
-    fail 'An earlier upgrade is unfinished. Complete it using its original installer or recover its complete backup before this upgrade.'; return 1;
-  }
-}
-
 plan_configuration() {
   [[ "$LEGACY" == 0 && "$CURRENT_VERSION" != none ]] || return 0
   CONFIG_PLAN="$TMP_DIRECTORY/config-plan.json"
@@ -556,54 +542,6 @@ plan_configuration() {
 clean_work_directory() {
   [[ -n "$WORK_DIRECTORY" && "$WORK_DIRECTORY" == "$ATTEMPT_DIRECTORY/.work" ]] || return 0
   rm -rf -- "$WORK_DIRECTORY"
-}
-
-clean_old_upgrades() {
-  local old="$INSTALL_DIRECTORY/.yatm-upgrades" attempt entry report recognized
-  [[ "$BACKUP_COMPLETE" == 1 && -d "$old" && ! -L "$old" ]] || return 0
-  [[ -f "$old/OWNER" && ! -L "$old/OWNER" && "$(< "$old/OWNER")" == yatm-installer-upgrades ]] || {
-    echo "Preserved unrecognized historical directory: $old"; return 0;
-  }
-  # Ownership comes from the known layout and log, not the success of an old backup.
-  # Cancelled and failed attempts are safe to remove once the new whole-tree backup is verified.
-  while IFS= read -r -d '' attempt; do
-    [[ "${attempt##*/}" =~ ^[0-9]{14}\.[a-zA-Z0-9]{6}$ && -d "$attempt" && ! -L "$attempt" ]] || continue
-    [[ -d "$attempt/reports" && ! -L "$attempt/reports" && \
-      -f "$attempt/reports/upgrade.log" && ! -L "$attempt/reports/upgrade.log" ]] || continue
-    recognized=1
-    while IFS= read -r -d '' entry; do
-      case "${entry##*/}" in
-        reports|release) [[ -d "$entry" && ! -L "$entry" ]] || recognized=0 ;;
-        v*.backup) [[ "${entry##*/}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-z]+\.[0-9]+)?\.backup$ && -d "$entry" && ! -L "$entry" ]] || recognized=0 ;;
-        *) recognized=0 ;;
-      esac
-    done < <(find "$attempt" -mindepth 1 -maxdepth 1 -print0)
-    while IFS= read -r -d '' report; do
-      case "${report##*/}" in
-        backup.status)
-          if [[ ! -f "$report" || -L "$report" ]]; then
-            recognized=0
-          elif [[ "$(< "$report")" != complete && "$(< "$report")" != incomplete ]]; then
-            recognized=0
-          fi ;;
-        upgrade.log|preflight.json|release.sha256|backup.entries|migration.json)
-          [[ -f "$report" && ! -L "$report" ]] || recognized=0 ;;
-        *) recognized=0 ;;
-      esac
-    done < <(find "$attempt/reports" -mindepth 1 -maxdepth 1 -print0)
-    if [[ "$recognized" == 1 ]]; then
-      rm -rf -- "$attempt"
-    else
-      echo "Preserved unrecognized historical attempt: $attempt"
-    fi
-  done < <(find "$old" -mindepth 1 -maxdepth 1 -print0)
-  if [[ -z "$(find "$old" -mindepth 1 -maxdepth 1 ! -name OWNER ! -name lock -print -quit)" && \
-    ! -L "$old/lock" && ( ! -e "$old/lock" || -f "$old/lock" ) ]]; then
-    rm -f -- "$old/OWNER" "$old/lock"
-    rmdir "$old"
-  else
-    echo "Preserved historical artifacts requiring manual review: $old"
-  fi
 }
 
 reverse_prepare() {
@@ -852,7 +790,6 @@ restore_backup() {
   CURRENT_VERSION=installed
   verify_service_ownership
   lock_installation
-  reject_pending_migration
   (cd "$backup" && sha256sum --check --quiet yatm.tar.gz.sha256) || { fail 'Backup checksum does not match.'; return 1; }
   if [[ -f "$backup/preview-root" ]]; then
     preview="$(< "$backup/preview-root")"
@@ -906,7 +843,6 @@ prune_backups() {
   PRUNE_KEEP=$((10#$PRUNE_KEEP))
   [[ -d "$INSTALL_DIRECTORY/.backup" ]] || { echo 'No backups.'; return 0; }
   lock_installation
-  reject_pending_migration
   local -a complete=() remove=() other=()
   local entry name
   while IFS= read -r -d '' entry; do
@@ -972,7 +908,6 @@ main() {
   trap 'on_failure "$?"' ERR
   trap 'on_failure 130' INT TERM
   reject_ambiguous_fresh_root
-  reject_pending_migration
   resolve_version
   if [[ "$CURRENT_VERSION" == none ]]; then
     verify_service_ownership
@@ -1020,7 +955,6 @@ main() {
   systemctl enable "$INSTALL_DIRECTORY/$SERVICE_NAME"
   systemctl start "$SERVICE_NAME"
   check_readiness
-  clean_old_upgrades
   clean_work_directory
   STAGE=complete
   echo "Installed $RELEASE_VERSION."

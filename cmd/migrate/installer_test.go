@@ -596,7 +596,7 @@ echo unexpected-migration-complete
 }
 
 func TestInstallerRejectsAmbiguousFreshRoot(t *testing.T) {
-	for _, name := range []string{"ordinary file", "symlink", "reserved subtree"} {
+	for _, name := range []string{"ordinary file", "symlink", "hidden directory"} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
 			switch name {
@@ -604,8 +604,8 @@ func TestInstallerRejectsAmbiguousFreshRoot(t *testing.T) {
 				require.NoError(t, os.WriteFile(filepath.Join(root, "note"), []byte("keep"), 0o600))
 			case "symlink":
 				require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(root, "content")))
-			case "reserved subtree":
-				require.NoError(t, os.Mkdir(filepath.Join(root, ".yatm-upgrades"), 0o700))
+			case "hidden directory":
+				require.NoError(t, os.Mkdir(filepath.Join(root, ".hidden"), 0o700))
 			}
 			output, err := installerShell(t, `INSTALL_DIRECTORY="$1"; reject_ambiguous_fresh_root`, "", root)
 			require.Error(t, err, output)
@@ -763,14 +763,14 @@ func TestInstallerCompleteArchiveBackup(t *testing.T) {
 		t.Skip("complete archive metadata comparison requires GNU tar; macOS coverage requires gtar")
 	}
 
-	// Preserve ordinary, hidden, linked, and legacy-retained installation input.
+	// Preserve ordinary, hidden, linked and nested installation input.
 	root := t.TempDir()
 	for name, data := range map[string]string{
 		"VERSION":                    "v1.0.0-alpha.1\n",
 		".hidden":                    "hidden\n",
 		"directory with spaces/file": "spaces\n",
 		"content":                    "content\n",
-		".yatm-upgrades/legacy":      "retained\n",
+		".hidden-directory/file":     "nested\n",
 	} {
 		path := filepath.Join(root, name)
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
@@ -792,7 +792,7 @@ REPORT_DIRECTORY="$ATTEMPT_DIRECTORY"
 WORK_DIRECTORY="$ATTEMPT_DIRECTORY/.work"
 mkdir "$WORK_DIRECTORY"
 backup_installation
-tar -tzf "$first" | grep -Fx './.yatm-upgrades/legacy'
+tar -tzf "$first" | grep -Fx './.hidden-directory/file'
 ! tar -tzf "$first" | grep -q '^./.backup/'
 tar -tzf "$BACKUP_DIRECTORY/yatm.tar.gz" | grep -Fx './directory with spaces/file'
 [[ "$(tar -xOzf "$first" ./VERSION)" == v1.0.0-alpha.1 ]]
@@ -853,63 +853,6 @@ upgrade_existing
 `, "", root)
 	require.Error(t, err, output)
 	require.NotContains(t, output, "unexpected-backup")
-}
-
-func TestInstallerBlocksLegacyPendingMigration(t *testing.T) {
-	root := t.TempDir()
-	pending := filepath.Join(root, ".yatm-upgrades")
-	require.NoError(t, os.MkdirAll(pending, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(pending, "migration.pending.json"), []byte("{}\n"), 0o600))
-
-	// The new installer does not resume an old phase marker, because it lacks a verified archive contract.
-	output, err := installerShell(t, `INSTALL_DIRECTORY="$1"; reject_pending_migration`, "", root)
-	require.Error(t, err, output)
-	require.Contains(t, output, "earlier upgrade is unfinished")
-}
-
-func TestInstallerCleansOnlyRecognizedLegacyArtifactsAfterBackup(t *testing.T) {
-	root := t.TempDir()
-	old := filepath.Join(root, ".yatm-upgrades")
-	known := filepath.Join(old, "20260916010101.abc123")
-	unknown := filepath.Join(old, "keep-me")
-	require.NoError(t, os.MkdirAll(filepath.Join(known, "reports"), 0o700))
-	require.NoError(t, os.Mkdir(filepath.Join(known, "v1.0.0-alpha.1.backup"), 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(old, "OWNER"), []byte("yatm-installer-upgrades\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(known, "reports", "upgrade.log"), []byte("completed\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(known, "reports", "backup.status"), []byte("complete\n"), 0o600))
-	require.NoError(t, os.MkdirAll(unknown, 0o700))
-
-	// Old installer output is removed only after a complete new archive, and unknown input survives.
-	output, err := installerShell(t, `INSTALL_DIRECTORY="$1"; BACKUP_COMPLETE=1; clean_old_upgrades`, "", root)
-	require.NoError(t, err, output)
-	require.NoDirExists(t, known)
-	require.DirExists(t, unknown)
-}
-
-func TestInstallerCleansRecognizedIncompleteAttemptsOnlyAfterNewBackup(t *testing.T) {
-	root := t.TempDir()
-	old := filepath.Join(root, ".yatm-upgrades")
-	incomplete := filepath.Join(old, "20260916010101.abc123")
-	unknown := filepath.Join(old, "20260916010102.def456")
-	pending := filepath.Join(old, "migration.pending.json")
-	require.NoError(t, os.MkdirAll(filepath.Join(incomplete, "reports"), 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(incomplete, "reports", "upgrade.log"), []byte("cancelled before backup\n"), 0o600))
-	require.NoError(t, os.MkdirAll(filepath.Join(unknown, "reports"), 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(unknown, "reports", "unknown-report.json"), []byte("{}\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(pending), []byte("{}\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(old, "OWNER"), []byte("yatm-installer-upgrades\n"), 0o600))
-
-	// Cancellation evidence is retained until a later verified backup protects it.
-	output, err := installerShell(t, `INSTALL_DIRECTORY="$1"; BACKUP_COMPLETE=0; clean_old_upgrades`, "", root)
-	require.NoError(t, err, output)
-	require.DirExists(t, incomplete)
-
-	// A recognized incomplete attempt is now disposable; unknown reports and pending recovery evidence are not.
-	output, err = installerShell(t, `INSTALL_DIRECTORY="$1"; BACKUP_COMPLETE=1; clean_old_upgrades`, "", root)
-	require.NoError(t, err, output)
-	require.NoDirExists(t, incomplete)
-	require.DirExists(t, unknown)
-	require.FileExists(t, pending)
 }
 
 func TestInstallerBackupLeavesPreviewsAndRestoreKeepsThem(t *testing.T) {

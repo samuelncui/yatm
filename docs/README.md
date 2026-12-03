@@ -21,15 +21,18 @@ The required compatibility baseline is the supported `v0.1.x` migration/import p
 stable v1 release, changes to data formats, APIs, entities, schemas, Job bundles and metadata backups
 between unpublished or pre-stable v1 builds require no compatibility layers or version/revision bumps.
 The [persistence contract](architecture/persistence.md#published-data-formats) owns the current artifact
-identities and versions independently of software release numbers.
+identities, versions and format checks independently of software release numbers.
+v1 Alpha releases are test builds with no upgrade path between them. Nothing converts the Catalog,
+Job bundles, metadata backups, Media profiles or Settings an earlier pre-stable build stored, and the
+format checks do not detect every layout change, so such an installation is reinstalled or converted
+by hand.
 
 Configured Tape scripts have a separate, long-term compatibility requirement. Upgrades preserve
 user adapters wherever possible; a necessary incompatible change requires explicit approval and
 an actionable notice before upgrade, including pre-stable releases. The
 [Tape script contract](architecture/tape.md#tape-script-compatibility) owns that boundary.
 
-Known incompatible installations are rejected before writes. Their data is retained until the operator
-chooses backup, migration, conversion or reinstallation; YATM never clears databases or physical
+Data those format checks reject is retained until the operator chooses backup, migration, conversion or reinstallation; YATM never clears databases or physical
 files automatically. Disposable development fixtures are regenerated only through an explicit reset.
 Remove this temporary rule when preparing the first stable v1 release and replace it with the
 published stable upgrade policy.
