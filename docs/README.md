@@ -54,7 +54,7 @@ published stable upgrade policy.
 - [Installation and service configuration](operations/install.md)
 - [Upgrade a v1 installation](operations/upgrade.md)
 - [Upgrade from v0.1.x](operations/migration.md)
-- [Offline migration and repair](operations/offline-migration.md)
+- [Offline migration](operations/offline-migration.md)
 - [Locations](operations/locations.md)
 - [Library and mounted Volumes](operations/library.md)
 - [Archive, Restore and Scan](operations/jobs.md)

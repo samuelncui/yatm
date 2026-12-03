@@ -71,7 +71,7 @@ Packages under `internal/` are not an external Go API; `entity` and the public g
 ## Local Checks
 
 Select checks using [Check Scope and Reuse](#check-scope-and-reuse). For example, a legacy
-migration repair checks its implementation and installer caller:
+migration change checks its implementation and installer caller:
 
 ```shell
 go test ./internal/migrate/legacy ./cmd/migrate

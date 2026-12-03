@@ -179,7 +179,7 @@ func PrepareWithLTFSIndex(
 		if job.UpdateTime.Before(job.CreateTime) {
 			updatedAtNS = createdAtNS
 		}
-		counts, warnings, err := prepareJob(ctx, db, restorePositionsRequired, jobsRoot, workRoot, job, restoreRoot)
+		counts, warnings, err := prepareJob(ctx, db, jobsRoot, workRoot, job, restoreRoot)
 		if err != nil {
 			return report, fmt.Errorf("migrate legacy job failed, id=%d, %w", job.ID, err)
 		}
@@ -219,17 +219,9 @@ type itemCounts struct {
 	restore int
 }
 
-type restorePositionPolicy uint8
-
-const (
-	restorePositionsRequired restorePositionPolicy = iota
-	restorePositionsOptional
-)
-
 func prepareJob(
 	ctx context.Context,
 	libraryDB *gorm.DB,
-	positionPolicy restorePositionPolicy,
 	jobsRoot string,
 	legacyWorkRoot string,
 	job *legacyJob,
@@ -285,7 +277,7 @@ func prepareJob(
 		}
 		return itemCounts{archive: count}, warnings, nil
 	case *legacypb.JobState_Restore:
-		count, err := migrateRestore(ctx, jobDB, libraryDB, positionPolicy, job, state.Restore)
+		count, err := migrateRestore(ctx, jobDB, libraryDB, job, state.Restore)
 		var warnings []string
 		if err == nil && restoreRoot != "" {
 			var root string
@@ -606,7 +598,6 @@ func migrateRestore(
 	ctx context.Context,
 	jobDB *gorm.DB,
 	libraryDB *gorm.DB,
-	positionPolicy restorePositionPolicy,
 	job *legacyJob,
 	state *legacypb.JobRestoreState,
 ) (int, error) {
@@ -645,7 +636,7 @@ func migrateRestore(
 			if len(copies) == 0 {
 				return nil
 			}
-			if err := writeRestoreCopies(ctx, tx, libraryDB, positionPolicy, copies); err != nil {
+			if err := writeRestoreCopies(ctx, tx, libraryDB, copies); err != nil {
 				return err
 			}
 			copies = copies[:0]
@@ -741,7 +732,6 @@ func writeRestoreCopies(
 	ctx context.Context,
 	tx *gorm.DB,
 	libraryDB *gorm.DB,
-	positionPolicy restorePositionPolicy,
 	batch []*migratedRestoreCopy,
 ) error {
 	if len(batch) == 0 {
@@ -803,7 +793,7 @@ func writeRestoreCopies(
 		for _, candidate := range batch[index:end] {
 			key := positionKey{TapeID: candidate.Copy.MediaID, Path: candidate.Copy.MediaPath, Size: candidate.Size}
 			order, exists := found[key]
-			if !exists && candidate.Copy.Status != entity.CopyStatus_COPY_STATUS_COMPLETED && positionPolicy == restorePositionsRequired {
+			if !exists && candidate.Copy.Status != entity.CopyStatus_COPY_STATUS_COMPLETED {
 				missingTapes = append(missingTapes, candidate.Copy.MediaID)
 				continue
 			}
@@ -959,129 +949,6 @@ func Commit(ctx context.Context, db *gorm.DB, workRoot string) error {
 
 	_, err = dataformat.CheckCatalog(db)
 	return err
-}
-
-func RepairJob(ctx context.Context, db *gorm.DB, workRoot string, jobID int64, backup Backup) (returnErr error) {
-	// Repair operates only on a recognized published installation.
-	if _, err := dataformat.CheckCatalog(db); err != nil {
-		return err
-	}
-	if err := dataformat.CheckBundles(db, workRoot); err != nil {
-		return err
-	}
-
-	// Only committed, retained legacy Jobs can be rebuilt by this offline operation.
-	if jobID <= 0 {
-		return fmt.Errorf("invalid Job ID %d", jobID)
-	}
-	if backup.Root == "" {
-		return fmt.Errorf("repair requires a complete backup root")
-	}
-
-	// Read the complete legacy backup without relying on active migration tables.
-	source, cleanup, err := backup.open(workRoot)
-	if err != nil {
-		return err
-	}
-	defer func() { returnErr = errors.Join(returnErr, cleanup()) }()
-	var job legacyJob
-	result := source.WithContext(ctx).First(&job, jobID)
-	if result.Error != nil {
-		return fmt.Errorf("read legacy Job backup failed, id=%d, %w", jobID, result.Error)
-	}
-	if job.Status == legacypb.JobStatus_DELETED {
-		return fmt.Errorf("cannot repair deleted legacy Job, id=%d", jobID)
-	}
-
-	// Rebuild the Bundle beside the active directory and retain the replaced Bundle for inspection.
-	jobsRoot := filepath.Join(workRoot, "jobs")
-	repairRoot := filepath.Join(filepath.Dir(backup.Root), "repair-staging")
-	preparedDir := filepath.Join(repairRoot, fmt.Sprint(jobID))
-	activeDir := filepath.Join(jobsRoot, fmt.Sprint(jobID))
-	backupDir := filepath.Join(filepath.Dir(backup.Root), "jobs-before-repair", fmt.Sprint(jobID))
-	if !exists(activeDir) {
-		return fmt.Errorf("active current Job Bundle is missing, id=%d", jobID)
-	}
-	if exists(backupDir) {
-		return fmt.Errorf("current Job repair backup already exists, path=%q", backupDir)
-	}
-
-	// A repaired Restore keeps its original destination even after the startup configuration changes.
-	restoreRoot := backup.RestoreRoot
-	if job.State.GetRestore() != nil {
-		activeDB, err := resource.OpenSQLite(filepath.Join(activeDir, "state.db"))
-		if err != nil {
-			return fmt.Errorf("open active Restore Bundle failed, id=%d, %w", jobID, err)
-		}
-		var config restore.Config
-		err = activeDB.WithContext(ctx).Select("legacy_root").First(&config, 1).Error
-		_ = resource.CloseDB(activeDB)
-		if err != nil {
-			return fmt.Errorf("read frozen Restore destination failed, id=%d, %w", jobID, err)
-		}
-		if config.LegacyRoot != "" {
-			restoreRoot = config.LegacyRoot
-		}
-	}
-
-	// Build the replacement without altering the active Bundle or its physical output.
-	if err := prepareLibrary(ctx, source, backup.IndexRoot, &Report{}); err != nil {
-		return fmt.Errorf("rebuild backup inventory failed, %w", err)
-	}
-	if err := os.RemoveAll(preparedDir); err != nil {
-		return fmt.Errorf("discard prior repair output failed, id=%d, %w", jobID, err)
-	}
-	counts, _, err := prepareJob(ctx, source, restorePositionsOptional, repairRoot, backup.WorkRoot, &job, restoreRoot)
-	if err != nil {
-		return fmt.Errorf("rebuild current Job Bundle failed, id=%d, %w", jobID, err)
-	}
-	if counts.archive+counts.restore == 0 {
-		return fmt.Errorf("legacy Job has no recoverable items, id=%d", jobID)
-	}
-
-	// Switch only this Job after the replacement database is complete.
-	if err := os.MkdirAll(filepath.Dir(backupDir), 0o755); err != nil {
-		return fmt.Errorf("create Job repair backup directory failed, %w", err)
-	}
-	if err := os.Rename(activeDir, backupDir); err != nil {
-		return fmt.Errorf("preserve active current Job Bundle failed, id=%d, %w", jobID, err)
-	}
-	if err := os.Rename(preparedDir, activeDir); err != nil {
-		rollbackErr := os.Rename(backupDir, activeDir)
-		return errors.Join(fmt.Errorf("activate repaired current Job Bundle failed, id=%d, %w", jobID, err), rollbackErr)
-	}
-	if err := os.Remove(repairRoot); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("remove empty Job repair directory failed, %w", err)
-	}
-
-	// Publish the repaired runner state under the next Job catalog revision.
-	stateDB, cleanupState, err := openSnapshotCatalog(workRoot, filepath.Join(activeDir, "state.db"))
-	if err != nil {
-		return err
-	}
-	defer func() { returnErr = errors.Join(returnErr, cleanupState()) }()
-	var record executor.JobRecord
-	if err := stateDB.First(&record, 1).Error; err != nil {
-		return err
-	}
-	if err := db.Transaction(func(tx *gorm.DB) error {
-		var revision int64
-		if err := tx.Table("jobs").Select("COALESCE(MAX(revision), 0)").Scan(&revision).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("job_id = ?", jobID).Delete(&executor.JobProperty{}).Error; err != nil {
-			return err
-		}
-		if err := migrateJobProperties(ctx, tx.Table("job_properties"), stateDB, jobID, record.Kind); err != nil {
-			return err
-		}
-		return tx.Table("jobs").Where("id = ?", jobID).Updates(map[string]any{
-			"catalog_kind": record.Kind, "revision": revision + 1,
-		}).Error
-	}); err != nil {
-		return fmt.Errorf("publish repaired Job status failed, %w", err)
-	}
-	return nil
 }
 
 func Cleanup(ctx context.Context, db *gorm.DB, workRoot string, backup Backup) error {

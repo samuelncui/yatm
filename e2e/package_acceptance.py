@@ -44,7 +44,7 @@ CASE_DEPENDENCIES = {
         "legacy-readonly-installer-review": (),
         "legacy-prepare-decline-and-abort": (),
         "legacy-exact-package-installer-upgrade": (),
-        "legacy-repeated-cleanup-and-historical-repair": ("legacy-exact-package-installer-upgrade",),
+        "legacy-repeated-cleanup": ("legacy-exact-package-installer-upgrade",),
         "legacy-complete-jsonl-roundtrip": ("legacy-exact-package-installer-upgrade",),
     },
 }
