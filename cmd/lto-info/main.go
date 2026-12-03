@@ -13,10 +13,13 @@ import (
 )
 
 type OptionsStruct struct {
-	Device  string `short:"f" long:"device" value-name:"DEV" description:"Tape device (default: /dev/nst0, or TAPE envvar)"`
-	Mock    bool   `long:"mock" description:"Use a mocked tape drive (for tests only)"`
+	Device string `short:"f" long:"device" value-name:"DEV" description:"Tape device (default: /dev/nst0, or TAPE envvar)"`
+	Mock   bool   `long:"mock" description:"Use a mocked tape drive (for tests only)"`
+	// Accepted for v0.1.x scripts; it never changed the output.
+	Debug   bool   `short:"d" long:"debug" description:"Accepted for compatibility; has no effect"`
 	Dump    string `long:"dump" value-name:"FILE" description:"Dump SCSI raw data to a file"`
 	Barcode bool   `long:"barcode" description:"Print only the cartridge memory barcode; fail when it is unreadable"`
+	JSON    bool   `long:"json" description:"Print the barcode, type, serial number and capacity as JSON for the identification script; fail when the barcode is unreadable"`
 
 	Man bool `hidden:"1" long:"man"`
 }
@@ -46,9 +49,9 @@ func main() {
 		return
 	}
 
-	// Barcode output keeps stdout to the value alone; progress goes to stderr.
+	// Barcode and JSON output keep stdout to the value alone; progress goes to stderr.
 	progress := os.Stdout
-	if options.Barcode {
+	if options.Barcode || options.JSON {
 		progress = os.Stderr
 	}
 
@@ -106,6 +109,16 @@ waitfor:
 			os.Exit(1)
 		}
 		fmt.Println(attr.DataStr)
+		return
+	}
+
+	if options.JSON {
+		report, err := jsonReport(drive)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(string(report))
 		return
 	}
 

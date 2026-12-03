@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"io"
 	//"encoding/json"
 	"errors"
@@ -25,7 +26,13 @@ type InquiryInfoType struct {
 	Firmware string
 }
 
+// errAttributeAbsent reports that the cartridge does not carry the requested attribute.
+var errAttributeAbsent = errors.New("attribute is absent")
+
 type TapeDrive struct {
+	// exec runs a command and fills the reply and sense buffers; a nil exec uses the SCSI generic device. It
+	// returns the sense error of a failed command apart from a failed request.
+	exec        func(cdb, reply, sense []byte) (senseErr error, err error)
 	DeviceName  string
 	Dev         *os.File
 	CmList      *Cm
@@ -131,7 +138,71 @@ func (drive *TapeDrive) GetAttributes() error {
 	return nil
 }
 
+func (drive *TapeDrive) sgExec(cdb, reply, sense []byte) (error, error) {
+	ioHdr := &sgio.SgIoHdr{
+		InterfaceID:    int32('S'),
+		CmdLen:         uint8(len(cdb)),
+		MxSbLen:        sgio.SENSE_BUF_LEN,
+		DxferDirection: sgio.SG_DXFER_FROM_DEV,
+		DxferLen:       uint32(len(reply)),
+		Dxferp:         &reply[0],
+		Cmdp:           &cdb[0],
+		Sbp:            &sense[0],
+		Timeout:        sgio.TIMEOUT_20_SECS,
+	}
+	if err := sgio.SgioSyscall(drive.Dev, ioHdr); err != nil {
+		return nil, err
+	}
+	return sgio.CheckSense(ioHdr, &sense), nil
+}
+
+// isAbsentAttributeSense recognizes ILLEGAL REQUEST with ASC/ASCQ 24h/00h (invalid field in CDB) or 20h/00h
+// (invalid command operation code), which drives answer for an attribute the cartridge has not assigned.
+func isAbsentAttributeSense(sense []byte) bool {
+	if len(sense) < 14 {
+		return false
+	}
+	var key, asc, ascq byte
+	switch sense[0] & 0x7f {
+	case 0x70, 0x71:
+		key, asc, ascq = sense[2]&0x0f, sense[12], sense[13]
+	case 0x72, 0x73:
+		key, asc, ascq = sense[1]&0x0f, sense[2], sense[3]
+	default:
+		return false
+	}
+	return key == 5 && ascq == 0 && (asc == 0x24 || asc == 0x20)
+}
+
 func (drive *TapeDrive) GetAttribute(attr *CmAttr) error {
+	return drive.readAttribute(attr, 0)
+}
+
+// PartitionCount reports how many partitions the cartridge has, from READ ATTRIBUTE's partition list.
+func (drive *TapeDrive) PartitionCount() (int, error) {
+	if drive.IsFake() {
+		return 1, nil
+	}
+	exec := drive.exec
+	if exec == nil {
+		exec = drive.sgExec
+	}
+	cdb := []uint8{0x8C, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0}
+	reply, sense := make([]byte, 4), make([]byte, sgio.SENSE_BUF_LEN)
+	senserr, err := exec(cdb, reply, sense)
+	if err != nil {
+		return 0, err
+	}
+	if senserr != nil {
+		return 0, senserr
+	}
+	if binary.BigEndian.Uint16(reply[:2]) != 2 || reply[3] == 0 {
+		return 0, errors.New("malformed partition list")
+	}
+	return int(reply[3]), nil
+}
+
+func (drive *TapeDrive) readAttribute(attr *CmAttr, partition uint8) error {
 	if drive == nil {
 		return errors.New("drive is nil")
 	}
@@ -159,21 +230,10 @@ func (drive *TapeDrive) GetAttribute(attr *CmAttr) error {
 	  byte15: CONTROL BYTE (00h)
 	*/
 	inqCmdBlk := []uint8{0x8C, 0, 0, 0, 0, 0, 0, 0, 0x04, 0x00, 0, 0, 159, 0, 0, 0}
+	inqCmdBlk[7] = partition
 	inqCmdBlk[8] = uint8(0xff & (attr.Command >> 8))
 	inqCmdBlk[9] = uint8(0xff & attr.Command)
 	inqCmdBlk[12] = uint8(0xff & attr.Len)
-
-	ioHdr := &sgio.SgIoHdr{
-		InterfaceID:    int32('S'),
-		CmdLen:         uint8(len(inqCmdBlk)),
-		MxSbLen:        sgio.SENSE_BUF_LEN,
-		DxferDirection: sgio.SG_DXFER_FROM_DEV,
-		DxferLen:       READ_ATT_REPLY_LEN,
-		Dxferp:         &replyBuf[0],
-		Cmdp:           &inqCmdBlk[0],
-		Sbp:            &senseBuf[0],
-		Timeout:        sgio.TIMEOUT_20_SECS,
-	}
 
 	if drive.IsFake() {
 		if attr.MockStr == "err" {
@@ -198,9 +258,12 @@ func (drive *TapeDrive) GetAttribute(attr *CmAttr) error {
 
 	attr.IsValid = false
 
-	err := sgio.SgioSyscall(drive.Dev, ioHdr)
+	exec := drive.exec
+	if exec == nil {
+		exec = drive.sgExec
+	}
+	senserr, err := exec(inqCmdBlk, replyBuf, senseBuf)
 	if drive.dumpFd != nil {
-		senserr := sgio.CheckSense(ioHdr, &senseBuf)
 		senstr := "<nil>"
 		if senserr != nil {
 			senstr = strings.Replace(senserr.Error(), "\n", " ", -1)
@@ -210,10 +273,18 @@ func (drive *TapeDrive) GetAttribute(attr *CmAttr) error {
 	if err != nil {
 		return err
 	}
+	if senserr != nil {
+		if isAbsentAttributeSense(senseBuf) {
+			return errAttributeAbsent
+		}
+		return senserr
+	}
 
-	err = sgio.CheckSense(ioHdr, &senseBuf)
-	if err != nil {
-		return err
+	// The reply is a four-byte available length, then the first attribute at or after the requested identifier;
+	// a drive without the requested attribute answers with the next one or with none.
+	available := binary.BigEndian.Uint32(replyBuf[:4])
+	if available < 5 || binary.BigEndian.Uint16(replyBuf[4:6]) != uint16(attr.Command) {
+		return errAttributeAbsent
 	}
 
 	if attr.DataType == TYPE_BINARY {
