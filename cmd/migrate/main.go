@@ -17,15 +17,14 @@ import (
 
 var (
 	configPath     = flag.String("config", "./config.yaml", "config file path")
-	phase          = flag.String("phase", "prepare", "schema, preflight, quiesce, frontend-check, config-plan, config-check, config-apply, prepare, commit, validate, abort, cleanup, or repair-job")
+	phase          = flag.String("phase", "prepare", "schema, preflight, quiesce, frontend-check, config-plan, config-check, config-apply, prepare, commit, validate, abort, or cleanup")
 	planFile       = flag.String("plan-file", "", "private reviewed configuration plan for config-plan, config-check and config-apply")
-	jobID          = flag.Int64("job-id", 0, "Job ID to repair after a committed migration")
-	confirm        = flag.Bool("confirm", false, "confirm a destructive commit, abort, cleanup, or repair phase")
+	confirm        = flag.Bool("confirm", false, "confirm a destructive commit, abort, or cleanup phase")
 	serviceStopped = flag.Bool("service-stopped", false, "confirm the YATM service is already stopped during preflight")
 	servicePID     = flag.Int("service-pid", 0, "systemd MainPID expected at the local upgrade endpoint")
 	freshInstall   = flag.Bool("fresh-install", false, "inspect new-installation configuration without opening service resources")
 	installRoot    = flag.String("install-root", "", "validate complete automatic-upgrade backup coverage under this directory")
-	backupRoot     = flag.String("backup-root", "", "complete legacy installation backup for validate, cleanup and repair-job")
+	backupRoot     = flag.String("backup-root", "", "complete legacy installation backup for validate and cleanup")
 	reportFile     = flag.String("report-file", "", "retain the Prepare or validation report at this independent path")
 	jsonOutput     = flag.Bool("json", false, "print the preflight report as JSON")
 	showVersion    = flag.Bool("version", false, "print the local program version and exit")
@@ -42,7 +41,7 @@ func main() {
 	}
 	// Operators watch this output during an upgrade; query errors are already returned and reported.
 	gormlogger.Default = gormlogger.Default.LogMode(gormlogger.Silent)
-	if *phase == "commit" || *phase == "abort" || *phase == "cleanup" || *phase == "repair-job" || *phase == "quiesce" || *phase == "config-apply" {
+	if *phase == "commit" || *phase == "abort" || *phase == "cleanup" || *phase == "quiesce" || *phase == "config-apply" {
 		requireConfirmation()
 	}
 	conf, err := config.Load(*configPath)
@@ -140,7 +139,7 @@ func main() {
 		if err := legacy.Commit(context.Background(), db, conf.Paths.Work); err != nil {
 			log.Fatal(err)
 		}
-	case "validate", "cleanup", "repair-job":
+	case "validate", "cleanup":
 		backup, err := migrationBackup(*installRoot, *backupRoot, *configPath)
 		if err != nil {
 			log.Fatal(err)
@@ -156,10 +155,6 @@ func main() {
 			}
 		case "cleanup":
 			if err := legacy.Cleanup(context.Background(), db, conf.Paths.Work, backup); err != nil {
-				log.Fatal(err)
-			}
-		case "repair-job":
-			if err := legacy.RepairJob(context.Background(), db, conf.Paths.Work, *jobID, backup); err != nil {
 				log.Fatal(err)
 			}
 		}

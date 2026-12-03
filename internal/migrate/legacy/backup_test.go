@@ -124,8 +124,7 @@ func TestValidateDetectsManifestDamageAndCleanupPreservesBackup(t *testing.T) {
 	require.FileExists(t, filepath.Join(root, "kept-user.log"))
 	require.Equal(t, hashes, backupHashes(t, backup.Root))
 
-	// Repair still reads the complete backup after every active legacy table has gone.
-	require.NoError(t, RepairJob(ctx, db, root, 7, backup))
+	// Validation still reads the complete backup after every active legacy table has gone.
 	_, err = Validate(ctx, db, root, backup)
 	require.NoError(t, err)
 	require.Equal(t, hashes, backupHashes(t, backup.Root))

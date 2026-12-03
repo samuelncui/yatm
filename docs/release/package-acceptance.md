@@ -17,7 +17,7 @@ runs their required cases in normal order and always allocates a fresh isolated 
 Omit `--case` for the complete selected profile. The report's `case_scope` distinguishes requested
 cases, prerequisites, executed cases and skipped cases with reasons; a passing subset does not
 establish full acceptance. The legacy profile supports the same selection: upgrade is required
-before historical repair or JSONL roundtrip, while review/decline/abort checks do not run those actions.
+before the repeated cleanup or JSONL roundtrip, while review/decline/abort checks do not run those actions.
 
 Reports use monotonic elapsed times for preparation, transfer, installation, workflows and cleanup,
 plus individual commands, cases and the whole run. Independent read-only host, tool and identity
@@ -122,14 +122,13 @@ Installer semantic tests cover read-only checks, version ordering, cancellation,
 | Repeated upgrade | Two successive installer updates, same-version replacement and unchanged rerun | Whole-installation tar includes hidden files, hard/symbolic links, permissions and supported xattrs; only `.backup/` and the Preview root excluded; archive/source verified; old checksums unchanged; successful scratch removed; unchanged rerun offers Skill without another archive. |
 | Customization | Installer update | Reviewed config changes only; scripts/helpers, unit, permissions, original working-directory path meanings unchanged; complete replacement removes obsolete managed resources. |
 | Failure and rollback | Installer faults plus `--restore-backup` | Backup/Prepare/Commit/config-apply/cleanup/replacement/readiness failure retains reports; uncertain mutation stays stopped; failed tree saved before whole-archive restore; `.backup/` and live Previews retained. |
-| Historical repair | `yatm-migrate -phase repair-job -backup-root ...` | Operates after active legacy tables are removed; every repaired item/log matches backup evidence; already frozen Restore destination survives config changes. |
 | Old installation entry | `main` branch's legacy `install-release.sh` | Full parameter validation and cross-major rejection; `v0.1.x`-to-`v0.1.x` update remains available. |
 
 Compare configuration/script/helper/unit hashes, Catalog contents and original service state at each boundary. Inject faults only in the isolated test's candidate/environment; remove only its own service registration afterward. Persist exact candidate commit/archive hashes, stdout/stderr and each pass/fail/skip reason outside the public repository.
 
 Skill acceptance uses an isolated ordinary-user home and the pinned public Skills CLI from [installation](../operations/install.md#optional-agent-skill). Test the real interactive picker and existing-target cancel/replace, repeat through sudo from a root working directory, and exercise missing dependencies, non-TTY input and source-read failure. Compare installed copy hashes and ownership; cancellation must preserve existing content and optional failure must leave YATM installed.
 
-Real legacy archive acceptance uses an approved timestamped copy, input checksums, independent Library/Job expectations and a full CLI import/export roundtrip. Run Prepare → Abort → Prepare → Commit → validate → cleanup, repeat idempotent phases, and repair a historical Job from the unchanged backup. Compare every historical item, frozen Restore path and archived log, rather than only Catalog counts. Preserve reports privately and record absent fixture categories explicitly. Production updating follows the public guide only after candidate acceptance; it is not a migration test fixture.
+Real legacy archive acceptance uses an approved timestamped copy, input checksums, independent Library/Job expectations and a full CLI import/export roundtrip. Run Prepare → Abort → Prepare → Commit → validate → cleanup and repeat idempotent phases against the unchanged backup. Compare every historical item, frozen Restore path and archived log, rather than only Catalog counts. Preserve reports privately and record absent fixture categories explicitly. Production updating follows the public guide only after candidate acceptance; it is not a migration test fixture.
 
 The same package controller automates this flow for a copied `v0.1.x` SQLite metadata fixture:
 
@@ -147,7 +146,7 @@ The controller copies only those data members. It rejects links and escaping pat
 configuration and scripts, and supplies an isolated configuration with no Tape devices or live
 Locations. The old server never starts. The exact candidate installer exercises declined Prepare,
 Abort, activation, validation and cleanup; the candidate CLI performs a complete JSONL roundtrip.
-The stopped installation then exercises repeated cleanup and historical Job repair.
+The stopped installation then exercises repeated cleanup and validation.
 
 [Independent metadata checks](../../e2e/legacy_metadata.py) compare copied legacy facts with the
 migrated SQLite rows and Job files, including nanosecond instants and archived logs. This checker

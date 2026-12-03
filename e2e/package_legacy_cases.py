@@ -1,12 +1,10 @@
 """Real copied metadata acceptance using only the shipped installer, migrator and CLI."""
 
 from collections import Counter
-from contextlib import closing
 import json
 from pathlib import PurePosixPath
 import re
 import shutil
-import sqlite3
 import tarfile
 
 from package_acceptance import require, sha256
@@ -175,7 +173,7 @@ def run_legacy(test):
     result = check(original, migrated)
     test.report["independent_legacy_metadata"] = result
 
-    def repair():
+    def cleanup_again():
         # Reuse the installer's checked backup, never the original external backup location.
         backup = test.report["legacy_backup"]
         preserved = test.root + "/legacy-preserved"
@@ -186,17 +184,8 @@ def run_legacy(test):
                      "-C", preserved], timeout=600)
         common = ["-install-root", test.install, "-backup-root", preserved]
         migrate("cleanup", *common, "--confirm")
-        if not result["jobs"]:
-            test.report["limits"].append("Fixture has no retained Job; historical Job repair is untested.")
-            return
-        job = result["jobs"][0]["id"]
-        with closing(sqlite3.connect(migrated / "tapes.db")) as db:
-            revisions = dict(db.execute("SELECT id,revision FROM jobs"))
-        revisions[job] = max(revisions.values()) + 1
-        migrate("repair-job", *common, "-job-id", str(job), "--confirm")
         migrate("validate", *common)
-        test.report["independent_repaired_metadata"] = check(original, observe("legacy-repaired"), revisions=revisions)
-    test.case("legacy-repeated-cleanup-and-historical-repair", repair)
+    test.case("legacy-repeated-cleanup", cleanup_again)
 
     # Finish migration validation before an import can regenerate derived directory IDs.
     from package_install_cases import wait_for_service

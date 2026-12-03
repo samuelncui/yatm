@@ -13,8 +13,8 @@ implementation details, contributor instructions and research have a separate
   old backups.
 - [Upgrade from v0.1.x](migration.md): step-by-step upgrade of a v0.1.x installation, data import
   and Tape-script adaptation.
-- [Offline migration and repair](offline-migration.md): run migration phases outside the installer
-  when the upgrade guide or a maintainer directs it, and repair historical Jobs.
+- [Offline migration](offline-migration.md): run migration phases outside the installer
+  when the upgrade guide or a maintainer directs it.
 - [Locations](locations.md): register original directories and Restore destinations, browse live
   files, configure Ignore rules and operate on original files.
 - [Devices and Tape operations](devices.md): inspect configured devices, save Device settings and

@@ -82,10 +82,10 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(scope["skipped"], [])
         self.assertFalse(scope["subset"])
         self.args.legacy_package = Path("legacy.tar.gz")
-        self.args.case = ["legacy-complete-jsonl-roundtrip", "legacy-repeated-cleanup-and-historical-repair"]
+        self.args.case = ["legacy-complete-jsonl-roundtrip", "legacy-repeated-cleanup"]
         scope = case_scope(self.args)
         self.assertEqual(scope["selected"], ["legacy-exact-package-installer-upgrade",
-                                             "legacy-repeated-cleanup-and-historical-repair", "legacy-complete-jsonl-roundtrip"])
+                                             "legacy-repeated-cleanup", "legacy-complete-jsonl-roundtrip"])
         self.assertEqual(scope["prerequisite"], ["legacy-exact-package-installer-upgrade"])
         self.args.case = None
         self.assertEqual(case_scope(self.args)["selected"], list(CASE_DEPENDENCIES["legacy"]))
