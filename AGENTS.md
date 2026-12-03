@@ -62,11 +62,15 @@ Follow the document that owns each area. The [architecture overview](docs/archit
 
 Use existing verification entrypoints first and maintain recurring checks with the implementation under the [test maintenance policy](docs/development/testing.md#test-maintenance). Choose affected checks during development/review under [Check Scope and Reuse](docs/development/testing.md#check-scope-and-reuse) and retain unaffected evidence under [Evidence Reuse](docs/release/release.md#evidence-reuse); reserve full verification for final integration/release. Performance-sensitive changes follow [Performance Acceptance](docs/development/performance.md#performance-acceptance).
 
+- Prefer offline replay of recorded physical measurements over new physical Tape runs.
+- Physical Tape test briefs leave every option at its documented product default unless the test is about that option (tar records default to 524288 bytes). Do not copy explicit values from earlier runs. For timed runs, avoid bulk hashing or deletion right before the timed Job and record the host's dirty-page limits and ZFS ARC size.
+
 ## Delivery and Authorization
 
 - Obtain explicit developer authorization before changing API contracts, entity definitions or database structure/storage semantics. This includes additions, removals, renames, field types, defaults, observable behavior, relationships, tables, indexes, constraints, migrations and data-format changes.
 - Present the affected contracts/models, proposed changes, consumer impact and compatibility/migration implications for approval before implementation or regeneration. A general feature, refactor or performance request is not authorization for these changes; approval of a plan that explicitly specifies them is sufficient within that scope.
 - Until the first stable v1 release, follow the [pre-stable compatibility policy](docs/README.md#pre-stable-compatibility): no compatibility layers or version bumps between pre-stable builds, while the supported `v0.1.x` migration/import path is preserved. The authorization requirement above still applies.
+- The tar Tape format has no deployed Media. Change tar contracts, profiles, settings and on-tape behavior without migration or a legacy read path, and do not ask whether earlier tar Media must stay readable. LTFS Media and the `v0.1.x` path keep their compatibility.
 - Read-only investigation and clearly labeled Draft proposals may precede approval. Database data modifications require authorization for the specific operation; ordinary writes within an explicitly requested business operation do not authorize schema or model changes.
 - Keep commits single-purpose and exclude temporary files, local configuration, backups, generated test data, and obsolete implementations.
 - For every release request, execute the [Release SOP](docs/release/release.md#release-sop), including content/consumer/documentation review and `make release-check` before candidate assembly. Report required checks that remain unrun; source checks do not replace exact-package acceptance or publication approval.
