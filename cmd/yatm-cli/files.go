@@ -66,7 +66,7 @@ type filesListCommand struct {
 	Cursor    string   `long:"cursor" description:"Search page cursor; requires --query or --recursive"`
 	Limit     *int32   `long:"limit" description:"Maximum results in one search page, 1 to 500 (default: 100); requires --query or --recursive"`
 	Long      bool     `short:"l" long:"long" description:"Include size and modification time"`
-	Status    bool     `long:"status" description:"Include original availability and backup coverage"`
+	Status    bool     `long:"status" description:"Include original availability and archived copy coverage"`
 	Include   []string `long:"include" choice:"attributes" choice:"status" choice:"operations" choice:"navigation" description:"Additional list data group; repeatable"`
 	Recursive bool     `long:"recursive" description:"Search the Library subtree"`
 }

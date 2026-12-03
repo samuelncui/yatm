@@ -9,7 +9,7 @@ import (
 )
 
 type restorePolicyOptions struct {
-	Before                string `long:"before" value-name:"RFC3339" description:"Latest recorded backup at or before this time; explicit version IDs override it"`
+	Before                string `long:"before" value-name:"RFC3339" description:"Latest saved FileVersion at or before this time; explicit version IDs override it"`
 	SkipUnmatchedVersions bool   `long:"skip-unmatched-versions" description:"Explicitly skip automatic selections without a version matching --before"`
 }
 
