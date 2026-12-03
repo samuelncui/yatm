@@ -218,8 +218,8 @@ printf 'decode=%s\n' "$DECODE_STATUS" >"$RECOVERY_DIR/archive-$N.decode-result"
 
 A compressed Tape file closed at early warning, after a cancellation or after another failure may
 end inside a frame. The decoder then exits with an error after writing the content of the complete
-frames before it; the decoded copy holds the published members and a truncated last member, which
-the extraction below treats as for a plain copy. Any other decoding error is damage outside this
+frames before it; the decoded copy holds the published members and may end with part of the
+unpublished last member, which the extraction below treats as for a plain copy. Any other decoding error is damage outside this
 procedure: preserve the copy and the decoder's diagnostics.
 
 ## Extract the Disk Copies
@@ -263,7 +263,7 @@ merely because a warning exists.
 
 A nonzero extraction result is not a successful whole-archive recovery. Preserve the disk copy and
 diagnostics. For a Tape file closed at early warning, after a cancellation or after another failure,
-check the published complete members against retained sizes and hashes; the truncated last member
+check the published complete members against retained sizes and hashes; a truncated last member
 GNU tar reports is unpublished and is not restored content. Other
 truncated headers, payloads or padding remain errors outside this procedure. Tar header checksums
 do not verify payload contents.
