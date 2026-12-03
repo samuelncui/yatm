@@ -23,7 +23,7 @@ func TestBundleValidationReleasesStateDatabase(t *testing.T) {
 			t.Cleanup(func() { require.NoError(t, resource.CloseDB(exe.db)) })
 			job := createTestCatalogJob(t, exe, entity.JobKind_JOB_KIND_ARCHIVE)
 			require.NoError(t, exe.createBundle(context.Background(), job, &JobRecord{
-				ID: singletonJobID, Kind: entity.JobKind_JOB_KIND_ARCHIVE, Status: entity.JobStatus_JOB_STATUS_COMPLETED,
+				ID: singletonJobID, Status: entity.JobStatus_JOB_STATUS_COMPLETED,
 			}, func(db *gorm.DB) error {
 				if valid {
 					return db.Exec("CREATE TABLE items (id INTEGER PRIMARY KEY)").Error
@@ -37,7 +37,7 @@ func TestBundleValidationReleasesStateDatabase(t *testing.T) {
 
 			// Both validation exits must close their SQLite pool and preserve the original bundle.
 			for range 8 {
-				complete, err := exe.validateBundle(job.ID)
+				complete, err := exe.validateBundle(job.ID, job.Kind)
 				require.Equal(t, valid, complete)
 				if valid {
 					require.NoError(t, err)

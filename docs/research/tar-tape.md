@@ -117,10 +117,31 @@ fixture members at BOT and every other EW-tail member. They took 276.1 s and 272
 model was available, and AUTO planned in 0.16 s but kept the logical route because it found no
 lower complete-route estimate. This selection leaves no room for reordering and measures no gain.
 
+### Positioning Without a Reported Address
+
+A 2026-11-23 run timed LOCATE(16) against SPACE on the same HP LTO-5/Z6ED drive with an
+encrypted single-partition cartridge holding 18,308 records and 4 filemarks; without the key, READ
+failed with Data Protect, so no record data was transferred. Each move started from a fresh load
+at the beginning of the partition, and READ POSITION confirmed every arrival. SPACE first crossed
+the filemarks before the target and then the remaining records.
+
+| Target record | LOCATE(16) | SPACE filemarks, then records | SPACE total |
+| --- | --- | --- | --- |
+| 4,577 | 17.0 s | 1 filemark 3.2 s, 4,575 records 22.7 s | 25.9 s |
+| 9,154 | 30.5 s | 1 filemark 3.3 s, 9,152 records 39.4 s | 42.7 s |
+| 16,477 | 49.6 s | 3 filemarks 48.3 s, 968 records 3.5 s | 51.8 s |
+
+Spacing over filemarks moved at about the LOCATE rate, while spacing over records took about
+1.3 to 1.4 times as long as LOCATE over the same distance. Each case ran once and stayed within
+the first 18,308 records, so the run says nothing about longer moves or wrap changes. Without a
+fresh load, the drive returned from LOCATE to record 0 in under 0.1 s and the next move started
+from its physical position, so a timing harness must establish the start position physically.
+
 ### Public-Tool Recovery Checks
 
 GNU tar 1.34 disk-only checks cover long paths, permissions, subsecond modification times, empty and
-binary xattrs, and extraction of completed members preceding a truncated tail. Original stenc
+binary xattrs, extraction of completed members preceding a truncated tail, and extraction around a
+voided member, whose marker replaces the padded file with an empty one. Original stenc
 2.0.1 parser and decrypt-only/empty-key payload checks cover the exported key representation.
 These checks establish software framing only.
 

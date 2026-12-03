@@ -2,119 +2,77 @@ package executor
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	devicepkg "github.com/samuelncui/yatm/internal/device"
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
-	"github.com/samuelncui/yatm/internal/tools"
+	settingspkg "github.com/samuelncui/yatm/internal/settings"
 	"github.com/sirupsen/logrus"
 )
 
-type mediaBackend struct {
-	executor *Executor
-	jobID    int64
-	logger   *logrus.Logger
-	// mediaWait reports a shared-device wait so the Job can publish its waiting phase.
-	mediaWait func(waiting bool)
+// backends is the picker of the Backends this Executor serves.
+func (e *Executor) backends() *mediapkg.Backends {
+	return &mediapkg.Backends{Disks: e.disks, Discs: e.discs, Tapes: e.tapes}
 }
 
-// newMediaBackend creates the factory bound to one active Job attempt.
-func (e *Executor) newMediaBackend(jobID int64, logger *logrus.Logger, mediaWait func(bool)) mediapkg.Backend {
+// DescribeUnrecordedMedia is the profile of a medium that has no Library record, from what identification
+// reported and the profile the user gave, if any.
+func (e *Executor) DescribeUnrecordedMedia(kind entity.MediaKind, identified *devicepkg.Identification, given *entity.MediaProfile) (*entity.MediaProfile, error) {
+	backend, err := e.backends().For(kind, given)
+	if err != nil {
+		return nil, err
+	}
+	return backend.Describe(identified, given)
+}
+
+// newAttempt freezes the values one Media operation of kind takes from the Executor.
+func (e *Executor) newAttempt(jobID int64, logger *logrus.Logger, mediaWait func(bool), kind entity.MediaKind) (*mediapkg.Attempt, error) {
+	leases, err := e.attemptLeases(jobID)
+	if err != nil {
+		return nil, err
+	}
 	if logger == nil {
 		logger = logrus.New()
 	}
-	return &mediaBackend{executor: e, jobID: jobID, logger: logger, mediaWait: mediaWait}
+	return &mediapkg.Attempt{
+		JobID: jobID, Leases: leases, Logger: logger, Wait: mediaWait, Work: e.Paths().Work,
+		Media: func(ctx context.Context, identity string) (*mediapkg.Descriptor, error) {
+			stored, err := e.Lib().GetMediaByIdentity(ctx, kind, identity)
+			return descriptorOf(stored), err
+		},
+		Recorded: func(ctx context.Context, mediaID int64, path string) (mediapkg.PathEntry, error) {
+			exists, directory, err := e.Lib().MediaPathEntry(ctx, mediaID, path)
+			return mediapkg.PathEntry{Exists: exists, Directory: directory}, err
+		},
+		TapeDir: func(ctx context.Context, barcode string) (string, error) {
+			return e.EnsureTapeWorkPath(ctx, jobID, barcode)
+		},
+		TapeSettings:        e.tapeSettings,
+		PreparedRead:        e.recordPreparedRead,
+		PreparedReadPlanned: e.settlePreparedRead,
+	}, nil
 }
 
-// acquireDevice waits for one shared Media resource and restores the caller's phase afterwards.
-func (b *mediaBackend) acquireDevice(ctx context.Context, acquire func(context.Context, func()) error) error {
-	waiting := b.mediaWait
-	if waiting == nil {
-		return acquire(ctx, nil)
-	}
-	err := acquire(ctx, func() { waiting(true) })
-	waiting(false)
-	return err
-}
-
-// NewReadSession opens the Media the Job resolved for this attempt behind the selected physical target.
-func (b *mediaBackend) NewReadSession(
-	ctx context.Context,
-	target *entity.ReadMediaTarget,
-	media *mediapkg.Descriptor,
-) (mediapkg.ReadSession, error) {
-	if target == nil || media == nil {
-		return nil, fmt.Errorf("create Media read session failed, request is incomplete")
-	}
-	var session mediapkg.ReadSession
-	route := tools.NewActionRouter[*entity.ReadMediaTarget, entity.OneofReadMediaTarget](
-		tools.ActionMethod(func(ctx context.Context, access *entity.ReadTapeTarget) error {
-			var err error
-			switch media.Profile.GetTape().GetFormat() {
-			case library.TapeFormatTarPAXV1:
-				session, err = b.newTarReadSession(ctx, access, media)
-			case library.TapeFormatLTFSV0, library.TapeFormatLTFSV1:
-				session, err = b.newTapeReadSession(ctx, access, media)
-			default:
-				err = fmt.Errorf("Tape read format is unsupported")
-			}
-			return err
-		}),
-		tools.ActionMethod(func(ctx context.Context, access *entity.ReadVolumeTarget) error {
-			var err error
-			session, err = b.newVolumeReadSession(ctx, access, media)
-			return err
-		}),
-	)
-	if err := route(ctx, target); err != nil {
+// tapeSettings reads the Device settings of a Tape drive from the snapshot the attempt froze at
+// admission.
+func (e *Executor) tapeSettings(ctx context.Context, device string) (*mediapkg.TapeSettings, error) {
+	value, err := e.deviceSettings(ctx)
+	if err != nil {
 		return nil, err
 	}
-	return session, nil
+	defaults := entity.TapeDefaults(value, device)
+	return &mediapkg.TapeSettings{
+		ReadOrder: settingspkg.TapeDefaultReadOrder(defaults), PlanningBudget: settingspkg.TapeReadPlanningBudget(defaults),
+		CapacityPollInterval: settingspkg.TapeCapacityPollInterval(defaults), MinimumGain: settingspkg.TapeSeedBaseSeconds,
+		ReadParameters: func(report *entity.InspectDeviceResponse) (*entity.TapeReadParameters, string, string) {
+			return settingspkg.SelectTapeReadParameters(value, device, report)
+		},
+	}, nil
 }
 
-// NewWriteSession opens an admitted write. The target is already resolved; media is nil only for FORMAT.
-func (b *mediaBackend) NewWriteSession(
-	ctx context.Context,
-	target *entity.ArchiveMediaTarget,
-	media *mediapkg.Descriptor,
-) (mediapkg.WriteSession, error) {
-	if target == nil {
-		return nil, fmt.Errorf("create Media write session failed, request is incomplete")
-	}
-	var session mediapkg.WriteSession
-	route := tools.NewActionRouter[*entity.ArchiveMediaTarget, entity.OneofArchiveMediaTarget](
-		tools.ActionMethod(func(ctx context.Context, target *entity.ArchiveTapeTarget) error {
-			var err error
-			if target.GetFormat() == library.TapeFormatTarPAXV1 {
-				session, err = b.newTarWriteSession(ctx, target, media)
-			} else {
-				session, err = b.newTapeWriteSession(ctx, target, media)
-			}
-			return err
-		}),
-		tools.ActionMethod(func(ctx context.Context, target *entity.ArchiveVolumeTarget) error {
-			var err error
-			session, err = b.newVolumeWriteSession(ctx, target, media)
-			return err
-		}),
-	)
-	if err := route(ctx, target); err != nil {
-		return nil, err
-	}
-	return session, nil
-}
-
-// registeredMedia rejects a write that needs the Job's registered Media but received none.
-func registeredMedia(media *mediapkg.Descriptor, kind entity.MediaKind, identity string) error {
-	if media == nil || media.Kind != kind || media.Identity != identity {
-		return fmt.Errorf("Media write requires the registered Media, identity=%q", identity)
-	}
-	return nil
-}
-
-func describeMedia(value *library.Media) *mediapkg.Descriptor {
+func descriptorOf(value *library.Media) *mediapkg.Descriptor {
 	if value == nil {
 		return nil
 	}

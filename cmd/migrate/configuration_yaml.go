@@ -7,7 +7,6 @@ import (
 	"reflect"
 
 	"github.com/samuelncui/yatm/internal/config"
-	"github.com/samuelncui/yatm/internal/executor"
 	yamlold "gopkg.in/yaml.v2"
 	"gopkg.in/yaml.v3"
 )
@@ -48,12 +47,12 @@ func convertConfiguration(original []byte, conf *config.Config, source, target s
 	if changed {
 		expected.Paths.Source, expected.Paths.Target = "", ""
 		if conf.Paths.Access == nil {
-			expected.Paths.Access = []executor.AccessRange{}
+			expected.Paths.Access = []config.AccessRange{}
 			for index, path := range []string{source, target} {
 				if path == "" || index == 1 && path == source {
 					continue
 				}
-				expected.Paths.Access = append(expected.Paths.Access, executor.AccessRange{Root: path})
+				expected.Paths.Access = append(expected.Paths.Access, config.AccessRange{Root: path})
 			}
 			var access yaml.Node
 			if err := access.Encode(expected.Paths.Access); err != nil {

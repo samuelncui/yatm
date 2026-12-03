@@ -29,12 +29,12 @@ _Avoid_: backup Job, physical copy, mutable current content, edit event, directo
 _Chinese_: 文件版本
 
 **Signature**:
-Opaque bytes identifying content. Exact equality finds duplicate content and physical copies, without merging Files or histories. Unset bytes are NULL and cannot establish content equality.
+Bytes identifying content, always of its uncompressed form. Exact equality finds duplicate content and physical copies, without merging Files or histories. Unset bytes are NULL and cannot establish content equality.
 _Avoid_: File ID, pathname, tracking UUID, ACP cache entry
 _Chinese_: 签名
 
 **Position**:
-A physical archive path and recorded content on Media. It is independent inventory, queried by signature rather than owned by a File or FileVersion. Derived directory rows support physical browsing.
+A physical archive path and recorded content on Media, with its health: healthy unless a read of it differed from the recorded content, found it missing or unreadable, or the user marked it unreadable when applying an incomplete Media Scan. It is independent inventory, queried by signature rather than owned by a File or FileVersion. Derived directory rows support physical browsing.
 _Avoid_: logical File, deletion unit
 _Chinese_: 介质位置
 
@@ -49,7 +49,7 @@ _Avoid_: content signature, File ID
 _Chinese_: 追踪密钥
 
 **Media**:
-Archive storage identified as Tape or Volume. Removability and accessibility do not define archive status.
+Archive storage identified as Tape, Volume or Disc. Removability and accessibility do not define archive status.
 _Avoid_: original Location, Job
 _Chinese_: 介质
 
@@ -59,14 +59,34 @@ _Avoid_: drive, mount point
 _Chinese_: 磁带
 
 **Volume**:
-An already-mounted archive filesystem registered with an immutable YATM marker. It may remain mounted permanently.
+The filesystem of a Hard disk, identified by its filesystem UUID and mounted by a Job's Media session for its attempt.
 _Avoid_: any visible directory, original Location
 _Chinese_: 卷
 
+**Disc**:
+An optical disc that YATM burns once as an Archive target and closes; discs burned elsewhere can also be read. It is identified by its filesystem UUID as Linux reports it. Copies of one image are one Disc.
+_Avoid_: Volume, disk, optical media; CD, DVD and BD are formats
+_Chinese_: 光盘
+
+**Hard disk**:
+A whole physical disk, named by its stable `/dev/disk/by-id` path, that holds a Volume's filesystem. YATM lists it from the kernel's state without sending I/O to it; partitions are the Script group's business.
+_Avoid_: drive, block device, Disc
+_Chinese_: 硬盘
+
+**Script group**:
+A named set of user-owned mount, unmount and optional format scripts for one kind of Hard disk, recommended for the disk types it lists. One info script, shared by all groups, identifies a Hard disk first.
+_Avoid_: driver, adapter set, script profile
+_Chinese_: 脚本组
+
 **Device settings**:
-User-owned settings for one configured Tape device: write defaults, read order, capacity polling, read parameters (at most one set per recorded density code) and read planning budget. They never grant device access, and each Media operation freezes them when admitted.
+User-owned settings for one configured device. Tape devices have write defaults, read order, capacity polling, read parameters (at most one set per recorded density code) and read planning budget; Disc devices have read-back after burning. They never grant device access, and each Media operation freezes them when admitted.
 _Avoid_: device preferences, drive profile, cartridge settings, device registry
 _Chinese_: 设备设置
+
+**Compression**:
+Optional software compression of each archived file as YATM writes it to Media. Each Archive write chooses it, starting from the Tape device's Device settings, and it is off by default; excluded extensions and small files are written as is. The Library keeps uncompressed facts; a Position also records the algorithm and the bytes the copy occupies on Media. A drive's built-in compression is a separate device feature and is not Compression.
+_Avoid_: encoding, packing, hardware compression (for this concept)
+_Chinese_: 压缩
 
 **Position map**:
 Spatial facts about a Tape's recorded layout, with their source. It is derived from the current observations of one read Session and is never stored.
@@ -129,12 +149,12 @@ _Avoid_: new backup, copy ownership, pending execution log
 _Chinese_: 恢复结果
 
 **Verify**:
-Scan's actual-content examination of recorded archive copies against frozen expected facts. Its historical observations describe copy health without changing expected content identity.
+A Media Scan's actual-content examination of recorded archive copies: after the read, each read copy is compared with the signature the Library records for it. Its historical observations describe copy health without changing expected content identity.
 _Avoid_: inventory Scan, automatic repair, replacement checksum
-_Chinese_: 校验（界面动作 Check integrity：检查完整性）
+_Chinese_: 校验
 
 **Scan**:
-A configurable background pipeline over Location/Library selections or Media, with shared enumeration, signature policy, optional comparison/Preview and selected result publication. Inventory publication and recorded-copy verification are distinct result policies, not separate Jobs.
+A configurable background pipeline over Location/Library selections or a device, with shared enumeration, signature policy, optional comparison/Preview and selected result publication. A Media Scan reads first and changes the Library only when the user applies its result; it is not a separate Job kind.
 _Avoid_: backup copying, automatic Library identity creation, filesystem repair
 _Chinese_: 扫描
 
@@ -149,7 +169,7 @@ _Avoid_: backup, background task
 _Chinese_: 任务
 
 **Job state**:
-The one durable lifecycle word a Job reports. `PREPARING` means its manifest is still being built, `READY` means the manifest is complete and the remaining work waits for the operator to choose Media, `COMPLETED` means every workflow item settled, and `FAILED` means preparation, Scan or Calibration execution ended with an error or an operator cancellation. These failures are terminal; create a new Job. Archive and Restore Media failures return to the state before that Media operation, retaining its reason and published results so the operator can select Media again. Execution is not a state: an active operation reports a live phase, including `QUEUED` while waiting for its Media resource. An idle Job reports no phase even when its runner is cached.
+The one durable lifecycle word a Job reports. `PREPARING` means its manifest is still being built, `READY` means the manifest is complete and the remaining work waits for the operator to choose Media, or for the user to apply a Media Scan's result, `COMPLETED` means every workflow item settled, and `FAILED` means preparation, a Scan's read or Calibration execution ended with an error or an operator cancellation. These failures are terminal; create a new Job. A Media Scan whose read stopped early, on a device error, the read failure limit or a tar member its Session cannot read past, still reaches `READY` with what it read. Archive and Restore Media failures return to the state before that Media operation, retaining its reason and published results so the operator can select Media again, and a failed apply of a Media Scan's result returns to `READY` with that result. Execution is not a state: an active operation reports a live phase, including `QUEUED` while waiting for its Media resource. An idle Job reports no phase even when its runner is cached.
 _Avoid_: running state, outcome, status plus result, retry
 _Chinese_: 任务状态
 
@@ -163,7 +183,7 @@ The logical Library area for newly admitted items awaiting organization.
 _Chinese_: 未整理
 
 **Trash**:
-Library's logical holding area, or a Location's owned `.trash` directory. Delete retains bytes and saved Library history; deleting a Location entry detaches its original association. Move can return entries to ordinary directories.
+Library's logical holding area, or a Location's reserved `.trash` directory. Delete retains bytes and saved Library history; deleting a Location entry detaches its original association. Move can return entries to ordinary directories. Inside the Library Trash, Delete removes an entry permanently with its saved versions, tags, Notes and original associations, keeping Media copies, Preview and the original files.
 _Chinese_: 回收站
 
 ## Invariants and Navigation

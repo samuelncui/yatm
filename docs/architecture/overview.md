@@ -11,14 +11,17 @@ one original, saved FileVersions, and signature-linked independent Tape/Volume c
 | --- | --- | --- |
 | Library | Files, annotations, versions, Media/Positions and health, Locations, originals and tracking | Metadata transactions; no physical copy orchestration |
 | Settings | Typed Library, Preview, Job and Device settings | Complete independently stored groups; not part of Library metadata backup |
-| Executor | Job catalog projections, runner lifetime, cancellation, Job locking, accessible paths and device allocation | One execution owner per Job and attempt-scoped Media leases |
+| Executor | Job catalog projections, runner lifetime, cancellation, Job locking, accessible paths and each attempt's device leases, which the device layer's queue grants | One execution owner per Job and attempt-scoped Media leases |
 | Job runner | Typed specification, durable manifest, live phase and progress | Archive, Restore and Scan own their operation-specific execution |
-| Media Backend/Session | Physical preparation, safe paths, capabilities and finalization | Stateless factory and short-lived read/write sessions |
+| Media Backend/Session | Physical preparation, safe paths, capabilities and finalization: the format layer between the device layer and the Job flow | One Backend per Media kind and Tape format, picked once, opening short-lived read/write sessions |
 | Preview manager | Generators and content-addressed derivative bundles | Independent of Media identity and device leases |
 | gRPC/HTTP, frontend and CLI adapters | Typed operations, browsing, Preview/metadata resources and polling | No second execution state machine in clients |
 
-Application entry and configuration are in the [HTTP service](../../cmd/httpd/main.go),
+Application entry and configuration are in the [HTTP service](../../cmd/httpd/main.go) and the
+[server wiring](../../internal/server/server.go) it shares with the Demo,
 [configuration](../../internal/config/config.go), and [example configuration](../../config.example.yaml).
+The configuration package holds plain YAML structs and imports no other module; the server wiring maps them
+onto the Executor and Preview inputs.
 [Executor construction](../../internal/executor/executor.go), [Job registration](../../internal/executor/job_type.go),
 and [API wiring](../../internal/apis/api.go) connect the modules. Source ownership and build entrypoints
 follow the [repository layout](../../AGENTS.md#repository-layout).
@@ -73,16 +76,26 @@ physical recovery requirements.
 A Go package is an ownership and behavior boundary, not a folder for one technical kind of type.
 The source tree therefore follows the business modules above:
 
+- Device access, including the user's scripts (`internal/device`), the data format written on a
+  medium (`internal/media`) and the Job flow (`internal/executor`) are separate layers.
+- Tape, Disc and Volume are symmetric, and tar and LTFS differ only in where the data is written.
+  A Media kind or Tape format differs only through its Backend, picked once. Only the edges that map
+  the data model keep per-kind handling: CLI flags, API request checks, Library profiles and
+  migration.
+- Shared logic is reused through small helpers without flags or modes, and each flow composes them.
+
 | Source | Owns | May depend on |
 | --- | --- | --- |
-| `entity/` | Protobuf sources, generated wire types and encoding helpers | Go standard library and wire-format dependencies; no implementation package |
-| `internal/library/` | Library catalog rows, metadata transactions and Library projections | `entity` and focused infrastructure helpers |
-| `internal/settings/` | Typed Settings groups, validation and persistence | `entity` and its Settings store |
-| `internal/executor/` | Job catalog, execution admission, resources and composition of runners | Library, Settings, Media contracts and operation modules |
-| `internal/executor/archive/`, `restore/`, `scan/` | One Job kind's bundle rows, runtime pipeline and results | Executor capabilities plus the Library and Media operations that Job kind uses |
-| `internal/media/` | Backend and session contracts, Tape records and tar encoding for physical Media behavior | `entity`, ACP content endpoints; never a Library row or Job database |
+| `entity/` | Protobuf sources, generated wire types, encoding helpers and protocol facts shared by the CLI, Preview and services: Tape format IDs, the Tape device defaults for an unset preference, the tar record-policy and Compression-option merges and the Disc read-back default the CLI copies, Media identity and Volume identity validation, tar write-option validation, the nanosecond time conversion and the file signature encoding | Go standard library and wire-format dependencies; no implementation package |
+| `internal/library/` | Library catalog rows, metadata transactions and Library projections; it reads only its own Library Settings group, through a reader passed in at construction | `entity` and focused infrastructure helpers; never `internal/settings` |
+| `internal/settings/` | Typed Settings groups, validation, persistence and the `settings` table migration; the Device group owns the built-in Tape read parameters and one device's read-parameter replacement; the Compression group owns the extension-list validation and effective lists | `entity`, `internal/compression` (built-in excluded extensions) and its Settings store |
+| `internal/files/` | The `Source` read contract of the Files service and the Library and Location file operations: admission, preflighted execution, Trash and Keep this | `entity`, Library, `internal/treeops`, `internal/executor` capabilities, `internal/resource`; never `internal/apis` |
+| `internal/executor/` | Job catalog, execution admission, composition of runners, the state machine and progress holder Archive and Restore share, and the bounded read of a Job log | `entity`, Library, Settings, `internal/media` and `internal/media/readplan`, `internal/device` with its `disc/` and `disk/` subpackages (its own code imports no `device/tape`), `internal/preview`, `internal/compression` and the helpers `internal/resource`, `internal/tools`, `internal/dataformat` and `internal/ignore` |
+| `internal/executor/archive/`, `restore/`, `scan/`, `calibration/` | One Job kind's bundle rows, runtime pipeline and results; each registers its runner, service and [Job facts](jobs.md) | Executor capabilities plus the Library and Media operations that Job kind uses |
+| `internal/device/` (`tape/`, `disk/`, `disc/`) | The lease queue, each attempt's leases and device unavailability; the Hard disks with their Script groups' scripts and mount points, the Disc devices with their mount, burn and information scripts; the Tape drives, for LTFS and tar alike, with alias resolution, the readinfo identification, passive observation and the leased drive's raw access, including a Calibration's drive session (its LOCATE timing and the test-data overwrite), and Encrypt, format, mount and unmount scripts; the identification runner; device access: the raw Tape transport, the attached hard disks and what a Disc burn writes, with the test doubles that stand in for them (`volumetest/`, `disc/disctest/`, `tape/tapetest/`) | `entity`, `internal/tools`, `internal/resource`, the standard library and its own subpackages; never `internal/media`, the Executor, Library or Settings |
+| `internal/media/` | Backend and session contracts, the LTFS, tar, Volume and Disc Backends, and the tar encoding and record packing for physical Media behavior; Tape record I/O (`tape.Records`) belongs to the device layer | `entity`, `internal/device` with its `tape/` and `disc/` subpackages, `internal/compression`, `internal/resource`, `internal/media/readplan`, ACP content endpoints; Library facts only through the Attempt's lookups, never a Library row or Job database |
 | `internal/media/readplan/` | Software read ordering of one frozen selection in a disposable index | `entity`, temporary resources; never `internal/media`, Tape I/O or locators |
-| `internal/apis/`, `cmd/` | Transport and process composition | Public module interfaces; no duplicate domain state |
+| `internal/apis/`, `cmd/` | Transport and process composition; `cmd/httpd` and Demo build and migrate the Settings module and pass it to the Executor and the API | Public module interfaces; no duplicate domain state |
 
 Dependencies point toward contracts and owning modules. A physical Media session receives the facts
 needed for I/O and returns physical results; the Archive runner alone changes Archive rows, and the

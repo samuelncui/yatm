@@ -8,23 +8,19 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/media/readplan"
 )
 
 func TestTarReadSequenceDenseRetainedRecordKeepsLogical(t *testing.T) {
 	// Software-only facts cover the real provider/planner/source path, without qualifying a drive model.
-	d, options, members := tarPositionFixture(t, false, []int{4096}, []tarPositionMember{
+	d, options, members := tarPositionFixture(t, false, 4096, []tarPositionMember{
 		{name: "first", data: []byte("one")}, {name: "second", data: []byte("two")}})
-	d.cursor = 1
-	options.TapeFile, options.ReadInitialFileKnown, options.ReadInitialPosition = 1, true, readOrderPosition(101)
-	options.ReadOrder = entity.TapeReadOrder_TAPE_READ_ORDER_AUTO
 	options.ReadTiming, options.ReadModel = tarReadTimingFixture(), tarReadModelFixture(t, nil)
-	session, err := NewTarReadSession(d, options)
+	session, err := newTarTestReadSession(d, options)
 	if err != nil {
 		t.Fatal(err)
 	}
-	requests := []ReadRequest{tarPositionRequest(t, d, members[0]), tarPositionRequest(t, d, members[1]), tarPositionRequest(t, d, members[0])}
+	requests := []ReadRequest{tarPositionRequest(members[0]), tarPositionRequest(members[1]), tarPositionRequest(members[0])}
 	ids := tarReadSequenceActual(t, session, requests, [][]byte{members[0].data, members[1].data, members[0].data}, "LOGICAL:")
 	if !reflect.DeepEqual(ids, []int64{1, 2, 3}) || d.reads != 1 || len(d.locates) != 0 || d.observations != 0 {
 		t.Fatalf("ids=%v reads=%d locates=%v observations=%d", ids, d.reads, d.locates, d.observations)
@@ -37,33 +33,32 @@ func TestTarReadSequenceSparseInitialCursorAdoptsAutoAndReadsExactMembers(t *tes
 	for i := range members {
 		members[i] = tarPositionMember{name: fmt.Sprintf("member-%02d", i), data: bytes.Repeat([]byte{byte(i)}, 3584)}
 	}
-	d, options, members := tarPositionFixture(t, false, []int{4096}, members)
-	options.ReadOrder = entity.TapeReadOrder_TAPE_READ_ORDER_AUTO
+	d, options, members := tarPositionFixture(t, false, 4096, members)
 	options.ReadTiming, options.ReadModel = tarReadTimingFixture(), tarReadModelFixture(t, nil)
 	options.ReadModel.coefficients.Seek, options.ReadModel.readObjectSeconds = 10000, 1
-	session, err := NewTarReadSession(d, options)
+	session, err := newTarTestReadSession(d, options)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	// A real completed source establishes the non-BOT initial byte cursor and retained record.
-	readPositionMember(t, session, tarPositionRequest(t, d, members[38]), members[38].data)
+	readPositionMember(t, session, tarPositionRequest(members[38]), members[38].data)
 	state := session.(*tarReadSession).readState()
-	if state.Position.LogicalObject != 140 || state.Cache.LogicalObject != 139 {
+	if state.Position.LogicalObject != 40 || state.Cache.LogicalObject != 39 {
 		t.Fatalf("initial=%v", state)
 	}
 	d.reads, d.observations, d.locates = 0, 0, nil
-	requests := []ReadRequest{tarPositionRequest(t, d, members[0]), tarPositionRequest(t, d, members[20]), tarPositionRequest(t, d, members[40])}
+	requests := []ReadRequest{tarPositionRequest(members[0]), tarPositionRequest(members[20]), tarPositionRequest(members[40])}
 	ids := tarReadSequenceActual(t, session, requests, [][]byte{members[0].data, members[20].data, members[40].data}, "AUTO:")
-	if !reflect.DeepEqual(ids, []int64{3, 2, 1}) || d.reads != 4 || !reflect.DeepEqual(d.locates, []uint64{121, 101}) || d.observations != 0 {
+	if !reflect.DeepEqual(ids, []int64{3, 2, 1}) || d.reads != 4 || !reflect.DeepEqual(d.locates, []uint64{21, 1}) || d.observations != 0 {
 		t.Fatalf("ids=%v reads=%d locates=%v observations=%d", ids, d.reads, d.locates, d.observations)
 	}
 }
 
-func tarReadSequenceActual(t *testing.T, session InventorySession, requests []ReadRequest, contents [][]byte, reason string) []int64 {
+func tarReadSequenceActual(t *testing.T, session ReadSession, requests []ReadRequest, contents [][]byte, reason string) []int64 {
 	t.Helper()
 	// Freeze exact ranges through the real provider before the complete SQLite plan is constructed.
-	provider, _, err := session.(OrderedReadSession).ReadOrder(context.Background())
+	provider, _, err := session.ReadOrder(context.Background())
 	if err != nil || provider == nil {
 		t.Fatalf("provider=%v err=%v", provider, err)
 	}

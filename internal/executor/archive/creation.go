@@ -22,9 +22,9 @@ func (s *service) GetCreation(
 
 	// Preview is stored as the effective companion Scan policy, not a second Create payload.
 	request := &entity.CreateArchiveJobRequest{Priority: priority, Spec: config.Spec}
-	if config.Preview != nil {
-		request.PreviewPolicy = config.Preview.PreviewPolicy
-		request.ForceRehash = config.Preview.SignaturePolicy == entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ
+	if preview := config.CompanionPreview.GetSpec(); preview != nil {
+		request.PreviewPolicy = preview.PreviewPolicy
+		request.ForceRehash = config.CompanionPreview.GetSpec().GetSignaturePolicy() == entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ
 	} else if len(config.Spec.GetSelections()) > 0 {
 		request.PreviewPolicy = entity.PreviewPolicy_PREVIEW_POLICY_NONE
 	}

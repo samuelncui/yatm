@@ -81,7 +81,6 @@ export const RestoreCard = ({ job }: { job: Job }) => {
             <ReadMediaDialog
               key={job.id.toString()}
               mediaIDs={media.filter((value) => value.status === CopyStatus.PENDING).map((value) => value.mediaId)}
-              operation="restore"
               onRead={async (target) => {
                 await restoreJobCli.restoreMedia({ id: job.id, target }).response;
               }}

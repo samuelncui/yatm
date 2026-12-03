@@ -34,6 +34,10 @@ class VerificationTests(unittest.TestCase):
         self.addCleanup(self.verify.close)
         self.digest = hashlib.sha256(b"abc").digest()
 
+    @staticmethod
+    def signature(digest):
+        return encoded(b"\x01" + digest + struct.pack(">Q", 3))
+
     def fixture_row(self, number):
         return {"name": f"{number:05d}.bin", "size": 3, "sha256": self.digest.hex()}
 
@@ -41,17 +45,23 @@ class VerificationTests(unittest.TestCase):
         name = self.fixture_row(number)["name"]
         row = {"status": "COPY_STATUS_SUBMITTED" if submitted else "COPY_STATUS_PENDING", "size_bytes": "3",
                "file": {"source_path": "/source/" + name, "target_path": "case/" + name,
-                        "expected": {"file_id": str(number + 1), "sha256": encoded(self.digest)}}}
+                        "expected": {"file_id": str(number + 1)}}}
         if submitted:
+            # Content signatures appear once the Archive has read the files.
+            row["file"]["expected"]["signature"] = self.signature(self.digest)
             row["media_id"] = "9"
             row["file"]["media_path"] = "append/case/" + name
         return row
 
     def position(self, number):
         return {"media_id": 9, "path": self.item(number, True)["file"]["media_path"], "size": 3,
-                "hash": encoded(self.digest), "storage_order": encoded(b"b" + struct.pack(">QQ", number + 4, 7)),
+                "signature": self.signature(self.digest),
                 "storage_metadata": {"ltfs": {"extents": [{"partition": "b", "startBlock": str(number + 4),
                                                           "byteOffset": "7", "byteCount": "3"}]}}}
+
+    @staticmethod
+    def order(number):
+        return b"b" + struct.pack(">QQ", number + 4, 7)
 
     def fixtures(self, count=2):
         path = self.root / "fixtures.jsonl"
@@ -106,10 +116,10 @@ class VerificationTests(unittest.TestCase):
         bad["file"]["source_path"] = "/foreign/00001.bin"
         with self.assertRaisesRegex(RuntimeError, "source path"):
             self.verify.archive_page([bad], "/source")
-        bad = self.item(1)
-        bad["file"]["expected"]["sha256"] = encoded(bytes(32))
+        bad = self.item(0, True)
+        bad["file"]["expected"]["signature"] = self.signature(bytes(32))
         with self.assertRaisesRegex(RuntimeError, "hash"):
-            self.verify.archive_page([bad], "/source")
+            self.verify.archive_page([bad], "/source", True)
 
     def test_duplicate_fixture_and_wrong_dimensions(self):
         path = self.root / "duplicate.jsonl"
@@ -144,7 +154,7 @@ class VerificationTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "partition"):
             self.verify.validate_positions("a")
         row = self.position(0)
-        row["hash"] = encoded(bytes(32))
+        row["signature"] = self.signature(bytes(32))
         self.verify.database.execute("UPDATE positions SET row=? WHERE path=?", (json.dumps(row), row["path"]))
         with self.assertRaisesRegex(RuntimeError, "content"):
             self.verify.validate_positions("b")
@@ -166,8 +176,7 @@ class VerificationTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "storage order"):
             self.verify.validate_positions("b")
         position = self.position(0)
-        self.verify.database.execute("UPDATE positions SET storage_order=?",
-                                     (base64.b64decode(position["storage_order"]),))
+        self.verify.database.execute("UPDATE positions SET storage_order=?", (self.order(0),))
         position["path"] = self.position(1)["path"]
         self.verify.database.execute("UPDATE positions SET row=? WHERE path=?",
                                      (json.dumps(position), position["path"]))
@@ -184,7 +193,7 @@ class VerificationTests(unittest.TestCase):
         before, after = self.root / "prior.jsonl", self.root / "new.jsonl"
         write_jsonl(before, [header, {"type": "position", "data": old}, {"type": "end"}])
         self.verify.library(before, previous=True)
-        old["size"] = 4
+        old["signature"] = self.signature(bytes(32))
         write_jsonl(after, [header, {"type": "position", "data": old},
                            {"type": "position", "data": self.position(0)},
                            {"type": "position", "data": self.position(1)}, {"type": "end"}])
@@ -234,16 +243,16 @@ class VerificationTests(unittest.TestCase):
             self.verify.restore_page([rows[0]], "/restored")
         source = self.root / "restore.db"
         with closing(sqlite3.connect(source)) as database, database:
-            database.execute("CREATE TABLE copies(id INTEGER,media_id INTEGER,media_path TEXT,storage_order BLOB)")
+            database.execute("CREATE TABLE copies(id INTEGER,media_id INTEGER,placement_path TEXT,placement_order BLOB)")
             for number in (1, 0):
                 position = self.position(number)
-                database.execute("INSERT INTO copies VALUES(?,?,?,?)", (number + 1, 9, position["path"], base64.b64decode(position["storage_order"])))
+                database.execute("INSERT INTO copies VALUES(?,?,?,?)", (number + 1, 9, position["path"], self.order(number)))
         output = self.root / "order.jsonl"
         self.verify.restore_complete(source, output)
         self.assertEqual([json.loads(line)["media_path"] for line in output.read_text().splitlines()],
                          [self.position(0)["path"], self.position(1)["path"]])
         with closing(sqlite3.connect(source)) as database, database:
-            database.execute("UPDATE copies SET storage_order=? WHERE id=1", (b"wrong",))
+            database.execute("UPDATE copies SET placement_order=? WHERE id=1", (b"wrong",))
         with self.assertRaisesRegex(RuntimeError, "storage order"):
             self.verify.restore_complete(source, self.root / "bad-order.jsonl")
 

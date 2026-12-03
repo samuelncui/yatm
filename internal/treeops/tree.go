@@ -28,10 +28,9 @@ type Kind string
 type Deletion string
 
 const (
-	Detach           Deletion = "detach"
-	Retain           Deletion = "retain"
-	EmptyDirectories Deletion = "empty_directories"
-	Recycle          Deletion = "recycle"
+	Detach  Deletion = "detach"
+	Purge   Deletion = "purge"
+	Recycle Deletion = "recycle"
 )
 
 const (
@@ -67,7 +66,8 @@ type Store interface {
 
 // Options describe unavoidable storage semantics, not alternative algorithms.
 type Options struct {
-	NativeMove bool
+	// Purge permits deleting Purge nodes and permits nothing else.
+	Purge bool
 }
 
 // Transaction is supplied only for a metadata store. Filesystem execution never

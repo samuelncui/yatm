@@ -6,7 +6,6 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/dataformat"
 	"github.com/samuelncui/yatm/internal/resource"
-	settingspkg "github.com/samuelncui/yatm/internal/settings"
 	"gorm.io/gorm"
 )
 
@@ -15,24 +14,49 @@ const (
 )
 
 type Library struct {
-	db       *gorm.DB
-	reader   *gorm.DB
-	settings *settingspkg.Module
-	work     string
+	db     *gorm.DB
+	reader *gorm.DB
+	work   string
+
+	// settings reads the Library Settings group on the Library's own connection; settingsAt
+	// reads it on a transaction. Both are nil for a Library without a Settings source.
+	settings   func(context.Context) (*entity.LibrarySettings, error)
+	settingsAt LibrarySettings
 }
 
+// LibrarySettings returns a reader of the Library Settings group. A nil tx reads on the
+// Settings owner's own connection; otherwise the reader is bound to that transaction.
+type LibrarySettings func(tx *gorm.DB) func(context.Context) (*entity.LibrarySettings, error)
+
+// New builds a Library without a Settings source; File scope resolution uses the group default.
 func New(db *gorm.DB) *Library {
-	return NewWithSettings(db, settingspkg.New(db, settingspkg.PreviewDefinition{}))
+	return &Library{db: db}
 }
 
-// NewWithSettings binds Library request preferences to the process Settings module.
-func NewWithSettings(db *gorm.DB, settings *settingspkg.Module) *Library {
-	return &Library{db: db, settings: settings}
+// NewWithSettings binds Library request preferences to the Settings owner's Library group.
+func NewWithSettings(db *gorm.DB, settings LibrarySettings) *Library {
+	return withSettings(&Library{db: db}, settings)
 }
 
 // NewWithCatalog uses the Catalog's explicit read and write connection owners.
-func NewWithCatalog(write, read *gorm.DB, settings *settingspkg.Module) *Library {
-	return &Library{db: write, reader: read, settings: settings}
+func NewWithCatalog(write, read *gorm.DB, settings LibrarySettings) *Library {
+	return withSettings(&Library{db: write, reader: read}, settings)
+}
+
+func withSettings(l *Library, settings LibrarySettings) *Library {
+	if settings != nil {
+		l.settings, l.settingsAt = settings(nil), settings
+	}
+	return l
+}
+
+// transactionView returns a Library over tx whose Settings reads use the same transaction.
+func (l *Library) transactionView(tx *gorm.DB) *Library {
+	view := &Library{db: tx, settingsAt: l.settingsAt}
+	if l.settingsAt != nil {
+		view.settings = l.settingsAt(tx)
+	}
+	return view
 }
 
 // readDB keeps transaction-scoped Library values on their transaction handle.
@@ -42,9 +66,6 @@ func (l *Library) readDB() *gorm.DB {
 	}
 	return l.db
 }
-
-// Settings returns the process module shared by Library consumers.
-func (l *Library) Settings() *settingspkg.Module { return l.settings }
 
 func (l *Library) AutoMigrate() error {
 	// Reject unsupported stores before AutoMigrate can change their schema.
@@ -56,13 +77,7 @@ func (l *Library) AutoMigrate() error {
 		&FileLocation{}, &FileVersion{}, &FileVersionArchive{}, &FileTrackingKey{}); err != nil {
 		return err
 	}
-	if err := createPathIndexes(l.db); err != nil {
-		return err
-	}
-	if err := l.settings.AutoMigrate(); err != nil {
-		return err
-	}
-	return nil
+	return createPathIndexes(l.db)
 }
 
 // TrimResult reports the rows one trim removed, or would remove under a dry run.

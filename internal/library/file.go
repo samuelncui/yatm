@@ -2,8 +2,6 @@ package library
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -15,13 +13,9 @@ import (
 	"gorm.io/gorm"
 )
 
-// SignatureSize is the encoded length of the Library v1 content identity.
-const SignatureSize = 1 + sha256.Size + 8
-
 var (
-	ModelFile         = new(fileRow)
-	ModelFileTag      = new(FileTag)
-	SignatureV1Header = []byte{0x01}
+	ModelFile    = new(fileRow)
+	ModelFileTag = new(FileTag)
 
 	ErrFileNotFound          = fmt.Errorf("get file: file not found")
 	ErrMkdirNonDirFileExists = fmt.Errorf("mkdir: non dir exists")
@@ -40,7 +34,6 @@ type File struct {
 
 	Name        string          `json:"name,omitempty"`
 	Kind        entity.FileKind `json:"kind"`
-	CreatedAtNS int64           `json:"created_at_ns,string"`
 	UpdatedAtNS int64           `json:"updated_at_ns,string"`
 	// Presentation facts are derived from the original or a saved version, never persisted on File.
 	Mode    uint32    `json:"-"`
@@ -56,33 +49,6 @@ type File struct {
 type FileTag struct {
 	FileID int64  `gorm:"primaryKey;autoIncrement:false;index:idx_file_tags_tag_file,priority:2"`
 	Tag    string `gorm:"type:varchar(128);primaryKey;index:idx_file_tags_tag_file,priority:1"`
-}
-
-// NewFileSignature builds the stable content identity shared by Library files and derived artifacts.
-func NewFileSignature(hash []byte, size int64) ([]byte, error) {
-	if len(hash) != sha256.Size {
-		return nil, fmt.Errorf("invalid file SHA-256 length, length=%d", len(hash))
-	}
-	if size < 0 {
-		return nil, fmt.Errorf("invalid file size, size=%d", size)
-	}
-
-	signature := make([]byte, SignatureSize)
-	signature[0] = SignatureV1Header[0]
-	copy(signature[1:], hash)
-	binary.BigEndian.PutUint64(signature[1+sha256.Size:], uint64(size))
-	return signature, nil
-}
-
-// ValidateFileSignature verifies the current content identity encoding.
-func ValidateFileSignature(signature []byte) error {
-	if len(signature) != SignatureSize {
-		return fmt.Errorf("invalid file signature length, length=%d", len(signature))
-	}
-	if signature[0] != SignatureV1Header[0] {
-		return fmt.Errorf("invalid file signature version, version=%d", signature[0])
-	}
-	return nil
 }
 
 func (l *Library) MkdirAll(ctx context.Context, parentID int64, name string, perm fs.FileMode) (*File, error) {
@@ -246,15 +212,8 @@ func validateFileParent(tx *gorm.DB, parentID, movingID int64) error {
 const (
 	TrashFileID = -1
 	// TrashName is the logical name of the Library Trash directory under the root.
-	TrashName = ".Trash"
+	TrashName = ".trash"
 )
-
-// IsTrashPath reports whether a logical path, with or without its leading slash, is the Library
-// Trash or inside it.
-func IsTrashPath(logicalPath string) bool {
-	logicalPath = strings.TrimPrefix(logicalPath, "/")
-	return logicalPath == TrashName || strings.HasPrefix(logicalPath, TrashName+"/")
-}
 
 func (l *Library) newTrash(ctx context.Context, tx *gorm.DB) (*File, error) {
 	// Load the stable Trash identity so user-owned metadata survives checkpoint creation.
@@ -279,22 +238,22 @@ func (l *Library) newTrash(ctx context.Context, tx *gorm.DB) (*File, error) {
 		return nil, fmt.Errorf("save Trash directory failed, %w", err)
 	}
 
-	// Reuse this timestamp's directory, suffixing only a conflicting non-directory name.
-	base := now.Format(time.RFC3339)
-	for suffix := 1; ; suffix++ {
-		name := base
-		if suffix > 1 {
-			name = fmt.Sprintf("%s (%d)", base, suffix)
-		}
-		checkpoint, err := l.mkdir(ctx, tx, trash.ID, name, fs.ModePerm)
+	// Reuse this timestamp's directory, numbering only a conflicting non-directory name.
+	var checkpoint *File
+	if _, err := entity.ResolveName(now.Format(time.RFC3339), func(name string) (bool, error) {
+		created, err := l.mkdir(ctx, tx, trash.ID, name, fs.ModePerm)
 		if errors.Is(err, ErrMkdirNonDirFileExists) {
-			continue
+			return true, nil
 		}
 		if err != nil && !errors.Is(err, ErrMkdirDirExists) {
-			return nil, fmt.Errorf("create Trash checkpoint directory failed, %w", err)
+			return false, fmt.Errorf("create Trash checkpoint directory failed, %w", err)
 		}
-		return checkpoint, nil
+		checkpoint = created
+		return false, nil
+	}); err != nil {
+		return nil, err
 	}
+	return checkpoint, nil
 }
 
 func (l *Library) mGetFile(ctx context.Context, tx *gorm.DB, ids ...int64) (map[int64]*File, error) {

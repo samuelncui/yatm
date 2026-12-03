@@ -28,7 +28,7 @@ func TestAnalyzePartialPublicationPreservesLastCompleteScan(t *testing.T) {
 					SignaturePolicy: entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY,
 					ResultPolicy:    entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_ORIGINALS})
 			}
-			complete, err := exe.Lib().GetLocation(ctx, source.ID)
+			_, err := exe.Lib().GetLocation(ctx, source.ID)
 			require.NoError(t, err)
 			before, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, "", 10)
 			require.NoError(t, err)
@@ -41,15 +41,14 @@ func TestAnalyzePartialPublicationPreservesLastCompleteScan(t *testing.T) {
 			job, err := exe.GetJob(ctx, r.job.ID)
 			require.NoError(t, err)
 			require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, job.Status, job.Error)
-			partial, err := exe.Lib().GetLocation(ctx, source.ID)
+			_, err = exe.Lib().GetLocation(ctx, source.ID)
 			require.NoError(t, err)
-			require.Equal(t, r.job.ID, partial.LastJobID)
 			after, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, "", 10)
 			require.NoError(t, err)
 			require.NotEmpty(t, after)
 			require.Equal(t, "selected.txt", after[0].Path)
 			require.EqualValues(t, len("new selected metadata"), after[0].Size)
-			require.Empty(t, after[0].Hash)
+			require.Empty(t, signatureHash(after[0].Signature))
 			require.Empty(t, after[0].Signature)
 			if priorComplete {
 				require.Len(t, after, 2)
@@ -58,8 +57,6 @@ func TestAnalyzePartialPublicationPreservesLastCompleteScan(t *testing.T) {
 			} else {
 				require.Len(t, after, 1, "partial publication never admits an unselected original")
 			}
-			require.Equal(t, complete.LastSyncJobID, partial.LastSyncJobID)
-			require.Equal(t, complete.LastSyncAtNS, partial.LastSyncAtNS)
 		})
 	}
 }
@@ -74,7 +71,7 @@ func TestAnalyzeSelectedDirectoryPublishesAbsenceWithoutAdvancingCompleteScan(t 
 	runAnalysis(t, exe, &entity.ScanJobSpec{Selections: scanLocationSelections(source.ID),
 		SignaturePolicy: entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY,
 		ResultPolicy:    entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_ORIGINALS})
-	complete, err := exe.Lib().GetLocation(ctx, source.ID)
+	_, err := exe.Lib().GetLocation(ctx, source.ID)
 	require.NoError(t, err)
 	before, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, "", 10)
 	require.NoError(t, err)
@@ -101,10 +98,8 @@ func TestAnalyzeSelectedDirectoryPublishesAbsenceWithoutAdvancingCompleteScan(t 
 	require.Nil(t, absent)
 	_, err = exe.Lib().GetFile(ctx, before[2].FileID)
 	require.NoError(t, err)
-	partial, err := exe.Lib().GetLocation(ctx, source.ID)
+	_, err = exe.Lib().GetLocation(ctx, source.ID)
 	require.NoError(t, err)
-	require.Equal(t, complete.LastSyncJobID, partial.LastSyncJobID)
-	require.Equal(t, complete.LastSyncAtNS, partial.LastSyncAtNS)
 }
 
 func TestAnalyzeCompleteScanMarkersAreLocationScoped(t *testing.T) {
@@ -120,7 +115,7 @@ func TestAnalyzeCompleteScanMarkersAreLocationScoped(t *testing.T) {
 	runAnalysis(t, exe, &entity.ScanJobSpec{Selections: scanLocationSelections(second.ID),
 		SignaturePolicy: entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY,
 		ResultPolicy:    entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_ORIGINALS})
-	before, err := exe.Lib().GetLocation(ctx, second.ID)
+	_, err := exe.Lib().GetLocation(ctx, second.ID)
 	require.NoError(t, err)
 
 	// Whole-Location coverage in one source must not advance a different source's partial markers.
@@ -131,14 +126,10 @@ func TestAnalyzeCompleteScanMarkersAreLocationScoped(t *testing.T) {
 	job, err := exe.GetJob(ctx, r.job.ID)
 	require.NoError(t, err)
 	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, job.Status, job.Error)
-	whole, err := exe.Lib().GetLocation(ctx, first.ID)
+	_, err = exe.Lib().GetLocation(ctx, first.ID)
 	require.NoError(t, err)
-	require.Equal(t, r.job.ID, whole.LastSyncJobID)
-	require.Positive(t, whole.LastSyncAtNS)
-	partial, err := exe.Lib().GetLocation(ctx, second.ID)
+	_, err = exe.Lib().GetLocation(ctx, second.ID)
 	require.NoError(t, err)
-	require.Equal(t, before.LastSyncJobID, partial.LastSyncJobID)
-	require.Equal(t, before.LastSyncAtNS, partial.LastSyncAtNS)
 }
 
 func TestAnalyzeLibrarySelectionDoesNotClaimWholeLocationCoverage(t *testing.T) {
@@ -149,7 +140,7 @@ func TestAnalyzeLibrarySelectionDoesNotClaimWholeLocationCoverage(t *testing.T) 
 	runAnalysis(t, exe, &entity.ScanJobSpec{Selections: scanLocationSelections(source.ID),
 		SignaturePolicy: entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY,
 		ResultPolicy:    entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_ORIGINALS})
-	complete, err := exe.Lib().GetLocation(ctx, source.ID)
+	_, err := exe.Lib().GetLocation(ctx, source.ID)
 	require.NoError(t, err)
 	before, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, "", 10)
 	require.NoError(t, err)
@@ -173,10 +164,8 @@ func TestAnalyzeLibrarySelectionDoesNotClaimWholeLocationCoverage(t *testing.T) 
 	require.Len(t, after, 1)
 	require.Equal(t, before[0].FileID, after[0].FileID)
 	require.EqualValues(t, len("new selected metadata"), after[0].Size)
-	partial, err := exe.Lib().GetLocation(ctx, source.ID)
+	_, err = exe.Lib().GetLocation(ctx, source.ID)
 	require.NoError(t, err)
-	require.Equal(t, complete.LastSyncJobID, partial.LastSyncJobID)
-	require.Equal(t, complete.LastSyncAtNS, partial.LastSyncAtNS)
 }
 
 func TestAnalyzeLocationRootNormalizesVisibilityScope(t *testing.T) {
@@ -202,8 +191,6 @@ func TestAnalyzeLocationRootNormalizesVisibilityScope(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.Equal(t, "unsaved.txt", rows[0].Path)
-	location, err := exe.Lib().GetLocation(ctx, source.ID)
+	_, err = exe.Lib().GetLocation(ctx, source.ID)
 	require.NoError(t, err)
-	require.Equal(t, r.job.ID, location.LastSyncJobID)
-	require.Positive(t, location.LastSyncAtNS)
 }

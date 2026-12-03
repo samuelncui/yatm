@@ -24,6 +24,13 @@ type messageOneofInfo struct {
 	methodName    string
 }
 
+type parsedFile struct {
+	path     string
+	messages map[string]messageOneofInfo
+	wrappers map[string][]wrapperInfo
+	declared map[string]bool
+}
+
 type wrapperInfo struct {
 	parentMessage string
 	wrapperType   string
@@ -41,15 +48,31 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
+	// A variant type used by several oneofs can pack into only one of them.
+	parsed := make([]parsedFile, 0, len(pbFiles))
+	uses := map[string]int{}
 	for _, path := range pbFiles {
-		messageInfos, wrapperInfos, err := parsePbGoFile(path)
+		messageInfos, wrapperInfos, declared, err := parsePbGoFile(path)
 		if err != nil {
 			panic(err)
 		}
-
-		base := strings.TrimSuffix(filepath.Base(path), ".pb.go")
+		parsed = append(parsed, parsedFile{path, messageInfos, wrapperInfos, declared})
+		for name, variants := range wrapperInfos {
+			if _, ok := messageInfos[name]; !ok {
+				continue
+			}
+			for _, variant := range variants {
+				uses[variant.fieldType]++
+			}
+		}
+	}
+	for _, file := range parsed {
+		base := strings.TrimSuffix(filepath.Base(file.path), ".pb.go")
 		outputPath := filepath.Join(entityDir, base+".oneof_gen.go")
-		output, err := renderOneofCode(messageInfos, wrapperInfos)
+		packs := func(variantType string) bool {
+			return uses[variantType] < 2 || file.declared[strings.TrimPrefix(variantType, "*")]
+		}
+		output, err := renderOneofCode(file.messages, file.wrappers, packs)
 		if err != nil {
 			panic(err)
 		}
@@ -94,15 +117,18 @@ func findPbGoFiles(entityDir string) ([]string, error) {
 	return results, nil
 }
 
-func parsePbGoFile(path string) (map[string]messageOneofInfo, map[string][]wrapperInfo, error) {
+// parsePbGoFile also reports the message types the file declares, so a oneof variant declared in
+// another file can be told apart.
+func parsePbGoFile(path string) (map[string]messageOneofInfo, map[string][]wrapperInfo, map[string]bool, error) {
 	// Discover generated messages and variants without type-checking the entire package.
 	messageInfos := map[string]messageOneofInfo{}
 	wrapperInfos := map[string][]wrapperInfo{}
+	declared := map[string]bool{}
 	fset := token.NewFileSet()
 
 	file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	for _, decl := range file.Decls {
@@ -119,6 +145,7 @@ func parsePbGoFile(path string) (map[string]messageOneofInfo, map[string][]wrapp
 			if !ok {
 				continue
 			}
+			declared[typeSpec.Name.Name] = true
 
 			if info, ok := extractMessageOneofInfo(typeSpec.Name.Name, structType); ok {
 				if _, exists := messageInfos[info.messageName]; !exists {
@@ -146,7 +173,7 @@ func parsePbGoFile(path string) (map[string]messageOneofInfo, map[string][]wrapp
 		})
 	}
 
-	return messageInfos, wrapperInfos, nil
+	return messageInfos, wrapperInfos, declared, nil
 }
 
 func extractMessageOneofInfo(typeName string, structType *ast.StructType) (messageOneofInfo, bool) {
@@ -234,7 +261,10 @@ func exprString(fset *token.FileSet, expr ast.Expr) string {
 	return buf.String()
 }
 
-func renderOneofCode(messages map[string]messageOneofInfo, wrappers map[string][]wrapperInfo) ([]byte, error) {
+// renderOneofCode writes one file's helpers. A variant type has one Pack and one ToOneof, so packs
+// reports whether this file's oneofs get them; when several oneofs use one type, they belong to the
+// oneof in the file that declares it, and the others get their interface and Unpack only.
+func renderOneofCode(messages map[string]messageOneofInfo, wrappers map[string][]wrapperInfo, packs func(string) bool) ([]byte, error) {
 	var messageNames []string
 	for name := range messages {
 		if len(wrappers[name]) == 0 {
@@ -267,6 +297,9 @@ func renderOneofCode(messages map[string]messageOneofInfo, wrappers map[string][
 		buf.WriteString("\tdefault:\n\t\treturn nil\n\t}\n}\n\n")
 
 		for _, wrapper := range wrappersForMsg {
+			if !packs(wrapper.fieldType) {
+				continue
+			}
 			buf.WriteString("func (p " + wrapper.fieldType + ") Pack() *" + msg.messageName + " {\n")
 			buf.WriteString("\treturn &" + msg.messageName + "{\n")
 			buf.WriteString("\t\t" + msg.oneofFieldGo + ": &" + wrapper.wrapperType + "{\n")

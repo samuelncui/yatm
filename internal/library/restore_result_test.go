@@ -19,14 +19,14 @@ func restorePublicationFixture(t *testing.T) (*gorm.DB, *Library, *Location, *Fi
 	require.NoError(t, db.Create(&FileTag{FileID: file.ID, Tag: "important"}).Error)
 	hash := sha256.Sum256([]byte("saved"))
 	date := int64(1234)
-	version := &FileVersion{FileID: file.ID, Signature: []byte{0xff, 0, 0x42}, Hash: hash[:], Size: 5, Mode: 0640, MtimeNS: 2000000001,
+	version := &FileVersion{FileID: file.ID, Signature: testSignature(t, hash[:], 5), Size: 5, Mode: 0640, MtimeNS: 2000000001,
 		FirstArchivedAtNS: &date, LastArchivedAtNS: &date}
 	require.NoError(t, db.Create(version).Error)
 	publication := &RestorePublication{Reconnect: true, ParentID: file.ParentID, Name: file.Name,
 		Result: RestoreResult{SourceFileID: file.ID, SourceVersionID: version.ID,
 			LocationID: location.ID, Path: "recovered/photo.jpg", Signature: version.Signature,
-			ExpectedHash: hash[:], ExpectedSize: 5, ActualHash: hash[:], ActualSize: 5},
-		Original: &FileLocation{Size: 5, Mode: 0640, MtimeNS: version.MtimeNS, Hash: hash[:]}}
+			ExpectedSize: 5, ActualSignature: testSignature(t, hash[:], 5), ActualSize: 5},
+		Original: &FileLocation{Size: 5, Mode: 0640, MtimeNS: version.MtimeNS, Signature: version.Signature}}
 	return db, lib, location, file, publication
 }
 
@@ -42,7 +42,6 @@ func TestRestorePublicationReconnectsOneObservationWithoutClaimingFullScan(t *te
 	current, err := lib.GetLocation(ctx, location.ID)
 	require.NoError(t, err)
 	require.Equal(t, location.ID, original.LocationID)
-	require.Zero(t, current.LastSyncAtNS)
 	require.Greater(t, current.Revision, location.Revision)
 	require.Equal(t, "recovered/", original.ParentPath)
 	require.False(t, db.Migrator().HasTable("location_directories"))
@@ -68,7 +67,7 @@ func TestRestorePublicationExistingBindingCreatesIndependentFile(t *testing.T) {
 	require.NotEqual(t, file.ID, result.ResultFileID)
 	created, err := lib.GetFile(ctx, result.ResultFileID)
 	require.NoError(t, err)
-	require.Equal(t, RestoredName(file.Name, publication.Result.SourceVersionID), created.Name)
+	require.Equal(t, entity.NumberedName(file.Name, 1), created.Name)
 	require.Empty(t, created.Note)
 	var tags []FileTag
 	require.NoError(t, db.Where("file_id = ?", created.ID).Find(&tags).Error)
@@ -105,7 +104,7 @@ func TestRestorePublicationKeepsIgnoredAndDamagedOutputsUnlinked(t *testing.T) {
 			}
 			if test.damaged {
 				hash := sha256.Sum256([]byte("damaged"))
-				publication.Result.ActualHash, publication.Result.ActualSize = hash[:], 7
+				publication.Result.ActualSignature, publication.Result.ActualSize = testSignature(t, hash[:], 7), 7
 				publication.Result.Outcome = RestoreDamaged
 			}
 			publication.Original = nil // These outcomes require no executable file observation.
@@ -132,4 +131,11 @@ func TestRestorePublicationRejectsOwnedOutputAtomically(t *testing.T) {
 	var count int64
 	require.NoError(t, db.Model(ModelFile).Count(&count).Error)
 	require.EqualValues(t, 1, count)
+}
+
+func testSignature(t *testing.T, hash []byte, size int64) []byte {
+	t.Helper()
+	signature, err := entity.NewFileSignature(hash, size)
+	require.NoError(t, err)
+	return signature
 }

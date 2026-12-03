@@ -49,16 +49,16 @@ func TestNativeCandidatesExcludeFilesBoundToAnotherLocation(t *testing.T) {
 }
 
 func TestTrackingKeysNameOneObjectWithinOneScope(t *testing.T) {
-	// Native values compare only within their filesystem; a lifetime guard counts only when both recorded one.
+	// Native values compare only within their filesystem; the birth time is part of the value.
 	key := func(scope string, birth int64) *FileTrackingKey {
-		return &FileTrackingKey{Kind: TrackingNative, Scope: scope, KeyValue: []byte("42"), Details: TrackingDetails{BirthNS: birth}}
+		return &FileTrackingKey{Kind: TrackingNative, Scope: scope, KeyValue: NativeKeyValue(42, birth, 0)}
 	}
-	require.True(t, key("fs:01", 7).SameObject(key("fs:01", 7)))
-	require.True(t, key("fs:01", 0).SameObject(key("fs:01", 7)))
-	require.False(t, key("fs:01", 7).SameObject(key("fs:01", 8)))
-	require.False(t, key("fs:01", 7).SameObject(key("fs:02", 7)))
+	require.True(t, key("fs:01", 7).Equal(key("fs:01", 7)))
+	require.False(t, key("fs:01", 0).Equal(key("fs:01", 7)))
+	require.False(t, key("fs:01", 7).Equal(key("fs:01", 8)))
+	require.False(t, key("fs:01", 7).Equal(key("fs:02", 7)))
 	require.True(t, NativeReplaced([]*FileTrackingKey{key("fs:01", 7)}, []*FileTrackingKey{key("fs:01", 8)}))
 	require.False(t, NativeReplaced([]*FileTrackingKey{key("fs:01", 7)}, []*FileTrackingKey{key("fs:02", 8)}))
-	require.True(t, TrackingConfirmed([]*FileTrackingKey{key("fs:01", 0)}, []*FileTrackingKey{key("fs:01", 7)}))
+	require.True(t, SameTrackingKeys([]*FileTrackingKey{key("fs:01", 7)}, []*FileTrackingKey{key("fs:01", 7)}))
 	require.False(t, SameTrackingKeys([]*FileTrackingKey{key("fs:01", 0)}, []*FileTrackingKey{key("fs:01", 7)}))
 }

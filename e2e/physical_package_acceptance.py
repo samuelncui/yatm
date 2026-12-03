@@ -220,7 +220,7 @@ def public_tape_data(value):
         return [public_tape_data(item) for item in value]
     if isinstance(value, dict):
         return {key: public_tape_data(item) for key, item in value.items()
-                if not (key == "encryption" and isinstance(item, str))}
+                if not (key == "encryption_key" and isinstance(item, str))}
     return value
 
 
@@ -336,7 +336,8 @@ class PhysicalAcceptance(Acceptance):
             boundary = str(PurePosixPath(helper).with_name("physical_capacity_boundary.py"))
             observation = ("python3 -B " + shlex.quote(boundary)
                            + ' --work-directory "${TAPE_DIR}" --mount "${MOUNT_POINT}"')
-        names = (("encrypt",) if self.args.physical_format == "tar_pax_v1" else
+        # A tar Tape is identified with readinfo and opened with encrypt; LTFS also formats and mounts.
+        names = (("readinfo", "encrypt") if self.args.physical_format == "tar_pax_v1" else
                  ("get_device", "readinfo", "encrypt", "umount", "mkfs", "mount.openltfs"))
         source = self.root + "/package/templates/scripts/"
         for name in names:
@@ -371,7 +372,7 @@ class PhysicalAcceptance(Acceptance):
         require(resolved == self.install + "/" + self.service, "Refusing a service outside the owned installation.")
         value = json.loads(config.stdout)
         scripts = {key: self.root + "/tape-scripts/" + name for key, name in TAPE_SCRIPTS.items()
-                   if self.args.physical_format != "tar_pax_v1" or key == "encrypt"}
+                   if self.args.physical_format != "tar_pax_v1" or key in ("read_info", "encrypt")}
         require(value["tape_devices"] == [self.args.physical_device]
                 and value["database"] == {"dialect": "sqlite", "dsn": "./catalog.db"}
                 and value["scripts"] == scripts

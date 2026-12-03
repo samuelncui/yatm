@@ -33,10 +33,10 @@ describe("Job status labels", () => {
     expect(label({ kind: JobKind.SCAN, status: JobStatus.COMPLETED, phase: JobPhase.UNSPECIFIED })).toBe("Completed");
   });
 
-  it("names the Media an idle ready Job waits for", () => {
+  it("names what an idle ready Job waits for", () => {
     expect(label({ kind: JobKind.ARCHIVE, status: JobStatus.READY, phase: JobPhase.UNSPECIFIED })).toBe("Choose archive storage");
     expect(label({ kind: JobKind.RESTORE, status: JobStatus.READY, phase: JobPhase.UNSPECIFIED })).toBe("Choose archive storage to read");
-    expect(label({ kind: JobKind.SCAN, status: JobStatus.READY, phase: JobPhase.UNSPECIFIED })).toBe("Choose Media to read");
+    expect(label({ kind: JobKind.SCAN, status: JobStatus.READY, phase: JobPhase.UNSPECIFIED })).toBe("Apply result");
   });
 
   it("names what a running Job is doing from its live phase", () => {

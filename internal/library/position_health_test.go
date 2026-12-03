@@ -13,11 +13,10 @@ import (
 )
 
 func TestPositionHealthPublishesCompletedObservations(t *testing.T) {
-	// Store one opaque-signature inventory entry without manufacturing a healthy observation.
+	// Store one inventory entry; a later observation changes its health, never its content.
 	ctx := context.Background()
 	_, lib := newTestLibrary(t)
-	hash := sha256.Sum256([]byte("content"))
-	position := &Position{MediaID: 1, Path: "file", Signature: []byte("opaque"), Hash: hash[:], Size: 7, Mode: 0644}
+	position := &Position{MediaID: 1, Path: "file", Signature: []byte("opaque"), FileDetail: &entity.PositionFile{Mode: 0644}, Size: 7}
 	require.NoError(t, lib.db.Create(position).Error)
 	observation := &PositionHealthObservation{PositionID: position.ID, Health: entity.PositionHealth_POSITION_HEALTH_HEALTHY, CheckedAtNS: 100, JobID: 2}
 
@@ -27,8 +26,7 @@ func TestPositionHealthPublishesCompletedObservations(t *testing.T) {
 	require.NoError(t, lib.PublishPositionHealth(ctx, observation))
 	stored, err := readTestPosition(lib, position.ID)
 	require.NoError(t, err)
-	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_DAMAGED, stored.Health)
-	require.Equal(t, hash[:], stored.Hash)
+	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_DAMAGED, stored.HealthStatus)
 	require.Equal(t, []byte("opaque"), stored.Signature)
 }
 
@@ -90,7 +88,7 @@ func TestPositionHealthConcurrentIndependentPublications(t *testing.T) {
 	for _, position := range positions {
 		stored, err := readTestPosition(lib, position.ID)
 		require.NoError(t, err)
-		require.Equal(t, entity.PositionHealth_POSITION_HEALTH_HEALTHY, stored.Health)
+		require.Equal(t, entity.PositionHealth_POSITION_HEALTH_HEALTHY, stored.HealthStatus)
 	}
 }
 
@@ -100,7 +98,7 @@ func TestScanPreservesHealthOnlyForUnchangedContent(t *testing.T) {
 	_, lib := newTestLibrary(t)
 	hash := sha256.Sum256([]byte("saved"))
 	media, err := lib.CommitMedia(ctx, &Media{Kind: entity.MediaKind_MEDIA_KIND_VOLUME,
-		Identity: "11111111-1111-1111-1111-111111111111", Profile: (&entity.VolumeMediaProfile{Type: entity.VolumeType_VOLUME_TYPE_HDD}).Pack()},
+		Identity: "11111111-1111-1111-1111-111111111111", Profile: entity.NewVolumeProfile("", false)},
 		func(_ context.Context, yield func(*MediaFile) error) error {
 			return yield(&MediaFile{Path: "file", Hash: hash[:], Size: 5, Mode: 0644, ModTime: time.Unix(1, 0), WriteTime: time.Unix(1, 0)})
 		})
@@ -112,29 +110,31 @@ func TestScanPreservesHealthOnlyForUnchangedContent(t *testing.T) {
 	require.NoError(t, lib.PublishPositionHealth(ctx, &PositionHealthObservation{PositionID: position.ID,
 		Health: entity.PositionHealth_POSITION_HEALTH_DAMAGED, CheckedAtNS: 100, JobID: 2}))
 
-	// An identical hash/size with changed mtime retains the bad check; Scan is not integrity verification.
-	_, err = lib.ApplyScan(ctx, media.ID, func(_ context.Context, yield func(*entity.ScanEntry) error) error {
-		return yield(&entity.ScanEntry{Path: "file", Change: entity.ScanChange_SCAN_CHANGE_CHANGED,
-			Mode: 0644, MtimeNs: time.Unix(2, 0).UnixNano(), SizeBytes: 5, Sha256: hash[:]})
-	})
+	// A metadata update without a health observation retains the bad check.
+	signature, err := entity.NewFileSignature(hash[:], 5)
+	require.NoError(t, err)
+	_, err = lib.ApplyScan(ctx, media.ID, 1, scanApplications(&ScanApplication{Action: ScanUpdate, PositionID: position.ID,
+		Entry: &entity.ScanEntry{Path: "file", Mode: 0644, MtimeNs: time.Unix(2, 0).UnixNano(), SizeBytes: 5, Signature: signature}}))
 	require.NoError(t, err)
 	stored, err := readTestPosition(lib, position.ID)
 	require.NoError(t, err)
-	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_DAMAGED, stored.Health)
-	require.Equal(t, int64(100), stored.CheckedAtNS)
+	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_DAMAGED, stored.HealthStatus)
+	require.Equal(t, int64(100), stored.HealthDetail.GetCheckedAtNs())
 
-	// Changed expected content clears the old health rather than transferring it to another content identity.
+	// A record that takes the content the read found is a new healthy copy checked by the applying
+	// Job, rather than transferring the old health to another content identity.
 	changed := sha256.Sum256([]byte("other"))
-	_, err = lib.ApplyScan(ctx, media.ID, func(_ context.Context, yield func(*entity.ScanEntry) error) error {
-		return yield(&entity.ScanEntry{Path: "file", Change: entity.ScanChange_SCAN_CHANGE_CHANGED,
-			Mode: 0644, MtimeNs: time.Unix(3, 0).UnixNano(), SizeBytes: 5, Sha256: changed[:]})
-	})
+	changedSignature, err := entity.NewFileSignature(changed[:], 5)
+	require.NoError(t, err)
+	before := time.Now().UnixNano()
+	_, err = lib.ApplyScan(ctx, media.ID, 3, scanApplications(&ScanApplication{Action: ScanReplace, PositionID: position.ID,
+		Entry: &entity.ScanEntry{Path: "file", Mode: 0644, MtimeNs: time.Unix(3, 0).UnixNano(), SizeBytes: 5, Signature: changedSignature}}))
 	require.NoError(t, err)
 	stored, err = readTestPosition(lib, position.ID)
 	require.NoError(t, err)
-	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_UNKNOWN, stored.Health)
-	require.Zero(t, stored.CheckedAtNS)
-	require.Zero(t, stored.HealthJobID)
+	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_HEALTHY, stored.HealthStatus)
+	require.GreaterOrEqual(t, stored.HealthDetail.GetCheckedAtNs(), before)
+	require.Equal(t, int64(3), stored.HealthDetail.GetJobId())
 }
 
 func TestPositionHealthRejectsMissingDirectoryAndInvalidObservations(t *testing.T) {
@@ -148,41 +148,35 @@ func TestPositionHealthRejectsMissingDirectoryAndInvalidObservations(t *testing.
 	observation.PositionID++
 	require.ErrorContains(t, lib.PublishPositionHealth(ctx, observation), "regular Position")
 
-	// Unknown is the absence of a check and cannot overwrite a completed observation through this API.
-	observation.Health = entity.PositionHealth_POSITION_HEALTH_UNKNOWN
+	// An unspecified health is no observation and cannot overwrite a completed one through this API.
+	observation.Health = entity.PositionHealth_POSITION_HEALTH_UNSPECIFIED
 	require.Error(t, lib.PublishPositionHealth(ctx, observation))
-	require.True(t, PositionRestoreEligible(entity.PositionHealth_POSITION_HEALTH_UNKNOWN))
 	require.True(t, PositionRestoreEligible(entity.PositionHealth_POSITION_HEALTH_HEALTHY))
 	for _, health := range []entity.PositionHealth{entity.PositionHealth_POSITION_HEALTH_DAMAGED, entity.PositionHealth_POSITION_HEALTH_MISSING, entity.PositionHealth_POSITION_HEALTH_UNREADABLE} {
 		require.False(t, PositionRestoreEligible(health))
 	}
 }
 
-func TestCommitMediaHealthRequiresExplicitPhysicalVerification(t *testing.T) {
+func TestCommitMediaRecordsACopyJustWrittenAsHealthy(t *testing.T) {
 	for _, checkedAt := range []int64{0, 1234} {
 		t.Run(fmt.Sprint(checkedAt), func(t *testing.T) {
-			// Generic inventory publication does not imply an actual byte verification occurred.
+			// A copy just written has nothing to compare with and is healthy.
 			ctx := context.Background()
 			_, lib := newTestLibrary(t)
 			hash := sha256.Sum256([]byte("content"))
 			media, err := lib.CommitMedia(ctx, &Media{Kind: entity.MediaKind_MEDIA_KIND_VOLUME,
-				Identity: "11111111-1111-1111-1111-111111111111", Profile: (&entity.VolumeMediaProfile{Type: entity.VolumeType_VOLUME_TYPE_HDD}).Pack()},
+				Identity: "11111111-1111-1111-1111-111111111111", Profile: entity.NewVolumeProfile("", false)},
 				func(_ context.Context, yield func(*MediaFile) error) error {
 					return yield(&MediaFile{Path: "file", Hash: hash[:], Size: 7, CheckedAtNS: checkedAt, HealthJobID: 42})
 				})
 			require.NoError(t, err)
 
-			// Only explicit post-Finalize evidence starts the Position as known healthy.
 			positions, err := lib.ListMediaFilePositions(ctx, media.ID, "", 10)
 			require.NoError(t, err)
 			require.Len(t, positions, 1)
-			want := entity.PositionHealth_POSITION_HEALTH_UNKNOWN
-			if checkedAt > 0 {
-				want = entity.PositionHealth_POSITION_HEALTH_HEALTHY
-				require.Equal(t, int64(42), positions[0].HealthJobID)
-			}
-			require.Equal(t, want, positions[0].Health)
-			require.Equal(t, checkedAt, positions[0].CheckedAtNS)
+			require.Equal(t, int64(42), positions[0].HealthDetail.GetJobId())
+			require.Equal(t, entity.PositionHealth_POSITION_HEALTH_HEALTHY, positions[0].HealthStatus)
+			require.Equal(t, checkedAt, positions[0].HealthDetail.GetCheckedAtNs())
 		})
 	}
 }
@@ -192,17 +186,17 @@ func TestContentMediaCountsDistinctRestoreCandidateMedia(t *testing.T) {
 	ctx := context.Background()
 	_, lib := newTestLibrary(t)
 	for id := int64(1); id <= 7; id++ {
-		media := &Media{ID: id, Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: fmt.Sprintf("TAPE%02d", id), Profile: (&entity.TapeMediaProfile{}).Pack()}
+		media := &Media{ID: id, Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: fmt.Sprintf("TAPE%02d", id), Profile: entity.NewTapeProfile(nil, "")}
 		require.NoError(t, lib.db.Create(media).Error)
 	}
 	content, other := []byte("content"), []byte("other")
 	positions := []*Position{
 		{MediaID: 1, Path: "a", Signature: content},
-		{MediaID: 1, Path: "b", Signature: content, Health: entity.PositionHealth_POSITION_HEALTH_HEALTHY},
+		{MediaID: 1, Path: "b", Signature: content, HealthStatus: entity.PositionHealth_POSITION_HEALTH_HEALTHY},
 		{MediaID: 2, Path: "a", Signature: content},
-		{MediaID: 3, Path: "a", Signature: content, Health: entity.PositionHealth_POSITION_HEALTH_DAMAGED},
-		{MediaID: 4, Path: "a", Signature: content, Health: entity.PositionHealth_POSITION_HEALTH_MISSING},
-		{MediaID: 5, Path: "a", Signature: content, Health: entity.PositionHealth_POSITION_HEALTH_UNREADABLE},
+		{MediaID: 3, Path: "a", Signature: content, HealthStatus: entity.PositionHealth_POSITION_HEALTH_DAMAGED},
+		{MediaID: 4, Path: "a", Signature: content, HealthStatus: entity.PositionHealth_POSITION_HEALTH_MISSING},
+		{MediaID: 5, Path: "a", Signature: content, HealthStatus: entity.PositionHealth_POSITION_HEALTH_UNREADABLE},
 		{MediaID: 6, Path: "dir/", Signature: content, IsDir: true},
 		{MediaID: 7, Path: "a", Signature: other},
 	}

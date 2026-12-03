@@ -11,10 +11,9 @@ import (
 	"testing"
 
 	"github.com/samuelncui/acp"
-	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/media/tape"
+	"github.com/samuelncui/yatm/internal/device/tape"
+	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 )
 
 type tarSpecialModeInfo struct {
@@ -50,7 +49,7 @@ func TestTarSpecialPermissionMetadataRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 		file := tarTestCompleted(t, s, result)[0]
-		read, _ := NewTarReadSession(d, options)
+		read, _ := newTarTestReadSession(d, options)
 		source, _ := read.Source(ReadRequest{Path: file.Path, Storage: file.Storage})
 		r, err := source.Content.Open(context.Background())
 		if err != nil {
@@ -64,7 +63,7 @@ func TestTarSpecialPermissionMetadataRoundTrip(t *testing.T) {
 		if err := r.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if err := read.Finalize(context.Background(), nil); err != nil {
+		if err := finalizeErr(read.Finalize(context.Background(), nil)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -90,7 +89,7 @@ func TestTarInterruptedWritePublishesOnlySettledPrefix(t *testing.T) {
 				d := &tarTestDevice{writeErrorAt: 2, writeErr: tc.err, rejectWrite: tc.zero}
 				options := tarTestOptions(t, fixed, 4096)
 				cleanups := 0
-				options.Cleanup = func(context.Context) error { cleanups++; return nil }
+				options.Release = func(context.Context) error { cleanups++; return nil }
 				s, err := newTarTestWriteSession(d, options)
 				require.NoError(t, err)
 				writeTarTestMember(t, s, "first", make([]byte, 2048), nil)
@@ -152,128 +151,61 @@ func TestTarTrailerWarningStopsFurtherWrites(t *testing.T) {
 }
 
 func TestTarFilemarkWarningCompletionGate(t *testing.T) {
-	for _, override := range []bool{false, true} {
-		for _, tc := range []struct {
-			name   string
-			err    error
-			usable bool
-		}{
-			{"proven warning", tape.ErrEarlyWarning, true},
-			{"uncertain", tape.ErrUncertain, false},
-			{"mixed warning", errors.Join(tape.ErrEarlyWarning, tape.ErrUncertain), false},
-			{"wrapped warning", errors.Join(tape.ErrEarlyWarning), false},
-		} {
-			t.Run(map[bool]string{false: "device", true: "completion callback"}[override]+"/"+tc.name, func(t *testing.T) {
-				// Only the canonical result proves the provider completed the requested physical boundary.
-				d := &tarTestDevice{completionErr: tc.err}
-				options := tarTestOptions(t, false, 4096)
-				finished := false
-				options.Finish = func(context.Context) error { finished = true; return nil }
-				completions := 0
-				if override {
-					options.Complete = func(_ context.Context, terminated bool) error {
-						require.True(t, terminated, "a healthy stream writes its end-of-archive blocks first")
-						completions++
-						return tc.err
-					}
-				}
-				s, err := newTarTestWriteSession(d, options)
-				if err != nil {
-					t.Fatal(err)
-				}
-				writeTarTestMember(t, s, "first", []byte("saved"), nil)
-				result, err := s.Finalize(context.Background(), nil)
-				if !tc.usable {
-					if result != nil || !errors.Is(err, ErrFinalizeUnusable) || !errors.Is(err, tc.err) {
-						t.Fatalf("unproven completion accepted: result=%v err=%v", result, err)
-					}
-				} else {
-					if err != nil || len(tarTestCompleted(t, s, result)) != 1 {
-						t.Fatalf("proven completion refused: %v", err)
-					}
-					// A completed boundary remains usable while the caller retains its no-space reason.
-					require.ErrorIs(t, result.Stop, ErrTargetNoSpace)
-					require.ErrorIs(t, result.Stop, tape.ErrEarlyWarning)
-				}
-				require.Equal(t, tc.usable, finished)
-				if d.writes != 1 || override && completions != 1 || !override && tc.usable && d.marks != 1 {
-					t.Fatalf("completion retried: writes=%d marks=%d callbacks=%d", d.writes, d.marks, completions)
-				}
-			})
-		}
-	}
-}
-
-func TestTarPreparedStopAdmitsNoContentOrAdditionalBoundary(t *testing.T) {
-	// FORMAT can settle its initialized Media after an already completed label mark warning.
-	d := &tarTestDevice{}
-	options := tarTestOptions(t, false, 4096)
-	options.Stop = errors.Join(ErrTargetNoSpace, tape.ErrEarlyWarning)
-	completions, cleanups := 0, 0
-	options.Complete = func(_ context.Context, terminated bool) error {
-		require.False(t, terminated, "a stopped stream writes no end-of-archive blocks")
-		completions++
-		return nil
-	}
-	options.Cleanup = func(context.Context) error { cleanups++; return nil }
-	s, err := newTarTestWriteSession(d, options)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Target("pending", 1); err != options.Stop {
-		t.Fatalf("startup stop lost: %v", err)
-	}
-	result, err := s.Finalize(context.Background(), options.Stop)
-	if err != nil || result == nil || result.Media != options.Media || len(tarTestCompleted(t, s, result)) != 0 {
-		t.Fatalf("initialized empty Media failed settlement: result=%v err=%v", result, err)
-	}
-	if d.writes != 0 || d.marks != 0 || completions != 1 || cleanups != 1 {
-		t.Fatalf("startup stop issued content or extra boundary: writes=%d marks=%d complete=%d cleanup=%d", d.writes, d.marks, completions, cleanups)
-	}
-}
-
-func TestTarIdentityLabel(t *testing.T) {
-	for _, fixed := range []bool{false, true} {
-		t.Run(map[bool]string{false: "variable", true: "fixed"}[fixed], func(t *testing.T) {
-			// Identity bytes disclose record policy and public algorithm while excluding key material.
-			d := &tarTestDevice{}
-			options := tarTestOptions(t, fixed, 4096)
-			mode := entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE
-			if fixed {
-				mode = entity.TapeRecordMode_TAPE_RECORD_MODE_FIXED
-			}
-			algorithm := "AES-256-GCM"
-			label := &TarLabel{Format: "tar_pax_v1", Barcode: "ABC123", Name: "Tape name", Profile: &entity.TarMediaProfile{
-				InitializationId: "30b3fb87-6c71-4bf3-9af7-206d19e072ff", RecordMode: mode, RecordBytes: 4096, EncryptionAlgorithm: &algorithm,
-			}}
-			if err := WriteTarLabel(context.Background(), d, options.Mode, label); err != nil {
-				t.Fatal(err)
-			}
-			if d.marks != 0 {
-				t.Fatal("codec issued preparation owner's filemark")
-			}
-			if err := d.Filemarks(context.Background(), 1); err != nil {
-				t.Fatal(err)
-			}
-			got, err := ReadTarLabel(context.Background(), d, options.Mode)
+	for _, tc := range []struct {
+		name   string
+		err    error
+		usable bool
+	}{
+		{"proven warning", tape.ErrEarlyWarning, true},
+		{"uncertain", tape.ErrUncertain, false},
+		{"mixed warning", errors.Join(tape.ErrEarlyWarning, tape.ErrUncertain), false},
+		{"wrapped warning", errors.Join(tape.ErrEarlyWarning), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Only the canonical result proves the provider completed the requested physical boundary.
+			d := &tarTestDevice{completionErr: tc.err}
+			options := tarTestOptions(t, false, 4096)
+			released := false
+			options.Release = func(context.Context) error { released = true; return nil }
+			s, err := newTarTestWriteSession(d, options)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.Format != label.Format || got.Barcode != label.Barcode || got.Name != label.Name || !proto.Equal(got.Profile, label.Profile) {
-				t.Fatal("identity label changed")
+			writeTarTestMember(t, s, "first", []byte("saved"), nil)
+			result, err := s.Finalize(context.Background(), nil)
+			if !tc.usable {
+				if result != nil || !errors.Is(err, ErrFinalizeUnusable) || !errors.Is(err, tc.err) {
+					t.Fatalf("unproven completion accepted: result=%v err=%v", result, err)
+				}
+			} else {
+				if err != nil || len(tarTestCompleted(t, s, result)) != 1 {
+					t.Fatalf("proven completion refused: %v", err)
+				}
+				// A completed boundary remains usable while the caller retains its no-space reason.
+				require.ErrorIs(t, result.Stop, ErrTargetNoSpace)
+				require.ErrorIs(t, result.Stop, tape.ErrEarlyWarning)
 			}
-			if d.cursor != len(d.records) {
-				t.Fatal("label reader did not settle terminating filemark")
-			}
-
-			// The complete tar terminator alone cannot qualify physical label completion.
-			d.records = d.records[:len(d.records)-1]
-			d.cursor = 0
-			if _, err := ReadTarLabel(context.Background(), d, options.Mode); err == nil {
-				t.Fatal("label without physical boundary accepted")
+			require.True(t, released)
+			if d.writes != 1 || tc.usable && d.marks != 1 {
+				t.Fatalf("completion retried: writes=%d marks=%d", d.writes, d.marks)
 			}
 		})
 	}
+}
+
+func TestTarFilemarkLogReportsTheEndOfArchive(t *testing.T) {
+	// The closing filemark of a finished write is logged with whether the end-of-archive blocks preceded it.
+	var out bytes.Buffer
+	logger := logrus.New()
+	logger.SetOutput(&out)
+	options := tarTestOptions(t, false, 4096)
+	options.Logger = logger
+	s, err := newTarTestWriteSession(&tarTestDevice{}, options)
+	require.NoError(t, err)
+	writeTarTestMember(t, s, "first", []byte("saved"), nil)
+	_, err = s.Finalize(context.Background(), nil)
+	require.NoError(t, err)
+	require.Contains(t, out.String(), "tar Tape file completed, end_of_archive=true filemark=written")
 }
 
 func TestTarEmptyCompletionAndPreHeaderFailure(t *testing.T) {
@@ -287,8 +219,8 @@ func TestTarEmptyCompletionAndPreHeaderFailure(t *testing.T) {
 	if err != nil || result == nil || result.Media == nil || result.Inventory != nil {
 		t.Fatalf("empty completion unusable: %v", err)
 	}
-	if len(tarTestCompleted(t, s, result)) != 0 || d.marks != 1 {
-		t.Fatal("empty result contains members or lacks filemark")
+	if len(tarTestCompleted(t, s, result)) != 0 || d.writes != 0 || d.marks != 0 {
+		t.Fatal("a Session without a member wrote an archive end, padding or filemark")
 	}
 
 	// A per-file rejection before its header does not discard later complete buffered members.
@@ -361,12 +293,12 @@ func TestTarCancelStopsAndCloseValidatesPadding(t *testing.T) {
 	}
 	memberReader := &tarRecordReader{device: d, ctx: context.Background(), buffer: make([]byte, 4096)}
 	d.cursor = 1
-	member, err := nextTarMember(memberReader, 1)
+	member, err := nextTarMember(memberReader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	d.records[1].data[memberReader.offset+1] = 1
-	read, _ := NewTarReadSession(d, options)
+	read, _ := newTarTestReadSession(d, options)
 	source, _ := read.Source(ReadRequest{Path: file.Path, Storage: file.Storage})
 	r, err := source.Content.Open(context.Background())
 	if err != nil {
@@ -403,7 +335,7 @@ func (t *tarMetadataTarget) Finish(cause error) error {
 	return nil
 }
 
-func TestTarReadBatchPreservesObservedMetadataThroughACP(t *testing.T) {
+func TestTarReadPreservesObservedMetadataThroughACP(t *testing.T) {
 	// Independent public tar framing exposes every raw PAX attribute, including managed-looking keys.
 	ctx := context.Background()
 	content := []byte("actual tar member content")
@@ -411,15 +343,12 @@ func TestTarReadBatchPreservesObservedMetadataThroughACP(t *testing.T) {
 		"user.empty": "", "user.binary": string([]byte{0, 255, '\n'}),
 		"acp.signature": "foreign cache", "user.acp.signature": "foreign namespaced cache",
 	}
-	device, options, members := tarPositionFixture(t, false, []int{700, 900}, []tarPositionMember{{name: "member", data: content, attrs: attrs}})
-	session, err := NewTarReadSession(device, options)
+	device, options, members := tarPositionFixture(t, false, 1024, []tarPositionMember{{name: "member", data: content, attrs: attrs}})
+	session, err := newTarTestReadSession(device, options)
 	require.NoError(t, err)
-	ref, err := session.Source(tarPositionRequest(t, device, members[0]))
+	ref, err := session.Source(tarPositionRequest(members[0]))
 	require.NoError(t, err)
-	batch, err := NewReadBatch([]int64{1})
-	require.NoError(t, err)
-	source, err := batch.WrapSource(1, ref.Content)
-	require.NoError(t, err)
+	source := ref.Content
 	target := &tarMetadataTarget{session: session.(*tarReadSession)}
 
 	// ACP observes the wrapped file, filters its ordinary snapshot, and hashes the actual bytes.
@@ -447,6 +376,5 @@ func TestTarReadBatchPreservesObservedMetadataThroughACP(t *testing.T) {
 	require.NoError(t, target.cause)
 	require.False(t, target.session.active)
 	require.Equal(t, members[0].end, target.session.records.offset)
-	require.NoError(t, batch.WaitSources(ctx, nil))
-	require.NoError(t, session.Finalize(ctx, nil))
+	require.NoError(t, finalizeErr(session.Finalize(ctx, nil)))
 }

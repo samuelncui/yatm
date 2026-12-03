@@ -43,14 +43,14 @@ func TestArchiveGetCreationPreservesEffectiveInput(t *testing.T) {
 				}},
 			}}
 			service, directory := creationFixture(t, &Config{
-				ID: 1, Spec: spec, Preview: test.preview, PreviewJobID: 27, PreviewError: "previous Preview failure",
+				ID: 1, Spec: spec, CompanionPreview: &entity.ArchiveCompanionPreview{Spec: test.preview, JobId: 27, Error: "previous Preview failure"},
 			})
 			db, err := service.exe.NewStateDB(context.Background(), 7)
 			require.NoError(t, err)
 			require.NoError(t, db.Create(&Item{
 				ID: 1, Status: entity.CopyStatus_COPY_STATUS_STAGED, TargetPath: "retained", MediaPath: "media/retained",
 				Data:   &entity.ArchiveManifestFile{SourcePath: "/unavailable/file"},
-				Result: &entity.ArchiveCopyResult{SizeBytes: 7, Sha256: make([]byte, 32)},
+				Result: &entity.ArchiveCopyResult{SizeBytes: 7, Signature: testSignature(make([]byte, 32), 7)},
 			}).Error)
 			connection, err := db.DB()
 			require.NoError(t, err)
@@ -110,10 +110,10 @@ func creationFixture(t *testing.T, config *Config) (*service, string) {
 	connection, err := catalog.DB()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, connection.Close()) })
-	exe := executor.New(catalog, nil, nil, executor.Paths{Work: root}, executor.Scripts{}, nil)
+	exe := executor.New(catalog, nil, nil, nil, executor.Paths{Work: root}, executor.Scripts{}, nil)
 	require.NoError(t, exe.AutoMigrate())
 	require.NoError(t, catalog.Model(executor.ModelJob).Create(map[string]any{
-		"id": 7, "executor_id": "local", "catalog_kind": entity.JobKind_JOB_KIND_ARCHIVE,
+		"id": 7, "executor_id": "local", "kind": entity.JobKind_JOB_KIND_ARCHIVE,
 		"created_at_ns": 123, "updated_at_ns": 456, "revision": 3, "deleted_at_ns": 0,
 	}).Error)
 	directory, err := exe.EnsureJobWorkPath(context.Background(), 7)
@@ -131,7 +131,7 @@ func creationFixture(t *testing.T, config *Config) (*service, string) {
 	defer stateConnection.Close()
 	require.NoError(t, db.AutoMigrate(&executor.JobRecord{}, &Config{}, &Item{}))
 	require.NoError(t, db.Create(&executor.JobRecord{
-		ID: 1, Kind: entity.JobKind_JOB_KIND_ARCHIVE, Priority: -23,
+		ID: 1, Priority: -23,
 		Status: entity.JobStatus_JOB_STATUS_FAILED, Checkpoint: entity.JobStatus_JOB_STATUS_READY,
 		Error: "retained failure",
 	}).Error)
@@ -139,4 +139,18 @@ func creationFixture(t *testing.T, config *Config) (*service, string) {
 		require.NoError(t, db.Create(config).Error)
 	}
 	return &service{exe: exe}, directory
+}
+
+func testSignature(hash []byte, size int64) []byte {
+	signature, err := entity.NewFileSignature(hash, size)
+	if err != nil {
+		panic(err)
+	}
+	return signature
+}
+
+// positionHash is the SHA-256 the signature of a copy names.
+func positionHash(signature []byte) []byte {
+	hash, _ := entity.SignatureSHA256(signature)
+	return hash
 }

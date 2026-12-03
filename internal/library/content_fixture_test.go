@@ -23,6 +23,6 @@ func seedTestArchivedFacts(t *testing.T, db *gorm.DB, files ...*File) {
 		if len(signature) == 0 {
 			signature = []byte(fmt.Sprintf("fixture-%d", file.ID))
 		}
-		require.NoError(t, db.Create(&FileVersion{FileID: file.ID, Signature: signature, Size: file.Size, Hash: file.Hash, Mode: file.Mode, MtimeNS: file.ModTime.UnixNano()}).Error)
+		require.NoError(t, db.Create(&FileVersion{FileID: file.ID, Signature: signature, Size: file.Size, Mode: file.Mode, MtimeNS: file.ModTime.UnixNano()}).Error)
 	}
 }

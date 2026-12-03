@@ -10,8 +10,6 @@ import (
 // default. It is ordinary gitignore text in the Location's own Ignore, not a separate
 // exclusion mechanism: the operator can edit or remove any rule.
 const DefaultLocationIgnore = `# YATM-managed entries. Edit or remove these rules to index them.
-.yatm.json
-.yatm-trash
 .yatm-fileops-*
 `
 

@@ -3,7 +3,6 @@ package readplan
 import (
 	"context"
 	"encoding/binary"
-	"errors"
 	"iter"
 	"math/rand/v2"
 	"os"
@@ -24,8 +23,6 @@ type lineProvider struct {
 	canonical bool
 	indexed   bool
 	unknown   func(from, start uint64) bool
-	entries   []RangeEntry
-	walkErr   error
 	gain      time.Duration
 	budget    time.Duration
 }
@@ -83,20 +80,6 @@ func (p *lineProvider) Finish(state State) (time.Duration, bool) {
 func (p *lineProvider) ReadPlanningBudget() time.Duration { return p.budget }
 
 func (p *lineProvider) MinimumGain() time.Duration { return p.gain }
-
-type indexedLineProvider struct{ *lineProvider }
-
-func (p indexedLineProvider) WalkReadRanges(ctx context.Context, yield func(RangeEntry) error) error {
-	if p.walkErr != nil {
-		return p.walkErr
-	}
-	for _, entry := range p.entries {
-		if err := yield(entry); err != nil {
-			return err
-		}
-	}
-	return ctx.Err()
-}
 
 func lineInput(spans []Span) iter.Seq2[Span, error] {
 	return func(yield func(Span, error) bool) {
@@ -289,44 +272,12 @@ func TestPlanRecordsFallbackReasons(t *testing.T) {
 		require.Equal(t, logicalIDs(spans), ids)
 	}
 
-	// Members without ranges and without a current Index source cannot be priced.
+	// A member without ranges cannot be priced.
 	missing := slices.Clone(spans)
-	missing[3] = Span{ID: missing[3].ID, Path: "x"}
+	missing[3] = Span{ID: missing[3].ID}
 	sequence, ids := planIDs(t, newLineProvider(0), missing, fixedClock())
 	require.Equal(t, reasonIncomplete, sequence.Reason())
 	require.Equal(t, logicalIDs(spans), ids)
-}
-
-func TestPlanFillsMissingRangesFromCurrentIndex(t *testing.T) {
-	spans := shuffledSpans(30, 9)
-	var entries []RangeEntry
-	selected := slices.Clone(spans)
-	for i, span := range spans {
-		path := string(rune('a' + i))
-		entries = append(entries, RangeEntry{Path: path, Size: 1, Ranges: span.Ranges}, RangeEntry{Path: "unselected-" + path, Size: 1})
-		if i%2 == 0 {
-			selected[i] = Span{ID: span.ID, Path: path, Size: 1}
-		}
-	}
-	provider := indexedLineProvider{newLineProvider(0)}
-	provider.entries = entries
-	sequence, ids := planIDs(t, provider, selected, fixedClock())
-	require.Equal(t, entity.TapeReadOrder_TAPE_READ_ORDER_AUTO, sequence.Order(), sequence.Reason())
-	require.ElementsMatch(t, logicalIDs(spans), ids)
-
-	// A duplicate or size-mismatched path, or an unreadable Index, keeps LOGICAL without partial planning.
-	for _, edit := range []func(*lineProvider){
-		func(p *lineProvider) { p.entries = append(slices.Clone(entries), entries[0]) },
-		func(p *lineProvider) { p.entries = slices.Clone(entries); p.entries[0].Size = 2 },
-		func(p *lineProvider) { p.walkErr = errors.New("index unavailable") },
-	} {
-		provider := indexedLineProvider{newLineProvider(0)}
-		edit(provider.lineProvider)
-		sequence, ids := planIDs(t, provider, selected, fixedClock())
-		require.Equal(t, entity.TapeReadOrder_TAPE_READ_ORDER_LOGICAL, sequence.Order())
-		require.Contains(t, sequence.Reason(), "LOGICAL: current read ranges")
-		require.Equal(t, logicalIDs(spans), ids)
-	}
 }
 
 func TestPlanRequiresMinimumGain(t *testing.T) {

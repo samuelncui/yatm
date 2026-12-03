@@ -11,7 +11,7 @@ import (
 
 func TestDevicePreparedReadIsHistoricalAndRequestOwned(t *testing.T) {
 	exe, _, _, _ := tarFactoryFixture(t)
-	device := exe.devices[0]
+	device := "/dev/nst0"
 	value := &entity.TapePreparedRead{PreparedAtNs: time.Now().UnixNano(), JobId: 1,
 		Identity: "ABC123", ParametersSource: "builtin", CoverageDetail: "No position coverage"}
 	exe.recordPreparedRead(device, value)
@@ -20,11 +20,9 @@ func TestDevicePreparedReadIsHistoricalAndRequestOwned(t *testing.T) {
 	require.Equal(t, "ABC123", retained.Identity)
 	retained.CoverageDetail = "response mutation"
 	require.Equal(t, "No position coverage", exe.lastPreparedRead(device).CoverageDetail)
-	exe.recordPreparedRead("unconfigured", value)
-	require.Nil(t, exe.lastPreparedRead("unconfigured"))
 
 	// Busy inspection still reports the historical observation without attributing it to current hardware.
-	release, acquired, err := exe.TryAcquireTapeDevice(device)
+	release, acquired, err := exe.tapes.TryAcquire(device)
 	require.NoError(t, err)
 	require.True(t, acquired)
 	defer release()

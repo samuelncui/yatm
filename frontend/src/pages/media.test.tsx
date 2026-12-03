@@ -1,23 +1,12 @@
-import { act, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { render } from "@/state/test-render";
 import { MemoryRouter, useLocation } from "react-router";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ChonkyActions, type ChonkyFileActionData, type FileData } from "@samuelncui/chonky";
 
-import { DeleteMediaAction, InspectMediaAction, LoadMoreAction, ScanMediaAction, VerifyMediaAction, ImportPositionsAction, TrimLibraryAction } from "@/actions";
-import {
-  GeneralSettings,
-  Media,
-  MediaAccess,
-  MediaKind,
-  Position,
-  SettingsGroup,
-  SettingsValue,
-  TapeMediaProfile,
-  VolumeCandidateState,
-  VolumeType,
-} from "@/entity";
+import { DeleteMediaAction, InspectMediaAction, LoadMoreAction, ScanMediaAction, ImportPositionsAction, TrimLibraryAction } from "@/actions";
+import { DeviceKind, DeviceState, GeneralSettings, Media, MediaAccess, MediaKind, Position, SettingsGroup, SettingsValue } from "@/entity";
 import { loadCommittedSettings } from "@/components/settings-editor";
 import { AppStateProvider } from "@/state/react";
 import { createAppStore } from "@/state/store";
@@ -27,9 +16,6 @@ const {
   mediaGetPositions,
   mediaInspect,
   mediaList,
-  volumeCandidates,
-  volumeInitialize,
-  volumeRegister,
   mediaDelete,
   libraryTrim,
   importPositions,
@@ -44,9 +30,6 @@ const {
   mediaGetPositions: vi.fn(),
   mediaInspect: vi.fn(),
   mediaList: vi.fn(),
-  volumeCandidates: vi.fn(),
-  volumeInitialize: vi.fn(),
-  volumeRegister: vi.fn(),
   mediaDelete: vi.fn(),
   libraryTrim: vi.fn(),
   importPositions: vi.fn(),
@@ -65,9 +48,6 @@ vi.mock("@/api", async (original) => ({
     listPositions: mediaGetPositions,
     inspect: mediaInspect,
     list: mediaList,
-    listVolumeCandidates: volumeCandidates,
-    initializeVolume: volumeInitialize,
-    registerVolume: volumeRegister,
     delete: mediaDelete,
   },
   cli: { trim: libraryTrim },
@@ -132,7 +112,8 @@ vi.mock("@samuelncui/chonky", async (original) => {
   };
 });
 
-import { AddVolumeDialog, InspectMediaDialog, MediaBrowser, useMediaBrowser } from "@/pages/media";
+import { InspectMediaDialog, MediaBrowser, useMediaBrowser } from "@/pages/media";
+import { tapeProfile } from "@/test/media-profile";
 
 const call = <T,>(response: T) => ({ response: Promise.resolve(response) });
 const librarySettings = (settings: Partial<GeneralSettings> = {}) =>
@@ -146,15 +127,12 @@ const inventoryEntry = {
     id: 7n,
     kind: MediaKind.TAPE,
     encryptionKeySaved: true,
-    profile: { kind: { oneofKind: "tape", tape: TapeMediaProfile.create() } },
+    profile: { kind: { oneofKind: "tape", tape: tapeProfile("ltfs_v1") } },
   }),
 };
 /** Requests one Media browser action for the selected inventory entry and shows the dialog it raises. */
 const ActionHarness = ({ operation }: { operation: { id: string } }) => {
   const browser = useMediaBrowser(
-    () => {},
-    () => {},
-    () => {},
     () => {},
     () => {},
     () => {},
@@ -188,12 +166,6 @@ beforeEach(() => {
   mediaGetPositions.mockReset();
   mediaInspect.mockReset();
   mediaList.mockReset();
-  volumeCandidates.mockReset();
-  volumeInitialize.mockReset();
-  volumeRegister.mockReset();
-  volumeCandidates.mockReturnValue(call({ discoveryRoots: [], candidates: [] }));
-  volumeInitialize.mockReturnValue(call({}));
-  volumeRegister.mockReturnValue(call({}));
   deviceList.mockReturnValue(call({ devices: [{ device: "/dev/nst0", busy: false, detail: "", kind: 1 }] }));
   mediaInspect.mockReturnValue(call({ identity: "" }));
   mediaDelete.mockReturnValue(call({}));
@@ -205,57 +177,6 @@ beforeEach(() => {
 });
 
 describe("Media page", () => {
-  it("locks Volume fields during initial discovery while Cancel remains available", async () => {
-    let finish!: (value: unknown) => void;
-    volumeCandidates.mockReturnValue({
-      response: new Promise((resolve) => {
-        finish = resolve;
-      }),
-    });
-    const onClose = vi.fn();
-    const view = render(<AddVolumeDialog open onClose={onClose} onAdded={async () => {}} />);
-    expect(screen.getByRole("progressbar", { name: "Discovering mounted Volumes" })).toBeInTheDocument();
-    for (const label of ["Mount Point", "Name", "Serial Number"]) expect(screen.getByRole("textbox", { name: label })).toBeDisabled();
-    expect(screen.getByRole("combobox", { name: "Disk" })).toHaveAttribute("aria-disabled", "true");
-    expect(screen.getByRole("combobox", { name: "Volume Type" })).toHaveAttribute("aria-disabled", "true");
-    expect(screen.getByRole("button", { name: "Initialize" })).toBeDisabled();
-    expect(screen.queryByText(/No Volume discovery roots/)).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(onClose).toHaveBeenCalledOnce();
-    view.rerender(<AddVolumeDialog open={false} onClose={onClose} onAdded={async () => {}} />);
-    await act(async () => finish({ discoveryRoots: [], candidates: [] }));
-    expect(volumeInitialize).not.toHaveBeenCalled();
-  });
-
-  it("allows manual Volume entry after discovery fails and preserves edits when a retry resolves", async () => {
-    let finish!: (value: unknown) => void;
-    volumeCandidates.mockImplementationOnce(() => ({ response: Promise.reject(new Error("Discovery unavailable")) }));
-    volumeCandidates.mockReturnValue({
-      response: new Promise((resolve) => {
-        finish = resolve;
-      }),
-    });
-    render(<AddVolumeDialog open onClose={() => {}} onAdded={async () => {}} />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Discovery unavailable");
-    await userEvent.type(screen.getByRole("textbox", { name: "Mount Point" }), "/manual/disk");
-    await userEvent.type(screen.getByRole("textbox", { name: "Name" }), "My disk");
-    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(volumeCandidates).toHaveBeenCalledTimes(2));
-    await userEvent.type(screen.getByRole("textbox", { name: "Serial Number" }), "MANUAL");
-    await act(async () =>
-      finish({ discoveryRoots: ["/mnt"], candidates: [{ mountPoint: "/mnt/other", name: "Discovered disk", state: VolumeCandidateState.UNINITIALIZED }] }),
-    );
-    expect(screen.getByRole("textbox", { name: "Mount Point" })).toHaveValue("/manual/disk");
-    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("My disk");
-    expect(screen.getByRole("textbox", { name: "Serial Number" })).toHaveValue("MANUAL");
-    await userEvent.click(screen.getByRole("button", { name: "Initialize" }));
-    expect(volumeInitialize).toHaveBeenCalledExactlyOnceWith({
-      mountPoint: "/manual/disk",
-      name: "My disk",
-      profile: { serialNumber: "MANUAL", type: VolumeType.HDD },
-    });
-  });
-
   it("reads every page of a Media or Position listing and offers built-in Sort only once it is complete", async () => {
     let finishMedia!: (value: unknown) => void;
     mediaList
@@ -267,9 +188,6 @@ describe("Media page", () => {
     const { result } = renderHook(
       () =>
         useMediaBrowser(
-          () => {},
-          () => {},
-          () => {},
           () => {},
           () => {},
           () => {},
@@ -316,14 +234,13 @@ describe("Media page", () => {
     const media = { id: "1", name: "Tape", isMedia: true as const, media: Media.create({ id: 1n, name: "Tape", kind: MediaKind.TAPE }) };
     const position = { id: "1:file", name: "file", position: { id: 7n, signature: new Uint8Array([1]) } };
 
-    for (const mediaAction of [InspectMediaAction, VerifyMediaAction, DeleteMediaAction]) {
+    for (const mediaAction of [InspectMediaAction, DeleteMediaAction]) {
       expect(mediaAction.fileFilter?.(media)).toBe(true);
       expect(mediaAction.fileFilter?.(position)).toBe(false);
     }
     expect(ScanMediaAction.fileFilter?.(media)).toBe(true);
-    const volume = { ...media, media: Media.create({ id: 1n, name: "Volume", kind: MediaKind.VOLUME, mounted: false }) };
+    const volume = { ...media, media: Media.create({ id: 1n, name: "Volume", kind: MediaKind.VOLUME }) };
     expect(ScanMediaAction.fileFilter?.(volume)).toBe(true);
-    expect(ScanMediaAction.fileFilter?.({ ...volume, media: Media.create({ id: 1n, kind: MediaKind.VOLUME, mounted: true }) })).toBe(true);
     expect(ImportPositionsAction.fileFilter?.(position)).toBe(true);
     expect(ImportPositionsAction.fileFilter?.({ ...position, position: { id: 7n, signature: new Uint8Array() } })).toBe(false);
     expect(ImportPositionsAction.fileFilter?.({ ...position, isDir: true })).toBe(true);
@@ -362,7 +279,7 @@ describe("Media page", () => {
     expect(screen.queryByText("Reading Media…")).not.toBeInTheDocument();
   });
 
-  it("opens the common Scan configuration with the exact Media and recorded-copy policy", async () => {
+  it("opens the common Scan configuration with the exact Media", async () => {
     mediaList.mockReturnValue(call({ media: [{ id: 7n, name: "Quarterly LTO-9 (mock)" }], hasMore: false }));
     const CurrentRoute = () => {
       const route = useLocation();
@@ -375,9 +292,45 @@ describe("Media page", () => {
       </MemoryRouter>,
     );
     await waitFor(() => expect(mediaList).toHaveBeenCalled());
-    await userEvent.click(screen.getByRole("button", { name: "Check integrity" }));
-    expect(screen.getByLabelText("Route")).toHaveTextContent("/scan?media=7&result=verify");
+    await userEvent.click(screen.getByRole("button", { name: "Scan" }));
+    expect(screen.getByLabelText("Route")).toHaveTextContent("/scan?media=7");
     expect(createScan).not.toHaveBeenCalled();
+  });
+
+  it("asks with the dry run before admitting a whole Media's inventory", async () => {
+    mediaList.mockReturnValue(call({ media: [{ id: 7n, name: "Quarterly LTO-9 (mock)" }], hasMore: false }));
+    importPositions.mockReturnValue(call({ fileIds: [], fileCount: 3n, directoryCount: 1n, existingCount: 2n, skippedFileCount: 0n }));
+    render(
+      <MemoryRouter>
+        <MediaBrowser />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(mediaList).toHaveBeenCalled());
+    await userEvent.click(screen.getByRole("button", { name: "Add existing inventory to Library" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add existing inventory to Library" });
+    expect(await within(dialog).findByText(/3 files from Quarterly LTO-9 \(mock\) will be added/)).toBeInTheDocument();
+    expect(importPositions).toHaveBeenCalledExactlyOnceWith({ positionIds: [], mediaId: 7n, dryrun: true }, expect.anything());
+    expect(createScan).not.toHaveBeenCalled();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Add to Library" }));
+    await waitFor(() => expect(importPositions).toHaveBeenCalledTimes(2));
+    expect(importPositions).toHaveBeenLastCalledWith({ positionIds: [], mediaId: 7n, dryrun: false });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(toastSuccess).toHaveBeenCalledWith(expect.stringContaining("Added 3 Files to Library"));
+  });
+
+  it("reviews a whole Media's inventory with the dry run alone and writes nothing on cancel", async () => {
+    mediaList.mockReturnValue(call({ media: [{ id: 7n, name: "Quarterly LTO-9 (mock)" }], hasMore: false }));
+    render(
+      <MemoryRouter>
+        <MediaBrowser />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(mediaList).toHaveBeenCalled());
+    await userEvent.click(screen.getByRole("button", { name: "Review what will be added" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add existing inventory to Library" });
+    await within(dialog).findByText(/files from Quarterly LTO-9 \(mock\) will be added/);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(importPositions).toHaveBeenCalledExactlyOnceWith({ positionIds: [], mediaId: 7n, dryrun: true }, expect.anything());
   });
 
   it("does not silently pick a Media from a multi-selection", async () => {
@@ -396,7 +349,7 @@ describe("Media page", () => {
       </MemoryRouter>,
     );
     await waitFor(() => expect(mediaList).toHaveBeenCalled());
-    await userEvent.click(screen.getByRole("button", { name: "Check integrity" }));
+    await userEvent.click(screen.getByRole("button", { name: "Scan" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(toastInfo).toHaveBeenCalledWith("Select one Media.");
     expect(createScan).not.toHaveBeenCalled();
@@ -459,130 +412,6 @@ describe("Media page", () => {
     expect(settingsUpdate).not.toHaveBeenCalled();
   });
 
-  it("registers an existing Volume without initialization fields", async () => {
-    const onAdded = vi.fn(async () => {});
-    render(<AddVolumeDialog open onClose={() => {}} onAdded={onAdded} />);
-
-    // An empty discovery list falls back to manual entry.
-    await userEvent.click(await screen.findByRole("combobox", { name: "Action" }));
-    await userEvent.click(screen.getByRole("option", { name: "Register Existing" }));
-    // This test covers the RPC shape, not keyboard input; set the controlled fields directly.
-    fireEvent.change(screen.getByRole("textbox", { name: "Mount Point" }), { target: { value: "/mnt/archive" } });
-    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Archive Disk" } });
-    await userEvent.click(screen.getByRole("button", { name: "Register" }));
-
-    expect(volumeRegister).toHaveBeenCalledWith({ mountPoint: "/mnt/archive", name: "Archive Disk" });
-    expect(volumeInitialize).not.toHaveBeenCalled();
-    expect(onAdded).toHaveBeenCalled();
-  });
-
-  it.each(["Initialize New", "Register Existing"])("closes a successful %s before a failed Media refresh", async (operation) => {
-    const onClose = vi.fn();
-    const onAdded = vi.fn().mockRejectedValue(new Error("Media list unavailable"));
-    render(<AddVolumeDialog open onClose={onClose} onAdded={onAdded} />);
-    await userEvent.click(await screen.findByRole("combobox", { name: "Action" }));
-    await userEvent.click(screen.getByRole("option", { name: operation }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Mount Point" }), { target: { value: "/mnt/archive" } });
-    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Archive Disk" } });
-    await userEvent.click(screen.getByRole("button", { name: operation === "Initialize New" ? "Initialize" : "Register" }));
-
-    await waitFor(() => expect(onAdded).toHaveBeenCalledOnce());
-    expect(onClose).toHaveBeenCalledOnce();
-    expect(operation === "Initialize New" ? volumeInitialize : volumeRegister).toHaveBeenCalledOnce();
-  });
-
-  it("prefills the only discovered disk and its probed serial number", async () => {
-    volumeCandidates.mockReturnValue(
-      call({
-        discoveryRoots: ["/mnt"],
-        candidates: [
-          {
-            mountPoint: "/mnt/disk1",
-            name: "disk1",
-            state: VolumeCandidateState.UNINITIALIZED,
-            profile: { serialNumber: "SER-1", type: VolumeType.HDD },
-            separateFilesystem: true,
-          },
-        ],
-      }),
-    );
-    const onAdded = vi.fn(async () => {});
-    render(<AddVolumeDialog open onClose={() => {}} onAdded={onAdded} />);
-
-    await waitFor(() => expect(screen.getByRole("textbox", { name: "Mount Point" })).toHaveValue("/mnt/disk1"));
-    expect(screen.getByRole("textbox", { name: "Serial Number" })).toHaveValue("SER-1");
-    await userEvent.click(screen.getByRole("button", { name: "Initialize" }));
-
-    expect(volumeInitialize).toHaveBeenCalledWith({
-      mountPoint: "/mnt/disk1",
-      name: "disk1",
-      profile: { serialNumber: "SER-1", type: VolumeType.HDD },
-    });
-    expect(volumeRegister).not.toHaveBeenCalled();
-    expect(onAdded).toHaveBeenCalled();
-  });
-
-  it("registers a discovered existing marker and refuses an already registered disk", async () => {
-    volumeCandidates.mockReturnValue(
-      call({
-        discoveryRoots: ["/mnt"],
-        candidates: [
-          { mountPoint: "/mnt/disk2", name: "disk2", state: VolumeCandidateState.UNREGISTERED, profile: { serialNumber: "SER-2", type: VolumeType.HDD } },
-          {
-            mountPoint: "/mnt/disk3",
-            name: "Library Disk",
-            state: VolumeCandidateState.REGISTERED,
-            profile: { type: VolumeType.HDD },
-            media: { name: "Library Disk" },
-          },
-        ],
-      }),
-    );
-    const onAdded = vi.fn(async () => {});
-    render(<AddVolumeDialog open onClose={() => {}} onAdded={onAdded} />);
-
-    // Two candidates require an explicit choice; the unregistered marker reuses its identity.
-    await userEvent.click(await screen.findByRole("combobox", { name: "Disk" }));
-    await userEvent.click(screen.getByRole("option", { name: /disk2/ }));
-    expect(screen.queryByRole("textbox", { name: "Serial Number" })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Register" }));
-    expect(volumeRegister).toHaveBeenCalledWith({ mountPoint: "/mnt/disk2", name: "disk2" });
-    expect(volumeInitialize).not.toHaveBeenCalled();
-    expect(onAdded).toHaveBeenCalled();
-
-    // A registered identity stays visible but cannot be submitted twice.
-    await userEvent.click(screen.getByRole("combobox", { name: "Disk" }));
-    await userEvent.click(screen.getByRole("option", { name: /Library Disk/ }));
-    expect(screen.getByText(/Already in the Library as Library Disk/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Register" })).toBeDisabled();
-  });
-
-  it("starts every opening from the discovered candidates instead of the previous entry", async () => {
-    volumeCandidates.mockReturnValue(
-      call({
-        discoveryRoots: ["/mnt"],
-        candidates: [
-          { mountPoint: "/mnt/disk1", name: "disk1", state: VolumeCandidateState.UNINITIALIZED, profile: { serialNumber: "SER-1" } },
-          { mountPoint: "/mnt/disk2", name: "disk2", state: VolumeCandidateState.UNINITIALIZED, profile: { serialNumber: "SER-2" } },
-        ],
-      }),
-    );
-    const onAdded = vi.fn(async () => {});
-    const { rerender } = render(<AddVolumeDialog open onClose={() => {}} onAdded={onAdded} />);
-
-    await userEvent.click(await screen.findByRole("combobox", { name: "Disk" }));
-    await userEvent.click(screen.getByRole("option", { name: /disk1/ }));
-    expect(screen.getByRole("textbox", { name: "Mount Point" })).toHaveValue("/mnt/disk1");
-
-    // Reopening never carries the previous disk, name or serial number into a new action.
-    rerender(<AddVolumeDialog open={false} onClose={() => {}} onAdded={onAdded} />);
-    rerender(<AddVolumeDialog open onClose={() => {}} onAdded={onAdded} />);
-    await waitFor(() => expect(screen.getByRole("textbox", { name: "Mount Point" })).toHaveValue(""));
-    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("");
-    expect(screen.getByRole("textbox", { name: "Serial Number" })).toHaveValue("");
-    expect(screen.getByRole("button", { name: "Initialize" })).toBeDisabled();
-  });
-
   it("shows initial device loading and distinguishes an empty configured list", async () => {
     let finish!: (value: unknown) => void;
     deviceList.mockReturnValueOnce({ response: new Promise((resolve) => (finish = resolve)) });
@@ -618,6 +447,161 @@ describe("Media page", () => {
     await waitFor(() => expect(mediaInspect).toHaveBeenCalledOnce());
   });
 
+  it("inspects the disc in a Disc device, listing Disc devices only", async () => {
+    deviceList.mockReturnValue(
+      call({
+        devices: [
+          { device: "/dev/nst0", busy: false, detail: "", kind: DeviceKind.TAPE },
+          { device: "/dev/sr0", busy: false, detail: "", kind: DeviceKind.DISC },
+        ],
+      }),
+    );
+    mediaInspect.mockReturnValue(
+      call({
+        identity: "4f1c0a2b3c4d5e6f",
+        profile: { label: "PHOTOS", kind: { oneofKind: "disc", disc: {} } },
+      }),
+    );
+    render(
+      <InspectMediaDialog
+        media={{
+          id: "9",
+          name: "Photos",
+          isDir: true,
+          isMedia: true,
+          media: Media.create({ id: 9n, name: "Photos", kind: MediaKind.DISC, identity: "4f1c0a2b3c4d5e6f" }),
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+
+    // The only Disc device is chosen, inspected as a Disc target, and its facts are shown.
+    await waitFor(() => expect(mediaInspect).toHaveBeenCalledOnce());
+    expect(mediaInspect).toHaveBeenCalledWith({ kind: MediaKind.DISC, device: "/dev/sr0", identity: undefined });
+    // The filesystem UUID is the identity.
+    expect(await screen.findByText("Filesystem label: PHOTOS")).toBeInTheDocument();
+    expect(screen.getByText("4f1c0a2b3c4d5e6f")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Disc device" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /create|register/i })).not.toBeInTheDocument();
+  });
+
+  it("inspects a Volume on a Hard disk chosen from the listed disks, never a Tape or Disc device", async () => {
+    deviceList.mockReturnValue(
+      call({
+        devices: [
+          { device: "/dev/nst0", busy: false, detail: "", kind: DeviceKind.TAPE },
+          { device: "/dev/sr0", busy: false, detail: "", kind: DeviceKind.DISC },
+          { device: "/dev/disk/by-id/ata-A", busy: false, detail: "", kind: DeviceKind.VOLUME, state: DeviceState.USABLE, capacityBytes: 8n << 30n },
+          {
+            device: "/dev/disk/by-id/ata-B",
+            busy: false,
+            detail: "mounted at /mnt/b",
+            kind: DeviceKind.VOLUME,
+            state: DeviceState.MOUNTED_ELSEWHERE,
+            capacityBytes: 1n,
+          },
+        ],
+        scriptGroups: [],
+      }),
+    );
+    mediaInspect.mockReturnValue(
+      call({
+        identity: "8d1f",
+        profile: { type: "HDD", serialNumber: "SN1", label: "ARCHIVE", kind: { oneofKind: "volume", volume: { sequentialWrite: false } } },
+        recommendedScriptGroup: "ext4",
+      }),
+    );
+    render(
+      <InspectMediaDialog
+        media={{
+          id: "9",
+          name: "Backup",
+          isDir: true,
+          isMedia: true,
+          media: Media.create({ id: 9n, name: "Backup", kind: MediaKind.VOLUME, identity: "8d1f" }),
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+
+    // Nothing is inspected until a disk is chosen; the unusable disk is disabled and says why.
+    await userEvent.click(await screen.findByRole("combobox", { name: "Hard disk" }));
+    expect(screen.queryByRole("option", { name: /nst0|sr0/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /ata-B.*mounted at \/mnt\/b/ })).toHaveAttribute("aria-disabled", "true");
+    expect(mediaInspect).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("option", { name: /ata-A/ }));
+
+    await waitFor(() => expect(mediaInspect).toHaveBeenCalledExactlyOnceWith({ kind: MediaKind.VOLUME, device: "/dev/disk/by-id/ata-A", identity: undefined }));
+    expect(await screen.findByText("Recommended Script group: ext4")).toBeInTheDocument();
+    expect(screen.getByText("Type: HDD")).toBeInTheDocument();
+    expect(screen.getByText("Serial number: SN1")).toBeInTheDocument();
+    expect(screen.getByText("Filesystem label: ARCHIVE")).toBeInTheDocument();
+  });
+
+  it("retries a failed Hard disk inspection", async () => {
+    deviceList.mockReturnValue(
+      call({
+        devices: [{ device: "/dev/disk/by-id/ata-A", busy: false, detail: "", kind: DeviceKind.VOLUME, state: DeviceState.USABLE, capacityBytes: 8n << 30n }],
+        scriptGroups: [],
+      }),
+    );
+    mediaInspect.mockImplementationOnce(() => ({ response: Promise.reject(new Error("Inspection offline")) }));
+    mediaInspect.mockReturnValueOnce(
+      call({ identity: "8d1f", profile: { type: "HDD", serialNumber: "SN1", label: "", kind: { oneofKind: "volume", volume: { sequentialWrite: false } } } }),
+    );
+    render(
+      <InspectMediaDialog
+        media={{
+          id: "9",
+          name: "Backup",
+          isDir: true,
+          isMedia: true,
+          media: Media.create({ id: 9n, name: "Backup", kind: MediaKind.VOLUME, identity: "8d1f" }),
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await userEvent.click(await screen.findByRole("combobox", { name: "Hard disk" }));
+    await userEvent.click(screen.getByRole("option", { name: /ata-A/ }));
+    expect(await screen.findByText("Inspection offline")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Serial number: SN1")).toBeInTheDocument();
+    expect(mediaInspect).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("Inspection offline")).not.toBeInTheDocument();
+  });
+
+  it("clears the chosen Hard disk when a refresh shows it is no longer usable", async () => {
+    const disks = (state: DeviceState) =>
+      call({
+        devices: [{ device: "/dev/disk/by-id/ata-A", busy: false, detail: "mounted at /mnt/a", kind: DeviceKind.VOLUME, state, capacityBytes: 1n }],
+        scriptGroups: [],
+      });
+    deviceList.mockReturnValueOnce(disks(DeviceState.USABLE)).mockReturnValueOnce(disks(DeviceState.MOUNTED_ELSEWHERE));
+    mediaInspect.mockReturnValue(
+      call({ identity: "8d1f", profile: { type: "HDD", serialNumber: "", label: "", kind: { oneofKind: "volume", volume: { sequentialWrite: false } } } }),
+    );
+    render(
+      <InspectMediaDialog
+        media={{
+          id: "9",
+          name: "Backup",
+          isDir: true,
+          isMedia: true,
+          media: Media.create({ id: 9n, name: "Backup", kind: MediaKind.VOLUME, identity: "8d1f" }),
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+    await userEvent.click(await screen.findByRole("combobox", { name: "Hard disk" }));
+    await userEvent.click(screen.getByRole("option", { name: /ata-A/ }));
+    await waitFor(() => expect(mediaInspect).toHaveBeenCalledOnce());
+    expect(await screen.findByText("Type: HDD")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Refresh devices" }));
+    await waitFor(() => expect(screen.queryByText("Type: HDD")).not.toBeInTheDocument());
+  });
+
   it("does not substitute the selected Library identity for an unreadable Tape barcode", async () => {
     const onClose = vi.fn();
     render(
@@ -632,10 +616,7 @@ describe("Media page", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Close details" }));
     expect(onClose).toHaveBeenCalledOnce();
     await waitFor(() => expect(mediaInspect).toHaveBeenCalledTimes(1));
-    expect(mediaInspect).toHaveBeenCalledWith({
-      target: { oneofKind: "tape", tape: { device: "/dev/nst0" } },
-      identity: undefined,
-    });
+    expect(mediaInspect).toHaveBeenCalledWith({ kind: MediaKind.TAPE, device: "/dev/nst0", identity: undefined });
   });
 
   it("loads additional Media and Position pages with stable cursors", async () => {
@@ -649,9 +630,6 @@ describe("Media page", () => {
     const { result } = renderHook(
       () =>
         useMediaBrowser(
-          () => {},
-          () => {},
-          () => {},
           () => {},
           () => {},
           () => {},
@@ -685,10 +663,7 @@ describe("Media page", () => {
         useMediaBrowser(
           () => {},
           () => {},
-          () => {},
           selectFile,
-          () => {},
-          () => {},
         ),
       { wrapper: AppStateProvider },
     );
@@ -721,10 +696,7 @@ describe("Media page", () => {
         useMediaBrowser(
           () => {},
           () => {},
-          () => {},
           viewFile,
-          () => {},
-          () => {},
         ),
       { wrapper: AppStateProvider },
     );

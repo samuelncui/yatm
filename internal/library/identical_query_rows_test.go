@@ -376,9 +376,8 @@ func TestIdenticalRetainedPagesDoNotCollectAgain(t *testing.T) {
 		_, _, err := snapshot.SortedRows(offset, 1, true, entity.IdenticalSortKey_IDENTICAL_SORT_KEY_FILE_ID, entity.IdenticalSortOrder_IDENTICAL_SORT_ORDER_UNSPECIFIED)
 		require.NoError(t, err)
 	}
-	groups, err := snapshot.Groups("", 10)
-	require.NoError(t, err)
-	_, err = snapshot.Members(groups.Groups[0].ID, "", 1)
+	groups := identicalGroups(t, snapshot)
+	_, err = snapshot.Members(groups[0].ID, "", 1)
 	require.NoError(t, err)
 	require.Equal(t, afterFind, collects)
 }

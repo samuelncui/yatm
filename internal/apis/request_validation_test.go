@@ -14,7 +14,7 @@ import (
 
 func TestMalformedRequestsReturnInvalidArgument(t *testing.T) {
 	// Each request is rejected before any Library, log or device access, so no resources are configured.
-	api := apis.New(nil, executor.New(nil, nil, nil, executor.Paths{}, executor.Scripts{}, nil))
+	api := apis.New(nil, executor.New(nil, nil, nil, nil, executor.Paths{}, executor.Scripts{}, nil), nil)
 	ctx := context.Background()
 	media := entity.NewMediaServiceClient(domainConnection(t, api))
 	negative := int64(-1)
@@ -34,36 +34,33 @@ func TestMalformedRequestsReturnInvalidArgument(t *testing.T) {
 				Direction: entity.JobLogDirection_JOB_LOG_DIRECTION_NEWER})
 			return apis.StatusError(err)
 		},
-		"log offset": func() error {
-			_, err := api.GetLog(ctx, &entity.GetJobLogRequest{Id: 1, Offset: &negative})
-			return apis.StatusError(err)
-		},
 		"Media positions limit": func() error {
 			_, err := media.ListPositions(ctx, &entity.ListMediaPositionsRequest{Id: 1, Limit: &negative})
 			return err
 		},
 		"device write target": func() error {
 			_, err := media.InspectDevice(ctx, &entity.InspectDeviceRequest{Device: "/dev/a",
-				WriteTarget: &entity.ArchiveTapeTarget{Device: "/dev/b"}})
+				WriteTarget: &entity.ArchiveMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Compression: offCompression(), Device: "/dev/b"}})
 			return err
 		},
 		"inspect empty Tape device": func() error {
-			_, err := media.Inspect(ctx, (&entity.InspectMediaTapeTarget{Device: " "}).Pack())
+			_, err := media.Inspect(ctx, &entity.InspectMediaRequest{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Device: " "})
 			return err
 		},
-		"inspect Volume UUID": func() error {
-			_, err := media.Inspect(ctx, (&entity.InspectMediaVolumeTarget{Uuid: "not-a-uuid"}).Pack())
-			return err
-		},
-		"Volume name": func() error {
-			_, err := media.InitializeVolume(ctx, &entity.InitializeVolumeRequest{MountPoint: "/mnt/a", Name: "a/b"})
-			return err
-		},
-		"Volume register name": func() error {
-			_, err := media.RegisterVolume(ctx, &entity.RegisterVolumeRequest{MountPoint: "/mnt/a", Name: ".."})
+		"inspect empty Volume device": func() error {
+			_, err := media.Inspect(ctx, &entity.InspectMediaRequest{Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Device: " "})
 			return err
 		},
 	} {
 		require.Equal(t, codes.InvalidArgument, status.Code(call()), name)
+	}
+}
+
+// offCompression is the concrete Compression choice of a write that compresses nothing.
+func offCompression() *entity.CompressionOptions {
+	off, algorithm, workers := false, "zstd", uint32(1)
+	return &entity.CompressionOptions{
+		Enabled: &off, Algorithm: &algorithm,
+		Level: entity.CompressionLevel_COMPRESSION_LEVEL_DEFAULT.Enum(), Workers: &workers,
 	}
 }

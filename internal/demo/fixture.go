@@ -16,11 +16,12 @@ import (
 	"sort"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/dataformat"
+	"github.com/samuelncui/yatm/internal/device/disk"
+	"github.com/samuelncui/yatm/internal/device/volumetest"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
-	mediapkg "github.com/samuelncui/yatm/internal/media"
 )
 
 const tebibyte = int64(1 << 40)
@@ -32,16 +33,42 @@ type fixtureFile struct {
 	tags    []string
 }
 
+// seededVolume is a made-up Hard disk of the stand-in scripts: its device, the directory its filesystem
+// is mapped to, and its Library Media.
 type seededVolume struct {
-	root  string
-	media *library.Media
-	files map[string]int64
+	device string
+	root   string
+	media  *library.Media
+	files  map[string]int64
+}
+
+// demoDiskPrefix names the made-up Hard disks; real ones are /dev/disk/by-id links.
+const demoDiskPrefix = "/dev/disk/by-id/"
+
+// The made-up Hard disks the review server lists.
+const (
+	hddDisk     = "ata-REVIEW_HDD_001"
+	smrDisk     = "ata-REVIEW_SMR_001"
+	blankDisk   = "ata-REVIEW_NEW_001"
+	foreignDisk = "ata-REVIEW_SYSTEM_001"
+)
+
+// Disks is the provider of the made-up Hard disks: two registered Volumes, a blank disk with no
+// filesystem that a FORMAT can give one, and one mounted elsewhere.
+func Disks() volumetest.Disks {
+	return volumetest.Disks{
+		{Device: demoDiskPrefix + hddDisk, CapacityBytes: 2 * uint64(tebibyte), State: disk.Usable},
+		{Device: demoDiskPrefix + smrDisk, CapacityBytes: 2 * uint64(tebibyte), State: disk.Usable},
+		{Device: demoDiskPrefix + blankDisk, CapacityBytes: uint64(tebibyte), State: disk.Usable},
+		{Device: demoDiskPrefix + foreignDisk, CapacityBytes: uint64(tebibyte), State: disk.MountedElsewhere, Detail: "mounted at /", MountPoints: []string{"/"}},
+	}
 }
 
 func seed(
 	ctx context.Context,
 	lib *library.Library,
 	exe *executor.Executor,
+	stand *volumetest.Scripts,
 	paths executor.Paths,
 	root string,
 	videoPath string,
@@ -58,26 +85,25 @@ func seed(
 	}
 	files := reviewFiles(previewImage, previewVideo)
 
-	// Register mounted, unmounted, random-write, sequential-write, and sequential-read Media states.
-	hdd, err := seedVolume(ctx, lib, paths.Volumes[0], "review-hdd", "Review HDD", &entity.VolumeMediaProfile{
-		SerialNumber: "REVIEW-HDD-001", Type: entity.VolumeType_VOLUME_TYPE_HDD,
-	}, files)
+	// Register Hard disk Volumes on the stand-in provider, a random-write and a sequential-write one, and
+	// an offline Volume that has no disk.
+	hdd, err := seedVolume(ctx, lib, stand, hddDisk, "Review HDD", "REVIEW-HDD-001", false, files)
 	if err != nil {
 		return err
 	}
-	if _, err := seedVolume(ctx, lib, paths.Volumes[0], "review-hm-smr", "Review HM-SMR", &entity.VolumeMediaProfile{
-		SerialNumber: "REVIEW-SMR-001", Type: entity.VolumeType_VOLUME_TYPE_HM_SMR,
-	}, nil); err != nil {
+	_, err = seedVolume(ctx, lib, stand, smrDisk, "Review HM-SMR", "REVIEW-SMR-001", true, nil)
+	if err != nil {
 		return err
 	}
-	if err := seedOfflineVolume(ctx, lib, paths.Volumes[0], filepath.Join(root, "offline-shelf")); err != nil {
+	if err := seedOfflineVolume(ctx, lib); err != nil {
 		return err
 	}
 
-	// Leave one mounted disk without a marker so Add Volume can demonstrate initialization.
-	if err := os.MkdirAll(filepath.Join(paths.Volumes[0], "review-new-disk"), defaultPerm); err != nil {
-		return fmt.Errorf("create uninitialized Demo Volume failed, %w", err)
+	// A blank disk has no filesystem, so only a FORMAT can write it, and another is mounted elsewhere and cannot be used.
+	if _, err := stand.Add(blankDisk, volumetest.DiskFacts{Type: entity.VolumeTypeHDD, SerialNumber: "REVIEW-NEW-001", CapacityBytes: tebibyte}); err != nil {
+		return fmt.Errorf("create blank Demo disk failed, %w", err)
 	}
+	exe.UseDiskProvider(Disks())
 	if err := seedTape(ctx, lib); err != nil {
 		return err
 	}
@@ -240,22 +266,24 @@ func demoPreviewVideo(path string) ([]byte, error) {
 func seedVolume(
 	ctx context.Context,
 	lib *library.Library,
-	volumesRoot, directory, name string,
-	profile *entity.VolumeMediaProfile,
+	stand *volumetest.Scripts,
+	diskName, name, serial string,
+	sequentialWrite bool,
 	files []fixtureFile,
 ) (*seededVolume, error) {
-	// Initialize the same marker and Library identity used by a real mounted Volume.
-	root := filepath.Join(volumesRoot, directory)
-	if err := os.MkdirAll(root, defaultPerm); err != nil {
-		return nil, fmt.Errorf("create Demo Volume root failed, path=%q, %w", root, err)
-	}
-	volume, err := mediapkg.InitializeVolume(root, profile)
+	// Make the disk known to the stand-in scripts with a filesystem, as an identified Volume has.
+	profile := entity.NewVolumeProfile(serial, sequentialWrite)
+	identity := uuid.NewString()
+	root, err := stand.Add(diskName, volumetest.DiskFacts{
+		Identity: identity, Format: "ext4", Label: name, Type: profile.Type, SerialNumber: serial,
+		SequentialWrite: sequentialWrite, CapacityBytes: 2 * tebibyte,
+	})
 	if err != nil {
-		return nil, fmt.Errorf("initialize Demo Volume failed, name=%q, %w", name, err)
+		return nil, fmt.Errorf("create Demo Volume disk failed, name=%q, %w", name, err)
 	}
 	media := &library.Media{
-		Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: volume.Marker.UUID, Name: name,
-		Profile: volume.Marker.Profile.Pack(), CreatedAtNS: volume.Marker.CreatedAtNS, CapacityBytes: 2 * tebibyte,
+		Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: identity, Name: name,
+		Profile: profile, CreatedAtNS: time.Now().UnixNano(), CapacityBytes: 2 * tebibyte,
 	}
 
 	// Commit actual fixture files when the Volume is not intentionally empty.
@@ -274,15 +302,15 @@ func seedVolume(
 		if err := lib.SaveFile(ctx, file); err != nil {
 			return nil, fmt.Errorf("create Demo archive File failed, path=%q, %w", item.Path, err)
 		}
-		signature, err := library.NewFileSignature(item.Hash, item.Size)
+		signature, err := entity.NewFileSignature(item.Hash, item.Size)
 		if err != nil {
 			return nil, err
 		}
-		mtimeNS, err := dataformat.Nanoseconds(item.ModTime)
+		mtimeNS, err := entity.Nanoseconds(item.ModTime)
 		if err != nil {
 			return nil, fmt.Errorf("convert Demo archive mtime failed, %w", err)
 		}
-		item.Expected = &entity.ExpectedFile{FileId: file.ID, Signature: signature, Sha256: item.Hash,
+		item.Expected = &entity.ExpectedFile{FileId: file.ID, Signature: signature,
 			SizeBytes: item.Size, Mode: uint32(item.Mode), MtimeNs: mtimeNS}
 	}
 
@@ -295,7 +323,7 @@ func seedVolume(
 	if err != nil {
 		return nil, fmt.Errorf("register Demo Volume failed, name=%q, %w", name, err)
 	}
-	return &seededVolume{root: root, media: media, files: make(map[string]int64, len(files))}, nil
+	return &seededVolume{device: demoDiskPrefix + diskName, root: root, media: media, files: make(map[string]int64, len(files))}, nil
 }
 
 func writeFixtureFiles(root string, files []fixtureFile) ([]*library.MediaFile, error) {
@@ -341,26 +369,13 @@ func mediaFileSource(files []*library.MediaFile) library.MediaFileSource {
 	}
 }
 
-func seedOfflineVolume(ctx context.Context, lib *library.Library, volumesRoot, shelfRoot string) error {
-	// Register the Volume while mounted, then move it outside discovery roots.
-	mountedRoot := filepath.Join(volumesRoot, "review-offline")
-	if err := os.MkdirAll(mountedRoot, defaultPerm); err != nil {
-		return fmt.Errorf("create offline Demo Volume failed, %w", err)
-	}
-	volume, err := mediapkg.InitializeVolume(mountedRoot, &entity.VolumeMediaProfile{
-		SerialNumber: "REVIEW-OFFLINE-001", Type: entity.VolumeType_VOLUME_TYPE_HDD,
-	})
-	if err != nil {
-		return fmt.Errorf("initialize offline Demo Volume failed, %w", err)
-	}
+func seedOfflineVolume(ctx context.Context, lib *library.Library) error {
+	// An offline Volume is a Library record whose disk is not attached.
 	if _, err := lib.CreateMedia(ctx, &library.Media{
-		Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: volume.Marker.UUID, Name: "Offsite Shelf 01",
-		Profile: volume.Marker.Profile.Pack(), CreatedAtNS: volume.Marker.CreatedAtNS, CapacityBytes: 4 * tebibyte,
+		Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: uuid.NewString(), Name: "Offsite Shelf 01",
+		Profile: entity.NewVolumeProfile("REVIEW-OFFLINE-001", false), CreatedAtNS: time.Now().UnixNano(), CapacityBytes: 4 * tebibyte,
 	}); err != nil {
 		return fmt.Errorf("register offline Demo Volume failed, %w", err)
-	}
-	if err := os.Rename(mountedRoot, filepath.Join(shelfRoot, "review-offline")); err != nil {
-		return fmt.Errorf("unmount offline Demo Volume failed, %w", err)
 	}
 	return nil
 }
@@ -368,7 +383,7 @@ func seedOfflineVolume(ctx context.Context, lib *library.Library, volumesRoot, s
 func seedTape(ctx context.Context, lib *library.Library) error {
 	// Register LTFS v0 metadata so Tape remains inspectable without emulating LTFS I/O.
 	when := time.Date(2025, time.December, 12, 14, 30, 0, 0, time.UTC)
-	createdAtNS, err := dataformat.Nanoseconds(when)
+	createdAtNS, err := entity.Nanoseconds(when)
 	if err != nil {
 		return fmt.Errorf("convert Demo Tape creation time failed, %w", err)
 	}
@@ -386,9 +401,7 @@ func seedTape(ctx context.Context, lib *library.Library) error {
 	}
 	tape, err := lib.CommitMedia(ctx, &library.Media{
 		Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: TapeBarcode, Name: "Quarterly LTO-9 (mock)",
-		Profile: (&entity.TapeMediaProfile{
-			SerialNumber: "MOCK-LTO9-001", Encryption: "review-only", Format: library.TapeFormatLTFSV0,
-		}).Pack(),
+		Profile:     mockTapeProfile("LTO-9", "MOCK-LTO9-001", nil),
 		CreatedAtNS: createdAtNS, CapacityBytes: 18 * tebibyte,
 	}, mediaFileSource(physical))
 	if err != nil {
@@ -416,10 +429,18 @@ func seedTape(ctx context.Context, lib *library.Library) error {
 	return nil
 }
 
+// mockTapeProfile is the profile of a mock Tape, with the type and serial number an identification
+// would report and a placeholder key.
+func mockTapeProfile(tapeType, serialNumber string, tar *entity.TarFormat) *entity.MediaProfile {
+	profile := entity.NewTapeProfile(tar, "review-only")
+	profile.Type, profile.SerialNumber = tapeType, serialNumber
+	return profile
+}
+
 func seedTarTape(ctx context.Context, lib *library.Library) error {
 	// Register tar profile and member locators only; inventory stays outside the Library for Add review.
 	when := time.Date(2026, time.March, 3, 9, 0, 0, 0, time.UTC)
-	createdAtNS, err := dataformat.Nanoseconds(when)
+	createdAtNS, err := entity.Nanoseconds(when)
 	if err != nil {
 		return fmt.Errorf("convert Demo tar Tape creation time failed, %w", err)
 	}
@@ -428,27 +449,19 @@ func seedTarTape(ctx context.Context, lib *library.Library) error {
 	names := []string{"survey/field-notes.txt", "survey/manifest.txt"}
 	physical := make([]*library.MediaFile, 0, len(contents))
 	for index, content := range contents {
-		// Each small member occupies one header block and one data block in the first record.
+		// Each small member occupies one header block and one data block of Tape file 0's first record.
 		offset := uint64(index) * 1024
-		locator := &entity.TarMetadata{TapeFile: 1, HeaderOffsetBytes: offset,
-			Header: &entity.TapeBytePosition{OffsetBytes: uint32(offset)},
-			End:    &entity.TapeBytePosition{OffsetBytes: uint32(offset + 1024)}}
+		locator := &entity.TarMetadata{TapeFile: 0, OffsetBytes: offset, EndOffsetBytes: offset + 1024}
 		digest := sha256.Sum256(content)
 		physical = append(physical, &library.MediaFile{
-			Path: "archives/0000000000000001/" + names[index], Size: int64(len(content)), Mode: fs.FileMode(0o644),
+			Path: names[index], Size: int64(len(content)), Mode: fs.FileMode(0o644),
 			ModTime: when, WriteTime: when, Hash: append([]byte(nil), digest[:]...),
-			StorageOrder: entity.TarStorageOrder(locator), StorageMetadata: locator.Pack(),
+			StorageMetadata: locator.Pack(),
 		})
 	}
 	if _, err := lib.CommitMedia(ctx, &library.Media{
 		Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: TarTapeBarcode, Name: "Survey LTO-5 tar (mock)",
-		Profile: (&entity.TapeMediaProfile{
-			SerialNumber: "MOCK-LTO5-002", Encryption: "review-only", Format: library.TapeFormatTarPAXV1,
-			Tar: &entity.TarMediaProfile{
-				InitializationId: "5e3f2c1a-7b4d-4e8f-9a6b-2c1d0e9f8a7b",
-				RecordMode:       entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE, RecordBytes: 524288,
-			},
-		}).Pack(),
+		Profile:     mockTapeProfile("LTO-5", "MOCK-LTO5-002", entity.NewTarFormat(entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE, 524288)),
 		CreatedAtNS: createdAtNS, CapacityBytes: 1_500_000_000_000,
 	}, mediaFileSource(physical)); err != nil {
 		return fmt.Errorf("register Demo tar Tape failed, %w", err)

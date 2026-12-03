@@ -49,7 +49,7 @@ func (e *Executor) MatchLocationObservations(ctx context.Context, location *libr
 					continue
 				}
 				candidate.Path = old.Path
-				candidate.Signature, candidate.Hash, candidate.Size = old.Signature, old.Hash, old.Size
+				candidate.Signature, candidate.Hash, candidate.Size = old.Signature, signatureHash(old.Signature), old.Size
 			}
 			result = append(result, candidate)
 		}

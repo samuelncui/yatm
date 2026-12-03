@@ -65,7 +65,7 @@ export interface ImportPositionsResponse {
      */
     skippedFileCount: bigint;
     /**
-     * Recorded content already present under the Media's Unforged import directory.
+     * Recorded content whose signature the Library already holds as a File version.
      *
      * @generated from protobuf field: int64 existing_count = 4
      */
@@ -172,6 +172,13 @@ export interface FilesEntry {
      * @generated from protobuf field: string error = 10
      */
     error: string;
+    /**
+     * Whether a Library entry is the Library Trash or lies below it, by ancestry rather than path
+     * spelling. Absent when the reply did not compute places, and for Location entries.
+     *
+     * @generated from protobuf field: optional bool in_library_trash = 11
+     */
+    inLibraryTrash?: boolean;
 }
 /**
  * @generated from protobuf message yatm.v1.FilesOriginal
@@ -745,90 +752,6 @@ export interface CloseIdenticalResultRequest {
 export interface CloseIdenticalResultResponse {
 }
 /**
- * @generated from protobuf message yatm.v1.ListIdenticalGroupsRequest
- */
-export interface ListIdenticalGroupsRequest {
-    /**
-     * @generated from protobuf field: yatm.v1.IdenticalScope scope = 1
-     */
-    scope?: IdenticalScope;
-    /**
-     * @generated from protobuf field: string cursor = 2
-     */
-    cursor: string;
-    /**
-     * @generated from protobuf field: int32 limit = 3
-     */
-    limit: number;
-    /**
-     * @generated from protobuf field: string result_id = 5
-     */
-    resultId: string;
-}
-/**
- * @generated from protobuf message yatm.v1.ListIdenticalGroupsResponse
- */
-export interface ListIdenticalGroupsResponse {
-    /**
-     * @generated from protobuf field: repeated yatm.v1.IdenticalGroup groups = 1
-     */
-    groups: IdenticalGroup[];
-    /**
-     * @generated from protobuf field: string next_cursor = 2
-     */
-    nextCursor: string;
-    /**
-     * @generated from protobuf field: string result_id = 4
-     */
-    resultId: string;
-}
-/**
- * @generated from protobuf message yatm.v1.ListIdenticalMembersRequest
- */
-export interface ListIdenticalMembersRequest {
-    /**
-     * @generated from protobuf field: yatm.v1.IdenticalScope scope = 1
-     */
-    scope?: IdenticalScope;
-    /**
-     * @generated from protobuf field: string group_id = 2
-     */
-    groupId: string;
-    /**
-     * @generated from protobuf field: string cursor = 3
-     */
-    cursor: string;
-    /**
-     * @generated from protobuf field: int32 limit = 4
-     */
-    limit: number;
-    /**
-     * @generated from protobuf field: string result_id = 5
-     */
-    resultId: string;
-}
-/**
- * @generated from protobuf message yatm.v1.ListIdenticalMembersResponse
- */
-export interface ListIdenticalMembersResponse {
-    /**
-     * @generated from protobuf field: yatm.v1.IdenticalGroup group = 1
-     */
-    group?: IdenticalGroup;
-    /**
-     * @generated from protobuf field: repeated yatm.v1.IdenticalMember members = 2
-     */
-    members: IdenticalMember[];
-    /**
-     * @generated from protobuf field: string next_cursor = 3
-     */
-    nextCursor: string;
-    /**
-     * @generated from protobuf field: string result_id = 4
-     */
-    resultId: string;
-}
-/**
  * @generated from protobuf message yatm.v1.KeepIdenticalRequest
  */
 export interface KeepIdenticalRequest {
@@ -932,6 +855,9 @@ export interface MoveFilesRequest {
     dryrun: boolean;
 }
 /**
+ * permanent is required for entries inside the Library Trash, which it removes for good, and
+ * rejected anywhere else.
+ *
  * @generated from protobuf message yatm.v1.RemoveFilesRequest
  */
 export interface RemoveFilesRequest {
@@ -943,6 +869,10 @@ export interface RemoveFilesRequest {
      * @generated from protobuf field: bool dryrun = 2
      */
     dryrun: boolean;
+    /**
+     * @generated from protobuf field: bool permanent = 3
+     */
+    permanent: boolean;
 }
 /**
  * @generated from protobuf message yatm.v1.MkdirFilesResponse
@@ -1625,7 +1555,8 @@ class FilesEntry$Type extends MessageType<FilesEntry> {
             { no: 7, name: "associated_file_id", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 8, name: "status", kind: "message", T: () => FilesStatus },
             { no: 9, name: "operations", kind: "enum", repeat: 1 /*RepeatType.PACKED*/, T: () => ["yatm.v1.FileOperationKind", FileOperationKind, "FILE_OPERATION_KIND_"] },
-            { no: 10, name: "error", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
+            { no: 10, name: "error", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 11, name: "in_library_trash", kind: "scalar", opt: true, T: 8 /*ScalarType.BOOL*/ }
         ]);
     }
     create(value?: PartialMessage<FilesEntry>): FilesEntry {
@@ -1678,6 +1609,9 @@ class FilesEntry$Type extends MessageType<FilesEntry> {
                 case /* string error */ 10:
                     message.error = reader.string();
                     break;
+                case /* optional bool in_library_trash */ 11:
+                    message.inLibraryTrash = reader.bool();
+                    break;
                 default:
                     let u = options.readUnknownField;
                     if (u === "throw")
@@ -1724,6 +1658,9 @@ class FilesEntry$Type extends MessageType<FilesEntry> {
         /* string error = 10; */
         if (message.error !== "")
             writer.tag(10, WireType.LengthDelimited).string(message.error);
+        /* optional bool in_library_trash = 11; */
+        if (message.inLibraryTrash !== undefined)
+            writer.tag(11, WireType.Varint).bool(message.inLibraryTrash);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -3670,287 +3607,6 @@ class CloseIdenticalResultResponse$Type extends MessageType<CloseIdenticalResult
  */
 export const CloseIdenticalResultResponse = new CloseIdenticalResultResponse$Type();
 // @generated message type with reflection information, may provide speed optimized methods
-class ListIdenticalGroupsRequest$Type extends MessageType<ListIdenticalGroupsRequest> {
-    constructor() {
-        super("yatm.v1.ListIdenticalGroupsRequest", [
-            { no: 1, name: "scope", kind: "message", T: () => IdenticalScope },
-            { no: 2, name: "cursor", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 3, name: "limit", kind: "scalar", T: 5 /*ScalarType.INT32*/ },
-            { no: 5, name: "result_id", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
-        ]);
-    }
-    create(value?: PartialMessage<ListIdenticalGroupsRequest>): ListIdenticalGroupsRequest {
-        const message = globalThis.Object.create((this.messagePrototype!));
-        message.cursor = "";
-        message.limit = 0;
-        message.resultId = "";
-        if (value !== undefined)
-            reflectionMergePartial<ListIdenticalGroupsRequest>(this, message, value);
-        return message;
-    }
-    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ListIdenticalGroupsRequest): ListIdenticalGroupsRequest {
-        let message = target ?? this.create(), end = reader.pos + length;
-        while (reader.pos < end) {
-            let [fieldNo, wireType] = reader.tag();
-            switch (fieldNo) {
-                case /* yatm.v1.IdenticalScope scope */ 1:
-                    message.scope = IdenticalScope.internalBinaryRead(reader, reader.uint32(), options, message.scope);
-                    break;
-                case /* string cursor */ 2:
-                    message.cursor = reader.string();
-                    break;
-                case /* int32 limit */ 3:
-                    message.limit = reader.int32();
-                    break;
-                case /* string result_id */ 5:
-                    message.resultId = reader.string();
-                    break;
-                default:
-                    let u = options.readUnknownField;
-                    if (u === "throw")
-                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
-                    let d = reader.skip(wireType);
-                    if (u !== false)
-                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
-            }
-        }
-        return message;
-    }
-    internalBinaryWrite(message: ListIdenticalGroupsRequest, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
-        /* yatm.v1.IdenticalScope scope = 1; */
-        if (message.scope)
-            IdenticalScope.internalBinaryWrite(message.scope, writer.tag(1, WireType.LengthDelimited).fork(), options).join();
-        /* string cursor = 2; */
-        if (message.cursor !== "")
-            writer.tag(2, WireType.LengthDelimited).string(message.cursor);
-        /* int32 limit = 3; */
-        if (message.limit !== 0)
-            writer.tag(3, WireType.Varint).int32(message.limit);
-        /* string result_id = 5; */
-        if (message.resultId !== "")
-            writer.tag(5, WireType.LengthDelimited).string(message.resultId);
-        let u = options.writeUnknownFields;
-        if (u !== false)
-            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
-        return writer;
-    }
-}
-/**
- * @generated MessageType for protobuf message yatm.v1.ListIdenticalGroupsRequest
- */
-export const ListIdenticalGroupsRequest = new ListIdenticalGroupsRequest$Type();
-// @generated message type with reflection information, may provide speed optimized methods
-class ListIdenticalGroupsResponse$Type extends MessageType<ListIdenticalGroupsResponse> {
-    constructor() {
-        super("yatm.v1.ListIdenticalGroupsResponse", [
-            { no: 1, name: "groups", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => IdenticalGroup },
-            { no: 2, name: "next_cursor", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 4, name: "result_id", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
-        ]);
-    }
-    create(value?: PartialMessage<ListIdenticalGroupsResponse>): ListIdenticalGroupsResponse {
-        const message = globalThis.Object.create((this.messagePrototype!));
-        message.groups = [];
-        message.nextCursor = "";
-        message.resultId = "";
-        if (value !== undefined)
-            reflectionMergePartial<ListIdenticalGroupsResponse>(this, message, value);
-        return message;
-    }
-    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ListIdenticalGroupsResponse): ListIdenticalGroupsResponse {
-        let message = target ?? this.create(), end = reader.pos + length;
-        while (reader.pos < end) {
-            let [fieldNo, wireType] = reader.tag();
-            switch (fieldNo) {
-                case /* repeated yatm.v1.IdenticalGroup groups */ 1:
-                    message.groups.push(IdenticalGroup.internalBinaryRead(reader, reader.uint32(), options));
-                    break;
-                case /* string next_cursor */ 2:
-                    message.nextCursor = reader.string();
-                    break;
-                case /* string result_id */ 4:
-                    message.resultId = reader.string();
-                    break;
-                default:
-                    let u = options.readUnknownField;
-                    if (u === "throw")
-                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
-                    let d = reader.skip(wireType);
-                    if (u !== false)
-                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
-            }
-        }
-        return message;
-    }
-    internalBinaryWrite(message: ListIdenticalGroupsResponse, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
-        /* repeated yatm.v1.IdenticalGroup groups = 1; */
-        for (let i = 0; i < message.groups.length; i++)
-            IdenticalGroup.internalBinaryWrite(message.groups[i], writer.tag(1, WireType.LengthDelimited).fork(), options).join();
-        /* string next_cursor = 2; */
-        if (message.nextCursor !== "")
-            writer.tag(2, WireType.LengthDelimited).string(message.nextCursor);
-        /* string result_id = 4; */
-        if (message.resultId !== "")
-            writer.tag(4, WireType.LengthDelimited).string(message.resultId);
-        let u = options.writeUnknownFields;
-        if (u !== false)
-            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
-        return writer;
-    }
-}
-/**
- * @generated MessageType for protobuf message yatm.v1.ListIdenticalGroupsResponse
- */
-export const ListIdenticalGroupsResponse = new ListIdenticalGroupsResponse$Type();
-// @generated message type with reflection information, may provide speed optimized methods
-class ListIdenticalMembersRequest$Type extends MessageType<ListIdenticalMembersRequest> {
-    constructor() {
-        super("yatm.v1.ListIdenticalMembersRequest", [
-            { no: 1, name: "scope", kind: "message", T: () => IdenticalScope },
-            { no: 2, name: "group_id", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 3, name: "cursor", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 4, name: "limit", kind: "scalar", T: 5 /*ScalarType.INT32*/ },
-            { no: 5, name: "result_id", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
-        ]);
-    }
-    create(value?: PartialMessage<ListIdenticalMembersRequest>): ListIdenticalMembersRequest {
-        const message = globalThis.Object.create((this.messagePrototype!));
-        message.groupId = "";
-        message.cursor = "";
-        message.limit = 0;
-        message.resultId = "";
-        if (value !== undefined)
-            reflectionMergePartial<ListIdenticalMembersRequest>(this, message, value);
-        return message;
-    }
-    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ListIdenticalMembersRequest): ListIdenticalMembersRequest {
-        let message = target ?? this.create(), end = reader.pos + length;
-        while (reader.pos < end) {
-            let [fieldNo, wireType] = reader.tag();
-            switch (fieldNo) {
-                case /* yatm.v1.IdenticalScope scope */ 1:
-                    message.scope = IdenticalScope.internalBinaryRead(reader, reader.uint32(), options, message.scope);
-                    break;
-                case /* string group_id */ 2:
-                    message.groupId = reader.string();
-                    break;
-                case /* string cursor */ 3:
-                    message.cursor = reader.string();
-                    break;
-                case /* int32 limit */ 4:
-                    message.limit = reader.int32();
-                    break;
-                case /* string result_id */ 5:
-                    message.resultId = reader.string();
-                    break;
-                default:
-                    let u = options.readUnknownField;
-                    if (u === "throw")
-                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
-                    let d = reader.skip(wireType);
-                    if (u !== false)
-                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
-            }
-        }
-        return message;
-    }
-    internalBinaryWrite(message: ListIdenticalMembersRequest, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
-        /* yatm.v1.IdenticalScope scope = 1; */
-        if (message.scope)
-            IdenticalScope.internalBinaryWrite(message.scope, writer.tag(1, WireType.LengthDelimited).fork(), options).join();
-        /* string group_id = 2; */
-        if (message.groupId !== "")
-            writer.tag(2, WireType.LengthDelimited).string(message.groupId);
-        /* string cursor = 3; */
-        if (message.cursor !== "")
-            writer.tag(3, WireType.LengthDelimited).string(message.cursor);
-        /* int32 limit = 4; */
-        if (message.limit !== 0)
-            writer.tag(4, WireType.Varint).int32(message.limit);
-        /* string result_id = 5; */
-        if (message.resultId !== "")
-            writer.tag(5, WireType.LengthDelimited).string(message.resultId);
-        let u = options.writeUnknownFields;
-        if (u !== false)
-            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
-        return writer;
-    }
-}
-/**
- * @generated MessageType for protobuf message yatm.v1.ListIdenticalMembersRequest
- */
-export const ListIdenticalMembersRequest = new ListIdenticalMembersRequest$Type();
-// @generated message type with reflection information, may provide speed optimized methods
-class ListIdenticalMembersResponse$Type extends MessageType<ListIdenticalMembersResponse> {
-    constructor() {
-        super("yatm.v1.ListIdenticalMembersResponse", [
-            { no: 1, name: "group", kind: "message", T: () => IdenticalGroup },
-            { no: 2, name: "members", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => IdenticalMember },
-            { no: 3, name: "next_cursor", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 4, name: "result_id", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
-        ]);
-    }
-    create(value?: PartialMessage<ListIdenticalMembersResponse>): ListIdenticalMembersResponse {
-        const message = globalThis.Object.create((this.messagePrototype!));
-        message.members = [];
-        message.nextCursor = "";
-        message.resultId = "";
-        if (value !== undefined)
-            reflectionMergePartial<ListIdenticalMembersResponse>(this, message, value);
-        return message;
-    }
-    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ListIdenticalMembersResponse): ListIdenticalMembersResponse {
-        let message = target ?? this.create(), end = reader.pos + length;
-        while (reader.pos < end) {
-            let [fieldNo, wireType] = reader.tag();
-            switch (fieldNo) {
-                case /* yatm.v1.IdenticalGroup group */ 1:
-                    message.group = IdenticalGroup.internalBinaryRead(reader, reader.uint32(), options, message.group);
-                    break;
-                case /* repeated yatm.v1.IdenticalMember members */ 2:
-                    message.members.push(IdenticalMember.internalBinaryRead(reader, reader.uint32(), options));
-                    break;
-                case /* string next_cursor */ 3:
-                    message.nextCursor = reader.string();
-                    break;
-                case /* string result_id */ 4:
-                    message.resultId = reader.string();
-                    break;
-                default:
-                    let u = options.readUnknownField;
-                    if (u === "throw")
-                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
-                    let d = reader.skip(wireType);
-                    if (u !== false)
-                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
-            }
-        }
-        return message;
-    }
-    internalBinaryWrite(message: ListIdenticalMembersResponse, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
-        /* yatm.v1.IdenticalGroup group = 1; */
-        if (message.group)
-            IdenticalGroup.internalBinaryWrite(message.group, writer.tag(1, WireType.LengthDelimited).fork(), options).join();
-        /* repeated yatm.v1.IdenticalMember members = 2; */
-        for (let i = 0; i < message.members.length; i++)
-            IdenticalMember.internalBinaryWrite(message.members[i], writer.tag(2, WireType.LengthDelimited).fork(), options).join();
-        /* string next_cursor = 3; */
-        if (message.nextCursor !== "")
-            writer.tag(3, WireType.LengthDelimited).string(message.nextCursor);
-        /* string result_id = 4; */
-        if (message.resultId !== "")
-            writer.tag(4, WireType.LengthDelimited).string(message.resultId);
-        let u = options.writeUnknownFields;
-        if (u !== false)
-            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
-        return writer;
-    }
-}
-/**
- * @generated MessageType for protobuf message yatm.v1.ListIdenticalMembersResponse
- */
-export const ListIdenticalMembersResponse = new ListIdenticalMembersResponse$Type();
-// @generated message type with reflection information, may provide speed optimized methods
 class KeepIdenticalRequest$Type extends MessageType<KeepIdenticalRequest> {
     constructor() {
         super("yatm.v1.KeepIdenticalRequest", [
@@ -4297,13 +3953,15 @@ class RemoveFilesRequest$Type extends MessageType<RemoveFilesRequest> {
     constructor() {
         super("yatm.v1.RemoveFilesRequest", [
             { no: 1, name: "sources", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => FileOperationRef },
-            { no: 2, name: "dryrun", kind: "scalar", T: 8 /*ScalarType.BOOL*/ }
+            { no: 2, name: "dryrun", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
+            { no: 3, name: "permanent", kind: "scalar", T: 8 /*ScalarType.BOOL*/ }
         ]);
     }
     create(value?: PartialMessage<RemoveFilesRequest>): RemoveFilesRequest {
         const message = globalThis.Object.create((this.messagePrototype!));
         message.sources = [];
         message.dryrun = false;
+        message.permanent = false;
         if (value !== undefined)
             reflectionMergePartial<RemoveFilesRequest>(this, message, value);
         return message;
@@ -4318,6 +3976,9 @@ class RemoveFilesRequest$Type extends MessageType<RemoveFilesRequest> {
                     break;
                 case /* bool dryrun */ 2:
                     message.dryrun = reader.bool();
+                    break;
+                case /* bool permanent */ 3:
+                    message.permanent = reader.bool();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -4337,6 +3998,9 @@ class RemoveFilesRequest$Type extends MessageType<RemoveFilesRequest> {
         /* bool dryrun = 2; */
         if (message.dryrun !== false)
             writer.tag(2, WireType.Varint).bool(message.dryrun);
+        /* bool permanent = 3; */
+        if (message.permanent !== false)
+            writer.tag(3, WireType.Varint).bool(message.permanent);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -5052,8 +4716,6 @@ export const FilesService = new ServiceType("yatm.v1.FilesService", [
     { name: "ListIdenticalRows", options: {}, I: ListIdenticalRowsRequest, O: ListIdenticalRowsResponse },
     { name: "LookupIdenticalPositions", options: {}, I: LookupIdenticalPositionsRequest, O: LookupIdenticalPositionsResponse },
     { name: "CloseIdenticalResult", options: {}, I: CloseIdenticalResultRequest, O: CloseIdenticalResultResponse },
-    { name: "ListIdenticalGroups", options: {}, I: ListIdenticalGroupsRequest, O: ListIdenticalGroupsResponse },
-    { name: "ListIdenticalMembers", options: {}, I: ListIdenticalMembersRequest, O: ListIdenticalMembersResponse },
     { name: "KeepIdentical", serverStreaming: true, options: {}, I: KeepIdenticalRequest, O: KeepIdenticalResponse },
     { name: "MergeIdentical", options: {}, I: MergeIdenticalRequest, O: MergeIdenticalResponse },
     { name: "ImportPositions", options: {}, I: ImportPositionsRequest, O: ImportPositionsResponse },

@@ -11,7 +11,6 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/apis"
-	"github.com/samuelncui/yatm/internal/dataformat"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/resource"
@@ -47,9 +46,9 @@ func TestLSUTF8FilenamesThroughRealFilesService(t *testing.T) {
 		require.NoError(t, os.Mkdir(filepath.Join(physical, name), 0o755))
 		require.NoError(t, os.WriteFile(filepath.Join(physical, name, name), []byte(name), 0o644))
 	}
-	exe := executor.New(db, lib, nil,
+	exe := executor.New(db, lib, nil, nil,
 		executor.Paths{Work: filepath.Join(root, "work"), Access: []executor.AccessRange{{Root: physical}}}, executor.Scripts{}, nil)
-	api := apis.New(lib, exe)
+	api := apis.New(lib, exe, nil)
 	server, _ := newGRPCWebTestServer(t, func(server *grpc.Server) { api.RegisterLocations(server) }, nil, nil)
 	list := func(operand string) []*entity.FilesEntry {
 		t.Helper()
@@ -70,7 +69,7 @@ func TestLSUTF8FilenamesThroughRealFilesService(t *testing.T) {
 			for _, entry := range entries {
 				info, err := os.Lstat(filepath.Join(physical, entry.Reference.GetLocation().Path))
 				require.NoError(t, err)
-				mtime, err := dataformat.Nanoseconds(info.ModTime())
+				mtime, err := entity.Nanoseconds(info.ModTime())
 				require.NoError(t, err)
 				require.Equal(t, &mtime, entry.MtimeNs)
 			}

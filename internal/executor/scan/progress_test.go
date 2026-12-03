@@ -28,7 +28,11 @@ func openTestContentStream(
 	if len(values) > 0 {
 		settings = values[0]
 	}
-	return newContentStream(ctx, r, config, scope, session, settings)
+	source := locationSource(config)
+	if session != nil {
+		source = r.mediaSource(config, session)
+	}
+	return newContentStream(ctx, r, scope, source, settings)
 }
 
 func testAttemptContext(ctx context.Context) context.Context {
@@ -74,8 +78,9 @@ func startContentAttempt(t *testing.T, r *runner, scope *Scope) *contentStream {
 	t.Helper()
 	totals, err := r.readContentTotals(context.Background(), scope)
 	require.NoError(t, err)
+	config := frozenLimits(&Config{Spec: &entity.ScanJobSpec{}})
 	stream, err := newContentStream(
-		context.Background(), r, frozenLimits(&Config{Spec: &entity.ScanJobSpec{}}), scope, nil,
+		context.Background(), r, scope, locationSource(config),
 		settingspkg.DefaultJobExecution(),
 	)
 	require.NoError(t, err)
@@ -102,8 +107,8 @@ func TestScanUnfrozenProgressReportsObservedRows(t *testing.T) {
 			r := newProgressRunner(t)
 			r.phase = tc.phase
 			require.NoError(t, r.db.Create(&[]*Entry{
-				{LocationID: 1, Path: "one", Size: 1024},
-				{LocationID: 2, Path: "two", Size: 32, NeedsHash: true},
+				{LocationID: 1, Path: "one", ObservedSize: 1024},
+				{LocationID: 2, Path: "two", ObservedSize: 32, ObservedUnread: true},
 			}).Error)
 
 			progress, err := r.progressSnapshot(context.Background())
@@ -123,9 +128,9 @@ func TestScanUnfrozenProgressReportsObservedRows(t *testing.T) {
 func TestScanManifestProgressSurvivesRunnerReconstruction(t *testing.T) {
 	r := newProgressRunner(t)
 	require.NoError(t, r.db.Create(&[]*Entry{
-		{Path: "known", Change: entity.ScanChange_SCAN_CHANGE_ADDED, Size: 10},
-		{Path: "pending", Change: entity.ScanChange_SCAN_CHANGE_ADDED, Size: 20, NeedsHash: true},
-		{Path: "removed", Change: entity.ScanChange_SCAN_CHANGE_REMOVED, Size: 40, NeedsHash: true},
+		{Path: "known", MatchedChange: entity.ScanChange_SCAN_CHANGE_ADDED, ObservedSize: 10},
+		{Path: "pending", MatchedChange: entity.ScanChange_SCAN_CHANGE_ADDED, ObservedSize: 20, ObservedUnread: true},
+		{Path: "removed", MatchedChange: entity.ScanChange_SCAN_CHANGE_REMOVED, ObservedSize: 40, ObservedUnread: true},
 	}).Error)
 	r.phase = entity.JobPhase_JOB_PHASE_PROCESSING_CONTENT
 	startContentAttempt(t, r, &Scope{})
@@ -179,8 +184,8 @@ func TestScanProgressRequestIssuesNoAggregateQuery(t *testing.T) {
 	// progress request then reads the snapshot without issuing any statement against the manifest.
 	r := newProgressRunner(t)
 	require.NoError(t, r.db.Create(&[]*Entry{
-		{Path: "settled", Change: entity.ScanChange_SCAN_CHANGE_ADDED, Size: 400},
-		{Path: "pending", Change: entity.ScanChange_SCAN_CHANGE_ADDED, Size: 600, NeedsHash: true},
+		{Path: "settled", MatchedChange: entity.ScanChange_SCAN_CHANGE_ADDED, ObservedSize: 400},
+		{Path: "pending", MatchedChange: entity.ScanChange_SCAN_CHANGE_ADDED, ObservedSize: 600, ObservedUnread: true},
 	}).Error)
 	r.phase = entity.JobPhase_JOB_PHASE_PROCESSING_CONTENT
 	counting := &countingLogger{Interface: r.db.Logger}
@@ -244,7 +249,7 @@ func TestScanContentProgressReportsTheRunningAttempt(t *testing.T) {
 		result, err := (&service{exe: exe}).GetProgress(ctx, &entity.GetScanJobProgressRequest{Id: created.Job.Id})
 		require.NoError(t, err)
 		stage := result.Progress.Stage
-		if stage == nil || (stage.Phase != entity.JobPhase_JOB_PHASE_PROCESSING_CONTENT && stage.Phase != entity.JobPhase_JOB_PHASE_VERIFYING_MEDIA) {
+		if stage == nil || stage.Phase != entity.JobPhase_JOB_PHASE_PROCESSING_CONTENT {
 			time.Sleep(time.Millisecond)
 			continue
 		}
@@ -265,8 +270,8 @@ func TestScanContentProgressReportsTheRunningAttempt(t *testing.T) {
 func TestScanPreviewProgressUsesTheAttempt(t *testing.T) {
 	r := newProgressRunner(t)
 	require.NoError(t, r.db.Create(&[]*Entry{
-		{Path: "done", Change: entity.ScanChange_SCAN_CHANGE_ADDED, Size: 10},
-		{Path: "pending", Change: entity.ScanChange_SCAN_CHANGE_UNCHANGED, Size: 20},
+		{Path: "done", MatchedChange: entity.ScanChange_SCAN_CHANGE_ADDED, ObservedSize: 10},
+		{Path: "pending", MatchedChange: entity.ScanChange_SCAN_CHANGE_UNCHANGED, ObservedSize: 20},
 	}).Error)
 
 	// Preview work is not durable, so the attempt's own completions are what the stage reports.
@@ -284,8 +289,8 @@ func TestScanPreviewProgressUsesTheAttempt(t *testing.T) {
 func TestScanIndeterminateFinalStagesRetainDiscoveredWork(t *testing.T) {
 	r := newProgressRunner(t)
 	require.NoError(t, r.db.Create(&[]*Entry{
-		{Path: "one", Change: entity.ScanChange_SCAN_CHANGE_ADDED, Size: 10},
-		{Path: "two", Change: entity.ScanChange_SCAN_CHANGE_UNCHANGED, Size: 20},
+		{Path: "one", MatchedChange: entity.ScanChange_SCAN_CHANGE_ADDED, ObservedSize: 10},
+		{Path: "two", MatchedChange: entity.ScanChange_SCAN_CHANGE_UNCHANGED, ObservedSize: 20},
 	}).Error)
 	for _, phase := range []entity.JobPhase{
 		entity.JobPhase_JOB_PHASE_FINALIZING_MEDIA,
@@ -301,22 +306,18 @@ func TestScanIndeterminateFinalStagesRetainDiscoveredWork(t *testing.T) {
 	}
 }
 
-func TestVerifyCopiesWaitingForMediaReportsNoPercentage(t *testing.T) {
-	// A verification Job freezes its baseline before it waits for a drive. No work in that phase can
-	// advance the frozen count, so the stage must not offer a denominator a card would render as 0%.
+func TestMediaScanWaitingForItsDeviceReportsNoPercentage(t *testing.T) {
+	// A Media Scan waits for its device before it observes anything. No work in that phase can advance
+	// a count, so the stage must not offer a denominator a card would render as 0%.
 	r := newProgressRunner(t)
-	r.phase, r.checking = entity.JobPhase_JOB_PHASE_QUEUED, true
-	require.NoError(t, r.db.Create(&[]*Entry{
-		{Path: "one", Change: entity.ScanChange_SCAN_CHANGE_UNCHANGED, Size: 10},
-		{Path: "two", Change: entity.ScanChange_SCAN_CHANGE_UNCHANGED, Size: 20},
-	}).Error)
+	r.phase = entity.JobPhase_JOB_PHASE_QUEUED
 
 	progress, err := r.progressSnapshot(context.Background())
 	require.NoError(t, err)
 	require.Nil(t, progress.Stage.Total, "a waiting phase never carries a denominator")
 	require.Equal(t, entity.EstimateState_ESTIMATE_STATE_NOT_APPLICABLE, progress.Stage.EstimateState)
-	require.EqualValues(t, 2, progress.CopiedFileCount, "the frozen found count stays visible")
-	require.EqualValues(t, 2, progress.Stage.Completed)
+	require.Zero(t, progress.CopiedFileCount)
+	require.Zero(t, progress.Stage.Completed)
 
 	// The claim is about the stage rule, not about the business total, so the rule refuses here too.
 	require.False(t, executor.RuleFor(entity.JobPhase_JOB_PHASE_QUEUED, &executor.Counts{Files: 2, Bytes: 30}).Ratio)
@@ -327,9 +328,9 @@ func TestZeroByteContentScopeReportsItemsInsteadOfAFalsePercentage(t *testing.T)
 	// become a 0% byte bar.
 	r := newProgressRunner(t)
 	require.NoError(t, r.db.Create(&[]*Entry{
-		{Path: "empty-one", Change: entity.ScanChange_SCAN_CHANGE_ADDED, NeedsHash: true},
-		{Path: "empty-two", Change: entity.ScanChange_SCAN_CHANGE_ADDED, NeedsHash: true},
-		{Path: "settled", Change: entity.ScanChange_SCAN_CHANGE_ADDED},
+		{Path: "empty-one", MatchedChange: entity.ScanChange_SCAN_CHANGE_ADDED, ObservedUnread: true},
+		{Path: "empty-two", MatchedChange: entity.ScanChange_SCAN_CHANGE_ADDED, ObservedUnread: true},
+		{Path: "settled", MatchedChange: entity.ScanChange_SCAN_CHANGE_ADDED},
 	}).Error)
 	r.phase = entity.JobPhase_JOB_PHASE_PROCESSING_CONTENT
 	stream := startContentAttempt(t, r, &Scope{})
@@ -351,7 +352,7 @@ func TestScanEntryTraversalStopsWithoutMaterializingRemainingPages(t *testing.T)
 	r := newProgressRunner(t)
 	rows := make([]*Entry, 0, batchSize)
 	for index := 0; index < batchSize*3; index++ {
-		rows = append(rows, &Entry{Path: fmt.Sprintf("file-%04d", index), Change: entity.ScanChange_SCAN_CHANGE_ADDED})
+		rows = append(rows, &Entry{Path: fmt.Sprintf("file-%04d", index), MatchedChange: entity.ScanChange_SCAN_CHANGE_ADDED})
 		if len(rows) == batchSize {
 			require.NoError(t, r.db.Create(&rows).Error)
 			rows = rows[:0]

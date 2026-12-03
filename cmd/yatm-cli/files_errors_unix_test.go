@@ -11,7 +11,6 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/apis"
-	"github.com/samuelncui/yatm/internal/dataformat"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/resource"
@@ -40,9 +39,9 @@ func TestLSUnreadableChildrenThroughRealFilesService(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(physical, ".hidden"), []byte("content"), 0644))
 	location := &library.Location{Name: "Originals", ExecutorID: "local", RootPath: physical}
 	require.NoError(t, lib.CreateLocation(ctx, location))
-	exe := executor.New(db, lib, nil, executor.Paths{Work: filepath.Join(root, "work"),
+	exe := executor.New(db, lib, nil, nil, executor.Paths{Work: filepath.Join(root, "work"),
 		Access: []executor.AccessRange{{Root: physical}}}, executor.Scripts{}, nil)
-	api := apis.New(lib, exe)
+	api := apis.New(lib, exe, nil)
 	server, _ := newGRPCWebTestServer(t, func(server *grpc.Server) { api.RegisterLocations(server) }, nil, nil)
 	t.Cleanup(func() { require.NoError(t, os.Chmod(physical, 0755)) })
 	require.NoError(t, os.Chmod(physical, 0400))
@@ -76,7 +75,7 @@ func TestLSUnreadableChildrenThroughRealFilesService(t *testing.T) {
 	require.EqualValues(t, 7, reply.Entries[0].GetSizeBytes())
 	info, err := os.Stat(filepath.Join(physical, ".hidden"))
 	require.NoError(t, err)
-	mtime, err := dataformat.Nanoseconds(info.ModTime())
+	mtime, err := entity.Nanoseconds(info.ModTime())
 	require.NoError(t, err)
 	require.Equal(t, &mtime, reply.Entries[0].MtimeNs)
 }

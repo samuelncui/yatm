@@ -241,7 +241,7 @@ class ControllerTests(unittest.TestCase):
         original = {"entry": {"associated_file_id": "1"}, "organization": {"note": "original"}}
         edited = {"entries": [{"entry": original["entry"], "organization": {"note": "changed after export"}}]}
         records = [{"type": "file", "data": {"id": str(index), "note": "original",
-                                             "created_at_ns": "1720000000000000001"}}
+                                             "updated_at_ns": "1720000000000000001"}}
                    for index in (1, 2)]
         encoded = b"".join(json.dumps(record).encode() + b"\n" for record in records)
         workflow = SimpleNamespace(test=controller, locations={"source": "1"})
@@ -253,13 +253,13 @@ class ControllerTests(unittest.TestCase):
 
         self.assertEqual(write.call_count, 2)
         obsolete, numeric = [documents(call.args[1]) for call in write.call_args_list]
-        self.assertEqual(obsolete[-1]["data"]["created_at_ms"], "1720000000000000001")
-        self.assertNotIn("created_at_ns", obsolete[-1]["data"])
-        self.assertEqual(numeric[-1]["data"]["created_at_ns"], 1720000000000000001)
+        self.assertEqual(obsolete[-1]["data"]["updated_at_ms"], "1720000000000000001")
+        self.assertNotIn("updated_at_ns", obsolete[-1]["data"])
+        self.assertEqual(numeric[-1]["data"]["updated_at_ns"], 1720000000000000001)
         self.assertEqual([call.kwargs for call in cli.call_args_list if call.args[:2] == ("library", "import")],
                          [{}, {"expected": 1}, {"expected": 1}])
         self.assertEqual(records[0]["data"]["note"], "original")
-        self.assertEqual(records[-1]["data"]["created_at_ns"], "1720000000000000001")
+        self.assertEqual(records[-1]["data"]["updated_at_ns"], "1720000000000000001")
 
     def test_timeout_retains_partial_transcripts_without_claiming_an_exit(self):
         controller = self.controller()

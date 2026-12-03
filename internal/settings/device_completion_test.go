@@ -52,12 +52,12 @@ func TestDeviceReadCompletionPreservesPartialSettingsAndJSON(t *testing.T) {
 			// Returned and attempt-default messages must not mutate committed completion measurements.
 			stored, err := module.Device.Current(ctx)
 			require.NoError(t, err)
-			require.True(t, proto.Equal(want, stored))
-			defaults := TapeDefaults(stored, "/dev/inactive")
+			require.True(t, equalStored(want, stored))
+			defaults := entity.TapeDefaults(stored, "/dev/inactive")
 			if defaults.ReadParameters[0].Completion != nil {
 				defaults.ReadParameters[0].Completion.FixedSeconds = proto.Float64(99)
 			}
-			require.True(t, proto.Equal(want, stored))
+			require.True(t, equalStored(want, stored))
 			require.Nil(t, stored.Devices[0].GetTape().ReadParameters[0].Positioning)
 			require.Nil(t, stored.Devices[0].GetTape().ReadParameters[0].Reading)
 		})
@@ -98,7 +98,7 @@ func TestDeviceReadCompletionRejectsInvalidReplacement(t *testing.T) {
 				require.ErrorIs(t, err, ErrInvalid)
 				stored, err := module.Device.Current(ctx)
 				require.NoError(t, err)
-				require.True(t, proto.Equal(baseline, stored))
+				require.True(t, equalStored(baseline, stored))
 			})
 		}
 	}

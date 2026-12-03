@@ -30,7 +30,7 @@ func TestTapeDeviceInspectPreservesUnknownDiagnostics(t *testing.T) {
 	}, nil, nil)
 
 	// The device command uses its dedicated RPC, retaining absent values in ProtoJSON.
-	exit, stdout, stderr := executeTestCLI(server.URL, "", "tape", "device", "inspect", "--device", " /dev/nst0 ")
+	exit, stdout, stderr := executeTestCLI(server.URL, "", "device", "inspect", "--device", " /dev/nst0 ")
 	require.Equal(t, exitSuccess, exit, stderr)
 	require.JSONEq(t, `{
 		"device":{"device":"/dev/nst0","kind":"DEVICE_KIND_TAPE","busy":true,"detail":"Archive owns the device"},
@@ -47,7 +47,7 @@ func TestTapeDeviceInspectRejectsEmptySelector(t *testing.T) {
 	}, nil, nil)
 
 	// Reject the selector before making a hardware request.
-	exit, _, stderr := executeTestCLI(server.URL, "", "tape", "device", "inspect", "--device", " ")
+	exit, _, stderr := executeTestCLI(server.URL, "", "device", "inspect", "--device", " ")
 	require.Equal(t, exitUsage, exit, stderr)
 	require.Zero(t, recorder.count(entity.MediaService_InspectDevice_FullMethodName))
 }
@@ -55,12 +55,12 @@ func TestTapeDeviceInspectRejectsEmptySelector(t *testing.T) {
 func TestTapeDeviceHelpSeparatesPassiveDeviceAndCartridgeInspection(t *testing.T) {
 	// Render the device namespace through the real parser without connecting to a server.
 	var stdout bytes.Buffer
-	exit := run([]string{"tape", "device", "--help"}, nil, &stdout, new(bytes.Buffer))
+	exit := run([]string{"device", "--help"}, nil, &stdout, new(bytes.Buffer))
 
 	// Keep configuration listing and passive diagnostics distinct from cartridge inspection.
 	require.Equal(t, exitSuccess, exit)
-	require.Contains(t, stdout.String(), "List configured Tape devices and availability")
-	require.Contains(t, stdout.String(), "Inspect a Tape device without moving or writing Media")
+	require.Contains(t, stdout.String(), "List configured Tape and Disc devices, Hard disks and Script groups")
+	require.Contains(t, stdout.String(), "Inspect a configured Tape device without moving or writing Media")
 }
 
 func TestTapeDeviceInspectKeepsReportedSupportUnvalidated(t *testing.T) {
@@ -85,7 +85,7 @@ func TestTapeDeviceInspectKeepsReportedSupportUnvalidated(t *testing.T) {
 	}, nil, nil)
 
 	// Preserve each independent state and the known false observation in the public JSON output.
-	exit, stdout, stderr := executeTestCLI(server.URL, "", "tape", "device", "inspect", "--device", "/dev/nst0")
+	exit, stdout, stderr := executeTestCLI(server.URL, "", "device", "inspect", "--device", "/dev/nst0")
 	require.Equal(t, exitSuccess, exit, stderr)
 	require.JSONEq(t, `{
 		"device":{"device":"/dev/nst0","kind":"DEVICE_KIND_TAPE"},
@@ -106,7 +106,7 @@ func TestTapeDeviceInspectReportsSupportedDensities(t *testing.T) {
 			}}}, nil
 		}})
 	}, nil, nil)
-	exit, stdout, stderr := executeTestCLI(server.URL, "", "tape", "device", "inspect", "--device", "/dev/nst0")
+	exit, stdout, stderr := executeTestCLI(server.URL, "", "device", "inspect", "--device", "/dev/nst0")
 	require.Equal(t, exitSuccess, exit, stderr)
 	require.JSONEq(t, `{"tape":{"density_code":88,"supported_density_codes":[68,70,88]}}`, stdout)
 }
@@ -136,7 +136,7 @@ func TestTapeDeviceInspectPreservesTransientCapacity(t *testing.T) {
 			}, nil, nil)
 
 			// The existing diagnostics command forwards the transient report with no alternate RPC or setting write.
-			exit, stdout, stderr := executeTestCLI(server.URL, "", "tape", "device", "inspect", "--device", "/dev/nst0")
+			exit, stdout, stderr := executeTestCLI(server.URL, "", "device", "inspect", "--device", "/dev/nst0")
 			require.Equal(t, exitSuccess, exit, stderr)
 			require.JSONEq(t, `{"tape":{"features":[{"feature":"DEVICE_FEATURE_KIND_CAPACITY_TO_WARNING","capacity":`+tc.json+`}]}}`, stdout)
 			require.Equal(t, 1, recorder.count(entity.MediaService_InspectDevice_FullMethodName))
@@ -163,7 +163,7 @@ func TestTapeDeviceInspectPreservesEncryptionFactsWithoutKeyPresence(t *testing.
 		}, nil, nil)
 
 		// The existing ProtoJSON path exposes only the typed observations, never a matching-key claim.
-		exit, stdout, stderr := executeTestCLI(server.URL, "", "tape", "device", "inspect", "--device", "/dev/nst0")
+		exit, stdout, stderr := executeTestCLI(server.URL, "", "device", "inspect", "--device", "/dev/nst0")
 		require.Equal(t, exitSuccess, exit, stderr)
 		counterJSON := ""
 		if counter != nil {
@@ -187,7 +187,7 @@ func TestTapeDeviceInspectPreservesGeometryUnknownAndFallback(t *testing.T) {
 			}}}}}, nil
 		}})
 	}, nil, nil)
-	exit, stdout, stderr := executeTestCLI(server.URL, "", "tape", "device", "inspect", "--device", "/dev/nst0")
+	exit, stdout, stderr := executeTestCLI(server.URL, "", "device", "inspect", "--device", "/dev/nst0")
 	require.Equal(t, exitSuccess, exit, stderr)
 	require.JSONEq(t, `{"tape":{"features":[{"feature":"DEVICE_FEATURE_KIND_SOFTWARE_READ_ORDER","detail":"No qualified geometry/timing model; effective read order is LOGICAL","geometry":{"all_wraps":true,"reported_wraps":0,"source":"REOWP long response"}}]}}`, stdout)
 	require.Equal(t, 1, recorder.count(entity.MediaService_InspectDevice_FullMethodName))

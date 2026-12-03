@@ -4,35 +4,81 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
+	devicepkg "github.com/samuelncui/yatm/internal/device"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"google.golang.org/protobuf/proto"
+	"gorm.io/gorm"
 )
 
 func (a *jobRestoreRunner) restoreMedia(ctx context.Context, target *entity.ReadMediaTarget) (returnErr error) {
+	// Every Media operation ends in one record, whatever its outcome, built from what the attempt
+	// established; an attempt with nothing pending starts no operation and records nothing.
+	record := executor.MediaRecord{Operation: "restore", Kind: target.GetKind(), Device: target.GetDevice()}
+	_, before := a.progressTotals()
+	operation := false
+	defer func() {
+		// A panic is the operation's error; record it, then let it continue.
+		recovered := recover()
+		if recovered != nil {
+			returnErr = fmt.Errorf("panic: %v", recovered)
+		}
+		if operation {
+			_, after := a.progressTotals()
+			record.Files, record.Bytes = after.Files-before.Files, after.Bytes-before.Bytes
+			record.Err = returnErr
+			a.exe.RecordMedia(context.WithoutCancel(ctx), a.job.ID, a.logger, record)
+		}
+		if recovered != nil {
+			panic(recovered)
+		}
+	}()
+
+	// The summary is counted before this attempt's first checkpoint; its checkpoints advance it.
+	if err := a.recountSummary(ctx); err != nil {
+		operation = true
+		return err
+	}
 	// Preserve the frozen FileVersion and destination identity through the complete transfer attempt.
 	var pending int64
 	if err := a.db.WithContext(ctx).Model(&Copy{}).Where("status = ?", entity.CopyStatus_COPY_STATUS_PENDING).Count(&pending).Error; err != nil {
+		operation = true
 		return err
 	}
 	if pending == 0 {
 		return nil
 	}
+	operation = true
 
 	// Prepare and validate the selected physical Media before entering the attempt.
 	if _, err := a.exe.RestoreOutputPath(ctx, a.destination, ""); err != nil {
 		return err
 	}
-	target, err := a.frozenReadTarget(ctx, target)
+	target, identified, err := a.frozenReadTarget(ctx, target)
+	if identified != nil {
+		record.Identity = identified.Identity
+	}
 	if err != nil {
 		return err
 	}
-	session, err := a.exe.OpenReadSession(ctx, a.job.ID, a.logger, a.mediaWait, target)
+	record.Identity, record.MediaID = target.ExpectedIdentity, target.ExpectedMediaId
+	// Identify the Media from the Library once: a candidate is usable only while its record still
+	// has the frozen identity and profile, and the Tape scripts receive the record's current name.
+	stored, err := a.exe.Lib().GetMedia(ctx, target.ExpectedMediaId)
+	if err != nil {
+		// A Media that is gone is not recorded by its ID.
+		record.MediaID = 0
+		return err
+	}
+	record.Identity, record.Name, record.MediaID = stored.Identity, stored.Name, stored.ID
+	if stored.Identity != target.ExpectedIdentity || !proto.Equal(stored.Profile, target.ExpectedProfile) {
+		return fmt.Errorf("Media read identity differs from the frozen expectation, media_id=%d identity=%q", stored.ID, stored.Identity)
+	}
+	session, err := a.exe.OpenReadSession(ctx, a.job.ID, a.logger, a.state.MediaWait, target, stored.Name, identified)
 	if err != nil {
 		return err
 	}
@@ -40,33 +86,30 @@ func (a *jobRestoreRunner) restoreMedia(ctx context.Context, target *entity.Read
 	finalized := false
 	defer func() {
 		if !finalized {
-			returnErr = errors.Join(returnErr, session.Finalize(context.WithoutCancel(ctx), returnErr))
+			_, err := session.Finalize(context.WithoutCancel(ctx), returnErr)
+			returnErr = errors.Join(returnErr, err)
 		}
 	}()
-	selected := session.Media()
-	if selected == nil || selected.ID == 0 {
-		return fmt.Errorf("Media read session has no selected Media")
-	}
 	if err := a.db.WithContext(ctx).Model(&Copy{}).
-		Where("media_id = ? AND status = ?", selected.ID, entity.CopyStatus_COPY_STATUS_PENDING).Count(&pending).Error; err != nil {
+		Where("media_id = ? AND status = ?", stored.ID, entity.CopyStatus_COPY_STATUS_PENDING).Count(&pending).Error; err != nil {
 		return err
 	}
 	if pending == 0 {
 		return fmt.Errorf("Restore Media has no pending items")
 	}
-	if err := a.db.WithContext(ctx).Model(&Copy{}).Where("media_id = ? AND health_published = ?", selected.ID, false).
-		Update("health_checked_at_ns", 0).Error; err != nil {
+	if err := a.db.WithContext(ctx).Model(&Copy{}).Where("media_id = ? AND health_pending = ?", stored.ID, true).
+		Updates(map[string]any{"health_pending": false, "health_detail": nil}).Error; err != nil {
 		return err
 	}
 
 	// Keep progress scoped to this complete Media attempt.
-	progress := a.getProgress()
+	progress := a.progress.Get()
 	defer func() {
 		if returnErr != nil {
-			a.dropProgress()
+			a.progress.Drop()
 		}
 	}()
-	if err := a.transition(restoreStateCopying); err != nil {
+	if err := a.state.Transition(executor.MediaOperationCopying); err != nil {
 		return err
 	}
 	progress.StartSession()
@@ -91,14 +134,14 @@ func (a *jobRestoreRunner) restoreMedia(ctx context.Context, target *entity.Read
 	// The writer is drained on every return path; Close is idempotent, so the run path below reads
 	// its terminal error again.
 	defer func() { _ = buffer.Close() }()
-	source := &copyItems{runner: a, mediaID: selected.ID, session: session, batch: int(settings.GetReadBatch())}
+	source := &copyItems{runner: a, mediaID: stored.ID, session: session, batch: int(settings.GetReadBatch()), failures: &buffer.failures}
 
 	// The Job's frozen choices decide which side of the copy also receives the signature cache.
 	var config Config
 	if err := a.db.WithContext(ctx).First(&config, 1).Error; err != nil {
 		return fmt.Errorf("read Restore config failed, %w", err)
 	}
-	cacheSource, cacheTarget := signatureCacheSides(config.Spec)
+	cacheSource, cacheTarget := signatureCacheSides(config.Spec, session.Capabilities().SignatureCache)
 	options := []acp.Option{
 		acp.WithHashPolicy(acp.HashReadRefresh),
 		// ACP replaces only the empty output this Job created exclusively before submitting the item.
@@ -112,25 +155,25 @@ func (a *jobRestoreRunner) restoreMedia(ctx context.Context, target *entity.Read
 	if err != nil {
 		return err
 	}
-	a.logger.WithContext(ctx).Infof("restore copy started, media_id=%d", selected.ID)
+	a.logger.WithContext(ctx).Infof("restore copy started, media_id=%d", stored.ID)
 	runErr := source.consume(ctx, engine)
 
 	// Drain accepted results before combining transfer and checkpoint failures.
 	// An earlier item failure must not hide a later persistence error.
 	writeErr := buffer.Close()
 	copyErr := errors.Join(runErr, writeErr)
-	if err := a.transition(restoreStateFinalizingMedia); err != nil {
+	if err := a.state.Transition(executor.MediaOperationFinalizingMedia); err != nil {
 		copyErr = errors.Join(copyErr, err)
 	}
 
 	// Finalize physical resources before committing the successful progress checkpoint.
 	finalized = true
-	finalizeErr := session.Finalize(context.WithoutCancel(ctx), copyErr)
+	_, finalizeErr := session.Finalize(context.WithoutCancel(ctx), copyErr)
 	if finalizeErr != nil {
 		return errors.Join(copyErr, finalizeErr)
 	}
-	healthErr := a.publishHealth(context.WithoutCancel(ctx), selected.ID)
-	publicationErr := a.finalizeOutputs(context.WithoutCancel(ctx), selected.ID)
+	healthErr := a.publishHealth(context.WithoutCancel(ctx), stored.ID)
+	publicationErr := a.finalizeOutputs(context.WithoutCancel(ctx), stored.ID)
 	if copyErr != nil || healthErr != nil || publicationErr != nil {
 		return errors.Join(copyErr, healthErr, publicationErr)
 	}
@@ -138,154 +181,55 @@ func (a *jobRestoreRunner) restoreMedia(ctx context.Context, target *entity.Read
 	return nil
 }
 
-func (a *jobRestoreRunner) frozenReadTarget(ctx context.Context, target *entity.ReadMediaTarget) (*entity.ReadMediaTarget, error) {
-	// Resolve only the physical selector; expectations always come from frozen pending candidates.
-	selected := &entity.ReadMediaTarget{}
-	var copy Copy
-	switch backend := target.Backend.(type) {
-	case *entity.ReadMediaTarget_Volume:
-		identity, err := mediapkg.NormalizeVolumeUUID(backend.Volume.GetUuid())
-		if err != nil {
-			return nil, err
-		}
-		if err := a.db.WithContext(ctx).Where("media_identity = ? AND status = ?", identity, entity.CopyStatus_COPY_STATUS_PENDING).Order("id").First(&copy).Error; err != nil {
-			return nil, fmt.Errorf("Media %q has no frozen pending Restore candidate, %w", identity, err)
-		}
-		if copy.MediaProfile.GetVolume() == nil {
-			return nil, fmt.Errorf("Restore candidate is not Volume Media")
-		}
-		selected.Backend = &entity.ReadMediaTarget_Volume{Volume: &entity.ReadVolumeTarget{Uuid: identity}}
-	case *entity.ReadMediaTarget_Tape:
-		if backend.Tape == nil {
-			return nil, fmt.Errorf("Restore Tape target is missing")
-		}
-		tape := proto.Clone(backend.Tape).(*entity.ReadTapeTarget)
-		tape.Device = strings.TrimSpace(tape.Device)
-		selected.Backend = &entity.ReadMediaTarget_Tape{Tape: tape}
-		if tape.MediaId != nil {
-			if tape.GetMediaId() <= 0 {
-				return nil, fmt.Errorf("Restore Tape Media hint is invalid")
-			}
-			if err := a.db.WithContext(ctx).Where("media_id = ? AND status = ?", tape.GetMediaId(), entity.CopyStatus_COPY_STATUS_PENDING).Order("id").First(&copy).Error; err != nil {
-				return nil, fmt.Errorf("Media %d has no frozen pending Restore candidate, %w", tape.GetMediaId(), err)
-			}
-			if copy.MediaProfile.GetTape() == nil {
-				return nil, fmt.Errorf("Restore candidate is not Tape Media")
-			}
-		}
-
-		// Inspect frozen profile families without materializing the candidate set.
-		raw := false
-		if tape.MediaId == nil {
-			var err error
-			raw, err = a.hasPendingTarMedia(ctx)
-			if err != nil {
-				return nil, err
-			}
-		}
-
-		// Resolve physical identity only while owning the drive; raw tar hints bypass LTFS scripts.
-		err := a.exe.AcquireTapeDevice(ctx, a.job.ID, tape.Device, func() { a.mediaWait(true) })
-		a.mediaWait(false)
-		if err != nil {
-			return nil, err
-		}
-		if raw {
-			resolved, err := a.exe.ResolveTapeReadMedia(ctx, a.job.ID, tape,
-				func(ctx context.Context, identity string) (*entity.ReadMediaTarget, error) {
-					return a.selectFrozenTapeMedia(ctx, tape, identity)
-				})
-			if err != nil {
-				return nil, err
-			}
-			return resolved, nil
-		}
-
-		if tape.MediaId != nil && copy.MediaProfile.GetTape().Format == library.TapeFormatTarPAXV1 {
-			break
-		}
-		identity, err := a.exe.ReadTapeBarcode(ctx, tape.Device)
-		if err != nil {
-			return nil, err
-		}
-		if identity == "" {
-			return nil, fmt.Errorf("Restore Media identity is unavailable")
-		}
-		if tape.MediaId != nil && identity != copy.MediaIdentity {
-			return nil, fmt.Errorf("Restore Tape identity differs from selected Media")
-		}
-		if tape.MediaId == nil {
-			if err := a.db.WithContext(ctx).Where("media_identity = ? AND status = ?", identity, entity.CopyStatus_COPY_STATUS_PENDING).Order("id").First(&copy).Error; err != nil {
-				return nil, fmt.Errorf("Media %q has no frozen pending Restore candidate, %w", identity, err)
-			}
-			if copy.MediaProfile.GetTape() == nil {
-				return nil, fmt.Errorf("Restore candidate is not Tape Media")
-			}
-		}
-	default:
-		return nil, fmt.Errorf("Restore requires a Tape or Volume")
+// frozenReadTarget also returns what identifying the medium reported, which the read Session uses.
+// It returns the identification with the error when the medium identifies but matches no pending Media.
+func (a *jobRestoreRunner) frozenReadTarget(ctx context.Context, target *entity.ReadMediaTarget) (*entity.ReadMediaTarget, *devicepkg.Identification, error) {
+	// Resolve only the physical selector; the loaded medium's identity selects the pending Media.
+	selected := &entity.ReadMediaTarget{Kind: target.Kind, Device: target.Device, ScriptGroup: target.ScriptGroup}
+	identified, err := a.exe.IdentifyDevice(ctx, a.job.ID, target.Kind, target.Device, a.state.MediaWait, a.logger)
+	if err != nil {
+		return nil, nil, err
+	}
+	frozen, err := a.frozenMedia(ctx, target.Kind, identified.Identity)
+	if err != nil {
+		return nil, identified, err
 	}
 
 	// Rebuild trusted expectations instead of allowing the caller to substitute a cartridge profile.
-	selected.ExpectedMediaId, selected.ExpectedIdentity = copy.MediaID, copy.MediaIdentity
-	selected.ExpectedProfile = proto.Clone(copy.MediaProfile).(*entity.MediaProfile)
-	return selected, nil
+	selected.ExpectedMediaId, selected.ExpectedIdentity = frozen.ID, frozen.Identity
+	selected.ExpectedProfile = proto.Clone(frozen.Profile).(*entity.MediaProfile)
+	return selected, identified, nil
 }
 
-// hasPendingTarMedia examines one frozen profile at a time before choosing the identification path.
-func (a *jobRestoreRunner) hasPendingTarMedia(ctx context.Context) (bool, error) {
-	// Stream through the existing pending index; no profile list survives the query.
-	rows, err := a.db.WithContext(ctx).Model(&Copy{}).Select("media_profile").
-		Where("status = ?", entity.CopyStatus_COPY_STATUS_PENDING).Rows()
-	if err != nil {
-		return false, fmt.Errorf("read pending Restore Media profiles failed, %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var copy Copy
-		if err := a.db.ScanRows(rows, &copy); err != nil {
-			return false, fmt.Errorf("decode pending Restore Media profile failed, %w", err)
-		}
-		if copy.MediaProfile.GetTape().GetFormat() == library.TapeFormatTarPAXV1 {
-			return true, nil
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return false, fmt.Errorf("read pending Restore Media profiles failed, %w", err)
-	}
-	return false, nil
+// pendingMedia selects the frozen Media that still have a pending candidate.
+func (a *jobRestoreRunner) pendingMedia(ctx context.Context) *gorm.DB {
+	pending := a.db.Model(&Copy{}).Select("1").
+		Where("copies.media_id = media.id AND copies.status = ?", entity.CopyStatus_COPY_STATUS_PENDING)
+	return a.db.WithContext(ctx).Model(&Media{}).Where("EXISTS (?)", pending)
 }
 
-// selectFrozenTapeMedia resolves a cartridge memory barcode only against this Job's pending cartridge facts.
-func (a *jobRestoreRunner) selectFrozenTapeMedia(
-	ctx context.Context, requested *entity.ReadTapeTarget, identity string,
-) (*entity.ReadMediaTarget, error) {
-	// Inspect matching frozen rows one at a time; the barcode alone must select one Media.
-	identity = strings.ToUpper(strings.TrimSpace(identity))
-	if identity == "" {
-		return nil, fmt.Errorf("Restore Media identity is unavailable")
-	}
-	rows, err := a.db.WithContext(ctx).Model(&Copy{}).Select("media_id", "media_identity", "media_profile").
-		Where("media_identity = ? AND status = ?", identity, entity.CopyStatus_COPY_STATUS_PENDING).
-		Group("media_id").Order("media_id").Rows()
+// frozenMedia resolves a loaded medium's identity only against this Job's pending Media facts of its
+// kind, by the rule every identification shares.
+func (a *jobRestoreRunner) frozenMedia(ctx context.Context, kind entity.MediaKind, identity string) (*Media, error) {
+	// Inspect matching frozen rows one at a time; the identity alone must select one Media.
+	rows, err := a.pendingMedia(ctx).Where("identity = ?", identity).Order("id").Rows()
 	if err != nil {
 		return nil, fmt.Errorf("read frozen Restore Media failed, %w", err)
 	}
 	defer rows.Close()
-	var selected *Copy
+	var selected *Media
 	for rows.Next() {
-		var copy Copy
-		if err := a.db.ScanRows(rows, &copy); err != nil {
+		var media Media
+		if err := a.db.ScanRows(rows, &media); err != nil {
 			return nil, fmt.Errorf("decode frozen Restore Media failed, %w", err)
 		}
-		tape := copy.MediaProfile.GetTape()
-		if tape == nil {
+		if media.Profile.MediaKind() != kind {
 			continue
 		}
 		if selected != nil {
 			return nil, fmt.Errorf("Media %q has ambiguous frozen pending Restore candidates", identity)
 		}
-		selected = &copy
+		selected = &media
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read frozen Restore Media failed, %w", err)
@@ -293,15 +237,7 @@ func (a *jobRestoreRunner) selectFrozenTapeMedia(
 	if selected == nil {
 		return nil, fmt.Errorf("Media %q has no frozen pending Restore candidate", identity)
 	}
-
-	// Keep the operator's device/action choices while rebuilding every trusted expectation.
-	selector := proto.Clone(requested).(*entity.ReadTapeTarget)
-	selector.Device = strings.TrimSpace(selector.Device)
-	selector.MediaId = proto.Int64(selected.MediaID)
-	target := selector.Pack()
-	target.ExpectedMediaId, target.ExpectedIdentity = selected.MediaID, selected.MediaIdentity
-	target.ExpectedProfile = proto.Clone(selected.MediaProfile).(*entity.MediaProfile)
-	return target, nil
+	return selected, nil
 }
 
 func (a *jobRestoreRunner) publishHealth(ctx context.Context, mediaID int64) error {
@@ -309,7 +245,7 @@ func (a *jobRestoreRunner) publishHealth(ctx context.Context, mediaID int64) err
 	var after int64
 	for {
 		var copies []Copy
-		if err := a.db.WithContext(ctx).Where("media_id = ? AND id > ? AND health_checked_at_ns > 0 AND health_published = ?", mediaID, after, false).
+		if err := a.db.WithContext(ctx).Where("media_id = ? AND id > ? AND health_pending = ?", mediaID, after, true).
 			Order("id").Limit(batchSize).Find(&copies).Error; err != nil {
 			return err
 		}
@@ -317,15 +253,15 @@ func (a *jobRestoreRunner) publishHealth(ctx context.Context, mediaID int64) err
 			return nil
 		}
 		for _, copy := range copies {
-			if copy.PositionID != 0 {
+			if positionID := copy.PlacementDetail.GetPositionId(); positionID != 0 {
 				if err := a.exe.Lib().PublishPositionHealth(ctx, &library.PositionHealthObservation{
-					PositionID: copy.PositionID, Health: copy.Health,
-					CheckedAtNS: copy.HealthCheckedAtNS, JobID: a.job.ID,
+					PositionID: positionID, Health: copy.HealthDetail.GetStatus(),
+					CheckedAtNS: copy.HealthDetail.GetCheckedAtNs(), JobID: a.job.ID,
 				}); err != nil {
 					return err
 				}
 			}
-			if err := a.db.WithContext(ctx).Model(&Copy{}).Where("id = ?", copy.ID).Update("health_published", true).Error; err != nil {
+			if err := a.db.WithContext(ctx).Model(&Copy{}).Where("id = ?", copy.ID).Update("health_pending", false).Error; err != nil {
 				return err
 			}
 			after = copy.ID
@@ -334,9 +270,9 @@ func (a *jobRestoreRunner) publishHealth(ctx context.Context, mediaID int64) err
 }
 
 // signatureCacheSides reads the Job's two frozen choices: whether the copy writes the signature
-// cache onto the Media files it reads, such as those of a mounted LTFS Tape whose Index a write
-// rewrites, and onto the restored files. An unset choice writes.
-func signatureCacheSides(spec *entity.RestoreJobSpec) (source, target bool) {
+// cache onto the Media files it reads and onto the restored files. An unset choice writes. Only
+// Media with a signature cache, Volumes, receive one, so a Restore never changes a Tape or a Disc.
+func signatureCacheSides(spec *entity.RestoreJobSpec, mediaCache bool) (source, target bool) {
 	write := func(choice *bool) bool { return choice == nil || *choice }
-	return write(spec.WriteSourceSignatureCache), write(spec.WriteTargetSignatureCache)
+	return mediaCache && write(spec.WriteSourceSignatureCache), write(spec.WriteTargetSignatureCache)
 }

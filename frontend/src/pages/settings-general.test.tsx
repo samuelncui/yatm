@@ -29,7 +29,7 @@ describe("General Settings", () => {
     await waitFor(() => expect(toggle).toBeEnabled());
     await userEvent.click(toggle);
     expect(toggle).not.toBeChecked();
-    expect(screen.getByText("Delete moves selected items to Trash immediately.")).toBeVisible();
+    expect(screen.getByText("Delete moves selected items to Trash immediately; deleting from the Library Trash still asks first.")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(toggle).toBeChecked();
     expect(update).not.toHaveBeenCalled();

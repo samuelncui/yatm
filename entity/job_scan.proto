@@ -13,7 +13,7 @@ import "location.proto";
 service ScanJobService {
     rpc Create(CreateScanJobRequest) returns (CreateScanJobResponse) {}
     rpc GetCreation(GetScanJobCreationRequest) returns (GetScanJobCreationResponse) {}
-    rpc ReadMedia(ReadScanMediaRequest) returns (ReadScanMediaResponse) {}
+    rpc Apply(ApplyScanJobRequest) returns (ApplyScanJobResponse) {}
     rpc GetProgress(GetScanJobProgressRequest) returns (GetScanJobProgressResponse) {}
     rpc ListEntries(ListScanJobEntriesRequest) returns (ListScanJobEntriesResponse) {}
 }
@@ -24,6 +24,8 @@ enum ScanChange {
     SCAN_CHANGE_CHANGED = 2;
     SCAN_CHANGE_REMOVED = 3;
     SCAN_CHANGE_UNCHANGED = 4;
+    // Media Scan only: a vanished copy whose signature the read found at another path.
+    SCAN_CHANGE_MOVED = 5;
 }
 
 enum ScanSignaturePolicy {
@@ -37,8 +39,6 @@ enum ScanResultPolicy {
     SCAN_RESULT_POLICY_UNSPECIFIED = 0;
     SCAN_RESULT_POLICY_REPORT_ONLY = 1;
     SCAN_RESULT_POLICY_PUBLISH_ORIGINALS = 2;
-    SCAN_RESULT_POLICY_PUBLISH_INVENTORY = 3;
-    SCAN_RESULT_POLICY_VERIFY_COPIES = 4;
 }
 
 enum ScanFinding {
@@ -59,13 +59,13 @@ enum ScanPreviewOutcome {
     SCAN_PREVIEW_OUTCOME_FAILED = 4;
 }
 
+// A Scan names its source: Location or Library selections, or one device, whose loaded medium it
+// identifies when it reads.
 message ScanJobSpec {
-    int64 media_id = 1;
+    ReadMediaTarget target = 18;
     repeated FileSelection selections = 6;
     ScanSignaturePolicy signature_policy = 7;
     ScanResultPolicy result_policy = 8;
-    reserved 9;
-    reserved "compare_library";
     PreviewPolicy preview_policy = 12;
     // Unset writes the signature cache onto read files.
     optional bool write_signature_cache = 13;
@@ -77,27 +77,87 @@ message ScanEntry {
     int64 size_bytes = 3;
     uint32 mode = 4;
     int64 mtime_ns = 5;
-    bytes sha256 = 6;
     int64 id = 7;
     int64 location_id = 8;
     bytes signature = 9;
     ObservedEntry before = 10;
-    ObservedEntry after = 11;
     int64 position_id = 12;
     ScanFinding finding = 13;
-    int64 actual_size_bytes = 14;
-    bytes actual_hash = 15;
     int64 checked_at_ns = 16;
     string detail = 17;
     ScanPreviewOutcome preview = 19;
     string preview_error = 20;
-    reserved 21;
-    reserved "matching_copies";
     StoragePosition storage = 22;
+    // Bytes the copy occupies on Media when YATM compressed it; absent when it is stored as is.
+    optional int64 stored_size_bytes = 23;
 }
 
-message ReadScanMediaRequest { int64 id = 1; ReadMediaTarget target = 2; }
-message ReadScanMediaResponse {}
+// What a Scan read observed beyond its columns, stored in entries.observed_detail.
+message ScanObservedDetail {
+    uint32 mode = 1;
+    int64 mtime_ns = 2;
+    // The path the read opened.
+    string source_path = 3;
+    // Placement on Media, compression included.
+    StorageMetadata storage = 4;
+    // When the content was read.
+    int64 checked_at_ns = 5;
+    // Why reading this file failed, when it did.
+    string failure = 6;
+}
+
+// The comparison with the Library, stored in entries.matched_detail.
+message ScanMatchedDetail {
+    // The Library copy compared with, in a Media Scan.
+    int64 position_id = 1;
+    // What the Library recorded before publication changed it.
+    ObservedEntry prior = 2;
+}
+
+// The medium a Media Scan identified, written when it is identified.
+message ScanMedia {
+    // Zero until the medium has a Library record.
+    int64 media_id = 1;
+    string identity = 2;
+    MediaProfile profile = 3;
+    // The capacity of the medium read: a Volume's from the size of its mounted filesystem, a Tape's and
+    // a Disc's from identification. A record the Scan creates takes it; zero when unknown.
+    int64 capacity_bytes = 4;
+}
+
+// Applies a READY Media Scan's result to the Library. The changed, likely_damaged and vanished
+// choices are each required when the result has copies of their kind on Media that can change in
+// place, and refused otherwise. The unread choice is required on any recorded medium whose
+// incomplete result has recorded copies the read did not reach, and refused otherwise.
+message ApplyScanJobRequest {
+    int64 id = 1;
+    ScanContentChoice changed = 2;
+    ScanContentChoice likely_damaged = 3;
+    ScanVanishedChoice vanished = 4;
+    // The recorded copies an incomplete read did not reach.
+    ScanUnreadChoice unread = 5;
+}
+message ApplyScanJobResponse {}
+
+enum ScanContentChoice {
+    SCAN_CONTENT_CHOICE_UNSPECIFIED = 0;
+    // The copy's record takes the content the read found.
+    SCAN_CONTENT_CHOICE_TAKE_CURRENT = 1;
+    SCAN_CONTENT_CHOICE_MARK_DAMAGED = 2;
+}
+
+enum ScanVanishedChoice {
+    SCAN_VANISHED_CHOICE_UNSPECIFIED = 0;
+    SCAN_VANISHED_CHOICE_REMOVE = 1;
+    SCAN_VANISHED_CHOICE_MARK_MISSING = 2;
+}
+
+enum ScanUnreadChoice {
+    SCAN_UNREAD_CHOICE_UNSPECIFIED = 0;
+    // The copy keeps its record and health as they are.
+    SCAN_UNREAD_CHOICE_KEEP = 1;
+    SCAN_UNREAD_CHOICE_MARK_UNREADABLE = 2;
+}
 
 message CreateScanJobRequest {
     int64 priority = 1;
@@ -140,6 +200,17 @@ message GetScanJobProgressResponse {
     int64 previews_ready_count = 12;
     int64 previews_skipped_count = 13;
     int64 previews_failed_count = 14;
+    int64 moved_count = 15;
+    // The medium a Media Scan identified; unset until it is identified.
+    MediaKind media_kind = 16;
+    // Zero while the medium has no Library record.
+    int64 media_id = 17;
+    string media_identity = 18;
+    // The read stopped or skipped entries it could not read, so it did not reach every file: the
+    // result keeps what it read.
+    bool incomplete = 19;
+    // The recorded copies the read did not reach.
+    int64 unread_count = 20;
 }
 
 message ListScanJobEntriesRequest {

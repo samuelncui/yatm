@@ -8,6 +8,7 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/sirupsen/logrus"
 	"google.golang.org/grpc"
+	"gorm.io/gorm"
 )
 
 // Runner owns the common lifecycle of one typed Job implementation.
@@ -27,7 +28,25 @@ type RunnerFactory func(ctx context.Context, exe *Executor, job *Job) (Runner, e
 // JobServiceRegistrar registers the typed public service for a Job implementation.
 type JobServiceRegistrar func(server grpc.ServiceRegistrar, exe *Executor)
 
+// JobFacts are the per-kind facts the Executor reads for a registered Job kind.
+type JobFacts struct {
+	// ReadyOperations marks a kind whose manifest is complete at READY and whose operation started
+	// there returns the Job to READY when it fails or is canceled: another Media choice for Archive
+	// and Restore, another apply of a Media Scan's kept result.
+	ReadyOperations bool
+	// ManifestTable names the Job bundle table that holds the kind's manifest rows; it is empty for a
+	// kind whose results live outside the bundle database.
+	ManifestTable string
+	// ConfigRequired marks a kind whose bundle always carries its config row; any other kind
+	// carries it only while preparing.
+	ConfigRequired bool
+	// TargetName names what a Job of the kind is about, from the parameters in its own bundle and the
+	// Library; nil means the kind has no such name.
+	TargetName func(ctx context.Context, exe *Executor, bundle *gorm.DB) string
+}
+
 type jobType struct {
+	facts           JobFacts
 	newRunner       RunnerFactory
 	registerService JobServiceRegistrar
 }
@@ -37,8 +56,8 @@ var jobTypes = struct {
 	values map[entity.JobKind]jobType
 }{values: make(map[entity.JobKind]jobType, 2)}
 
-// RegisterJobType pairs one Job kind with its runner and public gRPC service.
-func RegisterJobType(kind entity.JobKind, factory RunnerFactory, registerService JobServiceRegistrar) {
+// RegisterJobType pairs one Job kind with its facts, runner and public gRPC service.
+func RegisterJobType(kind entity.JobKind, facts JobFacts, factory RunnerFactory, registerService JobServiceRegistrar) {
 	jobTypes.Lock()
 	defer jobTypes.Unlock()
 
@@ -54,7 +73,15 @@ func RegisterJobType(kind entity.JobKind, factory RunnerFactory, registerService
 	}
 
 	// Keep the runner and its public service as one Job type registration.
-	jobTypes.values[kind] = jobType{newRunner: factory, registerService: registerService}
+	jobTypes.values[kind] = jobType{facts: facts, newRunner: factory, registerService: registerService}
+}
+
+// jobFactsOf returns the facts of a registered kind; an unregistered kind reports false.
+func jobFactsOf(kind entity.JobKind) (JobFacts, bool) {
+	jobTypes.RLock()
+	registered, ok := jobTypes.values[kind]
+	jobTypes.RUnlock()
+	return registered.facts, ok
 }
 
 func getRunnerFactory(kind entity.JobKind) (RunnerFactory, error) {

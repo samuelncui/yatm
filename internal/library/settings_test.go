@@ -15,7 +15,7 @@ import (
 func TestSavedScopeFiltersBeforeListingSearchAndSelectionPages(t *testing.T) {
 	// Put more than a page of version-less names before two saved files and a retained empty directory.
 	ctx := context.Background()
-	db, lib := newTestLibrary(t)
+	db, lib, settings := newTestLibraryWithSettings(t)
 	for index := 0; index < 105; index++ {
 		require.NoError(t, lib.SaveFile(ctx, &File{Name: fmt.Sprintf("a-%03d", index), Kind: entity.FileKind_FILE_KIND_REGULAR}))
 	}
@@ -28,7 +28,7 @@ func TestSavedScopeFiltersBeforeListingSearchAndSelectionPages(t *testing.T) {
 	for _, file := range []*File{first, second} {
 		require.NoError(t, db.Create(&FileVersion{FileID: file.ID, Signature: []byte(file.Name)}).Error)
 	}
-	_, err := lib.Settings().Library.Save(ctx, &entity.LibrarySettings{IncludeFilesWithoutVersions: false})
+	_, err := settings.Library.Save(ctx, &entity.LibrarySettings{IncludeFilesWithoutVersions: false})
 	require.NoError(t, err)
 
 	// Saved visibility is version existence, including versions with no surviving Position.
@@ -59,7 +59,7 @@ func TestSavedScopeFiltersBeforeListingSearchAndSelectionPages(t *testing.T) {
 	// A frozen selection retains its scope when the persistent display preference changes.
 	selection := &entity.FileSelection{Target: &entity.FileSelection_Library{Library: &entity.LibrarySelection{FileId: Root.ID}}}
 	require.NoError(t, lib.FreezeSelections(ctx, []*entity.FileSelection{selection}))
-	_, err = lib.Settings().Library.Save(ctx, &entity.LibrarySettings{IncludeFilesWithoutVersions: true})
+	_, err = settings.Library.Save(ctx, &entity.LibrarySettings{IncludeFilesWithoutVersions: true})
 	require.NoError(t, err)
 	var selected []int64
 	require.NoError(t, lib.WalkFileSelections(ctx, []*entity.FileSelection{selection}, func(file *File, target string) error {
@@ -81,7 +81,7 @@ func TestMixedPhysicalAndLogicalSelectionsDeduplicateWithFrozenRevision(t *testi
 	ctx := context.Background()
 	db, lib := newTestLibrary(t)
 	location := locationTestSource(t, lib)
-	location, err := lib.PublishAnalyzed(ctx, location.ID, 1, observedTestManifest(
+	location, err := lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(
 		observedTestEntry("dir/a.txt", "same"), observedTestEntry("dir/b.txt", "same")), nil)
 	require.NoError(t, err)
 	files, err := lib.LocationOriginalsPage(ctx, location.ID, "", 10)
@@ -106,7 +106,7 @@ func TestMixedPhysicalAndLogicalSelectionsDeduplicateWithFrozenRevision(t *testi
 	require.Equal(t, []int64{files[0].FileID, files[1].FileID}, selected)
 
 	// Republishing the physical tree leaves the frozen path selection usable.
-	_, err = lib.PublishAnalyzed(ctx, location.ID, 2, observedTestManifest(
+	_, err = lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(
 		observedTestEntry("dir/a.txt", "same"), observedTestEntry("dir/b.txt", "same")), nil)
 	require.NoError(t, err)
 	republished := 0
@@ -152,7 +152,7 @@ func TestPhysicalSelectionsKeepCaseDistinctDirectoryBoundaries(t *testing.T) {
 	ctx := context.Background()
 	_, lib := newTestLibrary(t)
 	location := locationTestSource(t, lib)
-	location, err := lib.PublishAnalyzed(ctx, location.ID, 1, observedTestManifest(
+	location, err := lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(
 		observedTestEntry("Photos/upper.txt", "upper"), observedTestEntry("photos/lower.txt", "lower")), nil)
 	require.NoError(t, err)
 	selection := &entity.FileSelection{Target: &entity.FileSelection_Location{Location: &entity.LocationSelection{
@@ -172,28 +172,28 @@ func TestPhysicalSelectionsKeepCaseDistinctDirectoryBoundaries(t *testing.T) {
 func TestLibraryExportRetainsHiddenFilesWithoutReplacingSettings(t *testing.T) {
 	// Saved-only presentation must not filter a complete metadata backup.
 	ctx := context.Background()
-	_, lib := newTestLibrary(t)
+	_, lib, settings := newTestLibraryWithSettings(t)
 	file := &File{Name: "unversioned.txt", Kind: entity.FileKind_FILE_KIND_REGULAR, Note: "do not lose"}
 	require.NoError(t, lib.SaveFile(ctx, file))
-	_, err := lib.Settings().Library.Save(ctx, &entity.LibrarySettings{IncludeFilesWithoutVersions: false})
+	_, err := settings.Library.Save(ctx, &entity.LibrarySettings{IncludeFilesWithoutVersions: false})
 	require.NoError(t, err)
-	_, err = lib.Settings().Job.Save(ctx, &entity.JobSettings{Execution: &entity.JobExecutionSettings{ReadBatch: 4, ReadBufferMax: 16,
+	_, err = settings.Job.Save(ctx, &entity.JobSettings{Execution: &entity.JobExecutionSettings{ReadBatch: 4, ReadBufferMax: 16,
 		WriteBufferMax: 8, WriteBatchSize: 4, FlushIntervalMs: 500}})
 	require.NoError(t, err)
 	var backup bytes.Buffer
 	require.NoError(t, lib.Export(ctx, &backup, []entity.LibraryEntityType{entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_FILE}))
-	_, imported := newTestLibrary(t)
-	_, err = imported.Settings().General.Save(ctx, &entity.GeneralSettings{ConfirmRemove: false})
+	_, imported, importedSettings := newTestLibraryWithSettings(t)
+	_, err = importedSettings.General.Save(ctx, &entity.GeneralSettings{ConfirmRemove: false})
 	require.NoError(t, err)
 	targetJob := &entity.JobSettings{Execution: &entity.JobExecutionSettings{ReadBatch: 2, ReadBufferMax: 8,
 		WriteBufferMax: 4, WriteBatchSize: 2, FlushIntervalMs: 250}}
-	_, err = imported.Settings().Job.Save(ctx, targetJob)
+	_, err = importedSettings.Job.Save(ctx, targetJob)
 	require.NoError(t, err)
 	require.NoError(t, imported.Import(ctx, bytes.NewReader(backup.Bytes()), false))
-	settings, err := imported.Settings().General.Current(ctx)
+	general, err := importedSettings.General.Current(ctx)
 	require.NoError(t, err)
-	require.False(t, settings.ConfirmRemove)
-	job, err := imported.Settings().Job.Current(ctx)
+	require.False(t, general.ConfirmRemove)
+	job, err := importedSettings.Job.Current(ctx)
 	require.NoError(t, err)
 	require.True(t, proto.Equal(targetJob, job))
 	kept, err := imported.GetFile(ctx, file.ID)
@@ -201,14 +201,14 @@ func TestLibraryExportRetainsHiddenFilesWithoutReplacingSettings(t *testing.T) {
 	require.Equal(t, file.Note, kept.Note)
 
 	// A malformed body cannot leave its header preference applied outside the replacement transaction.
-	_, err = imported.Settings().General.Save(ctx, &entity.GeneralSettings{ConfirmRemove: true})
+	_, err = importedSettings.General.Save(ctx, &entity.GeneralSettings{ConfirmRemove: true})
 	require.NoError(t, err)
 	broken := append(append([]byte{}, backup.Bytes()...), []byte("{invalid record}\n")...)
 	require.Error(t, imported.Import(ctx, bytes.NewReader(broken), false))
-	after, err := imported.Settings().General.Current(ctx)
+	after, err := importedSettings.General.Current(ctx)
 	require.NoError(t, err)
 	require.True(t, after.ConfirmRemove)
-	afterJob, err := imported.Settings().Job.Current(ctx)
+	afterJob, err := importedSettings.Job.Current(ctx)
 	require.NoError(t, err)
 	require.True(t, proto.Equal(job.Execution, afterJob.Execution))
 	kept, err = imported.GetFile(ctx, file.ID)

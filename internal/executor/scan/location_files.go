@@ -1,7 +1,6 @@
 package scan
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -9,13 +8,11 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/executor/observation"
 	"github.com/samuelncui/yatm/internal/library"
-	"github.com/sirupsen/logrus"
 	"gorm.io/gorm/clause"
 )
 
@@ -110,9 +107,10 @@ func (s *locationStage) observation(name string, info os.FileInfo, policy entity
 		return nil, fmt.Errorf("inspect Location entry %q failed, %w", name, err)
 	}
 	full := filepath.Join(s.source.RootPath, filepath.FromSlash(name))
-	return &Entry{LocationID: s.source.ID, Path: name, SourcePath: full,
-		Change: entity.ScanChange_SCAN_CHANGE_ADDED, NeedsHash: policy != entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY,
-		Size: facts.SizeBytes, Mode: facts.Mode, MtimeNS: facts.MtimeNs, Evidence: observation.FromKeys(s.tracker.Observe(full, info))}, nil
+	return &Entry{LocationID: s.source.ID, Path: name,
+		MatchedChange: entity.ScanChange_SCAN_CHANGE_ADDED, ObservedUnread: policy != entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY,
+		ObservedSize: facts.SizeBytes, ObservedNative: observation.FromKeys(s.tracker.Observe(full, info)),
+		ObservedDetail: &entity.ScanObservedDetail{Mode: facts.Mode, MtimeNs: facts.MtimeNs, SourcePath: full}}, nil
 }
 
 func (s *locationStage) saveObservations(ctx context.Context, rows []*Entry, originals map[string]*library.FileLocation, policy entity.ScanSignaturePolicy) error {
@@ -148,12 +146,13 @@ func (s *locationStage) saveObservations(ctx context.Context, rows []*Entry, ori
 	// Cache-only reuse and native evidence follow the same policy for every selection source.
 	for _, row := range rows {
 		if policy != entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ {
-			cached, valid, err := reusableSignature(row.SourcePath)
+			cached, valid, err := reusableSignature(row.ObservedDetail.GetSourcePath())
 			if err != nil {
 				// A file whose cache cannot be read is unreadable for this Scan, like a failed content read.
-				s.logResult("Scan content file failed", time.Time{}, err, logrus.Fields{"path": row.Path, "location_id": row.LocationID})
-				recordReadFinding(row, err)
-			} else if valid && cached.Size == row.Size && cached.MtimeNS == row.MtimeNS {
+				if err := s.recordFileFailure(row, err); err != nil {
+					return err
+				}
+			} else if describesRow(row, cached, valid) {
 				applyHash(row, cached.SHA256[:])
 			}
 		}
@@ -162,17 +161,18 @@ func (s *locationStage) saveObservations(ctx context.Context, rows []*Entry, ori
 			continue
 		}
 		// Exact path continuity wins before every relocation rule; the batched lookup already resolved it.
-		row.FileID = old.FileID
-		row.Before, row.Change = old.Observation(), entity.ScanChange_SCAN_CHANGE_CHANGED
-		unchanged := row.Size == old.Size && row.Mode == old.Mode && row.MtimeNS == old.MtimeNS && !library.NativeReplaced(keys[old.FileID], row.Evidence.Keys())
+		row.MatchedFileID = old.FileID
+		row.matched().Prior, row.MatchedChange = old.Observation(), entity.ScanChange_SCAN_CHANGE_CHANGED
+		unchanged := row.ObservedSize == old.Size && row.ObservedDetail.GetMode() == old.Mode && row.ObservedDetail.GetMtimeNs() == old.MtimeNS &&
+			!library.NativeReplaced(keys[old.FileID], row.ObservedNative.Keys())
 		if unchanged && policy != entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ {
-			row.Change = entity.ScanChange_SCAN_CHANGE_UNCHANGED
-			if len(old.Hash) == 32 && len(row.SHA256) == 0 {
-				row.SHA256, row.Signature, row.NeedsHash = old.Hash, old.Signature, false
+			row.MatchedChange = entity.ScanChange_SCAN_CHANGE_UNCHANGED
+			if len(signatureHash(old.Signature)) == 32 && len(row.ObservedSignature) == 0 {
+				row.ObservedSignature, row.ObservedUnread = old.Signature, false
 			}
 		}
-		if len(row.SHA256) == 32 {
-			applyHash(row, row.SHA256)
+		if len(signatureHash(row.ObservedSignature)) == 32 {
+			applyHash(row, signatureHash(row.ObservedSignature))
 		}
 	}
 
@@ -206,7 +206,7 @@ func (s *locationStage) saveObservations(ctx context.Context, rows []*Entry, ori
 			continue
 		}
 		present[row.Path] = true
-		added.Files, added.Bytes = added.Files+1, added.Bytes+row.Size
+		added.Files, added.Bytes = added.Files+1, added.Bytes+row.ObservedSize
 		inserted = append(inserted, row)
 	}
 
@@ -299,7 +299,7 @@ func (s *locationStage) recordAbsent(ctx context.Context, scope *Scope, rows []*
 			continue
 		}
 		entries = append(entries, &Entry{LocationID: s.source.ID, Path: row.Path,
-			Change: entity.ScanChange_SCAN_CHANGE_REMOVED, Before: row.Observation()})
+			MatchedChange: entity.ScanChange_SCAN_CHANGE_REMOVED, MatchedDetail: &entity.ScanMatchedDetail{Prior: row.Observation()}})
 	}
 	if err := s.saveEntries(ctx, entries); err != nil {
 		return err
@@ -378,9 +378,9 @@ func (s *locationStage) reuseRelocatedContent(ctx context.Context, rows []*Entry
 	var pending []*Entry
 	var keys []*library.FileTrackingKey
 	for _, row := range rows {
-		if row.FileID == 0 && len(row.SHA256) == 0 && len(row.Evidence.NativeKey) != 0 {
+		if row.MatchedFileID == 0 && len(row.ObservedSignature) == 0 && len(row.ObservedNative.Key) != 0 {
 			pending = append(pending, row)
-			keys = append(keys, row.Evidence.Keys()...)
+			keys = append(keys, row.ObservedNative.Keys()...)
 		}
 	}
 	if len(pending) == 0 {
@@ -408,16 +408,16 @@ func (s *locationStage) reuseRelocatedContent(ctx context.Context, rows []*Entry
 		return err
 	}
 	for _, row := range pending {
-		observed := row.Evidence.Keys()[0]
+		observed := row.ObservedNative.Keys()[0]
 		for _, candidate := range candidates {
 			old := candidate.Original
-			if old == nil || len(old.Hash) != 32 || old.Size != row.Size || old.Mode != row.Mode || old.MtimeNS != row.MtimeNS {
+			if old == nil || len(signatureHash(old.Signature)) != 32 || old.Size != row.ObservedSize || old.Mode != row.ObservedDetail.GetMode() || old.MtimeNS != row.ObservedDetail.GetMtimeNs() {
 				continue
 			}
-			if !slices.ContainsFunc(candidate.Tracking, observed.SameObject) {
+			if !slices.ContainsFunc(candidate.Tracking, observed.Equal) {
 				continue
 			}
-			row.SHA256, row.Signature, row.NeedsHash = old.Hash, old.Signature, false
+			row.ObservedSignature, row.ObservedUnread = old.Signature, false
 			break
 		}
 	}
@@ -425,20 +425,9 @@ func (s *locationStage) reuseRelocatedContent(ctx context.Context, rows []*Entry
 }
 
 func applyHash(item *Item, hash []byte) {
-	// Preserve a known opaque identity only when the newly read content matches its previous observation.
-	item.SHA256, item.NeedsHash = hash, false
-	item.Signature, _ = library.NewFileSignature(hash, item.Size)
-	if item.Before == nil {
+	recordHash(item, hash)
+	if item.MatchedDetail.GetPrior() == nil {
 		return
 	}
-	item.Change = entity.ScanChange_SCAN_CHANGE_CHANGED
-	if item.Before.SizeBytes != item.Size || !bytes.Equal(item.Before.Sha256, hash) {
-		return
-	}
-	if len(item.Before.Signature) > 0 {
-		item.Signature = item.Before.Signature
-	}
-	if item.Before.Mode == item.Mode && item.Before.MtimeNs == item.MtimeNS {
-		item.Change = entity.ScanChange_SCAN_CHANGE_UNCHANGED
-	}
+	item.MatchedChange = originalChange(item)
 }

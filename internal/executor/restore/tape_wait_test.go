@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	devicepkg "github.com/samuelncui/yatm/internal/device"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/resource"
 	"github.com/stretchr/testify/require"
@@ -24,7 +25,7 @@ func TestRestoreTapeWaitDoesNotProbeAnotherAttemptDevice(t *testing.T) {
 		"printf '%s' '{\"barcode\":\"\"}' > \"$OUT\"\n"), 0o755))
 	db, err := resource.OpenSQLite(filepath.Join(root, "executor.db"))
 	require.NoError(t, err)
-	exe := executor.New(db, lib, []string{"/dev/nst0"}, base.Paths(), executor.Scripts{ReadInfo: script}, nil)
+	exe := executor.New(db, lib, base.Settings(), []string{"/dev/nst0"}, base.Paths(), executor.Scripts{Tapes: devicepkg.TapeScripts{ReadInfo: script}}, nil)
 	require.NoError(t, exe.AutoMigrate())
 	_, file := createMediaFile(t, lib, newTapeMedia("ABC001"), "", "file.txt", []byte("saved"), nil)
 	job := createRestoreJob(t, exe, file.ID)
@@ -38,11 +39,11 @@ func TestRestoreTapeWaitDoesNotProbeAnotherAttemptDevice(t *testing.T) {
 		}
 		_ = value.Close()
 	})
-	release, err := exe.AcquireJobResource(ctx, "tape:/dev/nst0", nil)
-	require.NoError(t, err)
+	release, acquired := exe.Queue().TryAcquire(devicepkg.TapeKey("/dev/nst0"))
+	require.True(t, acquired)
 	defer func() { release() }()
 	api := &service{exe: exe}
-	request := &entity.RestoreMediaRequest{Id: job.ID, Target: (&entity.ReadTapeTarget{Device: "/dev/nst0"}).Pack()}
+	request := &entity.RestoreMediaRequest{Id: job.ID, Target: &entity.ReadMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Device: "/dev/nst0"}}
 
 	// The held drive must queue the attempt before even its cartridge identity is probed.
 	_, err = api.RestoreMedia(ctx, request)
@@ -73,7 +74,7 @@ func TestRestoreTapeWaitDoesNotProbeAnotherAttemptDevice(t *testing.T) {
 	require.FileExists(t, marker)
 	failed, err = exe.GetJob(ctx, job.ID)
 	require.NoError(t, err)
-	require.Contains(t, failed.Error, "Restore Media identity is unavailable")
+	require.Contains(t, failed.Error, "reports no identity")
 	require.Equal(t, entity.JobPhase_JOB_PHASE_UNSPECIFIED, failed.Phase)
 	require.False(t, exe.ListDevices()[0].Busy)
 
@@ -88,6 +89,6 @@ func TestRestoreTapeWaitDoesNotProbeAnotherAttemptDevice(t *testing.T) {
 	require.Contains(t, failed.Error, "configure Tape encryption failed")
 	probes, err := os.ReadFile(marker)
 	require.NoError(t, err)
-	require.Equal(t, "xx", string(probes), "identity resolution and Session setup both own the drive")
+	require.Equal(t, "x", string(probes), "one identification selects the Media and serves the Session")
 	require.False(t, exe.ListDevices()[0].Busy)
 }

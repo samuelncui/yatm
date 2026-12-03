@@ -7,6 +7,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/resource/resourcetest"
+	settingspkg "github.com/samuelncui/yatm/internal/settings"
 	"github.com/samuelncui/yatm/internal/treeops"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -24,6 +25,18 @@ func newTestLibrary(t *testing.T) (*gorm.DB, *Library) {
 	require.NoError(t, lib.PrepareTemporary(t.TempDir()))
 	require.NoError(t, lib.AutoMigrate())
 	return db, lib
+}
+
+// newTestLibraryWithSettings also returns the Settings module the Library reads its group from.
+func newTestLibraryWithSettings(t *testing.T) (*gorm.DB, *Library, *settingspkg.Module) {
+	t.Helper()
+	db := openTestLibraryDB(t)
+	settings := settingspkg.New(db, settingspkg.PreviewDefinition{})
+	lib := NewWithSettings(db, settings.LibraryReader)
+	require.NoError(t, lib.PrepareTemporary(t.TempDir()))
+	require.NoError(t, lib.AutoMigrate())
+	require.NoError(t, settings.AutoMigrate())
+	return db, lib, settings
 }
 
 // listTestChildren reads one complete directory level through the Files listing.

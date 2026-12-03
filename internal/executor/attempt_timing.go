@@ -94,7 +94,11 @@ func (e *Executor) ApplyAttemptProgress(ctx context.Context, jobID int64, progre
 			Unit: progress.Stage.Unit, Completed: progress.Stage.Completed,
 			EstimateState: entity.EstimateState_ESTIMATE_STATE_NOT_APPLICABLE}
 	}
-	if record.Kind == entity.JobKind_JOB_KIND_ARCHIVE || record.Kind == entity.JobKind_JOB_KIND_RESTORE {
+	var catalog jobRow
+	if err := e.readDB().WithContext(ctx).Select("id", "kind").First(&catalog, jobID).Error; err != nil {
+		return fmt.Errorf("read Job kind failed, id=%d, %w", jobID, err)
+	}
+	if facts, _ := jobFactsOf(catalog.Kind); facts.ReadyOperations {
 		checkpoint := record.Checkpoint
 		progress.TotalKnown = checkpoint == entity.JobStatus_JOB_STATUS_READY || checkpoint == entity.JobStatus_JOB_STATUS_COMPLETED
 	}
@@ -104,8 +108,9 @@ func (e *Executor) ApplyAttemptProgress(ctx context.Context, jobID int64, progre
 	return nil
 }
 
-// recordAttemptResult publishes the ended operation and its reason together. Preparation and Scan
-// failures are terminal; Archive and Restore Media failures return to their pre-operation state.
+// recordAttemptResult publishes the ended operation and its reason together. Preparation failures,
+// a Scan's read included, are terminal; Archive and Restore Media failures and a failed Media Scan
+// apply return to their pre-operation state.
 func (e *Executor) recordAttemptResult(
 	ctx context.Context, jobID int64, runner Runner, failure error, failureState entity.JobStatus,
 ) {

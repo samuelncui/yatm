@@ -12,8 +12,10 @@ import (
 
 	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/executor"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 )
 
 type endpointReadSession struct {
@@ -24,6 +26,14 @@ type endpointReadSession struct {
 func (*endpointReadSession) Capabilities() mediapkg.Capabilities {
 	return mediapkg.Capabilities{Read: mediapkg.AccessSequential}
 }
+
+func (*endpointReadSession) ReadOrder(ctx context.Context) (mediapkg.ReadOrderProvider, string, error) {
+	return mediapkg.RandomAccessOrder{}.ReadOrder(ctx)
+}
+
+func (*endpointReadSession) ReadOrderPlanned(entity.TapeReadOrder, string) {}
+
+func (*endpointReadSession) OrderKey(mediapkg.ReadRequest) ([]byte, error) { return nil, nil }
 
 func (s *endpointReadSession) Source(mediapkg.ReadRequest) (mediapkg.SourceRef, error) {
 	return mediapkg.SourceRef{Content: s.source}, nil
@@ -98,7 +108,7 @@ func TestRestoreEndpointFailureCannotPublishOrAdoptOutput(t *testing.T) {
 			transfer := func() error {
 				// Drive the same pager, ACP stream and result writer as a Media attempt.
 				buffer := startTestBuffer(t, runner)
-				items := &copyItems{runner: runner, mediaID: candidate.MediaID, session: session, batch: 1}
+				items := &copyItems{failures: new(executor.ReadFailures), runner: runner, mediaID: candidate.MediaID, session: session, batch: 1}
 				engine, err := acp.NewStream(ctx, buffer.onResults, acp.WithHashPolicy(acp.HashReadRefresh),
 					acp.Overwrite(true), acp.SetFromDevice(mediapkg.DeviceOptions(session.Capabilities().Read)...))
 				require.NoError(t, err)
@@ -111,12 +121,12 @@ func TestRestoreEndpointFailureCannotPublishOrAdoptOutput(t *testing.T) {
 			require.ErrorIs(t, err, os.ErrNotExist)
 			var output File
 			require.NoError(t, runner.db.First(&output, candidate.ItemID).Error)
-			require.False(t, output.Ready)
-			require.False(t, output.Completed)
+			require.False(t, output.staged())
+			require.False(t, output.ResultCompleted)
 			var stored Copy
 			require.NoError(t, runner.db.First(&stored, candidate.ID).Error)
 			require.Equal(t, entity.CopyStatus_COPY_STATUS_PENDING, stored.Status)
-			require.Equal(t, entity.PositionHealth_POSITION_HEALTH_UNKNOWN, stored.Health)
+			require.Equal(t, entity.PositionHealth_POSITION_HEALTH_UNSPECIFIED, stored.HealthDetail.GetStatus())
 			require.EqualValues(t, 1, source.opens.Load())
 			if boundary != "open" && boundary != "stopped lane" {
 				require.EqualValues(t, 1, source.closes.Load())
@@ -130,8 +140,44 @@ func TestRestoreEndpointFailureCannotPublishOrAdoptOutput(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, content, actual)
 			require.NoError(t, runner.db.First(&output, candidate.ItemID).Error)
-			require.True(t, output.Ready)
-			require.False(t, output.Completed, "Media finalization still owns Library publication")
+			require.True(t, output.staged())
+			require.False(t, output.ResultCompleted, "Media finalization still owns Library publication")
 		})
+	}
+}
+
+func TestRestoreReadsEmptyFileForItsArchivedMetadata(t *testing.T) {
+	// A tar member carries an empty file's xattrs only on the Media, so Restore reads the member like
+	// any other file and applies its archived mode, mtime and raw empty/binary attributes.
+	ctx := context.Background()
+	runner, _, candidates := setupVolumeRestore(t, "empty-metadata", map[string][]byte{"empty.txt": {}})
+	candidate := candidates[0]
+	metadataPath := filepath.Join(t.TempDir(), "metadata")
+	require.NoError(t, os.WriteFile(metadataPath, nil, 0o640))
+	info, err := os.Stat(metadataPath)
+	require.NoError(t, err)
+	attrs := map[string][]byte{"user.empty": {}, "user.binary": {0, '\n', 255}}
+	source := &restoreContentSource{info: info, attrs: attrs}
+	session := &endpointReadSession{source: source}
+
+	buffer := startTestBuffer(t, runner)
+	items := &copyItems{failures: new(executor.ReadFailures), runner: runner, mediaID: candidate.MediaID, session: session, batch: 1}
+	engine, err := acp.NewStream(ctx, buffer.onResults, acp.WithHashPolicy(acp.HashReadRefresh),
+		acp.Overwrite(true), acp.SetFromDevice(mediapkg.DeviceOptions(session.Capabilities().Read)...))
+	require.NoError(t, err)
+	require.NoError(t, errors.Join(items.consume(ctx, engine), buffer.Close()))
+	require.EqualValues(t, 1, source.opens.Load(), "the empty file is read through its Media")
+
+	target := runner.restoreTarget(candidate.TargetPath)
+	stat, err := os.Stat(target)
+	require.NoError(t, err)
+	require.Zero(t, stat.Size())
+	require.Equal(t, fs.FileMode(candidate.Mode)&restoredModeBits, stat.Mode().Perm()&restoredModeBits)
+	require.Equal(t, candidate.MtimeNS, stat.ModTime().UnixNano())
+	for name, want := range attrs {
+		value := make([]byte, 16)
+		n, err := unix.Getxattr(target, name, value)
+		require.NoError(t, err, name)
+		require.Equal(t, want, append([]byte{}, value[:n]...), name)
 	}
 }

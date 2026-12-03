@@ -6,6 +6,9 @@ import { JobCreationLoader, readCreationEntries } from "@/components/job-creatio
 import type { InitialScan } from "@/components/scan-input";
 import { useLatestCreation } from "@/components/latest-creation";
 import { lastScan } from "@/components/scan-preferences";
+import { ScanSignaturePolicy } from "@/entity";
+import type { TapeReadInput } from "@/components/scan-tape-read";
+import { deviceKey, specDevice } from "@/components/scan-device-select";
 
 const loadCreation = async (id: bigint, signal: AbortSignal): Promise<InitialScan> => {
   const { request, unavailableReason } = await scanJobCli.getCreation({ id, latest: false }, { abort: signal }).response;
@@ -13,22 +16,31 @@ const loadCreation = async (id: bigint, signal: AbortSignal): Promise<InitialSca
   if (!request?.spec) throw new Error(unavailableReason || "The original Scan inputs are unavailable. Choose the sources and options again.");
   const spec = request.spec;
   const entries = await readCreationEntries(spec.selections, [], signal);
+  const device = specDevice(spec);
+  // The recorded request never carries the key, so the user enters it again.
+  const tape = spec.target?.profile?.kind.oneofKind === "tape" ? spec.target.profile.kind.tape : undefined;
+  const tapeRead: TapeReadInput | undefined =
+    tape?.format.oneofKind === "tar"
+      ? { format: "tar_pax_v1", options: { ...tape.format.tar }, key: "" }
+      : tape?.format.oneofKind === "ltfs"
+        ? { format: "ltfs_v1", options: {}, key: "" }
+        : undefined;
   return {
-    target:
-      spec.mediaId > 0n
-        ? { kind: "media", id: String(spec.mediaId) }
-        : {
-            kind: "files",
-            entries: entries.map((entry) => ({
-              selection: entry.selection!,
-              name: entry.name,
-              path: entry.path,
-              isDir: entry.isDir,
-              unavailableReason: entry.unavailableReason,
-            })),
-          },
+    target: device
+      ? { kind: "device", id: deviceKey(device) }
+      : {
+          kind: "files",
+          entries: entries.map((entry) => ({
+            selection: entry.selection!,
+            name: entry.name,
+            path: entry.path,
+            isDir: entry.isDir,
+            unavailableReason: entry.unavailableReason,
+          })),
+        },
     options: {
-      signaturePolicy: spec.signaturePolicy,
+      // A Tape or Disc Scan takes no signature policy; another source starts from the default.
+      signaturePolicy: spec.signaturePolicy || ScanSignaturePolicy.FILL_MISSING,
       resultPolicy: spec.resultPolicy,
       previewPolicy: spec.previewPolicy,
       // A Job created before this choice existed wrote the cache.
@@ -38,6 +50,8 @@ const loadCreation = async (id: bigint, signal: AbortSignal): Promise<InitialSca
     error: "",
     priority: request.priority,
     creationReason: unavailableReason,
+    tapeRead,
+    scriptGroup: spec.target?.scriptGroup,
   };
 };
 

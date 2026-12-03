@@ -14,6 +14,20 @@ import (
 	"gorm.io/gorm"
 )
 
+// testSignature is the version-1 signature of content with the given hash and size.
+func testSignature(hash []byte, size int64) []byte {
+	signature, err := entity.NewFileSignature(hash, size)
+	if err != nil {
+		panic(err)
+	}
+	return signature
+}
+
+func contentHash(content string) []byte {
+	sum := sha256.Sum256([]byte(content))
+	return sum[:]
+}
+
 func policyFileSelection(id int64) *entity.FileSelection {
 	return &entity.FileSelection{Target: &entity.FileSelection_Library{Library: &entity.LibrarySelection{FileId: id}},
 		Scope: entity.FileScope_FILE_SCOPE_ALL}
@@ -30,12 +44,11 @@ func archivePolicyVersion(t *testing.T, db *gorm.DB, lib *library.Library, media
 		require.NoError(t, err)
 		media = stored
 	}
-	hash := sha256.Sum256([]byte(content))
-	version := &library.FileVersion{FileID: file.ID, Signature: []byte(content), Hash: hash[:],
+	version := &library.FileVersion{FileID: file.ID, Signature: testSignature(contentHash(content), int64(len(content))),
 		Size: int64(len(content)), Mode: 0644, FirstArchivedAtNS: &archivedAt, LastArchivedAtNS: &archivedAt}
 	require.NoError(t, db.Create(version).Error)
 	require.NoError(t, db.Create(&library.Position{MediaID: media.ID, Path: content + ".txt",
-		Signature: version.Signature, Hash: version.Hash, Size: version.Size, Mode: version.Mode}).Error)
+		Signature: version.Signature, FileDetail: &entity.PositionFile{Mode: version.Mode}, Size: version.Size}).Error)
 	return media, version
 }
 
@@ -62,7 +75,7 @@ func TestRestoreTimePolicyFreezesVersionBeforeRetry(t *testing.T) {
 		Destination: &entity.RestoreDestination{LocationId: 1}, VersionPolicy: &entity.RestoreVersionPolicy{BeforeAtNs: &cutoff}}
 
 	// Review and indexing use the same version policy and count overlapping roots once.
-	estimate, err := exe.InspectSelections(ctx, &entity.SelectionInspection{Restore: true,
+	estimate, err := exe.Lib().InspectSelection(ctx, &entity.SelectionInspection{Restore: true,
 		Selections: spec.Selections, VersionPolicy: spec.VersionPolicy})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, estimate.FileCount)
@@ -81,7 +94,7 @@ func TestRestoreTimePolicyFreezesVersionBeforeRetry(t *testing.T) {
 
 	// Later-discovered evidence changes a fresh estimate but never a manifest already frozen for this Job.
 	_, middle := archivePolicyVersion(t, db, lib, media, file, "middle", 150)
-	estimate, err = exe.InspectSelections(ctx, &entity.SelectionInspection{Restore: true,
+	estimate, err = exe.Lib().InspectSelection(ctx, &entity.SelectionInspection{Restore: true,
 		Selections: spec.Selections, VersionPolicy: spec.VersionPolicy})
 	require.NoError(t, err)
 	require.Equal(t, middle.ID, estimate.ResolvedVersions[0].Version.Id)
@@ -178,7 +191,7 @@ func TestRestoreLocationSelectionUsesCatalogHistoryAndExplicitOverrides(t *testi
 	exe, lib, db := setupTestExecutorWithLibraryDB(t)
 	source := &library.Location{Name: "Offline original", ExecutorID: "local", RootPath: filepath.Join(exe.Paths().Source, "offline")}
 	require.NoError(t, lib.CreateLocation(ctx, source))
-	source, err := lib.PublishAnalyzed(ctx, source.ID, 1,
+	source, err := lib.PublishAnalyzed(ctx, source.ID,
 		func(_ context.Context, yield func(*library.ObservedEntry) error) error {
 			return yield(&library.ObservedEntry{Path: "report.txt", Size: 5, Mode: 0644, MtimeNS: 1})
 		}, nil)
@@ -196,7 +209,7 @@ func TestRestoreLocationSelectionUsesCatalogHistoryAndExplicitOverrides(t *testi
 	}
 
 	// The estimate and manifest resolve the same retained association without opening the missing source.
-	estimate, err := exe.InspectSelections(ctx, &entity.SelectionInspection{Restore: true,
+	estimate, err := exe.Lib().InspectSelection(ctx, &entity.SelectionInspection{Restore: true,
 		Selections: selections, VersionPolicy: &entity.RestoreVersionPolicy{BeforeAtNs: &cutoff}})
 	require.NoError(t, err)
 	require.NoDirExists(t, source.RootPath)
@@ -232,7 +245,7 @@ func TestRestorePolicyPartialSkipKeepsMatchingFiles(t *testing.T) {
 		Destination: &entity.RestoreDestination{LocationId: 1}}
 
 	// Explicit consent omits only the unmatched file, preserving the eligible content and frozen counts.
-	estimate, err := exe.InspectSelections(ctx, &entity.SelectionInspection{Restore: true,
+	estimate, err := exe.Lib().InspectSelection(ctx, &entity.SelectionInspection{Restore: true,
 		Selections: spec.Selections, VersionPolicy: spec.VersionPolicy, SkipUnmatchedVersions: true})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, estimate.FileCount)

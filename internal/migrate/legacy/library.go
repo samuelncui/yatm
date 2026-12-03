@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/dataformat"
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"gorm.io/gorm"
@@ -60,7 +59,6 @@ type stagedLibraryFile struct {
 	ParentID    int64           `gorm:"index:idx_files_parent_name,unique"`
 	Name        string          `gorm:"type:varchar(256);index:idx_files_parent_name,unique"`
 	Kind        entity.FileKind `gorm:"not null"`
-	CreatedAtNS int64           `gorm:"not null"`
 	UpdatedAtNS int64           `gorm:"not null"`
 	Mode        uint32
 	MtimeNS     int64
@@ -94,27 +92,12 @@ type stagedLibraryMedia struct {
 
 func (stagedLibraryMedia) TableName() string { return "media_staging" }
 
+// stagedLibraryPosition is the current Position row with the legacy File link and content hash, which
+// reconciliation reads and finishLibraryStaging drops. Every migrated copy is healthy.
 type stagedLibraryPosition struct {
-	ID        int64  `gorm:"primaryKey;autoIncrement"`
-	FileID    int64  `gorm:"index:idx_positions_file_id"`
-	Signature []byte `gorm:"type:varbinary(256);index:idx_positions_signature"`
-	MediaID   int64  `gorm:"index:idx_positions_media_parent,priority:1;index:idx_positions_media_files,priority:1"`
-	Path      string `gorm:"type:varchar(4096);index:idx_positions_media_parent,priority:3,length:380"`
-
-	ParentPath string `gorm:"type:varchar(4096);index:idx_positions_media_parent,priority:2,length:380"`
-	IsDir      bool   `gorm:"not null;default:false;index:idx_positions_media_files,priority:2"`
-
-	Mode        uint32
-	MtimeNS     int64
-	WrittenAtNS int64 `gorm:"index:idx_positions_media_files,priority:3"`
-	Size        int64
-	Hash        []byte                `gorm:"type:varbinary(32)"`
-	Health      entity.PositionHealth `gorm:"not null;default:1;index:idx_positions_health"`
-	CheckedAtNS int64
-	HealthJobID int64
-
-	StorageOrder    []byte                  `gorm:"type:varbinary(32);not null;default:''"`
-	StorageMetadata *entity.StorageMetadata `gorm:"type:bytes;size:16777215"`
+	library.Position
+	FileID int64  `gorm:"index:idx_positions_file_id"`
+	Hash   []byte `gorm:"type:varbinary(32)"`
 }
 
 func (stagedLibraryPosition) TableName() string { return "positions_staging" }
@@ -283,7 +266,6 @@ func indexLibraryTape(
 			}
 
 			result := tx.Model(position).Updates(map[string]any{
-				"storage_order":    entry.Storage.Order,
 				"storage_metadata": entry.Storage.Metadata,
 			})
 			if result.Error != nil {
@@ -339,14 +321,6 @@ func indexLibraryTape(
 		if err := tx.Model(tape).Update("written_bytes", written).Error; err != nil {
 			return fmt.Errorf("update migrated Tape bytes failed, barcode=%q, %w", tape.Identity, err)
 		}
-		profile := tape.Profile.GetTape()
-		if profile == nil {
-			return fmt.Errorf("migrated Tape profile is invalid, barcode=%q", tape.Identity)
-		}
-		profile.Format = library.TapeFormatLTFSV1
-		if err := tx.Model(tape).Update("profile", tape.Profile).Error; err != nil {
-			return fmt.Errorf("update migrated Tape format failed, barcode=%q, %w", tape.Identity, err)
-		}
 		return nil
 	}); err != nil {
 		return 0, nil, err
@@ -401,13 +375,7 @@ func rebuildStagedTapePositionIndex(ctx context.Context, db *gorm.DB, tapeID int
 		}
 
 		yield := func(position *library.Position) error {
-			positions = append(positions, &stagedLibraryPosition{
-				ID: position.ID, MediaID: position.MediaID, Path: position.Path,
-				ParentPath: position.ParentPath, IsDir: position.IsDir,
-				Mode: position.Mode, MtimeNS: position.MtimeNS, WrittenAtNS: position.WrittenAtNS,
-				Size: position.Size, Hash: position.Hash, StorageOrder: position.StorageOrder,
-				StorageMetadata: position.StorageMetadata,
-			})
+			positions = append(positions, &stagedLibraryPosition{Position: *position})
 			if len(positions) == cap(positions) {
 				return flush()
 			}
@@ -434,13 +402,7 @@ func rebuildStagedTapePositionIndex(ctx context.Context, db *gorm.DB, tapeID int
 					return nil
 				}
 				for _, file := range files {
-					if err := emit(&library.Position{
-						ID: file.ID, MediaID: file.MediaID, Path: file.Path,
-						ParentPath: file.ParentPath, IsDir: file.IsDir,
-						Mode: file.Mode, MtimeNS: file.MtimeNS, WrittenAtNS: file.WrittenAtNS,
-						Size: file.Size, Hash: file.Hash, StorageOrder: file.StorageOrder,
-						StorageMetadata: file.StorageMetadata,
-					}); err != nil {
+					if err := emit(&file.Position); err != nil {
 						return err
 					}
 					cursorPath = file.Path
@@ -482,7 +444,7 @@ func copyLibraryFiles(ctx context.Context, db *gorm.DB) (int, error) {
 			if len(file.Name) > entity.MaxNameBytes {
 				return 0, fmt.Errorf("legacy File %d name exceeds %d bytes, name=%q", file.ID, entity.MaxNameBytes, file.Name)
 			}
-			mtimeNS, err := dataformat.Nanoseconds(file.ModTime)
+			mtimeNS, err := entity.Nanoseconds(file.ModTime)
 			if err != nil {
 				return 0, fmt.Errorf("convert legacy File %d mtime failed, %w", file.ID, err)
 			}
@@ -490,9 +452,14 @@ func copyLibraryFiles(ctx context.Context, db *gorm.DB) (int, error) {
 			if os.FileMode(file.Mode).IsDir() {
 				kind = entity.FileKind_FILE_KIND_DIRECTORY
 			}
+			if file.ID == library.TrashFileID {
+				file.Name = library.TrashName
+			} else if file.ParentID == 0 && file.Name == library.TrashName {
+				return 0, fmt.Errorf("legacy File %d is named %q at the Library root, a name reserved for Trash; rename it in the legacy Library first", file.ID, library.TrashName)
+			}
 			rows = append(rows, &stagedLibraryFile{
 				ID: file.ID, ParentID: file.ParentID, Name: file.Name, Mode: file.Mode,
-				Kind: kind, CreatedAtNS: mtimeNS, UpdatedAtNS: mtimeNS,
+				Kind: kind, UpdatedAtNS: mtimeNS,
 				MtimeNS: mtimeNS, Hash: file.Hash, Size: file.Size, Signature: file.Signature,
 			})
 		}
@@ -523,12 +490,12 @@ func copyLibraryTapes(ctx context.Context, db *gorm.DB) (int, error) {
 		// Reject any out-of-range instant before it can wrap into a different date.
 		rows := make([]*stagedLibraryMedia, 0, len(source))
 		for _, tape := range source {
-			createdAtNS, err := dataformat.Nanoseconds(tape.CreateTime)
+			createdAtNS, err := entity.Nanoseconds(tape.CreateTime)
 			if err != nil {
 				return 0, fmt.Errorf("convert legacy Tape %d creation time failed, %w", tape.ID, err)
 			}
 			// Barcodes that differ only by case or spacing would collide as one Tape identity.
-			identity := library.NormalizeMediaIdentity(entity.MediaKind_MEDIA_KIND_TAPE, tape.Barcode)
+			identity := entity.NormalizeMediaIdentity(entity.MediaKind_MEDIA_KIND_TAPE, tape.Barcode)
 			if previous, ok := barcodes[identity]; ok {
 				return 0, fmt.Errorf("legacy Tapes %q and %q both normalize to barcode %s; rename one in the legacy Library before migrating", previous, tape.Barcode, identity)
 			}
@@ -536,9 +503,7 @@ func copyLibraryTapes(ctx context.Context, db *gorm.DB) (int, error) {
 			rows = append(rows, &stagedLibraryMedia{
 				ID: tape.ID, Kind: entity.MediaKind_MEDIA_KIND_TAPE,
 				Identity: identity,
-				Name:     tape.Name, Profile: (&entity.TapeMediaProfile{
-					Encryption: tape.Encryption, Format: library.TapeFormatLTFSV0,
-				}).Pack(),
+				Name:     tape.Name, Profile: entity.NewTapeProfile(nil, tape.Encryption),
 				CreatedAtNS:   createdAtNS,
 				CapacityBytes: tape.CapacityBytes, WrittenBytes: tape.WritenBytes,
 			})
@@ -571,18 +536,20 @@ func copyLibraryPositions(ctx context.Context, db *gorm.DB) error {
 			if err := entity.ValidateRelativePath(position.Path); err != nil {
 				return fmt.Errorf("convert legacy Position %d path failed, %w", position.ID, err)
 			}
-			mtimeNS, err := dataformat.Nanoseconds(position.ModTime)
+			mtimeNS, err := entity.Nanoseconds(position.ModTime)
 			if err != nil {
 				return fmt.Errorf("convert legacy Position %d mtime failed, %w", position.ID, err)
 			}
-			writtenAtNS, err := dataformat.Nanoseconds(position.WriteTime)
+			writtenAtNS, err := entity.Nanoseconds(position.WriteTime)
 			if err != nil {
 				return fmt.Errorf("convert legacy Position %d write time failed, %w", position.ID, err)
 			}
 			rows = append(rows, &stagedLibraryPosition{
-				ID: position.ID, FileID: position.FileID, MediaID: position.TapeID, Path: position.Path,
-				Mode: position.Mode, MtimeNS: mtimeNS, WrittenAtNS: writtenAtNS,
-				Size: position.Size, Hash: position.Hash, StorageOrder: []byte{},
+				Position: library.Position{
+					ID: position.ID, MediaID: position.TapeID, Path: position.Path, WrittenAtNS: writtenAtNS,
+					Size: position.Size, FileDetail: &entity.PositionFile{Mode: position.Mode, MtimeNs: mtimeNS},
+				},
+				FileID: position.FileID, Hash: position.Hash,
 			})
 		}
 		if err := db.WithContext(ctx).CreateInBatches(rows, 256).Error; err != nil {

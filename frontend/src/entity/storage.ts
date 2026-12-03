@@ -45,7 +45,8 @@ export interface LtfsMetadata {
     extents: LtfsExtent[];
 }
 /**
- * Addressing uses a device logical object plus its byte offset, never a tar block number.
+ * A device logical object plus a byte offset inside it, never a tar block number. Read planning
+ * computes these at use; no stored record holds one.
  *
  * @generated from protobuf message yatm.v1.TapeBytePosition
  */
@@ -64,6 +65,8 @@ export interface TapeBytePosition {
     offsetBytes: number;
 }
 /**
+ * A tar member's bytes on Tape, counted from the beginning of partition zero.
+ *
  * @generated from protobuf message yatm.v1.TarMetadata
  */
 export interface TarMetadata {
@@ -72,19 +75,18 @@ export interface TarMetadata {
      */
     tapeFile: bigint;
     /**
-     * @generated from protobuf field: uint64 header_offset_bytes = 2
-     */
-    headerOffsetBytes: bigint;
-    /**
-     * Exact, reload-stable anchors are present together only when established by the provider.
+     * The member's first byte: its header chain in plain tar, its first frame in a compressed Tape file.
      *
-     * @generated from protobuf field: optional yatm.v1.TapeBytePosition header = 3
+     * @generated from protobuf field: uint64 offset_bytes = 5
      */
-    header?: TapeBytePosition;
+    offsetBytes: bigint;
     /**
-     * @generated from protobuf field: optional yatm.v1.TapeBytePosition end = 4
+     * The member's exclusive end: after its payload padding in plain tar, after its last frame in a
+     * compressed Tape file.
+     *
+     * @generated from protobuf field: uint64 end_offset_bytes = 6
      */
-    end?: TapeBytePosition;
+    endOffsetBytes: bigint;
 }
 /**
  * @generated from protobuf message yatm.v1.StorageMetadata
@@ -108,6 +110,20 @@ export interface StorageMetadata {
     } | {
         oneofKind: undefined;
     };
+    /**
+     * The algorithm YATM compressed the copy with, "zstd" or "lz4"; empty means it is stored as is.
+     * Volume and Disc copies carry only this part.
+     *
+     * @generated from protobuf field: string compression = 3
+     */
+    compression: string;
+    /**
+     * The signature of the bytes the compressed copy occupies on Media, in the Library's file signature
+     * format; empty when the copy is stored as is or its stored bytes were never hashed.
+     *
+     * @generated from protobuf field: bytes stored_signature = 4
+     */
+    storedSignature: Uint8Array;
 }
 /**
  * @generated from protobuf message yatm.v1.StoragePosition
@@ -316,15 +332,15 @@ class TarMetadata$Type extends MessageType<TarMetadata> {
     constructor() {
         super("yatm.v1.TarMetadata", [
             { no: 1, name: "tape_file", kind: "scalar", T: 4 /*ScalarType.UINT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 2, name: "header_offset_bytes", kind: "scalar", T: 4 /*ScalarType.UINT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 3, name: "header", kind: "message", T: () => TapeBytePosition },
-            { no: 4, name: "end", kind: "message", T: () => TapeBytePosition }
+            { no: 5, name: "offset_bytes", kind: "scalar", T: 4 /*ScalarType.UINT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 6, name: "end_offset_bytes", kind: "scalar", T: 4 /*ScalarType.UINT64*/, L: 0 /*LongType.BIGINT*/ }
         ]);
     }
     create(value?: PartialMessage<TarMetadata>): TarMetadata {
         const message = globalThis.Object.create((this.messagePrototype!));
         message.tapeFile = 0n;
-        message.headerOffsetBytes = 0n;
+        message.offsetBytes = 0n;
+        message.endOffsetBytes = 0n;
         if (value !== undefined)
             reflectionMergePartial<TarMetadata>(this, message, value);
         return message;
@@ -337,14 +353,11 @@ class TarMetadata$Type extends MessageType<TarMetadata> {
                 case /* uint64 tape_file */ 1:
                     message.tapeFile = reader.uint64().toBigInt();
                     break;
-                case /* uint64 header_offset_bytes */ 2:
-                    message.headerOffsetBytes = reader.uint64().toBigInt();
+                case /* uint64 offset_bytes */ 5:
+                    message.offsetBytes = reader.uint64().toBigInt();
                     break;
-                case /* optional yatm.v1.TapeBytePosition header */ 3:
-                    message.header = TapeBytePosition.internalBinaryRead(reader, reader.uint32(), options, message.header);
-                    break;
-                case /* optional yatm.v1.TapeBytePosition end */ 4:
-                    message.end = TapeBytePosition.internalBinaryRead(reader, reader.uint32(), options, message.end);
+                case /* uint64 end_offset_bytes */ 6:
+                    message.endOffsetBytes = reader.uint64().toBigInt();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -361,15 +374,12 @@ class TarMetadata$Type extends MessageType<TarMetadata> {
         /* uint64 tape_file = 1; */
         if (message.tapeFile !== 0n)
             writer.tag(1, WireType.Varint).uint64(message.tapeFile);
-        /* uint64 header_offset_bytes = 2; */
-        if (message.headerOffsetBytes !== 0n)
-            writer.tag(2, WireType.Varint).uint64(message.headerOffsetBytes);
-        /* optional yatm.v1.TapeBytePosition header = 3; */
-        if (message.header)
-            TapeBytePosition.internalBinaryWrite(message.header, writer.tag(3, WireType.LengthDelimited).fork(), options).join();
-        /* optional yatm.v1.TapeBytePosition end = 4; */
-        if (message.end)
-            TapeBytePosition.internalBinaryWrite(message.end, writer.tag(4, WireType.LengthDelimited).fork(), options).join();
+        /* uint64 offset_bytes = 5; */
+        if (message.offsetBytes !== 0n)
+            writer.tag(5, WireType.Varint).uint64(message.offsetBytes);
+        /* uint64 end_offset_bytes = 6; */
+        if (message.endOffsetBytes !== 0n)
+            writer.tag(6, WireType.Varint).uint64(message.endOffsetBytes);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -385,12 +395,16 @@ class StorageMetadata$Type extends MessageType<StorageMetadata> {
     constructor() {
         super("yatm.v1.StorageMetadata", [
             { no: 1, name: "ltfs", kind: "message", oneof: "backend", T: () => LtfsMetadata },
-            { no: 2, name: "tar", kind: "message", oneof: "backend", T: () => TarMetadata }
+            { no: 2, name: "tar", kind: "message", oneof: "backend", T: () => TarMetadata },
+            { no: 3, name: "compression", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 4, name: "stored_signature", kind: "scalar", T: 12 /*ScalarType.BYTES*/ }
         ]);
     }
     create(value?: PartialMessage<StorageMetadata>): StorageMetadata {
         const message = globalThis.Object.create((this.messagePrototype!));
         message.backend = { oneofKind: undefined };
+        message.compression = "";
+        message.storedSignature = new Uint8Array(0);
         if (value !== undefined)
             reflectionMergePartial<StorageMetadata>(this, message, value);
         return message;
@@ -412,6 +426,12 @@ class StorageMetadata$Type extends MessageType<StorageMetadata> {
                         tar: TarMetadata.internalBinaryRead(reader, reader.uint32(), options, (message.backend as any).tar)
                     };
                     break;
+                case /* string compression */ 3:
+                    message.compression = reader.string();
+                    break;
+                case /* bytes stored_signature */ 4:
+                    message.storedSignature = reader.bytes();
+                    break;
                 default:
                     let u = options.readUnknownField;
                     if (u === "throw")
@@ -430,6 +450,12 @@ class StorageMetadata$Type extends MessageType<StorageMetadata> {
         /* yatm.v1.TarMetadata tar = 2; */
         if (message.backend.oneofKind === "tar")
             TarMetadata.internalBinaryWrite(message.backend.tar, writer.tag(2, WireType.LengthDelimited).fork(), options).join();
+        /* string compression = 3; */
+        if (message.compression !== "")
+            writer.tag(3, WireType.LengthDelimited).string(message.compression);
+        /* bytes stored_signature = 4; */
+        if (message.storedSignature.length)
+            writer.tag(4, WireType.LengthDelimited).bytes(message.storedSignature);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);

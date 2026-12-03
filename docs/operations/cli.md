@@ -17,9 +17,9 @@ surface rules.
 
 Connection settings are global flags or their `YATM_*` environment variables:
 `--server`, `--timeout` (`0` removes the deadline; commands that inspect a Tape device, such as
-`media inspect tape`, `tape device inspect` and `archive write tape`, allow at least 10 minutes because
+`media inspect tape`, `device inspect` and `archive write tape`, allow at least 10 minutes because
 the device-information script may load the cartridge), `--basic-user` and
-`--basic-password-file`. Registered Location paths, Volume mount points and Tape
+`--basic-password-file`. Registered Location paths, Hard disk and Tape
 devices are paths on the server; `--input`, `--output` and `--basic-password-file` are
 paths on the machine running the agent.
 
@@ -70,33 +70,28 @@ there is none. The web forms start a new Job's options from that Job. The CLI ne
 itself: `create` commands use only their flags and the documented defaults, so read the latest Job
 and pass the options you want to repeat.
 
-`identical groups` and `identical members` include a disposable `result_id` in their first
-reply. Later pages require `--result ID` with the returned cursor; an unavailable ID
-fails and requires a new Find instead of silently repeating the complete search.
-`identical find` returns the same kind of ID
-and both row counts for `identical rows --result ID --offset N`; `identical positions`
-locates File IDs within both hidden-file projections, and `identical close` releases the
+`identical find` returns a disposable `result_id` and both row counts for `identical rows --result ID --offset N`.
+A group header row carries the group ID and fingerprint that `identical merge` and `identical keep` take.
+An unavailable result fails and requires a new Find instead of silently repeating the complete search;
+`identical positions` locates File IDs within both hidden-file projections, and `identical close` releases the
 result. An idle result expires after 30 minutes and does not survive a service restart;
 run Find again if it is unavailable. Row pages default to 100 and accept at most 200
-rows; group and member CLI pages default to 20. `identical rows` and `identical positions`
+rows. `identical rows` and `identical positions`
 accept the same `--sort-key file-id|name|size` and `--order asc|desc`. The default
 is size descending, as in the Web tool; File ID and name start ascending when selected.
 Row pages and position lookups use the same requested order under the
 [Library sorting contract](../architecture/library.md#identical-file-tools). These reads never scan or hash physical files.
 
-`job log` reads a raw bounded byte page and returns JSON with text in `logs`
-and the next byte offset as a decimal string in `offset`. Follow that returned offset, not
-the text's character count; an empty `logs` ends the read. This CLI representation does not
-Base64-encode the log, although the underlying RPC uses a protobuf bytes field. JSON text can
-replace invalid UTF-8, including a character split by a byte-page boundary; preserve the original
-Job bundle's `job.log` when exact bytes are required.
 `job log-lines` reads a line page from the tail or a
 returned byte cursor, toward older or newer content, with optional exact `--level` and
 case-insensitive `--query` filters. The server owns page limits; the CLI supplies no limit.
 An empty filtered page can still advance its cursor, so use the returned `has_older` and
 `has_newer` flags to continue.
 Continuation fragments can appear as context when their line start lies outside the
-bounded read, even if that fragment does not establish a filter match.
+bounded read, even if that fragment does not establish a filter match. Preserve the original
+Job bundle's `job.log` when exact bytes are required.
+`job list` pages newest first: `--before-id` with the oldest ID of the previous page reads the
+next page, and `--snapshot-revision` freezes the catalog revision across pages.
 
 `library export` retains streamed delivery. Reported HTTP or transport failures return nonzero;
 named-file output is published only after the response is received and the file is closed. The CLI
@@ -178,9 +173,9 @@ same command without `--dryrun` performs the resolved work.
 
 `archive create`, `scan create`, `scan media`, `analyze create` and `preview create` write the
 signature cache onto files they read unless `--no-signature-cache` records the Job's choice not to.
-`restore create` records its two sides separately: `--no-source-signature-cache` for the Media files
-it reads (use it to read an LTFS Tape without rewriting its Index) and `--no-target-signature-cache`
-for restored files.
+`restore create` records its two sides separately: `--no-source-signature-cache` for the Volume
+files it reads (a Restore never changes an LTFS or tar Tape or a Disc) and
+`--no-target-signature-cache` for restored files.
 Omitting the flag sends no choice, and the server writes the cache. The
 [Jobs guide](jobs.md#scan-signatures-and-previews) explains the cache.
 
@@ -196,23 +191,69 @@ skipped.
 - `settings general` reads the GENERAL group; `--confirm-remove`, `--skip-add-entries-confirmation`
   and `--skip-add-media-confirmation` (each `true` or `false`) update only the named fields.
   `settings library --include-files-without-versions` does the same for the Library group.
+- `settings compression` reads the COMPRESSION group; `--excluded-extensions` and `--only-extensions`
+  take a comma-separated list (an empty value sets an empty list) and `--reset-excluded-extensions` and
+  `--reset-only-extensions` return a list to its built-in value. Only the named lists change, and a list
+  is either set or reset in one call.
 - `settings devices` reads the typed DEVICE group, and `--device-json FILE` replaces the Device
   settings without device access. [Device settings](devices.md#save-device-settings) and
   [Auto read order](read-order.md) explain the fields and give JSON examples.
-- `archive write tape format` resolves the selected device's defaults at this Media operation.
+- `archive write tape format` sends concrete values: omitted `--format`, `--record-mode` and
+  `--record-bytes` are copied from the selected device's saved settings, or from the built-in
+  values (`tar_pax_v1`, variable records of 524288 bytes), and read the Device settings once.
   `--format ltfs_v1|tar_pax_v1`, `--record-mode` and `--record-bytes` override them as
-  [Tar write options](devices.md#tar-write-options) describe; tar always writes with drive
+  [Tar Format](devices.md#tar-format) describe; tar always writes with drive
   compression off; LTFS rejects tar options. `--barcode` is normalized to six uppercase letters or digits
-  and requires an exact `--confirm-format`. Registered Media and identity conflicts stop before
+  and requires an exact `--confirm-format`; `--name` is optional, and an empty name uses the barcode. Registered Media and identity conflicts stop before
   writing, and FORMAT erases the cartridge even when its cartridge memory barcode is empty.
 - `archive write tape append` uses the registered profile and rejects conflicting explicit options.
+- `archive write tape format`, `archive write tape append`, `archive write volume append`,
+  `archive write volume format` and `archive write disc` also send a concrete Compression choice, which applies to Tape FORMAT and
+  APPEND (LTFS and tar) and to every Volume and Disc write. `--compression on|off`,
+  `--compression-algorithm zstd|lz4`, `--compression-level fastest|default|better|best` and
+  `--compression-workers N` (1 to 256) override it; an omitted value is copied from the selected
+  Tape device's saved compression, else the built-in value, and on a Volume or Disc from the
+  built-in value with the switch off. The Device settings are read once, and only when a value is
+  omitted, sharing the read FORMAT already makes.
+- `archive write volume append JOB_ID --device DISK [--script-group GROUP] [--name NAME] [--expect-identity UUID]`
+  appends to the Volume on a Hard disk named by its `/dev/disk/by-id` path from `device list`. The server identifies
+  the disk, mounts it with the Script group (omitted, the group recommended for the disk's type, else the only
+  configured group) and unmounts it afterwards. A disk without a Library record gets one when the first publication
+  adds files, named by `--name` or by its filesystem identity; `--expect-identity` fails the write unless the disk
+  reports that filesystem UUID.
+- `archive write volume format JOB_ID --device DISK --confirm-format DISK [--script-group GROUP] [--name NAME]` erases the whole Hard disk and gives it a new filesystem with the Script group's `format` script (the group must list the disk's type and have a format script). `--confirm-format` must equal `--device` exactly, or the command stops with the safety code before any request; run `media inspect volume --device DISK` first to see the existing data it would erase. The server refuses a disk that is a storage-pool, RAID or LVM member, holds LUKS data, or whose filesystem is a registered Volume (delete its Media metadata first). The new filesystem UUID is the Volume's identity, and `--name` names its record (the identity when empty); a FORMAT that publishes no file registers no Media. `media inspect volume` prints the disk's existing data as `signatures`.
+- `restore run volume JOB_ID --device DISK
+  [--script-group GROUP]` restores from the Volume on a disk that holds a pending Volume of the Job.
 - For tar, both commands first send the write as the passive device inspection's
   [write target](../architecture/api.md#device-discovery) and submit only when the server answers
   it as writable; otherwise they exit with the safety code and the server's `write_detail`.
-- `restore run tape`, Tape `verify run` and `scan run` take `--device` and an optional `--media-id`
-  hint. Without a hint, the server identifies the Tape by its
-  cartridge memory barcode; a hint never bypasses physical verification.
-  [Load Tape for Restore or Scan](devices.md#load-tape-for-restore-or-scan) describes both options.
+- `archive write disc JOB_ID --device DEVICE [--name NAME]` burns a new Disc in a configured Disc
+  device; its name is its volume label (an ISO 9660 label of at most 32 bytes without control characters), and without `--name` it is named after its identity, the filesystem UUID the burn writes. The loaded disc must be blank, as reported by `scripts.disc_info`; YATM reads the pending
+  files from their originals (only compressed copies are staged in its work directory), burns them in one closed session with `scripts.disc_burn` and identifies
+  the burned disc with `scripts.disc_info`, which gives the Disc its identity, before it creates the Disc. A disc that is not blank stops before
+  anything is copied; a failed burn creates no Disc and leaves every file pending. Without `--read-back` or
+  `--no-read-back` the command sends the device's **Read back after burning** setting (on when
+  none is saved); either flag chooses for this burn; with
+  read-back, files that do not read back intact stay pending. The burn's Compression starts off with the
+  built-in values, as a Volume's does, and takes the `--compression on|off`, `--compression-algorithm`,
+  `--compression-level` and `--compression-workers` flags of the other write commands; a compressed copy is
+  named `name.yatm.zst` or `name.yatm.lz4`. A compressed burn needs user extended attributes on the
+  [work directory](devices.md#disc-devices) and stops with a message naming it when they are missing.
+- `restore run disc JOB_ID --device DEVICE` and `restore run tape JOB_ID --device DEVICE` name only the
+  drive; the loaded medium selects the pending Disc or Tape, and the server identifies a Tape with the
+  configured `readinfo` adapter, LTFS and tar alike.
+- `scan media --device DEVICE` reads the medium in a configured Tape or Disc drive, or the Volume on a
+  Hard disk named by its `/dev/disk/by-id` path (the kind comes from `device list`), with `--script-group
+  GROUP` to choose the group that mounts it; `--signature`, `--force-rehash` and `--script-group` apply only to a Hard
+  disk, since a Tape or Disc is read completely. A Tape the Library has no record of takes `--format`, and for
+  tar `--record-mode`, `--record-bytes` and `--key-file FILE` (or `-` for stdin), from its Media
+  profile in a retained Library export; an LTFS key is optional, and an LTFS Tape (`profile.tape.ltfs`) takes
+  `--format ltfs_v1`. The Scan waits in READY; `scan apply JOB_ID` applies its result,
+  with `--changed take|damaged`, `--likely-damaged take|damaged` and `--vanished remove|missing`
+  for each kind of change a recorded Volume's result holds, and `--unread keep|unreadable` for
+  the copies an incomplete read of any recorded medium did not reach. `scan create` scans Locations and
+  Library selections.
+  [Load Tape for Restore or Scan](devices.md#load-tape-for-restore-or-scan) describes the checks.
 - `calibration create --device DEVICE` creates and immediately runs a
   [Calibration](read-order.md#calibration) on the loaded cartridge, which needs its first two wraps written,
   without changing its data. Adding `--write-test-data` overwrites the loaded cartridge from the beginning of
@@ -224,11 +265,17 @@ skipped.
   `encryption_key_saved`, never the key. The Device's read order applies to each read attempt, and
   the Job log records the requested and effective order with any fallback reason.
 
-## Tape Device Diagnostics
+## Device Diagnostics
 
-`tape device list` prints every configured Tape entry with its busy status and detail; listing
-sends no SCSI commands. `tape device inspect --device DEVICE` explicitly requests passive diagnostics
-as protobuf JSON. Absent facts stay absent, and inspection never loads, positions or modifies the
-cartridge. `media inspect tape` is the separate cartridge identification operation; it uses the
-configured LTFS adapter and can load the cartridge. [Inspect a Device](devices.md#inspect-a-device)
+`device list` prints every configured Tape entry, then every configured Disc entry, then every Hard disk
+(when a Script group is configured), with its kind, busy status and detail, and the Script groups; a
+Hard disk also shows its state and capacity. Listing sends no hardware commands. `device inspect --device
+DEVICE` takes a Tape device only and explicitly requests passive diagnostics as protobuf JSON; inspect a
+loaded disc with `media inspect disc` and a Hard disk with `media inspect volume`. Absent facts stay absent, and inspection never loads,
+positions or modifies the cartridge. `media inspect tape` is the separate cartridge identification operation; it uses the
+configured LTFS adapter and can load the cartridge. `media inspect disc --device DEVICE` reads the
+loaded disc's facts and identity without mounting it and reports the matching Disc, if any. `media inspect volume
+--device DISK` does the same for a usable Hard disk, named by its `/dev/disk/by-id` path from `device list`, and
+also reports the `recommended_script_group` for the disk's type; a blank disk has an empty identity. The profile
+(type, serial number, label) of each reply is under `profile`. [Inspect a Device](devices.md#inspect-a-device)
 explains the reported fields.

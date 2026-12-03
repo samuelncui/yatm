@@ -29,9 +29,9 @@ func TestArchiveSelectionDeduplicatesBeforeCaptureAcrossBatches(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte("content"), 0644))
 		info, err := os.Stat(filepath.Join(root, name))
 		require.NoError(t, err)
-		entries = append(entries, &library.ObservedEntry{Path: name, Mode: uint32(info.Mode()), Size: info.Size(), MtimeNS: info.ModTime().UnixNano(), Hash: hash[:], Signature: []byte("opaque")})
+		entries = append(entries, &library.ObservedEntry{Path: name, Mode: uint32(info.Mode()), Size: info.Size(), MtimeNS: info.ModTime().UnixNano(), Signature: testSignature(hash[:], 7)})
 	}
-	_, err = exe.Lib().PublishAnalyzed(ctx, location.ID, 1, func(_ context.Context, yield func(*library.ObservedEntry) error) error {
+	_, err = exe.Lib().PublishAnalyzed(ctx, location.ID, func(_ context.Context, yield func(*library.ObservedEntry) error) error {
 		for _, entry := range entries {
 			if err := yield(entry); err != nil {
 				return err
@@ -79,13 +79,13 @@ func TestArchiveSelectionDeduplicatesBeforeCaptureAcrossBatches(t *testing.T) {
 	require.Len(t, rows, batchSize+1)
 	for i, row := range rows {
 		require.Contains(t, row.TargetPath, fmt.Sprintf("file-%03d", i))
-		require.Equal(t, []byte("opaque"), row.Data.Expected.Signature)
+		require.Equal(t, testSignature(hash[:], 7), row.Data.Signature)
 	}
 }
 
 func TestArchiveSelectionTargetOwnershipBeforeCapture(t *testing.T) {
 	ctx := context.Background()
-	runner := newItemTestRunner(t, &Item{TargetPath: "accepted", Data: &entity.ArchiveManifestFile{SourcePath: "/accepted", Expected: &entity.ExpectedFile{FileId: 1}}})
+	runner := newItemTestRunner(t, &Item{TargetPath: "accepted", Data: &entity.ArchiveManifestFile{SourcePath: "/accepted", FileId: 1}})
 	ids, err := runner.uncapturedSelectionIDs(ctx, []int64{1, 2, 2}, map[int64]string{1: "accepted", 2: "new"}, nil)
 	require.NoError(t, err)
 	require.Equal(t, []int64{2}, ids)

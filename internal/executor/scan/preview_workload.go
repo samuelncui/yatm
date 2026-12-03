@@ -5,15 +5,14 @@ import (
 	"context"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/library"
 )
 
 func (r *runner) previewWorkload(ctx context.Context, config *Config, scope *Scope) (int64, error) {
 	// Stream content groups, including prior results, without retaining a file-sized set or issuing row lookups.
-	query := r.db.WithContext(ctx).Model(&Entry{}).
-		Select("id", "location_id", "source_path", "sha256", "size", "change", "finding").
+	columns := []string{"id", "location_id", "observed_detail", "observed_signature", "observed_size", "matched_change"}
+	query := r.db.WithContext(ctx).Model(&Entry{}).Select(columns).
 		Where(r.scopeQuery(ctx, scope)).
-		Order("sha256, size, id")
+		Order("observed_signature, id")
 	rows, err := query.Rows()
 	if err != nil {
 		return 0, err
@@ -21,16 +20,12 @@ func (r *runner) previewWorkload(ctx context.Context, config *Config, scope *Sco
 	defer rows.Close()
 
 	// Only one content group's classification is retained; the store answers once per group.
-	var hash []byte
-	var size, total int64
+	var signature []byte
+	var total int64
 	var candidate bool
 	finish := func() error {
 		if !candidate {
 			return nil
-		}
-		signature, err := library.NewFileSignature(hash, size)
-		if err != nil {
-			return err
 		}
 		// Content this attempt already generated or failed is shared, never decoded again.
 		if r.previewSettled(signature) {
@@ -57,17 +52,17 @@ func (r *runner) previewWorkload(ctx context.Context, config *Config, scope *Sco
 		if err := r.db.ScanRows(rows, &row); err != nil {
 			return 0, err
 		}
-		if len(row.SHA256) != 32 {
+		if len(signatureHash(row.ObservedSignature)) != 32 {
 			continue
 		}
-		if !bytes.Equal(hash, row.SHA256) || size != row.Size {
+		if !bytes.Equal(signature, row.ObservedSignature) {
 			if err := finish(); err != nil {
 				return 0, err
 			}
-			hash, size = append(hash[:0], row.SHA256...), row.Size
+			signature = append(signature[:0], row.ObservedSignature...)
 			candidate = false
 		}
-		if !candidate && row.Change != entity.ScanChange_SCAN_CHANGE_REMOVED && r.previewEligible(config, &row) {
+		if !candidate && row.MatchedChange != entity.ScanChange_SCAN_CHANGE_REMOVED && r.previewEligible(config, &row) {
 			candidate = true
 		}
 	}
@@ -81,11 +76,8 @@ func (r *runner) previewWorkload(ctx context.Context, config *Config, scope *Sco
 }
 
 // previewEligible reports whether one observed entry has usable, supported content for a Preview.
-// Verification previews only matching copies, and an entry without a content identity has nothing
-// to ask the store about.
+// Preview overlaps the read and follows the content it read, whatever the comparison later decides
+// about it. An entry without a content identity has nothing to ask the store about.
 func (r *runner) previewEligible(config *Config, row *Entry) bool {
-	if config.Spec.ResultPolicy == entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES && row.Finding != entity.ScanFinding_SCAN_FINDING_MATCH {
-		return false
-	}
-	return len(row.SHA256) == 32 && r.exe.Previews().Supports(row.SourcePath, config.PreviewJobSettings)
+	return len(signatureHash(row.ObservedSignature)) == 32 && r.exe.Previews().Supports(row.ObservedDetail.GetSourcePath(), config.PreviewJobSettings)
 }

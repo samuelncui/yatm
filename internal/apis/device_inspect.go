@@ -19,8 +19,6 @@ func (s *mediaService) InspectDevice(ctx context.Context, req *entity.InspectDev
 	if err != nil || req.WriteTarget == nil {
 		return reply, err
 	}
-	if err := s.api.exe.CheckTarWrite(ctx, reply, req.WriteTarget); err != nil {
-		return nil, err
-	}
+	s.api.exe.CheckTarWrite(ctx, reply, req.WriteTarget)
 	return reply, nil
 }

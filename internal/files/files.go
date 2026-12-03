@@ -1,9 +1,11 @@
-// Package files defines the operation layer both file sources implement.
+// Package files is the operation layer of the Files service: the Source read contract
+// that the Library catalog and a live Location both implement, and the engine that
+// carries out mkdir, move and remove for either.
 //
 // The Files service binds a request to one Source and projects what it returns; it does
 // not branch on whether the rows come from the Library catalog or from a live Location.
-// A Source owns what its own kind means: on a Location a move changes disk entries, on
-// the Library it changes logical organization and moves the stored original.
+// The engine owns what a mutation means for each kind: on a Location a move changes disk
+// entries, on the Library it changes logical organization and moves the stored original.
 package files
 
 import (

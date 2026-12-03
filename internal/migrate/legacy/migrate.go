@@ -24,6 +24,7 @@ import (
 	legacypb "github.com/samuelncui/yatm/internal/migrate/legacy/pb"
 	"github.com/samuelncui/yatm/internal/resource"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const (
@@ -47,17 +48,14 @@ type legacyJob struct {
 func (legacyJob) TableName() string { return "jobs" }
 
 type catalogJob struct {
-	ID         int64  `gorm:"primaryKey;autoIncrement;index:idx_executor_id,priority:2"`
-	ExecutorID string `gorm:"type:varchar(128);not null;index:idx_executor_id,priority:1"`
+	ID         int64          `gorm:"primaryKey;autoIncrement;index:idx_executor_id,priority:2"`
+	ExecutorID string         `gorm:"type:varchar(128);not null;index:idx_executor_id,priority:1"`
+	Kind       entity.JobKind `gorm:"not null;default:0;index:idx_jobs_kind"`
 
 	CreatedAtNS int64 `gorm:"not null"`
 	UpdatedAtNS int64 `gorm:"not null;index:idx_job_updated_at"`
 	DeletedAtNS int64 `gorm:"not null;default:0;index:idx_job_deleted_at"`
 	Revision    int64 `gorm:"not null;default:0;index:idx_job_revision"`
-	TargetName  string
-	LocationID  int64          `gorm:"index:idx_jobs_location"`
-	MediaID     int64          `gorm:"index:idx_jobs_media"`
-	CatalogKind entity.JobKind `gorm:"not null;default:0;index:idx_jobs_kind"`
 }
 
 func (catalogJob) TableName() string { return "jobs_staging" }
@@ -96,7 +94,7 @@ func PrepareWithLTFSIndex(
 	}
 
 	// Publish a report for both successful and failed preparations.
-	createdAtNS, err := dataformat.Nanoseconds(time.Now())
+	createdAtNS, err := entity.Nanoseconds(time.Now())
 	if err != nil {
 		return nil, fmt.Errorf("record migration report creation time failed, %w", err)
 	}
@@ -131,7 +129,7 @@ func PrepareWithLTFSIndex(
 	}
 
 	// Create the staging table first so Abort can identify ownership of the final directory.
-	if err := db.WithContext(ctx).AutoMigrate(&catalogJob{}, &stagedJobProperty{}); err != nil {
+	if err := db.WithContext(ctx).AutoMigrate(&catalogJob{}); err != nil {
 		return report, fmt.Errorf("create current catalog staging table failed, %w", err)
 	}
 	if err := os.MkdirAll(jobsRoot, 0o755); err != nil {
@@ -168,11 +166,11 @@ func PrepareWithLTFSIndex(
 				job.CreateTime.Format(time.RFC3339Nano),
 			))
 		}
-		createdAtNS, err := dataformat.Nanoseconds(job.CreateTime)
+		createdAtNS, err := entity.Nanoseconds(job.CreateTime)
 		if err != nil {
 			return report, fmt.Errorf("convert legacy Job %d creation time failed, %w", job.ID, err)
 		}
-		updatedAtNS, err := dataformat.Nanoseconds(job.UpdateTime)
+		updatedAtNS, err := entity.Nanoseconds(job.UpdateTime)
 		if err != nil {
 			return report, fmt.Errorf("convert legacy Job %d update time failed, %w", job.ID, err)
 		}
@@ -187,24 +185,10 @@ func PrepareWithLTFSIndex(
 		report.RestoreItems += counts.restore
 		report.Warnings = append(report.Warnings, warnings...)
 		catalog := &catalogJob{
-			ID: job.ID, ExecutorID: executorID,
+			ID: job.ID, ExecutorID: executorID, Kind: legacyJobKind(job),
 			CreatedAtNS: createdAtNS, UpdatedAtNS: updatedAtNS,
 			Revision: int64(report.MigratedJobs + 1),
 		}
-		stateDB, err := resource.OpenSQLite(filepath.Join(jobsRoot, strconv.FormatInt(job.ID, 10), "state.db"))
-		if err != nil {
-			return report, err
-		}
-		var record executor.JobRecord
-		readErr := stateDB.WithContext(ctx).First(&record, 1).Error
-		if readErr == nil {
-			readErr = migrateJobProperties(ctx, db, stateDB, job.ID, record.Kind)
-		}
-		_ = resource.CloseDB(stateDB)
-		if readErr != nil {
-			return report, fmt.Errorf("read migrated Job projection failed, id=%d, %w", job.ID, readErr)
-		}
-		catalog.CatalogKind = record.Kind
 		if err := db.WithContext(ctx).Create(catalog).Error; err != nil {
 			return report, fmt.Errorf("create current catalog entry failed, id=%d, %w", job.ID, err)
 		}
@@ -231,7 +215,7 @@ func prepareJob(
 	if job.State == nil {
 		return itemCounts{}, nil, fmt.Errorf("JobState is missing")
 	}
-	createdAtNS, err := dataformat.Nanoseconds(job.CreateTime)
+	createdAtNS, err := entity.Nanoseconds(job.CreateTime)
 	if err != nil {
 		return itemCounts{}, nil, fmt.Errorf("convert legacy Job %d creation time failed, %w", job.ID, err)
 	}
@@ -428,7 +412,7 @@ func migrateArchive(ctx context.Context, db *gorm.DB, job *legacyJob, state *leg
 			return err
 		}
 		return tx.Create(&executor.JobRecord{
-			ID: 1, Kind: entity.JobKind_JOB_KIND_ARCHIVE, Status: status, Checkpoint: status, Priority: job.Priority,
+			ID: 1, Status: status, Checkpoint: status, Priority: job.Priority,
 		}).Error
 	})
 	if err != nil {
@@ -628,7 +612,7 @@ func migrateRestore(
 	// Stream bounded copy batches into one complete Restore Job database.
 	allCompleted := true
 	err := jobDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.AutoMigrate(&executor.JobRecord{}, &restore.Config{}, &restore.Copy{}, &restore.File{}); err != nil {
+		if err := tx.AutoMigrate(&executor.JobRecord{}, &restore.Config{}, &restore.Media{}, &restore.Copy{}, &restore.File{}); err != nil {
 			return err
 		}
 		copies := make([]*migratedRestoreCopy, 0, 256)
@@ -691,7 +675,7 @@ func migrateRestore(
 				}
 				seenTapes[file.TapeId] = struct{}{}
 				group = append(group, &migratedRestoreCopy{
-					Copy:   restore.Copy{Status: status, MediaID: file.TapeId, MediaPath: file.TapePath},
+					Copy:   restore.Copy{Status: status, MediaID: file.TapeId, PlacementPath: file.TapePath},
 					FileID: fileID, Size: first.Size, Hash: append([]byte(nil), first.Hash...), TargetPath: first.TargetPath,
 				})
 			}
@@ -719,7 +703,7 @@ func migrateRestore(
 			return err
 		}
 		return tx.Create(&executor.JobRecord{
-			ID: 1, Kind: entity.JobKind_JOB_KIND_RESTORE, Status: status, Checkpoint: status, Priority: job.Priority,
+			ID: 1, Status: status, Checkpoint: status, Priority: job.Priority,
 		}).Error
 	})
 	if err != nil {
@@ -745,15 +729,15 @@ func writeRestoreCopies(
 		Size   int64
 	}
 	type positionOrder struct {
-		MediaID      int64
-		Path         string
-		Size         int64
-		StorageOrder []byte
+		MediaID         int64
+		Path            string
+		Size            int64
+		StorageMetadata *entity.StorageMetadata `gorm:"type:bytes"`
 	}
 	want := make(map[positionKey]struct{}, len(batch))
 	values := make([][]any, 0, len(batch))
 	for _, candidate := range batch {
-		key := positionKey{TapeID: candidate.Copy.MediaID, Path: candidate.Copy.MediaPath, Size: candidate.Size}
+		key := positionKey{TapeID: candidate.Copy.MediaID, Path: candidate.Copy.PlacementPath, Size: candidate.Size}
 		if _, exists := want[key]; exists {
 			continue
 		}
@@ -768,7 +752,7 @@ func writeRestoreCopies(
 		}
 		var page []positionOrder
 		if err := libraryDB.WithContext(ctx).Model(&stagedLibraryPosition{}).
-			Select("media_id", "path", "size", "storage_order").
+			Select("media_id", "path", "size", "storage_metadata").
 			Where("is_dir = ?", false).
 			Where("(media_id, path, size) IN ?", values[offset:end]).
 			Find(&page).Error; err != nil {
@@ -778,7 +762,7 @@ func writeRestoreCopies(
 	}
 	found := make(map[positionKey][]byte, len(orders))
 	for _, position := range orders {
-		found[positionKey{TapeID: position.MediaID, Path: position.Path, Size: position.Size}] = position.StorageOrder
+		found[positionKey{TapeID: position.MediaID, Path: position.Path, Size: position.Size}] = entity.StorageOrder(position.StorageMetadata)
 	}
 
 	// Preserve completed history and require each pending logical File to retain a physical candidate.
@@ -791,27 +775,33 @@ func writeRestoreCopies(
 		kept := 0
 		missingTapes := make([]int64, 0, end-index)
 		for _, candidate := range batch[index:end] {
-			key := positionKey{TapeID: candidate.Copy.MediaID, Path: candidate.Copy.MediaPath, Size: candidate.Size}
+			key := positionKey{TapeID: candidate.Copy.MediaID, Path: candidate.Copy.PlacementPath, Size: candidate.Size}
 			order, exists := found[key]
 			if !exists && candidate.Copy.Status != entity.CopyStatus_COPY_STATUS_COMPLETED {
 				missingTapes = append(missingTapes, candidate.Copy.MediaID)
 				continue
 			}
-			candidate.Copy.StorageOrder = append([]byte{}, order...)
+			candidate.Copy.PlacementOrder = append([]byte{}, order...)
 			candidate.Copy.ItemID = candidate.FileID
 			// Preserve the migrated Media identity before numeric catalog IDs can be reused.
 			var media stagedLibraryMedia
 			if err := libraryDB.WithContext(ctx).Where("id = ?", candidate.Copy.MediaID).Limit(1).Find(&media).Error; err != nil {
 				return err
 			}
-			candidate.Copy.MediaIdentity, candidate.Copy.MediaProfile = media.Identity, media.Profile
+			if media.ID != 0 {
+				if err := tx.Clauses(clause.OnConflict{DoNothing: true}).
+					Create(&restore.Media{ID: media.ID, Identity: media.Identity, Profile: media.Profile}).Error; err != nil {
+					return fmt.Errorf("write migrated Restore Media failed, %w", err)
+				}
+			}
 			// legacy Jobs retain their frozen content even when no surviving Library version exists.
 			var version stagedLibraryVersion
-			if err := libraryDB.WithContext(ctx).Where("file_id = ? AND hash = ? AND size = ?", candidate.FileID, candidate.Hash, candidate.Size).
+			signature, _ := entity.NewFileSignature(candidate.Hash, candidate.Size)
+			if err := libraryDB.WithContext(ctx).Where("file_id = ? AND signature = ?", candidate.FileID, signature).
 				Order("id").Limit(1).Find(&version).Error; err != nil {
 				return err
 			}
-			candidate.FileVersionID, candidate.Signature = version.ID, version.Signature
+			candidate.FileVersionID, candidate.Signature = version.ID, signature
 			candidate.Mode, candidate.MtimeNS = version.Mode, version.MtimeNS
 			copies = append(copies, &candidate.Copy)
 			kept++
@@ -834,11 +824,11 @@ func writeRestoreCopies(
 		}
 		previous = candidate.Copy.ItemID
 		files = append(files, &restore.File{
-			ItemID: candidate.Copy.ItemID, FileID: candidate.FileID, FileVersionID: candidate.FileVersionID,
-			Path: candidate.TargetPath, DesiredPath: candidate.TargetPath,
-			Signature: candidate.Signature, Hash: candidate.Hash, Size: candidate.Size,
-			Mode: candidate.Mode, MtimeNS: candidate.MtimeNS,
-			Completed: candidate.Copy.Status == entity.CopyStatus_COPY_STATUS_COMPLETED,
+			ItemID: candidate.Copy.ItemID, FileID: candidate.FileID, Path: candidate.TargetPath, Size: candidate.Size,
+			Selected: &entity.RestoreSelected{FileVersionId: candidate.FileVersionID, DesiredPath: candidate.TargetPath,
+				Signature: candidate.Signature, Mode: candidate.Mode, MtimeNs: candidate.MtimeNS},
+			OutputStage:     entity.RestoreOutputStage_RESTORE_OUTPUT_STAGE_PENDING,
+			ResultCompleted: candidate.Copy.Status == entity.CopyStatus_COPY_STATUS_COMPLETED,
 		})
 	}
 	if err := tx.CreateInBatches(files, 256).Error; err != nil {
@@ -913,8 +903,7 @@ func Commit(ctx context.Context, db *gorm.DB, workRoot string) error {
 				"RENAME TABLE jobs TO jobs_legacy, jobs_staging TO jobs, " +
 					"files TO files_legacy, files_staging TO files, " +
 					"tapes TO tapes_legacy, media_staging TO media, " +
-					"positions TO positions_legacy, positions_staging TO positions, file_versions_staging TO file_versions, " +
-					"job_properties_staging TO job_properties",
+					"positions TO positions_legacy, positions_staging TO positions, file_versions_staging TO file_versions",
 			).Error
 		} else {
 			err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -929,9 +918,6 @@ func Commit(ctx context.Context, db *gorm.DB, workRoot string) error {
 					}
 				}
 				if err := tx.Migrator().RenameTable("file_versions_staging", "file_versions"); err != nil {
-					return err
-				}
-				if err := tx.Migrator().RenameTable("job_properties_staging", "job_properties"); err != nil {
 					return err
 				}
 				return dataformat.MarkCatalog(tx)
@@ -969,7 +955,7 @@ func Cleanup(ctx context.Context, db *gorm.DB, workRoot string, backup Backup) e
 				}
 			}
 		}
-		for _, name := range []string{"file_versions_staging", "job_properties_staging"} {
+		for _, name := range []string{"file_versions_staging"} {
 			if tx.Migrator().HasTable(name) {
 				if err := tx.Migrator().DropTable(name); err != nil {
 					return err
@@ -1020,7 +1006,7 @@ func Abort(db *gorm.DB, workRoot string) error {
 		}
 	}
 
-	for _, name := range []string{"file_versions_staging", "job_properties_staging"} {
+	for _, name := range []string{"file_versions_staging"} {
 		if db.Migrator().HasTable(name) {
 			if err := db.Migrator().DropTable(name); err != nil {
 				return err
@@ -1031,7 +1017,7 @@ func Abort(db *gorm.DB, workRoot string) error {
 }
 
 func hasStaging(db *gorm.DB) bool {
-	if db.Migrator().HasTable(&stagedLibraryVersion{}) || db.Migrator().HasTable(&stagedJobProperty{}) {
+	if db.Migrator().HasTable(&stagedLibraryVersion{}) {
 		return true
 	}
 	for _, table := range stagingTableSwaps {
@@ -1085,4 +1071,15 @@ func readReport(workRoot string) (*Report, error) {
 func exists(filename string) bool {
 	_, err := os.Stat(filename)
 	return err == nil
+}
+
+// legacyJobKind is the kind of a legacy Job, from the state it carries.
+func legacyJobKind(job *legacyJob) entity.JobKind {
+	switch job.State.GetState().(type) {
+	case *legacypb.JobState_Archive:
+		return entity.JobKind_JOB_KIND_ARCHIVE
+	case *legacypb.JobState_Restore:
+		return entity.JobKind_JOB_KIND_RESTORE
+	}
+	return entity.JobKind_JOB_KIND_UNSPECIFIED
 }

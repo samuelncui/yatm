@@ -15,7 +15,7 @@ import (
 
 func TestCLILiveAdmissionAnalyzeAndArchive(t *testing.T) {
 	// Live reads remain pure; a selected Archive establishes the File association.
-	connection, root := startBinaryInstallation(t)
+	connection, root := startVolumeInstallation(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	originals := filepath.Join(root, "originals")
@@ -33,13 +33,10 @@ func TestCLILiveAdmissionAnalyzeAndArchive(t *testing.T) {
 	cliResult(t, ctx, connection, inspection, "archive", "estimate", "--location", id+":fresh.txt")
 	require.EqualValues(t, 1, inspection.FileCount)
 	require.EqualValues(t, len("new unmanaged bytes"), inspection.TotalBytes)
-	volume := new(entity.InitializeVolumeResponse)
-	cliResult(t, ctx, connection, volume, "volume", "initialize", filepath.Join(root, "volumes", "disk"), "--name", "Archive", "--type", "hdd")
 	archive := new(entity.CreateArchiveJobResponse)
 	cliResult(t, ctx, connection, archive, "archive", "create", "--location", id+":fresh.txt")
 	waitCLIJob(t, ctx, connection, archive.Job.Id, true)
-	cliResult(t, ctx, connection, new(entity.WriteArchiveMediaResponse), "archive", "write", "volume", decimal(archive.Job.Id), "--uuid", volume.Media.Identity)
-	waitCLIJob(t, ctx, connection, archive.Job.Id, false)
+	writeArchiveVolume(t, ctx, connection, archive.Job.Id, filepath.Join(root, "volumes", "disk"), "Archive")
 	files := new(entity.ListArchiveJobFilesResponse)
 	cliResult(t, ctx, connection, files, "archive", "files", decimal(archive.Job.Id))
 	require.Len(t, files.Items, 1)

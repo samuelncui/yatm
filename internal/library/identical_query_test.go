@@ -21,7 +21,7 @@ func TestIdenticalHistoricalComponentsAndScope(t *testing.T) {
 	}
 	require.NoError(t, db.Create(&FileVersion{FileID: files[1].ID, Signature: []byte("x")}).Error)
 	require.NoError(t, db.Create(&FileVersion{FileID: files[2].ID, Signature: []byte("y")}).Error)
-	createFileRows(t, db, &File{ID: TrashFileID, Name: ".Trash", Kind: entity.FileKind_FILE_KIND_DIRECTORY})
+	createFileRows(t, db, &File{ID: TrashFileID, Name: ".trash", Kind: entity.FileKind_FILE_KIND_DIRECTORY})
 	removed := File{ParentID: TrashFileID, Name: "old", Kind: entity.FileKind_FILE_KIND_REGULAR}
 	createFileRows(t, db, &removed)
 	require.NoError(t, db.Create(&FileVersion{FileID: removed.ID, Signature: []byte("x")}).Error)
@@ -30,19 +30,18 @@ func TestIdenticalHistoricalComponentsAndScope(t *testing.T) {
 	snapshot, err := lib.OpenIdenticalSnapshot(ctx, IdenticalScope{Source: IdenticalLibrary})
 	require.NoError(t, err)
 	defer snapshot.Close()
-	groups, err := snapshot.Groups("", 1)
-	require.NoError(t, err)
-	require.Len(t, groups.Groups, 1)
-	require.Equal(t, int64(3), groups.Groups[0].Count)
+	groups := identicalGroups(t, snapshot)
+	require.Len(t, groups, 1)
+	require.Equal(t, int64(3), groups[0].Count)
 	var ids []int64
-	require.NoError(t, snapshot.WalkMembers(groups.Groups[0].ID, func(members []IdenticalMember) error {
+	require.NoError(t, snapshot.WalkMembers(groups[0].ID, func(members []IdenticalMember) error {
 		for _, m := range members {
 			ids = append(ids, m.FileID)
 		}
 		return nil
 	}))
 	require.Equal(t, []int64{files[0].ID, files[1].ID, files[2].ID}, ids)
-	first, err := snapshot.Members(groups.Groups[0].ID, "", 1)
+	first, err := snapshot.Members(groups[0].ID, "", 1)
 	require.NoError(t, err)
 	require.Len(t, first.Members, 1)
 	require.NotEmpty(t, first.NextCursor)
@@ -52,9 +51,8 @@ func TestIdenticalHistoricalComponentsAndScope(t *testing.T) {
 	physical, err := lib.OpenIdenticalSnapshot(ctx, IdenticalScope{Source: IdenticalLocations, Roots: []IdenticalRoot{{LocationID: location.ID}, {LocationID: location.ID}}})
 	require.NoError(t, err)
 	defer physical.Close()
-	groups, err = physical.Groups("", 20)
-	require.NoError(t, err)
-	require.Empty(t, groups.Groups)
+	groups = identicalGroups(t, physical)
+	require.Empty(t, groups)
 }
 
 func TestIdenticalLocationPaginationAndStaleCursors(t *testing.T) {
@@ -86,13 +84,12 @@ func TestIdenticalLocationPaginationAndStaleCursors(t *testing.T) {
 	defer snapshot.Close()
 	require.Zero(t, writes)
 	require.LessOrEqual(t, reads, 3, "Location snapshot uses only bounded original pages")
-	groups, err := snapshot.Groups("", 20)
+	groups := identicalGroups(t, snapshot)
+	require.Len(t, groups, 1)
+	require.Equal(t, int64(270), groups[0].Count)
+	group, err := snapshot.Group(groups[0].ID)
 	require.NoError(t, err)
-	require.Len(t, groups.Groups, 1)
-	require.Equal(t, int64(270), groups.Groups[0].Count)
-	group, err := snapshot.Group(groups.Groups[0].ID)
-	require.NoError(t, err)
-	require.Equal(t, groups.Groups[0], *group)
+	require.Equal(t, groups[0], *group)
 	page, err := snapshot.Members(group.ID, "", 2)
 	require.NoError(t, err)
 	require.Len(t, page.Members, 2)
@@ -139,7 +136,7 @@ func TestIdenticalScopeNormalization(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestIdenticalGroupPagesAndBoundedEvidence(t *testing.T) {
+func TestIdenticalBoundedEvidence(t *testing.T) {
 	// A long saved history must not inflate a visible member page or hide its actual shared evidence.
 	db, lib := newTestLibrary(t)
 	ctx := context.Background()
@@ -155,17 +152,11 @@ func TestIdenticalGroupPagesAndBoundedEvidence(t *testing.T) {
 	require.NoError(t, err)
 	defer snapshot.Close()
 
-	// Group paging uses complete components and the displayed evidence only includes actual links.
-	first, err := snapshot.Groups("", 1)
-	require.NoError(t, err)
-	require.Len(t, first.Groups, 1)
-	require.NotEmpty(t, first.NextCursor)
-	second, err := snapshot.Groups(first.NextCursor, 1)
-	require.NoError(t, err)
-	require.Len(t, second.Groups, 1)
-	require.Empty(t, second.NextCursor)
-	require.NotEqual(t, first.Groups[0].ID, second.Groups[0].ID)
-	members, err := snapshot.Members(first.Groups[0].ID, "", 1)
+	// Groups are complete components and the displayed evidence only includes actual links.
+	groups := identicalGroups(t, snapshot)
+	require.Len(t, groups, 2)
+	require.NotEqual(t, groups[0].ID, groups[1].ID)
+	members, err := snapshot.Members(groups[0].ID, "", 1)
 	require.NoError(t, err)
 	require.Len(t, members.Members, 1)
 	require.Len(t, members.Members[0].Evidence, 1)
@@ -190,18 +181,17 @@ func TestIdenticalLargeGroupAndCancellation(t *testing.T) {
 	snapshot, err := lib.OpenIdenticalSnapshot(context.Background(), scope)
 	require.NoError(t, err)
 	defer snapshot.Close()
-	groups, err := snapshot.Groups("", 20)
-	require.NoError(t, err)
-	require.Len(t, groups.Groups, 1)
-	require.Equal(t, int64(5000), groups.Groups[0].Count)
-	present, err := snapshot.HasMember(groups.Groups[0].ID, files[4999].ID)
+	groups := identicalGroups(t, snapshot)
+	require.Len(t, groups, 1)
+	require.Equal(t, int64(5000), groups[0].Count)
+	present, err := snapshot.HasMember(groups[0].ID, files[4999].ID)
 	require.NoError(t, err)
 	require.True(t, present)
-	present, err = snapshot.HasMember(groups.Groups[0].ID, files[4999].ID+1)
+	present, err = snapshot.HasMember(groups[0].ID, files[4999].ID+1)
 	require.NoError(t, err)
 	require.False(t, present)
 	count := 0
-	require.NoError(t, snapshot.WalkMembers(groups.Groups[0].ID, func(members []IdenticalMember) error {
+	require.NoError(t, snapshot.WalkMembers(groups[0].ID, func(members []IdenticalMember) error {
 		require.LessOrEqual(t, len(members), identicalBatch)
 		count += len(members)
 		return nil
@@ -248,10 +238,9 @@ func TestIdenticalGroupFingerprintOnlyTracksRelatedIdentity(t *testing.T) {
 				return snapshot
 			}
 			initial := open()
-			groups, err := initial.Groups("", 1)
-			require.NoError(t, err)
-			require.Len(t, groups.Groups, 1)
-			group := groups.Groups[0]
+			groups := identicalGroups(t, initial)
+			require.Len(t, groups, 2)
+			group := groups[0]
 
 			// Unrelated content changes invalidate overall pagination, but not this group's operation.
 			originals[3].Signature = []byte("different")
@@ -261,11 +250,9 @@ func TestIdenticalGroupFingerprintOnlyTracksRelatedIdentity(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, group.Fingerprint, fingerprint)
 			require.NotEqual(t, initial.Revision, unrelated.Revision)
-			_, err = unrelated.Groups(groups.NextCursor, 1)
-			require.Error(t, err)
 
 			// Auxiliary content facts and logical labels are not group membership or matching evidence.
-			version.Size, version.Mode, version.MtimeNS, version.Hash = 99, 0600, 123, []byte("different-known-hash")
+			version.Size, version.Mode, version.MtimeNS = 99, 0600, 123
 			require.NoError(t, db.Save(&version).Error)
 			originals[0].Size, originals[0].Mode, originals[0].MtimeNS = 99, 0600, 123
 			require.NoError(t, db.Save(&originals[0]).Error)
@@ -299,4 +286,23 @@ func groupFingerprint(s *IdenticalSnapshot, groupID string) (string, error) {
 		return "", err
 	}
 	return s.fingerprint(id)
+}
+
+// identicalGroups lists every group of a full snapshot through its retained row headers.
+func identicalGroups(t *testing.T, s *IdenticalSnapshot) []IdenticalGroup {
+	t.Helper()
+	var groups []IdenticalGroup
+	for offset := int64(0); offset < s.AllRows; {
+		rows, _, err := s.SortedRows(offset, 200, true, entity.IdenticalSortKey_IDENTICAL_SORT_KEY_FILE_ID, entity.IdenticalSortOrder_IDENTICAL_SORT_ORDER_UNSPECIFIED)
+		require.NoError(t, err)
+		require.NotEmpty(t, rows)
+		for _, row := range rows {
+			if row.FileID == 0 {
+				groups = append(groups, row.Group)
+			}
+		}
+		offset += int64(len(rows))
+	}
+	require.EqualValues(t, s.GroupCount, len(groups))
+	return groups
 }

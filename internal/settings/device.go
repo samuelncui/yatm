@@ -1,14 +1,65 @@
 package settings
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
-	"google.golang.org/protobuf/proto"
 )
+
+// DeviceGroup is the Device settings group. Saves and read-parameter replacements are serialized
+// because every device's configuration lives in one document that a save replaces whole. The group
+// strips the built-in read parameters before storing and attaches them to every value it returns.
+type DeviceGroup struct {
+	Group[*entity.DeviceSettings]
+	lock sync.Mutex
+}
+
+// Save validates and replaces the Device settings.
+func (g *DeviceGroup) Save(ctx context.Context, value *entity.DeviceSettings) (*entity.DeviceSettings, error) {
+	g.lock.Lock()
+	defer g.lock.Unlock()
+	return g.Group.Save(ctx, value)
+}
+
+// ReplaceReadParameters replaces this device's set for the same density code, or adds it, keeping
+// every other setting, through the group's ordinary validated save.
+func (g *DeviceGroup) ReplaceReadParameters(ctx context.Context, device string, parameters *entity.TapeReadParameters) error {
+	g.lock.Lock()
+	defer g.lock.Unlock()
+	value, err := g.Group.Current(ctx)
+	if err != nil {
+		return err
+	}
+	var tapeSettings *entity.TapeDeviceSettings
+	for _, config := range value.Devices {
+		if config.Device == device && config.GetTape() != nil {
+			tapeSettings = config.GetTape()
+			break
+		}
+	}
+	if tapeSettings == nil {
+		tapeSettings = &entity.TapeDeviceSettings{}
+		value.Devices = append(value.Devices, &entity.DeviceConfig{Device: device, Options: &entity.DeviceConfig_Tape{Tape: tapeSettings}})
+	}
+	density := parameters.GetAppliesTo().GetDensityCode()
+	replaced := false
+	for index, existing := range tapeSettings.ReadParameters {
+		if existing.GetAppliesTo().GetDensityCode() == density {
+			tapeSettings.ReadParameters[index], replaced = parameters, true
+			break
+		}
+	}
+	if !replaced {
+		tapeSettings.ReadParameters = append(tapeSettings.ReadParameters, parameters)
+	}
+	_, err = g.Group.Save(ctx, value)
+	return err
+}
 
 // ValidateDevice validates saved Device settings, including currently inactive configured entries.
 func ValidateDevice(value *entity.DeviceSettings) error {
@@ -23,11 +74,14 @@ func ValidateDevice(value *entity.DeviceSettings) error {
 			return fmt.Errorf("Device entry is duplicated, device=%q", key)
 		}
 		seen[key] = true
+		if config.GetDisc() != nil {
+			continue
+		}
 		tape := config.GetTape()
 		if tape == nil {
-			return fmt.Errorf("Device Tape settings are missing, device=%q", key)
+			return fmt.Errorf("Device settings are missing, device=%q", key)
 		}
-		if tape.DefaultFormat != nil && tape.GetDefaultFormat() != "ltfs_v1" && tape.GetDefaultFormat() != "tar_pax_v1" {
+		if tape.DefaultFormat != nil && tape.GetDefaultFormat() != entity.TapeFormatLTFSV1 && tape.GetDefaultFormat() != entity.TapeFormatTarPAXV1 {
 			return fmt.Errorf("Device default format is unsupported, device=%q", key)
 		}
 		if tape.GetReadOrder() != entity.TapeReadOrder_TAPE_READ_ORDER_UNSPECIFIED && tape.GetReadOrder() != entity.TapeReadOrder_TAPE_READ_ORDER_LOGICAL && tape.GetReadOrder() != entity.TapeReadOrder_TAPE_READ_ORDER_AUTO {
@@ -39,7 +93,10 @@ func ValidateDevice(value *entity.DeviceSettings) error {
 		if tape.ReadPlanningSeconds != nil && tape.GetReadPlanningSeconds() == 0 {
 			return fmt.Errorf("Device read planning seconds must be positive, device=%q", key)
 		}
-		if err := ValidateTarWriteOptions(tape.TarWriteOptions); err != nil {
+		if err := ValidateCompressionOptions(tape.Compression); err != nil {
+			return fmt.Errorf("Device compression is invalid, device=%q, %w", key, err)
+		}
+		if err := entity.ValidateTarFormat(tape.TarFormat); err != nil {
 			return fmt.Errorf("Device tar options are invalid, device=%q, %w", key, err)
 		}
 		densities := make(map[uint32]bool, len(tape.ReadParameters))
@@ -133,38 +190,6 @@ func validateReadSeconds(name string, value *float64) error {
 		return fmt.Errorf("read parameters %s must be nonnegative", name)
 	}
 	return nil
-}
-
-// ValidateTarWriteOptions checks optional write defaults without substituting runtime values.
-func ValidateTarWriteOptions(value *entity.TarWriteOptions) error {
-	if value == nil {
-		return nil
-	}
-	if value.RecordMode != nil && value.GetRecordMode() != entity.TapeRecordMode_TAPE_RECORD_MODE_FIXED && value.GetRecordMode() != entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE {
-		return fmt.Errorf("tar record mode must be FIXED or VARIABLE")
-	}
-	if value.RecordBytes != nil && (value.GetRecordBytes() == 0 || value.GetRecordBytes()%512 != 0) {
-		return fmt.Errorf("tar record bytes must be a positive multiple of 512")
-	}
-	return nil
-}
-
-// TapeDefaults returns an isolated preference for one deployment-configured spelling.
-func TapeDefaults(value *entity.DeviceSettings, device string) *entity.TapeDeviceSettings {
-	for _, config := range value.GetDevices() {
-		if config.GetDevice() == device && config.GetTape() != nil {
-			return proto.Clone(config.GetTape()).(*entity.TapeDeviceSettings)
-		}
-	}
-	return &entity.TapeDeviceSettings{}
-}
-
-// TapeDefaultFormat resolves the tar default for an unset preference.
-func TapeDefaultFormat(value *entity.TapeDeviceSettings) string {
-	if value.GetDefaultFormat() == "" {
-		return "tar_pax_v1"
-	}
-	return value.GetDefaultFormat()
 }
 
 // TapeDefaultReadOrder resolves the logical baseline for an unset preference.

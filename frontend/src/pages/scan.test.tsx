@@ -6,6 +6,8 @@ import { useEffect } from "react";
 import { MemoryRouter, Route, Routes, useNavigate, useParams } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  DeviceKind,
+  DeviceState,
   FileScope,
   FileSelection,
   Location,
@@ -14,26 +16,30 @@ import {
   MediaAccess,
   MediaKind,
   PreviewPolicy,
+  ReadMediaTarget,
   ScanJobSpec,
   ScanResultPolicy as Result,
   ScanSignaturePolicy as Signature,
 } from "@/entity";
 
-const { get, mediaList, scan, latest, fileGet, capabilities, previewSettings, librarySettings, settingsUpdate, importPositions } = vi.hoisted(() => ({
-  get: vi.fn(),
-  mediaList: vi.fn(),
-  scan: vi.fn(),
-  latest: vi.fn(),
-  fileGet: vi.fn(),
-  capabilities: vi.fn(),
-  previewSettings: vi.fn(),
-  librarySettings: vi.fn(),
-  settingsUpdate: vi.fn(),
-  importPositions: vi.fn(),
-}));
+const { get, mediaList, inspect, listDevices, scan, latest, fileGet, capabilities, previewSettings, librarySettings, settingsUpdate, importPositions } =
+  vi.hoisted(() => ({
+    get: vi.fn(),
+    mediaList: vi.fn(),
+    inspect: vi.fn(),
+    listDevices: vi.fn(),
+    scan: vi.fn(),
+    latest: vi.fn(),
+    fileGet: vi.fn(),
+    capabilities: vi.fn(),
+    previewSettings: vi.fn(),
+    librarySettings: vi.fn(),
+    settingsUpdate: vi.fn(),
+    importPositions: vi.fn(),
+  }));
 vi.mock("@/api", () => ({
   locationCli: { get },
-  mediaCli: { list: mediaList },
+  mediaCli: { list: mediaList, inspect, listDevices },
   filesCli: { get: fileGet, importPositions },
   scanJobCli: { create: scan, getCreation: latest },
   previewCli: { getCapabilities: capabilities },
@@ -60,7 +66,7 @@ import { ScanBrowser } from "./scan";
 
 const call = (value: unknown) => ({ response: Promise.resolve(value) });
 const source = Location.create({ id: 1n, name: "Photos", rootPath: "/photos" });
-const disk = Media.create({ id: 3n, name: "Archive disk", kind: MediaKind.VOLUME, mounted: true, capabilities: { read: MediaAccess.RANDOM } });
+const disk = Media.create({ id: 3n, name: "Archive disk", kind: MediaKind.VOLUME, capabilities: { read: MediaAccess.RANDOM } });
 const selection = (path: string) =>
   FileSelection.create({
     target: {
@@ -143,6 +149,16 @@ beforeEach(() => {
   settingsUpdate.mockImplementation(({ value }: { value: SettingsValue }) => call({ value: SettingsValue.clone(value) }));
   get.mockReturnValue(call({ location: source }));
   mediaList.mockReturnValue(call({ media: [disk], hasMore: false }));
+  inspect.mockReturnValue(call({ identity: "ABC123", fileCount: 0n, media: Media.create({ id: 8n, kind: MediaKind.TAPE, identity: "ABC123" }) }));
+  listDevices.mockReturnValue(
+    call({
+      devices: [
+        { device: "/dev/nst0", kind: DeviceKind.TAPE, busy: false },
+        { device: "/dev/disk/by-id/ata-A", kind: DeviceKind.VOLUME, busy: false, detail: "", state: DeviceState.USABLE, capacityBytes: 1n },
+      ],
+      scriptGroups: [{ name: "ext4", types: ["hdd"], canFormat: true }],
+    }),
+  );
   scan.mockReturnValue(call({ job: { id: 43n } }));
   // No Scan was created before.
   latest.mockReturnValue(call({}));
@@ -173,13 +189,13 @@ describe("Scan form", () => {
       await waitFor(() => expect(scan).toHaveBeenCalledWith(expect.objectContaining({ spec: expect.objectContaining({ previewPolicy: PreviewPolicy.NONE }) })));
     },
   );
-  it("always offers Location, Files, and Media with the full editable policy form", async () => {
+  it("always offers Location, Files, and Device with the full editable policy form", async () => {
     show({ pathname: "/scan", state: filesState() });
     await screen.findByText("Projects");
     await userEvent.click(screen.getByRole("combobox", { name: "Source" }));
     expect(screen.getByRole("option", { name: "Location" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Files" })).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: "Media" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Device" })).toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
     await userEvent.click(screen.getByRole("button", { name: /Advanced/ }));
     expect(screen.getByRole("combobox", { name: "Signatures" })).toBeInTheDocument();
@@ -201,7 +217,7 @@ describe("Scan form", () => {
   it("submits an entire Location through the same selections contract as a selected range", async () => {
     show("/scan?location=1");
     await userEvent.click(await screen.findByRole("button", { name: "Start scan" }));
-    expect(scan).toHaveBeenCalledWith(expect.objectContaining({ spec: expect.objectContaining({ mediaId: 0n, selections: [selection("")] }) }));
+    expect(scan).toHaveBeenCalledWith(expect.objectContaining({ spec: expect.objectContaining({ selections: [selection("")] }) }));
   });
 
   it("preserves Files roots across a cancelled edit and allows removal and clearing", async () => {
@@ -238,7 +254,7 @@ describe("Scan form", () => {
     await userEvent.click(screen.getByRole("combobox", { name: "Signatures" }));
     await userEvent.click(screen.getByRole("option", { name: "Reuse known signatures only" }));
     await userEvent.click(screen.getByRole("combobox", { name: "Source" }));
-    await userEvent.click(screen.getByRole("option", { name: "Media" }));
+    await userEvent.click(screen.getByRole("option", { name: "Device" }));
     expect(screen.getByRole("combobox", { name: "Signatures" })).toHaveTextContent("Reuse known signatures only");
     await userEvent.click(screen.getByRole("combobox", { name: "Source" }));
     await userEvent.click(screen.getByRole("option", { name: "Location" }));
@@ -259,7 +275,6 @@ describe("Scan form", () => {
     expect(scan).toHaveBeenCalledWith(
       expect.objectContaining({
         spec: expect.objectContaining({
-          mediaId: 0n,
           selections: [selection("")],
           signaturePolicy: Signature.KNOWN_ONLY,
           resultPolicy: Result.REPORT_ONLY,
@@ -270,14 +285,22 @@ describe("Scan form", () => {
     expect(localStorage.getItem("scan:last-options")).toBeNull();
   });
 
-  it("starts from the latest Scan's Media", async () => {
-    latest.mockReturnValue(lastScan({ mediaId: 3n }));
+  it("starts from the latest Scan's device and submits it without a result policy", async () => {
+    latest.mockReturnValue(lastScan({ target: ReadMediaTarget.create({ kind: MediaKind.TAPE, device: "/dev/nst0" }), signaturePolicy: Signature.UNSPECIFIED }));
     show();
     await waitFor(() => expect(screen.getByRole("button", { name: "Start scan" })).toBeEnabled());
-    expect(screen.getByRole("combobox", { name: "Source" })).toHaveTextContent("Media");
+    expect(screen.getByRole("combobox", { name: "Source" })).toHaveTextContent("Device");
+    expect(screen.getByRole("combobox", { name: "Device" })).toHaveTextContent("/dev/nst0");
     await userEvent.click(screen.getByRole("button", { name: "Start scan" }));
     expect(scan).toHaveBeenCalledWith(
-      expect.objectContaining({ spec: expect.objectContaining({ mediaId: 3n, selections: [], resultPolicy: Result.REPORT_ONLY }) }),
+      expect.objectContaining({
+        spec: expect.objectContaining({
+          target: expect.objectContaining({ kind: MediaKind.TAPE, device: "/dev/nst0" }),
+          selections: [],
+          signaturePolicy: Signature.UNSPECIFIED,
+          resultPolicy: Result.UNSPECIFIED,
+        }),
+      }),
     );
   });
 
@@ -358,23 +381,48 @@ describe("Scan form", () => {
     expect(screen.queryByRole("combobox", { name: "Scope" })).not.toBeInTheDocument();
   });
 
-  it("forces real reads and disables previews for sequential Tape verification", async () => {
-    const tape = Media.create({ id: 4n, name: "Archive tape", kind: MediaKind.TAPE, capabilities: { read: MediaAccess.SEQUENTIAL } });
+  it("reads a Tape completely without Previews when started from the Media page", async () => {
+    const tape = Media.create({ id: 4n, name: "Archive tape", identity: "TAPE04", kind: MediaKind.TAPE, capabilities: { read: MediaAccess.SEQUENTIAL } });
     mediaList.mockReturnValue(call({ media: [tape], hasMore: false }));
-    show("/scan?media=4&result=verify");
+    show("/scan?media=4");
     await waitFor(() => expect(screen.getByRole("button", { name: "Start scan" })).toBeEnabled());
-    await userEvent.click(screen.getByRole("button", { name: /Advanced/ }));
-    expect(screen.getByRole("combobox", { name: "Signatures" })).toHaveAttribute("aria-disabled", "true");
+    // The sole Tape drive is chosen for the user.
+    expect(screen.getByRole("combobox", { name: "Device" })).toHaveTextContent("/dev/nst0");
+    expect(screen.queryByRole("combobox", { name: "Results" })).not.toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Previews" })).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByText("Not supported on Tape")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /Advanced/ }));
+    expect(screen.queryByRole("combobox", { name: "Signatures" })).not.toBeInTheDocument();
+    expect(screen.getByText(/Tapes and Discs keep no signature cache/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Start scan" }));
     expect(scan).toHaveBeenCalledWith(
       expect.objectContaining({
         spec: expect.objectContaining({
-          mediaId: 4n,
-          signaturePolicy: Signature.FORCE_READ,
-          resultPolicy: Result.VERIFY_COPIES,
+          target: expect.objectContaining({ kind: MediaKind.TAPE, device: "/dev/nst0" }),
+          signaturePolicy: Signature.UNSPECIFIED,
+          resultPolicy: Result.UNSPECIFIED,
           previewPolicy: PreviewPolicy.NONE,
+        }),
+      }),
+    );
+  });
+
+  it("scans a Volume on the chosen Hard disk and keeps the chosen signature policy", async () => {
+    mediaList.mockReturnValue(call({ media: [Media.create({ ...disk, identity: "VOL-3" })], hasMore: false }));
+    show("/scan?media=3");
+    await userEvent.click(await screen.findByRole("combobox", { name: "Device" }));
+    await userEvent.click(await screen.findByRole("option", { name: /ata-A/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Start scan" })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: /Advanced/ }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Signatures" }));
+    await userEvent.click(screen.getByRole("option", { name: "Read every file" }));
+    await userEvent.click(screen.getByRole("button", { name: "Start scan" }));
+    expect(scan).toHaveBeenCalledWith(
+      expect.objectContaining({
+        spec: expect.objectContaining({
+          target: expect.objectContaining({ kind: MediaKind.VOLUME, device: "/dev/disk/by-id/ata-A" }),
+          signaturePolicy: Signature.FORCE_READ,
+          resultPolicy: Result.UNSPECIFIED,
         }),
       }),
     );
@@ -403,37 +451,5 @@ describe("Scan form", () => {
     expect(screen.getByRole("button", { name: "Creating…" })).toBeDisabled();
     await act(async () => resolve({ job: { id: 43n } }));
     expect(await screen.findByText("Job 43")).toBeInTheDocument();
-  });
-
-  it("counts a Media inventory admission before writing and remembers that the count is not needed", async () => {
-    show("/scan?media=3");
-    const add = await screen.findByRole("button", { name: "Add existing inventory to Library" });
-    await userEvent.click(add);
-    expect(await screen.findByRole("dialog")).toHaveTextContent("Add existing inventory to Library");
-    expect(await screen.findByText("12 files from Archive disk will be added as independent Library files.")).toBeInTheDocument();
-    expect(screen.getByText("3 folder entries · 1 already in Library · 2 without signatures")).toBeInTheDocument();
-    expect(importPositions).toHaveBeenCalledWith(expect.objectContaining({ mediaId: 3n, dryrun: true }), expect.anything());
-
-    await userEvent.click(screen.getByRole("checkbox", { name: "Don’t show this again" }));
-    await userEvent.click(screen.getByRole("button", { name: "Add to Library" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(importPositions).toHaveBeenLastCalledWith(expect.objectContaining({ mediaId: 3n, dryrun: false }));
-    expect(settingsUpdate).toHaveBeenCalledExactlyOnceWith({
-      value: { value: { oneofKind: "general", general: GeneralSettings.create({ skipAddMediaConfirmation: true }) } },
-    });
-    expect(localStorage).toHaveLength(0);
-
-    // The stored choice imports directly instead of asking for the count again.
-    await waitFor(() => expect(document.querySelector(".MuiBackdrop-root")).not.toBeInTheDocument());
-    importPositions.mockClear();
-    await userEvent.click(screen.getByRole("button", { name: "Add existing inventory to Library" }));
-    await waitFor(() => expect(importPositions).toHaveBeenCalledOnce());
-    expect(importPositions).toHaveBeenCalledWith(expect.objectContaining({ mediaId: 3n, dryrun: false }));
-    expect(scan).not.toHaveBeenCalled();
-    importPositions.mockClear();
-    await userEvent.click(screen.getByRole("button", { name: "Review what will be added" }));
-    await screen.findByRole("dialog");
-    expect(importPositions).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mediaId: 3n, dryrun: true }), expect.anything());
-    expect(scan).not.toHaveBeenCalled();
   });
 });

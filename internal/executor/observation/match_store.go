@@ -13,30 +13,31 @@ type matchStore struct {
 }
 
 // NewMatchStore adapts a caller-scoped observation table to continuity matching.
-// Both Item and Scan Entry own the same ID/path/file_id/signature/sha256/evidence
-// column contract; their remaining fields and persistence lifetimes stay independent.
+// Both Item and Scan Entry own the same id, path, matched_file_id, matched_change,
+// observed_size, observed_signature and observed_native_* column contract; their remaining
+// fields and persistence lifetimes stay independent.
 func NewMatchStore(db *gorm.DB) MatchStore {
 	return &matchStore{db: db}
 }
 
 func (s *matchStore) FileClaimed(ctx context.Context, fileID int64) (bool, error) {
 	var count int64
-	err := s.query(ctx).Where("file_id = ?", fileID).Count(&count).Error
+	err := s.query(ctx).Where("matched_file_id = ?", fileID).Count(&count).Error
 	return count > 0, err
 }
 
 func (s *matchStore) FindCandidate(ctx context.Context, criteria MatchCriteria) (*MatchCandidate, error) {
-	query := s.query(ctx).Where("file_id = 0 AND change != ?", entity.ScanChange_SCAN_CHANGE_REMOVED)
+	query := s.query(ctx).Where("matched_file_id = 0 AND matched_change != ?", entity.ScanChange_SCAN_CHANGE_REMOVED)
 	query, err := matchQuery(query, criteria)
 	if err != nil {
 		return nil, err
 	}
 
 	var row struct {
-		ID   int64
-		Path string
-		Size int64
-		Hash []byte `gorm:"column:sha256"`
+		ID        int64
+		Path      string
+		Size      int64  `gorm:"column:observed_size"`
+		Signature []byte `gorm:"column:observed_signature"`
 	}
 	if err := query.Order("path").Limit(1).Find(&row).Error; err != nil {
 		return nil, err
@@ -44,13 +45,15 @@ func (s *matchStore) FindCandidate(ctx context.Context, criteria MatchCriteria) 
 	if row.ID == 0 {
 		return nil, nil
 	}
-	return &MatchCandidate{ID: row.ID, Path: row.Path, Size: row.Size, Hash: row.Hash}, nil
+	// The signature names the content hash; a row without one has none.
+	hash, _ := entity.SignatureSHA256(row.Signature)
+	return &MatchCandidate{ID: row.ID, Path: row.Path, Size: row.Size, Hash: hash}, nil
 }
 
 func (s *matchStore) Assign(ctx context.Context, id, fileID int64, signature []byte) error {
-	values := map[string]any{"file_id": fileID}
+	values := map[string]any{"matched_file_id": fileID}
 	if len(signature) != 0 {
-		values["signature"] = signature
+		values["observed_signature"] = signature
 	}
 	return s.query(ctx).Where("id = ?", id).Updates(values).Error
 }
@@ -58,10 +61,10 @@ func (s *matchStore) Assign(ctx context.Context, id, fileID int64, signature []b
 func (s *matchStore) Pending(ctx context.Context, after string, limit int) ([]Pending, error) {
 	var rows []struct {
 		Path      string
-		Signature []byte
-		Evidence  Evidence `gorm:"embedded"`
+		Signature []byte   `gorm:"column:observed_signature"`
+		Evidence  Evidence `gorm:"embedded;embeddedPrefix:observed_native_"`
 	}
-	err := s.query(ctx).Where("file_id = 0 AND change != ? AND path > ?", entity.ScanChange_SCAN_CHANGE_REMOVED, after).
+	err := s.query(ctx).Where("matched_file_id = 0 AND matched_change != ? AND path > ?", entity.ScanChange_SCAN_CHANGE_REMOVED, after).
 		Order("path").Limit(limit).Find(&rows).Error
 	pending := make([]Pending, 0, len(rows))
 	for _, row := range rows {
@@ -94,18 +97,11 @@ func matchQuery(query *gorm.DB, criteria MatchCriteria) (*gorm.DB, error) {
 	case MatchPath:
 		return query.Where("path = ?", criteria.Path), nil
 	case MatchSignature:
-		return query.Where("signature = ?", criteria.Signature), nil
+		return query.Where("observed_signature = ?", criteria.Signature), nil
 	case MatchNative:
 		key := criteria.Evidence
-		query = query.Where("native_scope = ? AND native_key = ?", key.NativeScope, key.NativeKey)
-		// A lifetime guard constrains only observations that recorded one too.
-		if key.BirthNS != 0 {
-			query = query.Where("birth_ns IN ?", []int64{0, key.BirthNS})
-		}
-		if key.Generation != 0 {
-			query = query.Where("generation IN ?", []uint64{0, key.Generation})
-		}
-		return query, nil
+		return query.Where("observed_native_scope = ? AND observed_native_key = ? AND observed_native_birth_ns = ? AND observed_native_generation = ?",
+			key.Scope, key.Key, key.BirthNS, key.Generation), nil
 	default:
 		return nil, fmt.Errorf("unsupported continuity match kind %d", criteria.Kind)
 	}

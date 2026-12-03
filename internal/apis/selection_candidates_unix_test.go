@@ -31,7 +31,7 @@ func TestSingleLiveSelectionDoesNotInspectUnrelatedOriginals(t *testing.T) {
 	// Observe the real candidate facts consumed before any eligibility check can stat their paths.
 	db := resourcetest.Reopen(t, dsn)
 	api.lib = library.New(db)
-	api.exe = executor.New(db, api.lib, nil, api.exe.Paths(), executor.Scripts{}, nil)
+	api.exe = executor.New(db, api.lib, api.settings, nil, api.exe.Paths(), executor.Scripts{}, nil)
 	var unrelated []string
 	reads := 0
 	require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:selected_candidates_only", func(tx *gorm.DB) {

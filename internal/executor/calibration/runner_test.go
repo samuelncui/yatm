@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/device/tape"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
-	"github.com/samuelncui/yatm/internal/media/tape"
 	previewpkg "github.com/samuelncui/yatm/internal/preview"
 	"github.com/samuelncui/yatm/internal/resource"
 	settingspkg "github.com/samuelncui/yatm/internal/settings"
@@ -117,16 +117,15 @@ func setupCalibration(t *testing.T, drive *simulatedDrive) (*executor.Executor, 
 		Default:  func() (*entity.PreviewSettings, error) { return previewpkg.SettingsFromConfig(previewpkg.Config{}) },
 		Validate: previewpkg.ValidateSettings,
 	})
-	lib := library.NewWithSettings(libraryDB, settings)
+	lib := library.NewWithSettings(libraryDB, settings.LibraryReader)
 	require.NoError(t, lib.AutoMigrate())
+	require.NoError(t, settings.AutoMigrate())
 	media, err := lib.CreateMedia(context.Background(), &library.Media{
 		Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: "CAL001", Name: "calibration",
-		Profile: (&entity.TapeMediaProfile{Format: library.TapeFormatTarPAXV1, Tar: &entity.TarMediaProfile{
-			InitializationId: "11111111-1111-4111-8111-111111111111", RecordMode: entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE, RecordBytes: 524288,
-		}}).Pack(),
+		Profile: entity.NewTapeProfile(entity.NewTarFormat(entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE, 524288), ""),
 	})
 	require.NoError(t, err)
-	exe := executor.New(executorDB, lib, []string{testDevice}, executor.Paths{Work: filepath.Join(root, "work")}, executor.Scripts{}, nil)
+	exe := executor.New(executorDB, lib, settings, []string{testDevice}, executor.Paths{Work: filepath.Join(root, "work")}, executor.Scripts{}, nil)
 	require.NoError(t, exe.AutoMigrate())
 
 	// The drive replaces native access and its simulated time replaces the clock.
@@ -173,9 +172,9 @@ func waitSettled(t *testing.T, exe *executor.Executor, id int64) *entity.GetCali
 
 func storedParameters(t *testing.T, exe *executor.Executor) []*entity.TapeReadParameters {
 	t.Helper()
-	value, err := exe.Lib().Settings().Device.Current(context.Background())
+	value, err := exe.Settings().Device.Current(context.Background())
 	require.NoError(t, err)
-	return settingspkg.TapeDefaults(value, testDevice).GetReadParameters()
+	return entity.TapeDefaults(value, testDevice).GetReadParameters()
 }
 
 func TestCalibrationStoresFittedParameters(t *testing.T) {
@@ -185,7 +184,7 @@ func TestCalibrationStoresFittedParameters(t *testing.T) {
 	// An existing set for another density stays; the set for this density is replaced.
 	other := &entity.TapeReadParameters{AppliesTo: &entity.TapeReadApplicability{DensityCode: proto.Uint32(0x5a)}, SourceReference: "kept"}
 	old := &entity.TapeReadParameters{AppliesTo: &entity.TapeReadApplicability{DensityCode: proto.Uint32(0x58)}, SourceReference: "replaced"}
-	_, err := exe.Lib().Settings().Device.Save(context.Background(), &entity.DeviceSettings{Devices: []*entity.DeviceConfig{{
+	_, err := exe.Settings().Device.Save(context.Background(), &entity.DeviceSettings{Devices: []*entity.DeviceConfig{{
 		Device: testDevice, Options: &entity.DeviceConfig_Tape{Tape: &entity.TapeDeviceSettings{
 			ReadOrder: entity.TapeReadOrder_TAPE_READ_ORDER_AUTO, ReadParameters: []*entity.TapeReadParameters{other, old}}},
 	}}})
@@ -194,7 +193,6 @@ func TestCalibrationStoresFittedParameters(t *testing.T) {
 	job := createCalibration(t, exe, media)
 	require.Equal(t, entity.JobKind_JOB_KIND_CALIBRATION, job.Kind)
 	require.Equal(t, testDevice, job.GetTargetName())
-	require.Nil(t, job.MediaId)
 	reply := waitSettled(t, exe, job.Id)
 	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, reply.Job.Status, reply.Job.Error)
 	require.Equal(t, testDevice, reply.Spec.Device)
@@ -227,9 +225,9 @@ func TestCalibrationStoresFittedParameters(t *testing.T) {
 	require.Len(t, stored, 2)
 	require.Equal(t, "kept", stored[0].SourceReference)
 	require.True(t, proto.Equal(parameters, stored[1]))
-	value, err := exe.Lib().Settings().Device.Current(context.Background())
+	value, err := exe.Settings().Device.Current(context.Background())
 	require.NoError(t, err)
-	require.Equal(t, entity.TapeReadOrder_TAPE_READ_ORDER_AUTO, settingspkg.TapeDefaults(value, testDevice).GetReadOrder())
+	require.Equal(t, entity.TapeReadOrder_TAPE_READ_ORDER_AUTO, entity.TapeDefaults(value, testDevice).GetReadOrder())
 
 	// Deleting the Job removes only its bundle.
 	_, err = exe.DeleteJobs(context.Background(), false, job.Id)
@@ -287,7 +285,6 @@ func TestCalibrationOnTestDataNeedsNoMedia(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, testDevice, reply.Job.GetTargetName())
-	require.Nil(t, reply.Job.MediaId)
 	progress := waitSettled(t, exe, reply.Job.Id)
 	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, progress.Job.Status, progress.Job.Error)
 	require.Equal(t, 1, drive.testData)

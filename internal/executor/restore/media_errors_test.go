@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -35,7 +36,7 @@ func TestRestoreMediaPreservesItemAndLateCheckpointFailures(t *testing.T) {
 	filename := runner.restoreTarget(changed.TargetPath)
 	require.NoError(t, os.MkdirAll(filepath.Dir(filename), 0755))
 	require.NoError(t, os.WriteFile(filename, []byte("different bytes"), 0600))
-	require.NoError(t, runner.db.Model(&File{}).Where("item_id = ?", changed.ItemID).Update("read_media_id", changed.MediaID).Error)
+	require.NoError(t, runner.db.Model(&File{}).Where("item_id = ?", changed.ItemID).Update("output_read_media_id", changed.MediaID).Error)
 
 	// Delay the last checkpoint until ACP has returned from its asynchronous result handoff.
 	checkpointErr := errors.New("late Restore checkpoint failure")
@@ -45,7 +46,7 @@ func TestRestoreMediaPreservesItemAndLateCheckpointFailures(t *testing.T) {
 		t.Cleanup(unblock)
 		require.NoError(t, runner.db.Callback().Create().Before("gorm:create").Register("test:late-checkpoint", func(tx *gorm.DB) {
 			output, ok := tx.Statement.Dest.(*File)
-			if tx.Statement.Table != "files" || !ok || !output.Ready || output.ItemID != readable.ItemID {
+			if tx.Statement.Table != "files" || !ok || !output.staged() || output.ItemID != readable.ItemID {
 				return
 			}
 			close(entered)
@@ -56,7 +57,7 @@ func TestRestoreMediaPreservesItemAndLateCheckpointFailures(t *testing.T) {
 		result := make(chan error, 1)
 		require.NoError(t, runner.exe.StartJob(context.Background(), runner.job.ID, entity.JobKind_JOB_KIND_RESTORE,
 			func(ctx context.Context, value executor.Runner) error {
-				err := value.(*jobRestoreRunner).restore(ctx, &entity.RestoreMediaRequest{Id: runner.job.ID, Target: target.Pack()})
+				err := value.(*jobRestoreRunner).restore(ctx, &entity.RestoreMediaRequest{Id: runner.job.ID, Target: target})
 				result <- err
 				return err
 			}))
@@ -81,19 +82,43 @@ func TestRestoreMediaPreservesItemAndLateCheckpointFailures(t *testing.T) {
 		var outputs []File
 		require.NoError(t, runner.db.Find(&outputs).Error)
 		for _, output := range outputs {
-			require.False(t, output.Ready)
-			require.False(t, output.Completed)
+			require.False(t, output.staged())
+			require.False(t, output.ResultCompleted)
 		}
 	})
 }
 
 func TestRestoreSignatureCacheChoicesAreIndependent(t *testing.T) {
-	source, target := signatureCacheSides(&entity.RestoreJobSpec{})
+	source, target := signatureCacheSides(&entity.RestoreJobSpec{}, true)
 	require.True(t, source && target, "unset choices write both sides")
-	source, target = signatureCacheSides(&entity.RestoreJobSpec{WriteSourceSignatureCache: proto.Bool(false)})
+	source, target = signatureCacheSides(&entity.RestoreJobSpec{WriteSourceSignatureCache: proto.Bool(false)}, true)
 	require.False(t, source)
 	require.True(t, target)
-	source, target = signatureCacheSides(&entity.RestoreJobSpec{WriteTargetSignatureCache: proto.Bool(false)})
+	source, target = signatureCacheSides(&entity.RestoreJobSpec{WriteTargetSignatureCache: proto.Bool(false)}, true)
 	require.True(t, source)
 	require.False(t, target)
+}
+
+func TestRestoreWritesNoSignatureCacheOntoMediaWithoutOne(t *testing.T) {
+	// A Tape or Disc keeps no signature cache, so even the unset source choice leaves it unchanged.
+	for _, spec := range []*entity.RestoreJobSpec{{}, {WriteSourceSignatureCache: proto.Bool(true)}} {
+		source, target := signatureCacheSides(spec, false)
+		require.False(t, source)
+		require.True(t, target, "restored files still receive the cache")
+	}
+}
+
+func TestRestoreRefusesTheValuesOfATapeWithoutARecord(t *testing.T) {
+	// Only a Media Scan reads a Tape without a record; a Restore reads recorded Tapes.
+	exe, _ := setupTestExecutor(t)
+	key := "v1:" + strings.Repeat("00", 32)
+	for _, target := range []*entity.ReadMediaTarget{
+		nil,
+		{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Device: "/dev/nst0", Profile: entity.NewTapeProfile(nil, "")},
+		{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Device: "/dev/nst0", Profile: entity.NewTapeProfile(nil, key)},
+		{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Device: "/dev/nst0", Profile: entity.NewTapeProfile(&entity.TarFormat{}, "")},
+	} {
+		_, err := (&service{exe: exe}).RestoreMedia(context.Background(), &entity.RestoreMediaRequest{Id: 1, Target: target})
+		require.ErrorIs(t, err, executor.ErrInvalidRequest)
+	}
 }

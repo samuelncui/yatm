@@ -1,0 +1,84 @@
+#!/bin/sh
+# Report the disc in DEVICE. YATM passes DEVICE and OUT and trusts the exit code; it runs this once to
+# identify a disc, and once more after a burn. OUT receives one JSON object:
+#   identity          the filesystem UUID, empty when the disc has none or is blank
+#   format            iso9660 or udf, with an identity
+#   label             the filesystem label
+#   type              the medium type, such as BD-R, for a disc without a filesystem
+#   capacity_bytes    the size of the disc with a filesystem, or the space a new session can take
+#   blank             whether the disc has never been written
+set -eu
+
+# JSON string content: control characters dropped, backslash and double quote escaped.
+json_string() {
+    printf '%s' "$1" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g'
+}
+
+# blkid -o export escapes special characters in a value with a backslash.
+unescape() {
+    printf '%s' "$1" | sed 's/\\\(.\)/\1/g'
+}
+
+# blkid exits 2 for a disc without a filesystem it knows. A blank disc cannot be read, and blkid may
+# fail on it for that reason, so any failure but a missing blkid leaves the disc to xorriso below,
+# which fails the report when the drive itself does.
+status=0
+facts=$(blkid -p -o export "${DEVICE}" 2>/dev/null) || status=$?
+if [ "${status}" -eq 127 ]; then
+    echo "blkid is not installed" >&2
+    exit 1
+fi
+
+fstype=
+uuid=
+label=
+while IFS= read -r line; do
+    case "${line}" in
+    TYPE=*) fstype=$(unescape "${line#TYPE=}") ;;
+    UUID=*) uuid=$(unescape "${line#UUID=}") ;;
+    LABEL=*) label=$(unescape "${line#LABEL=}") ;;
+    esac
+done <<EOF_FACTS
+${facts}
+EOF_FACTS
+
+if [ "${status}" -eq 0 ]; then
+    # A disc with a filesystem has been written. Its size is best effort.
+    size=$(blockdev --getsize64 "${DEVICE}" 2>/dev/null || true)
+    case "${size}" in
+    '' | *[!0-9]*) capacity= ;;
+    *) capacity=$(printf ',"capacity_bytes":%s' "${size}") ;;
+    esac
+    case "${fstype}" in
+    iso9660 | udf)
+        printf '{"identity":"%s","format":"%s","label":"%s","blank":false%s}\n' \
+            "$(json_string "${uuid}")" "${fstype}" "$(json_string "${label}")" "${capacity}" > "${OUT}"
+        ;;
+    *)
+        printf '{"identity":"","blank":false%s}\n' "${capacity}" > "${OUT}"
+        ;;
+    esac
+    exit 0
+fi
+
+# Without a filesystem the disc is blank or unformatted; the drive says which, and how much a new
+# session can take in 2048-byte blocks.
+if ! report=$(xorriso -outdev "${DEVICE}" -tell_media_space 2>&1); then
+    printf '%s\n' "${report}" >&2
+    exit 1
+fi
+status=$(printf '%s\n' "${report}" | sed -n 's/^Media status : //p')
+blocks=$(printf '%s\n' "${report}" | sed -n 's/^Media space  : \([0-9][0-9]*\)s$/\1/p')
+if [ -z "${status}" ] || [ -z "${blocks}" ]; then
+    printf '%s\n' "${report}" >&2
+    exit 1
+fi
+case "${status}" in
+"is blank"*) blank=true ;;
+*) blank=false ;;
+esac
+
+# The first word of the medium profile is the type: BD-R, DVD+R, CD-R.
+type=$(printf '%s\n' "${report}" | sed -n 's/^Media current: \([^ ]*\).*$/\1/p' | head -n 1)
+printf '{"identity":"","type":"%s","blank":%s,"capacity_bytes":%s}\n' \
+    "$(json_string "${type}")" "${blank}" "$((blocks * 2048))" > "${OUT}"

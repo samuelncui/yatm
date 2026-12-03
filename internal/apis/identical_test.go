@@ -46,12 +46,8 @@ func TestIdenticalKeepAggregatesCrossLocationPartialFailure(t *testing.T) {
 	cacheContentSignature(t, ctx, filename)
 	admittedPage(t, locations, created.Location.Id)
 	scope.Roots = append(scope.Roots, &entity.IdenticalRoot{LocationId: created.Location.Id})
-	groups, err := s.ListIdenticalGroups(ctx, &entity.ListIdenticalGroupsRequest{Scope: scope, Limit: 1})
-	require.NoError(t, err)
-	group := groups.Groups[0]
-	members, err := s.ListIdenticalMembers(ctx, &entity.ListIdenticalMembersRequest{Scope: scope, GroupId: group.Id, Limit: 1, ResultId: groups.ResultId})
-	require.NoError(t, err)
-	keep := members.Members[0].Entry.Reference
+	group, members := identicalGroupMembers(t, s, scope, 2)
+	keep := members[0].Entry.Reference
 	stream := &identicalTestStream{}
 	stream.onSend = func(update *entity.FileOperationResult) {
 		if len(stream.updates) == 0 {
@@ -65,6 +61,28 @@ func TestIdenticalKeepAggregatesCrossLocationPartialFailure(t *testing.T) {
 	require.Equal(t, int64(1), result.FailedCount)
 	require.Zero(t, result.UnprocessedCount)
 	require.FileExists(t, filepath.Join(dir, keep.GetLocation().Path))
+}
+
+// identicalGroupMembers finds the scope's first group and lists its members through the retained
+// rows; limit counts rows including the group header, and zero takes the default page.
+func identicalGroupMembers(t *testing.T, s *filesService, scope *entity.IdenticalScope, limit int32) (*entity.IdenticalGroup, []*entity.IdenticalMember) {
+	t.Helper()
+	ctx := context.Background()
+	found, err := s.FindIdentical(ctx, &entity.FindIdenticalRequest{Scope: scope})
+	require.NoError(t, err)
+	defer s.CloseIdenticalResult(ctx, &entity.CloseIdenticalResultRequest{ResultId: found.ResultId})
+	if found.GroupCount == 0 {
+		return nil, nil
+	}
+	page, err := s.ListIdenticalRows(ctx, &entity.ListIdenticalRowsRequest{ResultId: found.ResultId, Limit: limit})
+	require.NoError(t, err)
+	var members []*entity.IdenticalMember
+	for _, row := range page.Rows {
+		if row.Member != nil {
+			members = append(members, row.Member)
+		}
+	}
+	return page.Rows[0].Group, members
 }
 
 func identicalFixture(t *testing.T) (*filesService, *entity.IdenticalScope, string) {
@@ -83,16 +101,9 @@ func identicalFixture(t *testing.T) (*filesService, *entity.IdenticalScope, stri
 func TestIdenticalKeepIncludesUnloadedMembersAndUsesTrash(t *testing.T) {
 	// A one-row page must not limit the backend's complete Keep action.
 	s, scope, dir := identicalFixture(t)
-	ctx := context.Background()
-	groups, err := s.ListIdenticalGroups(ctx, &entity.ListIdenticalGroupsRequest{Scope: scope, Limit: 1})
-	require.NoError(t, err)
-	require.Len(t, groups.Groups, 1)
-	group := groups.Groups[0]
-	page, err := s.ListIdenticalMembers(ctx, &entity.ListIdenticalMembersRequest{Scope: scope, GroupId: group.Id, Limit: 1})
-	require.NoError(t, err)
-	require.Len(t, page.Members, 1)
-	require.NotEmpty(t, page.NextCursor)
-	keep := page.Members[0].Entry.Reference
+	group, members := identicalGroupMembers(t, s, scope, 2)
+	require.Len(t, members, 1, "the page holds one member of three")
+	keep := members[0].Entry.Reference
 	stream := &identicalTestStream{}
 	require.NoError(t, s.KeepIdentical(&entity.KeepIdenticalRequest{Scope: scope, GroupId: group.Id, Fingerprint: group.Fingerprint, Keep: keep}, stream))
 	result := stream.updates[len(stream.updates)-1].Summary
@@ -121,13 +132,8 @@ func TestIdenticalKeepIncludesUnloadedMembersAndUsesTrash(t *testing.T) {
 
 func TestIdenticalKeepRejectsChangedSurvivorBeforeAnyRemoval(t *testing.T) {
 	s, scope, dir := identicalFixture(t)
-	ctx := context.Background()
-	groups, err := s.ListIdenticalGroups(ctx, &entity.ListIdenticalGroupsRequest{Scope: scope})
-	require.NoError(t, err)
-	group := groups.Groups[0]
-	page, err := s.ListIdenticalMembers(ctx, &entity.ListIdenticalMembersRequest{Scope: scope, GroupId: group.Id})
-	require.NoError(t, err)
-	keep := page.Members[0].Entry.Reference
+	group, members := identicalGroupMembers(t, s, scope, 0)
+	keep := members[0].Entry.Reference
 	require.NoError(t, os.WriteFile(filepath.Join(dir, keep.GetLocation().Path), []byte("changed"), 0644))
 	stream := &identicalTestStream{}
 	require.Error(t, s.KeepIdentical(&entity.KeepIdenticalRequest{Scope: scope, GroupId: group.Id, Fingerprint: group.Fingerprint, Keep: keep}, stream))
@@ -141,40 +147,30 @@ func TestIdenticalMergeValidatesTargetAndFingerprint(t *testing.T) {
 	s, _, _ := identicalFixture(t)
 	ctx := context.Background()
 	scope := &entity.IdenticalScope{Source: entity.IdenticalSource_IDENTICAL_SOURCE_LIBRARY}
-	groups, err := s.ListIdenticalGroups(ctx, &entity.ListIdenticalGroupsRequest{Scope: scope})
-	require.NoError(t, err)
-	group := groups.Groups[0]
-	page, err := s.ListIdenticalMembers(ctx, &entity.ListIdenticalMembersRequest{Scope: scope, GroupId: group.Id, Limit: 1})
-	require.NoError(t, err)
-	target := page.Members[0].Entry.Reference.GetFileId()
-	_, err = s.MergeIdentical(ctx, &entity.MergeIdenticalRequest{Scope: scope, GroupId: group.Id, Fingerprint: "stale", TargetFileId: target})
+	group, members := identicalGroupMembers(t, s, scope, 2)
+	target := members[0].Entry.Reference.GetFileId()
+	_, err := s.MergeIdentical(ctx, &entity.MergeIdenticalRequest{Scope: scope, GroupId: group.Id, Fingerprint: "stale", TargetFileId: target})
 	require.Error(t, err)
 	_, err = s.MergeIdentical(ctx, &entity.MergeIdenticalRequest{Scope: scope, GroupId: group.Id, Fingerprint: group.Fingerprint, TargetFileId: 999999})
 	require.Error(t, err)
 	merged, err := s.MergeIdentical(ctx, &entity.MergeIdenticalRequest{Scope: scope, GroupId: group.Id, Fingerprint: group.Fingerprint, TargetFileId: target})
 	require.NoError(t, err)
 	require.Equal(t, int64(2), merged.RemovedFileCount)
-	groups, err = s.ListIdenticalGroups(ctx, &entity.ListIdenticalGroupsRequest{Scope: scope})
-	require.NoError(t, err)
-	require.Empty(t, groups.Groups)
+	remaining, _ := identicalGroupMembers(t, s, scope, 0)
+	require.Nil(t, remaining)
 }
 
 func TestIdenticalKeepRejectsStaleComponent(t *testing.T) {
 	// A newly admitted peer invalidates the selected group's fingerprint before physical removal.
 	s, scope, dir := identicalFixture(t)
-	ctx := context.Background()
-	groups, err := s.ListIdenticalGroups(ctx, &entity.ListIdenticalGroupsRequest{Scope: scope})
-	require.NoError(t, err)
-	group := groups.Groups[0]
-	page, err := s.ListIdenticalMembers(ctx, &entity.ListIdenticalMembersRequest{Scope: scope, GroupId: group.Id})
-	require.NoError(t, err)
+	group, members := identicalGroupMembers(t, s, scope, 0)
 	filename := filepath.Join(dir, "new.txt")
 	require.NoError(t, os.WriteFile(filename, []byte("same content"), 0644))
-	cacheContentSignature(t, ctx, filename)
+	cacheContentSignature(t, context.Background(), filename)
 	admittedPage(t, &locationService{api: s.api}, scope.Roots[0].LocationId)
 	stream := &identicalTestStream{}
-	err = s.KeepIdentical(&entity.KeepIdenticalRequest{Scope: scope, GroupId: group.Id,
-		Fingerprint: group.Fingerprint, Keep: page.Members[0].Entry.Reference}, stream)
+	err := s.KeepIdentical(&entity.KeepIdenticalRequest{Scope: scope, GroupId: group.Id,
+		Fingerprint: group.Fingerprint, Keep: members[0].Entry.Reference}, stream)
 	require.Equal(t, codes.Aborted, status.Code(StatusError(err)))
 	require.Empty(t, stream.updates)
 	for _, name := range []string{"a.txt", "b.txt", "c.txt", "new.txt"} {
@@ -186,13 +182,23 @@ func TestIdenticalMemberObservationRejectsMetadataPreservingReplacement(t *testi
 	// Native evidence detects a replaced inode without rehashing or trusting size and time alone.
 	s, scope, dir := identicalFixture(t)
 	ctx := context.Background()
-	groups, err := s.ListIdenticalGroups(ctx, &entity.ListIdenticalGroupsRequest{Scope: scope, Limit: 10})
+	found, err := s.FindIdentical(ctx, &entity.FindIdenticalRequest{Scope: scope})
 	require.NoError(t, err)
-	require.Len(t, groups.Groups, 1)
-	page, err := s.ListIdenticalMembers(ctx, &entity.ListIdenticalMembersRequest{Scope: scope, GroupId: groups.Groups[0].Id, Limit: 10})
-	require.NoError(t, err)
-	require.Len(t, page.Members, 3)
-	for _, member := range page.Members {
+	defer s.CloseIdenticalResult(ctx, &entity.CloseIdenticalResultRequest{ResultId: found.ResultId})
+	members := func() []*entity.IdenticalMember {
+		page, err := s.ListIdenticalRows(ctx, &entity.ListIdenticalRowsRequest{ResultId: found.ResultId})
+		require.NoError(t, err)
+		var result []*entity.IdenticalMember
+		for _, row := range page.Rows {
+			if row.Member != nil {
+				result = append(result, row.Member)
+			}
+		}
+		return result
+	}
+	before := members()
+	require.Len(t, before, 3)
+	for _, member := range before {
 		require.NotEmpty(t, member.Entry.Operations)
 	}
 
@@ -204,10 +210,9 @@ func TestIdenticalMemberObservationRejectsMetadataPreservingReplacement(t *testi
 	require.NoError(t, os.WriteFile(filename, []byte("diff content"), info.Mode()))
 	require.NoError(t, os.Chtimes(filename, info.ModTime(), info.ModTime()))
 
-	after, err := s.ListIdenticalMembers(ctx, &entity.ListIdenticalMembersRequest{Scope: scope, GroupId: groups.Groups[0].Id, Limit: 10})
-	require.NoError(t, err)
-	require.Len(t, after.Members, 3)
-	for _, member := range after.Members {
+	after := members()
+	require.Len(t, after, 3)
+	for _, member := range after {
 		if member.Entry.Name == "a.txt" {
 			require.Empty(t, member.Entry.Operations, "a changed original is not an actionable member")
 			continue

@@ -10,12 +10,12 @@ import (
 
 	"github.com/hashicorp/go-multierror"
 	"github.com/samuelncui/acp"
-	"github.com/samuelncui/yatm/internal/media/tape"
+	"github.com/samuelncui/yatm/internal/device/tape"
 	"github.com/stretchr/testify/require"
 )
 
-func TestTarReadFinishRequiresSettledSuccessfulContent(t *testing.T) {
-	for _, outcome := range []string{"normal", "canceled", "read-failure", "active-reader", "cleanup-fallback", "finish-failure"} {
+func TestTarReadFinalizeReleasesOnce(t *testing.T) {
+	for _, outcome := range []string{"normal", "canceled", "read-failure", "active-reader", "release-failure"} {
 		t.Run(outcome, func(t *testing.T) {
 			// Produce real member framing and locators before testing the selected read lifecycle.
 			device := &tarTestDevice{records: []tarTestRecord{{mark: true}}}
@@ -28,20 +28,16 @@ func TestTarReadFinishRequiresSettledSuccessfulContent(t *testing.T) {
 			require.NoError(t, err)
 			files := tarTestCompleted(t, writer, result)
 			require.Len(t, files, 1)
-			finishes, cleanups := 0, 0
-			failure := errors.New("normal release failed")
-			options.Finish = func(context.Context) error {
-				finishes++
-				if outcome == "finish-failure" {
+			releases := 0
+			failure := errors.New("release failed")
+			options.Release = func(context.Context) error {
+				releases++
+				if outcome == "release-failure" {
 					return failure
 				}
 				return nil
 			}
-			options.Cleanup = func(context.Context) error { cleanups++; return nil }
-			if outcome == "cleanup-fallback" {
-				options.Finish = nil
-			}
-			session, err := NewTarReadSession(device, options)
+			session, err := newTarTestReadSession(device, options)
 			require.NoError(t, err)
 			ref, err := session.Source(ReadRequest{Path: files[0].Path, Storage: files[0].Storage})
 			require.NoError(t, err)
@@ -67,21 +63,15 @@ func TestTarReadFinishRequiresSettledSuccessfulContent(t *testing.T) {
 			if outcome == "canceled" {
 				cause = context.Canceled
 			}
-			err = session.Finalize(context.Background(), cause)
-			if outcome == "finish-failure" {
+			err = finalizeErr(session.Finalize(context.Background(), cause))
+			if outcome == "release-failure" {
 				require.ErrorIs(t, err, failure)
 			} else {
 				require.NoError(t, err)
 			}
-			if outcome == "normal" || outcome == "finish-failure" {
-				require.Equal(t, 1, finishes)
-				require.Zero(t, cleanups)
-			} else {
-				require.Zero(t, finishes)
-				require.Equal(t, 1, cleanups)
-			}
-			require.Error(t, session.Finalize(context.Background(), nil))
-			require.Equal(t, 1, finishes+cleanups)
+			require.Equal(t, 1, releases)
+			require.Error(t, finalizeErr(session.Finalize(context.Background(), nil)))
+			require.Equal(t, 1, releases)
 			if outcome == "active-reader" {
 				require.ErrorIs(t, reader.Close(), io.ErrUnexpectedEOF)
 			}
@@ -99,13 +89,12 @@ func TestTarWriteFinishSettlesWarningJoinedWithIndependentFailure(t *testing.T) 
 			// A physical EW during the next header retains one complete earlier member.
 			device := &tarTestDevice{warningAt: 3}
 			options := tarTestOptions(t, false, 512)
-			finishes, cleanups := 0, 0
-			options.Finish = func(context.Context) error {
-				finishes++
+			releases := 0
+			options.Release = func(context.Context) error {
+				releases++
 				require.Equal(t, 1, device.marks, "the physical filemark must settle before unload")
 				return nil
 			}
-			options.Cleanup = func(context.Context) error { cleanups++; return nil }
 			session, err := newTarTestWriteSession(device, options)
 			require.NoError(t, err)
 			writeTarPositionMember(t, session, "first", 1)
@@ -121,16 +110,15 @@ func TestTarWriteFinishSettlesWarningJoinedWithIndependentFailure(t *testing.T) 
 			result, err := session.Finalize(context.Background(), cause)
 			require.NoError(t, err)
 			require.Len(t, tarTestCompleted(t, session, result), 1)
-			require.Equal(t, 1, finishes)
-			require.Zero(t, cleanups)
+			require.Equal(t, 1, releases)
 			_, err = session.Finalize(context.Background(), nil)
 			require.ErrorIs(t, err, ErrFinalizeUnusable)
-			require.Equal(t, 1, finishes+cleanups)
+			require.Equal(t, 1, releases)
 		})
 	}
 }
 
-func TestTarWriteFailedCompletionGateNeverFinishes(t *testing.T) {
+func TestTarWriteFailedCompletionGateReleasesOnce(t *testing.T) {
 	for _, gate := range []string{"filemark", "final-position"} {
 		t.Run(gate, func(t *testing.T) {
 			// A completed member alone cannot authorize unloading or usable publication.
@@ -138,9 +126,8 @@ func TestTarWriteFailedCompletionGateNeverFinishes(t *testing.T) {
 			options := tarTestOptions(t, false, 512)
 			options.Navigator = device
 			failure := errors.New("injected completion gate failure")
-			finishes, cleanups := 0, 0
-			options.Finish = func(context.Context) error { finishes++; return nil }
-			options.Cleanup = func(context.Context) error { cleanups++; return nil }
+			releases := 0
+			options.Release = func(context.Context) error { releases++; return nil }
 			session, err := newTarTestWriteSession(device, options)
 			require.NoError(t, err)
 			writeTarPositionMember(t, session, "file", 1)
@@ -156,16 +143,15 @@ func TestTarWriteFailedCompletionGateNeverFinishes(t *testing.T) {
 				}
 			}
 
-			// Failed physical settlement uses cleanup exactly once and retains its failure.
+			// Failed physical settlement releases exactly once and retains its failure.
 			result, err := session.Finalize(context.Background(), nil)
 			require.Nil(t, result)
 			require.ErrorIs(t, err, ErrFinalizeUnusable)
 			require.ErrorIs(t, err, failure)
-			require.Zero(t, finishes)
-			require.Equal(t, 1, cleanups)
+			require.Equal(t, 1, releases)
 			_, err = session.Finalize(context.Background(), nil)
 			require.ErrorIs(t, err, ErrFinalizeUnusable)
-			require.Equal(t, 1, cleanups)
+			require.Equal(t, 1, releases)
 		})
 	}
 }
@@ -176,9 +162,8 @@ func TestTarWriteNormalFinishRequiresSuccessfulRelease(t *testing.T) {
 			// A physically complete archive still depends on successful normal device release.
 			device := &tarTestDevice{}
 			options := tarTestOptions(t, false, 512)
-			finishes, cleanups := 0, 0
-			options.Finish = func(context.Context) error { finishes++; return failure }
-			options.Cleanup = func(context.Context) error { cleanups++; return nil }
+			releases := 0
+			options.Release = func(context.Context) error { releases++; return failure }
 			session, err := newTarTestWriteSession(device, options)
 			require.NoError(t, err)
 			writeTarPositionMember(t, session, "file", 1)
@@ -191,12 +176,10 @@ func TestTarWriteNormalFinishRequiresSuccessfulRelease(t *testing.T) {
 				require.NoError(t, err)
 				require.Len(t, tarTestCompleted(t, session, result), 1)
 			}
-			require.Equal(t, 1, finishes)
-			require.Zero(t, cleanups, "normal Finish already owns restoration and descriptor closure")
+			require.Equal(t, 1, releases)
 			_, err = session.Finalize(context.Background(), nil)
 			require.ErrorIs(t, err, ErrFinalizeUnusable)
-			require.Equal(t, 1, finishes)
-			require.Zero(t, cleanups)
+			require.Equal(t, 1, releases)
 		})
 	}
 }
@@ -204,12 +187,13 @@ func TestTarWriteNormalFinishRequiresSuccessfulRelease(t *testing.T) {
 func TestTarStorageCutoffTracksOnlyCompletedMembers(t *testing.T) {
 	for _, size := range []int{1, 3584} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
-			// Short content stays buffered; the aligned variant ends exactly at an accepted record.
+			// Short content stays buffered; the aligned variant ends exactly at an accepted record. A member
+			// survives exactly when the record holding its last byte is accepted.
 			session, err := newTarTestWriteSession(&tarTestDevice{}, tarTestOptions(t, false, 4096))
 			require.NoError(t, err)
 			first, err := session.Target("first", int64(size))
 			require.NoError(t, err)
-			require.Nil(t, first.Storage())
+			require.Nil(t, storageOf(first))
 			writer, err := first.Content.Open(context.Background(), acp.ContentMetadata{
 				Info: tarWritePositionInfo{tarTestInfo{name: "first", size: int64(size)}},
 			})
@@ -217,17 +201,13 @@ func TestTarStorageCutoffTracksOnlyCompletedMembers(t *testing.T) {
 			_, err = writer.Write(make([]byte, size))
 			require.NoError(t, err)
 			require.NoError(t, writer.Finish(nil))
-			staged := first.Storage()
+			staged := storageOf(first)
 			require.NotNil(t, staged)
-			require.Zero(t, staged.Metadata.GetTar().HeaderOffsetBytes)
+			locator := staged.Metadata.GetTar()
+			require.Zero(t, locator.OffsetBytes)
+			require.Equal(t, uint64(512+(size+511)/512*512), locator.EndOffsetBytes)
 			state := session.tarWriteSession
-			if size == 3584 {
-				require.NotNil(t, state.acceptedHeader)
-				require.Zero(t, *state.acceptedHeader)
-			} else {
-				require.Nil(t, state.acceptedHeader)
-				require.NotNil(t, state.bufferedHeader)
-			}
+			require.Equal(t, size == 3584, locator.EndOffsetBytes <= state.accepted)
 
 			// A later active member fills a record but cannot confirm itself before successful Finish.
 			later, err := session.Target("later", 8192)
@@ -238,18 +218,17 @@ func TestTarStorageCutoffTracksOnlyCompletedMembers(t *testing.T) {
 			require.NoError(t, err)
 			_, err = active.Write(make([]byte, 4096))
 			require.NoError(t, err)
-			require.NotNil(t, state.acceptedHeader)
-			require.Zero(t, *state.acceptedHeader)
+			require.LessOrEqual(t, locator.EndOffsetBytes, state.accepted)
 			failure := errors.New("source stopped")
 			require.ErrorIs(t, active.Finish(failure), failure)
-			require.Nil(t, later.Storage())
+			require.Nil(t, storageOf(later))
 
 			// The interrupted member is never confirmed; the accepted earlier member survives.
 			result, err := session.Finalize(context.Background(), failure)
 			require.NoError(t, err)
 			completed := tarTestCompleted(t, session, result)
 			require.Len(t, completed, 1)
-			require.Equal(t, result.PathPrefix+"/first", completed[0].Path)
+			require.Equal(t, "first", completed[0].Path)
 		})
 	}
 }

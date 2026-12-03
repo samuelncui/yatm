@@ -12,9 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
+	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/preview"
 	"github.com/stretchr/testify/require"
 )
@@ -46,7 +45,7 @@ func (p *scanPreviewer) Generate(ctx context.Context, name string, hash []byte, 
 	}
 	// A real generation publishes the bundle, which is what the next entry of the same content
 	// finds. The fake keeps that content-addressed store.
-	signature, err := library.NewFileSignature(hash, size)
+	signature, err := entity.NewFileSignature(hash, size)
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +79,7 @@ func TestScanKnownOnlyDoesNotHashUnknownPreviewSources(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, rows, 1)
 			require.Empty(t, rows[0].Signature)
-			_, cached, err := acp.ReadCachedSignature(filepath.Join(location.RootPath, "unknown.jpg"))
+			_, cached, err := signature.ReadCached(filepath.Join(location.RootPath, "unknown.jpg"))
 			require.NoError(t, err)
 			require.False(t, cached)
 			progress, err := (&service{exe: exe}).GetProgress(context.Background(), &entity.GetScanJobProgressRequest{Id: r.job.ID})
@@ -118,18 +117,13 @@ func TestScanPreviewPoliciesControlSignedContentGeneration(t *testing.T) {
 }
 
 func TestScanPreviewRejectsSequentialMedia(t *testing.T) {
-	// Only metadata is created; rejection happens before a Tape Job or physical device operation exists.
+	// Rejection happens before a Tape Job or physical device operation exists.
 	exe, _ := setupAnalyzeWithPreview(t, &scanPreviewer{})
-	media, err := exe.Lib().CreateMedia(context.Background(), &library.Media{
-		Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: "PREVIEW001", Name: "Tape",
-		Profile: (&entity.TapeMediaProfile{Format: "ltfs_v1"}).Pack(),
-	})
-	require.NoError(t, err)
 
 	// Both generation modes remain unavailable for a sequential source.
 	for _, policy := range []entity.PreviewPolicy{entity.PreviewPolicy_PREVIEW_POLICY_MISSING_ONLY, entity.PreviewPolicy_PREVIEW_POLICY_REGENERATE_ALL} {
 		_, err := Create(context.Background(), exe, &entity.CreateScanJobRequest{Spec: &entity.ScanJobSpec{
-			MediaId: media.ID, PreviewPolicy: policy,
+			Target: tapeDevice(), PreviewPolicy: policy,
 		}})
 		require.ErrorContains(t, err, "sequential Media does not support Preview generation")
 	}
@@ -185,42 +179,43 @@ func TestIndexedScanCapturesFrozenLocationResource(t *testing.T) {
 	writeAnalyzeFile(t, location, "photo.jpg", "photo")
 	hash := sha256.Sum256([]byte("photo"))
 	job, err := CreateIndexed(context.Background(), exe, 0, &entity.ScanJobSpec{PreviewPolicy: entity.PreviewPolicy_PREVIEW_POLICY_MISSING_ONLY}, func(_ context.Context, yield func(string, *entity.ExpectedFile) error) error {
-		return yield(filepath.Join(location.RootPath, "photo.jpg"), &entity.ExpectedFile{Sha256: hash[:], SizeBytes: 5, OriginalLocationId: location.ID})
+		return yield(filepath.Join(location.RootPath, "photo.jpg"), &entity.ExpectedFile{Signature: testSignature(hash[:], 5), SizeBytes: 5, OriginalLocationId: location.ID})
 	})
 	require.NoError(t, err)
 	waitScanStatus(t, exe, job.ID, entity.JobStatus_JOB_STATUS_COMPLETED)
-	jobs, err := exe.ListJob(context.Background(), &entity.JobFilter{LocationId: &location.ID})
-	require.NoError(t, err)
-	require.Len(t, jobs.Jobs, 1)
-	require.Equal(t, job.ID, jobs.Jobs[0].ID)
 }
 
-func TestScanCheckPreviewsRequireMatchingActualContent(t *testing.T) {
-	// Freeze known content and one unverifiable entry independently from later filesystem changes.
+func TestMediaScanPreviewsFollowTheContentRead(t *testing.T) {
+	// Preview follows the content a Media Scan read, whatever the comparison decides about the copy:
+	// stable metadata does not hide corrupt bytes, which are previewed under the hash actually read.
 	ctx := context.Background()
 	previews := &scanPreviewer{}
 	exe, volume, media := setupVerifyExecutorWithPreview(t, previews)
 	good := saveVerifyFile(t, exe, volume, media, "good.jpg", []byte("good"))
 	bad := saveVerifyFile(t, exe, volume, media, "bad.jpg", []byte("before"))
 	saveUnverifiableFile(t, exe, volume, media, "unknown.jpg", []byte("unknown"))
-	// Stable metadata does not permit previewing corrupt bytes under the recorded good content identity.
 	require.NoError(t, os.WriteFile(filepath.Join(volume.Root, bad.Path), []byte("damage"), 0o644))
-	require.NoError(t, os.Chtimes(filepath.Join(volume.Root, bad.Path), time.Unix(0, bad.MtimeNS), time.Unix(0, bad.MtimeNS)))
-	// Unchanged content with a different physical timestamp can still produce a verified preview.
-	require.NoError(t, os.Chtimes(filepath.Join(volume.Root, good.Path), time.Unix(0, good.MtimeNS).Add(time.Hour), time.Unix(0, good.MtimeNS).Add(time.Hour)))
-	reply, err := Create(ctx, exe, &entity.CreateScanJobRequest{Spec: &entity.ScanJobSpec{MediaId: media.ID,
-		ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES, SignaturePolicy: entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ, PreviewPolicy: entity.PreviewPolicy_PREVIEW_POLICY_MISSING_ONLY}})
+	require.NoError(t, os.Chtimes(filepath.Join(volume.Root, bad.Path), time.Unix(0, bad.FileDetail.GetMtimeNs()), time.Unix(0, bad.FileDetail.GetMtimeNs())))
+	// Unchanged content with a different physical timestamp is unchanged.
+	require.NoError(t, os.Chtimes(filepath.Join(volume.Root, good.Path), time.Unix(0, good.FileDetail.GetMtimeNs()).Add(time.Hour), time.Unix(0, good.FileDetail.GetMtimeNs()).Add(time.Hour)))
+	spec := volumeScanSpec(volume.Identity, entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ)
+	spec.PreviewPolicy = entity.PreviewPolicy_PREVIEW_POLICY_MISSING_ONLY
+	reply, err := Create(ctx, exe, &entity.CreateScanJobRequest{Spec: spec})
 	require.NoError(t, err)
-	waitScanStatus(t, exe, reply.Job.Id, entity.JobStatus_JOB_STATUS_COMPLETED)
+	waitScanStatus(t, exe, reply.Job.Id, entity.JobStatus_JOB_STATUS_READY)
 	progress, err := (&service{exe: exe}).GetProgress(ctx, &entity.GetScanJobProgressRequest{Id: reply.Job.Id})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, progress.MatchedCount)
+	require.EqualValues(t, 2, progress.UnchangedCount)
 	require.EqualValues(t, 1, progress.DamagedCount)
 	require.EqualValues(t, 1, progress.UnverifiableCount)
-	require.EqualValues(t, 1, progress.PreviewsReadyCount)
-	require.EqualValues(t, 2, progress.PreviewsSkippedCount)
-	require.Equal(t, []string{filepath.Join(volume.Root, good.Path)}, previews.paths)
-	require.Equal(t, good.Hash, previews.hashes[0])
+	require.EqualValues(t, 3, progress.PreviewsReadyCount)
+	require.EqualValues(t, 0, progress.PreviewsSkippedCount)
+	require.ElementsMatch(t, []string{filepath.Join(volume.Root, good.Path), filepath.Join(volume.Root, bad.Path),
+		filepath.Join(volume.Root, "unknown.jpg")}, previews.paths)
+	damage := sha256.Sum256([]byte("damage"))
+	require.Contains(t, previews.hashes, damage[:])
+	require.Contains(t, previews.hashes, signatureHash(good.Signature))
 }
 
 func TestScanKnownOnlyUsesValidXattrWithoutHashFallback(t *testing.T) {
@@ -230,7 +225,7 @@ func TestScanKnownOnlyUsesValidXattrWithoutHashFallback(t *testing.T) {
 	writeAnalyzeFile(t, location, "cached.jpg", "before")
 	name := filepath.Join(location.RootPath, "cached.jpg")
 	primeSignatureCache(t, name)
-	cache, valid, err := acp.ReadCachedSignature(name)
+	cache, valid, err := signature.ReadCached(name)
 	require.NoError(t, err)
 	if !valid {
 		t.Skip("signature xattrs unavailable")

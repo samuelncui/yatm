@@ -39,7 +39,7 @@ func TestCopyPagesPreservesIndependentFailures(t *testing.T) {
 
 			// The second page returns its own failure after the first result has reached ACP's callback.
 			calls := 0
-			err = RunCopyPages(ctx, engine, func(ctx context.Context) ([]acp.Item, error) {
+			err = RunCopyPages(ctx, engine, new(ReadFailures), func(ctx context.Context) ([]acp.Item, error) {
 				calls++
 				if calls == 1 {
 					return []acp.Item{&acp.SimpleJob{Path: path}}, nil

@@ -101,7 +101,7 @@ func (e *Executor) stageLiveSelections(ctx context.Context, db *gorm.DB, locatio
 			}
 			item.FileID = original.FileID
 		}
-		return db.WithContext(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "path"}}, DoUpdates: clause.AssignmentColumns([]string{"file_id"})}).Create(&rows).Error
+		return db.WithContext(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "path"}}, DoUpdates: clause.AssignmentColumns([]string{"matched_file_id"})}).Create(&rows).Error
 	})
 }
 
@@ -116,7 +116,7 @@ func selectedFileObservation(tracker *Tracker, location *library.Location, ref *
 	item := &observation.Item{Path: ref.Path, Reference: ref, Size: facts.SizeBytes, Mode: facts.Mode, MtimeNS: facts.MtimeNs, Evidence: observation.FromKeys(keys)}
 
 	// Selection and direct admission share the same optional cache applicability rule.
-	item.Hash, item.Signature, err = cachedObservedContent(name, item.Size, item.MtimeNS)
+	item.Signature, err = cachedObservedContent(name, item.Size, item.MtimeNS)
 	if err != nil {
 		return nil, err
 	}
@@ -159,10 +159,8 @@ func (e *Executor) enrichSelectedFiles(ctx context.Context, location *library.Lo
 			continue
 		}
 		p := item.Position()
-		preserveObservedSignature(p, old)
-		item.Signature = p.Signature
 		if library.MatchesOriginalObservation(old, p, keys[old.FileID]) {
-			item.Hash, item.Signature = old.Hash, old.Signature
+			item.Signature = old.Signature
 		}
 	}
 	return nil

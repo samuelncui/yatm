@@ -15,9 +15,9 @@ import {
   MediaServiceClient,
   PreviewServiceClient,
   SettingsServiceClient,
-  VolumeType,
 } from "@/entity";
 import type { Media, Position } from "@/entity";
+import { mediaKindLabel } from "@/media-kind";
 
 import { dateFromNs } from "@/tools/time";
 import { formatFilesize } from "@/tools/tools";
@@ -125,39 +125,25 @@ export function convertMedia(media: Array<Media>): MediaFileData[] {
 
 function mediaCapabilityLabel(media: Media): string {
   const kind =
-    media.kind === MediaKind.TAPE
-      ? t`Tape`
-      : media.profile?.kind.oneofKind === "volume" && media.profile.kind.volume.type === VolumeType.HM_SMR
+    media.kind === MediaKind.TAPE || media.kind === MediaKind.DISC
+      ? mediaKindLabel(media.kind)
+      : media.profile?.kind.oneofKind === "volume" && media.profile.kind.volume.sequentialWrite
         ? "HM-SMR"
         : "HDD";
   const read = accessLabel(media.capabilities?.read);
   const write = accessLabel(media.capabilities?.write);
-  const availability = mediaAvailabilityLabel(media);
+  const availability = mediaAvailabilityLabel();
   return t`${kind} · ${read} read · ${write} write · ${availability}`;
 }
 
-/** A Volume's free space while mounted; otherwise the same mount requirement as its availability. */
+/** A Volume's remaining capacity, as a Tape's. */
 export const volumeSpaceLabel = (volume: Media): string => {
-  const space = formatFilesize(volume.filesystemAvailableBytes ?? 0n);
-  return volume.mounted ? t`${space} available` : t`Mount required`;
+  const space = formatFilesize(volume.capacityBytes > volume.writtenBytes ? volume.capacityBytes - volume.writtenBytes : 0n);
+  return t`${space} available`;
 };
 
-type MediaAvailability = "restore" | "mount" | "online";
-const mediaAvailability = (media: Media): MediaAvailability => {
-  if (media.capabilities?.read !== MediaAccess.CONCURRENT_RANDOM) return "restore";
-  if (media.kind === MediaKind.VOLUME && media.mounted !== true) return "mount";
-  return "online";
-};
-
-export function mediaAvailabilityLabel(media: Media): string {
-  const availability = mediaAvailability(media);
-  if (availability === "restore") return t`Restore required`;
-  if (availability === "mount") return t`Mount required`;
-  return t`Online`;
-}
-
-/** Media whose copies can be read now, without loading or mounting it first. */
-export const isMediaOnline = (media: Media | undefined): boolean => !!media && mediaAvailability(media) === "online";
+// Every Media is used through a drive or Hard disk, so reading it always needs a restore.
+export const mediaAvailabilityLabel = (): string => t`Restore required`;
 
 export function accessLabel(access?: MediaAccess): string {
   switch (access) {

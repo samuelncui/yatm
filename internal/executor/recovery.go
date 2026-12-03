@@ -35,14 +35,14 @@ func (e *Executor) ReconcileStorage(ctx context.Context) error {
 	}
 
 	// Validate every catalog entry and clean only clearly incomplete creations.
-	var catalog []*jobCatalogRow
+	var catalog []*jobRow
 	if err := e.db.WithContext(ctx).Find(&catalog).Error; err != nil {
 		return fmt.Errorf("read job catalog during recovery failed, %w", err)
 	}
 	known := make(map[int64]struct{}, len(catalog))
 	for _, job := range catalog {
 		known[job.ID] = struct{}{}
-		complete, err := e.validateBundle(job.ID)
+		complete, err := e.validateBundle(job.ID, job.Kind)
 		if err != nil {
 			return err
 		}
@@ -52,7 +52,7 @@ func (e *Executor) ReconcileStorage(ctx context.Context) error {
 		if err := os.Remove(e.jobWorkPath(job.ID)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("remove incomplete Job bundle failed, id=%d, %w", job.ID, err)
 		}
-		if err := e.db.WithContext(ctx).Unscoped().Delete(&jobCatalogRow{}, job.ID).Error; err != nil {
+		if err := e.db.WithContext(ctx).Unscoped().Delete(&jobRow{}, job.ID).Error; err != nil {
 			return fmt.Errorf("remove incomplete Job catalog entry failed, id=%d, %w", job.ID, err)
 		}
 		delete(known, job.ID)
@@ -91,7 +91,7 @@ func (e *Executor) ReconcileStorage(ctx context.Context) error {
 	return nil
 }
 
-func (e *Executor) validateBundle(jobID int64) (complete bool, returnErr error) {
+func (e *Executor) validateBundle(jobID int64, kind entity.JobKind) (complete bool, returnErr error) {
 	// Only a literally empty creation directory is eligible for automatic cleanup.
 	empty, err := bundleDirectoryEmpty(e.jobWorkPath(jobID))
 	if err != nil {
@@ -123,24 +123,15 @@ func (e *Executor) validateBundle(jobID int64) (complete bool, returnErr error) 
 	}
 
 	// Check only the manifest/configuration required by the existing durable checkpoint.
-	manifestTable := ""
-	switch record.Kind {
-	case entity.JobKind_JOB_KIND_ARCHIVE:
-		manifestTable = "items"
-	case entity.JobKind_JOB_KIND_RESTORE:
-		manifestTable = "copies"
-	case entity.JobKind_JOB_KIND_SCAN:
-		manifestTable = "entries"
-	case entity.JobKind_JOB_KIND_CALIBRATION:
-		manifestTable = "moves"
-	default:
-		return false, fmt.Errorf("invalid Job kind in bundle, id=%d kind=%d", jobID, record.Kind)
+	facts, registered := jobFactsOf(kind)
+	if !registered {
+		return false, fmt.Errorf("invalid Job kind in catalog, id=%d kind=%d", jobID, kind)
 	}
-	if !db.Migrator().HasTable(manifestTable) {
+	manifestTable := facts.ManifestTable
+	if manifestTable != "" && !db.Migrator().HasTable(manifestTable) {
 		return false, fmt.Errorf("committed Job bundle is missing manifest table, id=%d table=%q", jobID, manifestTable)
 	}
-	if record.Kind == entity.JobKind_JOB_KIND_SCAN || record.Kind == entity.JobKind_JOB_KIND_CALIBRATION ||
-		record.Checkpoint == entity.JobStatus_JOB_STATUS_PREPARING {
+	if facts.ConfigRequired || record.Checkpoint == entity.JobStatus_JOB_STATUS_PREPARING {
 		if !db.Migrator().HasTable("config") {
 			return false, fmt.Errorf("committed Job bundle is missing config table, id=%d", jobID)
 		}

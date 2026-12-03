@@ -155,15 +155,6 @@ export const TrimLibraryAction = defineFileAction({
   },
 } as FileAction);
 
-export const InitializeVolumeAction = defineFileAction({
-  id: "initialize_volume",
-  button: {
-    name: "Add Volume",
-    toolbar: true,
-    icon: "mui-fiber-new",
-  },
-} as FileAction);
-
 export const InspectMediaAction = defineFileAction({
   id: "inspect_media",
   requiresSelection: true,
@@ -199,18 +190,31 @@ export const ScanMediaAction = defineFileAction({
   },
 } as FileAction);
 
-export const VerifyMediaAction = defineFileAction({
-  id: "verify_media",
+export const AdmitMediaInventoryAction = defineFileAction({
+  id: "admit_media_inventory",
   requiresSelection: true,
   fileFilter: (file) => file?.isMedia === true,
-  button: { name: "Check integrity", toolbar: true, contextMenu: true, group: "Actions", icon: "mui-data-usage" },
-});
-export const MediaJobsAction = defineFileAction({
-  id: "media_jobs",
+  button: {
+    name: "Add existing inventory to Library",
+    toolbar: true,
+    contextMenu: true,
+    group: "Actions",
+    icon: "mui-fiber-new",
+  },
+} as FileAction);
+
+export const ReviewMediaInventoryAction = defineFileAction({
+  id: "review_media_inventory",
   requiresSelection: true,
   fileFilter: (file) => file?.isMedia === true,
-  button: { name: "Related Jobs", toolbar: true, contextMenu: true, group: "Actions", icon: "mui-data-usage" },
-});
+  button: {
+    name: "Review what will be added",
+    toolbar: true,
+    contextMenu: true,
+    group: "Actions",
+    icon: "mui-fiber-new",
+  },
+} as FileAction);
 
 export const DeleteMediaAction = defineFileAction({
   ...ChonkyActions.DeleteFiles,

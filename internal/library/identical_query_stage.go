@@ -138,7 +138,7 @@ func (s *IdenticalSnapshot) stageVersionSizes(tx *gorm.DB) error {
 	// Read one latest saved version per File in ID order without collecting the result in memory.
 	rows, err := tx.Raw(`SELECT file_id, size FROM (
 		SELECT v.file_id, v.size, ROW_NUMBER() OVER (
-			PARTITION BY v.file_id ORDER BY v.last_archived_at_ns DESC, v.id DESC) AS version_order
+			PARTITION BY v.file_id ORDER BY (SELECT MAX(archived_at_ns) FROM file_version_archives WHERE version_id = v.id) DESC, v.id DESC) AS version_order
 		FROM file_versions AS v LEFT JOIN file_locations AS o ON o.file_id = v.file_id
 		WHERE o.file_id IS NULL
 	) AS latest_sizes WHERE version_order = 1 ORDER BY file_id`).Rows()

@@ -13,19 +13,20 @@ import (
 )
 
 func init() {
-	executor.RegisterJobType(entity.JobKind_JOB_KIND_RESTORE, newRunner, registerService)
+	executor.RegisterJobType(entity.JobKind_JOB_KIND_RESTORE,
+		executor.JobFacts{ReadyOperations: true, ManifestTable: "copies"}, newRunner, registerService)
 }
 
 type jobRestoreRunner struct {
 	lock         sync.Mutex
-	state        restoreState
+	state        executor.MediaOperationMachine
 	exe          *executor.Executor
 	job          *executor.Job
 	db           *gorm.DB
 	destination  *entity.RestoreDestination
 	allowDamaged bool
 
-	progress *executor.Progress
+	progress executor.MediaOperationProgress
 	// summary is the result summary the work path maintains; summaryKnown is false until an
 	// attempt or the first request counted it.
 	summary      restoreSummary
@@ -53,9 +54,12 @@ func newRunner(ctx context.Context, exe *executor.Executor, job *executor.Job) (
 
 	// Build the typed runner from the complete Job schema created with its bundle.
 	runner := &jobRestoreRunner{
-		state: newRestoreState(job.CheckpointState()), exe: exe, job: job, db: db, logFile: files.Log, logger: files.Logger,
+		exe: exe, job: job, db: db, logFile: files.Log, logger: files.Logger,
 		destination: config.Spec.GetDestination(), allowDamaged: config.Spec.GetAllowDamagedCopies(),
 	}
+	runner.state = executor.NewMediaOperationMachine(restoreOperation, &runner.lock, job.CheckpointState(),
+		func() { exe.TouchJob(job.ID) }, files.Logger)
+	runner.progress = executor.NewMediaOperationProgress(&runner.lock, runner.progressTotals)
 	if config.LegacyRoot != "" && runner.destination == nil {
 		runner.destination = &entity.RestoreDestination{RootPath: config.LegacyRoot, ExecutorId: "local"}
 	}
@@ -64,14 +68,14 @@ func newRunner(ctx context.Context, exe *executor.Executor, job *executor.Job) (
 
 func (a *jobRestoreRunner) Index(ctx context.Context) (returnErr error) {
 	// Enter the type-specific indexing attempt before touching the manifest.
-	if err := a.transition(restoreStateIndexing); err != nil {
+	if err := a.state.Transition(executor.MediaOperationIndexing); err != nil {
 		return err
 	}
 	defer func() {
 		if returnErr == nil {
 			return
 		}
-		if err := a.transition(restoreStateUnspecified); err != nil {
+		if err := a.state.Transition(executor.MediaOperationUnspecified); err != nil {
 			returnErr = errors.Join(returnErr, err)
 		}
 	}()
@@ -92,41 +96,37 @@ func (a *jobRestoreRunner) Index(ctx context.Context) (returnErr error) {
 		if err := a.exe.UpdateJobStatus(ctx, a.job.ID, entity.JobStatus_JOB_STATUS_PREPARING, entity.JobStatus_JOB_STATUS_COMPLETED); err != nil {
 			return err
 		}
-		return a.transition(restoreStateCompleted)
+		return a.state.Transition(executor.MediaOperationCompleted)
 	}
 
 	// Publish the durable checkpoint before exposing the Media-ready phase.
 	if err := a.exe.UpdateJobStatus(ctx, a.job.ID, entity.JobStatus_JOB_STATUS_PREPARING, entity.JobStatus_JOB_STATUS_READY); err != nil {
 		return err
 	}
-	return a.transition(restoreStateWaitingForMedia)
+	return a.state.Transition(executor.MediaOperationWaitingForMedia)
 }
 
 func (a *jobRestoreRunner) restore(ctx context.Context, param *entity.RestoreMediaRequest) error {
 	// Enter the Restore Media flow.
-	if err := a.transition(restoreStatePreparingMedia); err != nil {
+	if err := a.state.Transition(executor.MediaOperationPreparingMedia); err != nil {
 		return err
 	}
 
-	// The summary is counted before this attempt's first checkpoint; its checkpoints advance it.
 	// The runner owns the copy flow while the Backend owns physical Media preparation and finalization.
-	err := a.recountSummary(ctx)
+	err := a.restoreMedia(ctx, param.Target)
 	if err == nil {
-		err = a.restoreMedia(ctx, param.Target)
-	}
-	if err == nil {
-		a.dropProgress()
+		a.progress.Drop()
 	}
 
 	// Return to the stable phase represented by the committed Job record.
-	next := restoreStateWaitingForMedia
-	record := new(executor.JobRecord)
-	if readErr := a.db.WithContext(context.WithoutCancel(ctx)).First(record, 1).Error; readErr != nil {
+	next := executor.MediaOperationWaitingForMedia
+	status, readErr := executor.ReadJobStatus(context.WithoutCancel(ctx), a.db)
+	if readErr != nil {
 		err = errors.Join(err, fmt.Errorf("read restore job state failed, %w", readErr))
-	} else if record.Status == entity.JobStatus_JOB_STATUS_COMPLETED {
-		next = restoreStateCompleted
+	} else if status == entity.JobStatus_JOB_STATUS_COMPLETED {
+		next = executor.MediaOperationCompleted
 	}
-	return errors.Join(err, a.transition(next))
+	return errors.Join(err, a.state.Transition(next))
 }
 
 func (a *jobRestoreRunner) Close() error {

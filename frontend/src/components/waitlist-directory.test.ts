@@ -16,7 +16,7 @@ const folder = (id: bigint) => ({
   isDir: true,
   selection: FileSelection.create({ target: { oneofKind: "library", library: { fileId: id } }, scope: FileScope.SAVED }),
 });
-const page = (id: string, nextCursor = "") => ({ files: [{ id, name: `file-${id}.txt` }], scope: FileScope.SAVED, nextCursor });
+const page = (id: string, nextCursor = "") => ({ files: [{ id, libraryFileID: BigInt(id), name: `file-${id}.txt` }], scope: FileScope.SAVED, nextCursor });
 beforeEach(() => {
   filesPage.mockReset();
   inspect.mockReset();

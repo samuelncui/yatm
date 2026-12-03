@@ -45,18 +45,18 @@ root and service name, uses real systemd and the package installer, and records 
 output-byte assertions in its evidence directory.
 Its workflows cover literal UTF-8 and invalid-byte filenames, exact signed file times, Scan's
 all-source preparation barrier and overlapping multi-Location selections, read-only Job creation
-inputs, explicit new submission, recorded/live Search, dry run and recoverable Delete, Volume
-Archive/Restore/Scan, explicit zero/pre-epoch Restore cutoffs, JSONL export/import with rejected
-timestamp shapes preserving existing data, and Verify findings
-for healthy, damaged, missing and explicitly repaired copies, including result paging and health.
-Volume inventory checks added/changed/removed files, a stat-preserving edit under force-read,
-explicit and repeated inventory import, trim, metadata-only deletion, marker registration and
-reconstruction through another Scan.
+inputs, explicit new submission, recorded/live Search, dry run and recoverable Delete, explicit zero/pre-epoch Restore cutoffs, JSONL export/import with rejected
+timestamp shapes preserving existing data, and Media Scan findings
+for healthy, damaged, missing and explicitly repaired copies, including result paging and the
+health applying them records.
+The packaged cases use no Volume: a Volume needs a real Hard disk. The exact-package Volume check
+is a physical acceptance on a real Hard disk with the candidate's extracted Linux package: FORMAT,
+APPEND, Restore and Media Scan.
 With a Preview archive, it also generates an image with a literal backslash in its name and the
 licensed five-minute Demo video, checks HTTP asset bytes and thirty 320x180 timeline frames, and
 compares missing-only preservation with explicit regeneration. `--ltfs` adds official file-backend
-format/append, finalized-prefix/pending-suffix behavior at full capacity, explicit second-Media
-selection, Restore and Verify. It requires the optional LTFS dependencies, `findmnt`, `truncate`
+format/append, Index-confirmed/pending behavior at full capacity, explicit second-Media
+selection, Restore and a Media Scan. It requires the optional LTFS dependencies, `findmnt`, `truncate`
 and 16 GiB of free space including the installation backups (4 GiB without LTFS). Its cartridge paths
 are newly allocated beneath the attempt root;
 physical device paths are not accepted. Omitting this flag records the missing acceptance explicitly.
@@ -114,7 +114,7 @@ Installer semantic tests cover read-only checks, version ordering, cancellation,
 
 | Workflow | Public command/entry point | Required assertions |
 | --- | --- | --- |
-| Fresh installation | Exact-version `install-release.sh`, `--config` | Shipped binaries, real systemd/API/frontend readiness, Volume-only configuration, template ownership and optional Skill. |
+| Fresh installation | Exact-version `install-release.sh`, `--config` | Shipped binaries, real systemd/API/frontend readiness, minimal configuration, template ownership and optional Skill. |
 | Read-only review | Installer `--check`; `yatm-migrate -phase preflight` | No persistent attempt, database write, quiesce or service interruption; pass/manual/blocker distinctions; Tape scripts never run. |
 | Pre-stop rejection | Installer confirmation/package/version checks | Cancel, EOF, unknown version, missing packaged migration guide, wrong checksum and Busy preserve service PID/state and active file hashes. |
 | Legacy activation | Installer; `yatm-migrate` Prepare/Commit/validate/cleanup | Guide text comes from the verified archive; two explicit approvals; retained report on Prepare failure/cancel; item-by-item Library/Job/log validation before cleanup. |

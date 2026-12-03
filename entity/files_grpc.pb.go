@@ -36,8 +36,6 @@ const (
 	FilesService_ListIdenticalRows_FullMethodName        = "/yatm.v1.FilesService/ListIdenticalRows"
 	FilesService_LookupIdenticalPositions_FullMethodName = "/yatm.v1.FilesService/LookupIdenticalPositions"
 	FilesService_CloseIdenticalResult_FullMethodName     = "/yatm.v1.FilesService/CloseIdenticalResult"
-	FilesService_ListIdenticalGroups_FullMethodName      = "/yatm.v1.FilesService/ListIdenticalGroups"
-	FilesService_ListIdenticalMembers_FullMethodName     = "/yatm.v1.FilesService/ListIdenticalMembers"
 	FilesService_KeepIdentical_FullMethodName            = "/yatm.v1.FilesService/KeepIdentical"
 	FilesService_MergeIdentical_FullMethodName           = "/yatm.v1.FilesService/MergeIdentical"
 	FilesService_ImportPositions_FullMethodName          = "/yatm.v1.FilesService/ImportPositions"
@@ -68,8 +66,6 @@ type FilesServiceClient interface {
 	ListIdenticalRows(ctx context.Context, in *ListIdenticalRowsRequest, opts ...grpc.CallOption) (*ListIdenticalRowsResponse, error)
 	LookupIdenticalPositions(ctx context.Context, in *LookupIdenticalPositionsRequest, opts ...grpc.CallOption) (*LookupIdenticalPositionsResponse, error)
 	CloseIdenticalResult(ctx context.Context, in *CloseIdenticalResultRequest, opts ...grpc.CallOption) (*CloseIdenticalResultResponse, error)
-	ListIdenticalGroups(ctx context.Context, in *ListIdenticalGroupsRequest, opts ...grpc.CallOption) (*ListIdenticalGroupsResponse, error)
-	ListIdenticalMembers(ctx context.Context, in *ListIdenticalMembersRequest, opts ...grpc.CallOption) (*ListIdenticalMembersResponse, error)
 	KeepIdentical(ctx context.Context, in *KeepIdenticalRequest, opts ...grpc.CallOption) (FilesService_KeepIdenticalClient, error)
 	MergeIdentical(ctx context.Context, in *MergeIdenticalRequest, opts ...grpc.CallOption) (*MergeIdenticalResponse, error)
 	// Synchronous inventory admission. dryrun reports the same outcomes without writing.
@@ -353,24 +349,6 @@ func (c *filesServiceClient) CloseIdenticalResult(ctx context.Context, in *Close
 	return out, nil
 }
 
-func (c *filesServiceClient) ListIdenticalGroups(ctx context.Context, in *ListIdenticalGroupsRequest, opts ...grpc.CallOption) (*ListIdenticalGroupsResponse, error) {
-	out := new(ListIdenticalGroupsResponse)
-	err := c.cc.Invoke(ctx, FilesService_ListIdenticalGroups_FullMethodName, in, out, opts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *filesServiceClient) ListIdenticalMembers(ctx context.Context, in *ListIdenticalMembersRequest, opts ...grpc.CallOption) (*ListIdenticalMembersResponse, error) {
-	out := new(ListIdenticalMembersResponse)
-	err := c.cc.Invoke(ctx, FilesService_ListIdenticalMembers_FullMethodName, in, out, opts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 func (c *filesServiceClient) KeepIdentical(ctx context.Context, in *KeepIdenticalRequest, opts ...grpc.CallOption) (FilesService_KeepIdenticalClient, error) {
 	stream, err := c.cc.NewStream(ctx, &FilesService_ServiceDesc.Streams[5], FilesService_KeepIdentical_FullMethodName, opts...)
 	if err != nil {
@@ -454,8 +432,6 @@ type FilesServiceServer interface {
 	ListIdenticalRows(context.Context, *ListIdenticalRowsRequest) (*ListIdenticalRowsResponse, error)
 	LookupIdenticalPositions(context.Context, *LookupIdenticalPositionsRequest) (*LookupIdenticalPositionsResponse, error)
 	CloseIdenticalResult(context.Context, *CloseIdenticalResultRequest) (*CloseIdenticalResultResponse, error)
-	ListIdenticalGroups(context.Context, *ListIdenticalGroupsRequest) (*ListIdenticalGroupsResponse, error)
-	ListIdenticalMembers(context.Context, *ListIdenticalMembersRequest) (*ListIdenticalMembersResponse, error)
 	KeepIdentical(*KeepIdenticalRequest, FilesService_KeepIdenticalServer) error
 	MergeIdentical(context.Context, *MergeIdenticalRequest) (*MergeIdenticalResponse, error)
 	// Synchronous inventory admission. dryrun reports the same outcomes without writing.
@@ -518,12 +494,6 @@ func (UnimplementedFilesServiceServer) LookupIdenticalPositions(context.Context,
 }
 func (UnimplementedFilesServiceServer) CloseIdenticalResult(context.Context, *CloseIdenticalResultRequest) (*CloseIdenticalResultResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CloseIdenticalResult not implemented")
-}
-func (UnimplementedFilesServiceServer) ListIdenticalGroups(context.Context, *ListIdenticalGroupsRequest) (*ListIdenticalGroupsResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method ListIdenticalGroups not implemented")
-}
-func (UnimplementedFilesServiceServer) ListIdenticalMembers(context.Context, *ListIdenticalMembersRequest) (*ListIdenticalMembersResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method ListIdenticalMembers not implemented")
 }
 func (UnimplementedFilesServiceServer) KeepIdentical(*KeepIdenticalRequest, FilesService_KeepIdenticalServer) error {
 	return status.Errorf(codes.Unimplemented, "method KeepIdentical not implemented")
@@ -871,42 +841,6 @@ func _FilesService_CloseIdenticalResult_Handler(srv interface{}, ctx context.Con
 	return interceptor(ctx, in, info, handler)
 }
 
-func _FilesService_ListIdenticalGroups_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ListIdenticalGroupsRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(FilesServiceServer).ListIdenticalGroups(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: FilesService_ListIdenticalGroups_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(FilesServiceServer).ListIdenticalGroups(ctx, req.(*ListIdenticalGroupsRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _FilesService_ListIdenticalMembers_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ListIdenticalMembersRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(FilesServiceServer).ListIdenticalMembers(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: FilesService_ListIdenticalMembers_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(FilesServiceServer).ListIdenticalMembers(ctx, req.(*ListIdenticalMembersRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 func _FilesService_KeepIdentical_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(KeepIdenticalRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -1036,14 +970,6 @@ var FilesService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CloseIdenticalResult",
 			Handler:    _FilesService_CloseIdenticalResult_Handler,
-		},
-		{
-			MethodName: "ListIdenticalGroups",
-			Handler:    _FilesService_ListIdenticalGroups_Handler,
-		},
-		{
-			MethodName: "ListIdenticalMembers",
-			Handler:    _FilesService_ListIdenticalMembers_Handler,
 		},
 		{
 			MethodName: "MergeIdentical",

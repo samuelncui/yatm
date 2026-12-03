@@ -14,23 +14,27 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
+	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/apis"
 	"github.com/samuelncui/yatm/internal/executor"
 	_ "github.com/samuelncui/yatm/internal/executor/archive"
+	"github.com/samuelncui/yatm/internal/executor/executortest"
 	_ "github.com/samuelncui/yatm/internal/executor/restore"
 	_ "github.com/samuelncui/yatm/internal/executor/scan"
 	"github.com/samuelncui/yatm/internal/library"
-	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/samuelncui/yatm/internal/resource"
+	settingspkg "github.com/samuelncui/yatm/internal/settings"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 type volumeE2EFixture struct {
 	cli        *cliConnection
 	paths      executor.Paths
 	volumeRoot string
+	device     string
+	identity   string
 	filesURL   string
 	exe        *executor.Executor
 	lib        *library.Library
@@ -48,40 +52,19 @@ func TestVolumeArchiveRestoreScan(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	fixture := newVolumeE2EFixture(t, ctx)
-	canonicalRoot, err := filepath.EvalSymlinks(fixture.volumeRoot)
-	require.NoError(t, err)
 
-	// The mounted disk is an uninitialized Initialize candidate before any marker exists.
-	candidates := new(entity.ListVolumeCandidatesResponse)
-	cliResult(t, ctx, fixture.cli, candidates, "volume", "candidates")
-	require.Equal(t, fixture.paths.Volumes, candidates.DiscoveryRoots)
-	require.Equal(t, entity.VolumeCandidateState_VOLUME_CANDIDATE_STATE_UNINITIALIZED, volumeCandidate(t, candidates, canonicalRoot).State)
+	// The made-up Hard disk is listed with its filesystem identity before it has any Library record.
+	devices := new(entity.ListDevicesResponse)
+	cliResult(t, ctx, fixture.cli, devices, "device", "list")
+	require.Len(t, devices.Devices, 1)
+	require.Equal(t, fixture.device, devices.Devices[0].Device)
+	require.Equal(t, entity.DeviceKind_DEVICE_KIND_VOLUME, devices.Devices[0].Kind)
+	inspected := new(entity.InspectMediaResponse)
+	cliResult(t, ctx, fixture.cli, inspected, "media", "inspect", "volume", "--device", fixture.device)
+	require.Equal(t, fixture.identity, inspected.Identity)
+	require.Nil(t, inspected.Media)
 
-	// Initialize one mounted HDD Volume through gRPC and preserve its physical marker for later comparison.
-	initialized, err := fixture.media.InitializeVolume(ctx, &entity.InitializeVolumeRequest{
-		MountPoint: fixture.volumeRoot,
-		Name:       "Offline Disk",
-		Profile: &entity.VolumeMediaProfile{
-			SerialNumber: "volume-e2e", Type: entity.VolumeType_VOLUME_TYPE_HDD,
-		},
-	})
-	require.NoError(t, err)
-	media := initialized.Media
-	require.Equal(t, entity.MediaKind_MEDIA_KIND_VOLUME, media.Kind)
-	require.Equal(t, entity.MediaAccess_MEDIA_ACCESS_CONCURRENT_RANDOM, media.Capabilities.Read)
-	require.Equal(t, entity.MediaAccess_MEDIA_ACCESS_CONCURRENT_RANDOM, media.Capabilities.Write)
-	markerPath := filepath.Join(fixture.volumeRoot, mediapkg.VolumeMarkerName)
-	marker, err := os.ReadFile(markerPath)
-	require.NoError(t, err)
-
-	// The same disk now reports its registered identity without a physical write.
-	cliResult(t, ctx, fixture.cli, candidates, "volume", "candidates")
-	registeredCandidate := volumeCandidate(t, candidates, canonicalRoot)
-	require.Equal(t, entity.VolumeCandidateState_VOLUME_CANDIDATE_STATE_REGISTERED, registeredCandidate.State)
-	require.Equal(t, media.Id, registeredCandidate.Media.GetId())
-	require.Equal(t, "volume-e2e", registeredCandidate.Profile.GetSerialNumber())
-
-	// Archive two source files through the Volume Backend and verify their final physical paths and Library positions.
+	// Archive two source files to the disk, which creates its Volume record, and verify their final physical paths and Library positions.
 	contents := map[string][]byte{
 		"dataset/changed.txt": []byte("before"),
 		"dataset/removed.txt": []byte("removed"),
@@ -98,10 +81,27 @@ func TestVolumeArchiveRestoreScan(t *testing.T) {
 	archiveID := created.Job.Id
 	waitForVolumeJobReady(t, ctx, fixture, archiveID)
 	_, err = fixture.archive.WriteMedia(ctx, &entity.WriteArchiveMediaRequest{
-		Id: archiveID, Target: (&entity.ArchiveVolumeTarget{Uuid: strings.ToUpper(media.Identity)}).Pack(),
+		Id: archiveID, Target: &entity.ArchiveMediaTarget{
+			Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Device: fixture.device, Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_APPEND,
+			Name: "Offline Disk", Compression: offCompression(),
+		},
 	})
 	require.NoError(t, err)
 	waitForVolumeJobCompleted(t, ctx, fixture, archiveID)
+
+	// The publication created the Volume's Media, named by the target.
+	recorded, err := fixture.lib.GetMediaByIdentity(ctx, entity.MediaKind_MEDIA_KIND_VOLUME, fixture.identity)
+	require.NoError(t, err)
+	require.NotNil(t, recorded)
+	listedMedia, err := fixture.media.List(ctx, (&entity.MediaIds{Ids: []int64{recorded.ID}}).Pack())
+	require.NoError(t, err)
+	require.Len(t, listedMedia.Media, 1)
+	media := listedMedia.Media[0]
+	require.Equal(t, fixture.identity, media.Identity)
+	require.Equal(t, entity.MediaKind_MEDIA_KIND_VOLUME, media.Kind)
+	require.Equal(t, "Offline Disk", media.Name)
+	require.Equal(t, entity.MediaAccess_MEDIA_ACCESS_CONCURRENT_RANDOM, media.Capabilities.Read)
+	require.Equal(t, entity.MediaAccess_MEDIA_ACCESS_CONCURRENT_RANDOM, media.Capabilities.Write)
 	archived, err := fixture.archive.ListFiles(ctx, &entity.ListArchiveJobFilesRequest{Id: archiveID, Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, archived.Items, len(contents))
@@ -118,10 +118,10 @@ func TestVolumeArchiveRestoreScan(t *testing.T) {
 			filepath.Join(fixture.paths.Source, filepath.FromSlash(strings.TrimPrefix(item.File.TargetPath, "Unforged/Archive/"))),
 			filepath.Join(fixture.volumeRoot, filepath.FromSlash(item.File.MediaPath)),
 		} {
-			signature, valid, err := acp.ReadCachedSignature(filename)
+			entry, valid, err := signature.ReadCached(filename)
 			require.NoError(t, err)
 			require.True(t, valid)
-			require.Equal(t, wantHash, signature.SHA256)
+			require.Equal(t, wantHash[:], entry.SHA256)
 		}
 		items[strings.TrimPrefix(item.File.TargetPath, "Unforged/Archive/")] = item
 	}
@@ -149,7 +149,7 @@ func TestVolumeArchiveRestoreScan(t *testing.T) {
 	restoreID := restoreCreated.Job.Id
 	waitForVolumeJobReady(t, ctx, fixture, restoreID)
 	_, err = fixture.restore.RestoreMedia(ctx, &entity.RestoreMediaRequest{
-		Id: restoreID, Target: (&entity.ReadVolumeTarget{Uuid: media.Identity}).Pack(),
+		Id: restoreID, Target: &entity.ReadMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Device: fixture.device},
 	})
 	require.NoError(t, err)
 	waitForVolumeJobCompleted(t, ctx, fixture, restoreID)
@@ -158,10 +158,11 @@ func TestVolumeArchiveRestoreScan(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, expected, actual)
 		require.Equal(t, sha256.Sum256(expected), sha256.Sum256(actual))
-		signature, valid, err := acp.ReadCachedSignature(filepath.Join(fixture.paths.Target, "Unforged", "Archive", name))
+		entry, valid, err := signature.ReadCached(filepath.Join(fixture.paths.Target, "Unforged", "Archive", name))
 		require.NoError(t, err)
 		require.True(t, valid)
-		require.Equal(t, sha256.Sum256(expected), signature.SHA256)
+		expectedSum := sha256.Sum256(expected)
+		require.Equal(t, expectedSum[:], entry.SHA256)
 	}
 
 	// Create one added, changed, and removed physical fact, then apply the default cached Scan through gRPC.
@@ -176,7 +177,7 @@ func TestVolumeArchiveRestoreScan(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(addedPath), 0o755))
 	require.NoError(t, os.WriteFile(addedPath, addedContent, 0o640))
 	require.NoError(t, os.Chtimes(addedPath, addedModified, addedModified))
-	cachedID, cachedEntries := createVolumeScan(t, ctx, fixture, media.Id, false)
+	cachedID, cachedEntries := createVolumeScan(t, ctx, fixture, false)
 	require.Len(t, cachedEntries, 3)
 	changes := make(map[string]entity.ScanChange, len(cachedEntries))
 	for _, entry := range cachedEntries {
@@ -190,7 +191,10 @@ func TestVolumeArchiveRestoreScan(t *testing.T) {
 	require.Equal(t, int64(1), cachedProgress.AddedCount)
 	require.Equal(t, int64(1), cachedProgress.ChangedCount)
 	require.Equal(t, int64(1), cachedProgress.RemovedCount)
-	waitForVolumeJobCompleted(t, ctx, fixture, cachedID)
+	// The Library keeps its record until the apply: the Volume's changed content and vanished copy are taken then.
+	applyVolumeScan(t, ctx, fixture, &entity.ApplyScanJobRequest{
+		Id: cachedID, Changed: entity.ScanContentChoice_SCAN_CONTENT_CHOICE_TAKE_CURRENT, Vanished: entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_REMOVE,
+	})
 	require.FileExists(t, addedPath)
 	require.FileExists(t, changedPath)
 	require.NoFileExists(t, removedPath)
@@ -203,7 +207,7 @@ func TestVolumeArchiveRestoreScan(t *testing.T) {
 	require.NoError(t, os.WriteFile(addedPath, fullContent, addedInfo.Mode()))
 	require.NoError(t, os.Chmod(addedPath, addedInfo.Mode()))
 	require.NoError(t, os.Chtimes(addedPath, addedInfo.ModTime(), addedInfo.ModTime()))
-	forcedID, forcedEntries := createVolumeScan(t, ctx, fixture, media.Id, true)
+	forcedID, forcedEntries := createVolumeScan(t, ctx, fixture, true)
 	// Unified Scan exposes the complete manifest, including unchanged observations.
 	require.Len(t, forcedEntries, 2)
 	var changedEntry *entity.ScanEntry
@@ -216,8 +220,12 @@ func TestVolumeArchiveRestoreScan(t *testing.T) {
 	require.NotNil(t, changedEntry)
 	require.Equal(t, "manual/added.txt", changedEntry.Path)
 	forcedHash := sha256.Sum256(fullContent)
-	require.Equal(t, forcedHash[:], changedEntry.Sha256)
-	waitForVolumeJobCompleted(t, ctx, fixture, forcedID)
+	changedHash, err := entity.SignatureSHA256(changedEntry.Signature)
+	require.NoError(t, err)
+	require.Equal(t, forcedHash[:], changedHash)
+	require.Equal(t, entity.ScanFinding_SCAN_FINDING_MISMATCH, changedEntry.Finding, "same size and mtime with other content is likely damage")
+	// Taking the current content keeps the manual copy's record in step with the bytes on the Volume.
+	applyVolumeScan(t, ctx, fixture, &entity.ApplyScanJobRequest{Id: forcedID, LikelyDamaged: entity.ScanContentChoice_SCAN_CONTENT_CHOICE_TAKE_CURRENT})
 	manualPositions, err := fixture.media.ListPositions(ctx, &entity.ListMediaPositionsRequest{
 		Id: media.Id, Directory: "manual/",
 	})
@@ -239,7 +247,7 @@ func TestVolumeArchiveRestoreScan(t *testing.T) {
 	require.Equal(t, int64(1), repeated.FileCount)
 	require.Equal(t, int64(1), repeated.ExistingCount)
 
-	admitted, err := fixture.lib.GetByPath(ctx, library.Root.ID, path.Join("Unforged", media.Name, "manual/added.txt"))
+	admitted, err := fixture.lib.GetByPath(ctx, library.Root.ID, path.Join("Unforged", media.Identity, "manual/added.txt"))
 	require.NoError(t, err)
 	require.NotNil(t, admitted)
 	versions := new(entity.ListFileVersionsResponse)
@@ -248,33 +256,26 @@ func TestVolumeArchiveRestoreScan(t *testing.T) {
 	cliResult(t, ctx, fixture.cli, new(entity.TrimLibraryResponse), "library", "trim", "--files")
 	cliResult(t, ctx, fixture.cli, new(entity.FilesDetail), "files", "get", "--file-id", decimal(admitted.ID))
 
-	// Delete only Media metadata after proving that the marker and every surviving physical file remain intact.
+	// Delete only Media metadata after proving that every surviving physical file remains intact.
 	_, err = fixture.media.Delete(ctx, &entity.DeleteMediaRequest{Ids: []int64{media.Id}})
 	require.NoError(t, err)
 	listed, err := fixture.media.List(ctx, (&entity.MediaIds{Ids: []int64{media.Id}}).Pack())
 	require.NoError(t, err)
 	require.Empty(t, listed.Media)
-	actualMarker, err := os.ReadFile(markerPath)
-	require.NoError(t, err)
-	require.Equal(t, marker, actualMarker)
 	require.FileExists(t, changedPath)
 	require.FileExists(t, addedPath)
 	require.NoFileExists(t, removedPath)
 
-	// Register the existing marker without touching physical files, then explicitly Scan to rebuild Positions.
-	registered, err := fixture.media.RegisterVolume(ctx, &entity.RegisterVolumeRequest{
-		MountPoint: fixture.volumeRoot, Name: "Registered Disk",
-	})
-	require.NoError(t, err)
-	require.NotEqual(t, media.Id, registered.Media.Id)
-	require.Equal(t, media.Identity, registered.Media.Identity)
-	registeredMarker, err := os.ReadFile(markerPath)
-	require.NoError(t, err)
-	require.Equal(t, marker, registeredMarker)
-	rebuildID, rebuildEntries := createVolumeScan(t, ctx, fixture, registered.Media.Id, false)
+	// A Media Scan of the Volume without a record creates the record when its result is applied: no
+	// choice is offered, every file is added.
+	rebuildID, rebuildEntries := createVolumeScan(t, ctx, fixture, false)
 	require.Len(t, rebuildEntries, 2)
-	waitForVolumeJobCompleted(t, ctx, fixture, rebuildID)
-	rebuilt, err := fixture.lib.ListMediaFilePositions(ctx, registered.Media.Id, "", 10)
+	applyVolumeScan(t, ctx, fixture, &entity.ApplyScanJobRequest{Id: rebuildID})
+	recreated, err := fixture.lib.GetMediaByIdentity(ctx, entity.MediaKind_MEDIA_KIND_VOLUME, media.Identity)
+	require.NoError(t, err)
+	require.NotNil(t, recreated)
+	require.NotEqual(t, media.Id, recreated.ID)
+	rebuilt, err := fixture.lib.ListMediaFilePositions(ctx, recreated.ID, "", 10)
 	require.NoError(t, err)
 	require.Len(t, rebuilt, 2)
 
@@ -297,26 +298,32 @@ func newVolumeE2EFixture(t *testing.T, ctx context.Context) *volumeE2EFixture {
 	require.NoError(t, err)
 	libraryDB, err := resource.OpenSQLite(filepath.Join(root, "library.db"))
 	require.NoError(t, err)
-	lib := library.New(libraryDB)
+	appSettings := settingspkg.New(libraryDB, settingspkg.PreviewDefinition{})
+	lib := library.NewWithSettings(libraryDB, appSettings.LibraryReader)
 	require.NoError(t, lib.AutoMigrate())
+	require.NoError(t, appSettings.AutoMigrate())
 	paths := executor.Paths{
 		Work: filepath.Join(root, "work"), Source: filepath.Join(root, "source"),
-		Target: filepath.Join(root, "target"), Volumes: []string{filepath.Join(root, "volumes")},
+		Target: filepath.Join(root, "target"),
 		Access: []executor.AccessRange{{Root: filepath.Join(root, "source")}, {Root: filepath.Join(root, "target")}},
 	}
 	require.NoError(t, lib.PrepareTemporary(paths.Work))
-	volumeRoot := filepath.Join(paths.Volumes[0], "offline-disk")
-	require.NoError(t, os.MkdirAll(volumeRoot, 0o755))
-	exe := executor.New(executorDB, lib, nil, paths, executor.Scripts{}, nil)
+	volumes := executortest.New(t)
+	device, identity, volumeRoot := volumes.Add(t, "ata-offline-disk", false)
+	var scripts executor.Scripts
+	volumes.Configure(&scripts)
+	exe := executor.New(executorDB, lib, appSettings, nil, paths, scripts, nil)
+	volumes.Use(exe)
 	require.NoError(t, exe.AutoMigrate())
 	require.NoError(t, exe.ReconcileStorage(ctx))
 
 	// Run every business operation through the shipped CLI against a loopback service.
-	api := apis.New(lib, exe)
+	api := apis.New(lib, exe, appSettings)
 	conn := serveCLI(t, api, exe)
+	conn.volumes, conn.lib = volumes, lib
 	// Expose only generated clients to the E2E flow.
 	return &volumeE2EFixture{
-		paths: paths, volumeRoot: volumeRoot, filesURL: conn.url + "/files", cli: conn, exe: exe, lib: lib,
+		paths: paths, volumeRoot: volumeRoot, device: device, identity: identity, filesURL: conn.url + "/files", cli: conn, exe: exe, lib: lib,
 		job: entity.NewJobServiceClient(conn), media: entity.NewMediaServiceClient(conn),
 		archive: entity.NewArchiveJobServiceClient(conn), restore: entity.NewRestoreJobServiceClient(conn),
 		scan:  entity.NewScanJobServiceClient(conn),
@@ -324,25 +331,26 @@ func newVolumeE2EFixture(t *testing.T, ctx context.Context) *volumeE2EFixture {
 	}
 }
 
+// createVolumeScan reads the Volume on the fixture's disk and returns the READY Scan's result;
+// nothing reaches the Library until applyVolumeScan runs.
 func createVolumeScan(
 	t *testing.T,
 	ctx context.Context,
 	fixture *volumeE2EFixture,
-	mediaID int64,
 	forceRehash bool,
 ) (int64, []*entity.ScanEntry) {
 	t.Helper()
 
-	// Wait for automatic publication before reading the retained difference result.
+	// The result waits for the explicit apply, so the Job stops idle in READY.
 	policy := entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FILL_MISSING
 	if forceRehash {
 		policy = entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ
 	}
 	created, err := fixture.scan.Create(ctx, &entity.CreateScanJobRequest{
-		Spec: &entity.ScanJobSpec{MediaId: mediaID, SignaturePolicy: policy, ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_INVENTORY},
+		Spec: &entity.ScanJobSpec{Target: &entity.ReadMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Device: fixture.device}, SignaturePolicy: policy},
 	})
 	require.NoError(t, err)
-	waitForVolumeJobCompleted(t, ctx, fixture, created.Job.Id)
+	waitForVolumeJobReady(t, ctx, fixture, created.Job.Id)
 	reply, err := fixture.scan.ListEntries(ctx, &entity.ListScanJobEntriesRequest{
 		Id: created.Job.Id, Limit: 100,
 	})
@@ -351,16 +359,12 @@ func createVolumeScan(
 	return created.Job.Id, reply.Entries
 }
 
-func volumeCandidate(t *testing.T, reply *entity.ListVolumeCandidatesResponse, mountPoint string) *entity.VolumeCandidate {
-	// Compare canonical mount points: discovery resolves symlinked temporary roots.
+// applyVolumeScan applies the READY Scan with the given choices and waits for the Job to complete.
+func applyVolumeScan(t *testing.T, ctx context.Context, fixture *volumeE2EFixture, request *entity.ApplyScanJobRequest) {
 	t.Helper()
-	for _, candidate := range reply.Candidates {
-		if candidate.MountPoint == mountPoint {
-			return candidate
-		}
-	}
-	t.Fatalf("Volume candidate %q is missing", mountPoint)
-	return nil
+	_, err := fixture.scan.Apply(ctx, request)
+	require.NoError(t, err)
+	waitForVolumeJobCompleted(t, ctx, fixture, request.Id)
 }
 
 func waitForVolumeJobReady(t *testing.T, ctx context.Context, fixture *volumeE2EFixture, id int64) {
@@ -414,9 +418,7 @@ func waitForVolumeJobCompleted(t *testing.T, ctx context.Context, fixture *volum
 
 func failVolumeJob(t *testing.T, ctx context.Context, client entity.JobServiceClient, job *entity.Job) {
 	t.Helper()
-	logs, err := client.GetLog(ctx, &entity.GetJobLogRequest{Id: job.Id})
-	require.NoError(t, err)
-	t.Fatalf("job %d stopped at %s/%s:\n%s", job.Id, job.Status, job.Phase, logs.Logs)
+	t.Fatalf("job %d stopped at %s/%s:\n%s", job.Id, job.Status, job.Phase, jobLogText(t, client, job.Id))
 }
 
 func waitVolumeJobTick(t *testing.T, ctx context.Context, ticker *time.Ticker) {
@@ -426,4 +428,70 @@ func waitVolumeJobTick(t *testing.T, ctx context.Context, ticker *time.Ticker) {
 		t.Fatal(ctx.Err())
 	case <-ticker.C:
 	}
+}
+
+// offCompression is the concrete Compression choice of a write that compresses nothing.
+func offCompression() *entity.CompressionOptions {
+	return &entity.CompressionOptions{
+		Enabled: proto.Bool(false), Algorithm: proto.String("zstd"),
+		Level: entity.CompressionLevel_COMPRESSION_LEVEL_DEFAULT.Enum(), Workers: proto.Uint32(1),
+	}
+}
+
+func TestVolumeFormatThroughTheCLI(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	fixture := newVolumeE2EFixture(t, ctx)
+	blank := fixture.cli.volumes.AddBlank(t, "ata-blank-disk")
+
+	// A disk without a filesystem reports no identity and nothing to erase.
+	inspected := new(entity.InspectMediaResponse)
+	cliResult(t, ctx, fixture.cli, inspected, "media", "inspect", "volume", "--device", blank)
+	require.Empty(t, inspected.Identity)
+	require.Empty(t, inspected.Signatures)
+
+	// FORMAT the disk through an Archive; the CLI mapping repeats the device name as its confirmation.
+	require.NoError(t, os.MkdirAll(filepath.Join(fixture.paths.Source, "dataset"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(fixture.paths.Source, "dataset", "a.txt"), []byte("formatted"), 0o644))
+	created, err := fixture.archive.Create(ctx, &entity.CreateArchiveJobRequest{
+		Spec: &entity.ArchiveJobSpec{Selections: indexedSelections(t, ctx, fixture.cli, fixture.paths.Source, "dataset")},
+	})
+	require.NoError(t, err)
+	waitForVolumeJobReady(t, ctx, fixture, created.Job.Id)
+	_, err = fixture.archive.WriteMedia(ctx, &entity.WriteArchiveMediaRequest{
+		Id: created.Job.Id, Target: &entity.ArchiveMediaTarget{
+			Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Device: blank, Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT,
+			Name: "Formatted Disk", Compression: offCompression(),
+		},
+	})
+	require.NoError(t, err)
+	waitForVolumeJobCompleted(t, ctx, fixture, created.Job.Id)
+
+	// The publication registered the new filesystem as a Volume with the given name.
+	formatted := fixture.cli.volumes.Scripts.Identity(t, "ata-blank-disk")
+	require.NotEmpty(t, formatted)
+	recorded, err := fixture.lib.GetMediaByIdentity(ctx, entity.MediaKind_MEDIA_KIND_VOLUME, formatted)
+	require.NoError(t, err)
+	require.NotNil(t, recorded)
+	require.Equal(t, "Formatted Disk", recorded.Name)
+	require.Positive(t, recorded.CapacityBytes)
+	cliResult(t, ctx, fixture.cli, inspected, "media", "inspect", "volume", "--device", blank)
+	require.Equal(t, formatted, inspected.Identity)
+	require.NotNil(t, inspected.Media)
+
+	// The disk is registered now, so a second FORMAT is refused and the Archive returns to choosing Media.
+	require.NoError(t, os.WriteFile(filepath.Join(fixture.paths.Source, "dataset", "b.txt"), []byte("again"), 0o644))
+	again, err := fixture.archive.Create(ctx, &entity.CreateArchiveJobRequest{
+		Spec: &entity.ArchiveJobSpec{Selections: indexedSelections(t, ctx, fixture.cli, fixture.paths.Source, "dataset/b.txt")},
+	})
+	require.NoError(t, err)
+	waitForVolumeJobReady(t, ctx, fixture, again.Job.Id)
+	_, err = fixture.archive.WriteMedia(ctx, &entity.WriteArchiveMediaRequest{
+		Id: again.Job.Id, Target: &entity.ArchiveMediaTarget{
+			Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Device: blank, Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT, Compression: offCompression(),
+		},
+	})
+	require.NoError(t, err)
+	waitForVolumeJobReady(t, ctx, fixture, again.Job.Id)
+	require.Equal(t, 1, fixture.cli.volumes.Scripts.FormatCalls(t), "a registered disk is not formatted again")
 }

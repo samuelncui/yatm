@@ -31,10 +31,8 @@ func (s *service) Create(ctx context.Context, req *entity.CreateCalibrationJobRe
 	if spec.Device == "" {
 		return nil, fmt.Errorf("Calibration requires a Tape device")
 	}
-	target := executor.JobTarget{TargetName: spec.Device}
-
 	config := &Config{ID: 1, Spec: spec, TotalMoves: uint32(NewSequence(Point{}).total())}
-	job, err := s.exe.CreateTargetJob(ctx, entity.JobKind_JOB_KIND_CALIBRATION, 0, target, func(db *gorm.DB) error {
+	job, err := s.exe.CreateJob(ctx, entity.JobKind_JOB_KIND_CALIBRATION, 0, func(db *gorm.DB) error {
 		if err := prepareSchema(db); err != nil {
 			return err
 		}
@@ -52,17 +50,17 @@ func (s *service) GetProgress(ctx context.Context, req *entity.GetCalibrationJob
 		return nil, fmt.Errorf("Calibration progress request is missing")
 	}
 	reply := &entity.GetCalibrationJobProgressResponse{}
-	err := s.exe.UseJobRunner(ctx, req.Id, entity.JobKind_JOB_KIND_CALIBRATION, func(value executor.Runner) error {
-		r, ok := value.(*runner)
-		if !ok {
-			return fmt.Errorf("unexpected Calibration runner %T", value)
-		}
+	err := executor.UseJobRunner(ctx, s.exe, req.Id, entity.JobKind_JOB_KIND_CALIBRATION, func(r *runner) error {
 		var config Config
 		if err := r.db.WithContext(ctx).First(&config, 1).Error; err != nil {
 			return err
 		}
-		var moves []*MoveRow
-		if err := r.db.WithContext(ctx).Order("id").Find(&moves).Error; err != nil {
+		filename, err := r.movesPath(ctx)
+		if err != nil {
+			return err
+		}
+		moves, err := readMoves(filename)
+		if err != nil {
 			return err
 		}
 		job, err := s.exe.GetJob(ctx, req.Id)
@@ -70,9 +68,7 @@ func (s *service) GetProgress(ctx context.Context, req *entity.GetCalibrationJob
 			return err
 		}
 		reply.Job, reply.Spec, reply.TotalMoves, reply.Parameters = job.ToEntity(), config.Spec, config.TotalMoves, config.Parameters
-		for _, move := range moves {
-			reply.Moves = append(reply.Moves, move.toEntity())
-		}
+		reply.Moves = moves
 
 		// The shared attempt timing supplies the live or frozen duration.
 		progress := &entity.Progress{}

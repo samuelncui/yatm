@@ -296,9 +296,10 @@ for (const viewport of [
     await expect(page.getByRole("combobox", { name: "Signatures" })).toContainText("Read new and changed files");
     await expectFits(page.locator(".app-page"));
     await page.screenshot({ animations: "disabled", path: info.outputPath(`scan-options-${viewport.name}.png`) });
-    await page.goto("/scan?media=7");
-    await select(page, page, "Results", "Update inventory");
-    await page.getByRole("button", { name: "Review what will be added", exact: true }).click();
+    await page.goto("/media");
+    await page.locator('[data-chonky-file-id="7"]').click();
+    await page.getByRole("button", { name: "Actions", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Review what will be added", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByRole("button", { name: "Show confirmation next time" })).toBeVisible();
     expect(state.admissions).toEqual([true]);

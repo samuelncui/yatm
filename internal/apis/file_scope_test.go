@@ -17,7 +17,7 @@ func TestFileListScopeBeforePaginationWithoutRecursiveSize(t *testing.T) {
 	db := resourcetest.OpenCatalog(t)
 	lib := library.New(db)
 	require.NoError(t, lib.AutoMigrate())
-	api := New(lib, executor.New(nil, lib, nil, executor.Paths{}, executor.Scripts{}, nil))
+	api := New(lib, executor.New(nil, lib, nil, nil, executor.Paths{}, executor.Scripts{}, nil), nil)
 	service := &filesService{api: api}
 	ref := func(id int64) *entity.FileOperationRef {
 		return &entity.FileOperationRef{Target: &entity.FileOperationRef_FileId{FileId: id}}

@@ -29,12 +29,13 @@ func setupLocationCatalog(t *testing.T) (*API, *locationService, string, string)
 	require.NoError(t, err)
 	db, dsn := resourcetest.OpenCatalogDSN(t)
 	settings := settingspkg.New(db, preview.SettingsDefinition())
-	l := library.NewWithSettings(db, settings)
+	l := library.NewWithSettings(db, settings.LibraryReader)
 	work := t.TempDir()
 	require.NoError(t, l.PrepareTemporary(work))
 	require.NoError(t, l.AutoMigrate())
-	exe := executor.New(db, l, nil, executor.Paths{Access: []executor.AccessRange{{Root: root}}, Work: work}, executor.Scripts{}, nil)
-	api := New(l, exe)
+	require.NoError(t, settings.AutoMigrate())
+	exe := executor.New(db, l, settings, nil, executor.Paths{Access: []executor.AccessRange{{Root: root}}, Work: work}, executor.Scripts{}, nil)
+	api := New(l, exe, settings)
 	return api, &locationService{api: api}, root, dsn
 }
 
@@ -59,7 +60,7 @@ func TestLocationRegistrationBoundariesAndConfiguration(t *testing.T) {
 	require.NoError(t, os.Mkdir(defaultedRoot, 0755))
 	defaulted, err := service.Create(ctx, &entity.CreateLocationRequest{Location: &entity.Location{Name: "Default rules", RootPath: defaultedRoot}})
 	require.NoError(t, err)
-	require.Contains(t, defaulted.Location.Config.GetIgnore().GetText(), ".yatm.json")
+	require.Contains(t, defaulted.Location.Config.GetIgnore().GetText(), ".yatm-fileops-*")
 	require.False(t, defaulted.Location.Config.GetUseMmap())
 	changed, err := service.Update(ctx, &entity.UpdateLocationRequest{Location: &entity.Location{
 		Id: created.Location.Id, Name: "Whole root", RootPath: root,

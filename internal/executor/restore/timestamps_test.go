@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/resource"
 	"github.com/stretchr/testify/require"
 )
@@ -19,8 +20,9 @@ func TestRestoreNanosecondsRoundTrip(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, raw.Close()) })
 	require.NoError(t, db.AutoMigrate(&File{}, &Copy{}))
 	last := int64(math.MaxInt64)
-	file := &File{ItemID: 1, Path: "file", LastArchivedAtNS: &last, MtimeNS: math.MinInt64}
-	copy := &Copy{ID: 1, ItemID: 1, MediaID: 1, MediaPath: "file", HealthCheckedAtNS: 1780000000000123456}
+	file := &File{ItemID: 1, Path: "file", LastArchivedAtNS: &last, Selected: &entity.RestoreSelected{MtimeNs: math.MinInt64}}
+	copy := &Copy{ID: 1, ItemID: 1, MediaID: 1, PlacementPath: "file",
+		HealthDetail: &entity.RestoreCopyHealth{CheckedAtNs: 1780000000000123456}}
 	require.NoError(t, db.Create(file).Error)
 	require.NoError(t, db.Create(copy).Error)
 	var storedFile File
@@ -28,16 +30,9 @@ func TestRestoreNanosecondsRoundTrip(t *testing.T) {
 	require.NoError(t, db.First(&storedFile, 1).Error)
 	require.NoError(t, db.First(&storedCopy, 1).Error)
 	require.Equal(t, file.LastArchivedAtNS, storedFile.LastArchivedAtNS)
-	require.Equal(t, file.MtimeNS, storedFile.MtimeNS)
-	require.Equal(t, copy.HealthCheckedAtNS, storedCopy.HealthCheckedAtNS)
-	data, err := json.Marshal(&storedCopy)
-	require.NoError(t, err)
-	require.Contains(t, string(data), `"health_checked_at_ns":"1780000000000123456"`)
-	var decoded Copy
-	require.NoError(t, json.Unmarshal(data, &decoded))
-	require.Equal(t, storedCopy.HealthCheckedAtNS, decoded.HealthCheckedAtNS)
-	data, err = json.Marshal(&storedFile)
+	require.Equal(t, file.Selected.GetMtimeNs(), storedFile.Selected.GetMtimeNs())
+	require.Equal(t, copy.HealthDetail.GetCheckedAtNs(), storedCopy.HealthDetail.GetCheckedAtNs())
+	data, err := json.Marshal(&storedFile)
 	require.NoError(t, err)
 	require.Contains(t, string(data), `"last_archived_at_ns":"9223372036854775807"`)
-	require.Contains(t, string(data), `"mtime_ns":"-9223372036854775808"`)
 }

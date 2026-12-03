@@ -1,48 +1,39 @@
 import { t, plural } from "@lingui/core/macro";
 import { FileBrowser } from "@/components/file-browser";
-import { ChangeEvent, Fragment, useCallback, useEffect, useId, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import { useNavigate } from "react-router";
 
-import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
-import Button from "@mui/material/Button";
-import Dialog from "@mui/material/Dialog";
-import DialogActions from "@mui/material/DialogActions";
-import DialogContent from "@mui/material/DialogContent";
 import DialogContentText from "@mui/material/DialogContentText";
-import DialogTitle from "@mui/material/DialogTitle";
-import { CircularProgress, useMediaQuery, useTheme } from "@mui/material";
+import { useMediaQuery, useTheme } from "@mui/material";
 import StorageRoundedIcon from "@mui/icons-material/StorageRounded";
 import Grid from "@mui/material/Grid";
-import MenuItem from "@mui/material/MenuItem";
-import TextField from "@mui/material/TextField";
 import { ChonkyActions, ChonkyFileActionData, FileArray, FileContextMenu, FileData, FileList, FileNavbar, FileToolbar } from "@samuelncui/chonky";
 
 import { cli, mediaCli, convertMedia, convertPositions, isArchivePosition, isMediaFile, filesCli, type MediaFileData, type MediaPositionFileData } from "@/api";
 import {
   DeleteMediaAction,
-  InitializeVolumeAction,
   InspectMediaAction,
   ScanMediaAction,
   TrimLibraryAction,
   ImportPositionsAction,
-  VerifyMediaAction,
-  MediaJobsAction,
+  AdmitMediaInventoryAction,
+  ReviewMediaInventoryAction,
 } from "@/actions";
-import { TapeDeviceChoice, soleAvailableDevice } from "@/components/tape-device-choice";
+import { TapeDeviceChoice, diskUsable, soleAvailableDevice } from "@/components/tape-device-choice";
 import { useTapeDevices } from "@/components/use-tape-devices";
-import { MediaInspectResult, useMediaInspect } from "@/components/media-inspect";
-import { MediaKind, VolumeCandidateState, VolumeType, type VolumeCandidate } from "@/entity";
+import { useMediaInspect } from "@/components/media-inspect";
+import { HardDiskInspection } from "@/components/hard-disk-choice";
+import { MediaKind } from "@/entity";
 import { chonkyI18n, errorMessage, runUIAction } from "@/tools";
 import { DirectoryReadError } from "@/components/directory-read-error";
 import { MediaInspector } from "@/components/media-inspector";
 import { DetailDialog, DetailSurface } from "@/components/detail-surface";
 import { ListPlaceholder } from "@/components/list-placeholder";
-import { RelatedJobs } from "@/components/related-jobs";
 import { useActionDialog } from "@/components/action-dialog";
 import { useSkippableConfirmation } from "@/components/confirmations";
-import { admissionToast } from "@/components/import-positions-dialog";
+import { ImportPositionsDialog, admissionToast, useLibraryAdmission } from "@/components/import-positions-dialog";
 
 const isArchiveInventoryEntry = (file: FileData | null | undefined): file is MediaPositionFileData => !!file && typeof file.position?.id === "bigint";
 
@@ -80,12 +71,9 @@ const mediaRoot = (): FileData => ({
 });
 
 export const useMediaBrowser = (
-  addVolume: () => void,
   scanMedia: (media: MediaFileData) => void,
   inspectMedia: (media: MediaFileData) => void,
   selectFile: (row: MediaFileData | MediaPositionFileData | null) => void,
-  verifyMedia: (media: MediaFileData) => void,
-  relatedJobs: (media: MediaFileData) => void,
 ) => {
   const [files, setFiles] = useState<FileArray>([]);
   const [folderChain, setFolderChain] = useState<FileArray>(() => [mediaRoot()]);
@@ -96,6 +84,16 @@ export const useMediaBrowser = (
   const retryPage = useRef<BrowserPage>({ kind: "media", offset: 0n });
   const { ask, dialog } = useActionDialog();
   const { skipped: skipAddEntries, setSkipped: setSkipAddEntries } = useSkippableConfirmation("skipAddEntriesConfirmation");
+  // Whole-Media admission: an action names the Media and whether to review first, and runs once
+  // the admission hook has rendered for that Media.
+  const [admit, setAdmit] = useState<{ media: MediaFileData; review: boolean; pending: boolean } | null>(null);
+  const admission = useLibraryAdmission(admit?.media.media.id);
+  useEffect(() => {
+    if (!admit?.pending) return;
+    setAdmit({ ...admit, pending: false });
+    if (admit.review) admission.review();
+    else admission.ask();
+  }, [admit, admission]);
 
   // Each open reads every page in order, publishing rows as they arrive, so a listing is complete
   // without a manual continuation; a newer request abandons the remaining pages.
@@ -204,13 +202,10 @@ export const useMediaBrowser = (
           });
           return;
         }
-        case InitializeVolumeAction.id:
-          addVolume();
-          return;
         case InspectMediaAction.id:
         case ScanMediaAction.id:
-        case VerifyMediaAction.id:
-        case MediaJobsAction.id: {
+        case AdmitMediaInventoryAction.id:
+        case ReviewMediaInventoryAction.id: {
           const selected = (data.state.selectedFilesForAction ?? data.state.selectedFiles).filter(isMediaFile);
           if (selected.length !== 1) {
             toast.info(t`Select one Media.`);
@@ -219,8 +214,8 @@ export const useMediaBrowser = (
           const handlers: Record<string, (media: MediaFileData) => void> = {
             [InspectMediaAction.id]: inspectMedia,
             [ScanMediaAction.id]: scanMedia,
-            [VerifyMediaAction.id]: verifyMedia,
-            [MediaJobsAction.id]: relatedJobs,
+            [AdmitMediaInventoryAction.id]: (media) => setAdmit({ media, review: false, pending: true }),
+            [ReviewMediaInventoryAction.id]: (media) => setAdmit({ media, review: true, pending: true }),
           };
           handlers[data.id](selected[0]);
           return;
@@ -266,7 +261,7 @@ export const useMediaBrowser = (
         }
       }
     },
-    [addVolume, inspectMedia, openFolder, scanMedia, selectFile, verifyMedia, relatedJobs, ask, skipAddEntries, setSkipAddEntries],
+    [inspectMedia, openFolder, scanMedia, selectFile, ask, skipAddEntries, setSkipAddEntries],
   );
 
   // The Media whose rows the list currently shows: the row under the Media root, which stays the
@@ -288,12 +283,11 @@ export const useMediaBrowser = (
       folderChain,
       onFileAction,
       fileActions: [
-        InitializeVolumeAction,
         InspectMediaAction,
         ScanMediaAction,
+        AdmitMediaInventoryAction,
+        ReviewMediaInventoryAction,
         ImportPositionsAction,
-        VerifyMediaAction,
-        MediaJobsAction,
         DeleteMediaAction,
         TrimLibraryAction,
       ],
@@ -320,314 +314,29 @@ export const useMediaBrowser = (
       selectFile(null);
       return openFolder(mediaRoot());
     },
-    dialog,
+    dialog: (
+      <>
+        {dialog}
+        <ImportPositionsDialog admission={admission} name={admit?.media.name} />
+      </>
+    ),
   };
-};
-
-const ManualVolumePath = "__manual__";
-
-const volumeCandidateNotice = (candidate: VolumeCandidate): string => {
-  switch (candidate.state) {
-    case VolumeCandidateState.UNINITIALIZED:
-      return t`No YATM marker. Initialize creates this disk's identity marker and Library Media.`;
-    case VolumeCandidateState.UNREGISTERED:
-      return t`An existing marker was found. Register recreates only its Library Media; the marker and files stay unchanged.`;
-    case VolumeCandidateState.REGISTERED: {
-      const registeredName = candidate.media?.name || candidate.name;
-      return t`Already in the Library as ${registeredName}.`;
-    }
-    default:
-      return candidate.detail || t`This disk cannot be registered or initialized.`;
-  }
-};
-
-export const AddVolumeDialog = ({ open, onClose, onAdded }: { open: boolean; onClose: () => void; onAdded: () => Promise<void> }) => {
-  const [operation, setOperation] = useState<"initialize" | "register">("initialize");
-  const [mountPoint, setMountPoint] = useState("");
-  const [name, setName] = useState("");
-  const [serialNumber, setSerialNumber] = useState("");
-  const [type, setType] = useState(VolumeType.HDD);
-  const [submitting, setSubmitting] = useState(false);
-  const [candidates, setCandidates] = useState<VolumeCandidate[]>([]);
-  const [roots, setRoots] = useState<string[]>([]);
-  const [selected, setSelected] = useState("");
-  const [manual, setManual] = useState(false);
-  const [loadError, setLoadError] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [discovered, setDiscovered] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  const edited = useRef(false);
-
-  // Discovery on opening or Retry never mounts or formats a disk.
-  const applyCandidate = useCallback((candidate: VolumeCandidate) => {
-    setSelected(candidate.mountPoint);
-    setManual(false);
-    setMountPoint(candidate.mountPoint);
-    setName(candidate.name);
-    setSerialNumber(candidate.profile?.serialNumber ?? "");
-    setType(candidate.profile?.type === VolumeType.HM_SMR ? VolumeType.HM_SMR : VolumeType.HDD);
-    setOperation(candidate.state === VolumeCandidateState.UNINITIALIZED ? "initialize" : "register");
-  }, []);
-
-  useEffect(() => {
-    if (!open) return;
-    // Every opening starts from the discovered set instead of the previous entry.
-    edited.current = false;
-    setDiscovered(false);
-    setCandidates([]);
-    setRoots([]);
-    setSelected("");
-    setManual(false);
-    setLoadError("");
-    setOperation("initialize");
-    setMountPoint("");
-    setName("");
-    setSerialNumber("");
-    setType(VolumeType.HDD);
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    let active = true;
-    setLoading(true);
-    setLoadError("");
-    void (async () => {
-      try {
-        const reply = await mediaCli.listVolumeCandidates({}).response;
-        if (!active) return;
-        setCandidates(reply.candidates);
-        setRoots(reply.discoveryRoots);
-        // A single candidate is the intended target; an empty list starts in manual mode.
-        if (!edited.current) {
-          if (reply.candidates.length === 1) applyCandidate(reply.candidates[0]);
-          else if (reply.candidates.length === 0) setManual(true);
-        }
-      } catch (error) {
-        if (active) {
-          setLoadError(errorMessage(error, t`Could not load mounted Volumes`));
-          if (!edited.current) setManual(true);
-        }
-      } finally {
-        if (active) {
-          setLoading(false);
-          setDiscovered(true);
-        }
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [open, attempt, applyCandidate]);
-
-  const rootList = roots.join(", ");
-  const fieldsDisabled = submitting || (loading && !discovered);
-
-  const candidate = manual ? undefined : candidates.find((value) => value.mountPoint === selected);
-  const blocked =
-    !!candidate &&
-    (candidate.state === VolumeCandidateState.REGISTERED ||
-      candidate.state === VolumeCandidateState.CONFLICT ||
-      candidate.state === VolumeCandidateState.INVALID);
-
-  const close = () => {
-    if (!submitting) onClose();
-  };
-  const submit = async () => {
-    if (fieldsDisabled || !mountPoint.trim() || !name.trim() || blocked) return;
-    setSubmitting(true);
-    try {
-      if (operation === "register") {
-        await mediaCli.registerVolume({ mountPoint: mountPoint.trim(), name: name.trim() }).response;
-        toast.success(t`Existing Volume registered`);
-      } else {
-        await mediaCli.initializeVolume({
-          mountPoint: mountPoint.trim(),
-          name: name.trim(),
-          profile: { serialNumber: serialNumber.trim(), type },
-        }).response;
-        toast.success(t`New Volume initialized`);
-      }
-      onClose();
-      runUIAction(onAdded, t`Volume added, but the Media list could not refresh`);
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <Dialog open={open} onClose={close} maxWidth="sm" fullWidth>
-      <DialogTitle>{t`Add Volume`}</DialogTitle>
-      <DialogContent>
-        {loading && <CircularProgress size={20} aria-label={t`Discovering mounted Volumes`} />}
-        {!manual && (
-          <TextField
-            select
-            margin="normal"
-            label={t`Disk`}
-            fullWidth
-            disabled={fieldsDisabled}
-            value={selected}
-            onChange={(event) => {
-              edited.current = true;
-              const value = event.target.value;
-              if (value === ManualVolumePath) {
-                setManual(true);
-                setSelected("");
-                setMountPoint("");
-                setName("");
-                setSerialNumber("");
-                setOperation("initialize");
-                return;
-              }
-              const found = candidates.find((item) => item.mountPoint === value);
-              if (found) applyCandidate(found);
-            }}
-          >
-            <MenuItem value="" disabled>
-              {t`Choose a disk…`}
-            </MenuItem>
-            {candidates.map((value) => (
-              <MenuItem key={value.mountPoint} value={value.mountPoint}>
-                {value.mountPoint} · {value.state === VolumeCandidateState.REGISTERED ? value.media?.name || value.name : volumeStateLabel(value)}
-                {value.profile?.serialNumber ? ` · ${serialLabel(value.profile.serialNumber)}` : ""}
-              </MenuItem>
-            ))}
-            <MenuItem value={ManualVolumePath}>{t`Enter a path manually…`}</MenuItem>
-          </TextField>
-        )}
-        {loadError && (
-          <Feedback
-            severity="warning"
-            action={
-              <Button onClick={() => setAttempt((value) => value + 1)} disabled={loading || submitting}>
-                {t`Retry`}
-              </Button>
-            }
-          >
-            {loadError}
-          </Feedback>
-        )}
-        {!loading && !manual && candidates.length === 0 && !loadError && (
-          <DialogContentText>
-            {roots.length === 0 ? t`No Volume discovery roots are configured (paths.volumes).` : t`No mounted disk was found under ${rootList}.`}
-          </DialogContentText>
-        )}
-        {manual && (
-          <>
-            <TextField
-              select
-              margin="normal"
-              label={t`Action`}
-              fullWidth
-              disabled={fieldsDisabled}
-              value={operation}
-              onChange={(event) => {
-                edited.current = true;
-                setOperation(event.target.value as "initialize" | "register");
-              }}
-            >
-              <MenuItem value="initialize">{t`Initialize New`}</MenuItem>
-              <MenuItem value="register">{t`Register Existing`}</MenuItem>
-            </TextField>
-            <DialogContentText>
-              {operation === "initialize"
-                ? t`Create a new identity marker and Library Media for an already mounted disk.`
-                : t`Read an existing marker and recreate only its Library Media. Files and marker remain unchanged.`}
-            </DialogContentText>
-          </>
-        )}
-        <TextField
-          required
-          margin="normal"
-          label={t`Mount Point`}
-          fullWidth
-          value={mountPoint}
-          disabled={fieldsDisabled}
-          onChange={(event) => {
-            edited.current = true;
-            setMountPoint(event.target.value);
-          }}
-        />
-        <TextField
-          required
-          margin="normal"
-          label={t`Name`}
-          fullWidth
-          value={name}
-          disabled={fieldsDisabled}
-          onChange={(event) => {
-            edited.current = true;
-            setName(event.target.value);
-          }}
-        />
-        {operation === "initialize" && (
-          <>
-            <TextField
-              margin="normal"
-              label={t`Serial Number`}
-              fullWidth
-              value={serialNumber}
-              disabled={fieldsDisabled}
-              onChange={(event) => {
-                edited.current = true;
-                setSerialNumber(event.target.value);
-              }}
-            />
-            <TextField
-              select
-              required
-              margin="normal"
-              label={t`Volume Type`}
-              fullWidth
-              disabled={fieldsDisabled}
-              value={type}
-              onChange={(event: ChangeEvent<HTMLInputElement>) => {
-                edited.current = true;
-                setType(Number(event.target.value) as VolumeType);
-              }}
-            >
-              <MenuItem value={VolumeType.HDD}>{t`HDD · concurrent random read/write`}</MenuItem>
-              <MenuItem value={VolumeType.HM_SMR}>{t`HM-SMR · concurrent random read, sequential write`}</MenuItem>
-            </TextField>
-          </>
-        )}
-        {candidate && (
-          <Alert severity={blocked ? "warning" : "info"}>
-            {volumeCandidateNotice(candidate)}
-            {!candidate.separateFilesystem ? " " + t`This directory is not a separately mounted filesystem.` : ""}
-          </Alert>
-        )}
-      </DialogContent>
-      <DialogActions>
-        <Button disabled={fieldsDisabled || blocked || !mountPoint.trim() || !name.trim()} onClick={() => runUIAction(submit, t`Add Volume failed`)}>
-          {operation === "initialize" ? t`Initialize` : t`Register`}
-        </Button>
-        <Button onClick={close} disabled={submitting}>
-          {t`Cancel`}
-        </Button>
-      </DialogActions>
-    </Dialog>
-  );
-};
-
-const serialLabel = (serialNumber: string) => t`SN ${serialNumber}`;
-
-const volumeStateLabel = (candidate: VolumeCandidate): string => {
-  switch (candidate.state) {
-    case VolumeCandidateState.UNREGISTERED:
-      return t`existing marker`;
-    case VolumeCandidateState.CONFLICT:
-      return t`marker conflict`;
-    case VolumeCandidateState.INVALID:
-      return t`invalid marker`;
-    default:
-      return t`new disk`;
-  }
 };
 
 export const InspectMediaDialog = ({ media, onClose }: { media: MediaFileData; onClose: () => void }) => {
-  const { reply, loading, error, inspect, reset } = useMediaInspect();
-  const { devices, loading: devicesLoading, error: devicesError, load: loadDevices, refresh, reset: resetDevices } = useTapeDevices();
+  const inspection = useMediaInspect();
+  const { inspect, reset } = inspection;
+  const isDisc = media.media.kind === MediaKind.DISC;
+  const isVolume = media.media.kind === MediaKind.VOLUME;
+  const inspectKind = isVolume ? MediaKind.VOLUME : isDisc ? MediaKind.DISC : MediaKind.TAPE;
+  const {
+    devices,
+    loading: devicesLoading,
+    error: devicesError,
+    load: loadDevices,
+    refresh,
+    reset: resetDevices,
+  } = useTapeDevices(undefined, isVolume ? "volume" : isDisc ? "disc" : "tape");
   const [device, setDevice] = useState("");
   const titleId = useId();
   const theme = useTheme();
@@ -638,43 +347,57 @@ export const InspectMediaDialog = ({ media, onClose }: { media: MediaFileData; o
     resetDevices();
     setDevice("");
     reset();
-    if (media.media.kind === MediaKind.VOLUME) {
-      runUIAction(() => inspect({ oneofKind: "volume", volume: { uuid: media.media.identity ?? "" } }), t`Inspect Volume failed`);
-      return;
-    }
+    if (!isVolume && media.media.kind !== MediaKind.TAPE && media.media.kind !== MediaKind.DISC) return;
     void (async () => {
       const listed = await loadDevices();
-      const available = listed ? soleAvailableDevice(listed) : "";
+      // A Hard disk is always chosen explicitly; a lone drive is inspected at once.
+      const available = listed && !isVolume ? soleAvailableDevice(listed) : "";
       if (!available) return;
       setDevice(available);
-      await inspect({ oneofKind: "tape", tape: { device: available } });
+      await inspect(inspectKind, available);
     })();
-  }, [inspect, reset, resetDevices, loadDevices, media.media]);
+  }, [inspect, reset, resetDevices, loadDevices, media.media, isVolume, inspectKind]);
 
   const refreshDevices = async () => {
     const listed = await refresh();
-    if (listed && !listed.some((value) => value.device === device && !value.busy)) {
+    if (listed && !listed.some((value) => value.device === device && (isVolume ? diskUsable(value) : !value.busy))) {
       setDevice("");
       reset();
     }
   };
+  const inspectDevice = (value: string) =>
+    runUIAction(() => inspect(inspectKind, value), isVolume ? t`Inspect Volume failed` : isDisc ? t`Inspect Disc failed` : t`Inspect Tape failed`);
   const selectDevice = (value: string) => {
     setDevice(value);
     reset();
-    if (value) runUIAction(() => inspect({ oneofKind: "tape", tape: { device: value } }), t`Inspect Tape failed`);
+    if (value) inspectDevice(value);
   };
 
   return (
     <DetailDialog open onClose={onClose} maxWidth="sm" fullWidth fullScreen={fullScreen} aria-labelledby={titleId}>
       <DetailSurface title={t`${mediaName} · Properties`} titleId={titleId} icon={<StorageRoundedIcon fontSize="small" />} onClose={onClose}>
-        {media.media.kind === MediaKind.TAPE && (
+        {(media.media.kind === MediaKind.TAPE || isDisc || isVolume) && (
           <>
-            <DialogContentText>{t`Load the Tape into a drive to verify its physical identity.`}</DialogContentText>
-            <TapeDeviceChoice devices={devices} loading={devicesLoading} value={device} onChange={selectDevice} onRefresh={refreshDevices} />
+            <DialogContentText>
+              {isVolume
+                ? t`Choose a Hard disk to read its facts and identity without mounting it.`
+                : isDisc
+                  ? t`Load the disc into a Disc device to read its facts and identity.`
+                  : t`Load the Tape into a drive to verify its physical identity.`}
+            </DialogContentText>
+            <TapeDeviceChoice
+              devices={devices}
+              loading={devicesLoading}
+              value={device}
+              disc={isDisc}
+              volume={isVolume}
+              onChange={selectDevice}
+              onRefresh={refreshDevices}
+            />
             {devicesError && <Feedback severity="error">{devicesError}</Feedback>}
           </>
         )}
-        <MediaInspectResult reply={reply} loading={loading} error={error} />
+        <HardDiskInspection choice={{ inspection, retry: () => void inspectDevice(device) }} />
       </DetailSurface>
     </DetailDialog>
   );
@@ -682,23 +405,12 @@ export const InspectMediaDialog = ({ media, onClose }: { media: MediaFileData; o
 
 export const MediaBrowser = () => {
   const navigate = useNavigate();
-  const [addOpen, setAddOpen] = useState(false);
   const [inspectTarget, setInspectTarget] = useState<MediaFileData | null>(null);
   const [selection, setSelection] = useState<MediaFileData | MediaPositionFileData | null>(null);
-  const [jobsMedia, setJobsMedia] = useState<MediaFileData>();
-  const jobsName = jobsMedia?.name ?? "";
-  const addVolume = useCallback(() => setAddOpen(true), []);
   const scanMedia = useCallback((media: MediaFileData) => navigate(`/scan?media=${media.id}`), [navigate]);
   const inspectMedia = useCallback((media: MediaFileData) => setInspectTarget(media), []);
   const selectFile = useCallback((row: MediaFileData | MediaPositionFileData | null) => setSelection(row), []);
-  const verifyMedia = useCallback((media: MediaFileData) => navigate(`/scan?media=${media.id}&result=verify`), [navigate]);
-  const {
-    browserProps,
-    listProps,
-    refresh,
-    medium,
-    dialog: mediaDialog,
-  } = useMediaBrowser(addVolume, scanMedia, inspectMedia, selectFile, verifyMedia, setJobsMedia);
+  const { browserProps, listProps, medium, dialog: mediaDialog } = useMediaBrowser(scanMedia, inspectMedia, selectFile);
 
   return (
     <Fragment>
@@ -718,15 +430,7 @@ export const MediaBrowser = () => {
           </Grid>
         </Grid>
       </Box>
-      <AddVolumeDialog open={addOpen} onClose={() => setAddOpen(false)} onAdded={refresh} />
       {inspectTarget && <InspectMediaDialog media={inspectTarget} onClose={() => setInspectTarget(null)} />}
-      <Dialog open={!!jobsMedia} onClose={() => setJobsMedia(undefined)} maxWidth="lg" fullWidth>
-        <DialogTitle>{t`${jobsName} · Jobs`}</DialogTitle>
-        <DialogContent>{jobsMedia && <RelatedJobs mediaID={BigInt(jobsMedia.id)} />}</DialogContent>
-        <DialogActions>
-          <Button onClick={() => setJobsMedia(undefined)}>{t`Close`}</Button>
-        </DialogActions>
-      </Dialog>
     </Fragment>
   );
 };

@@ -98,10 +98,12 @@ func TestMoveFileUsesKindForDirectoryCollisions(t *testing.T) {
 			source.ParentID, source.Mode = Root.ID, test.mode
 			err = lib.MoveFile(ctx, source)
 			if !test.merge {
-				require.ErrorContains(t, err, "target already exists")
+				// A taken name keeps both entries: the source takes the next numbered name.
+				require.NoError(t, err)
 				stored, err := lib.GetFile(ctx, sourceID)
 				require.NoError(t, err)
-				require.Equal(t, parent.ID, stored.ParentID)
+				require.Equal(t, Root.ID, stored.ParentID)
+				require.Equal(t, "item.1", stored.Name)
 				require.Equal(t, test.kind, stored.Kind)
 				return
 			}

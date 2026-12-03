@@ -12,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/dataformat"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -130,7 +129,7 @@ func TestFilesListRetainsUnreadableChildAndLaterRows(t *testing.T) {
 		require.NotNil(t, rows[index].MtimeNs)
 		info, err := os.Stat(filepath.Join(physical, rows[index].Path))
 		require.NoError(t, err)
-		mtime, err := dataformat.Nanoseconds(info.ModTime())
+		mtime, err := entity.Nanoseconds(info.ModTime())
 		require.NoError(t, err)
 		require.Equal(t, mtime, rows[index].GetMtimeNs())
 		require.Contains(t, rows[index].Operations, entity.FileOperationKind_FILE_OPERATION_KIND_ARCHIVE)

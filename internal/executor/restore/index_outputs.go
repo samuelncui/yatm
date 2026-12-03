@@ -21,10 +21,11 @@ func freezeFileSelections(tx *gorm.DB) error {
 		}
 		for _, id := range ids {
 			var latest File
-			if err := tx.Where("file_id = ?", id).Order("last_archived_at_ns DESC, file_version_id DESC").First(&latest).Error; err != nil {
+			if err := tx.Where("file_id = ?", id).Order("last_archived_at_ns DESC, item_id DESC").First(&latest).Error; err != nil {
 				return err
 			}
-			if err := tx.Model(&File{}).Where("item_id = ?", latest.ItemID).Update("reconnect", true).Error; err != nil {
+			latest.Selected.Reconnect = true
+			if err := tx.Model(&File{}).Where("item_id = ?", latest.ItemID).Update("selected", latest.Selected).Error; err != nil {
 				return err
 			}
 		}
@@ -37,9 +38,10 @@ func (a *jobRestoreRunner) prepareOutputs(ctx context.Context) error {
 	// Assign each unclaimed version a logical output path; the filesystem decides other collisions
 	// when the output is created. A claimed path belongs to its item and is never chosen again.
 	var after int64
+	numbers := make(map[string]int)
 	for {
 		var files []File
-		if err := a.db.WithContext(ctx).Where("item_id > ? AND completed = ? AND read_media_id = 0", after, false).
+		if err := a.db.WithContext(ctx).Where("item_id > ? AND result_completed = ? AND output_read_media_id = 0", after, false).
 			Order("item_id").Limit(batchSize).Find(&files).Error; err != nil {
 			return err
 		}
@@ -48,7 +50,7 @@ func (a *jobRestoreRunner) prepareOutputs(ctx context.Context) error {
 		}
 		for _, file := range files {
 			after = file.ItemID
-			target, err := a.chooseOutput(ctx, file.ItemID, file.DesiredPath, nil)
+			target, err := a.chooseOutput(ctx, file.ItemID, file.Selected.GetDesiredPath(), numbers, nil)
 			if err != nil {
 				return err
 			}
@@ -60,7 +62,7 @@ func (a *jobRestoreRunner) prepareOutputs(ctx context.Context) error {
 
 			// Adopt equal existing content only after reading it; other content is left in place, and
 			// an item-local inspection failure is reported by the Media attempt.
-			matched, _, err := a.outputMatches(ctx, target, file.Hash, file.Size)
+			matched, _, err := a.outputMatches(ctx, target, file.Selected.GetSignature(), file.Size)
 			var local *restoreItemError
 			if errors.As(err, &local) || (err == nil && !matched) {
 				continue
@@ -74,7 +76,7 @@ func (a *jobRestoreRunner) prepareOutputs(ctx context.Context) error {
 			}
 			file.Path = target
 			candidate := newCopyCandidate(&copy, &file)
-			if err := a.completeOutput(ctx, candidate, candidate.Hash, candidate.Size, false); err != nil {
+			if err := a.completeOutput(ctx, candidate, candidate.Signature, candidate.Size, false); err != nil {
 				return err
 			}
 		}

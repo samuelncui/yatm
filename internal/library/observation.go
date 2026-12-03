@@ -2,7 +2,6 @@ package library
 
 import (
 	"bytes"
-	"time"
 
 	"gorm.io/gorm"
 )
@@ -20,9 +19,6 @@ func matchesObservationContent(previous *FileLocation, p *ObservedEntry) bool {
 		return false
 	}
 	if p.FileID != 0 && previous.FileID != p.FileID {
-		return false
-	}
-	if len(p.Hash) > 0 && !bytes.Equal(p.Hash, previous.Hash) {
 		return false
 	}
 	if len(p.Signature) > 0 && !bytes.Equal(p.Signature, previous.Signature) {
@@ -47,15 +43,14 @@ func admitObservation(tx *gorm.DB, location *Location, p *ObservedEntry) (*FileL
 }
 
 // replaceTrackingKeys publishes explicitly supplied evidence; callers decide whether nil means retain.
-func replaceTrackingKeys(tx *gorm.DB, fileID, locationID int64, keys []*FileTrackingKey) error {
+func replaceTrackingKeys(tx *gorm.DB, fileID int64, keys []*FileTrackingKey) error {
 	// Replacement is atomic with its original association in the caller's metadata transaction.
 	if err := tx.Where("file_id = ?", fileID).Delete(&FileTrackingKey{}).Error; err != nil {
 		return err
 	}
-	observedAt := time.Now().UnixNano()
 	for _, key := range keys {
 		stored := *key
-		stored.FileID, stored.LocationID, stored.ObservedAtNS = fileID, locationID, observedAt
+		stored.FileID = fileID
 		if err := tx.Create(&stored).Error; err != nil {
 			return err
 		}

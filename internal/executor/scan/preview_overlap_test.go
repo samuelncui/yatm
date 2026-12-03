@@ -2,14 +2,20 @@ package scan
 
 import (
 	"context"
+	"crypto/sha256"
+	"errors"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/library"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 // slowPreviewer blocks one source until released and counts the others.
@@ -50,12 +56,13 @@ func TestScanSlowPreviewHoldsOnlyItsOwnSlot(t *testing.T) {
 	count := batchSize*2 + 10
 	for index := 0; index < count; index++ {
 		require.NoError(t, r.db.Create(&Entry{Path: fmt.Sprintf("file-%04d.jpg", index),
-			SourcePath: fmt.Sprintf("/source/file-%04d.jpg", index), Size: 1, SHA256: sha256Sum(fmt.Sprint(index))}).Error)
+			ObservedDetail: &entity.ScanObservedDetail{SourcePath: fmt.Sprintf("/source/file-%04d.jpg", index)}, ObservedSize: 1,
+			ObservedSignature: testSignature(sha256Sum(fmt.Sprint(index)), 1)}).Error)
 	}
 
 	// Every content fact is already saved, as after the content stage returned.
 	settled := newSettledRows()
-	settled.finish()
+	settled.finish(int64(count))
 	done := make(chan error, 1)
 	go func() {
 		done <- r.generatePreviews(context.Background(), &Config{Spec: &entity.ScanJobSpec{
@@ -96,7 +103,7 @@ func TestScanPreviewFollowsSavedContentFacts(t *testing.T) {
 	require.Equal(t, []int64{1}, visited(), "row 3 waits behind unsaved row 2")
 	settled.save([]int64{2})
 	require.Eventually(t, func() bool { return len(visited()) == 4 }, time.Second, time.Millisecond)
-	settled.finish()
+	settled.finish(5)
 	require.NoError(t, <-done)
 	require.ElementsMatch(t, []int64{1, 2, 3, 4, 5}, visited())
 }
@@ -108,7 +115,7 @@ func TestScanContentStageAdvancesThePreviewBound(t *testing.T) {
 	settled := newSettledRows()
 	config := &Config{Spec: &entity.ScanJobSpec{Selections: scanLocationSelections(1),
 		SignaturePolicy: entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ, ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_REPORT_ONLY}}
-	require.NoError(t, r.readContent(testAttemptContext(context.Background()), config, &Scope{LocationID: 1}, nil, nil, settled))
+	require.NoError(t, r.readContent(testAttemptContext(context.Background()), config, &Scope{LocationID: 1}, locationSource(config), settled))
 	bound, final, err := settled.wait(context.Background(), 0)
 	require.NoError(t, err)
 	require.False(t, final)
@@ -129,8 +136,80 @@ func TestScanPreviewFailureDoesNotStopTheContentRead(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, job.Status, "Preview generator failures are per-item findings")
 	var unread, failed int64
-	require.NoError(t, r.db.Model(&Entry{}).Where("needs_hash = ?", true).Count(&unread).Error)
+	require.NoError(t, r.db.Model(&Entry{}).Where("observed_unread = ?", true).Count(&unread).Error)
 	require.NoError(t, r.db.Model(&Entry{}).Where("preview_error <> ''").Count(&failed).Error)
 	require.Zero(t, unread)
 	require.EqualValues(t, 20, failed)
+}
+
+func TestScanReadFailureStopsPreviewBeforeTheComparison(t *testing.T) {
+	// A failed read stops Preview before the Job compares what the read observed, so Preview does
+	// no work and records no failure for a scope that has already failed.
+	ctx := context.Background()
+	previews := &scanPreviewer{}
+	exe, volume, media := setupScanExecutorWithPreview(t, previews)
+
+	// The unchanged image has a valid signature cache entry and needs no read, so Preview reaches it
+	// while the new file is still read.
+	modified := time.Unix(10, 0)
+	image := sha256.Sum256([]byte("image"))
+	commitScanPositions(t, exe, media, &library.MediaFile{Path: "a.jpg", Size: 5, Mode: 0o644, ModTime: modified, Hash: image[:]})
+	writeScanFile(t, volume.Root, "a.jpg", []byte("image"), 0o644, modified)
+	writeScanFile(t, volume.Root, "z.bin", []byte("new"), 0o644, modified)
+	primeSignatureCache(t, filepath.Join(volume.Root, "a.jpg"))
+	if _, valid, err := signature.ReadCached(filepath.Join(volume.Root, "a.jpg")); err != nil || !valid {
+		t.Skip("temporary filesystem does not support signature xattrs")
+	}
+	spec := volumeScanSpec(volume.Identity, entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FILL_MISSING)
+	spec.PreviewPolicy = entity.PreviewPolicy_PREVIEW_POLICY_MISSING_ONLY
+	id, _ := createPausedScanJob(t, exe, volume, spec)
+	value, err := exe.GetJobRunner(ctx, id)
+	require.NoError(t, err)
+	r := value.(*runner)
+	var config Config
+	require.NoError(t, r.db.First(&config, 1).Error)
+	config.Media = scanMedia(media)
+
+	// Preview runs until it is stopped, then records whether the comparison already classified rows.
+	started := make(chan struct{})
+	var once sync.Once
+	var stopped, comparedFirst atomic.Bool
+	previews.before = func(ctx context.Context) {
+		once.Do(func() { close(started) })
+		select {
+		case <-ctx.Done():
+			stopped.Store(true)
+		case <-time.After(10 * time.Second):
+			return
+		}
+		var classified int64
+		require.NoError(t, r.db.Model(&Entry{}).Where("matched_change != ?", entity.ScanChange_SCAN_CHANGE_UNSPECIFIED).Count(&classified).Error)
+		comparedFirst.Store(classified > 0)
+	}
+	// Saving the read's results fails once Preview has started, which stops the read.
+	saveFailed := errors.New("saving read results failed")
+	require.NoError(t, r.db.Callback().Create().Before("gorm:create").Register("test:fail-read-save", func(tx *gorm.DB) {
+		if _, upsert := tx.Statement.Clauses["ON CONFLICT"]; !upsert {
+			return
+		}
+		select {
+		case <-started:
+		case <-time.After(10 * time.Second):
+		}
+		_ = tx.AddError(saveFailed)
+	}))
+	session := &inventoryFixture{checkSession: checkSession{root: volume.Root, media: media,
+		finalize: func(context.Context) error { return nil }}, paths: []string{"a.jpg", "z.bin"}}
+	err = r.readMediaScope(testAttemptContext(ctx), &config, &Scope{}, session)
+	require.ErrorIs(t, err, saveFailed)
+	require.True(t, stopped.Load(), "the read failure stops Preview")
+	require.False(t, comparedFirst.Load(), "Preview stops before the comparison")
+
+	// The comparison still classifies what the read observed; the file whose result was not saved
+	// stays unread.
+	var rows []*Entry
+	require.NoError(t, r.db.Order("path").Find(&rows).Error)
+	require.Len(t, rows, 2)
+	require.Equal(t, entity.ScanChange_SCAN_CHANGE_UNCHANGED, rows[0].MatchedChange)
+	require.True(t, unreadResult(rows[1].MatchedChange, rows[1].MatchedFinding))
 }

@@ -13,17 +13,22 @@ import (
 )
 
 func init() {
-	executor.RegisterJobType(entity.JobKind_JOB_KIND_ARCHIVE, newRunner, registerService)
+	executor.RegisterJobType(entity.JobKind_JOB_KIND_ARCHIVE,
+		executor.JobFacts{ReadyOperations: true, ManifestTable: "items"}, newRunner, registerService)
 }
+
+// archiveOperation copies to Media; indexing never completes the Job because preparation fails when
+// no item remains.
+var archiveOperation = executor.MediaOperationParams{Name: "archive", CopyPhase: entity.JobPhase_JOB_PHASE_COPYING_TO_MEDIA}
 
 type jobArchiveRunner struct {
 	lock  sync.Mutex
-	state archiveState
+	state executor.MediaOperationMachine
 	exe   *executor.Executor
 	job   *executor.Job
 	db    *gorm.DB
 
-	progress *executor.Progress
+	progress executor.MediaOperationProgress
 	// stageKey is the attempt identity of the sampling window this Media attempt opened.
 	stageKey string
 	logFile  *executor.JobLogWriter
@@ -36,9 +41,10 @@ func newRunner(ctx context.Context, exe *executor.Executor, job *executor.Job) (
 		return nil, err
 	}
 	// Build the typed runner from the schema created with this Job bundle.
-	runner := &jobArchiveRunner{
-		state: newArchiveState(job.CheckpointState()), exe: exe, job: job, db: files.DB, logFile: files.Log, logger: files.Logger,
-	}
+	runner := &jobArchiveRunner{exe: exe, job: job, db: files.DB, logFile: files.Log, logger: files.Logger}
+	runner.state = executor.NewMediaOperationMachine(archiveOperation, &runner.lock, job.CheckpointState(),
+		func() { exe.TouchJob(job.ID) }, files.Logger)
+	runner.progress = executor.NewMediaOperationProgress(&runner.lock, runner.progressTotals)
 
 	// Discard any uncommitted per-file observations from a prior process.
 	if err := runner.resetStagedItems(ctx); err != nil {
@@ -50,14 +56,14 @@ func newRunner(ctx context.Context, exe *executor.Executor, job *executor.Job) (
 
 func (a *jobArchiveRunner) Index(ctx context.Context) (returnErr error) {
 	// Enter the type-specific indexing attempt before touching the manifest.
-	if err := a.transition(archiveStateIndexing); err != nil {
+	if err := a.state.Transition(executor.MediaOperationIndexing); err != nil {
 		return err
 	}
 	defer func() {
 		if returnErr == nil {
 			return
 		}
-		if err := a.transition(archiveStateUnspecified); err != nil {
+		if err := a.state.Transition(executor.MediaOperationUnspecified); err != nil {
 			returnErr = errors.Join(returnErr, err)
 		}
 	}()
@@ -75,12 +81,12 @@ func (a *jobArchiveRunner) Index(ctx context.Context) (returnErr error) {
 	if err := a.exe.UpdateJobStatus(ctx, a.job.ID, entity.JobStatus_JOB_STATUS_PREPARING, entity.JobStatus_JOB_STATUS_READY); err != nil {
 		return err
 	}
-	return a.transition(archiveStateWaitingForMedia)
+	return a.state.Transition(executor.MediaOperationWaitingForMedia)
 }
 
 func (a *jobArchiveRunner) writeMedia(ctx context.Context, param *entity.WriteArchiveMediaRequest) error {
 	// Enter the Archive Media flow.
-	if err := a.transition(archiveStatePreparingMedia); err != nil {
+	if err := a.state.Transition(executor.MediaOperationPreparingMedia); err != nil {
 		return err
 	}
 
@@ -88,16 +94,20 @@ func (a *jobArchiveRunner) writeMedia(ctx context.Context, param *entity.WriteAr
 	archiveErr := a.archiveMedia(ctx, param.Target)
 
 	// Return to the stable phase represented by the committed Job record.
-	record := new(executor.JobRecord)
-	if err := a.db.WithContext(context.WithoutCancel(ctx)).First(record, 1).Error; err != nil {
+	status, err := executor.ReadJobStatus(context.WithoutCancel(ctx), a.db)
+	if err != nil {
 		return errors.Join(archiveErr, fmt.Errorf("read archive job state failed, %w", err),
-			a.transition(archiveStateWaitingForMedia))
+			a.state.Transition(executor.MediaOperationWaitingForMedia))
 	}
-	if record.Status == entity.JobStatus_JOB_STATUS_COMPLETED {
+	if status == entity.JobStatus_JOB_STATUS_COMPLETED {
 		a.createCompanionPreview(context.WithoutCancel(ctx))
-		return errors.Join(archiveErr, a.transition(archiveStateCompleted))
+		return errors.Join(archiveErr, a.state.Transition(executor.MediaOperationCompleted))
 	}
-	return errors.Join(archiveErr, a.transition(archiveStateWaitingForMedia))
+	return errors.Join(archiveErr, a.state.Transition(executor.MediaOperationWaitingForMedia))
+}
+
+func (a *jobArchiveRunner) Phase() entity.JobPhase {
+	return a.state.Phase()
 }
 
 func (a *jobArchiveRunner) Close() error {

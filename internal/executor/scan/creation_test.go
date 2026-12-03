@@ -30,9 +30,10 @@ func TestScanGetCreationPreservesRetainedSpec(t *testing.T) {
 		}, SignaturePolicy: entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FILL_MISSING,
 			ResultPolicy:  entity.ScanResultPolicy_SCAN_RESULT_POLICY_REPORT_ONLY,
 			PreviewPolicy: entity.PreviewPolicy_PREVIEW_POLICY_REGENERATE_ALL},
-		{MediaId: 59, SignaturePolicy: entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ,
-			ResultPolicy:  entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES,
-			PreviewPolicy: entity.PreviewPolicy_PREVIEW_POLICY_NONE},
+		{Target: &entity.ReadMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Device: "/dev/disk/by-id/ata-A", ScriptGroup: "ext4"},
+			SignaturePolicy: entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ,
+			PreviewPolicy:   entity.PreviewPolicy_PREVIEW_POLICY_NONE},
+		{Target: &entity.ReadMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_DISC, Device: "/dev/sr0"}, PreviewPolicy: entity.PreviewPolicy_PREVIEW_POLICY_MISSING_ONLY},
 	} {
 		// Sources and Media are intentionally unavailable; GetCreation reads the recorded choices only.
 		service, directory := creationFixture(t, &Config{ID: 1, Spec: spec})
@@ -46,7 +47,7 @@ func TestScanGetCreationPreservesRetainedSpec(t *testing.T) {
 			require.Empty(t, reply.UnavailableReason)
 			require.EqualValues(t, -23, reply.Request.Priority)
 			require.True(t, proto.Equal(spec, reply.Request.Spec))
-			reply.Request.Spec.MediaId = 999
+			reply.Request.Spec.Target = nil
 			reply.Request.Spec.Selections = nil
 		}
 
@@ -76,7 +77,7 @@ func TestScanGetCreationExplainsIndexedAndMissingSources(t *testing.T) {
 		require.NoError(t, err)
 		require.NotEmpty(t, reply.UnavailableReason)
 		require.Empty(t, reply.Request.GetSpec().GetSelections())
-		require.Zero(t, reply.Request.GetSpec().GetMediaId())
+		require.Nil(t, reply.Request.GetSpec().GetTarget())
 		if config != nil {
 			require.True(t, proto.Equal(config.Spec, reply.Request.Spec))
 		}
@@ -112,7 +113,7 @@ func creationCatalogFixture(t *testing.T, config *Config) (*service, string, *go
 	connection, err := catalog.DB()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, connection.Close()) })
-	exe := executor.New(catalog, nil, nil, executor.Paths{Work: root}, executor.Scripts{}, nil)
+	exe := executor.New(catalog, nil, nil, nil, executor.Paths{Work: root}, executor.Scripts{}, nil)
 	require.NoError(t, exe.AutoMigrate())
 	directory := seedCreationJob(t, exe, catalog, 7, config)
 	return &service{exe: exe}, directory, catalog
@@ -122,7 +123,7 @@ func creationCatalogFixture(t *testing.T, config *Config) (*service, string, *go
 func seedCreationJob(t *testing.T, exe *executor.Executor, catalog *gorm.DB, id int64, config *Config) string {
 	t.Helper()
 	require.NoError(t, catalog.Model(executor.ModelJob).Create(map[string]any{
-		"id": id, "executor_id": "local", "catalog_kind": entity.JobKind_JOB_KIND_SCAN,
+		"id": id, "executor_id": "local", "kind": entity.JobKind_JOB_KIND_SCAN,
 		"created_at_ns": 123, "updated_at_ns": 456, "revision": 3, "deleted_at_ns": 0,
 	}).Error)
 	directory, err := exe.EnsureJobWorkPath(context.Background(), id)
@@ -140,7 +141,7 @@ func seedCreationJob(t *testing.T, exe *executor.Executor, catalog *gorm.DB, id 
 	defer stateConnection.Close()
 	require.NoError(t, db.AutoMigrate(&executor.JobRecord{}, &Config{}, &Entry{}))
 	require.NoError(t, db.Create(&executor.JobRecord{
-		ID: 1, Kind: entity.JobKind_JOB_KIND_SCAN, Priority: -23,
+		ID: 1, Priority: -23,
 		Status: entity.JobStatus_JOB_STATUS_FAILED, Checkpoint: entity.JobStatus_JOB_STATUS_READY,
 		Error: "retained failure",
 	}).Error)
@@ -152,7 +153,7 @@ func seedCreationJob(t *testing.T, exe *executor.Executor, catalog *gorm.DB, id 
 
 func TestScanGetCreationLatestSkipsABoundedRunOfCompanionScans(t *testing.T) {
 	// Job 7 is the submitted Scan; newer companion Scans of Archives are skipped up to the bound.
-	submitted := &entity.ScanJobSpec{MediaId: 5, ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_REPORT_ONLY}
+	submitted := &entity.ScanJobSpec{Target: &entity.ReadMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Device: "/dev/nst0"}}
 	service, _, catalog := creationCatalogFixture(t, &Config{ID: 1, Spec: submitted})
 	companion := func(id int64) {
 		seedCreationJob(t, service.exe, catalog, id, &Config{ID: 1, IndexedInput: true, Spec: &entity.ScanJobSpec{}})

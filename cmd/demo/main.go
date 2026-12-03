@@ -1,4 +1,4 @@
-// Command demo prepares the disposable local YATM review environment.
+// Command demo prepares the disposable local YATM review environment and serves it.
 package main
 
 import (
@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/samuelncui/yatm/internal/config"
 	"github.com/samuelncui/yatm/internal/demo"
+	"github.com/samuelncui/yatm/internal/server"
 	"github.com/samuelncui/yatm/internal/tools"
 )
 
@@ -19,6 +21,7 @@ func main() {
 	video := flag.String("video", "", "MP4 used for the Demo video Preview; requires -reset")
 	identicalFiles := flag.Int("identical-files", 207,
 		"total members in Shared files' Large group and Many groups (at least 207); reuse requires -reset")
+	frontend := flag.String("frontend", "", "directory with the built frontend's index.html and assets; empty serves ./frontend")
 	flag.Parse()
 	options := demo.Options{Root: *root, Listen: *listen, Reset: *reset, VideoPath: *video}
 	flag.Visit(func(value *flag.Flag) {
@@ -27,12 +30,19 @@ func main() {
 		}
 	})
 
-	// Prepare the complete fixture before reporting its review surface.
+	// Prepare the complete fixture before serving it.
 	tools.CancelOnShutdownSignal()
 	err := demo.Prepare(tools.ShutdownContext, options)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "prepare Demo failed: %v\n", err)
 		os.Exit(1)
 	}
-	fmt.Printf("Demo ready: url=http://%s root=%s\n", *listen, *root)
+
+	// Serve it with the made-up Hard disks the fixture's Volumes live on.
+	conf, err := config.Load(filepath.Join(*root, "config.yaml"))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "load Demo config failed: %v\n", err)
+		os.Exit(1)
+	}
+	server.Run(conf, server.Options{Frontend: *frontend, DiskProvider: demo.Disks()})
 }

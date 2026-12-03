@@ -27,7 +27,6 @@ func invalidateLocationImport(tx *gorm.DB) error {
 			return nil
 		}
 		for _, source := range sources {
-			source.LastJobID, source.LastSyncJobID = 0, 0
 			if err := tx.Save(source).Error; err != nil {
 				return err
 			}
@@ -49,7 +48,7 @@ func validateCatalogImport(ctx context.Context, tx *gorm.DB) error {
 		{&FileVersion{}, "LEFT JOIN files ON files.id = file_versions.file_id", "files.id IS NULL OR files.kind != ?", "FileVersion owner", []any{entity.FileKind_FILE_KIND_REGULAR}},
 		{&FileVersionArchive{}, "LEFT JOIN file_versions ON file_versions.id = file_version_archives.version_id", "file_versions.id IS NULL", "archive observation version", nil},
 		{&FileLocation{}, "LEFT JOIN files ON files.id = file_locations.file_id LEFT JOIN locations ON locations.id = file_locations.location_id", "files.id IS NULL OR files.kind != ? OR locations.id IS NULL", "original reference", []any{entity.FileKind_FILE_KIND_REGULAR}},
-		{&FileTrackingKey{}, "LEFT JOIN files ON files.id = file_tracking_keys.file_id LEFT JOIN locations ON locations.id = file_tracking_keys.location_id", "files.id IS NULL OR files.kind != ? OR locations.id IS NULL", "tracking reference", []any{entity.FileKind_FILE_KIND_REGULAR}},
+		{&FileTrackingKey{}, "LEFT JOIN files ON files.id = file_tracking_keys.file_id", "files.id IS NULL OR files.kind != ?", "tracking reference", []any{entity.FileKind_FILE_KIND_REGULAR}},
 		{&Position{}, "LEFT JOIN media ON media.id = positions.media_id", "media.id IS NULL", "Position Media reference", nil},
 	}
 	for _, check := range checks {
@@ -73,7 +72,7 @@ func validateCatalogImport(ctx context.Context, tx *gorm.DB) error {
 			break
 		}
 		for _, original := range originals {
-			if original.Size < 0 || !fs.FileMode(original.Mode).IsRegular() || (len(original.Hash) != 0 && len(original.Hash) != 32) {
+			if original.Size < 0 || !fs.FileMode(original.Mode).IsRegular() {
 				return fmt.Errorf("invalid original facts for File %d", original.FileID)
 			}
 			// A file cannot also be a physical ancestor, even in a malformed imported index.

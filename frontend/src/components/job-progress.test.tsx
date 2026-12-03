@@ -367,14 +367,14 @@ describe("Job card phase rules", () => {
   });
 
   it("never renders a percentage for a stage that reports no total", () => {
-    const value = job({ kind: JobKind.SCAN, status: JobStatus.READY, phase: JobPhase.VERIFYING_MEDIA });
+    const value = job({ kind: JobKind.SCAN, status: JobStatus.READY, phase: JobPhase.PROCESSING_CONTENT });
     const snapshot = progress({
       copiedFileCount: 12n,
       copiedBytes: 4096n,
       totalFileCount: 12n,
       totalBytes: 4096n,
       totalKnown: true,
-      stage: stage({ phase: JobPhase.VERIFYING_MEDIA, unit: ProgressUnit.BYTES, completed: 4096n }),
+      stage: stage({ phase: JobPhase.PROCESSING_CONTENT, unit: ProgressUnit.BYTES, completed: 4096n }),
     });
     const view = stageView(value, snapshot);
     expect(view.percentage).toBeUndefined();

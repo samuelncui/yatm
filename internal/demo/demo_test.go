@@ -12,14 +12,15 @@ import (
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/config"
 	"github.com/samuelncui/yatm/internal/executor"
 	archivejob "github.com/samuelncui/yatm/internal/executor/archive"
 	restorejob "github.com/samuelncui/yatm/internal/executor/restore"
 	scanjob "github.com/samuelncui/yatm/internal/executor/scan"
 	"github.com/samuelncui/yatm/internal/library"
-	mediapkg "github.com/samuelncui/yatm/internal/media"
 	previewpkg "github.com/samuelncui/yatm/internal/preview"
 	"github.com/samuelncui/yatm/internal/resource"
+	settingspkg "github.com/samuelncui/yatm/internal/settings"
 	"github.com/samuelncui/yatm/internal/treeops"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -36,27 +37,20 @@ func TestPrepareCreatesOperableReviewFixture(t *testing.T) {
 	require.FileExists(t, filepath.Join(root, "config.yaml"))
 	require.FileExists(t, filepath.Join(root, "read-info.sh"))
 
-	// Verify mounted and unmounted Volume states use real marker directories.
-	hdd, err := mediapkg.OpenVolume(filepath.Join(root, "volumes", "review-hdd"))
-	require.NoError(t, err)
-	require.Equal(t, entity.VolumeType_VOLUME_TYPE_HDD, hdd.Marker.Profile.Type)
-	smr, err := mediapkg.OpenVolume(filepath.Join(root, "volumes", "review-hm-smr"))
-	require.NoError(t, err)
-	require.Equal(t, entity.VolumeType_VOLUME_TYPE_HM_SMR, smr.Marker.Profile.Type)
-	require.NoDirExists(t, filepath.Join(root, "volumes", "review-offline"))
-	require.DirExists(t, filepath.Join(root, "offline-shelf", "review-offline"))
+	// Verify the Volumes live on made-up Hard disks of the stand-in scripts; the offline one has none.
+	require.DirExists(t, filepath.Join(root, "disks", "ata-REVIEW_HDD_001", "data"))
+	require.DirExists(t, filepath.Join(root, "disks", "ata-REVIEW_SMR_001", "data"))
+	require.NoDirExists(t, filepath.Join(root, "volumes"))
 
-	// A mounted disk without a marker stays available as an Initialize candidate.
-	candidates, err := mediapkg.ListVolumeCandidates([]string{filepath.Join(root, "volumes")})
+	// The served configuration names the same stand-in scripts, and the review server offers the disks.
+	conf, err := config.Load(filepath.Join(root, "config.yaml"))
 	require.NoError(t, err)
-	states := make(map[string]mediapkg.VolumeCandidateState, len(candidates))
-	for _, candidate := range candidates {
-		states[filepath.Base(candidate.Root)] = candidate.State
-	}
-	require.Equal(t, mediapkg.VolumeCandidateInitialized, states["review-hdd"])
-	require.Equal(t, mediapkg.VolumeCandidateInitialized, states["review-hm-smr"])
-	require.Equal(t, mediapkg.VolumeCandidateUninitialized, states["review-new-disk"])
-	require.NotContains(t, states, "review-offline")
+	require.FileExists(t, conf.Scripts.VolumeInfo)
+	require.Len(t, conf.Scripts.VolumeGroups, 1)
+	require.FileExists(t, conf.Scripts.VolumeGroups[0].Mount)
+	listed, err := Disks().List(context.Background())
+	require.NoError(t, err)
+	require.Len(t, listed, 4)
 
 	// Verify annotations and the large result set used for search pagination.
 	db, err := resource.OpenSQLite(filepath.Join(root, databaseName))
@@ -64,18 +58,19 @@ func TestPrepareCreatesOperableReviewFixture(t *testing.T) {
 	requireTableCount(t, db, library.ModelMedia, 5)
 	requireTableCount(t, db, library.ModelFile, 363)
 	requireTableCount(t, db, library.ModelFileTag, 345)
-	requireTableCount(t, db, executor.ModelJob, 13)
+	requireTableCount(t, db, executor.ModelJob, 12)
 
 	// The fixture contains only background workflows; ordinary file edits are request-bound.
 	var unsupportedJobs int64
-	require.NoError(t, db.Model(executor.ModelJob).Where("catalog_kind NOT IN ?", []entity.JobKind{
+	require.NoError(t, db.Model(executor.ModelJob).Where("kind NOT IN ?", []entity.JobKind{
 		entity.JobKind_JOB_KIND_ARCHIVE, entity.JobKind_JOB_KIND_RESTORE, entity.JobKind_JOB_KIND_SCAN,
 	}).Count(&unsupportedJobs).Error)
 	require.Zero(t, unsupportedJobs)
 	requireTableCount(t, db, &library.Location{}, 5)
 
 	// Curated Files retain independent organization and annotations.
-	lib := library.New(db)
+	appSettings := settingspkg.New(db, settingspkg.PreviewDefinition{})
+	lib := library.NewWithSettings(db, appSettings.LibraryReader)
 	require.NoError(t, lib.PrepareTemporary(filepath.Join(root, "work")))
 	budget, err := lib.GetByPath(context.Background(), library.Root.ID, "Projects/aurora/budget.csv")
 	require.NoError(t, err)
@@ -87,12 +82,12 @@ func TestPrepareCreatesOperableReviewFixture(t *testing.T) {
 	// The tar Tape keeps its profile and member locators while its inventory awaits Add.
 	tarTape, err := lib.GetMediaByIdentity(context.Background(), entity.MediaKind_MEDIA_KIND_TAPE, TarTapeBarcode)
 	require.NoError(t, err)
-	require.Equal(t, library.TapeFormatTarPAXV1, tarTape.Profile.GetTape().Format)
-	require.Equal(t, entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE, tarTape.Profile.GetTape().GetTar().RecordMode)
+	require.Equal(t, entity.TapeFormatTarPAXV1, tarTape.Profile.GetTape().FormatName())
+	require.Equal(t, entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE, tarTape.Profile.GetTape().GetTar().GetRecordMode())
 	tarPositions, err := lib.ListMediaFilePositions(context.Background(), tarTape.ID, "", 3)
 	require.NoError(t, err)
 	require.Len(t, tarPositions, 2)
-	require.EqualValues(t, 1024, tarPositions[1].StorageMetadata.GetTar().HeaderOffsetBytes)
+	require.EqualValues(t, 1024, tarPositions[1].StorageMetadata.GetTar().OffsetBytes)
 	tarDirectory, err := lib.GetByPath(context.Background(), library.Root.ID, "Unforged/"+TarTapeBarcode)
 	require.NoError(t, err)
 	require.Nil(t, tarDirectory)
@@ -153,52 +148,48 @@ func TestPrepareCreatesOperableReviewFixture(t *testing.T) {
 	var destination library.Location
 	require.NoError(t, db.Where("name = ?", "Restored files").First(&destination).Error)
 	require.True(t, destination.RestoreTarget)
-	require.Zero(t, destination.LastSyncAtNS)
 	var recovered library.FileLocation
 	require.NoError(t, db.Where("location_id = ?", destination.ID).First(&recovered).Error)
 	require.Equal(t, "Recovered sample/Research/query-examples.txt", recovered.Path)
 	recoveryDB := openReviewJobDB(t, db, root, entity.JobKind_JOB_KIND_RESTORE, entity.JobStatus_JOB_STATUS_COMPLETED)
 	var recovery restorejob.File
-	require.NoError(t, recoveryDB.Where("completed = ?", true).First(&recovery).Error)
-	require.True(t, recovery.Linked)
-	require.Equal(t, recovered.FileID, recovery.ResultFileID)
+	require.NoError(t, recoveryDB.Where("result_completed = ?", true).First(&recovery).Error)
+	require.True(t, recovery.ResultLinked)
+	require.Equal(t, recovered.FileID, recovery.ResultDetail.GetResultFileId())
 	require.False(t, db.Migrator().HasTable("restore_results"))
 
-	// Real Verify findings make both retained bad history and checked healthy copies reviewable.
+	// An applied Media Scan records real damage and a missing copy while keeping their records, beside
+	// healthy copies.
 	verifyDB := openReviewScanDB(t, db, root, func(spec *entity.ScanJobSpec) bool {
-		return spec.ResultPolicy == entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES
+		return spec.GetTarget().GetKind() == entity.MediaKind_MEDIA_KIND_VOLUME
 	}, entity.JobStatus_JOB_STATUS_COMPLETED)
-	for _, finding := range []entity.ScanFinding{entity.ScanFinding_SCAN_FINDING_MISMATCH, entity.ScanFinding_SCAN_FINDING_MISSING} {
+	for _, change := range []entity.ScanChange{entity.ScanChange_SCAN_CHANGE_CHANGED, entity.ScanChange_SCAN_CHANGE_REMOVED} {
 		var count int64
-		require.NoError(t, verifyDB.Model(&scanjob.Entry{}).Where("finding = ?", finding).Count(&count).Error)
-		require.EqualValues(t, 1, count)
+		require.NoError(t, verifyDB.Model(&scanjob.Entry{}).Where("matched_change = ?", change).Count(&count).Error)
+		require.EqualValues(t, 2, count, change.String())
+	}
+	for path, health := range map[string]entity.PositionHealth{
+		"featured/photos/location-notes.txt":     entity.PositionHealth_POSITION_HEALTH_DAMAGED,
+		"featured/documents/vendor-contract.txt": entity.PositionHealth_POSITION_HEALTH_MISSING,
+	} {
+		var position library.Position
+		require.NoError(t, db.Where("path = ? AND is_dir = ?", path, false).First(&position).Error)
+		require.Equal(t, health, position.HealthStatus, path)
 	}
 	var healthy int64
-	require.NoError(t, db.Model(&library.Position{}).Where("health = ?", entity.PositionHealth_POSITION_HEALTH_HEALTHY).Count(&healthy).Error)
+	require.NoError(t, db.Model(&library.Position{}).Where("health_status = ?", entity.PositionHealth_POSITION_HEALTH_HEALTHY).Count(&healthy).Error)
 	require.Positive(t, healthy)
 
-	// The pending integrity check freezes only Tape inventory, never a freely chosen backend.
-	tapeCheckDB := openReviewScanDB(t, db, root, func(spec *entity.ScanJobSpec) bool {
-		return spec.ResultPolicy == entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES
-	}, entity.JobStatus_JOB_STATUS_READY)
-	var tapeCheck scanjob.Config
-	require.NoError(t, tapeCheckDB.First(&tapeCheck).Error)
-	require.Equal(t, TapeBarcode, tapeCheck.MediaIdentity)
-	tape, err := lib.GetMedia(context.Background(), tapeCheck.Spec.MediaId)
-	require.NoError(t, err)
-	require.Equal(t, entity.MediaKind_MEDIA_KIND_TAPE, tape.Kind)
-	requireTableCount(t, tapeCheckDB, &scanjob.Entry{}, 2)
-
-	// Inventory results remain independent of content-integrity observations.
+	// A Media Scan's result waits, unapplied, for review.
 	scanDB := openReviewScanDB(t, db, root, func(spec *entity.ScanJobSpec) bool {
-		return spec.ResultPolicy == entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_INVENTORY
-	}, entity.JobStatus_JOB_STATUS_COMPLETED)
+		return spec.GetTarget().GetKind() == entity.MediaKind_MEDIA_KIND_VOLUME
+	}, entity.JobStatus_JOB_STATUS_READY)
 	scanRecord := new(executor.JobRecord)
 	require.NoError(t, scanDB.First(scanRecord, 1).Error)
 	require.NotNil(t, scanRecord.LatestAttemptStartedAtNS)
 	require.NotNil(t, scanRecord.LatestAttemptFinishedAtNS)
 	require.GreaterOrEqual(t, *scanRecord.LatestAttemptFinishedAtNS, *scanRecord.LatestAttemptStartedAtNS)
-	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, scanRecord.Status)
+	require.Equal(t, entity.JobStatus_JOB_STATUS_READY, scanRecord.Status)
 	changes := map[entity.ScanChange]int64{}
 	for _, change := range []entity.ScanChange{
 		entity.ScanChange_SCAN_CHANGE_ADDED,
@@ -206,14 +197,17 @@ func TestPrepareCreatesOperableReviewFixture(t *testing.T) {
 		entity.ScanChange_SCAN_CHANGE_REMOVED,
 	} {
 		var count int64
-		require.NoError(t, scanDB.Model(&scanjob.Entry{}).Where("change = ?", change).Count(&count).Error)
+		require.NoError(t, scanDB.Model(&scanjob.Entry{}).Where("matched_change = ?", change).Count(&count).Error)
 		changes[change] = count
 	}
+	// It follows the applied integrity check, whose damaged and missing copies keep their records.
 	require.Equal(t, map[entity.ScanChange]int64{
-		entity.ScanChange_SCAN_CHANGE_ADDED:   1,
-		entity.ScanChange_SCAN_CHANGE_CHANGED: 1,
-		entity.ScanChange_SCAN_CHANGE_REMOVED: 1,
+		entity.ScanChange_SCAN_CHANGE_ADDED:   0,
+		entity.ScanChange_SCAN_CHANGE_CHANGED: 2,
+		entity.ScanChange_SCAN_CHANGE_REMOVED: 2,
 	}, changes)
+	var likelyDamaged int64
+	require.NoError(t, scanDB.Model(&scanjob.Entry{}).Where("matched_finding = ?", entity.ScanFinding_SCAN_FINDING_MISMATCH).Count(&likelyDamaged).Error)
 	previewDB := openReviewScanDB(t, db, root, func(spec *entity.ScanJobSpec) bool {
 		return spec.PreviewPolicy != entity.PreviewPolicy_PREVIEW_POLICY_NONE
 	}, entity.JobStatus_JOB_STATUS_COMPLETED)
@@ -223,12 +217,10 @@ func TestPrepareCreatesOperableReviewFixture(t *testing.T) {
 	store, err := newPreviewManager(root, filepath.Join(root, "work"), false)
 	require.NoError(t, err)
 	var previewEntries []*scanjob.Entry
-	require.NoError(t, previewDB.Where("length(sha256) = 32").Find(&previewEntries).Error)
+	require.NoError(t, previewDB.Where("length(observed_signature) > 0").Find(&previewEntries).Error)
 	readyPreviews := 0
 	for _, entry := range previewEntries {
-		signature, err := library.NewFileSignature(entry.SHA256, entry.Size)
-		require.NoError(t, err)
-		exists, err := store.Exists(signature)
+		exists, err := store.Exists(entry.ObservedSignature)
 		require.NoError(t, err)
 		if exists {
 			readyPreviews++
@@ -249,11 +241,8 @@ func TestPrepareCreatesOperableReviewFixture(t *testing.T) {
 	require.ElementsMatch(t, []string{"Documents", "Unavailable originals", "Shared files", "Incoming", "Restored files"},
 		[]string{locations[0].Name, locations[1].Name, locations[2].Name, locations[3].Name, locations[4].Name})
 	documents, unavailable := locations[0], locations[1]
-	require.Positive(t, documents.LastSyncAtNS)
-	require.Positive(t, unavailable.LastSyncAtNS)
 	require.NoDirExists(t, unavailable.RootPath)
 	require.DirExists(t, documents.RootPath)
-	require.Positive(t, documents.LastJobID)
 	requireReviewJobLinks(t, db, root, locations)
 
 	// Scan exposes one actionable Job error, and a readable sibling is not partially published.
@@ -263,7 +252,6 @@ func TestPrepareCreatesOperableReviewFixture(t *testing.T) {
 	var failedRecord executor.JobRecord
 	require.NoError(t, failedDB.First(&failedRecord, 1).Error)
 	require.Contains(t, failedRecord.Error, "reconnected.txt")
-	require.Positive(t, documents.LastSyncAtNS)
 	retainedRows, err := lib.LocationOriginalsPage(context.Background(), documents.ID, "", 100)
 	require.NoError(t, err)
 	for _, row := range retainedRows {
@@ -333,7 +321,7 @@ func TestPrepareCreatesOperableReviewFixture(t *testing.T) {
 		"unavailable originals remain indexed and unknown content is not classified as needing Archive")
 
 	// Duplicate search compares published originals across Locations even when one root is unavailable.
-	requireReviewDuplicates(t, lib, documents.ID, unavailable.ID)
+	requireReviewDuplicates(t, lib, appSettings, documents.ID, unavailable.ID)
 	requireReviewIdenticalHistory(t, lib)
 	requireReviewIdenticalPaging(t, lib)
 	facts, err = lib.ReadFileFacts(context.Background(), []int64{current.ID, page.Files[0].ID, unknown.Files[0].ID}, false, true)
@@ -362,15 +350,54 @@ func TestPrepareCreatesOperableReviewFixture(t *testing.T) {
 	parents, err = lib.ReadFileAncestors(context.Background(), budget.ID)
 	require.NoError(t, err)
 	require.Equal(t, int64(library.TrashFileID), parents[0].ID)
+
+	// The waiting Media Scan is the Volume's last, so its result still applies to the Library.
+	paths, err := createLayout(root)
+	require.NoError(t, err)
+	exe := executor.New(db, lib, appSettings, nil, paths, executor.Scripts{}, nil)
+	require.NoError(t, exe.AutoMigrate())
+	apply := &entity.ApplyScanJobRequest{Id: readyVolumeScanID(t, db, root),
+		Changed: entity.ScanContentChoice_SCAN_CONTENT_CHOICE_MARK_DAMAGED, Vanished: entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_MARK_MISSING}
+	if likelyDamaged > 0 {
+		apply.LikelyDamaged = entity.ScanContentChoice_SCAN_CONTENT_CHOICE_MARK_DAMAGED
+	}
+	if changes[entity.ScanChange_SCAN_CHANGE_CHANGED] == likelyDamaged {
+		apply.Changed = entity.ScanContentChoice_SCAN_CONTENT_CHOICE_UNSPECIFIED
+	}
+	require.NoError(t, scanjob.Apply(context.Background(), exe, apply))
+	require.NoError(t, waitForStatus(context.Background(), exe, apply.Id, entity.JobStatus_JOB_STATUS_COMPLETED))
+}
+
+// readyVolumeScanID finds the Media Scan of a Volume whose result waits in READY.
+func readyVolumeScanID(t *testing.T, catalog *gorm.DB, root string) int64 {
+	t.Helper()
+	var jobs []struct{ ID int64 }
+	require.NoError(t, catalog.Table("jobs").Where("deleted_at_ns = 0 AND kind = ?", entity.JobKind_JOB_KIND_SCAN).Find(&jobs).Error)
+	for _, job := range jobs {
+		db := openJobDB(t, root, job.ID)
+		var config scanjob.Config
+		require.NoError(t, db.First(&config, 1).Error)
+		var record executor.JobRecord
+		require.NoError(t, db.First(&record, 1).Error)
+		sqlDB, err := db.DB()
+		require.NoError(t, err)
+		require.NoError(t, sqlDB.Close())
+		if record.Status == entity.JobStatus_JOB_STATUS_READY && config.Spec.GetTarget().GetKind() == entity.MediaKind_MEDIA_KIND_VOLUME {
+			return job.ID
+		}
+	}
+	t.Fatal("Demo has no waiting Media Scan of a Volume")
+	return 0
 }
 
 func requireReviewJobLinks(t *testing.T, db *gorm.DB, root string, locations []*library.Location) {
 	t.Helper()
 	// Location navigation and copy-health results must still resolve after setup Job deletion.
 	var ids []int64
-	require.NoError(t, db.Model(&library.Position{}).Distinct("health_job_id").Pluck("health_job_id", &ids).Error)
-	for _, location := range locations {
-		ids = append(ids, location.LastJobID, location.LastSyncJobID)
+	var positions []*library.Position
+	require.NoError(t, db.Select("id", "health_detail").Find(&positions).Error)
+	for _, position := range positions {
+		ids = append(ids, position.HealthDetail.GetJobId())
 	}
 	for _, id := range ids {
 		if id == 0 {
@@ -390,11 +417,10 @@ func requireReviewIdenticalHistory(t *testing.T, lib *library.Library) {
 	snapshot, err := lib.OpenIdenticalSnapshot(ctx, library.IdenticalScope{Source: library.IdenticalLibrary})
 	require.NoError(t, err)
 	defer snapshot.Close()
-	groups, err := snapshot.Groups("", 100)
-	require.NoError(t, err)
+	groups := identicalGroups(t, snapshot)
 	var history *library.IdenticalGroup
-	for index := range groups.Groups {
-		group := &groups.Groups[index]
+	for index := range groups {
+		group := &groups[index]
 		if group.Count == 3 && group.Name == "a.txt" {
 			history = group
 		}
@@ -445,10 +471,9 @@ func requireReviewIdenticalPaging(t *testing.T, lib *library.Library) {
 	require.EqualValues(t, 6, snapshot.GroupCount)
 	require.EqualValues(t, 220, snapshot.AllRows)
 	require.EqualValues(t, 217, snapshot.VisibleRows)
-	groups, err := snapshot.Groups("", 10)
-	require.NoError(t, err)
-	counts := make([]int64, 0, len(groups.Groups))
-	for _, group := range groups.Groups {
+	groups := identicalGroups(t, snapshot)
+	counts := make([]int64, 0, len(groups))
+	for _, group := range groups {
 		counts = append(counts, group.Count)
 	}
 	require.ElementsMatch(t, []int64{201, 3, 4, 2, 2, 2}, counts)
@@ -475,7 +500,7 @@ func requireReviewIdenticalPaging(t *testing.T, lib *library.Library) {
 	}
 }
 
-func requireReviewDuplicates(t *testing.T, lib *library.Library, documentsID, unavailableID int64) {
+func requireReviewDuplicates(t *testing.T, lib *library.Library, appSettings *settingspkg.Module, documentsID, unavailableID int64) {
 	// Count complete content groups across ordinary small search pages, not within one page.
 	t.Helper()
 	ctx := context.Background()
@@ -516,9 +541,9 @@ func requireReviewDuplicates(t *testing.T, lib *library.Library, documentsID, un
 	unversionedID := page.Files[0].ID
 
 	// Global duplicates and an explicit Inspector selection remain actionable in saved-only Library views.
-	settings, err := lib.Settings().Library.Current(ctx)
+	settings, err := appSettings.Library.Current(ctx)
 	require.NoError(t, err)
-	_, err = lib.Settings().Library.Save(ctx, &entity.LibrarySettings{IncludeFilesWithoutVersions: false})
+	_, err = appSettings.Library.Save(ctx, &entity.LibrarySettings{IncludeFilesWithoutVersions: false})
 	require.NoError(t, err)
 	selection, err := lib.InspectSelection(ctx, &entity.SelectionInspection{Selections: []*entity.FileSelection{{
 		Scope:  entity.FileScope_FILE_SCOPE_ALL,
@@ -532,10 +557,9 @@ func requireReviewDuplicates(t *testing.T, lib *library.Library, documentsID, un
 	snapshot, err := lib.OpenIdenticalSnapshot(ctx, library.IdenticalScope{Source: library.IdenticalLibrary})
 	require.NoError(t, err)
 	defer snapshot.Close()
-	grouped, err := snapshot.Groups("", 100)
-	require.NoError(t, err)
+	grouped := identicalGroups(t, snapshot)
 	var counts []int64
-	for _, group := range grouped.Groups {
+	for _, group := range grouped {
 		counts = append(counts, group.Count)
 		var count int64
 		cursor := ""
@@ -559,10 +583,9 @@ func requireReviewDuplicates(t *testing.T, lib *library.Library, documentsID, un
 	})
 	require.NoError(t, err)
 	defer scoped.Close()
-	locationGroups, err := scoped.Groups("", 100)
-	require.NoError(t, err)
+	locationGroups := identicalGroups(t, scoped)
 	pair := false
-	for _, group := range locationGroups.Groups {
+	for _, group := range locationGroups {
 		members, err := scoped.Members(group.ID, "", 100)
 		require.NoError(t, err)
 		hasLive, hasUnavailable := false, false
@@ -583,7 +606,7 @@ func requireReviewDuplicates(t *testing.T, lib *library.Library, documentsID, un
 		}
 	}
 	require.True(t, pair, "the cross-Location pair remains one complete group")
-	_, err = lib.Settings().Library.Save(ctx, &entity.LibrarySettings{
+	_, err = appSettings.Library.Save(ctx, &entity.LibrarySettings{
 		IncludeFilesWithoutVersions: settings.IncludeFilesWithoutVersions,
 	})
 	require.NoError(t, err)
@@ -616,7 +639,7 @@ func requireReviewImageVersions(
 		copies, _, err := lib.ListContentCopies(context.Background(), version.Signature, 0, 10)
 		require.NoError(t, err)
 		require.Len(t, copies, 1)
-		content, err := os.ReadFile(filepath.Join(root, "volumes", "review-hdd", filepath.FromSlash(copies[0].Path)))
+		content, err := os.ReadFile(filepath.Join(root, "disks", "ata-REVIEW_HDD_001", "data", filepath.FromSlash(copies[0].Path)))
 		require.NoError(t, err)
 		require.Equal(t, content, data, "thumbnail must show this version's content, not the latest image")
 	}
@@ -662,7 +685,7 @@ func requireReviewVersionHistory(t *testing.T, lib *library.Library, root string
 		require.NoError(t, err)
 		require.False(t, more)
 		require.Len(t, copies, 1)
-		content, err := os.ReadFile(filepath.Join(root, "volumes", "review-hdd", filepath.FromSlash(copies[0].Path)))
+		content, err := os.ReadFile(filepath.Join(root, "disks", "ata-REVIEW_HDD_001", "data", filepath.FromSlash(copies[0].Path)))
 		require.NoError(t, err)
 		require.Equal(t, contents[index], string(content))
 	}
@@ -722,13 +745,16 @@ func openJobDB(t *testing.T, root string, id int64) *gorm.DB {
 func openReviewJobDB(t *testing.T, catalog *gorm.DB, root string, kind entity.JobKind, states ...entity.JobStatus) *gorm.DB {
 	t.Helper()
 	// Inspect active Bundles in descending creation order and close each rejected candidate.
-	var jobs []struct{ ID int64 }
+	var jobs []struct {
+		ID   int64
+		Kind entity.JobKind
+	}
 	require.NoError(t, catalog.Table("jobs").Where("deleted_at_ns = 0").Order("id DESC").Find(&jobs).Error)
 	for _, job := range jobs {
 		db := openJobDB(t, root, job.ID)
 		record := new(executor.JobRecord)
 		require.NoError(t, db.First(record, 1).Error)
-		if record.Kind == kind && (len(states) == 0 || record.Status == states[0]) {
+		if job.Kind == kind && (len(states) == 0 || record.Status == states[0]) {
 			return db
 		}
 		sqlDB, err := db.DB()
@@ -744,7 +770,7 @@ func openReviewScanDB(t *testing.T, catalog *gorm.DB, root string, matches func(
 	// Match only active Scan Bundles, releasing database handles for unrelated fixtures.
 	var jobs []struct{ ID int64 }
 	require.NoError(t, catalog.Table("jobs").
-		Where("deleted_at_ns = 0 AND catalog_kind = ?", entity.JobKind_JOB_KIND_SCAN).Order("id DESC").Find(&jobs).Error)
+		Where("deleted_at_ns = 0 AND kind = ?", entity.JobKind_JOB_KIND_SCAN).Order("id DESC").Find(&jobs).Error)
 	for _, job := range jobs {
 		db := openJobDB(t, root, job.ID)
 		var config scanjob.Config
@@ -776,11 +802,30 @@ func trashFile(t *testing.T, lib *library.Library, id int64) {
 	temporary, err := resource.OpenTemporaryDB(t.TempDir(), "yatm-demo-remove-")
 	require.NoError(t, err)
 	defer func() { require.NoError(t, temporary.Close()) }()
-	engine, err := treeops.New(ctx, temporary.DB, lib.FileTree(), treeops.Options{NativeMove: true}, lib.FileTreeTransaction)
+	engine, err := treeops.New(ctx, temporary.DB, lib.FileTree(), treeops.Options{}, lib.FileTreeTransaction)
 	require.NoError(t, err)
 	require.NoError(t, engine.Prepare(ctx, treeops.Request{Kind: treeops.Delete, Sources: []string{strconv.FormatInt(id, 10)}}))
 	require.NoError(t, engine.Run(ctx, func(result treeops.Result) error {
 		require.Equal(t, treeops.Succeeded, result.Outcome, result.Error)
 		return nil
 	}))
+}
+
+// identicalGroups lists every group of a full snapshot through its retained row headers.
+func identicalGroups(t *testing.T, s *library.IdenticalSnapshot) []library.IdenticalGroup {
+	t.Helper()
+	var groups []library.IdenticalGroup
+	for offset := int64(0); offset < s.AllRows; {
+		rows, _, err := s.SortedRows(offset, 200, true, entity.IdenticalSortKey_IDENTICAL_SORT_KEY_FILE_ID, entity.IdenticalSortOrder_IDENTICAL_SORT_ORDER_UNSPECIFIED)
+		require.NoError(t, err)
+		require.NotEmpty(t, rows)
+		for _, row := range rows {
+			if row.FileID == 0 {
+				groups = append(groups, row.Group)
+			}
+		}
+		offset += int64(len(rows))
+	}
+	require.EqualValues(t, s.GroupCount, len(groups))
+	return groups
 }

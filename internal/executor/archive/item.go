@@ -22,3 +22,6 @@ type Item struct {
 func (Item) TableName() string {
 	return "items"
 }
+
+// expected states the item's frozen facts, with its size, as an ExpectedFile.
+func (i *Item) expected() *entity.ExpectedFile { return i.Data.ExpectedFile(i.Size) }

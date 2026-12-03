@@ -21,7 +21,7 @@ const _ = grpc.SupportPackageIsVersion7
 const (
 	ScanJobService_Create_FullMethodName      = "/yatm.v1.ScanJobService/Create"
 	ScanJobService_GetCreation_FullMethodName = "/yatm.v1.ScanJobService/GetCreation"
-	ScanJobService_ReadMedia_FullMethodName   = "/yatm.v1.ScanJobService/ReadMedia"
+	ScanJobService_Apply_FullMethodName       = "/yatm.v1.ScanJobService/Apply"
 	ScanJobService_GetProgress_FullMethodName = "/yatm.v1.ScanJobService/GetProgress"
 	ScanJobService_ListEntries_FullMethodName = "/yatm.v1.ScanJobService/ListEntries"
 )
@@ -32,7 +32,7 @@ const (
 type ScanJobServiceClient interface {
 	Create(ctx context.Context, in *CreateScanJobRequest, opts ...grpc.CallOption) (*CreateScanJobResponse, error)
 	GetCreation(ctx context.Context, in *GetScanJobCreationRequest, opts ...grpc.CallOption) (*GetScanJobCreationResponse, error)
-	ReadMedia(ctx context.Context, in *ReadScanMediaRequest, opts ...grpc.CallOption) (*ReadScanMediaResponse, error)
+	Apply(ctx context.Context, in *ApplyScanJobRequest, opts ...grpc.CallOption) (*ApplyScanJobResponse, error)
 	GetProgress(ctx context.Context, in *GetScanJobProgressRequest, opts ...grpc.CallOption) (*GetScanJobProgressResponse, error)
 	ListEntries(ctx context.Context, in *ListScanJobEntriesRequest, opts ...grpc.CallOption) (*ListScanJobEntriesResponse, error)
 }
@@ -63,9 +63,9 @@ func (c *scanJobServiceClient) GetCreation(ctx context.Context, in *GetScanJobCr
 	return out, nil
 }
 
-func (c *scanJobServiceClient) ReadMedia(ctx context.Context, in *ReadScanMediaRequest, opts ...grpc.CallOption) (*ReadScanMediaResponse, error) {
-	out := new(ReadScanMediaResponse)
-	err := c.cc.Invoke(ctx, ScanJobService_ReadMedia_FullMethodName, in, out, opts...)
+func (c *scanJobServiceClient) Apply(ctx context.Context, in *ApplyScanJobRequest, opts ...grpc.CallOption) (*ApplyScanJobResponse, error) {
+	out := new(ApplyScanJobResponse)
+	err := c.cc.Invoke(ctx, ScanJobService_Apply_FullMethodName, in, out, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +96,7 @@ func (c *scanJobServiceClient) ListEntries(ctx context.Context, in *ListScanJobE
 type ScanJobServiceServer interface {
 	Create(context.Context, *CreateScanJobRequest) (*CreateScanJobResponse, error)
 	GetCreation(context.Context, *GetScanJobCreationRequest) (*GetScanJobCreationResponse, error)
-	ReadMedia(context.Context, *ReadScanMediaRequest) (*ReadScanMediaResponse, error)
+	Apply(context.Context, *ApplyScanJobRequest) (*ApplyScanJobResponse, error)
 	GetProgress(context.Context, *GetScanJobProgressRequest) (*GetScanJobProgressResponse, error)
 	ListEntries(context.Context, *ListScanJobEntriesRequest) (*ListScanJobEntriesResponse, error)
 	mustEmbedUnimplementedScanJobServiceServer()
@@ -112,8 +112,8 @@ func (UnimplementedScanJobServiceServer) Create(context.Context, *CreateScanJobR
 func (UnimplementedScanJobServiceServer) GetCreation(context.Context, *GetScanJobCreationRequest) (*GetScanJobCreationResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetCreation not implemented")
 }
-func (UnimplementedScanJobServiceServer) ReadMedia(context.Context, *ReadScanMediaRequest) (*ReadScanMediaResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method ReadMedia not implemented")
+func (UnimplementedScanJobServiceServer) Apply(context.Context, *ApplyScanJobRequest) (*ApplyScanJobResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method Apply not implemented")
 }
 func (UnimplementedScanJobServiceServer) GetProgress(context.Context, *GetScanJobProgressRequest) (*GetScanJobProgressResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetProgress not implemented")
@@ -170,20 +170,20 @@ func _ScanJobService_GetCreation_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
-func _ScanJobService_ReadMedia_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ReadScanMediaRequest)
+func _ScanJobService_Apply_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ApplyScanJobRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ScanJobServiceServer).ReadMedia(ctx, in)
+		return srv.(ScanJobServiceServer).Apply(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: ScanJobService_ReadMedia_FullMethodName,
+		FullMethod: ScanJobService_Apply_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ScanJobServiceServer).ReadMedia(ctx, req.(*ReadScanMediaRequest))
+		return srv.(ScanJobServiceServer).Apply(ctx, req.(*ApplyScanJobRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -240,8 +240,8 @@ var ScanJobService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _ScanJobService_GetCreation_Handler,
 		},
 		{
-			MethodName: "ReadMedia",
-			Handler:    _ScanJobService_ReadMedia_Handler,
+			MethodName: "Apply",
+			Handler:    _ScanJobService_Apply_Handler,
 		},
 		{
 			MethodName: "GetProgress",

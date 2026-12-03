@@ -13,7 +13,7 @@ func TestPublishAnalyzedPartialRangeRetainsCompleteScanMarkers(t *testing.T) {
 	ctx := context.Background()
 	_, lib := newTestLibrary(t)
 	location := locationTestSource(t, lib)
-	complete, err := lib.PublishAnalyzed(ctx, location.ID, 11, observedTestManifest(
+	_, err := lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(
 		observedTestEntry("outside.txt", "untouched"),
 		observedTestEntry("selected/kept.txt", "old"),
 		observedTestEntry("selected/removed.txt", "removed")), nil)
@@ -23,7 +23,7 @@ func TestPublishAnalyzedPartialRangeRetainsCompleteScanMarkers(t *testing.T) {
 	require.Len(t, before, 3)
 
 	// A selected range can publish new facts and absence without a whole-Location Job marker.
-	partial, err := lib.PublishAnalyzed(ctx, location.ID, 0, observedTestManifest(&ObservedEntry{
+	_, err = lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(&ObservedEntry{
 		FileID: before[1].FileID, Path: before[1].Path, Size: 19, Mode: 0644, MtimeNS: 2000000001,
 	}), observedTestManifest(&ObservedEntry{FileID: before[2].FileID, Path: before[2].Path}))
 	require.NoError(t, err)
@@ -33,16 +33,12 @@ func TestPublishAnalyzedPartialRangeRetainsCompleteScanMarkers(t *testing.T) {
 	require.Equal(t, before[0], after[0])
 	require.Equal(t, before[1].FileID, after[1].FileID)
 	require.EqualValues(t, 19, after[1].Size)
-	require.Empty(t, after[1].Hash)
+	require.Empty(t, contentHash(after[1].Signature))
 	require.Empty(t, after[1].Signature)
 	_, err = lib.GetFile(ctx, before[2].FileID)
 	require.NoError(t, err, "absence detaches the original without removing its logical File")
-	require.Equal(t, complete.LastSyncJobID, partial.LastSyncJobID)
-	require.Equal(t, complete.LastSyncAtNS, partial.LastSyncAtNS)
-	stored, err := lib.GetLocation(ctx, location.ID)
+	_, err = lib.GetLocation(ctx, location.ID)
 	require.NoError(t, err)
-	require.Equal(t, complete.LastSyncJobID, stored.LastSyncJobID)
-	require.Equal(t, complete.LastSyncAtNS, stored.LastSyncAtNS)
 }
 
 func TestPublishAnalyzedReconcilesOnlyObservedOriginals(t *testing.T) {
@@ -51,7 +47,7 @@ func TestPublishAnalyzedReconcilesOnlyObservedOriginals(t *testing.T) {
 	db, lib := newTestLibrary(t)
 	location := locationTestSource(t, lib)
 	media := &Media{Name: "Copies", Kind: entity.MediaKind_MEDIA_KIND_VOLUME,
-		Identity: "11111111-1111-1111-1111-111111111111", Profile: (&entity.VolumeMediaProfile{Type: entity.VolumeType_VOLUME_TYPE_HDD}).Pack()}
+		Identity: "11111111-1111-1111-1111-111111111111", Profile: entity.NewVolumeProfile("", false)}
 	require.NoError(t, db.Create(media).Error)
 	selected, outside := &File{Name: "selected"}, &File{Name: "outside"}
 	createFileRows(t, db, selected, outside)
@@ -63,7 +59,7 @@ func TestPublishAnalyzedReconcilesOnlyObservedOriginals(t *testing.T) {
 	}
 
 	// A partial observation must not scan or create ownership for unrelated originals.
-	_, err := lib.PublishAnalyzed(ctx, location.ID, 0, observedTestManifest(&ObservedEntry{
+	_, err := lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(&ObservedEntry{
 		FileID: selected.ID, Path: selected.Name, Size: 4, Mode: 0644, MtimeNS: 123,
 		Signature: []byte(selected.Name),
 	}), nil)

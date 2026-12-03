@@ -3,31 +3,24 @@ package library
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/samuelncui/yatm/internal/resource"
 	"gorm.io/gorm"
 )
 
 // PublishAnalyzed publishes successful observed ranges without replacing unobserved originals.
-// The caller validates the complete observed ranges and owns the whole-Location coverage decision.
-// jobID records a whole-Location publication; zero leaves the last complete-scan markers unchanged.
-func (l *Library) PublishAnalyzed(ctx context.Context, locationID, jobID int64, manifest, absent ObservationManifest) (*Location, error) {
-	// Only caller-confirmed whole-Location coverage supplies a complete-scan Job marker.
-	var completeJobID *int64
-	if jobID != 0 {
-		completeJobID = &jobID
-	}
-	return l.publishObservations(ctx, locationID, completeJobID, manifest, absent)
+// The caller validates the complete observed ranges; absent names the originals they no longer contain.
+func (l *Library) PublishAnalyzed(ctx context.Context, locationID int64, manifest, absent ObservationManifest) (*Location, error) {
+	return l.publishObservations(ctx, locationID, manifest, absent)
 }
 
 // PublishSelectedObservations admits a complete live selection without recording a Location analysis.
 // The caller holds the Location gate and validates files and directory membership before publication.
 func (l *Library) PublishSelectedObservations(ctx context.Context, locationID int64, manifest ObservationManifest) (*Location, error) {
-	return l.publishObservations(ctx, locationID, nil, manifest, nil)
+	return l.publishObservations(ctx, locationID, manifest, nil)
 }
 
-func (l *Library) publishObservations(ctx context.Context, locationID int64, analysisJobID *int64, manifest, absent ObservationManifest) (*Location, error) {
+func (l *Library) publishObservations(ctx context.Context, locationID int64, manifest, absent ObservationManifest) (*Location, error) {
 	if manifest == nil {
 		return nil, fmt.Errorf("analysis manifest is missing")
 	}
@@ -100,16 +93,6 @@ func (l *Library) publishObservations(ctx context.Context, locationID int64, ana
 					return fmt.Errorf("analysis manifest is not ordered at %q", p.Path)
 				}
 				previous = p.Path
-				if len(p.Hash) != 0 && len(p.Hash) != 32 {
-					return fmt.Errorf("invalid analysis SHA-256")
-				}
-				if len(p.Signature) == 0 && len(p.Hash) != 0 {
-					signature, err := NewFileSignature(p.Hash, p.Size)
-					if err != nil {
-						return err
-					}
-					p.Signature = signature
-				}
 				if _, err := facts.admit(tx, &location, p); err != nil {
 					return err
 				}
@@ -121,9 +104,6 @@ func (l *Library) publishObservations(ctx context.Context, locationID int64, ana
 			return err
 		}
 
-		if analysisJobID != nil {
-			location.LastSyncAtNS, location.LastSyncJobID = time.Now().UnixNano(), *analysisJobID
-		}
 		return tx.Save(&location).Error
 	})
 	if err != nil {
@@ -153,7 +133,7 @@ func eachObservationBatch(ctx context.Context, manifest ObservationManifest, use
 			return fmt.Errorf("invalid analysis file facts")
 		}
 		copy := *row
-		copy.Hash, copy.Signature = append([]byte(nil), row.Hash...), append([]byte(nil), row.Signature...)
+		copy.Signature = append([]byte(nil), row.Signature...)
 		if row.TrackingKeys != nil {
 			copy.TrackingKeys = make([]*FileTrackingKey, 0, len(row.TrackingKeys))
 			for _, key := range row.TrackingKeys {

@@ -3,11 +3,12 @@ import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "@/state/test-render";
-import { InspectMediaResponse, Job, JobKind, Media, MediaKind, TapeMediaProfile } from "@/entity";
+import { InspectMediaResponse, Job, JobKind, Media, MediaKind } from "@/entity";
 
 const { create, inspect } = vi.hoisted(() => ({ create: vi.fn(), inspect: vi.fn() }));
 vi.mock("@/api", () => ({ calibrationJobCli: { create }, mediaCli: { inspect } }));
 import { CalibrationButton } from "./settings-device-calibration";
+import { tapeProfile } from "@/test/media-profile";
 
 const call = (value: unknown) => ({ response: Promise.resolve(value) });
 const tape = (id: bigint, identity: string, format: string) =>
@@ -16,7 +17,7 @@ const tape = (id: bigint, identity: string, format: string) =>
     name: `Cartridge ${identity}`,
     identity,
     kind: MediaKind.TAPE,
-    profile: { kind: { oneofKind: "tape", tape: TapeMediaProfile.create({ format }) } },
+    profile: { kind: { oneofKind: "tape", tape: tapeProfile(format as "ltfs_v1" | "tar_pax_v1") } },
   });
 const tarTape = tape(7n, "ABC123", "tar_pax_v1");
 
@@ -47,7 +48,7 @@ describe("Calibration start dialog", () => {
   it("identifies the loaded tar Media, never submits on opening and navigates to the created Job", async () => {
     const router = renderButton();
     const dialog = await open();
-    expect(inspect).toHaveBeenCalledWith({ target: { oneofKind: "tape", tape: { device: "drive" } }, identity: undefined });
+    expect(inspect).toHaveBeenCalledWith({ kind: MediaKind.TAPE, device: "drive", identity: undefined });
     expect(within(dialog).getByText(/about nine minutes on LTO-5/)).toBeInTheDocument();
     expect(within(dialog).getByText(/reads no files and changes nothing/)).toBeInTheDocument();
     expect(await within(dialog).findByText("Tape: Cartridge ABC123")).toBeInTheDocument();

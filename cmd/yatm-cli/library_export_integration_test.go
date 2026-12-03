@@ -53,7 +53,7 @@ func TestLibraryExportReportsActualServerFailure(t *testing.T) {
 						}
 					}))
 				}
-				server, _ := newGRPCWebTestServer(t, func(*grpc.Server) {}, apis.New(lib, nil).Uploader(), nil)
+				server, _ := newGRPCWebTestServer(t, func(*grpc.Server) {}, apis.New(lib, nil, nil).Uploader(), nil)
 
 				// Both destinations must report failure; stdout can retain already streamed bytes.
 				directory := t.TempDir()

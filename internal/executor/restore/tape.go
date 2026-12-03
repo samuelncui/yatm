@@ -11,10 +11,10 @@ func (a *jobRestoreRunner) restoreEventHandler(ctx context.Context) acp.EventHan
 	return func(event acp.Event) {
 		switch value := event.(type) {
 		case *acp.EventUpdateProgress:
-			a.getProgress().UpdateSessionCurrent(value.Bytes, value.Files)
+			a.progress.Get().UpdateSessionCurrent(value.Bytes, value.Files)
 			// The event that advances the work counters also samples the copy stage, so the estimate
 			// is produced by work rather than by a client polling.
-			a.sampleStage(a.Phase())
+			a.progress.Sample(a.Phase(), a.stageKey)
 		case *acp.EventReportError:
 			a.logger.WithContext(ctx).Errorf("restore copy error, source=%q target=%q error=%q", value.Error.Src, value.Error.Dst, value.Error.Err)
 		}

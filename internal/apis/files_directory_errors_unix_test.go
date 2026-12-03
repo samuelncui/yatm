@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/dataformat"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
@@ -153,7 +152,7 @@ func TestFilesListTimestampOverflowAndStrictConsumers(t *testing.T) {
 	}
 	info, err := os.Stat(filepath.Join(physical, "b-invalid"))
 	require.NoError(t, err)
-	if _, err := dataformat.Nanoseconds(info.ModTime()); err == nil {
+	if _, err := entity.Nanoseconds(info.ModTime()); err == nil {
 		t.Skipf("host filesystem cannot retain the year-2500 fixture; observed %s", info.ModTime().UTC().Format(time.RFC3339Nano))
 	}
 	created, err := locations.Create(ctx, &entity.CreateLocationRequest{
@@ -182,7 +181,7 @@ func TestFilesListTimestampOverflowAndStrictConsumers(t *testing.T) {
 		entry := reply.Entries[index]
 		info, err := os.Stat(filepath.Join(physical, entry.Path))
 		require.NoError(t, err)
-		mtime, err := dataformat.Nanoseconds(info.ModTime())
+		mtime, err := entity.Nanoseconds(info.ModTime())
 		require.NoError(t, err)
 		require.Equal(t, &mtime, entry.MtimeNs)
 		require.NotNil(t, entry.Reference)

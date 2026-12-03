@@ -6,9 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/dataformat"
 	"github.com/samuelncui/yatm/internal/executor"
 	scanjob "github.com/samuelncui/yatm/internal/executor/scan"
 	"github.com/samuelncui/yatm/internal/library"
@@ -80,11 +80,11 @@ func seedLocations(
 		if err != nil {
 			return nil, nil, err
 		}
-		mtimeNS, err := dataformat.Nanoseconds(current.ModTime)
+		mtimeNS, err := entity.Nanoseconds(current.ModTime)
 		if err != nil {
 			return nil, nil, fmt.Errorf("convert Demo history mtime failed, %w", err)
 		}
-		saved[0].Expected = &entity.ExpectedFile{FileId: current.ID, Signature: current.Signature, Sha256: current.Hash,
+		saved[0].Expected = &entity.ExpectedFile{FileId: current.ID, Signature: current.Signature,
 			SizeBytes: current.Size, Mode: uint32(current.Mode), MtimeNs: mtimeNS}
 		if _, err := lib.CommitMedia(ctx, volume.media, mediaFileSource(saved)); err != nil {
 			return nil, nil, err
@@ -99,10 +99,6 @@ func seedLocations(
 		return nil, nil, err
 	}
 	if err := seedAnalyze(ctx, exe, daily.ID, entity.JobStatus_JOB_STATUS_COMPLETED); err != nil {
-		return nil, nil, err
-	}
-	setup, err := lib.GetLocation(ctx, daily.ID)
-	if err != nil {
 		return nil, nil, err
 	}
 
@@ -130,7 +126,7 @@ func seedLocations(
 	if err := os.Rename(filepath.Join(daily.RootPath, "reconnected.txt"), parked); err != nil {
 		return nil, nil, err
 	}
-	if err := seedAnalyzeSpec(ctx, exe, &entity.ScanJobSpec{
+	if _, err := seedAnalyzeSpec(ctx, exe, &entity.ScanJobSpec{
 		Selections:   demoLocationSelections(daily.ID, "ready.txt", "reconnected.txt"),
 		ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_ORIGINALS,
 	}, entity.JobStatus_JOB_STATUS_FAILED); err != nil {
@@ -146,23 +142,12 @@ func seedLocations(
 	}); err != nil {
 		return nil, nil, err
 	}
-	if err := seedAnalyzeSpec(ctx, exe, &entity.ScanJobSpec{
+	if _, err := seedAnalyzeSpec(ctx, exe, &entity.ScanJobSpec{
 		Selections:      demoLocationSelections(daily.ID, "notes.txt"),
 		SignaturePolicy: entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY,
 		ResultPolicy:    entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_ORIGINALS,
 	}, entity.JobStatus_JOB_STATUS_COMPLETED); err != nil {
 		return nil, nil, err
-	}
-
-	// Remove superseded construction results only when neither Location link still needs them.
-	current, err := lib.GetLocation(ctx, daily.ID)
-	if err != nil {
-		return nil, nil, err
-	}
-	if setup.LastJobID != current.LastJobID && setup.LastJobID != current.LastSyncJobID {
-		if _, err := exe.DeleteJobs(ctx, false, setup.LastJobID); err != nil {
-			return nil, nil, err
-		}
 	}
 
 	// A shared review tag makes distinct coverage and access states discoverable through ordinary search.
@@ -220,30 +205,38 @@ func seedLocation(ctx context.Context, exe *executor.Executor, name, directory s
 
 func seedAnalyze(ctx context.Context, exe *executor.Executor, sourceID int64, want entity.JobStatus) error {
 	// Retain the latest complete setup Scan rather than every intermediate content revision.
-	previous, err := exe.Lib().GetLocation(ctx, sourceID)
+	previous := lastSetupScan(exe, sourceID)
+	id, err := seedAnalyzeSpec(ctx, exe, &entity.ScanJobSpec{
+		Selections:   demoLocationSelections(sourceID),
+		ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_ORIGINALS,
+	}, want)
 	if err != nil {
 		return err
 	}
-	if err := seedAnalyzeSpec(ctx, exe, &entity.ScanJobSpec{
-		Selections:   demoLocationSelections(sourceID),
-		ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_ORIGINALS,
-	}, want); err != nil {
-		return err
+	if want != entity.JobStatus_JOB_STATUS_COMPLETED {
+		return nil
 	}
-	if previous.LastJobID == 0 {
+	setupScans(exe)[sourceID] = id
+	if previous == 0 {
 		return nil
 	}
 
 	// Failed examples stay inspectable; only settled construction work is redundant.
-	job, err := exe.GetJob(ctx, previous.LastJobID)
-	if err != nil {
-		return err
-	}
-	if job.Kind != entity.JobKind_JOB_KIND_SCAN || job.Status != entity.JobStatus_JOB_STATUS_COMPLETED {
-		return nil
-	}
-	_, err = exe.DeleteJobs(ctx, false, job.ID)
+	_, err = exe.DeleteJobs(ctx, false, previous)
 	return err
+}
+
+// setupScanRegistry remembers each Demo's latest complete setup Scan per Location, so a later one
+// replaces it.
+var setupScanRegistry sync.Map
+
+func setupScans(exe *executor.Executor) map[int64]int64 {
+	scans, _ := setupScanRegistry.LoadOrStore(exe, map[int64]int64{})
+	return scans.(map[int64]int64)
+}
+
+func lastSetupScan(exe *executor.Executor, locationID int64) int64 {
+	return setupScans(exe)[locationID]
 }
 
 func demoLocationSelections(id int64, paths ...string) []*entity.FileSelection {
@@ -257,11 +250,11 @@ func demoLocationSelections(id int64, paths ...string) []*entity.FileSelection {
 	return selections
 }
 
-func seedAnalyzeSpec(ctx context.Context, exe *executor.Executor, spec *entity.ScanJobSpec, want entity.JobStatus) error {
+func seedAnalyzeSpec(ctx context.Context, exe *executor.Executor, spec *entity.ScanJobSpec, want entity.JobStatus) (int64, error) {
 	// Use the public Scan workflow for basic collection and content analysis alike.
 	job, err := scanjob.Create(ctx, exe, &entity.CreateScanJobRequest{Priority: 12, Spec: spec})
 	if err != nil {
-		return fmt.Errorf("create Demo Analyze failed, %w", err)
+		return 0, fmt.Errorf("create Demo Analyze failed, %w", err)
 	}
-	return waitForStatus(ctx, exe, job.Job.Id, want)
+	return job.Job.Id, waitForStatus(ctx, exe, job.Job.Id, want)
 }

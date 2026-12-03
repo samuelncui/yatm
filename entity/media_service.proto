@@ -10,9 +10,6 @@ service MediaService {
   rpc Inspect(InspectMediaRequest) returns (InspectMediaResponse) {}
   rpc Delete(DeleteMediaRequest) returns (DeleteMediaResponse) {}
   rpc ListPositions(ListMediaPositionsRequest) returns (ListMediaPositionsResponse) {}
-  rpc InitializeVolume(InitializeVolumeRequest) returns (InitializeVolumeResponse) {}
-  rpc RegisterVolume(RegisterVolumeRequest) returns (RegisterVolumeResponse) {}
-  rpc ListVolumeCandidates(ListVolumeCandidatesRequest) returns (ListVolumeCandidatesResponse) {}
   rpc ListDevices(ListDevicesRequest) returns (ListDevicesResponse) {}
   rpc InspectDevice(InspectDeviceRequest) returns (InspectDeviceResponse) {}
 }
@@ -32,22 +29,33 @@ message ListMediaResponse {
 }
 
 message InspectMediaRequest {
-  oneof target {
-    InspectMediaTapeTarget tape = 1;
-    InspectMediaVolumeTarget volume = 2;
-  }
+  MediaKind kind = 1;
+  // A Tape or Disc device, or a Hard disk's /dev/disk/by-id path, as ListDevices returns it.
+  string device = 2;
+  // The Tape's identity when its identification reports none.
   optional string identity = 17;
 }
-
-message InspectMediaTapeTarget { string device = 1; }
-message InspectMediaVolumeTarget { string uuid = 1; }
 
 message InspectMediaResponse {
   string identity = 1;
   optional Media media = 2;
   int64 file_count = 3;
   optional int64 last_written_at_ns = 4;
-  optional string mount_point = 5;
+  // What identification reported for the loaded medium; media.profile is the stored record's.
+  MediaProfile profile = 5;
+  // Volume: the Script group recommended for profile.type; empty when none matches.
+  string recommended_script_group = 6;
+  // Volume: every signature on the Hard disk and its partitions, listed without changing anything; what a
+  // FORMAT would erase.
+  repeated DiskSignature signatures = 7;
+}
+
+message DiskSignature {
+  // As wipefs reports it, such as ext4, zfs_member, crypto_LUKS or gpt.
+  string type = 1;
+  string uuid = 2;
+  string label = 3;
+  string offset = 4;
 }
 
 message DeleteMediaRequest {
@@ -74,65 +82,36 @@ message ListMediaPositionsResponse {
   bool has_more = 2;
 }
 
-message InitializeVolumeRequest {
-  string mount_point = 1;
-  string name = 2;
-  VolumeMediaProfile profile = 3;
-}
-
-message InitializeVolumeResponse { Media media = 1; }
-
-message RegisterVolumeRequest {
-  string mount_point = 1;
-  string name = 2;
-}
-
-message RegisterVolumeResponse { Media media = 1; }
-
-// Volume candidate states select the applicable mounted-Volume operation.
-enum VolumeCandidateState {
-  VOLUME_CANDIDATE_STATE_UNSPECIFIED = 0;
-  // No marker: Initialize New creates a new identity.
-  VOLUME_CANDIDATE_STATE_UNINITIALIZED = 1;
-  // Valid marker without Library Media: Register Existing reuses the marker identity.
-  VOLUME_CANDIDATE_STATE_UNREGISTERED = 2;
-  VOLUME_CANDIDATE_STATE_REGISTERED = 3;
-  // The marker disagrees with the Library, or the identity is mounted more than once.
-  VOLUME_CANDIDATE_STATE_CONFLICT = 4;
-  // A present marker is unreadable or invalid.
-  VOLUME_CANDIDATE_STATE_INVALID = 5;
-}
-
-message VolumeCandidate {
-  string mount_point = 1;
-  // Library Media name when registered, otherwise the discovered directory name.
-  string name = 2;
-  VolumeCandidateState state = 3;
-  // Existing marker profile, or a prefill hint for an uninitialized disk. The probe reports
-  // only the serial number, so the caller still chooses the Volume type before initializing.
-  optional VolumeMediaProfile profile = 4;
-  // The registered Media row; present only for REGISTERED.
-  optional Media media = 5;
-  // The mount point is a separate filesystem rather than a directory on another one.
-  bool separate_filesystem = 6;
-  // Reason reported for CONFLICT and INVALID candidates.
-  string detail = 7;
-}
-
-message ListVolumeCandidatesRequest {}
-
-message ListVolumeCandidatesResponse {
-  // Configured Volume discovery roots, empty when none are configured.
-  repeated string discovery_roots = 1;
-  repeated VolumeCandidate candidates = 2;
-}
-
 message ListDevicesRequest {}
-message ListDevicesResponse { repeated DeviceSummary devices = 1; }
+message ListDevicesResponse {
+  repeated DeviceSummary devices = 1;
+  // The configured Script groups, in configuration order.
+  repeated ScriptGroup script_groups = 2;
+}
+
+message ScriptGroup {
+  string name = 1;
+  // The medium types the group is recommended for.
+  repeated string types = 2;
+  bool can_format = 3;
+}
 
 enum DeviceKind {
   DEVICE_KIND_UNSPECIFIED = 0;
   DEVICE_KIND_TAPE = 1;
+  DEVICE_KIND_DISC = 2;
+  // A Hard disk, by its /dev/disk/by-id path.
+  DEVICE_KIND_VOLUME = 3;
+}
+
+enum DeviceState {
+  // Tape and Disc entries.
+  DEVICE_STATE_UNSPECIFIED = 0;
+  DEVICE_STATE_USABLE = 1;
+  // detail says where.
+  DEVICE_STATE_MOUNTED_ELSEWHERE = 2;
+  // Holders or an exclusive open failed; detail says why.
+  DEVICE_STATE_CLAIMED = 3;
 }
 
 // Listing uses configuration and lease state; it never sends SCSI commands.
@@ -142,12 +121,14 @@ message DeviceSummary {
   DeviceKind kind = 2;
   bool busy = 3;
   string detail = 4;
+  DeviceState state = 5;
+  int64 capacity_bytes = 6;
 }
 
 message InspectDeviceRequest {
   string device = 1;
-  // Optional tar write to evaluate with the resolution and Media checks of its attempt.
-  optional ArchiveTapeTarget write_target = 2;
+  // Optional Tape write (kind TAPE) to evaluate with the resolution and Media checks of its attempt.
+  optional ArchiveMediaTarget write_target = 2;
 }
 
 message InspectDeviceResponse {
@@ -166,8 +147,6 @@ message InspectDeviceResponse {
   oneof report { TapeDeviceReport tape = 17; }
   // Last prepared read in this process, not a claim about the currently loaded cartridge.
   optional TapePreparedRead prepared_read = 18;
-  // Present only with write_target: the tar options it would use.
-  optional TarWriteOptions resolved_tar_options = 19;
   // Whether write_target can start; its attempt repeats the checks under the device lease.
   bool writable = 20;
   // Why write_target is not writable.
@@ -175,8 +154,6 @@ message InspectDeviceResponse {
 }
 
 message TapePreparedRead {
-  reserved 12, 13;
-  reserved "learned_mae_seconds", "learned_max_error_seconds";
   int64 prepared_at_ns = 1;
   int64 job_id = 2;
   int64 media_id = 3;
@@ -191,8 +168,6 @@ message TapePreparedRead {
 }
 
 enum DeviceFeatureKind {
-  reserved 9, 10;
-  reserved "DEVICE_FEATURE_KIND_HARDWARE_COMPRESSION", "DEVICE_FEATURE_KIND_HARDWARE_DECOMPRESSION";
   DEVICE_FEATURE_KIND_UNSPECIFIED = 0;
   DEVICE_FEATURE_KIND_INITIALIZE = 1;
   DEVICE_FEATURE_KIND_SEQUENTIAL_READ = 2;
@@ -253,8 +228,6 @@ message DeviceFeature {
   DeviceFeatureKind feature = 1;
   DeviceFeatureSupport support = 2;
   DeviceFeatureAvailability availability = 3;
-  reserved 4, 20;
-  reserved "validation", "compression";
   DeviceReason reason = 5;
   string detail = 6;
   DeviceFeatureEvidence evidence = 7;
@@ -336,6 +309,4 @@ message TapeDeviceReport {
   // Primary density codes the drive reports supporting (REPORT DENSITY SUPPORT, MEDIA 0),
   // deduplicated and ascending; empty means unknown.
   repeated uint32 supported_density_codes = 20;
-  reserved 8, 9, 18, 19;
-  reserved "compression_enabled", "decompression_enabled", "recommended_write_options", "recommendation_detail";
 }

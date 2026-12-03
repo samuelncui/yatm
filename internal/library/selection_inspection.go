@@ -41,7 +41,7 @@ func (l *Library) InspectSelection(ctx context.Context, request *entity.Selectio
 	}
 	err := l.readDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Restore estimates include outputs excluded by the selected destination's Ignore rules.
-		view := &Library{db: tx, settings: l.settings.WithDB(tx)}
+		view := l.transactionView(tx)
 		var destination *Location
 		if request.Destination != nil {
 			if !request.Restore || request.Destination.LocationId <= 0 {
@@ -95,19 +95,16 @@ func (l *Library) InspectSelection(ctx context.Context, request *entity.Selectio
 				return nil
 			}
 
-			// Eligible inventory must agree with the selected version's immutable content.
+			// A copy of the selected content that Restore may read.
 			allowed := RestoreCandidateHealth(request.AllowDamagedCopies)
-			var summary struct{ Candidates, Conflicts int64 }
-			err := tx.Model(&Position{}).Joins("LEFT JOIN media ON media.id = positions.media_id").
-				Where("positions.signature = ? AND positions.is_dir = ? AND positions.health IN ?", version.Signature, false, allowed).
-				Select(`COUNT(*) AS candidates, COALESCE(SUM(CASE WHEN positions.size != ?
-					OR positions.hash IS NULL OR positions.hash != ? OR media.id IS NULL
-					THEN 1 ELSE 0 END), 0) AS conflicts`, version.Size, version.Hash).
-				Scan(&summary).Error
+			var candidates int64
+			err := tx.Model(&Position{}).
+				Where("positions.signature = ? AND positions.is_dir = ? AND positions.health_status IN ?", version.Signature, false, allowed).
+				Count(&candidates).Error
 			if err != nil {
 				return err
 			}
-			if summary.Candidates == 0 || summary.Conflicts != 0 {
+			if candidates == 0 {
 				reply.MissingCopyCount++
 			}
 			return nil

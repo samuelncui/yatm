@@ -4,6 +4,7 @@ import { RpcError } from "@protobuf-ts/runtime-rpc";
 
 import { settingsCli } from "@/api";
 import {
+  type CompressionSettings,
   type DeviceSettings,
   type GeneralSettings,
   type JobSettings,
@@ -28,6 +29,7 @@ type SettingsByGroup = {
   [SettingsGroup.PREVIEW]: PreviewSettings;
   [SettingsGroup.JOB]: JobSettings;
   [SettingsGroup.DEVICE]: DeviceSettings;
+  [SettingsGroup.COMPRESSION]: CompressionSettings;
 };
 
 const groupValue = <G extends keyof SettingsByGroup>(settings: SettingsValue, group: G): SettingsByGroup[G] | undefined => {
@@ -37,6 +39,7 @@ const groupValue = <G extends keyof SettingsByGroup>(settings: SettingsValue, gr
   if (group === SettingsGroup.PREVIEW && value?.oneofKind === "preview") return value.preview as SettingsByGroup[G];
   if (group === SettingsGroup.JOB && value?.oneofKind === "job") return value.job as SettingsByGroup[G];
   if (group === SettingsGroup.DEVICE && value?.oneofKind === "device") return value.device as SettingsByGroup[G];
+  if (group === SettingsGroup.COMPRESSION && value?.oneofKind === "compression") return value.compression as SettingsByGroup[G];
   return undefined;
 };
 
@@ -52,6 +55,8 @@ const settingsValue = <G extends keyof SettingsByGroup>(group: G, value: Setting
       return { value: { oneofKind: "job", job: value as JobSettings } };
     case SettingsGroup.DEVICE:
       return { value: { oneofKind: "device", device: value as DeviceSettings } };
+    case SettingsGroup.COMPRESSION:
+      return { value: { oneofKind: "compression", compression: value as CompressionSettings } };
     default:
       throw new Error(t`Unsupported Settings group`);
   }

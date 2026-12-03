@@ -8,9 +8,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/samuelncui/acp"
-	"github.com/samuelncui/yatm/internal/library"
+	"github.com/samuelncui/acp/signature"
 	"github.com/stretchr/testify/require"
+
+	"github.com/samuelncui/yatm/entity"
 )
 
 func writeObservedFile(t *testing.T, name string, content []byte) (string, os.FileInfo) {
@@ -20,6 +21,14 @@ func writeObservedFile(t *testing.T, name string, content []byte) (string, os.Fi
 	info, err := os.Lstat(filename)
 	require.NoError(t, err)
 	return filename, info
+}
+
+func testSignature(hash []byte, size int64) []byte {
+	signature, err := entity.NewFileSignature(hash, size)
+	if err != nil {
+		panic(err)
+	}
+	return signature
 }
 
 func TestContentVerificationReportsTheObservedFileAndRefreshesItsCache(t *testing.T) {
@@ -32,16 +41,13 @@ func TestContentVerificationReportsTheObservedFileAndRefreshesItsCache(t *testin
 	facts, err := VerifyObservedContent(ctx, filename)
 	require.NoError(t, err)
 	require.Equal(t, int64(len(content)), facts.SizeBytes)
-	require.Equal(t, contentHash[:], facts.Sha256)
+	require.Equal(t, testSignature(contentHash[:], int64(len(content))), facts.Signature)
 	require.Equal(t, uint32(observed.Mode()), facts.Mode)
 	require.Equal(t, observed.ModTime().UnixNano(), facts.MtimeNs)
-	signature, err := library.NewFileSignature(facts.Sha256, facts.SizeBytes)
-	require.NoError(t, err)
-	require.Equal(t, signature, facts.Signature)
-	cached, valid, err := acp.ReadCachedSignature(filename)
+	cached, valid, err := signature.ReadCached(filename)
 	require.NoError(t, err)
 	require.True(t, valid)
-	require.Equal(t, facts.Sha256, cached.SHA256[:])
+	require.Equal(t, testSignature(cached.SHA256[:], facts.SizeBytes), facts.Signature)
 }
 
 func TestContentVerificationReadsContentInsteadOfTrustingTheCache(t *testing.T) {
@@ -61,7 +67,7 @@ func TestContentVerificationReadsContentInsteadOfTrustingTheCache(t *testing.T) 
 	otherHash := sha256.Sum256([]byte("other"))
 	verified, err := VerifyObservedContent(ctx, filename)
 	require.NoError(t, err)
-	require.Equal(t, otherHash[:], verified.Sha256)
+	require.Equal(t, testSignature(otherHash[:], verified.SizeBytes), verified.Signature)
 }
 
 func TestContentObservationKeepsRetryableSourceErrors(t *testing.T) {

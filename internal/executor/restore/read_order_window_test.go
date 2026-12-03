@@ -13,6 +13,7 @@ import (
 
 	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/media"
 	"github.com/samuelncui/yatm/internal/media/readplan"
 	logtest "github.com/sirupsen/logrus/hooks/test"
@@ -175,7 +176,7 @@ func restoreOrderFixture(t *testing.T, names ...string) (*jobRestoreRunner, []*c
 	session := &orderedRestoreSession{sources: map[string]*restoreContentSource{}, objects: map[string]uint64{}, native: map[string]string{}, available: true}
 	for _, copy := range copies {
 		// Equal physical order makes SQL path and ID the authoritative baseline tie breakers.
-		require.NoError(t, runner.db.Model(&Copy{}).Where("id = ?", copy.ID).Updates(map[string]any{"storage_order": []byte{1}, "health": entity.PositionHealth_POSITION_HEALTH_UNKNOWN, "health_checked_at_ns": 0}).Error)
+		require.NoError(t, runner.db.Model(&Copy{}).Where("id = ?", copy.ID).Updates(map[string]any{"placement_order": []byte{1}, "health_pending": false, "health_detail": nil}).Error)
 		path := filepath.Join(t.TempDir(), "metadata")
 		require.NoError(t, os.WriteFile(path, files[copy.MediaPath], 0600))
 		info, err := os.Stat(path)
@@ -190,7 +191,7 @@ func restoreOrderFixture(t *testing.T, names ...string) (*jobRestoreRunner, []*c
 func runOrderedRestore(t *testing.T, ctx context.Context, runner *jobRestoreRunner, copies []*copyCandidate, session *orderedRestoreSession, batch int) error {
 	t.Helper()
 	buffer := startTestBuffer(t, runner)
-	items := &copyItems{runner: runner, mediaID: copies[0].MediaID, session: session, batch: batch}
+	items := &copyItems{failures: new(executor.ReadFailures), runner: runner, mediaID: copies[0].MediaID, session: session, batch: batch}
 	engine, err := acp.NewStream(ctx, buffer.onResults, acp.WithHashPolicy(acp.HashReadRefresh), acp.Overwrite(true), acp.SetFromDevice(media.DeviceOptions(media.AccessSequential)...), acp.WithResultBatch(100), acp.WithResultBuffer(100), acp.WithResultFlushInterval(time.Hour))
 	require.NoError(t, err)
 	return errors.Join(items.consume(ctx, engine), buffer.Close())
@@ -227,8 +228,8 @@ func TestRestoreReadSequenceCrossesPagesWithoutFlushingResults(t *testing.T) {
 	require.NoError(t, runner.db.Find(&outputs).Error)
 	require.Len(t, outputs, 5)
 	for _, output := range outputs {
-		require.True(t, output.Ready)
-		require.False(t, output.Completed)
+		require.True(t, output.staged())
+		require.False(t, output.ResultCompleted)
 	}
 }
 func TestRestoreReadSequenceKeepsLocalSkipsWithoutReplanning(t *testing.T) {
@@ -240,7 +241,7 @@ func TestRestoreReadSequenceKeepsLocalSkipsWithoutReplanning(t *testing.T) {
 			if copy.MediaPath == "b" {
 				// A path this Job already claimed now holds other bytes.
 				content = []byte("changed")
-				require.NoError(t, runner.db.Model(&File{}).Where("item_id = ?", copy.ItemID).Update("read_media_id", copy.MediaID).Error)
+				require.NoError(t, runner.db.Model(&File{}).Where("item_id = ?", copy.ItemID).Update("output_read_media_id", copy.MediaID).Error)
 			}
 			path := runner.restoreTarget(copy.TargetPath)
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0755))
@@ -298,11 +299,11 @@ func TestRestoreEndpointUnopenedCopiesKeepUnknownHealth(t *testing.T) {
 			require.ErrorIs(t, runOrderedRestore(t, ctx, runner, copies, session, 2), os.ErrNotExist)
 			require.Equal(t, []string{"a"}, session.opened)
 			var stored []Copy
-			require.NoError(t, runner.db.Order("media_path").Find(&stored).Error)
-			require.Equal(t, entity.PositionHealth_POSITION_HEALTH_MISSING, stored[0].Health)
+			require.NoError(t, runner.db.Order("placement_path").Find(&stored).Error)
+			require.Equal(t, entity.PositionHealth_POSITION_HEALTH_MISSING, stored[0].HealthDetail.GetStatus())
 			for _, copy := range stored[1:] {
-				require.Equal(t, entity.PositionHealth_POSITION_HEALTH_UNKNOWN, copy.Health)
-				require.Zero(t, copy.HealthCheckedAtNS)
+				require.Equal(t, entity.PositionHealth_POSITION_HEALTH_UNSPECIFIED, copy.HealthDetail.GetStatus())
+				require.Zero(t, copy.HealthDetail.GetCheckedAtNs())
 				require.Equal(t, entity.CopyStatus_COPY_STATUS_PENDING, copy.Status)
 			}
 		})
@@ -320,7 +321,7 @@ func TestRestoreOrderPreparationFailureDrainsAlreadyRunningEngine(t *testing.T) 
 				session.currentErr = failure
 			}
 			buffer := startTestBuffer(t, runner)
-			items := &copyItems{runner: runner, mediaID: copies[0].MediaID, session: session, batch: 2}
+			items := &copyItems{failures: new(executor.ReadFailures), runner: runner, mediaID: copies[0].MediaID, session: session, batch: 2}
 			engine, err := acp.NewStream(context.Background(), buffer.onResults)
 			require.NoError(t, err)
 			require.ErrorIs(t, items.consume(context.Background(), engine), failure)
@@ -368,8 +369,8 @@ func TestRestoreReadSequenceFailureAndCancellationStopLaterSources(t *testing.T)
 			var outputs []File
 			require.NoError(t, runner.db.Find(&outputs).Error)
 			for _, output := range outputs {
-				require.False(t, output.Ready)
-				require.False(t, output.Completed)
+				require.False(t, output.staged())
+				require.False(t, output.ResultCompleted)
 			}
 		})
 	}
@@ -393,9 +394,16 @@ func TestRestoreReadSequenceBoundsSQLReads(t *testing.T) {
 			// Optional planning does not change the bound on manifest reads.
 			require.NoError(t, runOrderedRestore(t, context.Background(), runner, copies, session, 2048))
 			require.NotEmpty(t, limits)
+			// The single one-row query is the probe for copies the Media orders by their start.
+			probes := 0
 			for _, limit := range limits {
+				if limit == 1 {
+					probes++
+					continue
+				}
 				require.Equal(t, batchSize, limit)
 			}
+			require.Equal(t, 1, probes)
 		})
 	}
 }

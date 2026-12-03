@@ -56,7 +56,6 @@ const activePhases = new Set([
   JobPhase.FINALIZING_MEDIA,
   JobPhase.GENERATING_PREVIEWS,
   JobPhase.PUBLISHING_SOURCE,
-  JobPhase.VERIFYING_MEDIA,
   JobPhase.PROCESSING_CONTENT,
   JobPhase.CALIBRATING,
 ]);
@@ -95,7 +94,6 @@ const phaseLabels: Partial<Record<JobPhase, MessageDescriptor>> = {
   [JobPhase.COMPLETED]: msg({ message: "completed", context: "Job phase" }),
   [JobPhase.GENERATING_PREVIEWS]: msg({ message: "generating previews", context: "Job phase" }),
   [JobPhase.PUBLISHING_SOURCE]: msg({ message: "publishing source", context: "Job phase" }),
-  [JobPhase.VERIFYING_MEDIA]: msg({ message: "verifying media", context: "Job phase" }),
   [JobPhase.PROCESSING_CONTENT]: msg({ message: "processing content", context: "Job phase" }),
   [JobPhase.CALIBRATING]: msg({ message: "calibrating", context: "Job phase" }),
 };
@@ -112,8 +110,9 @@ export const jobStatusLabel = (job: Job) => {
   if (job.status === JobStatus.COMPLETED) return t`Completed`;
   if (job.status === JobStatus.FAILED) return t`Failed`;
   if (job.status === JobStatus.READY) {
-    // A ready Job nobody is working on waits for its operator to choose the Media of its next step.
-    if (job.kind === JobKind.SCAN) return t`Choose Media to read`;
+    // A ready Scan has read its device and waits for its operator to apply the result; other ready
+    // Jobs wait for their operator to choose the Media of the next step.
+    if (job.kind === JobKind.SCAN) return t`Apply result`;
     return job.kind === JobKind.RESTORE ? t`Choose archive storage to read` : t`Choose archive storage`;
   }
   return t`Preparing`;
@@ -246,7 +245,6 @@ const counterLabel = (job: Job, phase: JobPhase): string => {
       return t`Generated`;
     case JobPhase.PUBLISHING_SOURCE:
     case JobPhase.PROCESSING_CONTENT:
-    case JobPhase.VERIFYING_MEDIA:
       return t`Processed`;
     default:
       // A phase with no work of its own still reports the Job's manifest counters.

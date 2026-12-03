@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 	"sort"
+
+	"github.com/samuelncui/yatm/entity"
 )
 
 // sliceStore applies the manifest matching contract to one small request-owned batch of files.
@@ -45,7 +47,9 @@ func (s *sliceStore) FindCandidate(_ context.Context, criteria MatchCriteria) (*
 			return nil, fmt.Errorf("unsupported continuity match kind %d", criteria.Kind)
 		}
 		if matched {
-			return &MatchCandidate{ID: item.ID, Path: item.Path, Size: item.Size, Hash: item.Hash}, nil
+			// The signature names the content hash; an item without one has none.
+			hash, _ := entity.SignatureSHA256(item.Signature)
+			return &MatchCandidate{ID: item.ID, Path: item.Path, Size: item.Size, Hash: hash}, nil
 		}
 	}
 	return nil, nil

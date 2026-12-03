@@ -1,0 +1,47 @@
+#!/bin/sh
+# Erase a hard disk and create one ext4 filesystem on the whole disk, for YATM's FORMAT. YATM passes
+# DEVICE (the whole disk) and VOLUME_LABEL (the name the user gave, possibly empty) and trusts the exit
+# code; it reads the result with volume_info. The disk is never mounted here. The label is cut to the
+# 16 bytes ext4 keeps, at a character boundary. SYSFS names the sysfs root and exists for tests.
+set -eu
+
+# The label cut to $2 bytes without splitting a UTF-8 character: step back while the first byte left
+# out is a continuation byte (128 to 191).
+cut_label() {
+    length=$2
+    while [ "${length}" -gt 0 ]; do
+        next=$(printf '%s' "$1" | tail -c +$((length + 1)) | head -c 1 | od -An -tu1 | tr -d ' ')
+        if [ -z "${next}" ] || [ "${next}" -lt 128 ] || [ "${next}" -gt 191 ]; then
+            break
+        fi
+        length=$((length - 1))
+    done
+    printf '%s' "$1" | head -c "${length}"
+}
+
+# Resolve DEVICE once and use only the result, so a link that changes later cannot send the wipe and the
+# mkfs to different disks. Only a whole physical disk qualifies: not a partition, dm, md or loop device.
+disk=$(readlink -f -- "${DEVICE}")
+sysdir="${SYSFS:-/sys}/block/${disk##*/}"
+if [ ! -b "${disk}" ] || [ ! -e "${sysdir}/device" ]; then
+    echo "${DEVICE} is not a whole hard disk" >&2
+    exit 1
+fi
+
+# A host-managed zoned disk cannot take ext4: refuse before wiping anything.
+if [ "$(cat "${sysdir}/queue/zoned" 2>/dev/null || true)" = host-managed ]; then
+    echo "${disk} is a host-managed zoned disk, which ext4 cannot use" >&2
+    exit 1
+fi
+
+# Without --force wipefs opens the disk exclusively, so a mounted or held disk is left untouched. It
+# rereads the partition table itself.
+wipefs --all "${disk}"
+
+# -m 0: an archive disk keeps no reserved blocks.
+label=$(cut_label "${VOLUME_LABEL:-}" 16)
+if [ -n "${label}" ]; then
+    mkfs.ext4 -F -m 0 -L "${label}" "${disk}"
+else
+    mkfs.ext4 -F -m 0 "${disk}"
+fi

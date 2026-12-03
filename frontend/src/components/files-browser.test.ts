@@ -24,6 +24,34 @@ const entry = () =>
     sizeBytes: 7n,
   });
 describe("Shared Files browser boundary", () => {
+  it("marks Library entries the server reports inside the Trash, whatever their path, and offers what the server listed", () => {
+    const library = (path: string, operations: FileOperationKind[], inLibraryTrash?: boolean) =>
+      filesEntryData(
+        FilesEntry.create({ reference: { target: { oneofKind: "fileId", fileId: 4n } }, name: "x", path, kind: EntryKind.FILE, operations, inLibraryTrash }),
+      );
+    const inside = library("2026-11-24T10:00:00Z/4/old.txt", [FileOperationKind.MOVE, FileOperationKind.REMOVE], true);
+    expect(inside.inLibraryTrash).toBe(true);
+    expect(inside.allowedOperations).toEqual([FileOperationKind.MOVE, FileOperationKind.REMOVE]);
+    expect(library("trash", [], true).inLibraryTrash).toBe(true);
+    // A path spelled like the Trash proves nothing; only the reported fact counts.
+    expect(library(".trash/x", [FileOperationKind.REMOVE], false).inLibraryTrash).toBeUndefined();
+    expect(library(".trash/x", [FileOperationKind.REMOVE]).inLibraryTrash).toBeUndefined();
+    // A Location's own .trash is moved out of, never deleted, and carries no Library mark.
+    const live = filesEntryData(FilesEntry.create({ ...entry(), path: ".trash/batch/report.txt", operations: [FileOperationKind.MOVE] }));
+    expect(live.inLibraryTrash).toBeUndefined();
+
+    // A Trash folder is never a drop target, in either source; its entries can still be dragged out.
+    const folder = (reference: FilesEntry["reference"], path: string, operations: FileOperationKind[]) =>
+      filesEntryData(FilesEntry.create({ reference, name: "d", path, kind: EntryKind.DIRECTORY, operations }));
+    const libraryFolder = folder({ target: { oneofKind: "fileId", fileId: 5n } }, "2026/5", [FileOperationKind.MOVE, FileOperationKind.REMOVE]);
+    expect([libraryFolder.droppable, libraryFolder.draggable]).toEqual([false, true]);
+    const liveFolder = folder(entry().reference, ".trash/batch/dir", [FileOperationKind.MOVE]);
+    expect([liveFolder.droppable, liveFolder.draggable]).toEqual([false, true]);
+    expect(folder({ target: { oneofKind: "fileId", fileId: -1n } }, ".trash", []).droppable).toBe(false);
+    expect(folder(entry().reference, "docs", [FileOperationKind.MOVE, FileOperationKind.MKDIR]).droppable).toBe(true);
+    expect(live.allowedOperations).toEqual([FileOperationKind.MOVE]);
+  });
+
   it.each([
     [undefined, undefined],
     [0n, "1970-01-01T00:00:00.000Z"],

@@ -25,7 +25,7 @@ describe("Restore version picker", () => {
     inspect.mockReturnValue(call(SelectionInspectionResult.create({ missingCopyCount: 1n })));
     render(
       <ChooseVersionDialog
-        file={{ id: "7", name: "photo.jpg" }}
+        file={{ id: "7", name: "photo.jpg", libraryFileID: 7n }}
         selectedVersion={FileVersion.create({ id: 1n, fileId: 7n, signature: new Uint8Array([1]) })}
         onChoose={vi.fn()}
         onClose={vi.fn()}
@@ -47,7 +47,7 @@ describe("Restore version picker", () => {
     const close = vi.fn();
     render(
       <ChooseVersionDialog
-        file={{ id: "7", name: "photo.jpg" }}
+        file={{ id: "7", name: "photo.jpg", libraryFileID: 7n }}
         selectedVersion={FileVersion.create({ id: 20n, fileId: 7n })}
         onChoose={choose}
         onClose={close}
@@ -69,7 +69,7 @@ describe("Restore version picker", () => {
     });
     const close = vi.fn();
     const choose = vi.fn();
-    const page = render(<ChooseVersionDialog file={{ id: "7", name: "photo.jpg" }} onChoose={choose} onClose={close} />);
+    const page = render(<ChooseVersionDialog file={{ id: "7", name: "photo.jpg", libraryFileID: 7n }} onChoose={choose} onClose={close} />);
     const signal = list.mock.calls[0][1].abort as AbortSignal;
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(close).toHaveBeenCalledOnce();
@@ -89,9 +89,9 @@ describe("Restore version picker", () => {
           }
         : call({ versions: [FileVersion.create({ id: 2n, fileId: 8n })], hasMore: false }),
     );
-    const page = render(<ChooseVersionDialog file={{ id: "7", name: "first" }} onChoose={vi.fn()} onClose={vi.fn()} />);
+    const page = render(<ChooseVersionDialog file={{ id: "7", name: "first", libraryFileID: 7n }} onChoose={vi.fn()} onClose={vi.fn()} />);
     const signal = list.mock.calls[0][1].abort as AbortSignal;
-    page.rerender(<ChooseVersionDialog file={{ id: "8", name: "second" }} onChoose={vi.fn()} onClose={vi.fn()} />);
+    page.rerender(<ChooseVersionDialog file={{ id: "8", name: "second", libraryFileID: 8n }} onChoose={vi.fn()} onClose={vi.fn()} />);
     expect(signal.aborted).toBe(true);
     await screen.findByRole("button", { name: /Version #2/ });
     await act(async () => complete({ versions: [FileVersion.create({ id: 1n })], hasMore: false }));
@@ -105,7 +105,7 @@ describe("Restore version picker", () => {
     inspect.mockReturnValue(call(SelectionInspectionResult.create({ fileCount: 1n, missingCopyCount: 1n })));
     const page = render(
       <ChooseVersionDialog
-        file={{ id: "7", name: "photo.jpg" }}
+        file={{ id: "7", name: "photo.jpg", libraryFileID: 7n }}
         selectedVersion={FileVersion.create({ id: 1n, fileId: 7n, firstArchivedAtNs: 1700000000000000300n, signature: new Uint8Array([1]) })}
         cutoff={1700000000000000200n}
         onChoose={vi.fn()}
@@ -136,7 +136,7 @@ describe("Restore version picker", () => {
     const selected = FileVersion.create({ id: 20n, fileId: 7n });
     list.mockReturnValueOnce(call({ versions: [first], hasMore: true }));
     const choose = vi.fn().mockResolvedValue(undefined);
-    render(<ChooseVersionDialog file={{ id: "7", name: "Photo" }} selectedVersion={selected} onChoose={choose} onClose={vi.fn()} />);
+    render(<ChooseVersionDialog file={{ id: "7", name: "Photo", libraryFileID: 7n }} selectedVersion={selected} onChoose={choose} onClose={vi.fn()} />);
     await screen.findByRole("button", { name: /Version #1$/ });
     let fail!: (error: Error) => void;
     list.mockReturnValueOnce({

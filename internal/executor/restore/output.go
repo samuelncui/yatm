@@ -11,65 +11,64 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
-	"github.com/samuelncui/yatm/internal/library"
 )
 
-// chooseOutput returns the first conflict name for desired that no other selected version or Library
-// original owns and that accept admits; a nil accept admits the first such name.
+// outputTaken reports whether another selected version or a Library original owns the output path.
+func (a *jobRestoreRunner) outputTaken(ctx context.Context, itemID int64, candidate string) (bool, error) {
+	// Only nonempty paths reserve outputs; pending empty rows must not enter this lookup.
+	// Match the existing partial index predicate so each candidate avoids a manifest-wide scan.
+	var count int64
+	if err := a.db.WithContext(ctx).Model(&File{}).
+		Where("path = ? AND path <> '' AND item_id <> ?", candidate, itemID).Count(&count).Error; err != nil {
+		return false, err
+	}
+	if count > 0 {
+		return true, nil
+	}
+
+	// Never choose an output already associated with a Library original.
+	if a.destination.GetLocationId() == 0 {
+		return false, nil
+	}
+	owner, err := a.exe.Lib().GetFileLocationAtPath(
+		ctx, a.destination.LocationId, path.Join(a.destination.Path, candidate),
+	)
+	return owner != nil, err
+}
+
+// chooseOutput returns the first numbered name of desired that no other selected version or Library
+// original owns and that accept admits; a nil accept admits the first such name. A caller that
+// chooses for many items at once passes numbers, which remembers where each desired path's numbering
+// reached so that items sharing a path do not probe the names already given out; an unnumbered
+// path has no entry.
 func (a *jobRestoreRunner) chooseOutput(
-	ctx context.Context, itemID int64, desired string, accept func(string) (bool, error),
+	ctx context.Context, itemID int64, desired string, numbers map[string]int, accept func(string) (bool, error),
 ) (string, error) {
-	restored := path.Join(path.Dir(desired), library.RestoredName(path.Base(desired), itemID))
-	ext := path.Ext(restored)
-	stem := restored[:len(restored)-len(ext)]
-	for suffix := 0; ; suffix++ {
+	directory := path.Dir(desired)
+	name, number, err := entity.ResolveNameFrom(path.Base(desired), numbers[desired], func(name string) (bool, error) {
 		// Choose the next deterministic candidate without continuing a canceled operation.
 		if err := ctx.Err(); err != nil {
-			return "", err
+			return false, err
 		}
-		candidate := desired
-		if suffix == 1 {
-			candidate = restored
-		}
-		if suffix > 1 {
-			candidate = fmt.Sprintf("%s (%d)%s", stem, suffix, ext)
-		}
-
-		// Only nonempty paths reserve outputs; pending empty rows must not enter this lookup.
-		// Match the existing partial index predicate so each candidate avoids a manifest-wide scan.
-		var count int64
-		if err := a.db.WithContext(ctx).Model(&File{}).
-			Where("path = ? AND path <> '' AND item_id <> ?", candidate, itemID).Count(&count).Error; err != nil {
-			return "", err
-		}
-		if count > 0 {
-			continue
-		}
-
-		// Never choose an output already associated with a Library original.
-		if a.destination.GetLocationId() != 0 {
-			owner, err := a.exe.Lib().GetFileLocationAtPath(
-				ctx, a.destination.LocationId, path.Join(a.destination.Path, candidate),
-			)
-			if err != nil {
-				return "", err
-			}
-			if owner != nil {
-				continue
-			}
+		candidate := path.Join(directory, name)
+		if taken, err := a.outputTaken(ctx, itemID, candidate); taken || err != nil {
+			return taken, err
 		}
 		if accept == nil {
-			return candidate, nil
+			return false, nil
 		}
 		accepted, err := accept(candidate)
-		if err != nil {
-			return "", err
-		}
-		if accepted {
-			return candidate, nil
-		}
+		return !accepted, err
+	})
+	if err != nil {
+		return "", err
 	}
+	if numbers != nil && number > 0 {
+		numbers[desired] = number
+	}
+	return path.Join(directory, name), nil
 }
 
 // claimOutput creates the item's output exclusively before ACP replaces it with transferred bytes.
@@ -80,7 +79,7 @@ func (a *jobRestoreRunner) claimOutput(ctx context.Context, copy *copyCandidate)
 	if err := a.db.WithContext(ctx).First(&output, "item_id = ?", copy.ItemID).Error; err != nil {
 		return err
 	}
-	if output.ReadMediaID != 0 {
+	if output.OutputReadMediaID != 0 {
 		created, err := a.createOutput(ctx, copy.TargetPath)
 		if err != nil || created {
 			return err
@@ -90,7 +89,25 @@ func (a *jobRestoreRunner) claimOutput(ctx context.Context, copy *copyCandidate)
 		}
 		return nil
 	}
-	target, err := a.chooseOutput(ctx, copy.ItemID, output.DesiredPath, func(candidate string) (bool, error) {
+
+	// The path assigned at preparation stays the item's output while it is still free.
+	if output.Path != "" {
+		taken, err := a.outputTaken(ctx, copy.ItemID, output.Path)
+		if err != nil {
+			return err
+		}
+		if !taken {
+			created, err := a.createOutput(ctx, output.Path)
+			if err != nil {
+				return err
+			}
+			if created {
+				copy.TargetPath = output.Path
+				return nil
+			}
+		}
+	}
+	target, err := a.chooseOutput(ctx, copy.ItemID, output.Selected.GetDesiredPath(), nil, func(candidate string) (bool, error) {
 		return a.createOutput(ctx, candidate)
 	})
 	if err != nil {
@@ -136,7 +153,7 @@ func (a *jobRestoreRunner) releaseOutput(ctx context.Context, copy *copyCandidat
 	}
 }
 
-func (a *jobRestoreRunner) outputMatches(ctx context.Context, relative string, hash []byte, size int64) (matched, exists bool, err error) {
+func (a *jobRestoreRunner) outputMatches(ctx context.Context, relative string, signature []byte, size int64) (matched, exists bool, err error) {
 	// Invalid destination configuration or unsafe paths stop the attempt before any file-local work.
 	filename, err := a.exe.RestoreOutputPath(ctx, a.destination, relative)
 	if err != nil {
@@ -166,14 +183,14 @@ func (a *jobRestoreRunner) outputMatches(ctx context.Context, relative string, h
 		}
 		return false, true, &restoreItemError{fmt.Errorf("verify existing Restore output failed, path=%q, %w", relative, err)}
 	}
-	return bytes.Equal(facts.Sha256, hash) && facts.SizeBytes == size, true, nil
+	return len(signature) > 0 && bytes.Equal(facts.Signature, signature), true, nil
 }
 
 // outputUnchanged trusts an output staged by this Job without reading it: verified bytes received
 // the selected version's mode/mtime before staging, so an unchanged size, mode and mtime suffice.
 // Damaged bytes keep no version metadata and are always verified by content.
 func (a *jobRestoreRunner) outputUnchanged(ctx context.Context, copy *copyCandidate, output *File) (bool, error) {
-	if output.Damaged || copy.FileVersionID == 0 {
+	if output.ResultDamaged || copy.FileVersionID == 0 {
 		return false, nil
 	}
 	filename, err := a.exe.RestoreOutputPath(ctx, a.destination, output.Path)
@@ -185,7 +202,7 @@ func (a *jobRestoreRunner) outputUnchanged(ctx context.Context, copy *copyCandid
 	if err != nil {
 		return false, nil
 	}
-	return info.Mode().IsRegular() && info.Size() == output.ActualSize &&
+	return info.Mode().IsRegular() && info.Size() == output.ResultDetail.GetActualSize() &&
 		info.Mode()&restoredModeBits == fs.FileMode(copy.Mode)&restoredModeBits &&
 		info.ModTime().UnixNano() == copy.MtimeNS, nil
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/samuelncui/yatm/internal/executor/archive"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/resource"
+	settingspkg "github.com/samuelncui/yatm/internal/settings"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"gorm.io/gorm"
@@ -34,9 +35,11 @@ func TestJobWaitUsesSettledArchiveFailure(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, connection.Close()) })
 	}
-	lib := library.New(db)
+	appSettings := settingspkg.New(db, settingspkg.PreviewDefinition{})
+	lib := library.NewWithSettings(db, appSettings.LibraryReader)
 	require.NoError(t, lib.AutoMigrate())
-	exe := executor.NewWithCatalog(db, reader, lib, nil,
+	require.NoError(t, appSettings.AutoMigrate())
+	exe := executor.NewWithCatalog(db, reader, lib, appSettings, nil, nil,
 		executor.Paths{Work: filepath.Join(root, "work"), Access: []executor.AccessRange{{Root: root}}},
 		executor.Scripts{}, nil)
 	require.NoError(t, exe.AutoMigrate())
@@ -57,7 +60,7 @@ func TestJobWaitUsesSettledArchiveFailure(t *testing.T) {
 	runner, err := exe.GetJobRunner(ctx, job.ID)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, runner.Close()) })
-	api := apis.New(lib, exe)
+	api := apis.New(lib, exe, appSettings)
 	server, _ := newGRPCWebTestServer(t, func(server *grpc.Server) {
 		entity.RegisterJobServiceServer(server, api)
 		exe.RegisterJobServices(server)
@@ -80,7 +83,8 @@ func TestJobWaitUsesSettledArchiveFailure(t *testing.T) {
 		require.NoError(t, db.Callback().Update().Remove("test:archive-return"))
 	})
 	id := strconv.FormatInt(job.ID, 10)
-	exit, _, stderr := executeTestCLI(server.URL, "", "archive", "write", "volume", id, "--uuid", "missing-volume")
+	exit, _, stderr := executeTestCLI(server.URL, "", "archive", "write", "volume", "append", id, "--device", "/dev/disk/by-id/ata-missing",
+		"--compression", "off", "--compression-algorithm", "zstd", "--compression-level", "default", "--compression-workers", "4")
 	require.Equal(t, exitSuccess, exit, stderr)
 	select {
 	case <-entered:
@@ -101,7 +105,7 @@ func TestJobWaitUsesSettledArchiveFailure(t *testing.T) {
 		"--wait-timeout", "5s", "--poll-interval", "100ms")
 	require.Equal(t, exitFailure, exit)
 	require.Contains(t, stderr, "action_required")
-	require.Contains(t, stderr, "missing-volume")
+	require.Contains(t, stderr, "Volume")
 	require.Contains(t, stdout, "JOB_STATUS_READY")
 	require.NotContains(t, stderr, "Job requires intervention")
 }

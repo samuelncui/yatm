@@ -12,21 +12,27 @@ import type { PartialMessage } from "@protobuf-ts/runtime";
 import { reflectionMergePartial } from "@protobuf-ts/runtime";
 import { MessageType } from "@protobuf-ts/runtime";
 import { JobResultOrder } from "./job";
+import { MediaKind } from "./media";
 import { Progress } from "./progress";
 import { Job } from "./job";
-import { ReadMediaTarget } from "./media";
+import { MediaProfile } from "./media";
+import { StorageMetadata } from "./storage";
 import { StoragePosition } from "./storage";
 import { ObservedEntry } from "./location";
 import { PreviewPolicy } from "./job_storage";
 import { FileSelection } from "./file";
+import { ReadMediaTarget } from "./media";
 /**
+ * A Scan names its source: Location or Library selections, or one device, whose loaded medium it
+ * identifies when it reads.
+ *
  * @generated from protobuf message yatm.v1.ScanJobSpec
  */
 export interface ScanJobSpec {
     /**
-     * @generated from protobuf field: int64 media_id = 1
+     * @generated from protobuf field: yatm.v1.ReadMediaTarget target = 18
      */
-    mediaId: bigint;
+    target?: ReadMediaTarget;
     /**
      * @generated from protobuf field: repeated yatm.v1.FileSelection selections = 6
      */
@@ -75,10 +81,6 @@ export interface ScanEntry {
      */
     mtimeNs: bigint;
     /**
-     * @generated from protobuf field: bytes sha256 = 6
-     */
-    sha256: Uint8Array;
-    /**
      * @generated from protobuf field: int64 id = 7
      */
     id: bigint;
@@ -95,10 +97,6 @@ export interface ScanEntry {
      */
     before?: ObservedEntry;
     /**
-     * @generated from protobuf field: yatm.v1.ObservedEntry after = 11
-     */
-    after?: ObservedEntry;
-    /**
      * @generated from protobuf field: int64 position_id = 12
      */
     positionId: bigint;
@@ -106,14 +104,6 @@ export interface ScanEntry {
      * @generated from protobuf field: yatm.v1.ScanFinding finding = 13
      */
     finding: ScanFinding;
-    /**
-     * @generated from protobuf field: int64 actual_size_bytes = 14
-     */
-    actualSizeBytes: bigint;
-    /**
-     * @generated from protobuf field: bytes actual_hash = 15
-     */
-    actualHash: Uint8Array;
     /**
      * @generated from protobuf field: int64 checked_at_ns = 16
      */
@@ -134,24 +124,135 @@ export interface ScanEntry {
      * @generated from protobuf field: yatm.v1.StoragePosition storage = 22
      */
     storage?: StoragePosition;
+    /**
+     * Bytes the copy occupies on Media when YATM compressed it; absent when it is stored as is.
+     *
+     * @generated from protobuf field: optional int64 stored_size_bytes = 23
+     */
+    storedSizeBytes?: bigint;
 }
 /**
- * @generated from protobuf message yatm.v1.ReadScanMediaRequest
+ * What a Scan read observed beyond its columns, stored in entries.observed_detail.
+ *
+ * @generated from protobuf message yatm.v1.ScanObservedDetail
  */
-export interface ReadScanMediaRequest {
+export interface ScanObservedDetail {
+    /**
+     * @generated from protobuf field: uint32 mode = 1
+     */
+    mode: number;
+    /**
+     * @generated from protobuf field: int64 mtime_ns = 2
+     */
+    mtimeNs: bigint;
+    /**
+     * The path the read opened.
+     *
+     * @generated from protobuf field: string source_path = 3
+     */
+    sourcePath: string;
+    /**
+     * Placement on Media, compression included.
+     *
+     * @generated from protobuf field: yatm.v1.StorageMetadata storage = 4
+     */
+    storage?: StorageMetadata;
+    /**
+     * When the content was read.
+     *
+     * @generated from protobuf field: int64 checked_at_ns = 5
+     */
+    checkedAtNs: bigint;
+    /**
+     * Why reading this file failed, when it did.
+     *
+     * @generated from protobuf field: string failure = 6
+     */
+    failure: string;
+}
+/**
+ * The comparison with the Library, stored in entries.matched_detail.
+ *
+ * @generated from protobuf message yatm.v1.ScanMatchedDetail
+ */
+export interface ScanMatchedDetail {
+    /**
+     * The Library copy compared with, in a Media Scan.
+     *
+     * @generated from protobuf field: int64 position_id = 1
+     */
+    positionId: bigint;
+    /**
+     * What the Library recorded before publication changed it.
+     *
+     * @generated from protobuf field: yatm.v1.ObservedEntry prior = 2
+     */
+    prior?: ObservedEntry;
+}
+/**
+ * The medium a Media Scan identified, written when it is identified.
+ *
+ * @generated from protobuf message yatm.v1.ScanMedia
+ */
+export interface ScanMedia {
+    /**
+     * Zero until the medium has a Library record.
+     *
+     * @generated from protobuf field: int64 media_id = 1
+     */
+    mediaId: bigint;
+    /**
+     * @generated from protobuf field: string identity = 2
+     */
+    identity: string;
+    /**
+     * @generated from protobuf field: yatm.v1.MediaProfile profile = 3
+     */
+    profile?: MediaProfile;
+    /**
+     * The capacity of the medium read: a Volume's from the size of its mounted filesystem, a Tape's and
+     * a Disc's from identification. A record the Scan creates takes it; zero when unknown.
+     *
+     * @generated from protobuf field: int64 capacity_bytes = 4
+     */
+    capacityBytes: bigint;
+}
+/**
+ * Applies a READY Media Scan's result to the Library. The changed, likely_damaged and vanished
+ * choices are each required when the result has copies of their kind on Media that can change in
+ * place, and refused otherwise. The unread choice is required on any recorded medium whose
+ * incomplete result has recorded copies the read did not reach, and refused otherwise.
+ *
+ * @generated from protobuf message yatm.v1.ApplyScanJobRequest
+ */
+export interface ApplyScanJobRequest {
     /**
      * @generated from protobuf field: int64 id = 1
      */
     id: bigint;
     /**
-     * @generated from protobuf field: yatm.v1.ReadMediaTarget target = 2
+     * @generated from protobuf field: yatm.v1.ScanContentChoice changed = 2
      */
-    target?: ReadMediaTarget;
+    changed: ScanContentChoice;
+    /**
+     * @generated from protobuf field: yatm.v1.ScanContentChoice likely_damaged = 3
+     */
+    likelyDamaged: ScanContentChoice;
+    /**
+     * @generated from protobuf field: yatm.v1.ScanVanishedChoice vanished = 4
+     */
+    vanished: ScanVanishedChoice;
+    /**
+     * The recorded copies an incomplete read did not reach.
+     *
+     * @generated from protobuf field: yatm.v1.ScanUnreadChoice unread = 5
+     */
+    unread: ScanUnreadChoice;
 }
 /**
- * @generated from protobuf message yatm.v1.ReadScanMediaResponse
+ * @generated from protobuf message yatm.v1.ApplyScanJobResponse
  */
-export interface ReadScanMediaResponse {
+export interface ApplyScanJobResponse {
 }
 /**
  * @generated from protobuf message yatm.v1.CreateScanJobRequest
@@ -275,6 +376,39 @@ export interface GetScanJobProgressResponse {
      * @generated from protobuf field: int64 previews_failed_count = 14
      */
     previewsFailedCount: bigint;
+    /**
+     * @generated from protobuf field: int64 moved_count = 15
+     */
+    movedCount: bigint;
+    /**
+     * The medium a Media Scan identified; unset until it is identified.
+     *
+     * @generated from protobuf field: yatm.v1.MediaKind media_kind = 16
+     */
+    mediaKind: MediaKind;
+    /**
+     * Zero while the medium has no Library record.
+     *
+     * @generated from protobuf field: int64 media_id = 17
+     */
+    mediaId: bigint;
+    /**
+     * @generated from protobuf field: string media_identity = 18
+     */
+    mediaIdentity: string;
+    /**
+     * The read stopped or skipped entries it could not read, so it did not reach every file: the
+     * result keeps what it read.
+     *
+     * @generated from protobuf field: bool incomplete = 19
+     */
+    incomplete: boolean;
+    /**
+     * The recorded copies the read did not reach.
+     *
+     * @generated from protobuf field: int64 unread_count = 20
+     */
+    unreadCount: bigint;
 }
 /**
  * @generated from protobuf message yatm.v1.ListScanJobEntriesRequest
@@ -345,7 +479,13 @@ export enum ScanChange {
     /**
      * @generated from protobuf enum value: SCAN_CHANGE_UNCHANGED = 4;
      */
-    UNCHANGED = 4
+    UNCHANGED = 4,
+    /**
+     * Media Scan only: a vanished copy whose signature the read found at another path.
+     *
+     * @generated from protobuf enum value: SCAN_CHANGE_MOVED = 5;
+     */
+    MOVED = 5
 }
 /**
  * @generated from protobuf enum yatm.v1.ScanSignaturePolicy
@@ -383,15 +523,7 @@ export enum ScanResultPolicy {
     /**
      * @generated from protobuf enum value: SCAN_RESULT_POLICY_PUBLISH_ORIGINALS = 2;
      */
-    PUBLISH_ORIGINALS = 2,
-    /**
-     * @generated from protobuf enum value: SCAN_RESULT_POLICY_PUBLISH_INVENTORY = 3;
-     */
-    PUBLISH_INVENTORY = 3,
-    /**
-     * @generated from protobuf enum value: SCAN_RESULT_POLICY_VERIFY_COPIES = 4;
-     */
-    VERIFY_COPIES = 4
+    PUBLISH_ORIGINALS = 2
 }
 /**
  * @generated from protobuf enum yatm.v1.ScanFinding
@@ -451,11 +583,66 @@ export enum ScanPreviewOutcome {
      */
     FAILED = 4
 }
+/**
+ * @generated from protobuf enum yatm.v1.ScanContentChoice
+ */
+export enum ScanContentChoice {
+    /**
+     * @generated from protobuf enum value: SCAN_CONTENT_CHOICE_UNSPECIFIED = 0;
+     */
+    UNSPECIFIED = 0,
+    /**
+     * The copy's record takes the content the read found.
+     *
+     * @generated from protobuf enum value: SCAN_CONTENT_CHOICE_TAKE_CURRENT = 1;
+     */
+    TAKE_CURRENT = 1,
+    /**
+     * @generated from protobuf enum value: SCAN_CONTENT_CHOICE_MARK_DAMAGED = 2;
+     */
+    MARK_DAMAGED = 2
+}
+/**
+ * @generated from protobuf enum yatm.v1.ScanVanishedChoice
+ */
+export enum ScanVanishedChoice {
+    /**
+     * @generated from protobuf enum value: SCAN_VANISHED_CHOICE_UNSPECIFIED = 0;
+     */
+    UNSPECIFIED = 0,
+    /**
+     * @generated from protobuf enum value: SCAN_VANISHED_CHOICE_REMOVE = 1;
+     */
+    REMOVE = 1,
+    /**
+     * @generated from protobuf enum value: SCAN_VANISHED_CHOICE_MARK_MISSING = 2;
+     */
+    MARK_MISSING = 2
+}
+/**
+ * @generated from protobuf enum yatm.v1.ScanUnreadChoice
+ */
+export enum ScanUnreadChoice {
+    /**
+     * @generated from protobuf enum value: SCAN_UNREAD_CHOICE_UNSPECIFIED = 0;
+     */
+    UNSPECIFIED = 0,
+    /**
+     * The copy keeps its record and health as they are.
+     *
+     * @generated from protobuf enum value: SCAN_UNREAD_CHOICE_KEEP = 1;
+     */
+    KEEP = 1,
+    /**
+     * @generated from protobuf enum value: SCAN_UNREAD_CHOICE_MARK_UNREADABLE = 2;
+     */
+    MARK_UNREADABLE = 2
+}
 // @generated message type with reflection information, may provide speed optimized methods
 class ScanJobSpec$Type extends MessageType<ScanJobSpec> {
     constructor() {
         super("yatm.v1.ScanJobSpec", [
-            { no: 1, name: "media_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 18, name: "target", kind: "message", T: () => ReadMediaTarget },
             { no: 6, name: "selections", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => FileSelection },
             { no: 7, name: "signature_policy", kind: "enum", T: () => ["yatm.v1.ScanSignaturePolicy", ScanSignaturePolicy, "SCAN_SIGNATURE_POLICY_"] },
             { no: 8, name: "result_policy", kind: "enum", T: () => ["yatm.v1.ScanResultPolicy", ScanResultPolicy, "SCAN_RESULT_POLICY_"] },
@@ -465,7 +652,6 @@ class ScanJobSpec$Type extends MessageType<ScanJobSpec> {
     }
     create(value?: PartialMessage<ScanJobSpec>): ScanJobSpec {
         const message = globalThis.Object.create((this.messagePrototype!));
-        message.mediaId = 0n;
         message.selections = [];
         message.signaturePolicy = 0;
         message.resultPolicy = 0;
@@ -479,8 +665,8 @@ class ScanJobSpec$Type extends MessageType<ScanJobSpec> {
         while (reader.pos < end) {
             let [fieldNo, wireType] = reader.tag();
             switch (fieldNo) {
-                case /* int64 media_id */ 1:
-                    message.mediaId = reader.int64().toBigInt();
+                case /* yatm.v1.ReadMediaTarget target */ 18:
+                    message.target = ReadMediaTarget.internalBinaryRead(reader, reader.uint32(), options, message.target);
                     break;
                 case /* repeated yatm.v1.FileSelection selections */ 6:
                     message.selections.push(FileSelection.internalBinaryRead(reader, reader.uint32(), options));
@@ -509,9 +695,6 @@ class ScanJobSpec$Type extends MessageType<ScanJobSpec> {
         return message;
     }
     internalBinaryWrite(message: ScanJobSpec, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
-        /* int64 media_id = 1; */
-        if (message.mediaId !== 0n)
-            writer.tag(1, WireType.Varint).int64(message.mediaId);
         /* repeated yatm.v1.FileSelection selections = 6; */
         for (let i = 0; i < message.selections.length; i++)
             FileSelection.internalBinaryWrite(message.selections[i], writer.tag(6, WireType.LengthDelimited).fork(), options).join();
@@ -527,6 +710,9 @@ class ScanJobSpec$Type extends MessageType<ScanJobSpec> {
         /* optional bool write_signature_cache = 13; */
         if (message.writeSignatureCache !== undefined)
             writer.tag(13, WireType.Varint).bool(message.writeSignatureCache);
+        /* yatm.v1.ReadMediaTarget target = 18; */
+        if (message.target)
+            ReadMediaTarget.internalBinaryWrite(message.target, writer.tag(18, WireType.LengthDelimited).fork(), options).join();
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -546,21 +732,18 @@ class ScanEntry$Type extends MessageType<ScanEntry> {
             { no: 3, name: "size_bytes", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 4, name: "mode", kind: "scalar", T: 13 /*ScalarType.UINT32*/ },
             { no: 5, name: "mtime_ns", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 6, name: "sha256", kind: "scalar", T: 12 /*ScalarType.BYTES*/ },
             { no: 7, name: "id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 8, name: "location_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 9, name: "signature", kind: "scalar", T: 12 /*ScalarType.BYTES*/ },
             { no: 10, name: "before", kind: "message", T: () => ObservedEntry },
-            { no: 11, name: "after", kind: "message", T: () => ObservedEntry },
             { no: 12, name: "position_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 13, name: "finding", kind: "enum", T: () => ["yatm.v1.ScanFinding", ScanFinding, "SCAN_FINDING_"] },
-            { no: 14, name: "actual_size_bytes", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 15, name: "actual_hash", kind: "scalar", T: 12 /*ScalarType.BYTES*/ },
             { no: 16, name: "checked_at_ns", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 17, name: "detail", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
             { no: 19, name: "preview", kind: "enum", T: () => ["yatm.v1.ScanPreviewOutcome", ScanPreviewOutcome, "SCAN_PREVIEW_OUTCOME_"] },
             { no: 20, name: "preview_error", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 22, name: "storage", kind: "message", T: () => StoragePosition }
+            { no: 22, name: "storage", kind: "message", T: () => StoragePosition },
+            { no: 23, name: "stored_size_bytes", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
         ]);
     }
     create(value?: PartialMessage<ScanEntry>): ScanEntry {
@@ -570,14 +753,11 @@ class ScanEntry$Type extends MessageType<ScanEntry> {
         message.sizeBytes = 0n;
         message.mode = 0;
         message.mtimeNs = 0n;
-        message.sha256 = new Uint8Array(0);
         message.id = 0n;
         message.locationId = 0n;
         message.signature = new Uint8Array(0);
         message.positionId = 0n;
         message.finding = 0;
-        message.actualSizeBytes = 0n;
-        message.actualHash = new Uint8Array(0);
         message.checkedAtNs = 0n;
         message.detail = "";
         message.preview = 0;
@@ -606,9 +786,6 @@ class ScanEntry$Type extends MessageType<ScanEntry> {
                 case /* int64 mtime_ns */ 5:
                     message.mtimeNs = reader.int64().toBigInt();
                     break;
-                case /* bytes sha256 */ 6:
-                    message.sha256 = reader.bytes();
-                    break;
                 case /* int64 id */ 7:
                     message.id = reader.int64().toBigInt();
                     break;
@@ -621,20 +798,11 @@ class ScanEntry$Type extends MessageType<ScanEntry> {
                 case /* yatm.v1.ObservedEntry before */ 10:
                     message.before = ObservedEntry.internalBinaryRead(reader, reader.uint32(), options, message.before);
                     break;
-                case /* yatm.v1.ObservedEntry after */ 11:
-                    message.after = ObservedEntry.internalBinaryRead(reader, reader.uint32(), options, message.after);
-                    break;
                 case /* int64 position_id */ 12:
                     message.positionId = reader.int64().toBigInt();
                     break;
                 case /* yatm.v1.ScanFinding finding */ 13:
                     message.finding = reader.int32();
-                    break;
-                case /* int64 actual_size_bytes */ 14:
-                    message.actualSizeBytes = reader.int64().toBigInt();
-                    break;
-                case /* bytes actual_hash */ 15:
-                    message.actualHash = reader.bytes();
                     break;
                 case /* int64 checked_at_ns */ 16:
                     message.checkedAtNs = reader.int64().toBigInt();
@@ -650,6 +818,9 @@ class ScanEntry$Type extends MessageType<ScanEntry> {
                     break;
                 case /* yatm.v1.StoragePosition storage */ 22:
                     message.storage = StoragePosition.internalBinaryRead(reader, reader.uint32(), options, message.storage);
+                    break;
+                case /* optional int64 stored_size_bytes */ 23:
+                    message.storedSizeBytes = reader.int64().toBigInt();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -678,9 +849,6 @@ class ScanEntry$Type extends MessageType<ScanEntry> {
         /* int64 mtime_ns = 5; */
         if (message.mtimeNs !== 0n)
             writer.tag(5, WireType.Varint).int64(message.mtimeNs);
-        /* bytes sha256 = 6; */
-        if (message.sha256.length)
-            writer.tag(6, WireType.LengthDelimited).bytes(message.sha256);
         /* int64 id = 7; */
         if (message.id !== 0n)
             writer.tag(7, WireType.Varint).int64(message.id);
@@ -693,21 +861,12 @@ class ScanEntry$Type extends MessageType<ScanEntry> {
         /* yatm.v1.ObservedEntry before = 10; */
         if (message.before)
             ObservedEntry.internalBinaryWrite(message.before, writer.tag(10, WireType.LengthDelimited).fork(), options).join();
-        /* yatm.v1.ObservedEntry after = 11; */
-        if (message.after)
-            ObservedEntry.internalBinaryWrite(message.after, writer.tag(11, WireType.LengthDelimited).fork(), options).join();
         /* int64 position_id = 12; */
         if (message.positionId !== 0n)
             writer.tag(12, WireType.Varint).int64(message.positionId);
         /* yatm.v1.ScanFinding finding = 13; */
         if (message.finding !== 0)
             writer.tag(13, WireType.Varint).int32(message.finding);
-        /* int64 actual_size_bytes = 14; */
-        if (message.actualSizeBytes !== 0n)
-            writer.tag(14, WireType.Varint).int64(message.actualSizeBytes);
-        /* bytes actual_hash = 15; */
-        if (message.actualHash.length)
-            writer.tag(15, WireType.LengthDelimited).bytes(message.actualHash);
         /* int64 checked_at_ns = 16; */
         if (message.checkedAtNs !== 0n)
             writer.tag(16, WireType.Varint).int64(message.checkedAtNs);
@@ -723,6 +882,9 @@ class ScanEntry$Type extends MessageType<ScanEntry> {
         /* yatm.v1.StoragePosition storage = 22; */
         if (message.storage)
             StoragePosition.internalBinaryWrite(message.storage, writer.tag(22, WireType.LengthDelimited).fork(), options).join();
+        /* optional int64 stored_size_bytes = 23; */
+        if (message.storedSizeBytes !== undefined)
+            writer.tag(23, WireType.Varint).int64(message.storedSizeBytes);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -734,21 +896,238 @@ class ScanEntry$Type extends MessageType<ScanEntry> {
  */
 export const ScanEntry = new ScanEntry$Type();
 // @generated message type with reflection information, may provide speed optimized methods
-class ReadScanMediaRequest$Type extends MessageType<ReadScanMediaRequest> {
+class ScanObservedDetail$Type extends MessageType<ScanObservedDetail> {
     constructor() {
-        super("yatm.v1.ReadScanMediaRequest", [
-            { no: 1, name: "id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 2, name: "target", kind: "message", T: () => ReadMediaTarget }
+        super("yatm.v1.ScanObservedDetail", [
+            { no: 1, name: "mode", kind: "scalar", T: 13 /*ScalarType.UINT32*/ },
+            { no: 2, name: "mtime_ns", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 3, name: "source_path", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 4, name: "storage", kind: "message", T: () => StorageMetadata },
+            { no: 5, name: "checked_at_ns", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 6, name: "failure", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
         ]);
     }
-    create(value?: PartialMessage<ReadScanMediaRequest>): ReadScanMediaRequest {
+    create(value?: PartialMessage<ScanObservedDetail>): ScanObservedDetail {
         const message = globalThis.Object.create((this.messagePrototype!));
-        message.id = 0n;
+        message.mode = 0;
+        message.mtimeNs = 0n;
+        message.sourcePath = "";
+        message.checkedAtNs = 0n;
+        message.failure = "";
         if (value !== undefined)
-            reflectionMergePartial<ReadScanMediaRequest>(this, message, value);
+            reflectionMergePartial<ScanObservedDetail>(this, message, value);
         return message;
     }
-    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ReadScanMediaRequest): ReadScanMediaRequest {
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ScanObservedDetail): ScanObservedDetail {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* uint32 mode */ 1:
+                    message.mode = reader.uint32();
+                    break;
+                case /* int64 mtime_ns */ 2:
+                    message.mtimeNs = reader.int64().toBigInt();
+                    break;
+                case /* string source_path */ 3:
+                    message.sourcePath = reader.string();
+                    break;
+                case /* yatm.v1.StorageMetadata storage */ 4:
+                    message.storage = StorageMetadata.internalBinaryRead(reader, reader.uint32(), options, message.storage);
+                    break;
+                case /* int64 checked_at_ns */ 5:
+                    message.checkedAtNs = reader.int64().toBigInt();
+                    break;
+                case /* string failure */ 6:
+                    message.failure = reader.string();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: ScanObservedDetail, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* uint32 mode = 1; */
+        if (message.mode !== 0)
+            writer.tag(1, WireType.Varint).uint32(message.mode);
+        /* int64 mtime_ns = 2; */
+        if (message.mtimeNs !== 0n)
+            writer.tag(2, WireType.Varint).int64(message.mtimeNs);
+        /* string source_path = 3; */
+        if (message.sourcePath !== "")
+            writer.tag(3, WireType.LengthDelimited).string(message.sourcePath);
+        /* yatm.v1.StorageMetadata storage = 4; */
+        if (message.storage)
+            StorageMetadata.internalBinaryWrite(message.storage, writer.tag(4, WireType.LengthDelimited).fork(), options).join();
+        /* int64 checked_at_ns = 5; */
+        if (message.checkedAtNs !== 0n)
+            writer.tag(5, WireType.Varint).int64(message.checkedAtNs);
+        /* string failure = 6; */
+        if (message.failure !== "")
+            writer.tag(6, WireType.LengthDelimited).string(message.failure);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.ScanObservedDetail
+ */
+export const ScanObservedDetail = new ScanObservedDetail$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class ScanMatchedDetail$Type extends MessageType<ScanMatchedDetail> {
+    constructor() {
+        super("yatm.v1.ScanMatchedDetail", [
+            { no: 1, name: "position_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 2, name: "prior", kind: "message", T: () => ObservedEntry }
+        ]);
+    }
+    create(value?: PartialMessage<ScanMatchedDetail>): ScanMatchedDetail {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.positionId = 0n;
+        if (value !== undefined)
+            reflectionMergePartial<ScanMatchedDetail>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ScanMatchedDetail): ScanMatchedDetail {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* int64 position_id */ 1:
+                    message.positionId = reader.int64().toBigInt();
+                    break;
+                case /* yatm.v1.ObservedEntry prior */ 2:
+                    message.prior = ObservedEntry.internalBinaryRead(reader, reader.uint32(), options, message.prior);
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: ScanMatchedDetail, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* int64 position_id = 1; */
+        if (message.positionId !== 0n)
+            writer.tag(1, WireType.Varint).int64(message.positionId);
+        /* yatm.v1.ObservedEntry prior = 2; */
+        if (message.prior)
+            ObservedEntry.internalBinaryWrite(message.prior, writer.tag(2, WireType.LengthDelimited).fork(), options).join();
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.ScanMatchedDetail
+ */
+export const ScanMatchedDetail = new ScanMatchedDetail$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class ScanMedia$Type extends MessageType<ScanMedia> {
+    constructor() {
+        super("yatm.v1.ScanMedia", [
+            { no: 1, name: "media_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 2, name: "identity", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 3, name: "profile", kind: "message", T: () => MediaProfile },
+            { no: 4, name: "capacity_bytes", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
+        ]);
+    }
+    create(value?: PartialMessage<ScanMedia>): ScanMedia {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.mediaId = 0n;
+        message.identity = "";
+        message.capacityBytes = 0n;
+        if (value !== undefined)
+            reflectionMergePartial<ScanMedia>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ScanMedia): ScanMedia {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* int64 media_id */ 1:
+                    message.mediaId = reader.int64().toBigInt();
+                    break;
+                case /* string identity */ 2:
+                    message.identity = reader.string();
+                    break;
+                case /* yatm.v1.MediaProfile profile */ 3:
+                    message.profile = MediaProfile.internalBinaryRead(reader, reader.uint32(), options, message.profile);
+                    break;
+                case /* int64 capacity_bytes */ 4:
+                    message.capacityBytes = reader.int64().toBigInt();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: ScanMedia, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* int64 media_id = 1; */
+        if (message.mediaId !== 0n)
+            writer.tag(1, WireType.Varint).int64(message.mediaId);
+        /* string identity = 2; */
+        if (message.identity !== "")
+            writer.tag(2, WireType.LengthDelimited).string(message.identity);
+        /* yatm.v1.MediaProfile profile = 3; */
+        if (message.profile)
+            MediaProfile.internalBinaryWrite(message.profile, writer.tag(3, WireType.LengthDelimited).fork(), options).join();
+        /* int64 capacity_bytes = 4; */
+        if (message.capacityBytes !== 0n)
+            writer.tag(4, WireType.Varint).int64(message.capacityBytes);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.ScanMedia
+ */
+export const ScanMedia = new ScanMedia$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class ApplyScanJobRequest$Type extends MessageType<ApplyScanJobRequest> {
+    constructor() {
+        super("yatm.v1.ApplyScanJobRequest", [
+            { no: 1, name: "id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 2, name: "changed", kind: "enum", T: () => ["yatm.v1.ScanContentChoice", ScanContentChoice, "SCAN_CONTENT_CHOICE_"] },
+            { no: 3, name: "likely_damaged", kind: "enum", T: () => ["yatm.v1.ScanContentChoice", ScanContentChoice, "SCAN_CONTENT_CHOICE_"] },
+            { no: 4, name: "vanished", kind: "enum", T: () => ["yatm.v1.ScanVanishedChoice", ScanVanishedChoice, "SCAN_VANISHED_CHOICE_"] },
+            { no: 5, name: "unread", kind: "enum", T: () => ["yatm.v1.ScanUnreadChoice", ScanUnreadChoice, "SCAN_UNREAD_CHOICE_"] }
+        ]);
+    }
+    create(value?: PartialMessage<ApplyScanJobRequest>): ApplyScanJobRequest {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.id = 0n;
+        message.changed = 0;
+        message.likelyDamaged = 0;
+        message.vanished = 0;
+        message.unread = 0;
+        if (value !== undefined)
+            reflectionMergePartial<ApplyScanJobRequest>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ApplyScanJobRequest): ApplyScanJobRequest {
         let message = target ?? this.create(), end = reader.pos + length;
         while (reader.pos < end) {
             let [fieldNo, wireType] = reader.tag();
@@ -756,8 +1135,17 @@ class ReadScanMediaRequest$Type extends MessageType<ReadScanMediaRequest> {
                 case /* int64 id */ 1:
                     message.id = reader.int64().toBigInt();
                     break;
-                case /* yatm.v1.ReadMediaTarget target */ 2:
-                    message.target = ReadMediaTarget.internalBinaryRead(reader, reader.uint32(), options, message.target);
+                case /* yatm.v1.ScanContentChoice changed */ 2:
+                    message.changed = reader.int32();
+                    break;
+                case /* yatm.v1.ScanContentChoice likely_damaged */ 3:
+                    message.likelyDamaged = reader.int32();
+                    break;
+                case /* yatm.v1.ScanVanishedChoice vanished */ 4:
+                    message.vanished = reader.int32();
+                    break;
+                case /* yatm.v1.ScanUnreadChoice unread */ 5:
+                    message.unread = reader.int32();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -770,13 +1158,22 @@ class ReadScanMediaRequest$Type extends MessageType<ReadScanMediaRequest> {
         }
         return message;
     }
-    internalBinaryWrite(message: ReadScanMediaRequest, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+    internalBinaryWrite(message: ApplyScanJobRequest, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
         /* int64 id = 1; */
         if (message.id !== 0n)
             writer.tag(1, WireType.Varint).int64(message.id);
-        /* yatm.v1.ReadMediaTarget target = 2; */
-        if (message.target)
-            ReadMediaTarget.internalBinaryWrite(message.target, writer.tag(2, WireType.LengthDelimited).fork(), options).join();
+        /* yatm.v1.ScanContentChoice changed = 2; */
+        if (message.changed !== 0)
+            writer.tag(2, WireType.Varint).int32(message.changed);
+        /* yatm.v1.ScanContentChoice likely_damaged = 3; */
+        if (message.likelyDamaged !== 0)
+            writer.tag(3, WireType.Varint).int32(message.likelyDamaged);
+        /* yatm.v1.ScanVanishedChoice vanished = 4; */
+        if (message.vanished !== 0)
+            writer.tag(4, WireType.Varint).int32(message.vanished);
+        /* yatm.v1.ScanUnreadChoice unread = 5; */
+        if (message.unread !== 0)
+            writer.tag(5, WireType.Varint).int32(message.unread);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -784,21 +1181,21 @@ class ReadScanMediaRequest$Type extends MessageType<ReadScanMediaRequest> {
     }
 }
 /**
- * @generated MessageType for protobuf message yatm.v1.ReadScanMediaRequest
+ * @generated MessageType for protobuf message yatm.v1.ApplyScanJobRequest
  */
-export const ReadScanMediaRequest = new ReadScanMediaRequest$Type();
+export const ApplyScanJobRequest = new ApplyScanJobRequest$Type();
 // @generated message type with reflection information, may provide speed optimized methods
-class ReadScanMediaResponse$Type extends MessageType<ReadScanMediaResponse> {
+class ApplyScanJobResponse$Type extends MessageType<ApplyScanJobResponse> {
     constructor() {
-        super("yatm.v1.ReadScanMediaResponse", []);
+        super("yatm.v1.ApplyScanJobResponse", []);
     }
-    create(value?: PartialMessage<ReadScanMediaResponse>): ReadScanMediaResponse {
+    create(value?: PartialMessage<ApplyScanJobResponse>): ApplyScanJobResponse {
         const message = globalThis.Object.create((this.messagePrototype!));
         if (value !== undefined)
-            reflectionMergePartial<ReadScanMediaResponse>(this, message, value);
+            reflectionMergePartial<ApplyScanJobResponse>(this, message, value);
         return message;
     }
-    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ReadScanMediaResponse): ReadScanMediaResponse {
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ApplyScanJobResponse): ApplyScanJobResponse {
         let message = target ?? this.create(), end = reader.pos + length;
         while (reader.pos < end) {
             let [fieldNo, wireType] = reader.tag();
@@ -814,7 +1211,7 @@ class ReadScanMediaResponse$Type extends MessageType<ReadScanMediaResponse> {
         }
         return message;
     }
-    internalBinaryWrite(message: ReadScanMediaResponse, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+    internalBinaryWrite(message: ApplyScanJobResponse, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -822,9 +1219,9 @@ class ReadScanMediaResponse$Type extends MessageType<ReadScanMediaResponse> {
     }
 }
 /**
- * @generated MessageType for protobuf message yatm.v1.ReadScanMediaResponse
+ * @generated MessageType for protobuf message yatm.v1.ApplyScanJobResponse
  */
-export const ReadScanMediaResponse = new ReadScanMediaResponse$Type();
+export const ApplyScanJobResponse = new ApplyScanJobResponse$Type();
 // @generated message type with reflection information, may provide speed optimized methods
 class CreateScanJobRequest$Type extends MessageType<CreateScanJobRequest> {
     constructor() {
@@ -1098,7 +1495,13 @@ class GetScanJobProgressResponse$Type extends MessageType<GetScanJobProgressResp
             { no: 11, name: "unverifiable_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 12, name: "previews_ready_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 13, name: "previews_skipped_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 14, name: "previews_failed_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
+            { no: 14, name: "previews_failed_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 15, name: "moved_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 16, name: "media_kind", kind: "enum", T: () => ["yatm.v1.MediaKind", MediaKind, "MEDIA_KIND_"] },
+            { no: 17, name: "media_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 18, name: "media_identity", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 19, name: "incomplete", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
+            { no: 20, name: "unread_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
         ]);
     }
     create(value?: PartialMessage<GetScanJobProgressResponse>): GetScanJobProgressResponse {
@@ -1116,6 +1519,12 @@ class GetScanJobProgressResponse$Type extends MessageType<GetScanJobProgressResp
         message.previewsReadyCount = 0n;
         message.previewsSkippedCount = 0n;
         message.previewsFailedCount = 0n;
+        message.movedCount = 0n;
+        message.mediaKind = 0;
+        message.mediaId = 0n;
+        message.mediaIdentity = "";
+        message.incomplete = false;
+        message.unreadCount = 0n;
         if (value !== undefined)
             reflectionMergePartial<GetScanJobProgressResponse>(this, message, value);
         return message;
@@ -1166,6 +1575,24 @@ class GetScanJobProgressResponse$Type extends MessageType<GetScanJobProgressResp
                     break;
                 case /* int64 previews_failed_count */ 14:
                     message.previewsFailedCount = reader.int64().toBigInt();
+                    break;
+                case /* int64 moved_count */ 15:
+                    message.movedCount = reader.int64().toBigInt();
+                    break;
+                case /* yatm.v1.MediaKind media_kind */ 16:
+                    message.mediaKind = reader.int32();
+                    break;
+                case /* int64 media_id */ 17:
+                    message.mediaId = reader.int64().toBigInt();
+                    break;
+                case /* string media_identity */ 18:
+                    message.mediaIdentity = reader.string();
+                    break;
+                case /* bool incomplete */ 19:
+                    message.incomplete = reader.bool();
+                    break;
+                case /* int64 unread_count */ 20:
+                    message.unreadCount = reader.int64().toBigInt();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -1221,6 +1648,24 @@ class GetScanJobProgressResponse$Type extends MessageType<GetScanJobProgressResp
         /* int64 previews_failed_count = 14; */
         if (message.previewsFailedCount !== 0n)
             writer.tag(14, WireType.Varint).int64(message.previewsFailedCount);
+        /* int64 moved_count = 15; */
+        if (message.movedCount !== 0n)
+            writer.tag(15, WireType.Varint).int64(message.movedCount);
+        /* yatm.v1.MediaKind media_kind = 16; */
+        if (message.mediaKind !== 0)
+            writer.tag(16, WireType.Varint).int32(message.mediaKind);
+        /* int64 media_id = 17; */
+        if (message.mediaId !== 0n)
+            writer.tag(17, WireType.Varint).int64(message.mediaId);
+        /* string media_identity = 18; */
+        if (message.mediaIdentity !== "")
+            writer.tag(18, WireType.LengthDelimited).string(message.mediaIdentity);
+        /* bool incomplete = 19; */
+        if (message.incomplete !== false)
+            writer.tag(19, WireType.Varint).bool(message.incomplete);
+        /* int64 unread_count = 20; */
+        if (message.unreadCount !== 0n)
+            writer.tag(20, WireType.Varint).int64(message.unreadCount);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -1385,7 +1830,7 @@ export const ListScanJobEntriesResponse = new ListScanJobEntriesResponse$Type();
 export const ScanJobService = new ServiceType("yatm.v1.ScanJobService", [
     { name: "Create", options: {}, I: CreateScanJobRequest, O: CreateScanJobResponse },
     { name: "GetCreation", options: {}, I: GetScanJobCreationRequest, O: GetScanJobCreationResponse },
-    { name: "ReadMedia", options: {}, I: ReadScanMediaRequest, O: ReadScanMediaResponse },
+    { name: "Apply", options: {}, I: ApplyScanJobRequest, O: ApplyScanJobResponse },
     { name: "GetProgress", options: {}, I: GetScanJobProgressRequest, O: GetScanJobProgressResponse },
     { name: "ListEntries", options: {}, I: ListScanJobEntriesRequest, O: ListScanJobEntriesResponse }
 ]);

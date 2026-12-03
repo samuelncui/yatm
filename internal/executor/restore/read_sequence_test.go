@@ -14,6 +14,7 @@ import (
 
 	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/media"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -44,7 +45,7 @@ func TestRestoreReadSequencePlansOnlyTheSelectedMediaWithItsOwnCursor(t *testing
 	// One Job spans two cartridges; each newly prepared Session owns a separate starting cursor.
 	runner, copies, first := restoreOrderFixture(t, "a", "b", "c", "d")
 	firstID, secondID := copies[0].MediaID, copies[0].MediaID+1
-	require.NoError(t, runner.db.Model(&Copy{}).Where("media_path IN ?", []string{"b", "d"}).
+	require.NoError(t, runner.db.Model(&Copy{}).Where("placement_path IN ?", []string{"b", "d"}).
 		Update("media_id", secondID).Error)
 	second := &orderedRestoreSession{objects: first.objects, available: true, cursor: 200}
 
@@ -56,7 +57,7 @@ func TestRestoreReadSequencePlansOnlyTheSelectedMediaWithItsOwnCursor(t *testing
 		{firstID, first, []string{"c", "a"}},
 		{secondID, second, []string{"b", "d"}},
 	} {
-		source := &copyItems{runner: runner, mediaID: attempt.id, session: attempt.session, batch: 1}
+		source := &copyItems{failures: new(executor.ReadFailures), runner: runner, mediaID: attempt.id, session: attempt.session, batch: 1}
 		closeTestReadSequence(t, source)
 		var paths []string
 		for {
@@ -81,9 +82,9 @@ func TestRestoreLogicalPagesKeepStorageOrderWithoutExecutionIndex(t *testing.T) 
 	// No access-cost provider means the existing StorageOrder/path/ID keyset is authoritative.
 	runner, copies, session := restoreOrderFixture(t, "a", "b")
 	session.noProvider = true
-	require.NoError(t, runner.db.Model(&Copy{}).Where("media_path = ?", "a").
-		Update("storage_order", []byte{2}).Error)
-	source := &copyItems{runner: runner, mediaID: copies[0].MediaID, session: session, batch: 1}
+	require.NoError(t, runner.db.Model(&Copy{}).Where("placement_path = ?", "a").
+		Update("placement_order", []byte{2}).Error)
+	source := &copyItems{failures: new(executor.ReadFailures), runner: runner, mediaID: copies[0].MediaID, session: session, batch: 1}
 
 	// Streaming the ordinary order neither creates a temporary sequence nor enters a source.
 	var paths []string
@@ -118,13 +119,13 @@ func TestRestoreReadSequenceLargeHandoffKeepsDatabaseJoinsBounded(t *testing.T) 
 			for i := 1; i < count; i++ {
 				copy, file := baseCopy, baseFile
 				copy.ID, copy.ItemID = baseCopy.ID+int64(i), baseCopy.ItemID+int64(i)
-				copy.MediaPath = fmt.Sprintf("%04d", i)
+				copy.PlacementPath = fmt.Sprintf("%04d", i)
 				file.ItemID, file.Path = copy.ItemID, fmt.Sprintf("%s-%04d", baseFile.Path, i)
 				rows, files = append(rows, copy), append(files, file)
 			}
 			require.NoError(t, runner.db.CreateInBatches(files, batchSize).Error)
 			require.NoError(t, runner.db.CreateInBatches(rows, batchSize).Error)
-			source := &copyItems{runner: runner, mediaID: copies[0].MediaID, session: session, batch: 2048}
+			source := &copyItems{failures: new(executor.ReadFailures), runner: runner, mediaID: copies[0].MediaID, session: session, batch: 2048}
 			closeTestReadSequence(t, source)
 			maxParameters := 0
 			require.NoError(t, runner.db.Callback().Query().After("gorm:query").Register("test:read-join-bound", func(tx *gorm.DB) {
@@ -155,7 +156,7 @@ func TestRestoreReadSequenceSmallSelectionDoesNotReserveLargeHandoff(t *testing.
 			// A large configured maximum must not allocate slots for nonexistent work.
 			runner, copies, session := restoreOrderFixture(t, "a", "b")
 			session.available, session.noProvider = false, noProvider
-			source := &copyItems{runner: runner, mediaID: copies[0].MediaID, session: session, batch: 1 << 20}
+			source := &copyItems{failures: new(executor.ReadFailures), runner: runner, mediaID: copies[0].MediaID, session: session, batch: 1 << 20}
 			closeTestReadSequence(t, source)
 
 			// A small selection finishes in one handoff while its allocation stays at the SQL window bound.
@@ -181,7 +182,7 @@ func TestRestoreReadSequenceRefillsSkippedRanksWithoutLosingItems(t *testing.T) 
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0755))
 		require.NoError(t, os.WriteFile(path, []byte("a"), 0600))
 	}
-	source := &copyItems{runner: runner, mediaID: copies[0].MediaID, session: session, batch: 2}
+	source := &copyItems{failures: new(executor.ReadFailures), runner: runner, mediaID: copies[0].MediaID, session: session, batch: 2}
 	closeTestReadSequence(t, source)
 
 	// Refilling that partial page must not consume and drop the following page's final rank.
@@ -236,12 +237,12 @@ func TestRestoreReadSequenceSkipsCompletedRanksAndReplansPending(t *testing.T) {
 	// Freeze an execution sequence, then model an earlier result settling the next candidate.
 	runner, copies, session := restoreOrderFixture(t, "a", "b", "c")
 	session.available = false
-	source := &copyItems{runner: runner, mediaID: copies[0].MediaID, session: session, batch: 1}
+	source := &copyItems{failures: new(executor.ReadFailures), runner: runner, mediaID: copies[0].MediaID, session: session, batch: 1}
 	closeTestReadSequence(t, source)
 	items, err := source.nextPage(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, "a", items[0].(*copyJob).copy.MediaPath)
-	require.NoError(t, runner.db.Model(&Copy{}).Where("media_path = ?", "b").
+	require.NoError(t, runner.db.Model(&Copy{}).Where("placement_path = ?", "b").
 		Update("status", entity.CopyStatus_COPY_STATUS_COMPLETED).Error)
 
 	// An empty pending page does not hide later ranks, and repeated EOF does not reopen the index.
@@ -255,9 +256,9 @@ func TestRestoreReadSequenceSkipsCompletedRanksAndReplansPending(t *testing.T) {
 	}
 
 	// A new explicit attempt regenerates from pending candidates rather than replaying old ranks.
-	require.NoError(t, runner.db.Model(&Copy{}).Where("media_path = ?", "a").
+	require.NoError(t, runner.db.Model(&Copy{}).Where("placement_path = ?", "a").
 		Update("status", entity.CopyStatus_COPY_STATUS_COMPLETED).Error)
-	replanned := &copyItems{runner: runner, mediaID: copies[0].MediaID, session: session, batch: 2}
+	replanned := &copyItems{failures: new(executor.ReadFailures), runner: runner, mediaID: copies[0].MediaID, session: session, batch: 2}
 	closeTestReadSequence(t, replanned)
 	items, err = replanned.nextPage(context.Background())
 	require.NoError(t, err)
@@ -282,7 +283,7 @@ func TestRestoreReadSequenceFeedsAcrossBlockedSourceClose(t *testing.T) {
 			session.closePath, session.closing, session.closeRelease = first, make(chan struct{}), gate
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			t.Cleanup(cancel)
-			source := &copyItems{runner: runner, mediaID: copies[0].MediaID, session: session, batch: 1}
+			source := &copyItems{failures: new(executor.ReadFailures), runner: runner, mediaID: copies[0].MediaID, session: session, batch: 1}
 			closeTestReadSequence(t, source)
 			buffer := startTestBuffer(t, runner)
 			engine, err := acp.NewStream(ctx, buffer.onResults, acp.WithHashPolicy(acp.HashReadRefresh),

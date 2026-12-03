@@ -30,9 +30,6 @@ CASE_DEPENDENCIES = {
         "scan-overlap-multiple-locations-and-recreate": ("fresh-systemd-installation",),
         "recorded-library-and-live-location-search": ("scan-overlap-multiple-locations-and-recreate",),
         "dryrun-delete-and-recover-literal-path": ("fresh-systemd-installation",),
-        "volume-archive-restore-and-media-scan": ("fresh-systemd-installation",),
-        "volume-copy-damage-missing-and-health": ("volume-archive-restore-and-media-scan",),
-        "volume-inventory-import-delete-and-register": ("volume-copy-damage-missing-and-health",),
         "lossless-jsonl-export-import": ("scan-overlap-multiple-locations-and-recreate",),
         "native-preview-assets-and-generation-policies": ("fresh-systemd-installation",),
         "ltfs-format-append-restore-verify": ("fresh-systemd-installation",),
@@ -337,7 +334,7 @@ class Acceptance:
         self.service = "yatm-acceptance-" + root.rsplit(".", 1)[1] + ".service"
         self.report.update(remote_root=root, service=self.service, install=self.install)
         self.save()
-        self.remote(["mkdir", root + "/package", root + "/tmp", root + "/fixtures", root + "/volumes"])
+        self.remote(["mkdir", root + "/package", root + "/tmp", root + "/fixtures"])
         probe = root + "/fixtures/xattr-probe"
         self.write(probe, b"fixture\n")
         self.remote(["setfattr", "-n", "user.yatm_acceptance", "-v", "owned-fixture", probe])
@@ -371,7 +368,7 @@ class Acceptance:
         self.remote(["tar", "--no-same-owner", "--no-same-permissions", "-xzf", self.root + "/" + self.args.archive.name,
                      "-C", self.root + "/package"])
         self.verify_programs(self.root + "/package")
-        # Supply an explicit Volume-only configuration using the published template's field names.
+        # Supply an explicit minimal configuration using the published template's field names.
         template_result, listeners = self.remote_batch([["cat", self.root + "/package/templates/config.example.yaml"],
                                                        ["ss", "-H", "-lnt"]])
         template = template_result.stdout
@@ -385,7 +382,7 @@ class Acceptance:
         self.url = f"http://127.0.0.1:{ports[0]}"
         config = {"domain": self.url, "listen": f"127.0.0.1:{ports[0]}", "debug_listen": f"127.0.0.1:{ports[1]}",
                   "database": {"dialect": "sqlite", "dsn": "./catalog.db"},
-                  "tape_devices": [], "paths": {"work": self.install + "/work", "volumes": [self.root + "/volumes"],
+                  "tape_devices": [], "paths": {"work": self.install + "/work",
                                                 "access": [{"root": self.root + "/fixtures"}]},
                   "preview": {"root": self.install + "/work/previews"}}
         self.write(self.root + "/config.yaml", json.dumps(config, indent=2).encode() + b"\n")

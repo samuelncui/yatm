@@ -161,8 +161,9 @@ func TestTapeWriteInspectsBarcodeBeforeMutation(t *testing.T) {
 	// Return physical identities and one registered append-compatible Tape profile.
 	var writes []*entity.WriteArchiveMediaRequest
 	server, recorder := newGRPCWebTestServer(t, func(server *grpc.Server) {
+		entity.RegisterSettingsServiceServer(server, &stubDeviceSettingsService{value: &entity.DeviceSettings{BuiltinCompression: testBuiltinCompression()}})
 		registerTestServices(server, &stubService{mediaList: func(_ context.Context, request *entity.ListMediaRequest) (*entity.ListMediaResponse, error) {
-			return &entity.ListMediaResponse{Media: []*entity.Media{{Id: 8, Identity: "XYZ789", Kind: entity.MediaKind_MEDIA_KIND_TAPE, Profile: (&entity.TapeMediaProfile{Format: "ltfs_v1"}).Pack()}}}, nil
+			return &entity.ListMediaResponse{Media: []*entity.Media{{Id: 8, Identity: "XYZ789", Kind: entity.MediaKind_MEDIA_KIND_TAPE, Profile: entity.NewTapeProfile(nil, "")}}}, nil
 		}, mediaInspect: func(
 			_ context.Context,
 			request *entity.InspectMediaRequest,
@@ -175,7 +176,7 @@ func TestTapeWriteInspectsBarcodeBeforeMutation(t *testing.T) {
 					Identity: "XYZ789",
 					Media: &entity.Media{
 						Id:      8,
-						Profile: (&entity.TapeMediaProfile{Format: "ltfs_v1"}).Pack(),
+						Profile: entity.NewTapeProfile(nil, ""),
 					},
 				}, nil
 			default:
@@ -201,11 +202,11 @@ func TestTapeWriteInspectsBarcodeBeforeMutation(t *testing.T) {
 	)
 	require.Equal(t, exitSuccess, exit, stderr)
 	require.Len(t, writes, 1)
-	formatTarget := writes[0].Target.GetTape()
+	formatTarget := writes[0].Target
 	require.Equal(t, "/dev/nst0", formatTarget.Device)
-	require.Equal(t, "ABC123", formatTarget.Barcode)
+	require.Equal(t, "ABC123", formatTarget.Identity)
 	require.Equal(t, "Tape A", formatTarget.Name)
-	require.Equal(t, entity.ArchiveTapeWriteMode_ARCHIVE_TAPE_WRITE_MODE_FORMAT, formatTarget.Mode)
+	require.Equal(t, entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT, formatTarget.Mode)
 
 	// Append uses the inspected, registered ltfs_v1 Media profile.
 	exit, _, stderr = executeTestCLI(
@@ -216,9 +217,9 @@ func TestTapeWriteInspectsBarcodeBeforeMutation(t *testing.T) {
 	)
 	require.Equal(t, exitSuccess, exit, stderr)
 	require.Len(t, writes, 2)
-	appendTarget := writes[1].Target.GetTape()
-	require.Equal(t, "XYZ789", appendTarget.Barcode)
-	require.Equal(t, entity.ArchiveTapeWriteMode_ARCHIVE_TAPE_WRITE_MODE_APPEND, appendTarget.Mode)
+	appendTarget := writes[1].Target
+	require.Equal(t, "XYZ789", appendTarget.Identity)
+	require.Equal(t, entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_APPEND, appendTarget.Mode)
 
 	// The confirmation must match the identity returned by that inspection.
 	exit, stdout, stderr := executeTestCLI(
@@ -269,9 +270,10 @@ func TestTapeFormatWithEmptyCartridgeMemoryBarcode(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			// Inspect through the real CLI transport and capture any attempted mutation.
-			var written *entity.ArchiveTapeTarget
+			var written *entity.ArchiveMediaTarget
 			var inspectedIdentity string
 			server, recorder := newGRPCWebTestServer(t, func(server *grpc.Server) {
+				entity.RegisterSettingsServiceServer(server, &stubDeviceSettingsService{value: &entity.DeviceSettings{BuiltinCompression: testBuiltinCompression()}})
 				registerTestServices(server, &stubService{mediaInspect: func(
 					_ context.Context, request *entity.InspectMediaRequest,
 				) (*entity.InspectMediaResponse, error) {
@@ -281,7 +283,7 @@ func TestTapeFormatWithEmptyCartridgeMemoryBarcode(t *testing.T) {
 				entity.RegisterArchiveJobServiceServer(server, &stubArchiveJobService{writeMedia: func(
 					_ context.Context, request *entity.WriteArchiveMediaRequest,
 				) (*entity.WriteArchiveMediaResponse, error) {
-					written = proto.Clone(request.Target.GetTape()).(*entity.ArchiveTapeTarget)
+					written = proto.Clone(request.Target).(*entity.ArchiveMediaTarget)
 					return &entity.WriteArchiveMediaResponse{}, nil
 				}})
 			}, nil, nil)
@@ -298,8 +300,7 @@ func TestTapeFormatWithEmptyCartridgeMemoryBarcode(t *testing.T) {
 				require.Zero(t, recorder.count(entity.ArchiveJobService_WriteMedia_FullMethodName))
 				return
 			}
-			require.True(t, proto.Equal(&entity.ArchiveTapeTarget{Device: "/dev/nst0", Barcode: "ABC123", Name: "New Tape",
-				Mode: entity.ArchiveTapeWriteMode_ARCHIVE_TAPE_WRITE_MODE_FORMAT, Format: proto.String("ltfs_v1")}, written))
+			require.True(t, proto.Equal(&entity.ArchiveMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Device: "/dev/nst0", Identity: "ABC123", Name: "New Tape", Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT, Compression: testBuiltinCompression(), Profile: entity.NewTapeProfile(nil, "")}, written))
 			require.Equal(t, 1, recorder.count(entity.MediaService_Inspect_FullMethodName))
 			require.Equal(t, 1, recorder.count(entity.ArchiveJobService_WriteMedia_FullMethodName))
 		})
@@ -309,13 +310,14 @@ func TestTapeFormatWithEmptyCartridgeMemoryBarcode(t *testing.T) {
 func TestTapeAppendRejectsEmptyCartridgeMemoryBarcode(t *testing.T) {
 	// Registered metadata cannot substitute for the physical identity when appending.
 	server, recorder := newGRPCWebTestServer(t, func(server *grpc.Server) {
+		entity.RegisterSettingsServiceServer(server, &stubDeviceSettingsService{value: &entity.DeviceSettings{BuiltinCompression: testBuiltinCompression()}})
 		registerTestServices(server, &stubService{mediaList: func(_ context.Context, _ *entity.ListMediaRequest) (*entity.ListMediaResponse, error) {
-			return &entity.ListMediaResponse{Media: []*entity.Media{{Id: 7, Identity: "ABC123", Kind: entity.MediaKind_MEDIA_KIND_TAPE, Profile: (&entity.TapeMediaProfile{Format: "ltfs_v1"}).Pack()}}}, nil
+			return &entity.ListMediaResponse{Media: []*entity.Media{{Id: 7, Identity: "ABC123", Kind: entity.MediaKind_MEDIA_KIND_TAPE, Profile: entity.NewTapeProfile(nil, "")}}}, nil
 		}, mediaInspect: func(
 			_ context.Context, _ *entity.InspectMediaRequest,
 		) (*entity.InspectMediaResponse, error) {
 			return &entity.InspectMediaResponse{Media: &entity.Media{Id: 7,
-				Profile: (&entity.TapeMediaProfile{Format: "ltfs_v1"}).Pack()}}, nil
+				Profile: entity.NewTapeProfile(nil, "")}}, nil
 		}})
 	}, nil, nil)
 
@@ -325,4 +327,141 @@ func TestTapeAppendRejectsEmptyCartridgeMemoryBarcode(t *testing.T) {
 	require.Equal(t, exitUsage, exit, stderr)
 	require.Equal(t, 1, recorder.count(entity.MediaService_Inspect_FullMethodName))
 	require.Zero(t, recorder.count(entity.ArchiveJobService_WriteMedia_FullMethodName))
+}
+
+func TestDiscWriteSendsTheConcreteReadBackChoice(t *testing.T) {
+	saved := &stubDeviceSettingsService{value: &entity.DeviceSettings{Devices: []*entity.DeviceConfig{
+		{Device: "/dev/sr0", Options: &entity.DeviceConfig_Disc{Disc: &entity.DiscDeviceSettings{ReadBack: proto.Bool(false)}}},
+	}}}
+	var writes []*entity.WriteArchiveMediaRequest
+	server, recorder := newGRPCWebTestServer(t, func(server *grpc.Server) {
+		entity.RegisterSettingsServiceServer(server, saved)
+		registerTestServices(server, &stubService{})
+		entity.RegisterArchiveJobServiceServer(server, &stubArchiveJobService{writeMedia: func(
+			_ context.Context,
+			request *entity.WriteArchiveMediaRequest,
+		) (*entity.WriteArchiveMediaResponse, error) {
+			writes = append(writes, proto.Clone(request).(*entity.WriteArchiveMediaRequest))
+			return &entity.WriteArchiveMediaResponse{}, nil
+		}})
+	}, nil, nil)
+
+	// Omitting both flags copies the device's saved setting; each flag sends its choice without reading
+	// it. Complete compression flags need no settings either.
+	for _, flag := range []string{"", "--read-back", "--no-read-back"} {
+		args := []string{"archive", "write", "disc", "7", "--device", " /dev/sr0 ", "--name", "D000001",
+			"--compression", "on", "--compression-algorithm", "lz4", "--compression-level", "best", "--compression-workers", "3"}
+		if flag != "" {
+			args = append(args, flag)
+		}
+		exit, _, stderr := executeTestCLI(server.URL, "", args...)
+		require.Equal(t, exitSuccess, exit, stderr)
+	}
+	require.Len(t, writes, 3)
+	require.Equal(t, "/dev/sr0", writes[0].Target.Device)
+	require.NotNil(t, writes[0].Target.ReadBack)
+	require.False(t, writes[0].Target.GetReadBack())
+	require.True(t, writes[1].Target.GetReadBack())
+	require.NotNil(t, writes[2].Target.ReadBack)
+	require.False(t, writes[2].Target.GetReadBack())
+	require.Equal(t, 1, recorder.count(entity.SettingsService_Get_FullMethodName))
+	require.Equal(t, "lz4", writes[1].Target.GetCompression().GetAlgorithm())
+	require.True(t, writes[1].Target.GetCompression().GetEnabled())
+
+	// A device without saved settings burns with read-back on.
+	saved.value = &entity.DeviceSettings{}
+	exit, _, stderr := executeTestCLI(server.URL, "", "archive", "write", "disc", "7", "--device", "/dev/sr0")
+	require.Equal(t, exitSuccess, exit, stderr)
+	require.Len(t, writes, 4)
+	require.NotNil(t, writes[3].Target.ReadBack)
+	require.True(t, writes[3].Target.GetReadBack())
+
+	exit, _, _ = executeTestCLI(server.URL, "", "archive", "write", "disc", "7", "--device", "/dev/sr0", "--name", "D", "--read-back", "--no-read-back")
+	require.Equal(t, exitUsage, exit)
+	require.Len(t, writes, 4)
+}
+
+func TestVolumeWriteNamesTheHardDisk(t *testing.T) {
+	var writes []*entity.WriteArchiveMediaRequest
+	server, _ := newGRPCWebTestServer(t, func(server *grpc.Server) {
+		entity.RegisterSettingsServiceServer(server, &stubDeviceSettingsService{value: &entity.DeviceSettings{BuiltinCompression: testBuiltinCompression()}})
+		registerTestServices(server, &stubService{})
+		entity.RegisterArchiveJobServiceServer(server, &stubArchiveJobService{writeMedia: func(
+			_ context.Context,
+			request *entity.WriteArchiveMediaRequest,
+		) (*entity.WriteArchiveMediaResponse, error) {
+			writes = append(writes, proto.Clone(request).(*entity.WriteArchiveMediaRequest))
+			return &entity.WriteArchiveMediaResponse{}, nil
+		}})
+	}, nil, nil)
+
+	// The disk, its Script group, the record's name and the expected filesystem UUID reach the server as one flat target.
+	exit, _, stderr := executeTestCLI(server.URL, "", "archive", "write", "volume", "append", "7", "--device", " /dev/disk/by-id/ata-A ")
+	require.Equal(t, exitSuccess, exit, stderr)
+	exit, _, stderr = executeTestCLI(server.URL, "", "archive", "write", "volume", "append", "7", "--device", "/dev/disk/by-id/ata-B",
+		"--script-group", "btrfs-zoned", "--name", "Disk B", "--expect-identity", "0f8fad5b-d9cb-469f-a165-70867728950e")
+	require.Equal(t, exitSuccess, exit, stderr)
+	require.Len(t, writes, 2)
+	require.Equal(t, entity.MediaKind_MEDIA_KIND_VOLUME, writes[0].Target.Kind)
+	require.Equal(t, "/dev/disk/by-id/ata-A", writes[0].Target.Device)
+	require.Equal(t, entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_APPEND, writes[0].Target.Mode)
+	require.Empty(t, writes[0].Target.ScriptGroup)
+	require.Empty(t, writes[0].Target.Identity)
+	require.Equal(t, "btrfs-zoned", writes[1].Target.ScriptGroup)
+	require.Equal(t, "Disk B", writes[1].Target.Name)
+	require.Equal(t, "0f8fad5b-d9cb-469f-a165-70867728950e", writes[1].Target.Identity)
+
+	// The device is mandatory.
+	exit, _, _ = executeTestCLI(server.URL, "", "archive", "write", "volume", "append", "7")
+	require.Equal(t, exitUsage, exit)
+	exit, _, _ = executeTestCLI(server.URL, "", "archive", "write", "volume", "append", "7", "--device", " ")
+	require.Equal(t, exitUsage, exit)
+	require.Len(t, writes, 2)
+}
+
+// TestVolumeFormatRequiresTheDeviceNameConfirmation keeps FORMAT's explicit authorization: the disk is erased
+// only after its device name is repeated, and a mismatch stops before any request.
+func TestVolumeFormatRequiresTheDeviceNameConfirmation(t *testing.T) {
+	var writes []*entity.WriteArchiveMediaRequest
+	server, recorder := newGRPCWebTestServer(t, func(server *grpc.Server) {
+		entity.RegisterSettingsServiceServer(server, &stubDeviceSettingsService{value: &entity.DeviceSettings{BuiltinCompression: testBuiltinCompression()}})
+		registerTestServices(server, &stubService{})
+		entity.RegisterArchiveJobServiceServer(server, &stubArchiveJobService{writeMedia: func(
+			_ context.Context,
+			request *entity.WriteArchiveMediaRequest,
+		) (*entity.WriteArchiveMediaResponse, error) {
+			writes = append(writes, proto.Clone(request).(*entity.WriteArchiveMediaRequest))
+			return &entity.WriteArchiveMediaResponse{}, nil
+		}})
+	}, nil, nil)
+	const device = "/dev/disk/by-id/ata-A"
+
+	// Without the confirmation, or with another device name, nothing is sent.
+	exit, _, stderr := executeTestCLI(server.URL, "", "archive", "write", "volume", "format", "7", "--device", device)
+	require.Equal(t, exitUsage, exit)
+	require.Contains(t, stderr, "confirm-format")
+	exit, _, stderr = executeTestCLI(server.URL, "", "archive", "write", "volume", "format", "7", "--device", device, "--confirm-format", "/dev/disk/by-id/ata-B")
+	require.Equal(t, exitUsage, exit)
+	require.Contains(t, stderr, "confirm-format")
+	require.Empty(t, writes)
+	require.Zero(t, recorder.count(entity.SettingsService_Get_FullMethodName), "a mismatch stops before any request")
+
+	// The exact device name starts the FORMAT of the unnamed disk, with no expected identity.
+	exit, _, stderr = executeTestCLI(server.URL, "", "archive", "write", "volume", "format", "7", "--device", " "+device+" ",
+		"--confirm-format", device, "--script-group", "ext4", "--name", "Photos")
+	require.Equal(t, exitSuccess, exit, stderr)
+	require.Len(t, writes, 1)
+	target := writes[0].Target
+	require.Equal(t, entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT, target.Mode)
+	require.Equal(t, device, target.Device)
+	require.Equal(t, "ext4", target.ScriptGroup)
+	require.Equal(t, "Photos", target.Name)
+	require.Empty(t, target.Identity)
+
+	// APPEND has no confirmation flag, and FORMAT takes no expected identity.
+	exit, _, _ = executeTestCLI(server.URL, "", "archive", "write", "volume", "append", "7", "--device", device, "--confirm-format", device)
+	require.Equal(t, exitUsage, exit)
+	exit, _, _ = executeTestCLI(server.URL, "", "archive", "write", "volume", "format", "7", "--device", device, "--confirm-format", device, "--expect-identity", "x")
+	require.Equal(t, exitUsage, exit)
+	require.Len(t, writes, 1)
 }

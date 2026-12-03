@@ -7,8 +7,9 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/samuelncui/yatm/internal/dataformat"
 	"golang.org/x/sys/unix"
+
+	"github.com/samuelncui/yatm/entity"
 )
 
 const (
@@ -59,7 +60,7 @@ func nativeStat(info os.FileInfo) (nativeObject, bool) {
 	}
 	object := nativeObject{device: uint64(stat.Dev), inode: stat.Ino, generation: uint64(stat.Gen)}
 	// Unrepresentable optional birth evidence stays unknown; it must never wrap into another instant.
-	if birth, err := dataformat.Nanoseconds(time.Unix(stat.Birthtimespec.Sec, stat.Birthtimespec.Nsec)); err == nil {
+	if birth, err := entity.Nanoseconds(time.Unix(stat.Birthtimespec.Sec, stat.Birthtimespec.Nsec)); err == nil {
 		object.birthNS = birth
 	}
 	return object, true

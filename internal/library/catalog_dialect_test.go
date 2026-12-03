@@ -52,7 +52,7 @@ func TestCatalogPathUniquenessCoversTheFullPath(t *testing.T) {
 	// Positions are unique per Media, and an ignored conflict on the path index writes nothing.
 	// MySQL reports the matched duplicate as affected, since sessions count matched rows.
 	position := func(path string, size int64) *Position {
-		return &Position{MediaID: 1, Path: path, Size: size, StorageOrder: []byte{}}
+		return &Position{MediaID: 1, Path: path, Size: size}
 	}
 	require.NoError(t, db.Create(position(shared+"a", 1)).Error)
 	require.NoError(t, db.Create(position(shared+"b", 1)).Error)

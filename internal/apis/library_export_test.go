@@ -59,7 +59,7 @@ func TestLibraryHTTPExportRoundTrip(t *testing.T) {
 						}))
 					}
 				}
-				server := exportHTTPServer(t, apis.New(source, nil).Uploader(), http2)
+				server := exportHTTPServer(t, apis.New(source, nil, nil).Uploader(), http2)
 				response, err := server.Client().Get(server.URL + "/library/_export")
 				require.NoError(t, err)
 				defer response.Body.Close()
@@ -124,7 +124,7 @@ func TestLibraryHTTPExportFailureFraming(t *testing.T) {
 
 				// Observe the actual negotiated protocol even when no response headers arrive.
 				protocol := make(chan string, 1)
-				router := apis.New(lib, nil).Uploader()
+				router := apis.New(lib, nil, nil).Uploader()
 				server := exportHTTPServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					protocol <- r.Proto
 					router.ServeHTTP(w, r)
@@ -171,7 +171,7 @@ func TestUploaderRecoveryPreservesFailureFraming(t *testing.T) {
 		for _, started := range []bool{false, true} {
 			t.Run(fmt.Sprintf("http2=%t/started=%t", http2, started), func(t *testing.T) {
 				// Cover unexpected panics separately from the deliberate export abort sentinel.
-				router := apis.New(nil, nil).Uploader()
+				router := apis.New(nil, nil, nil).Uploader()
 				router.GET("/panic", func(ctx *gin.Context) {
 					ctx.Header("Content-Disposition", "attachment")
 					if started {
@@ -231,7 +231,7 @@ func TestLibraryHTTPExportHTTP10Stream(t *testing.T) {
 					tx.AddError(errors.New("injected export failure"))
 				}
 			}))
-			server := exportHTTPServer(t, apis.New(lib, nil).Uploader(), false)
+			server := exportHTTPServer(t, apis.New(lib, nil, nil).Uploader(), false)
 			c, err := net.DialTimeout("tcp", server.Listener.Addr().String(), 5*time.Second)
 			require.NoError(t, err)
 			defer c.Close()

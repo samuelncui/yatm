@@ -15,7 +15,7 @@ func TestRestoreEstimateResolvesDefaultLibraryScope(t *testing.T) {
 	exe, lib, db := setupTestExecutorWithLibraryDB(t)
 	file := &library.File{Name: "saved.txt", Kind: entity.FileKind_FILE_KIND_REGULAR}
 	require.NoError(t, lib.SaveFile(ctx, file))
-	require.NoError(t, db.Create(&library.FileVersion{FileID: file.ID, Signature: []byte("saved"), Size: 5}).Error)
+	require.NoError(t, db.Create(&library.FileVersion{FileID: file.ID, Signature: testSignature(contentHash("saved"), 5), Size: 5}).Error)
 	selection := &entity.FileSelection{Target: &entity.FileSelection_Library{Library: &entity.LibrarySelection{FileId: file.ID}}, Scope: entity.FileScope_FILE_SCOPE_DEFAULT}
 
 	// The estimate freezes the scope and reports the saved version without a copy.

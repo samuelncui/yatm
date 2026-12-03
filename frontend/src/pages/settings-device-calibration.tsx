@@ -4,7 +4,7 @@ import { useNavigate } from "react-router";
 import { Alert, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, FormControlLabel, TextField } from "@mui/material";
 
 import { calibrationJobCli } from "@/api";
-import { CalibrationJobSpec } from "@/entity";
+import { CalibrationJobSpec, MediaKind } from "@/entity";
 import { ActionRow } from "@/components/action-row";
 import { Feedback } from "@/components/feedback";
 import { MediaInspectResult, useMediaInspect } from "@/components/media-inspect";
@@ -44,11 +44,11 @@ const CalibrationDialog = ({ device, onClose }: { device: string; onClose: () =>
   const check = () => {
     setConfirmation("");
     setAcknowledged(false);
-    void inspect({ oneofKind: "tape", tape: { device } });
+    void inspect(MediaKind.TAPE, device);
   };
   // Passive identification of the loaded cartridge, as the read and write dialogs do on opening.
   useEffect(() => {
-    void inspect({ oneofKind: "tape", tape: { device } });
+    void inspect(MediaKind.TAPE, device);
   }, [device, inspect]);
 
   const identity = inspection.reply?.identity ?? "";

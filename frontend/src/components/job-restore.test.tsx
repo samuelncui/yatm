@@ -13,7 +13,6 @@ import {
   JobStatus,
   Media,
   MediaKind,
-  TapeMediaProfile,
   Progress,
   RestoreCandidate,
   RestoreItem,
@@ -69,6 +68,7 @@ vi.mock("react-router", () => ({
 }));
 
 import { RestoreCard } from "@/components/job-restore";
+import { tapeProfile } from "@/test/media-profile";
 
 const call = <T,>(response: T) => ({ response: Promise.resolve(response) });
 
@@ -167,7 +167,7 @@ describe("RestoreCard", () => {
       kind: MediaKind.TAPE,
       identity: "TST875",
       name: "Required Tape",
-      profile: { kind: { oneofKind: "tape", tape: TapeMediaProfile.create({ format: "ltfs_v0" }) } },
+      profile: { kind: { oneofKind: "tape", tape: tapeProfile("ltfs_v1") } },
     });
     let finish!: (value: { media: RestoreMedia[]; hasMore: boolean }) => void;
     getProgress.mockReturnValue(call({ progress: Progress.create({ totalFileCount: 1n, totalBytes: 10n }) }));
@@ -190,7 +190,7 @@ describe("RestoreCard", () => {
     expect(mediaInspect).toHaveBeenCalledOnce();
     expect(restoreMedia).toHaveBeenCalledWith({
       id: 20n,
-      target: { backend: { oneofKind: "tape", tape: { device: "/dev/nst0" } }, expectedMediaId: 9n, expectedIdentity: "TST875" },
+      target: expect.objectContaining({ kind: MediaKind.TAPE, device: "/dev/nst0", expectedMediaId: 0n, expectedIdentity: "" }),
     });
   });
 
@@ -201,7 +201,7 @@ describe("RestoreCard", () => {
       kind: MediaKind.TAPE,
       identity: "TST875",
       name: "Required Tape",
-      profile: { kind: { oneofKind: "tape", tape: TapeMediaProfile.create({ format: "ltfs_v0" }) } },
+      profile: { kind: { oneofKind: "tape", tape: tapeProfile("ltfs_v1") } },
     });
     getProgress.mockReturnValue(call({ progress: Progress.create({ totalFileCount: 1n, totalBytes: 10n }) }));
     listMedia.mockReturnValue(call({ media: [pending], hasMore: false }));
@@ -224,12 +224,13 @@ describe("RestoreCard", () => {
     await userEvent.click(submit);
 
     expect(mediaInspect).toHaveBeenCalledWith({
-      target: { oneofKind: "tape", tape: { device: "/dev/nst0" } },
+      kind: MediaKind.TAPE,
+      device: "/dev/nst0",
       identity: undefined,
     });
     expect(restoreMedia).toHaveBeenCalledWith({
       id: 20n,
-      target: { backend: { oneofKind: "tape", tape: { device: "/dev/nst0" } }, expectedMediaId: 9n, expectedIdentity: "TST875" },
+      target: expect.objectContaining({ kind: MediaKind.TAPE, device: "/dev/nst0", expectedMediaId: 0n, expectedIdentity: "" }),
     });
   });
 });

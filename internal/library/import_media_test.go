@@ -16,15 +16,15 @@ func TestMediaOnlyImportRejectsRebindingRetainedPositions(t *testing.T) {
 	ctx := context.Background()
 	target := newJSONLTestLibrary(t)
 	_, err := target.CreateMedia(ctx, &Media{ID: 1, Kind: entity.MediaKind_MEDIA_KIND_TAPE,
-		Identity: "ORIGINAL", Profile: (&entity.TapeMediaProfile{Format: TapeFormatLTFSV1}).Pack()})
+		Identity: "ORIGINAL", Profile: entity.NewTapeProfile(nil, "")})
 	require.NoError(t, err)
 	require.NoError(t, target.db.Create(&Position{ID: 1, MediaID: 1, Path: "saved.txt",
-		Signature: []byte("saved-content"), Hash: bytes.Repeat([]byte{1}, 32), Size: 10, Mode: 0o644}).Error)
+		Signature: []byte("saved-content"), FileDetail: &entity.PositionFile{Mode: 0o644}, Size: 10}).Error)
 
 	// A valid Media-only snapshot from another catalog happens to reuse that numeric ID.
 	source := newJSONLTestLibrary(t)
 	_, err = source.CreateMedia(ctx, &Media{ID: 1, Kind: entity.MediaKind_MEDIA_KIND_TAPE,
-		Identity: "DIFFERENT", Profile: (&entity.TapeMediaProfile{Format: TapeFormatLTFSV1}).Pack()})
+		Identity: "DIFFERENT", Profile: entity.NewTapeProfile(nil, "")})
 	require.NoError(t, err)
 	var snapshot bytes.Buffer
 	require.NoError(t, source.Export(ctx, &snapshot, []entity.LibraryEntityType{entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_MEDIA}))
@@ -48,13 +48,15 @@ func TestMediaOnlyImportValidatesAllRetainedOwners(t *testing.T) {
 		wantConflict bool
 	}{
 		{name: "metadata refresh", change: func(value *Media) { value.Name, value.CapacityBytes = "Updated", 2048 }},
-		{name: "profile changes", change: func(value *Media) { value.Profile = (&entity.TapeMediaProfile{Format: TapeFormatLTFSV0}).Pack() }, wantConflict: true},
+		{name: "profile changes", change: func(value *Media) {
+			value.Profile = entity.NewTapeProfile(entity.NewTarFormat(entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE, 4096), "")
+		}, wantConflict: true},
 		{name: "identity changes", change: func(value *Media) { value.Identity = "DIFFERENT" }, wantConflict: true},
 		{name: "owner moves to another ID", change: func(value *Media) { value.ID += 1000 }, wantConflict: true},
 		{name: "owner omitted", omitLast: true, wantConflict: true},
 		{name: "Media kind changes", change: func(value *Media) {
 			value.Kind, value.Identity = entity.MediaKind_MEDIA_KIND_VOLUME, "c22e342a-e679-47e8-a48a-b250e4e96661"
-			value.Profile = (&entity.VolumeMediaProfile{Type: entity.VolumeType_VOLUME_TYPE_HDD}).Pack()
+			value.Profile = entity.NewVolumeProfile("", false)
 		}, wantConflict: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -65,7 +67,7 @@ func TestMediaOnlyImportValidatesAllRetainedOwners(t *testing.T) {
 			require.NoError(t, source.SaveFile(ctx, &File{ID: 1, Name: "replacement"}))
 			for index := 1; index <= batchSize+1; index++ {
 				owner := &Media{ID: int64(index), Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: fmt.Sprintf("TAPE%03d", index),
-					Profile: (&entity.TapeMediaProfile{Format: TapeFormatLTFSV1}).Pack()}
+					Profile: entity.NewTapeProfile(nil, "")}
 				_, err := target.CreateMedia(ctx, owner)
 				require.NoError(t, err)
 				require.NoError(t, target.db.Create(&Position{ID: int64(index), MediaID: owner.ID, Path: "saved.txt"}).Error)
@@ -91,7 +93,7 @@ func TestMediaOnlyImportValidatesAllRetainedOwners(t *testing.T) {
 				owner, err := target.GetMedia(ctx, int64(batchSize+1))
 				require.NoError(t, err)
 				require.Equal(t, fmt.Sprintf("TAPE%03d", batchSize+1), owner.Identity)
-				require.Equal(t, TapeFormatLTFSV1, owner.Profile.GetTape().Format)
+				require.NotNil(t, owner.Profile.GetTape().GetLtfs())
 				return
 			}
 			require.NoError(t, err)
@@ -123,7 +125,7 @@ func TestLegacyTapeOnlyImportPreservesRetainedOwners(t *testing.T) {
 			ctx := context.Background()
 			lib := newJSONLTestLibrary(t)
 			_, err := lib.CreateMedia(ctx, &Media{ID: 1, Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: "ORIGINAL",
-				Profile: (&entity.TapeMediaProfile{Format: TapeFormatLTFSV0}).Pack()})
+				Profile: entity.NewTapeProfile(nil, "")})
 			require.NoError(t, err)
 			require.NoError(t, lib.db.Create(&Position{ID: 1, MediaID: 1, Path: "saved.txt"}).Error)
 			tape := &legacyLibraryTape{ID: 1, Barcode: "ORIGINAL"}
@@ -141,7 +143,7 @@ func TestLegacyTapeOnlyImportPreservesRetainedOwners(t *testing.T) {
 			owner, err := lib.GetMedia(ctx, 1)
 			require.NoError(t, err)
 			require.Equal(t, "ORIGINAL", owner.Identity)
-			require.Empty(t, owner.Profile.GetTape().Encryption)
+			require.Empty(t, owner.Profile.GetTape().EncryptionKey)
 			if !test.fail {
 				require.Equal(t, "Updated", owner.Name)
 			}

@@ -59,12 +59,6 @@ type IdenticalMember struct {
 	Evidence []IdenticalEvidence
 }
 
-// IdenticalGroupPage is ordered by the smallest File ID in each component.
-type IdenticalGroupPage struct {
-	Groups     []IdenticalGroup
-	NextCursor string
-}
-
 // IdenticalMemberPage is ordered by File ID within a complete component.
 type IdenticalMemberPage struct {
 	Members    []IdenticalMember
@@ -234,50 +228,6 @@ func (s *IdenticalSnapshot) groupID(id string) (int64, error) {
 		return 0, fmt.Errorf("invalid identical group ID")
 	}
 	return n, nil
-}
-
-// Groups returns a bounded page of complete group summaries.
-func (s *IdenticalSnapshot) Groups(cursor string, limit int64) (IdenticalGroupPage, error) {
-	// Bind stable cursors to the canonical requested scope.
-	page := IdenticalGroupPage{}
-	count, err := normalizeFileSearchLimit(limit)
-	if err != nil {
-		return page, err
-	}
-	_, after, _, err := decodePageCursor(cursor, identicalGroupCursorKind, s.scope+"\x00"+s.Revision)
-	if err != nil {
-		return page, err
-	}
-	if s.componentOnly {
-		if s.componentGroup == nil {
-			return page, nil
-		}
-		id, _ := s.groupID(s.componentGroup.ID)
-		if id > after {
-			page.Groups = append(page.Groups, *s.componentGroup)
-		}
-		return page, nil
-	}
-	var rows []identicalGroupIndex
-	if err := s.db.Model(&identicalGroupIndex{}).
-		Where("component > ?", after).
-		Order("component").
-		Limit(count + 1).
-		Find(&rows).Error; err != nil {
-		return page, err
-	}
-	more := len(rows) > count
-	if more {
-		rows = rows[:count]
-	}
-	for _, row := range rows {
-		id := strconv.FormatInt(row.Component, 10)
-		page.Groups = append(page.Groups, IdenticalGroup{ID: id, Name: row.Name, Count: row.Count, Fingerprint: row.Fingerprint})
-	}
-	if more {
-		page.NextCursor = encodePageCursor(identicalGroupCursorKind, s.scope+"\x00"+s.Revision, "", rows[len(rows)-1].Component)
-	}
-	return page, nil
 }
 
 func (s *IdenticalSnapshot) fingerprint(id int64) (string, error) {

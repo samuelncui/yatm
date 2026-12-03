@@ -130,9 +130,22 @@ func TestWireMappingCoversEverySetValue(t *testing.T) {
 			t.Errorf("ParseAlgorithm(%q) = %q, %v", want, got, ok)
 		}
 	}
+	for wire, want := range map[entity.CompressionLevel]Level{
+		entity.CompressionLevel_COMPRESSION_LEVEL_FASTEST: LevelFastest,
+		entity.CompressionLevel_COMPRESSION_LEVEL_DEFAULT: LevelDefault,
+		entity.CompressionLevel_COMPRESSION_LEVEL_BETTER:  LevelBetter,
+		entity.CompressionLevel_COMPRESSION_LEVEL_BEST:    LevelBest,
+	} {
+		if got, ok := LevelOf(wire); !ok || got != want {
+			t.Errorf("LevelOf(%v) = %d, %v", wire, got, ok)
+		}
+	}
 	for _, name := range []string{"", "ZSTD", "zst", "gzip"} {
 		if _, ok := ParseAlgorithm(name); ok {
 			t.Errorf("ParseAlgorithm(%q) must state no algorithm", name)
 		}
+	}
+	if _, ok := LevelOf(entity.CompressionLevel_COMPRESSION_LEVEL_UNSPECIFIED); ok {
+		t.Error("an unspecified level must not map")
 	}
 }

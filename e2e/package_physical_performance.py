@@ -114,7 +114,7 @@ class PerformanceCases(PhysicalCases):
         self.settled(job, timeout=14400)
         self.ejected()
         media = self.media(self.barcode)
-        encryption = self.saved_media(media["id"], self.barcode)["profile"]["tape"]["encryption"]
+        encryption = self.saved_media(media["id"], self.barcode)["profile"]["tape"]["encryption_key"]
         self.save(media_id=str(media["id"]), encryption_sha256=hashlib.sha256(encryption.encode()).hexdigest())
         items = self.archive_items(job)
         self.check_fixture(items, "dataset")

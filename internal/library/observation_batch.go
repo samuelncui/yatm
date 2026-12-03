@@ -1,7 +1,6 @@
 package library
 
 import (
-	"bytes"
 	"fmt"
 	"io/fs"
 
@@ -98,29 +97,18 @@ func (b *observationBatch) admit(tx *gorm.DB, location *Location, p *ObservedEnt
 	// Missing or differently scoped evidence retains content; contradictory native evidence invalidates it.
 	unchanged := previous.Size == p.Size && previous.Mode == p.Mode && previous.MtimeNS == p.MtimeNS &&
 		!NativeReplaced(b.tracking[previous.FileID], p.TrackingKeys)
-	if len(p.Signature) == 0 && len(p.Hash) == 0 && unchanged {
-		p.Signature, p.Hash = previous.Signature, previous.Hash
-	}
-
-	// Learning a hash for unchanged content enriches its existing opaque identity.
-	if unchanged && len(previous.Hash) == 0 && len(previous.Signature) > 0 && len(p.Hash) > 0 {
-		derived, err := NewFileSignature(p.Hash, p.Size)
-		if err != nil {
-			return nil, err
-		}
-		if len(p.Signature) == 0 || bytes.Equal(p.Signature, derived) {
-			p.Signature = previous.Signature
-		}
+	if len(p.Signature) == 0 && unchanged {
+		p.Signature = previous.Signature
 	}
 
 	// Original and tracking changes settle together in the caller's transaction.
 	original := &FileLocation{FileID: p.FileID, LocationID: location.ID, Path: p.Path, Size: p.Size, Mode: p.Mode,
-		MtimeNS: p.MtimeNS, Hash: p.Hash, Signature: p.Signature}
+		MtimeNS: p.MtimeNS, Signature: p.Signature}
 	if err := tx.Save(original).Error; err != nil {
 		return nil, err
 	}
 	if p.TrackingKeys != nil {
-		if err := replaceTrackingKeys(tx, p.FileID, location.ID, p.TrackingKeys); err != nil {
+		if err := replaceTrackingKeys(tx, p.FileID, p.TrackingKeys); err != nil {
 			return nil, err
 		}
 		b.tracking[p.FileID] = p.TrackingKeys

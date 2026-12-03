@@ -73,12 +73,12 @@ func (s *service) Create(ctx context.Context, req *entity.CreateArchiveJobReques
 	// Create the common Job record and the complete Archive schema together.
 	config := &Config{ID: 1, Spec: req.Spec}
 	if policy != entity.PreviewPolicy_PREVIEW_POLICY_NONE {
-		config.Preview = &entity.ScanJobSpec{SignaturePolicy: entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY,
+		config.CompanionPreview = &entity.ArchiveCompanionPreview{Spec: &entity.ScanJobSpec{SignaturePolicy: entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY,
 			ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_REPORT_ONLY, PreviewPolicy: policy,
 			// The companion Scan follows the Archive's signature cache choice.
-			WriteSignatureCache: req.Spec.WriteSignatureCache}
+			WriteSignatureCache: req.Spec.WriteSignatureCache}}
 		if req.ForceRehash {
-			config.Preview.SignaturePolicy = entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ
+			config.CompanionPreview.Spec.SignaturePolicy = entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ
 		}
 	}
 	job, err := s.exe.CreateJob(ctx, entity.JobKind_JOB_KIND_ARCHIVE, req.Priority, func(db *gorm.DB) error {
@@ -97,16 +97,14 @@ func (s *service) Create(ctx context.Context, req *entity.CreateArchiveJobReques
 }
 
 func (s *service) WriteMedia(ctx context.Context, req *entity.WriteArchiveMediaRequest) (*entity.WriteArchiveMediaResponse, error) {
-	if req == nil || req.Target == nil {
-		return nil, fmt.Errorf("archive Media target is missing")
+	target, err := executor.CheckWriteTarget(req.GetTarget())
+	if err != nil {
+		return nil, err
 	}
+	req = &entity.WriteArchiveMediaRequest{Id: req.Id, Target: target}
 
 	// Start one asynchronous Archive Media attempt through the common executor lifecycle.
-	if err := s.exe.StartJob(ctx, req.Id, entity.JobKind_JOB_KIND_ARCHIVE, func(runCtx context.Context, value executor.Runner) error {
-		runner, err := archiveRunner(value)
-		if err != nil {
-			return err
-		}
+	if err := executor.StartJob(ctx, s.exe, req.Id, entity.JobKind_JOB_KIND_ARCHIVE, func(runCtx context.Context, runner *jobArchiveRunner) error {
 		return runner.writeMedia(runCtx, req)
 	}); err != nil {
 		return nil, err
@@ -122,7 +120,7 @@ func (s *service) GetProgress(ctx context.Context, req *entity.GetArchiveJobProg
 		if err := runner.db.WithContext(ctx).First(&config, 1).Error; err != nil {
 			return err
 		}
-		reply = &entity.GetArchiveJobProgressResponse{Progress: runner.progressSnapshot(), PreviewJobId: config.PreviewJobID, PreviewError: config.PreviewError}
+		reply = &entity.GetArchiveJobProgressResponse{Progress: runner.progressSnapshot(), PreviewJobId: config.CompanionPreview.GetJobId(), PreviewError: config.CompanionPreview.GetError()}
 		if config.Spec.TargetMediaCount != nil {
 			reply.SkippedTargetReachedCount, reply.SkippedAlreadyOnMediaCount = &config.SkippedTargetReached, &config.SkippedAlreadyOnMedia
 		}
@@ -156,19 +154,5 @@ func validateTargetMediaCount(target *uint32) error {
 }
 
 func (s *service) useRunner(ctx context.Context, id int64, use func(*jobArchiveRunner) error) error {
-	return s.exe.UseJobRunner(ctx, id, entity.JobKind_JOB_KIND_ARCHIVE, func(value executor.Runner) error {
-		runner, err := archiveRunner(value)
-		if err != nil {
-			return err
-		}
-		return use(runner)
-	})
-}
-
-func archiveRunner(value executor.Runner) (*jobArchiveRunner, error) {
-	runner, ok := value.(*jobArchiveRunner)
-	if !ok {
-		return nil, fmt.Errorf("unexpected archive runner, type=%T", value)
-	}
-	return runner, nil
+	return executor.UseJobRunner(ctx, s.exe, id, entity.JobKind_JOB_KIND_ARCHIVE, use)
 }

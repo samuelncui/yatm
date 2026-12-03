@@ -9,108 +9,345 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
-func TestApplyScanUpdatesPhysicalPositionsAtomically(t *testing.T) {
+// scanApplications yields fixed applications in the two passes ApplyScan reads.
+func scanApplications(applications ...*ScanApplication) ScanApplications {
+	return func(_ context.Context, additions bool, yield func(*ScanApplication) error) error {
+		for _, application := range applications {
+			if (application.Action == ScanAdd) != additions {
+				continue
+			}
+			if err := yield(application); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
+// positionIDs maps each regular path of a Media to its Position ID.
+func positionIDs(t *testing.T, lib *Library, mediaID int64) map[string]int64 {
+	t.Helper()
+	var positions []*Position
+	require.NoError(t, lib.db.Where("media_id = ? AND is_dir = ?", mediaID, false).Find(&positions).Error)
+	ids := make(map[string]int64, len(positions))
+	for _, position := range positions {
+		ids[position.Path] = position.ID
+	}
+	return ids
+}
+
+func scanEntry(path string, size int64, mode fs.FileMode, mtime time.Time, content []byte) *entity.ScanEntry {
+	hash := sha256.Sum256(content)
+	signature, _ := entity.NewFileSignature(hash[:], size)
+	return &entity.ScanEntry{Path: path, SizeBytes: size, Mode: uint32(mode), MtimeNs: mtime.UnixNano(), Signature: signature}
+}
+
+func TestApplyScanAppliesDecidedChangesAtomically(t *testing.T) {
 	ctx := context.Background()
 	db, lib := newTestLibrary(t)
 	modified := time.Unix(10, 0)
 	oldChanged := sha256.Sum256([]byte("old changed"))
 	removed := sha256.Sum256([]byte("removed"))
 	stable := sha256.Sum256([]byte("stable"))
+	moved := sha256.Sum256([]byte("moved"))
 
 	// Publish the existing Volume checkpoint and materialize its logical Files.
 	media, err := lib.CommitMedia(ctx, &Media{
 		Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: "11111111-1111-1111-1111-111111111111", Name: "Volume",
-		Profile: (&entity.VolumeMediaProfile{Type: entity.VolumeType_VOLUME_TYPE_HDD}).Pack(),
-	}, func(_ context.Context, yield func(*MediaFile) error) error {
-		for _, file := range []*MediaFile{
-			{Path: "changed.txt", Size: 11, Mode: 0o644, ModTime: modified, Hash: oldChanged[:]},
-			{Path: "removed.txt", Size: 7, Mode: 0o644, ModTime: modified, Hash: removed[:]},
-			{Path: "stable.txt", Size: 6, Mode: 0o644, ModTime: modified, Hash: stable[:]},
-		} {
-			if err := yield(file); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+		Profile: entity.NewVolumeProfile("", false),
+	}, mediaFileSource(
+		&MediaFile{Path: "changed.txt", Size: 11, Mode: 0o644, ModTime: modified, Hash: oldChanged[:]},
+		&MediaFile{Path: "moved.txt", Size: 5, Mode: 0o644, ModTime: modified, Hash: moved[:]},
+		&MediaFile{Path: "removed.txt", Size: 7, Mode: 0o644, ModTime: modified, Hash: removed[:]},
+		&MediaFile{Path: "stable.txt", Size: 6, Mode: 0o644, ModTime: modified, Hash: stable[:]},
+	))
 	require.NoError(t, err)
 	var archived []int64
 	require.NoError(t, lib.db.Model(ModelPosition).Where("is_dir = ? AND signature IS NOT NULL", false).Order("id").Pluck("id", &archived).Error)
 	_, err = lib.ImportArchivePositions(ctx, archived)
 	require.NoError(t, err)
-	oldFile, err := lib.GetByPath(ctx, Root.ID, "Unforged/Volume/changed.txt")
+	oldFile, err := lib.GetByPath(ctx, Root.ID, "Unforged/"+media.Identity+"/changed.txt")
 	require.NoError(t, err)
+	ids := positionIDs(t, lib, media.ID)
 
-	// Apply one added, changed, and removed path while leaving the absent stable path untouched.
-	added := sha256.Sum256([]byte("added"))
-	changed := sha256.Sum256([]byte("new changed"))
-	applied, err := lib.ApplyScan(ctx, media.ID, func(_ context.Context, yield func(*entity.ScanEntry) error) error {
-		for _, entry := range []*entity.ScanEntry{
-			{Path: "added.txt", Change: entity.ScanChange_SCAN_CHANGE_ADDED, SizeBytes: 5, Mode: uint32(fs.FileMode(0o644)), MtimeNs: modified.UnixNano(), Sha256: added[:]},
-			{Path: "changed.txt", Change: entity.ScanChange_SCAN_CHANGE_CHANGED, SizeBytes: 11, Mode: uint32(fs.FileMode(0o600)), MtimeNs: modified.Add(time.Second).UnixNano(), Sha256: changed[:]},
-			{Path: "removed.txt", Change: entity.ScanChange_SCAN_CHANGE_REMOVED},
-		} {
-			if err := yield(entry); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	// Add a path, replace changed content, remove a vanished copy, mark a copy damaged and move one;
+	// the moved copy's old path takes a new copy in the additions pass.
+	applied, err := lib.ApplyScan(ctx, media.ID, 7, scanApplications(
+		&ScanApplication{Action: ScanAdd, Entry: scanEntry("added.txt", 5, 0o644, modified, []byte("added"))},
+		&ScanApplication{Action: ScanReplace, PositionID: ids["changed.txt"], Entry: scanEntry("changed.txt", 11, 0o600, modified.Add(time.Second), []byte("new changed"))},
+		&ScanApplication{Action: ScanRemove, PositionID: ids["removed.txt"]},
+		&ScanApplication{Action: ScanCheck, PositionID: ids["stable.txt"], Health: entity.PositionHealth_POSITION_HEALTH_DAMAGED},
+		&ScanApplication{Action: ScanMove, PositionID: ids["moved.txt"], Entry: scanEntry("dir/moved.txt", 5, 0o644, modified, []byte("moved"))},
+		&ScanApplication{Action: ScanAdd, Entry: scanEntry("moved.txt", 3, 0o644, modified, []byte("new"))},
+	))
 	require.NoError(t, err)
-	require.Equal(t, int64(22), applied.WrittenBytes)
+	require.Equal(t, int64(5+11+3+5+6), applied.WrittenBytes)
 
 	// Scan changes inventory only; saved File history and organization remain unchanged.
 	var positions []*Position
 	require.NoError(t, db.Where("media_id = ? AND is_dir = ?", media.ID, false).Order("path").Find(&positions).Error)
-	require.Equal(t, []string{"added.txt", "changed.txt", "stable.txt"}, []string{
-		positions[0].Path, positions[1].Path, positions[2].Path,
-	})
-	require.Equal(t, changed[:], positions[1].Hash)
-	require.Empty(t, positions[1].StorageOrder)
-	newFile, err := lib.GetByPath(ctx, Root.ID, "Unforged/Volume/changed.txt")
+	byPath := make(map[string]*Position, len(positions))
+	for _, position := range positions {
+		byPath[position.Path] = position
+	}
+	require.Len(t, byPath, 5)
+	changed := sha256.Sum256([]byte("new changed"))
+	require.Equal(t, changed[:], contentHash(byPath["changed.txt"].Signature))
+	require.Equal(t, uint32(0o600), byPath["changed.txt"].FileDetail.GetMode())
+	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_HEALTHY, byPath["changed.txt"].HealthStatus)
+	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_DAMAGED, byPath["stable.txt"].HealthStatus)
+	require.Equal(t, int64(7), byPath["stable.txt"].HealthDetail.GetJobId())
+	require.Equal(t, stable[:], contentHash(byPath["stable.txt"].Signature), "health never rewrites recorded content")
+	require.Equal(t, ids["moved.txt"], byPath["dir/moved.txt"].ID, "a move keeps the copy's record")
+	require.Equal(t, "dir/", byPath["dir/moved.txt"].ParentPath)
+	require.NotEqual(t, ids["moved.txt"], byPath["moved.txt"].ID)
+	newFile, err := lib.GetByPath(ctx, Root.ID, "Unforged/"+media.Identity+"/changed.txt")
 	require.NoError(t, err)
 	require.Equal(t, oldFile.ID, newFile.ID)
 	require.Equal(t, oldFile.Hash, newFile.Hash)
-	preserved, err := lib.GetFile(ctx, oldFile.ID)
-	require.NoError(t, err)
-	parents, err := lib.ReadFileAncestors(ctx, preserved.ID)
-	require.NoError(t, err)
-	require.NotEqual(t, int64(TrashFileID), parents[0].ID)
-	copies, _, err := lib.ListContentCopies(ctx, oldFile.Signature, 0, 10)
-	require.NoError(t, err)
-	require.Empty(t, copies)
+	var directories int64
+	require.NoError(t, db.Model(ModelPosition).Where("media_id = ? AND is_dir = ? AND path = ?", media.ID, true, "dir/").Count(&directories).Error)
+	require.Equal(t, int64(1), directories, "the directory index follows the moved copy")
 }
 
-func TestApplyScanRollsBackInvalidDiff(t *testing.T) {
+func TestApplyScanKeepsRecordsWithTheObservedPlacement(t *testing.T) {
+	ctx := context.Background()
+	_, lib := newTestLibrary(t)
+	media, err := lib.CommitMedia(ctx, &Media{
+		Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: "33333333-3333-3333-3333-333333333333",
+		Profile: entity.NewVolumeProfile("", false),
+	}, mediaFileSource(
+		&MediaFile{Path: "changed.txt", Size: 8, StoredSize: proto.Int64(3), Mode: 0o644, StorageMetadata: &entity.StorageMetadata{Compression: "zstd"}},
+		&MediaFile{Path: "kept.txt", Size: 10, StoredSize: proto.Int64(4), Mode: 0o644, StorageMetadata: &entity.StorageMetadata{Compression: "zstd"}},
+		&MediaFile{Path: "recompressed.txt", Size: 10, StoredSize: proto.Int64(4), Mode: 0o644, StorageMetadata: &entity.StorageMetadata{Compression: "zstd"}},
+		&MediaFile{Path: "touched.txt", Size: 1, Mode: 0o644},
+	))
+	require.NoError(t, err)
+	ids := positionIDs(t, lib, media.ID)
+
+	// Applied entries take their observed stored sizes, including none; a kept record takes the
+	// placement the read observed, and a metadata update the observed mode and mtime.
+	mode := uint32(fs.FileMode(0o644))
+	added := &entity.ScanEntry{Path: "added.txt", SizeBytes: 5, StoredSizeBytes: proto.Int64(2), Mode: mode,
+		Storage: &entity.StoragePosition{Metadata: &entity.StorageMetadata{Compression: "zstd"}}}
+	recompressed := &entity.ScanEntry{Path: "recompressed.txt", SizeBytes: 10, StoredSizeBytes: proto.Int64(6), Mode: mode,
+		Storage: &entity.StoragePosition{Metadata: &entity.StorageMetadata{Compression: "lz4"}}}
+	applied, err := lib.ApplyScan(ctx, media.ID, 1, scanApplications(
+		&ScanApplication{Action: ScanAdd, Entry: added},
+		&ScanApplication{Action: ScanReplace, PositionID: ids["changed.txt"], Entry: &entity.ScanEntry{Path: "changed.txt", SizeBytes: 9, Mode: mode}},
+		&ScanApplication{Action: ScanCheck, PositionID: ids["kept.txt"]},
+		&ScanApplication{Action: ScanCheck, PositionID: ids["recompressed.txt"], Entry: recompressed, Health: entity.PositionHealth_POSITION_HEALTH_HEALTHY},
+		&ScanApplication{Action: ScanUpdate, PositionID: ids["touched.txt"], Entry: &entity.ScanEntry{Path: "touched.txt", SizeBytes: 1, Mode: uint32(fs.FileMode(0o600)), MtimeNs: 42}},
+	))
+	require.NoError(t, err)
+	require.Equal(t, int64(2+9+4+6+1), applied.WrittenBytes)
+	positions, _, err := lib.ListPositionsPage(ctx, media.ID, "", "", 10)
+	require.NoError(t, err)
+	byPath := make(map[string]*Position, len(positions))
+	for _, position := range positions {
+		byPath[position.Path] = position
+	}
+	require.Equal(t, proto.Int64(2), byPath["added.txt"].StoredSize)
+	require.Nil(t, byPath["changed.txt"].StoredSize)
+	require.Equal(t, proto.Int64(4), byPath["kept.txt"].StoredSize)
+	require.Equal(t, proto.Int64(6), byPath["recompressed.txt"].StoredSize)
+	require.Equal(t, "lz4", byPath["recompressed.txt"].StorageMetadata.GetCompression())
+	require.Equal(t, uint32(0o600), byPath["touched.txt"].FileDetail.GetMode())
+	require.Equal(t, int64(42), byPath["touched.txt"].FileDetail.GetMtimeNs())
+}
+
+func TestApplyScanKeepsRecordedLTFSExtentsWhenTheReadObservedNone(t *testing.T) {
+	ctx := context.Background()
+	_, lib := newTestLibrary(t)
+	extents := func(block uint64) *entity.StorageMetadata {
+		return (&entity.LtfsMetadata{Extents: []*entity.LtfsExtent{{Partition: "b", StartBlock: block, ByteCount: 10}}}).Pack()
+	}
+	compressed := extents(30)
+	compressed.Compression = "zstd"
+	old := sha256.Sum256([]byte("old"))
+	media, err := lib.CommitMedia(ctx, &Media{
+		Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: "LTF001",
+		Profile: entity.NewTapeProfile(nil, ""),
+	}, mediaFileSource(
+		&MediaFile{Path: "blank.txt", Size: 10, Mode: 0o644, StorageMetadata: extents(50)},
+		&MediaFile{Path: "changed.txt", Size: 3, Mode: 0o644, Hash: old[:], StorageMetadata: extents(60)},
+		&MediaFile{Path: "checked.txt", Size: 10, Mode: 0o644, StorageMetadata: extents(10)},
+		&MediaFile{Path: "moved.txt", Size: 10, Mode: 0o644, StorageMetadata: extents(40)},
+		&MediaFile{Path: "notes.txt.yatm.zst", Size: 20, StoredSize: proto.Int64(10), Mode: 0o644, StorageMetadata: compressed},
+		&MediaFile{Path: "touched.txt", Size: 10, Mode: 0o644, StorageMetadata: extents(20)},
+	))
+	require.NoError(t, err)
+	ids := positionIDs(t, lib, media.ID)
+
+	// A mounted LTFS observes no extents: unchanged copies keep theirs, and a moved copy takes none.
+	mode := uint32(fs.FileMode(0o644))
+	_, err = lib.ApplyScan(ctx, media.ID, 1, scanApplications(
+		&ScanApplication{Action: ScanCheck, PositionID: ids["checked.txt"], Entry: &entity.ScanEntry{Path: "checked.txt", SizeBytes: 10, Mode: mode,
+			Storage: &entity.StoragePosition{Order: []byte{1}}}, Health: entity.PositionHealth_POSITION_HEALTH_HEALTHY},
+		&ScanApplication{Action: ScanUpdate, PositionID: ids["touched.txt"], Entry: &entity.ScanEntry{Path: "touched.txt", SizeBytes: 10,
+			Mode: uint32(fs.FileMode(0o600)), MtimeNs: 7}},
+		&ScanApplication{Action: ScanCheck, PositionID: ids["notes.txt.yatm.zst"], Entry: &entity.ScanEntry{Path: "notes.txt.yatm.zst", SizeBytes: 20,
+			StoredSizeBytes: proto.Int64(10), Mode: mode, Storage: &entity.StoragePosition{Metadata: &entity.StorageMetadata{Compression: "zstd"}}}},
+		&ScanApplication{Action: ScanMove, PositionID: ids["moved.txt"], Entry: &entity.ScanEntry{Path: "elsewhere.txt", SizeBytes: 10, Mode: mode}},
+		// A copy recorded without content takes the content read and keeps its extents; changed content takes none.
+		&ScanApplication{Action: ScanReplace, PositionID: ids["blank.txt"], Entry: scanEntry("blank.txt", 10, 0o644, time.Unix(1, 0), []byte("blank content"))},
+		&ScanApplication{Action: ScanReplace, PositionID: ids["changed.txt"], Entry: scanEntry("changed.txt", 3, 0o644, time.Unix(1, 0), []byte("new"))},
+	))
+	require.NoError(t, err)
+	positions, _, err := lib.ListPositionsPage(ctx, media.ID, "", "", 10)
+	require.NoError(t, err)
+	byPath := make(map[string]*Position, len(positions))
+	for _, position := range positions {
+		byPath[position.Path] = position
+	}
+	require.True(t, proto.Equal(extents(10), byPath["checked.txt"].StorageMetadata))
+	require.True(t, proto.Equal(extents(20), byPath["touched.txt"].StorageMetadata))
+	require.Equal(t, uint32(0o600), byPath["touched.txt"].FileDetail.GetMode())
+	require.True(t, proto.Equal(compressed, byPath["notes.txt.yatm.zst"].StorageMetadata))
+	require.Nil(t, byPath["elsewhere.txt"].StorageMetadata.GetLtfs())
+	require.True(t, proto.Equal(extents(50), byPath["blank.txt"].StorageMetadata))
+	require.NotEmpty(t, byPath["blank.txt"].Signature)
+	require.Nil(t, byPath["changed.txt"].StorageMetadata.GetLtfs())
+}
+
+func TestApplyScanRollsBackInvalidApplication(t *testing.T) {
 	ctx := context.Background()
 	db, lib := newTestLibrary(t)
 	hash := sha256.Sum256([]byte("fixture"))
 	media, err := lib.CommitMedia(ctx, &Media{
 		Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: "22222222-2222-2222-2222-222222222222",
-		Profile: (&entity.VolumeMediaProfile{Type: entity.VolumeType_VOLUME_TYPE_HDD}).Pack(),
-	}, func(_ context.Context, yield func(*MediaFile) error) error {
-		return yield(&MediaFile{Path: "file.txt", Size: 7, Mode: 0o644, Hash: hash[:]})
-	})
+		Profile: entity.NewVolumeProfile("", false),
+	}, mediaFileSource(&MediaFile{Path: "file.txt", Size: 7, Mode: 0o644, Hash: hash[:]}))
 	require.NoError(t, err)
+	ids := positionIDs(t, lib, media.ID)
 
-	// Reject an invalid later entry and roll back the earlier added Position and directory rebuild.
-	_, err = lib.ApplyScan(ctx, media.ID, func(_ context.Context, yield func(*entity.ScanEntry) error) error {
-		if err := yield(&entity.ScanEntry{
-			Path: "added.txt", Change: entity.ScanChange_SCAN_CHANGE_ADDED,
-			SizeBytes: 7, Mode: 0o644, Sha256: hash[:],
-		}); err != nil {
-			return err
-		}
-		return yield(&entity.ScanEntry{
-			Path: "../invalid", Change: entity.ScanChange_SCAN_CHANGE_ADDED,
-			SizeBytes: 7, Mode: 0o644, Sha256: hash[:],
-		})
-	})
+	// Reject an invalid later entry and roll back the earlier changes and directory rebuild.
+	_, err = lib.ApplyScan(ctx, media.ID, 1, scanApplications(
+		&ScanApplication{Action: ScanCheck, PositionID: ids["file.txt"], Health: entity.PositionHealth_POSITION_HEALTH_DAMAGED},
+		&ScanApplication{Action: ScanAdd, Entry: scanEntry("added.txt", 7, 0o644, time.Unix(1, 0), []byte("fixture"))},
+		&ScanApplication{Action: ScanAdd, Entry: scanEntry("../invalid", 7, 0o644, time.Unix(1, 0), []byte("fixture"))},
+	))
 	require.Error(t, err)
+	var positions []*Position
+	require.NoError(t, db.Where("media_id = ? AND is_dir = ?", media.ID, false).Order("path").Find(&positions).Error)
+	require.Len(t, positions, 1)
+	require.Equal(t, "file.txt", positions[0].Path)
+	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_HEALTHY, positions[0].HealthStatus)
+
+	// A Position of another Media and an existing path are refused too.
+	_, err = lib.ApplyScan(ctx, media.ID, 1, scanApplications(&ScanApplication{Action: ScanCheck, PositionID: ids["file.txt"] + 100,
+		Health: entity.PositionHealth_POSITION_HEALTH_DAMAGED}))
+	require.ErrorContains(t, err, "scanned Position is missing")
+	_, err = lib.ApplyScan(ctx, media.ID, 1, scanApplications(&ScanApplication{Action: ScanAdd, Entry: scanEntry("file.txt", 7, 0o644, time.Unix(1, 0), []byte("fixture"))}))
+	require.ErrorContains(t, err, "already exists")
+}
+
+func TestCheckScanSetsAsideTheEntriesApplyingWouldRefuse(t *testing.T) {
+	ctx := context.Background()
+	_, lib := newTestLibrary(t)
+	hash := sha256.Sum256([]byte("fixture"))
+	media, err := lib.CommitMedia(ctx, &Media{
+		Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: "44444444-4444-4444-4444-444444444444",
+		Profile: entity.NewVolumeProfile("", false),
+	}, mediaFileSource(
+		&MediaFile{Path: "gone.txt", Size: 7, Mode: 0o644, Hash: hash[:]},
+		&MediaFile{Path: "held.txt", Size: 7, Mode: 0o644, Hash: hash[:]},
+		&MediaFile{Path: "moved.txt", Size: 7, Mode: 0o644, Hash: hash[:]},
+	))
+	require.NoError(t, err)
+	ids := positionIDs(t, lib, media.ID)
+	entry := func(path string) *entity.ScanEntry {
+		return scanEntry(path, 7, 0o644, time.Unix(1, 0), []byte("fixture"))
+	}
+	source := scanApplications(
+		&ScanApplication{Action: ScanRemove, PositionID: ids["gone.txt"]},
+		&ScanApplication{Action: ScanMove, PositionID: ids["moved.txt"], Entry: entry("moved-to.txt")},
+		&ScanApplication{Action: ScanCheck, PositionID: ids["held.txt"] + 100, Health: entity.PositionHealth_POSITION_HEALTH_DAMAGED},
+		&ScanApplication{Action: ScanAdd, Entry: entry("gone.txt")},     // freed by the removal
+		&ScanApplication{Action: ScanAdd, Entry: entry("moved.txt")},    // freed by the move
+		&ScanApplication{Action: ScanAdd, Entry: entry("held.txt")},     // held by a copy that stays
+		&ScanApplication{Action: ScanAdd, Entry: entry("moved-to.txt")}, // taken by the move
+		&ScanApplication{Action: ScanAdd, Entry: entry("../invalid")},   // not a path of the Media
+		&ScanApplication{Action: ScanAdd, Entry: entry("new.txt")},
+	)
+
+	applications, setAside, err := lib.CheckScan(ctx, media.ID, source)
+	require.NoError(t, err)
+	reasons := map[string]string{}
+	for _, entry := range setAside {
+		reasons[entry.Path] = entry.Reason
+	}
+	require.Len(t, setAside, 4)
+	require.Contains(t, reasons["held.txt"], "already exists")
+	require.Contains(t, reasons["moved-to.txt"], "already exists")
+	require.Contains(t, reasons, "../invalid")
+	require.Contains(t, reasons[""], "scanned Position is missing")
+
+	_, err = lib.ApplyScan(ctx, media.ID, 1, applications)
+	require.NoError(t, err)
 	var paths []string
-	require.NoError(t, db.Model(ModelPosition).Where("media_id = ? AND is_dir = ?", media.ID, false).
-		Order("path").Pluck("path", &paths).Error)
-	require.Equal(t, []string{"file.txt"}, paths)
+	positions, _, err := lib.ListPositionsPage(ctx, media.ID, "", "", 20)
+	require.NoError(t, err)
+	for _, position := range positions {
+		paths = append(paths, position.Path)
+	}
+	require.ElementsMatch(t, []string{"held.txt", "gone.txt", "moved.txt", "moved-to.txt", "new.txt"}, paths)
+
+	// A result with nothing to set aside is applied whole.
+	_, setAside, err = lib.CheckScan(ctx, media.ID, scanApplications(&ScanApplication{Action: ScanAdd, Entry: entry("other.txt")}))
+	require.NoError(t, err)
+	require.Empty(t, setAside)
+}
+
+func TestCheckScanSetsAsideMovesOntoHeldPathsAndDuplicateAdditions(t *testing.T) {
+	ctx := context.Background()
+	_, lib := newTestLibrary(t)
+	hash := sha256.Sum256([]byte("fixture"))
+	media, err := lib.CommitMedia(ctx, &Media{
+		Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: "55555555-5555-5555-5555-555555555555",
+		Profile: entity.NewVolumeProfile("", false),
+	}, mediaFileSource(
+		&MediaFile{Path: "a.txt", Size: 7, Mode: 0o644, Hash: hash[:]},
+		&MediaFile{Path: "b.txt", Size: 7, Mode: 0o644, Hash: hash[:]},
+		&MediaFile{Path: "c.txt", Size: 7, Mode: 0o644, Hash: hash[:]},
+	))
+	require.NoError(t, err)
+	ids := positionIDs(t, lib, media.ID)
+	entry := func(path string) *entity.ScanEntry {
+		return scanEntry(path, 7, 0o644, time.Unix(1, 0), []byte("fixture"))
+	}
+
+	// a.txt cannot move onto b.txt, which stays; c.txt then cannot take a.txt, which therefore stays held.
+	applications, setAside, err := lib.CheckScan(ctx, media.ID, scanApplications(
+		&ScanApplication{Action: ScanMove, PositionID: ids["a.txt"], Entry: entry("b.txt")},
+		&ScanApplication{Action: ScanMove, PositionID: ids["c.txt"], Entry: entry("a.txt")},
+		&ScanApplication{Action: ScanAdd, Entry: entry("dup.txt")},
+		&ScanApplication{Action: ScanAdd, Entry: entry("dup.txt")},
+	))
+	require.NoError(t, err)
+	require.Len(t, setAside, 3)
+	require.Contains(t, setAside[0].Reason, "moved Scan path already exists")
+	require.Contains(t, setAside[1].Reason, "moved Scan path already exists")
+	require.Contains(t, setAside[2].Reason, "added Scan path already exists")
+
+	_, err = lib.ApplyScan(ctx, media.ID, 1, applications)
+	require.NoError(t, err)
+	positions, _, err := lib.ListPositionsPage(ctx, media.ID, "", "", 20)
+	require.NoError(t, err)
+	var paths []string
+	for _, position := range positions {
+		paths = append(paths, position.Path)
+	}
+	require.ElementsMatch(t, []string{"a.txt", "b.txt", "c.txt", "dup.txt"}, paths, "the first of two additions still applies")
+
+	// A move into a path its own move frees, in the order the transaction applies them, is accepted.
+	_, setAside, err = lib.CheckScan(ctx, media.ID, scanApplications(
+		&ScanApplication{Action: ScanMove, PositionID: ids["a.txt"], Entry: entry("z.txt")},
+		&ScanApplication{Action: ScanMove, PositionID: ids["c.txt"], Entry: entry("a.txt")},
+	))
+	require.NoError(t, err)
+	require.Empty(t, setAside)
 }

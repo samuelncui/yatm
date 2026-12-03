@@ -12,7 +12,7 @@ import (
 func TestCreateFreezesPreviewSettingsBeforeLaterLibraryEdit(t *testing.T) {
 	ctx := context.Background()
 	exe, location := setupAnalyzeWithPreview(t, &scanPreviewer{})
-	settings, err := exe.Lib().Settings().Preview.Current(ctx)
+	settings, err := exe.Settings().Preview.Current(ctx)
 	require.NoError(t, err)
 	settings.Generators = []*entity.PreviewGeneratorSettings{{
 		Enabled: true, Extensions: []*entity.PreviewExtension{{Name: "jpg", Enabled: true}},
@@ -20,13 +20,13 @@ func TestCreateFreezesPreviewSettingsBeforeLaterLibraryEdit(t *testing.T) {
 			MaxWidth: 240, MaxHeight: 240, Format: "webp", Quality: 80,
 		}},
 	}}
-	_, err = exe.Lib().Settings().Preview.Save(ctx, settings)
+	_, err = exe.Settings().Preview.Save(ctx, settings)
 	require.NoError(t, err)
 	reply, err := Create(ctx, exe, &entity.CreateScanJobRequest{Spec: &entity.ScanJobSpec{Selections: scanLocationSelections(location.ID), PreviewPolicy: entity.PreviewPolicy_PREVIEW_POLICY_MISSING_ONLY}})
 	require.NoError(t, err)
 
 	settings.Generators[0].Extensions = []*entity.PreviewExtension{{Name: "png", Enabled: true}}
-	_, err = exe.Lib().Settings().Preview.Save(ctx, settings)
+	_, err = exe.Settings().Preview.Save(ctx, settings)
 	require.NoError(t, err)
 	raw, err := exe.GetJobRunner(ctx, reply.Job.Id)
 	require.NoError(t, err)

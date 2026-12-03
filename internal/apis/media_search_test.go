@@ -16,7 +16,7 @@ func TestMediaSearchAndSelectedIDRevalidation(t *testing.T) {
 	fixture := newContentFixture(t)
 	tape, err := fixture.lib.CreateMedia(ctx, &library.Media{
 		Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: "LTO009", Name: "Travel archive",
-		Profile: (&entity.TapeMediaProfile{Format: library.TapeFormatLTFSV0}).Pack(),
+		Profile: entity.NewTapeProfile(nil, ""),
 	})
 	require.NoError(t, err)
 

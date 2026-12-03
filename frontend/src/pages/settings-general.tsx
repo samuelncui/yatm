@@ -77,7 +77,9 @@ export const GeneralSettingsBrowser = () => {
           >
             <SettingsField
               label={t`Confirm Delete`}
-              description={!draft.confirmRemove ? t`Delete moves selected items to Trash immediately.` : undefined}
+              description={
+                !draft.confirmRemove ? t`Delete moves selected items to Trash immediately; deleting from the Library Trash still asks first.` : undefined
+              }
               control={
                 <Checkbox
                   checked={draft.confirmRemove}

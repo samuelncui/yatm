@@ -40,8 +40,7 @@ const { preview, versions, copies, media, duplicates, removeVersion, updateMetad
     restoreCreate: vi.fn(),
   }),
 );
-vi.mock("@/api", async (original) => ({
-  isMediaOnline: (await original<typeof import("@/api")>()).isMediaOnline,
+vi.mock("@/api", () => ({
   fileBase: "/files",
   filesCli: { removeVersion, updateMetadata, listVersions: versions, listCopies: copies, listDuplicates: duplicates },
   previewCli: { get: preview },
@@ -473,14 +472,26 @@ it("retains copy pagination when refreshing a selected signature", async () => {
 });
 it("shows copy availability and Restore guidance without a file-byte Open link", async () => {
   copies.mockReturnValue(call({ positions: [Position.create({ id: 1n, mediaId: 3n, health: PositionHealth.HEALTHY })], hasMore: false }));
-  media.mockReturnValue(
-    call({ media: [Media.create({ id: 3n, kind: MediaKind.VOLUME, mounted: true, capabilities: { read: MediaAccess.CONCURRENT_RANDOM } })] }),
-  );
+  media.mockReturnValue(call({ media: [Media.create({ id: 3n, kind: MediaKind.VOLUME, capabilities: { read: MediaAccess.CONCURRENT_RANDOM } })] }));
   render(<ContentCopies signature={new Uint8Array([1])} versionID={2n} />);
-  await userEvent.click(await screen.findByRole("button", { name: /Volume · Available · Last check passed/ }));
-  expect(await screen.findByText("Available for Restore")).toBeInTheDocument();
+  await userEvent.click(await screen.findByRole("button", { name: /Volume · Not connected · Healthy/ }));
+  expect(await screen.findByText("Connect this volume to restore")).toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Open copy" })).not.toBeInTheDocument();
   expect(screen.getByTestId("ExpandMoreRoundedIcon")).toBeInTheDocument();
+});
+it("shows each copy's Size on Media from its stored size, or its size when it records none", async () => {
+  copies.mockReturnValue(
+    call({
+      positions: [
+        Position.create({ id: 1n, mediaId: 3n, path: "compressed", sizeBytes: 942n, storedSizeBytes: 300n }),
+        Position.create({ id: 2n, mediaId: 3n, path: "as-is", sizeBytes: 942n }),
+      ],
+      hasMore: false,
+    }),
+  );
+  render(<ContentCopies signature={new Uint8Array([1])} />);
+  const sizes = await screen.findAllByText("Size on Media", { selector: "dt" });
+  expect(sizes.map((label) => label.nextElementSibling?.textContent)).toEqual(["300 B", "942 B"]);
 });
 it("does not fabricate a saved history for an unassociated entry", async () => {
   const value = detail();

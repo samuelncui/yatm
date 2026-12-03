@@ -75,12 +75,13 @@ func TestLocationAnalyzeReadArchive(t *testing.T) {
 	requireHTTPNotFound(t, ctx, http.MethodGet, url)
 	requireHTTPNotFound(t, ctx, http.MethodHead, url)
 
-	volume, err := f.media.InitializeVolume(ctx, &entity.InitializeVolumeRequest{MountPoint: f.volumeRoot, Name: "Archive", Profile: &entity.VolumeMediaProfile{SerialNumber: "online-e2e", Type: entity.VolumeType_VOLUME_TYPE_HDD}})
-	require.NoError(t, err)
 	archive, err := f.archive.Create(ctx, &entity.CreateArchiveJobRequest{Spec: &entity.ArchiveJobSpec{Selections: []*entity.FileSelection{{Target: &entity.FileSelection_Library{Library: &entity.LibrarySelection{FileId: fileID}}, Scope: entity.FileScope_FILE_SCOPE_ALL}}}})
 	require.NoError(t, err)
 	waitForVolumeJobReady(t, ctx, f, archive.Job.Id)
-	_, err = f.archive.WriteMedia(ctx, &entity.WriteArchiveMediaRequest{Id: archive.Job.Id, Target: (&entity.ArchiveVolumeTarget{Uuid: volume.Media.Identity}).Pack()})
+	_, err = f.archive.WriteMedia(ctx, &entity.WriteArchiveMediaRequest{Id: archive.Job.Id, Target: &entity.ArchiveMediaTarget{
+		Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Device: f.device, Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_APPEND,
+		Name: "Archive", Compression: offCompression(),
+	}})
 	require.NoError(t, err)
 	waitForVolumeJobCompleted(t, ctx, f, archive.Job.Id)
 	archived, err := f.archive.ListFiles(ctx, &entity.ListArchiveJobFilesRequest{Id: archive.Job.Id, Limit: 10})
@@ -104,7 +105,7 @@ func TestLocationAnalyzeReadArchive(t *testing.T) {
 	restored, err := f.restore.Create(ctx, &entity.CreateRestoreJobRequest{Spec: &entity.RestoreJobSpec{Destination: restoreDestination(t, ctx, f.cli, f.paths.Target), FileVersionIds: []int64{duplicate[0].Id}}})
 	require.NoError(t, err)
 	waitForVolumeJobReady(t, ctx, f, restored.Job.Id)
-	_, err = f.restore.RestoreMedia(ctx, &entity.RestoreMediaRequest{Id: restored.Job.Id, Target: (&entity.ReadVolumeTarget{Uuid: volume.Media.Identity}).Pack()})
+	_, err = f.restore.RestoreMedia(ctx, &entity.RestoreMediaRequest{Id: restored.Job.Id, Target: &entity.ReadMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Device: f.device}})
 	require.NoError(t, err)
 	waitForVolumeJobCompleted(t, ctx, f, restored.Job.Id)
 	output := filepath.Join(f.paths.Target, "Unforged", "Daily", "duplicate.txt")
@@ -132,20 +133,17 @@ func TestLocationAnalyzeReadArchive(t *testing.T) {
 
 func TestOnlineVolumeArchiveRestore(t *testing.T) {
 	// Use the shared CLI adapter for a Location-to-Volume lifecycle.
-	connection, root := startBinaryInstallation(t)
+	connection, root := startVolumeInstallation(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	originals := filepath.Join(root, "originals")
 	require.NoError(t, os.WriteFile(filepath.Join(originals, "a.txt"), []byte("online bytes"), 0o600))
 	location := new(entity.CreateLocationResponse)
 	cliResult(t, ctx, connection, location, "location", "create", "--name", "Daily", "--root", originals)
-	volume := new(entity.InitializeVolumeResponse)
-	cliResult(t, ctx, connection, volume, "volume", "initialize", filepath.Join(root, "volumes", "disk"), "--name", "Archive", "--type", "hdd")
 	archive := new(entity.CreateArchiveJobResponse)
 	cliResult(t, ctx, connection, archive, "archive", "create", "--location", decimal(location.Location.Id)+":a.txt")
 	waitCLIJob(t, ctx, connection, archive.Job.Id, true)
-	cliResult(t, ctx, connection, new(entity.WriteArchiveMediaResponse), "archive", "write", "volume", decimal(archive.Job.Id), "--uuid", volume.Media.Identity)
-	waitCLIJob(t, ctx, connection, archive.Job.Id, false)
+	writeArchiveVolume(t, ctx, connection, archive.Job.Id, filepath.Join(root, "volumes", "disk"), "Archive")
 	detail := new(entity.FilesDetail)
 	cliResult(t, ctx, connection, detail, "files", "get", "--location-id", decimal(location.Location.Id), "--path", "a.txt")
 	require.NotNil(t, detail.Entry.AssociatedFileId)

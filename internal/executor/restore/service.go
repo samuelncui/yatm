@@ -27,7 +27,7 @@ func (s *service) Estimate(ctx context.Context, req *entity.EstimateRestoreJobRe
 	if req == nil {
 		return nil, fmt.Errorf("restore selection is required")
 	}
-	result, err := s.exe.InspectSelections(ctx, &entity.SelectionInspection{Restore: true, Selections: req.Selections,
+	result, err := s.exe.Lib().InspectSelection(ctx, &entity.SelectionInspection{Restore: true, Selections: req.Selections,
 		FileVersionIds: req.FileVersionIds, Destination: req.Destination, AllowDamagedCopies: req.AllowDamagedCopies,
 		VersionPolicy: req.VersionPolicy, SkipUnmatchedVersions: req.SkipUnmatchedVersions})
 	if err != nil {
@@ -79,7 +79,7 @@ func Create(ctx context.Context, exe *executor.Executor, priority int64, spec *e
 
 	// Create the common Job record and the complete Restore schema together.
 	job, err := exe.CreateJob(ctx, entity.JobKind_JOB_KIND_RESTORE, priority, func(db *gorm.DB) error {
-		if err := db.AutoMigrate(&Config{}, &Copy{}, &File{}); err != nil {
+		if err := db.AutoMigrate(&Config{}, &Media{}, &Copy{}, &File{}); err != nil {
 			return fmt.Errorf("create restore schema failed, %w", err)
 		}
 		if err := db.Create(&Config{ID: 1, Spec: spec}).Error; err != nil {
@@ -90,25 +90,18 @@ func Create(ctx context.Context, exe *executor.Executor, priority int64, spec *e
 	if err != nil {
 		return nil, err
 	}
-	if err := exe.AddJobProperties(ctx, job.ID, executor.JobProperty{
-		Key: executor.JobPropertyLocation, Value: destination.LocationId,
-	}); err != nil {
-		return nil, err
-	}
 	return job, nil
 }
 
 func (s *service) RestoreMedia(ctx context.Context, req *entity.RestoreMediaRequest) (*entity.RestoreMediaResponse, error) {
-	if req == nil || req.Target == nil {
-		return nil, fmt.Errorf("restore Media target is missing")
+	target, err := executor.CheckReadTarget(req.GetTarget(), false)
+	if err != nil {
+		return nil, err
 	}
+	req = &entity.RestoreMediaRequest{Id: req.Id, Target: target}
 
 	// Start one asynchronous Restore Media attempt through the common executor lifecycle.
-	if err := s.exe.StartJob(ctx, req.Id, entity.JobKind_JOB_KIND_RESTORE, func(runCtx context.Context, value executor.Runner) error {
-		runner, err := restoreRunner(value)
-		if err != nil {
-			return err
-		}
+	if err := executor.StartJob(ctx, s.exe, req.Id, entity.JobKind_JOB_KIND_RESTORE, func(runCtx context.Context, runner *jobRestoreRunner) error {
 		return runner.restore(runCtx, req)
 	}); err != nil {
 		return nil, err
@@ -160,19 +153,5 @@ func (s *service) ListFiles(ctx context.Context, req *entity.ListRestoreJobFiles
 }
 
 func (s *service) useRunner(ctx context.Context, id int64, use func(*jobRestoreRunner) error) error {
-	return s.exe.UseJobRunner(ctx, id, entity.JobKind_JOB_KIND_RESTORE, func(value executor.Runner) error {
-		runner, err := restoreRunner(value)
-		if err != nil {
-			return err
-		}
-		return use(runner)
-	})
-}
-
-func restoreRunner(value executor.Runner) (*jobRestoreRunner, error) {
-	runner, ok := value.(*jobRestoreRunner)
-	if !ok {
-		return nil, fmt.Errorf("unexpected restore runner, type=%T", value)
-	}
-	return runner, nil
+	return executor.UseJobRunner(ctx, s.exe, id, entity.JobKind_JOB_KIND_RESTORE, use)
 }

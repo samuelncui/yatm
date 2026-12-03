@@ -59,23 +59,6 @@ type Transition struct {
 type Span struct {
 	ID     int64
 	Ranges []Range
-	// Path enables optional current-Index enrichment when Ranges is absent; Size is then known, including zero.
-	Path string
-	Size int64
-}
-
-// RangeEntry is one current on-Media path's complete range observation.
-type RangeEntry struct {
-	Path   string
-	Size   int64
-	Ranges []Range
-}
-
-// RangeSource streams a prepared, current Index once to fill missing selected ranges.
-// It performs no native Tape I/O, honors context and callback errors, and may reuse values after yield returns.
-// Its own unavailable/malformed Index errors withdraw enrichment; callback failures remain planner errors.
-type RangeSource interface {
-	WalkReadRanges(context.Context, func(RangeEntry) error) error
 }
 
 // Index assigns one coordinate to the model's sorted spatial search groups.
@@ -129,9 +112,6 @@ type row struct {
 	Planned   int64 `gorm:"not null;index"`
 	Ranges    []byte
 	Canonical []byte
-	Path      string
-	Size      int64
-	RangeSeen uint8
 }
 
 func (row) TableName() string { return "read_order" }
@@ -204,7 +184,7 @@ func plan(ctx context.Context, root string, provider Provider, input iter.Seq2[S
 	}
 
 	// Partial materialization cannot stand in for the caller's complete manifest.
-	count, missing, err := s.collect(ctx, input)
+	count, err := s.collect(ctx, input)
 	if err != nil {
 		return nil, err
 	}
@@ -218,21 +198,6 @@ func plan(ctx context.Context, root string, provider Provider, input iter.Seq2[S
 	if count < 2 {
 		s.reason = reasonNoGain
 		return s, nil
-	}
-
-	// Current Index ranges share the selected rows, budget and cleanup with ordinary planning.
-	if missing {
-		known, err := s.completeRanges(ctx)
-		if errors.Is(err, ErrBudget) {
-			s.reason = reasonBudget
-			return s, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		if !known {
-			return s, nil
-		}
 	}
 
 	// An unknown origin fixes the first LOGICAL member and compares only the identical-prefix remainder.
@@ -290,41 +255,38 @@ func (s *Sequence) check(ctx context.Context) error {
 
 // collect stores every selected identity; the first unusable member records a LOGICAL reason and
 // stops further provider calls while the remaining identities are still indexed for execution.
-func (s *Sequence) collect(ctx context.Context, input iter.Seq2[Span, error]) (int64, bool, error) {
+func (s *Sequence) collect(ctx context.Context, input iter.Seq2[Span, error]) (int64, error) {
 	rows := make([]row, 0, insertBatch)
 	var candidates []candidate
-	count, ranges, missing := int64(0), 0, false
-	_, enrich := s.provider.(RangeSource)
+	count, ranges := int64(0), 0
 	for span, err := range input {
 		if err != nil {
-			return 0, false, err
+			return 0, err
 		}
 		if err := s.check(ctx); err != nil {
-			return 0, false, err
+			return 0, err
 		}
 		if span.ID <= 0 {
-			return 0, false, errors.New("read sequence has an invalid identity")
+			return 0, errors.New("read sequence has an invalid identity")
 		}
 		count++
 		value := row{Rank: count, CopyID: span.ID}
 		var indices [2]Index
 		switch {
 		case s.reason != "":
-		case len(span.Ranges) == 0 && enrich && span.Path != "" && span.Size >= 0:
-			value.Path, value.Size, missing = span.Path, span.Size, true
 		case len(span.Ranges) == 0:
 			s.reason = reasonIncomplete
 		default:
 			var err error
 			if value, indices, err = s.rangeRow(count, span); err != nil {
-				return 0, false, err
+				return 0, err
 			}
 		}
 
 		// Keep row and range batches bounded even when a single selected member has many extents.
 		if len(rows) > 0 && (len(rows) == insertBatch || len(span.Ranges) > MaxRanges-ranges) {
 			if err := s.insert(ctx, rows, candidates); err != nil {
-				return 0, false, err
+				return 0, err
 			}
 			rows, candidates, ranges = rows[:0], candidates[:0], 0
 		}
@@ -335,9 +297,9 @@ func (s *Sequence) collect(ctx context.Context, input iter.Seq2[Span, error]) (i
 		}
 	}
 	if err := s.insert(ctx, rows, candidates); err != nil {
-		return 0, false, err
+		return 0, err
 	}
-	return count, missing, ctx.Err()
+	return count, ctx.Err()
 }
 
 // rangeRow encodes one complete member with its certified exit and both spatial endpoints.

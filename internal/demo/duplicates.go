@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/dataformat"
 	"github.com/samuelncui/yatm/internal/executor"
 	scanjob "github.com/samuelncui/yatm/internal/executor/scan"
 	"github.com/samuelncui/yatm/internal/library"
@@ -124,12 +123,12 @@ func seedIdenticalHistory(
 		if err != nil {
 			return err
 		}
-		mtimeNS, err := dataformat.Nanoseconds(file.ModTime)
+		mtimeNS, err := entity.Nanoseconds(file.ModTime)
 		if err != nil {
 			return fmt.Errorf("convert Demo identical history mtime failed, %w", err)
 		}
 		archived[0].Expected = &entity.ExpectedFile{
-			FileId: file.ID, Signature: file.Signature, Sha256: file.Hash,
+			FileId: file.ID, Signature: file.Signature,
 			SizeBytes: file.Size, Mode: uint32(file.Mode), MtimeNs: mtimeNS,
 		}
 		if _, err := lib.CommitMedia(ctx, volume.media, mediaFileSource(archived)); err != nil {
@@ -239,8 +238,10 @@ func seedScaledIdentical(ctx context.Context, exe *executor.Executor, locationID
 	}
 
 	// The complete Scan replaces Shared files' setup Job and retains the same Location and Job counts.
-	if _, err := exe.DeleteJobs(ctx, false, location.LastJobID); err != nil {
-		return fmt.Errorf("remove superseded Demo Scan failed, %w", err)
+	if previous := lastSetupScan(exe, location.ID); previous != 0 {
+		if _, err := exe.DeleteJobs(ctx, false, previous); err != nil {
+			return fmt.Errorf("remove superseded Demo Scan failed, %w", err)
+		}
 	}
 	return nil
 }

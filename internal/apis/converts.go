@@ -14,17 +14,19 @@ func convertPositions(positions ...*library.Position) []*entity.Position {
 	// Persisted instants are already exact signed nanoseconds; no display-time conversion is needed.
 	results := make([]*entity.Position, 0, len(positions))
 	for _, p := range positions {
+		sha256, _ := entity.SignatureSHA256(p.Signature)
 		results = append(results, &entity.Position{
-			Id:          p.ID,
-			Signature:   p.Signature,
-			MediaId:     p.MediaID,
-			Path:        p.Path,
-			Mode:        int64(p.Mode),
-			MtimeNs:     p.MtimeNS,
-			WrittenAtNs: p.WrittenAtNS,
-			SizeBytes:   p.Size,
-			Sha256:      p.Hash,
-			Health:      p.Health, CheckedAtNs: p.CheckedAtNS, HealthJobId: p.HealthJobID,
+			Id:              p.ID,
+			Signature:       p.Signature,
+			MediaId:         p.MediaID,
+			Path:            p.Path,
+			Mode:            int64(p.FileDetail.GetMode()),
+			MtimeNs:         p.FileDetail.GetMtimeNs(),
+			WrittenAtNs:     p.WrittenAtNS,
+			SizeBytes:       p.Size,
+			StoredSizeBytes: p.StoredSize,
+			Sha256:          sha256,
+			Health:          p.HealthStatus, CheckedAtNs: p.HealthDetail.GetCheckedAtNs(), HealthJobId: p.HealthDetail.GetJobId(),
 		})
 	}
 	return results
@@ -44,14 +46,12 @@ func convertMedia(value *library.Media) (*entity.Media, error) {
 	profile := proto.Clone(value.Profile).(*entity.MediaProfile)
 	keySaved := false
 	if tape := profile.GetTape(); tape != nil {
-		keySaved, tape.Encryption = tape.Encryption != "", ""
+		keySaved, tape.EncryptionKey = tape.EncryptionKey != "", ""
 	}
 	return &entity.Media{
 		Id: value.ID, Kind: value.Kind, Identity: value.Identity, Name: value.Name,
-		Capabilities: &entity.Capabilities{
-			Read: mediapkg.AccessToEntity(capabilities.Read), Write: mediapkg.AccessToEntity(capabilities.Write),
-		},
-		Profile: profile, CreatedAtNs: value.CreatedAtNS,
+		Capabilities: capabilities.ToEntity(),
+		Profile:      profile, CreatedAtNs: value.CreatedAtNS,
 		EncryptionKeySaved: keySaved,
 		CapacityBytes:      value.CapacityBytes,
 		WrittenBytes:       value.WrittenBytes,

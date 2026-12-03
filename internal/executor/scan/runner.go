@@ -2,8 +2,6 @@ package scan
 
 import (
 	"context"
-	"fmt"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -11,13 +9,51 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
-	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/sirupsen/logrus"
-	"google.golang.org/protobuf/proto"
 	"gorm.io/gorm"
 )
 
-func init() { executor.RegisterJobType(entity.JobKind_JOB_KIND_SCAN, newRunner, registerService) }
+// targetName names the Location whose paths a Scan reads, or the Media it read, otherwise its device,
+// from its own bundle.
+func targetName(ctx context.Context, exe *executor.Executor, bundle *gorm.DB) string {
+	var config Config
+	if err := bundle.WithContext(ctx).Select("id", "spec", "media").First(&config, 1).Error; err != nil || config.Spec == nil {
+		return ""
+	}
+	if media := config.Media; media != nil {
+		if stored, err := exe.Lib().GetMedia(ctx, media.MediaId); media.MediaId > 0 && err == nil {
+			return stored.Name
+		}
+		return media.Identity
+	}
+	if device := deviceName(config.Spec); device != "" {
+		return device
+	}
+	// Only explicit roots of one Location give a Scan a single primary target.
+	var locationID int64
+	for _, selection := range config.Spec.GetSelections() {
+		local := selection.GetLocation()
+		if local == nil || (locationID != 0 && locationID != local.LocationId) {
+			return ""
+		}
+		locationID = local.LocationId
+	}
+	if locationID <= 0 {
+		return ""
+	}
+	if location, err := exe.Lib().GetLocation(ctx, locationID); err == nil {
+		return location.Name
+	}
+	return ""
+}
+
+func init() {
+	// A Media Scan's only operation from READY applies its result, and a failed apply keeps it.
+	executor.RegisterJobType(entity.JobKind_JOB_KIND_SCAN, executor.JobFacts{
+		ReadyOperations: true, ManifestTable: "entries", ConfigRequired: true,
+		TargetName: targetName,
+	}, newRunner, registerService)
+}
 
 type runner struct {
 	scopes       []*Scope
@@ -39,11 +75,9 @@ type runner struct {
 	// attempt or the first request counted them.
 	results      resultCounts
 	resultsKnown bool
-	// checking reports that the running attempt verifies recorded copies.
-	checking bool
-	exe      *executor.Executor
-	job      *executor.Job
-	db       *gorm.DB
+	exe          *executor.Executor
+	job          *executor.Job
+	db           *gorm.DB
 	// tracker resolves each observed filesystem's identity once for this terminal attempt.
 	tracker  *executor.Tracker
 	progress *executor.Progress
@@ -96,103 +130,35 @@ func (r *runner) Index(ctx context.Context) (returnErr error) {
 	if err := r.db.WithContext(ctx).First(&config, 1).Error; err != nil {
 		return err
 	}
-
-	// Sequential Media require explicit drive selection after their expectation has been frozen.
-	if config.MediaKind == entity.MediaKind_MEDIA_KIND_TAPE {
-		if err := r.freezeMedia(ctx, &config); err != nil {
+	// Result counters are counted before this attempt's first write; its work path advances them.
+	if err := r.recountResults(ctx); err != nil {
+		return err
+	}
+	// Freeze every selected input before any Location starts content processing or publication.
+	if err := r.prepareInputs(ctx, &config); err != nil {
+		return err
+	}
+	// Stop on the first failed Location; earlier Library publications remain committed.
+	for _, id := range r.locations {
+		if err := r.runScope(ctx, &config, &Scope{LocationID: id}); err != nil {
 			return err
 		}
+	}
+
+	// A Media Scan waits for the user to apply its result; every other Scan has published it.
+	if config.Spec.GetTarget() != nil {
 		if err := r.exe.UpdateJobStatus(ctx, r.job.ID, entity.JobStatus_JOB_STATUS_PREPARING, entity.JobStatus_JOB_STATUS_READY); err != nil {
 			return err
 		}
 		r.setPhase(entity.JobPhase_JOB_PHASE_UNSPECIFIED)
 		return nil
 	}
-	return r.execute(ctx, &config, nil, entity.JobStatus_JOB_STATUS_PREPARING)
-}
-
-func (r *runner) readMedia(ctx context.Context, target *entity.ReadMediaTarget) (returnErr error) {
-	// A prepared Tape Scan accepts one explicit Media operation; failure ends the Job.
-	r.resetAttemptProgress()
-	r.setPhase(entity.JobPhase_JOB_PHASE_PREPARING_MEDIA)
-	defer func() {
-		if returnErr != nil {
-			r.setPhase(entity.JobPhase_JOB_PHASE_UNSPECIFIED)
-		}
-	}()
-	var config Config
-	if err := r.db.WithContext(ctx).First(&config, 1).Error; err != nil {
-		return err
-	}
-	return r.execute(ctx, &config, target, entity.JobStatus_JOB_STATUS_READY)
-}
-
-func (r *runner) execute(ctx context.Context, config *Config, target *entity.ReadMediaTarget, status entity.JobStatus) error {
-	r.lock.Lock()
-	r.checking = config.Spec.GetResultPolicy() == entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES
-	r.lock.Unlock()
-	// Result counters are counted before this attempt's first write; its work path advances them.
-	if err := r.recountResults(ctx); err != nil {
-		return err
-	}
-	// Freeze every selected input before any Location starts content processing or publication.
-	if err := r.prepareInputs(ctx, config, target); err != nil {
-		return err
-	}
-	// Stop on the first failed Location; earlier Library publications remain committed.
-	for _, id := range r.locations {
-		if err := r.runScope(ctx, config, &Scope{LocationID: id}, target); err != nil {
-			return err
-		}
-	}
-
 	// Metadata commits remain authoritative if the separate Job checkpoint fails.
-	if err := r.exe.UpdateJobStatus(ctx, r.job.ID, status, entity.JobStatus_JOB_STATUS_COMPLETED); err != nil {
+	if err := r.exe.UpdateJobStatus(ctx, r.job.ID, entity.JobStatus_JOB_STATUS_PREPARING, entity.JobStatus_JOB_STATUS_COMPLETED); err != nil {
 		return err
 	}
 	r.setPhase(entity.JobPhase_JOB_PHASE_COMPLETED)
 	return nil
-}
-
-func (r *runner) validateMedia(ctx context.Context, config *Config) (*library.Media, error) {
-	stored, err := r.exe.Lib().GetMedia(ctx, config.Spec.MediaId)
-	if err != nil {
-		return nil, err
-	}
-	if stored.Kind != config.MediaKind || stored.Identity != config.MediaIdentity || !proto.Equal(stored.Profile, config.MediaProfile) {
-		return nil, fmt.Errorf("Scan Media identity changed, media_id=%d", stored.ID)
-	}
-	return stored, nil
-}
-
-func (r *runner) openSession(ctx context.Context, config *Config, requested *entity.ReadMediaTarget) (mediapkg.ReadSession, error) {
-	// The physical selector cannot change the frozen Media kind, identity or profile; opening the
-	// Session resolves the Media record once and rejects any change since the Job froze it.
-	mediaID, kind, identity := config.Spec.MediaId, config.MediaKind, config.MediaIdentity
-	target := requested
-	if target == nil && kind == entity.MediaKind_MEDIA_KIND_VOLUME {
-		target = (&entity.ReadVolumeTarget{Uuid: identity}).Pack()
-	}
-	if target == nil {
-		return nil, fmt.Errorf("select a Tape device to scan")
-	}
-	if kind == entity.MediaKind_MEDIA_KIND_TAPE && target.GetTape() == nil {
-		return nil, fmt.Errorf("Scan requires Tape Media")
-	}
-	if kind == entity.MediaKind_MEDIA_KIND_VOLUME && target.GetVolume().GetUuid() != identity {
-		return nil, fmt.Errorf("Scan requires Volume %q", identity)
-	}
-
-	// Retain the physical selector while rebuilding trusted expectations from the frozen configuration.
-	target = proto.Clone(target).(*entity.ReadMediaTarget)
-	if tape := target.GetTape(); tape != nil {
-		if tape.MediaId != nil && tape.GetMediaId() != mediaID {
-			return nil, fmt.Errorf("Scan Tape hint differs from frozen Media %d", mediaID)
-		}
-		tape.Device = strings.TrimSpace(tape.Device)
-	}
-	target.ExpectedMediaId, target.ExpectedIdentity, target.ExpectedProfile = mediaID, identity, config.MediaProfile
-	return r.exe.OpenReadSession(ctx, r.job.ID, r.logger, r.mediaWait, target)
 }
 
 // mediaWait reports waiting for a shared Media resource while the session is prepared.

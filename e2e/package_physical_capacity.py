@@ -10,7 +10,7 @@ import re
 import time
 
 from package_acceptance import require, sha256
-from package_physical_evidence import check_positions, decode_bytes, parse_index, relative_path
+from package_physical_evidence import check_positions, parse_index, relative_path, signature_sha256
 from package_physical_performance import PerformanceCases
 from physical_performance_metrics import PerformanceSampler
 
@@ -94,15 +94,17 @@ def idle(job):
 
 
 def selected_items(items, manifest, directory, media_id):
-    """Validate exact order/content and retain all submitted rows, even a broken prefix."""
+    """Validate exact order/content and retain every submitted row for per-file verification."""
     names = [str(relative_path(item["file"]["source_path"].removeprefix(directory + "/"))) for item in items]
     require(names == sorted(manifest), "Capacity Archive changed selected file order or membership.")
     for name, item in zip(names, items):
         relative_path(item["file"]["target_path"])
         expected = manifest[name]
+        # Only a submitted item has read its content; pending items carry sizes but no signature.
         require(item["file"]["source_path"] == directory + "/" + name
                 and int(item.get("size_bytes", 0)) == expected["size"]
-                and decode_bytes(item["file"]["expected"]["sha256"]).hex() == expected["sha256"],
+                and (item["status"] != "COPY_STATUS_SUBMITTED"
+                     or signature_sha256(item["file"]["expected"]["signature"]) == expected["sha256"]),
                 "Capacity Archive differs from immutable source size/hash/path.")
         if item["status"] == "COPY_STATUS_SUBMITTED":
             require(str(item.get("media_id")) == str(media_id) and item["file"].get("media_path"),
@@ -182,25 +184,19 @@ class CapacityCases(PerformanceCases):
         directory = self.evidence / "jobs" / str(job["id"]) / "tapes" / self.barcode
         for name, path, reader in (
                 ("finalIndex", directory / (self.barcode + ".schema"), lambda p: parse_index(p.read_bytes())),
-                ("report", directory / "yatm-report.json", lambda p: json.loads(p.read_bytes()))):
+                ("report", self.evidence / "jobs" / str(job["id"]) / "media.jsonl",
+                 lambda p: json.loads(p.read_text().splitlines()[-1]))):
             result[name] = self.observation(result, name, lambda p=path, read=reader: read(p))
         items = result.get("items")
         if items is not None:
             published = [item for item in items if item.get("status") == "COPY_STATUS_SUBMITTED"]
-            prefix = []
-            for item in items:
-                if item.get("status") != "COPY_STATUS_SUBMITTED":
-                    break
-                prefix.append(item["file"]["target_path"])
-            result.update(published_items=published, completed_prefix=prefix,
-                          published_is_prefix=len(prefix) == len(published),
+            result.update(published_items=published,
                           selected_order=[item["file"]["target_path"] for item in items])
             def validate():
                 selected_items(items, self.source_manifest(), self.test.root + "/fixtures/source", self.state["media_id"])
                 prepared = json.loads((self.evidence / "capacity/prepared-items.json").read_text())
                 require([item["file"]["target_path"] for item in prepared] == result["selected_order"],
                         "Capacity Archive changed its prepared target order.")
-                require(result["published_is_prefix"], "Published capacity files are not a continuous prefix.")
                 require(result["library"] is not None and result["finalIndex"] is not None,
                         "Library or final Index unavailable; publication is unverified.")
                 check_positions(published, result["library"], result["finalIndex"], self.state["media_id"])
@@ -212,7 +208,7 @@ class CapacityCases(PerformanceCases):
                 require(report is not None and str(report.get("media_id")) == self.state["media_id"]
                         and int(report.get("file_count", 0)) == len(published)
                         and int(report.get("bytes", 0)) == sum(int(item.get("size_bytes", 0)) for item in published),
-                        "Archive report differs from published capacity content.")
+                        "Archive Media record differs from published capacity content.")
             self.observation(result, "publication", validate)
         result["outcome"] = ("operation-failure" if result["errors"] or not current or current.get("error")
                              or current.get("status") == "JOB_STATUS_FAILED" else "completed-without-boundary")
@@ -309,7 +305,7 @@ class CapacityCases(PerformanceCases):
             source_name = item["file"]["source_path"].removeprefix(self.test.root + "/fixtures/source/")
             expected = manifest[source_name]
             require(int(item.get("size_bytes", 0)) == expected["size"]
-                    and decode_bytes(item["file"]["expected"]["sha256"]).hex() == expected["sha256"],
+                    and signature_sha256(item["file"]["expected"]["signature"]) == expected["sha256"],
                     "Published Restore selection differs from source manifest.")
         self.save(capacity_verify_started=True)
         result = {"errors": {}, "selected_files": len(items), "published_items": items}

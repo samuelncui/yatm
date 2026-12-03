@@ -21,7 +21,7 @@ func PlanReadOrder(
 	logger *logrus.Logger,
 	operation string,
 	root string,
-	ordered mediapkg.OrderedReadSession,
+	session mediapkg.ReadSession,
 	provider mediapkg.ReadOrderProvider,
 	spans iter.Seq2[readplan.Span, error],
 ) (*readplan.Sequence, error) {
@@ -44,7 +44,7 @@ func PlanReadOrder(
 
 	// Explain the selected strategy once without mixing planned ranks with physical observations;
 	// an inconsistent planner estimate keeps LOGICAL and is reported as a warning.
-	ordered.ReadOrderPlanned(order, reason)
+	session.ReadOrderPlanned(order, reason)
 	if logger != nil {
 		entry := logger.WithContext(ctx).WithFields(fields).WithField("read_order", reason).WithField("planning_ns", elapsed)
 		if strings.HasPrefix(reason, readplan.ReasonInconsistent) {
@@ -56,10 +56,10 @@ func PlanReadOrder(
 	return sequence, nil
 }
 
-// LogReadOrderRealized logs a planned attempt's realized read time beside its estimates so a run can
+// logReadOrderRealized logs a planned attempt's realized read time beside its estimates so a run can
 // be compared with its prediction. elapsed runs from the end of planning until every read settled;
 // the estimates also include the terminal action, which follows later.
-func LogReadOrderRealized(ctx context.Context, logger *logrus.Logger, operation string, sequence *readplan.Sequence,
+func logReadOrderRealized(ctx context.Context, logger *logrus.Logger, operation string, sequence *readplan.Sequence,
 	elapsed time.Duration,
 ) {
 	if logger == nil || sequence == nil {
@@ -72,4 +72,19 @@ func LogReadOrderRealized(ctx context.Context, logger *logrus.Logger, operation 
 	logger.WithContext(ctx).WithField("read_order", sequence.Reason()).
 		WithField("estimated_logical_ms", logical.Milliseconds()).WithField("estimated_planned_ms", planned.Milliseconds()).
 		WithField("realized_ms", elapsed.Milliseconds()).Info(operation + " read order completed")
+}
+
+// CloseReadOrder releases a planned attempt's sequence once ACP has drained every accepted source.
+// A read that completed without error logs its realized time beside the estimates first. It joins
+// the close error to err and returns the result; a nil sequence returns err unchanged.
+func CloseReadOrder(ctx context.Context, logger *logrus.Logger, operation string, sequence *readplan.Sequence,
+	started time.Time, err error,
+) error {
+	if sequence == nil {
+		return err
+	}
+	if err == nil {
+		logReadOrderRealized(ctx, logger, operation, sequence, time.Since(started))
+	}
+	return errors.Join(err, sequence.Close())
 }

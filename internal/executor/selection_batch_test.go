@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/samuelncui/acp"
+	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor/observation"
 	"github.com/samuelncui/yatm/internal/library"
@@ -20,16 +20,15 @@ import (
 
 func TestCachedObservedContentUsesObservedMetadata(t *testing.T) {
 	// An inaccessible cache supplies no admission evidence and never triggers a content read.
-	hash, signature, err := cachedObservedContent(filepath.Join(t.TempDir(), "missing"), 1, 1)
+	content, err := cachedObservedContent(filepath.Join(t.TempDir(), "missing"), 1, 1)
 	require.NoError(t, err)
-	require.Nil(t, hash)
-	require.Nil(t, signature)
+	require.Nil(t, content)
 
 	// Prime a real disposable cache through ACP before testing already-observed metadata.
 	filename, observed := writeObservedFile(t, "cached", []byte("observed content"))
 	facts, err := VerifyObservedContent(context.Background(), filename)
 	require.NoError(t, err)
-	_, valid, err := acp.ReadCachedSignature(filename)
+	_, valid, err := signature.ReadCached(filename)
 	require.NoError(t, err)
 	if !valid {
 		t.Skip("temporary filesystem does not support signature xattrs")
@@ -44,23 +43,19 @@ func TestCachedObservedContentUsesObservedMetadata(t *testing.T) {
 		{name: "mtime", size: observed.Size(), mtimeNS: observed.ModTime().UnixNano() + 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			hash, signature, err := cachedObservedContent(filename, test.size, test.mtimeNS)
+			content, err := cachedObservedContent(filename, test.size, test.mtimeNS)
 			require.NoError(t, err)
-			require.Nil(t, hash)
-			require.Nil(t, signature)
+			require.Nil(t, content)
 		})
 	}
 
-	// Matching observations own their hash and signature bytes independently of later callers.
-	hash, signature, err = cachedObservedContent(filename, observed.Size(), observed.ModTime().UnixNano())
+	// Matching observations own their signature bytes independently of later callers.
+	content, err = cachedObservedContent(filename, observed.Size(), observed.ModTime().UnixNano())
 	require.NoError(t, err)
-	require.Equal(t, facts.Sha256, hash)
-	require.Equal(t, facts.Signature, signature)
-	hash[0] ^= 0xff
-	signature[0] ^= 0xff
-	nextHash, nextSignature, err := cachedObservedContent(filename, observed.Size(), observed.ModTime().UnixNano())
+	require.Equal(t, facts.Signature, content)
+	content[0] ^= 0xff
+	nextSignature, err := cachedObservedContent(filename, observed.Size(), observed.ModTime().UnixNano())
 	require.NoError(t, err)
-	require.Equal(t, facts.Sha256, nextHash)
 	require.Equal(t, facts.Signature, nextSignature)
 }
 
@@ -71,7 +66,7 @@ func TestSelectionStageAndCaptureReuseBatchFacts(t *testing.T) {
 	require.NoError(t, exe.lib.AutoMigrate())
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
-	exe = New(exe.db, exe.lib, nil, Paths{Access: []AccessRange{{Root: root}}}, Scripts{}, nil)
+	exe = New(exe.db, exe.lib, exe.settings, nil, Paths{Access: []AccessRange{{Root: root}}}, Scripts{}, nil)
 	location := &library.Location{Name: "batch", RootPath: root, ExecutorID: "local"}
 	require.NoError(t, exe.lib.CreateLocation(ctx, location))
 	var ids []int64
@@ -85,11 +80,11 @@ func TestSelectionStageAndCaptureReuseBatchFacts(t *testing.T) {
 		require.NoError(t, os.WriteFile(name, []byte("content"), 0644))
 		info, err := Lstat(name)
 		require.NoError(t, err)
-		original := &library.FileLocation{FileID: file.ID, LocationID: location.ID, Path: file.Name, Mode: uint32(info.Mode()), Size: info.Size(), MtimeNS: info.ModTime().UnixNano(), Hash: hash[:], Signature: []byte("opaque")}
+		original := &library.FileLocation{FileID: file.ID, LocationID: location.ID, Path: file.Name, Mode: uint32(info.Mode()), Size: info.Size(), MtimeNS: info.ModTime().UnixNano(), Signature: testSignature(hash[:], info.Size())}
 		require.NoError(t, exe.db.Create(original).Error)
 		keys := tracker.Observe(name, info)
 		for _, key := range keys {
-			key.FileID, key.LocationID = file.ID, location.ID
+			key.FileID = file.ID
 			require.NoError(t, exe.db.Create(key).Error)
 		}
 		entry, err := locationEntry(location.ID, file.Name, info)
@@ -107,8 +102,7 @@ func TestSelectionStageAndCaptureReuseBatchFacts(t *testing.T) {
 	require.NoError(t, exe.stageSelectedFiles(ctx, staged.DB, location, items))
 	require.LessOrEqual(t, queries, 6, "association and tracking reads are bounded batches")
 	for _, item := range items {
-		require.Equal(t, []byte("opaque"), item.Signature)
-		require.Equal(t, hash[:], item.Hash)
+		require.Equal(t, testSignature(hash[:], item.Size), item.Signature)
 	}
 
 	// Capture uses the same observation-matching rule and preserves order and opaque signatures.
@@ -116,8 +110,7 @@ func TestSelectionStageAndCaptureReuseBatchFacts(t *testing.T) {
 	var captured []int64
 	require.NoError(t, exe.CaptureOriginals(ctx, append(ids, ids[len(ids)-1]+1), func(id int64, name string, expected *entity.ExpectedFile) error {
 		require.Equal(t, filepath.Join(root, fmt.Sprintf("file-%03d", len(captured))), name)
-		require.Equal(t, []byte("opaque"), expected.Signature)
-		require.Equal(t, hash[:], expected.Sha256)
+		require.Equal(t, testSignature(hash[:], 7), expected.Signature)
 		captured = append(captured, id)
 		return nil
 	}))

@@ -15,8 +15,6 @@ import {
   FilesDetail,
   FileVersion,
   Location,
-  Media,
-  MediaAccess,
   MediaKind,
   PreviewPolicy,
   ScanResultPolicy,
@@ -46,6 +44,7 @@ const mocks = vi.hoisted(() => ({
   version: vi.fn(),
   location: vi.fn(),
   media: vi.fn(),
+  devices: vi.fn(),
 }));
 vi.mock("@/api", () => ({
   archiveJobCli: { getCreation: mocks.archiveRead, create: mocks.archiveCreate, estimate: mocks.archiveEstimate },
@@ -53,7 +52,7 @@ vi.mock("@/api", () => ({
   scanJobCli: { getCreation: mocks.scanRead, create: mocks.scanCreate },
   filesCli: { get: mocks.get, getVersion: mocks.version },
   locationCli: { get: mocks.location },
-  mediaCli: { list: mocks.media },
+  mediaCli: { list: mocks.media, listDevices: mocks.devices },
 }));
 vi.mock("@/components/use-file-browser", () => ({
   useFileBrowser: () => ({ refresh: async () => {}, scope: FileScope.ALL, files: [], selector: null, browserProps: { onFileAction: vi.fn() } }),
@@ -367,27 +366,36 @@ it("retains a failed Scan root and blocks Start without broadening it to the ent
   expect(mocks.location).not.toHaveBeenCalled();
 });
 
-it("retains Scan Media and verification options", async () => {
+it.each([
+  ["a Hard disk", { kind: MediaKind.VOLUME, device: "/dev/disk/by-id/ata-A", scriptGroup: "ext4" }, ScanSignaturePolicy.FORCE_READ],
+  ["a Tape drive", { kind: MediaKind.TAPE, device: "/dev/nst0" }, ScanSignaturePolicy.UNSPECIFIED],
+])("retains the device of a Scan of %s without a result policy", async (_, target, signaturePolicy) => {
   const request = CreateScanJobRequest.create({
     priority: 9n,
-    spec: {
-      mediaId: 15n,
-      signaturePolicy: ScanSignaturePolicy.FORCE_READ,
-      resultPolicy: ScanResultPolicy.VERIFY_COPIES,
-      previewPolicy: PreviewPolicy.NONE,
-    },
+    spec: { target, signaturePolicy, resultPolicy: ScanResultPolicy.UNSPECIFIED, previewPolicy: PreviewPolicy.NONE },
   });
   // The original Job's choices win; the most recently created Scan is not read.
-  const other = CreateScanJobRequest.create({ spec: { mediaId: 16n, signaturePolicy: ScanSignaturePolicy.KNOWN_ONLY } });
+  const other = CreateScanJobRequest.create({
+    spec: { target: { kind: MediaKind.VOLUME, device: "/dev/disk/by-id/other" }, signaturePolicy: ScanSignaturePolicy.KNOWN_ONLY },
+  });
   mocks.scanRead.mockImplementation(({ latest }: { latest: boolean }) => call({ request: latest ? other : request, unavailableReason: "" }));
-  mocks.media.mockReturnValue(call({ media: [Media.create({ id: 15n, kind: MediaKind.VOLUME, capabilities: { read: MediaAccess.RANDOM } })] }));
+  mocks.devices.mockReturnValue(call({ devices: [], scriptGroups: [] }));
   show("/scan?recreate=1");
   await waitFor(() => expect(screen.getByRole("button", { name: "Start scan" })).toBeEnabled());
   expect(mocks.scanRead).toHaveBeenCalledExactlyOnceWith({ id: 1n, latest: false }, expect.objectContaining({ abort: expect.any(AbortSignal) }));
   expect(mocks.scanCreate).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole("button", { name: "Start scan" }));
-  // A Job without a recorded signature cache choice wrote the cache; the form submits that explicitly.
-  expect(mocks.scanCreate).toHaveBeenCalledExactlyOnceWith({ ...request, spec: { ...request.spec, writeSignatureCache: true } });
+  // The form submits the device as it was, with the signature policy only a Volume keeps. A Job without a
+  // recorded signature cache choice wrote the cache; a Tape or Disc Scan writes none.
+  const volume = target.kind === MediaKind.VOLUME;
+  expect(mocks.scanCreate).toHaveBeenCalledExactlyOnceWith({
+    ...request,
+    spec: {
+      ...request.spec,
+      signaturePolicy: volume ? ScanSignaturePolicy.FORCE_READ : ScanSignaturePolicy.UNSPECIFIED,
+      writeSignatureCache: volume ? true : undefined,
+    },
+  });
 });
 
 it("resolves at most twenty roots concurrently and stops before another page after cancellation", async () => {

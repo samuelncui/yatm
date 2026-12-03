@@ -20,7 +20,7 @@ func TestScanReadFailureRetainsResultWriteFailure(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			// A real ACP endpoint either fails Open or supplies one byte to the asynchronous result writer.
 			r := newProgressRunner(t)
-			entry := &Entry{Path: "member", NeedsHash: true, Finding: entity.ScanFinding_SCAN_FINDING_NOT_CHECKED}
+			entry := &Entry{Path: "member", ObservedUnread: true, MatchedFinding: entity.ScanFinding_SCAN_FINDING_NOT_CHECKED}
 			require.NoError(t, r.db.Create(entry).Error)
 			path := filepath.Join(t.TempDir(), "metadata")
 			require.NoError(t, os.WriteFile(path, []byte("x"), 0600))
@@ -31,9 +31,7 @@ func TestScanReadFailureRetainsResultWriteFailure(t *testing.T) {
 				source.openErr = os.ErrPermission
 			}
 			session := &endpointReadSession{source: source}
-			config := &Config{Spec: &entity.ScanJobSpec{MediaId: 1,
-				SignaturePolicy: entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ,
-				ResultPolicy:    entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES}}
+			config := tapeScanConfig()
 
 			// Refuse the actual result/finding write after ACP has settled its source outcome.
 			writeErr := errors.New("result database write failed")
@@ -52,7 +50,7 @@ func TestScanReadFailureRetainsResultWriteFailure(t *testing.T) {
 					require.NoError(t, r.db.Callback().Create().Remove("test:result-write-failure"))
 				})
 			}
-			err = r.readContent(testAttemptContext(context.Background()), config, &Scope{}, nil, session, nil)
+			err = r.readContent(testAttemptContext(context.Background()), config, &Scope{}, r.mediaSource(config, session), nil)
 
 			// Distinct failures retain both identities and messages.
 			require.Equal(t, test.source, errors.Is(err, os.ErrPermission))
@@ -68,9 +66,9 @@ func TestScanReadFailureRetainsResultWriteFailure(t *testing.T) {
 			if test.write {
 				var stored Entry
 				require.NoError(t, r.db.First(&stored, entry.ID).Error)
-				require.True(t, stored.NeedsHash)
-				require.Equal(t, entity.ScanFinding_SCAN_FINDING_NOT_CHECKED, stored.Finding)
-				require.Zero(t, stored.CheckedAtNS)
+				require.True(t, stored.ObservedUnread)
+				require.Equal(t, entity.ScanFinding_SCAN_FINDING_NOT_CHECKED, stored.MatchedFinding)
+				require.Zero(t, stored.ObservedDetail.GetCheckedAtNs())
 			}
 		})
 	}

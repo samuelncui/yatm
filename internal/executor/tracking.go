@@ -1,7 +1,6 @@
 package executor
 
 import (
-	"encoding/binary"
 	"os"
 	"path/filepath"
 	"sync"
@@ -40,10 +39,8 @@ func (t *Tracker) Observe(path string, info os.FileInfo) []*library.FileTracking
 	if scope == "" {
 		return nil
 	}
-	value := make([]byte, 8)
-	binary.BigEndian.PutUint64(value, native.inode)
-	return []*library.FileTrackingKey{{Kind: library.TrackingNative, Scope: scope, KeyValue: value,
-		Details: library.TrackingDetails{BirthNS: native.birthNS, Generation: native.generation}}}
+	return []*library.FileTrackingKey{{Kind: library.TrackingNative, Scope: scope,
+		KeyValue: library.NativeKeyValue(native.inode, native.birthNS, native.generation)}}
 }
 
 type nativeObject struct {

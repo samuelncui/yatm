@@ -53,7 +53,7 @@ func (l *Library) organizeTree(ctx context.Context, request treeops.Request) (re
 	defer func() { returnErr = errors.Join(returnErr, temporary.Close()) }()
 
 	// Keep the plan schema and logical transaction policy with the existing organization engine.
-	engine, err := treeops.New(ctx, temporary.DB, l.FileTree(), treeops.Options{NativeMove: true}, l.FileTreeTransaction)
+	engine, err := treeops.New(ctx, temporary.DB, l.FileTree(), treeops.Options{}, l.FileTreeTransaction)
 	if err != nil {
 		return 0, err
 	}
@@ -125,10 +125,7 @@ func (s *fileTree) Stat(ctx context.Context, ref string) (treeops.Node, error) {
 	names = append(names, row.Name)
 	node := logicalNode(row.file(), strings.Join(names, "/"))
 	if inTrash {
-		node.Deletion = treeops.Retain
-		if node.Directory {
-			node.Deletion = treeops.EmptyDirectories
-		}
+		node.Deletion = treeops.Purge
 	}
 	return node, nil
 }
@@ -159,7 +156,11 @@ func (s *fileTree) WalkChildren(ctx context.Context, parent treeops.Node, visit 
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if err := visit(logicalNode(row.file(), displayChild(parent.Path, row.Name))); err != nil {
+			child := logicalNode(row.file(), displayChild(parent.Path, row.Name))
+			if parent.FileID == TrashFileID || parent.Deletion == treeops.Purge {
+				child.Deletion = treeops.Purge
+			}
+			if err := visit(child); err != nil {
 				return err
 			}
 		}
@@ -181,6 +182,11 @@ func (s *fileTree) ResolveChild(ctx context.Context, parent treeops.Node, name s
 	// Only ordinary names reach this boundary; relative shortcuts are resolved by the engine.
 	if err := entity.ValidatePathComponent(name); err != nil {
 		return treeops.Node{}, fmt.Errorf("invalid logical child name, %w", err)
+	}
+
+	// Trash accepts no new entries, whatever name path a Move or Mkdir spells out.
+	if parent.FileID == TrashFileID || parent.Deletion == treeops.Purge {
+		return treeops.Node{}, fmt.Errorf("Trash cannot be an operation destination")
 	}
 
 	// Missing ancestors defer lookup until the shared plan creates them.
@@ -209,6 +215,9 @@ func (s *fileTree) ResolveChild(ctx context.Context, parent treeops.Node, name s
 func (s *fileTree) ApplyPrimitive(ctx context.Context, p treeops.Primitive) (treeops.Receipt, error) {
 	source := p.Source
 	if p.Kind == treeops.Delete {
+		if source.Deletion == treeops.Purge {
+			return s.purge(ctx, source)
+		}
 		return s.detach(ctx, source)
 	}
 	if p.Kind == treeops.RemoveEmpty {
@@ -266,12 +275,6 @@ func (s *fileTree) removeEmpty(ctx context.Context, source, target treeops.Node)
 	if count != 0 {
 		return treeops.Receipt{}, fmt.Errorf("source directory is not empty")
 	}
-	if target.Ref == "" {
-		if err := deleteFileRows(ctx, s.db, []int64{source.FileID}); err != nil {
-			return treeops.Receipt{}, err
-		}
-		return treeops.Receipt{Changed: true, Node: source}, nil
-	}
 	current, err := s.Stat(ctx, target.Ref)
 	if err != nil {
 		return treeops.Receipt{}, err
@@ -297,6 +300,32 @@ func (s *fileTree) removeEmpty(ctx context.Context, source, target treeops.Node)
 		return treeops.Receipt{}, err
 	}
 	return treeops.Receipt{Node: current, Changed: true}, nil
+}
+
+// purge permanently removes one entry inside Trash with its saved versions and save observations,
+// tags, Note and original associations. The plan removes descendants first, so a directory must
+// be empty here. Media inventory, Preview and the original files on disk are not touched.
+func (s *fileTree) purge(ctx context.Context, source treeops.Node) (treeops.Receipt, error) {
+	current, err := s.Stat(ctx, source.Ref)
+	if err != nil {
+		return treeops.Receipt{}, err
+	}
+	if !current.Exists || current.Protected || current.Deletion != treeops.Purge {
+		return treeops.Receipt{}, fmt.Errorf("entry is no longer inside Trash")
+	}
+	if current.Directory {
+		var count int64
+		if err := s.db.WithContext(ctx).Model(ModelFile).Where("parent_id = ?", current.FileID).Count(&count).Error; err != nil {
+			return treeops.Receipt{}, err
+		}
+		if count != 0 {
+			return treeops.Receipt{}, fmt.Errorf("directory is not empty")
+		}
+	}
+	if err := deleteFileRows(ctx, s.db, []int64{current.FileID}); err != nil {
+		return treeops.Receipt{}, err
+	}
+	return treeops.Receipt{Node: source, Changed: true}, nil
 }
 
 func (s *fileTree) detach(ctx context.Context, source treeops.Node) (treeops.Receipt, error) {
@@ -344,16 +373,16 @@ func placeInTrash(ctx context.Context, tx *gorm.DB, checkpointID int64, files []
 		// Existing user organization is never reused or overwritten, including an old empty container.
 		folders := make([]fileRow, 0, len(batch))
 		for _, name := range names {
-			candidate := name
-			for suffix := 2; used[candidate]; suffix++ {
-				candidate = fmt.Sprintf("%s (%d)", name, suffix)
-				var count int64
-				if err := tx.WithContext(ctx).Model(&fileRow{}).Where("parent_id = ? AND name = ?", checkpointID, candidate).Count(&count).Error; err != nil {
-					return err
+			candidate, err := entity.ResolveName(name, func(candidate string) (bool, error) {
+				if candidate == name {
+					return used[name], nil
 				}
-				used[candidate] = count != 0
+				stored, err := storedChild(tx.WithContext(ctx), checkpointID, candidate)
+				return stored != nil, err
+			})
+			if err != nil {
+				return err
 			}
-			used[candidate] = true
 			folders = append(folders, fileRow{ParentID: checkpointID, Name: candidate, Kind: entity.FileKind_FILE_KIND_DIRECTORY})
 		}
 		if err := tx.WithContext(ctx).Create(&folders).Error; err != nil {

@@ -13,7 +13,7 @@ import time
 
 from package_acceptance import require, sha256
 from package_physical_cases import PhysicalCases, PhysicalEvidence
-from package_physical_evidence import decode_bytes, library_positions, relative_path
+from package_physical_evidence import decode_bytes, library_positions, relative_path, signature_sha256
 from physical_package_acceptance import public_tape_data, tar_marker
 from physical_tar_recovery import device_aliases, parse_status
 
@@ -94,7 +94,7 @@ class TarCases(PhysicalEvidence):
     available = PhysicalCases.available
 
     def check_device_released(self):
-        devices = self.test.one("tape", "device", "list").get("devices", [])
+        devices = self.test.one("device", "list").get("devices", [])
         selected = [row for row in devices if row.get("device") == self.test.args.physical_device]
         require(len(selected) == 1 and not selected[0].get("busy", False), "Selected tar device is not known idle")
 
@@ -123,7 +123,7 @@ class TarCases(PhysicalEvidence):
     def page(self, domain, job):
         items = []
         for offset in range(0, 3000, 1000):
-            result = self.test.one(domain, "files" if domain in ("archive", "restore") else "entries",
+            result = self.test.one(domain, "files" if domain in ("archive", "restore") else "results",
                                    str(job["id"]), "--limit", "1000", "--offset", str(offset))
             page = result.get("items", result.get("entries", []))
             require(len(page) <= 1000 and (page or not result.get("has_more")), "Tar manifest page did not advance")
@@ -171,7 +171,7 @@ class TarCases(PhysicalEvidence):
         return receipt["barcode"]
 
     def inspect_identity(self, name):
-        reply = self.test.one("tape", "device", "inspect", "--device", self.test.args.physical_device)
+        reply = self.test.one("device", "inspect", "--device", self.test.args.physical_device)
         self.keep_json("mam/" + name + "-device-inspect.json", reply)
         require(not barcode_fields(reply), "Device inspection reported a barcode")
         return reply
@@ -242,7 +242,7 @@ class TarCases(PhysicalEvidence):
 
     def inspect(self):
         self.ensure_ready()
-        reply = self.test.one("tape", "device", "inspect", "--device", self.test.args.physical_device)
+        reply = self.test.one("device", "inspect", "--device", self.test.args.physical_device)
         device, tape = reply.get("device", {}), reply.get("tape", {})
         require(device.get("device") == self.test.args.physical_device and not device.get("busy", False)
                 and reply.get("reason") in (None, "DEVICE_REASON_UNSPECIFIED") and tape.get("medium_present") is True,
@@ -267,16 +267,16 @@ class TarCases(PhysicalEvidence):
         rows = [row for row in reply.get("media", []) if row.get("identity") == self.barcode]
         require(not reply.get("has_more") and len(rows) == 1, "Expected one exact registered cartridge")
         media = rows[0]
-        profile = media.get("profile", {}).get("tape", {})
+        shell = media.get("profile", {})
+        profile = shell.get("tape", {})
         tar = profile.get("tar", {})
-        require(profile.get("format") == "tar_pax_v1" and tar.get("record_mode") ==
+        require("tar" in profile and tar.get("record_mode") ==
                 "TAPE_RECORD_MODE_" + self.test.args.record_mode.upper()
                 and int(tar.get("record_bytes", 0)) == self.test.args.record_bytes
-                and media.get("encryption_key_saved")
-                and tar.get("initialization_id"), "Frozen tar profile/options differ")
-        public = {key: profile[key] for key in ("serial_number", "format") if key in profile}
-        public["tar"] = {key: tar[key] for key in ("initialization_id", "record_mode", "record_bytes",
-                        "encryption_algorithm") if key in tar}
+                and media.get("encryption_key_saved"), "Frozen tar profile/options differ")
+        public = {key: shell[key] for key in ("serial_number",) if key in shell}
+        public["format"] = "tar_pax_v1"
+        public["tar"] = {key: tar[key] for key in ("record_mode", "record_bytes") if key in tar}
         return str(media["id"]), public
 
     def completed_archive(self, group):
@@ -298,15 +298,15 @@ class TarCases(PhysicalEvidence):
         by_path = positions
         require(len(by_path) == len(items)
                 and set(by_path) == {item["file"]["media_path"] for item in items.values()}, "Published member set differs")
-        anchors = 0
         for item in items.values():
             row = by_path[item["file"]["media_path"]]
             locator = row.get("storage_metadata", {}).get("tar")
-            require(isinstance(locator, dict) and row.get("hash") == item["file"]["expected"]["sha256"]
+            require(isinstance(locator, dict) and row.get("signature") == item["file"]["expected"]["signature"]
                     and int(row.get("size", 0)) == int(item.get("size_bytes", 0)), "Position locator/content differs")
-            require(bool(locator.get("header")) == bool(locator.get("end")), "Unpaired physical member anchors")
-            anchors += bool(locator.get("header"))
-        return {"members": len(positions), "paired_anchors": anchors,
+            # The Library export embeds StorageMetadata as protojson, whose names are camelCase.
+            offset, end = int(locator.get("offsetBytes", 0)), int(locator.get("endOffsetBytes", 0))
+            require(offset >= 0 and end > offset, "Position byte offsets are not an extent")
+        return {"members": len(positions),
                 "scope": "Persisted locator coverage only; reload/seek qualification is separate."}
 
     def check_submitted_manifest(self, captured, items, pending=0):
@@ -446,7 +446,7 @@ class TarCases(PhysicalEvidence):
             all_items.update(items)
             self.save(**{group + "_items": items})
             positions = self.export("library-" + group + ".jsonl")
-            self.keep_json(group + "-anchor-coverage.json", self.check_positions(positions, all_items))
+            self.keep_json(group + "-locator-coverage.json", self.check_positions(positions, all_items))
             if group == "format":
                 self.save(format_positions=positions)
             else:
@@ -462,7 +462,7 @@ class TarCases(PhysicalEvidence):
         self.save(baseline_complete=True)
 
     def restore_selection(self, key, names, items=None, timeout=7200):
-        # Every Restore identifies the Tape by its cartridge memory barcode; no --media-id hint is supplied.
+        # Every Restore names only the drive; the server identifies the Tape with the readinfo adapter.
         fixture = items is None
         items = items or {**self.state["format_items"], **self.state["append_items"]}
         args = ["restore", "create", "--target-location", self.restored, "--directory", key]
@@ -487,7 +487,7 @@ class TarCases(PhysicalEvidence):
             require(row["status"] == "COPY_STATUS_COMPLETED" and not row.get("damaged")
                     and str(row["candidate"]["media_id"]) == self.state["media_id"]
                     and row["candidate"]["media_path"] == archived["file"]["media_path"]
-                    and row.get("actual_sha256") == archived["file"]["expected"]["sha256"]
+                    and decode_bytes(row.get("actual_sha256")).hex() == signature_sha256(archived["file"]["expected"]["signature"])
                     and int(row.get("actual_size_bytes", 0)) == int(archived.get("size_bytes", 0))
                     and int(row["file"].get("file_version_id", 0)) > 0, "Restore did not verify its selected physical copy")
             mapping[name] = str(relative_path(row["file"]["target_path"]))
@@ -502,34 +502,29 @@ class TarCases(PhysicalEvidence):
                 path = self.test.root + "/fixtures/restored/" + key + "/" + relative
                 digest = self.test.remote(["sha256sum", "--", path], timeout=timeout).stdout.decode().split()[0]
                 size = int(self.test.remote(["stat", "-c", "%s", "--", path]).stdout)
-                require(digest == decode_bytes(items[name]["file"]["expected"]["sha256"]).hex()
+                require(digest == signature_sha256(items[name]["file"]["expected"]["signature"])
                         and size == int(items[name].get("size_bytes", 0)), "Actual restored bytes differ from source")
         self.keep_json(key + "-selection.json", {"identification": "automatic cartridge memory barcode", "files": mapping,
                                                  "seconds": self.state[key + "_seconds"]})
         self.capture_job(job)
 
-    def scan(self, verify, key=None, items=None, timeout=7200):
-        key = key or ("verify" if verify else "inventory")
-        args = (["verify", "create", self.state["media_id"]] if verify else
-                ["scan", "media", self.state["media_id"], "--signature", "known-only", "--result", "inventory",
-                 "--preview-policy", "none"])
-        job = self.created(key + "_job_id", *args)
-        self.settled(job, "JOB_STATUS_READY")
+    def scan(self, key="scan", items=None, timeout=7200):
+        # A Tape Media Scan always reads every file; it stops READY and changes the Library only when applied.
         self.ensure_ready()
-        self.test.cli("verify" if verify else "scan", "run", job["id"], "--device", self.test.args.physical_device,
-                      "--media-id", self.state["media_id"])
-        self.settled(job, timeout=timeout)
+        job = self.created(key + "_job_id", "scan", "media", "--device", self.test.args.physical_device,
+                           "--preview-policy", "none")
+        self.settled(job, "JOB_STATUS_READY", timeout=timeout)
         self.check_device_released()
-        rows = self.page("verify", job)
+        rows = self.page("scan", job)
         items = items or {**self.state["format_items"], **self.state["append_items"]}
         expected = {item["file"]["media_path"] for item in items.values()}
-        require(len(rows) == len(expected) and {row["path"] for row in rows} == expected, "Scan/Verify member set differs")
-        if verify:
-            require(all(row.get("finding") == "SCAN_FINDING_MATCH" and int(row.get("checked_at_ns", 0)) > 0
-                        for row in rows), "Verify has unmatched or unread findings")
-        else:
-            require(all(row.get("finding", "SCAN_FINDING_NOT_CHECKED") == "SCAN_FINDING_NOT_CHECKED"
-                        and not int(row.get("checked_at_ns", 0)) for row in rows), "Inventory claimed content verification")
+        require(len(rows) == len(expected) and {row["path"] for row in rows} == expected, "Scan member set differs")
+        require(all(row.get("change") == "SCAN_CHANGE_UNCHANGED" and row.get("finding") == "SCAN_FINDING_MATCH"
+                    and int(row.get("checked_at_ns", 0)) > 0 for row in rows), "Scan has changed or unread findings")
+        progress = self.test.one("job", "progress", job["id"])
+        require(str(progress.get("media_id")) == self.state["media_id"], "Scan identified another Media")
+        self.test.cli("scan", "apply", job["id"])
+        self.settled(job, timeout=timeout)
         self.check_positions(self.export("library-" + key + ".jsonl"), items)
         self.capture_job(job)
 
@@ -545,7 +540,7 @@ class TarCases(PhysicalEvidence):
                 "Job log lacks the requested " + order + " read-order decision")
         progress = self.test.one("job", "progress", job["id"])
         try:
-            optimization = self.test.one("tape", "device", "inspect", "--device",
+            optimization = self.test.one("device", "inspect", "--device",
                                          self.test.args.physical_device).get("prepared_read")
         except Exception as error:  # Optional diagnostics never replace the Job log record.
             optimization = {"error": str(error)}
@@ -566,7 +561,7 @@ class TarCases(PhysicalEvidence):
         self.ensure_ready()
         # Obtain the existing successful Media key only for this explicitly invoked recovery.
         media = self.saved_media(self.state["media_id"], self.barcode)
-        encoded = media["profile"]["tape"]["encryption"]
+        encoded = media["profile"]["tape"]["encryption_key"]
         require(re.fullmatch(r"v1:[0-9a-fA-F]{64}", encoded), "Recovery requires the saved v1 Tape key")
         name = "fill-public-recovery" if fill else "public-recovery"
         members = None
@@ -574,7 +569,7 @@ class TarCases(PhysicalEvidence):
             members = self.test.root + "/tmp/fill-members.json"
             self.test.write(members, json.dumps({
                 item["file"]["media_path"]: {"size": int(item.get("size_bytes", 0)),
-                                             "sha256": decode_bytes(item["file"]["expected"]["sha256"]).hex()}
+                                             "sha256": signature_sha256(item["file"]["expected"]["signature"])}
                 for item in fill.values()}).encode())
         self.test.stop_owned()
         output = self.test.root + "/tmp/" + name
@@ -619,13 +614,10 @@ class TarCases(PhysicalEvidence):
             "scope": "Archive and extracted content remain for review and explicit owned-root cleanup; receipt hashes do not copy payloads.",
         })
         review = json.loads((self.evidence / name / "review.json").read_text())
-        identity = review.get("identity", {})
-        require(identity.get("format") == "tar_pax_v1" and identity.get("barcode") == self.barcode
-                and identity.get("profile") == self.state["tar_profile"]["tar"]
-                and review.get("record_setting_restored") is True and review.get("end") == "DRIVER_REPORTED_EOD"
-                and [row.get("boundary") for row in review.get("files", [])] == ["FILEMARK"] * (4 if fill else 3)
+        require(review.get("record_setting_restored") is True and review.get("end") == "DRIVER_REPORTED_EOD"
+                and [row.get("boundary") for row in review.get("files", [])] == ["FILEMARK"] * (3 if fill else 2)
                 and (not fill or review.get("fill", {}).get("published_checked") == len(fill)),
-                "Independent label/profile, FILEMARK, fill member or normal EOD acceptance is incomplete")
+                "Independent FILEMARK, fill member or normal EOD acceptance is incomplete")
         self.save(**{("tar_fill_recovery_complete" if fill else "tar_recovery_complete"): True})
         self.test.start_owned()
 
@@ -638,8 +630,7 @@ class TarCases(PhysicalEvidence):
         names = sorted({**self.state["format_items"], **self.state["append_items"]})
         self.restore_selection("restore-full", names)
         self.restore_selection("restore-selected", [names[0], names[-1]])
-        self.scan(verify=False)
-        self.scan(verify=True)
+        self.scan()
         self.read_orders(names)
         self.public_recovery()
         self.save(restore_complete=True)
@@ -669,13 +660,13 @@ class TarCases(PhysicalEvidence):
         payload = sum(sizes)
         # Explicit per-wait budget; issued device work still settles without a watchdog.
         budget = 3600 + payload // FILL_BUDGET_BYTES_PER_SECOND
-        # Only sampled members are restored to disk; Verify and public recovery hash full copies in flight.
+        # Only sampled members are restored to disk; the Media Scan and public recovery hash full copies in flight.
         required = (max(sizes) if reflink else payload) + FILL_RESTORE_SAMPLES * max(sizes) + 8 * 1024**3
         require(self.available(self.test.root) > required,
                 "Fill source/Restore filesystem lacks the required space: " + str(required) + " bytes")
         self.device_settings(order="LOGICAL")
         self.ensure_ready()
-        inspection = self.test.one("tape", "device", "inspect", "--device", self.test.args.physical_device)
+        inspection = self.test.one("device", "inspect", "--device", self.test.args.physical_device)
         remaining = capacity_remaining(inspection)
         self.keep_json("fill/device-inspect.json", inspection)
         require(remaining is None or payload > remaining, "Fill payload does not exceed the reported remaining capacity")
@@ -708,14 +699,14 @@ class TarCases(PhysicalEvidence):
         fill_items = {str(relative_path(item["file"]["source_path"][len(sources) + 1:])): item for item in published}
         everything = {**self.state["format_items"], **self.state["append_items"], **fill_items}
         positions = self.export("fill/library.jsonl")
-        self.keep_json("fill/anchor-coverage.json", self.check_positions(positions, everything))
+        self.keep_json("fill/locator-coverage.json", self.check_positions(positions, everything))
         require(all(positions.get(path) == row for path, row in before.items()), "Fill changed earlier Positions")
         captured = self.capture_job(job)
         self.keep_json("fill/item-publication.json",
                        self.check_submitted_manifest(captured, fill_items, pending=len(items) - len(published)))
         self.save(fill_items=fill_items)
         self.restore_selection("fill-restore", fill_restore_sample(fill_items), items=fill_items, timeout=budget)
-        self.scan(verify=True, key="fill-verify", items=everything, timeout=budget)
+        self.scan(key="fill-verify", items=everything, timeout=budget)
         self.public_recovery(fill=fill_items)
         self.save(tar_fill_complete=True)
 
@@ -735,7 +726,7 @@ class TarCases(PhysicalEvidence):
         require(self.available(self.test.root) > required,
                 "EW source/Restore filesystem lacks the required space: " + str(required) + " bytes")
         self.ensure_ready()
-        inspection = self.test.one("tape", "device", "inspect", "--device", self.test.args.physical_device)
+        inspection = self.test.one("device", "inspect", "--device", self.test.args.physical_device)
         remaining = capacity_remaining(inspection)
         self.keep_json("ew/device-inspect.json", inspection)
         require(remaining is None or payload > remaining, "EW payload does not exceed the reported remaining capacity")
@@ -771,7 +762,7 @@ class TarCases(PhysicalEvidence):
         ew_items = {str(relative_path(item["file"]["source_path"][len(sources) + 1:])): item for item in published}
         everything = {**self.state["format_items"], **self.state["append_items"], **self.state["fill_items"], **ew_items}
         positions = self.export("ew/library.jsonl")
-        self.keep_json("ew/anchor-coverage.json", self.check_positions(positions, everything))
+        self.keep_json("ew/locator-coverage.json", self.check_positions(positions, everything))
         require(all(positions.get(path) == row for path, row in before.items()), "EW write changed earlier Positions")
         captured = self.capture_job(job)
         self.keep_json("ew/item-publication.json",

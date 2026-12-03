@@ -14,29 +14,34 @@ type fileRow struct {
 
 	Name        string          `gorm:"type:varchar(256);index:idx_files_parent_name,unique;index:idx_files_search_name"`
 	Kind        entity.FileKind `gorm:"not null"`
-	CreatedAtNS int64           `gorm:"autoCreateTime:nano"`
 	UpdatedAtNS int64           `gorm:"autoUpdateTime:nano"`
 	Note        string          `gorm:"type:varchar(4096);not null;default:''"`
 }
 
 func (*fileRow) TableName() string { return "files" }
 
-func (row *fileRow) BeforeCreate(*gorm.DB) error {
+// errReservedTrashName reports an ordinary entry at the Library root named like the Trash.
+var errReservedTrashName = fmt.Errorf("the Library root name %q is reserved for Trash; rename the entry first", TrashName)
+
+// checkRowName validates a File name and keeps the Trash name unique to the Trash record.
+func (row *fileRow) checkRowName() error {
 	if err := entity.ValidatePathComponent(row.Name); err != nil {
 		return fmt.Errorf("invalid File name, %w", err)
 	}
+	if row.ParentID == 0 && row.Name == TrashName && row.ID != TrashFileID {
+		return errReservedTrashName
+	}
 	return nil
 }
+
+func (row *fileRow) BeforeCreate(*gorm.DB) error { return row.checkRowName() }
 
 func (row *fileRow) BeforeUpdate(tx *gorm.DB) error {
 	// Only full-row saves persist a name; column updates of other fields carry none.
 	if _, full := tx.Statement.Dest.(*fileRow); !full {
 		return nil
 	}
-	if err := entity.ValidatePathComponent(row.Name); err != nil {
-		return fmt.Errorf("invalid File name, %w", err)
-	}
-	return nil
+	return row.checkRowName()
 }
 
 func fileRowFromFile(file *File) *fileRow {
@@ -45,17 +50,17 @@ func fileRowFromFile(file *File) *fileRow {
 		kind = entity.FileKind_FILE_KIND_REGULAR
 	}
 	return &fileRow{ID: file.ID, ParentID: file.ParentID, Name: file.Name, Kind: kind,
-		CreatedAtNS: file.CreatedAtNS, UpdatedAtNS: file.UpdatedAtNS, Note: file.Note}
+		UpdatedAtNS: file.UpdatedAtNS, Note: file.Note}
 }
 
 func (row *fileRow) file() *File {
 	return &File{ID: row.ID, ParentID: row.ParentID, Name: row.Name, Kind: row.Kind,
-		CreatedAtNS: row.CreatedAtNS, UpdatedAtNS: row.UpdatedAtNS, Note: row.Note}
+		UpdatedAtNS: row.UpdatedAtNS, Note: row.Note}
 }
 
 func (row *fileRow) apply(file *File) {
 	file.ID, file.ParentID, file.Name, file.Kind = row.ID, row.ParentID, row.Name, row.Kind
-	file.CreatedAtNS, file.UpdatedAtNS, file.Note = row.CreatedAtNS, row.UpdatedAtNS, row.Note
+	file.UpdatedAtNS, file.Note = row.UpdatedAtNS, row.Note
 }
 
 func fileViews(rows []*fileRow) []*File {

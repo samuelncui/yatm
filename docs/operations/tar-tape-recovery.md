@@ -4,7 +4,8 @@ This guide describes independent content extraction for `tar_pax_v1` Tape withou
 service, catalog, Job bundle, content index or saved file locators. Keep this guide and the cartridge's
 record parameters outside the YATM installation. The raw backend currently uses fixed or variable
 512-byte-aligned records written with drive compression off, ordinary PAX tar metadata and xattrs,
-and optional hardware encryption. Encrypted recovery requires its independently retained key and
+and optional hardware encryption. A content Tape file is either plain tar or that tar inside a
+Zstandard or LZ4 stream, which a public decoder turns back into plain tar. Encrypted recovery requires its independently retained key and
 a compatible public device-tool unlock procedure. For normal
 Archive, Restore and Scan, use the [Device guide](devices.md).
 
@@ -16,12 +17,18 @@ and fixed records and script-configured encryption on the writing drive. That do
 its limits.
 Other readers must establish their own record, close/reopen, positioning and EOF/EOD/EOT behavior
 before using the Tape-copy procedure below. Passive diagnostics do not supply that evidence.
+Decoding a compressed copy is checked by automated tests on disk images with the public `zstd` and
+`lz4` tools and GNU tar; it has not been checked on a copy read from a physical Tape.
 
-Retain the barcode, initialization UUID, record mode and record bytes from the published Media
-profile. Keys use the existing Media/Job profile; runtime script key files are temporary, and
+Retain the barcode, record mode and record bytes from the published Media
+profile; the Tape itself carries none of them. Keys use the existing Media/Job profile; runtime script key files are temporary, and
 FORMAT does not create a second persistent recovery descriptor or key copy. This guide covers
 completed Archive content and the published members of Tape files closed at early warning, after a
 cancellation or after another failure outside the drive, not interrupted-FORMAT recovery.
+
+The same values read the Tape in another YATM installation: a Media Scan of its drive takes the
+format, record mode, record bytes and key, and applying its result creates the record with them
+([Load Tape for Restore or Scan](devices.md#load-tape-for-restore-or-scan)).
 
 A retained Library JSONL export also contains the same Media profile. Before losing the installation,
 use `yatm-cli library export --output library.jsonl`, or the browser's Library export. Export backs
@@ -32,25 +39,22 @@ umask 077
 jq -s -e --arg barcode ABC123 '
   [.[] | select(.type == "media" and .data.identity == $barcode) | .data]
   | if length == 1 then .[0] else error("expected exactly one Media") end
-  | select(.profile.tape.format == "tar_pax_v1")
+  | select(.profile.tape.tar != null)
   | {identity, partition: 0, profile}
 ' library.jsonl > recovery.json
 jq -e '.identity, .partition, .profile.tape.tar' recovery.json
 ```
 
-The Library export retains the adapter key in `profile.tape.encryption`; protect that backup.
-The optional observed `encryption_algorithm` is diagnostic metadata: its absence does not prove
-plaintext. Use the configuration and qualified behavior of the adapter that wrote the cartridge
+The Library export retains the adapter key in `profile.tape.encryption_key`; protect that backup.
+Use the configuration and qualified behavior of the adapter that wrote the cartridge
 to establish whether decryption is needed. A saved key alone does not show which encryption mode
 the adapter applied. Do not print a key or place it in command-line arguments.
 
-The descriptor uses snake-case fields such as `record_mode`, `record_bytes` and `initialization_id`;
+The descriptor uses snake-case fields such as `record_mode` and `record_bytes`;
 record mode is `TAPE_RECORD_MODE_FIXED` or `TAPE_RECORD_MODE_VARIABLE`. Do not guess missing record
-parameters from a cartridge generation, current drive mode or sample values. On-Tape file 0 is an
-identity PAX archive containing `YATM/identity.json` and `YATM/README.txt`; it is hardware-encrypted
-when the profile requires it. It is useful
-for checking the recorded identity after copying, but does not replace the parameters needed to
-read it with the qualified reader.
+parameters from a cartridge generation, current drive mode or sample values. Physical Tape files
+number from 0 at BOT, and every one, file 0 included, is an independent content archive; no
+identity or recovery file precedes them.
 
 ## Unlock an Encrypted Cartridge
 
@@ -73,7 +77,7 @@ set -eu
 umask 077
 KEY_FILE=recovery.key
 (set -C; jq -er '
-  .profile.tape.encryption
+  .profile.tape.encryption_key
   | if type == "string" and test("^v1:[0-9a-fA-F]{64}$")
     then .[3:] else error("invalid retained encryption key") end
 ' recovery.json > "$KEY_FILE")
@@ -117,7 +121,8 @@ the drive if clearing cannot be confirmed. Keep the independent key file for fut
 
 ## Copy One Physical Tape File
 
-Use a qualified Linux non-rewinding `st` device and public `mt`, GNU `dd`, GNU tar and `jq` tools.
+Use a qualified Linux non-rewinding `st` device and public `mt`, GNU `dd`, GNU tar and `jq` tools,
+and `zstd` or `lz4` for compressed Tape files.
 Stop YATM and other users of the drive first. Physically write-protect the recovery cartridge
 before loading it. Confirm its identity and select the recorded
 partition using the qualified reader's documented partition procedure; this format uses partition
@@ -151,8 +156,7 @@ fixed records it must obey the driver's qualified fixed-block read rules. Use th
 size and verify the reader's bounds. `iflag=fullblock` can combine separate record reads across a
 filemark, so it is excluded. Never add `conv=noerror`, `conv=sync` or other read-error padding.
 
-Copy each physical Tape file separately. File 0 is identity; file 1 and later files are independent
-content archives. Always rewind and skip from BOT for each copy so the previous command's implicit
+Copy each physical Tape file separately; each is an independent content archive. Always rewind and skip from BOT for each copy so the previous command's implicit
 close positioning cannot choose the next file. Choose a new `N` and filename each time:
 
 ```shell
@@ -188,27 +192,58 @@ its behavior across `dd` close and the status command's reopen:
   mean incomplete enumeration. Stop and qualify the reader; do not infer EOD from zero bytes, a
   successful `dd`, a tar terminator, or an empty file.
 
+## Decode Compressed Copies
+
+A compressed copy starts with a frame's magic number instead of a tar header: the bytes
+`28 b5 2f fd` for Zstandard or `04 22 4d 18` for LZ4. Check each content copy's first four bytes and
+decode a compressed copy into a new file with the matching public tool, keeping its exit status;
+plain copies need no decoding. The decoders skip the padding frame that fills a compressed copy's
+last record.
+
+```shell
+set -eu
+export LC_ALL=C
+RECOVERY_DIR=recovered-tape
+N=0
+COPY="$RECOVERY_DIR/archive-$N.tar"
+MAGIC=$(od -An -tx1 -N4 "$COPY" | tr -d ' \n')
+DECODE_STATUS=0
+case "$MAGIC" in
+  28b52ffd) (set -C; zstd -d -c -q "$COPY" >"$RECOVERY_DIR/archive-$N.decoded.tar") || DECODE_STATUS=$? ;;
+  04224d18) (set -C; lz4 -d -c -q "$COPY" >"$RECOVERY_DIR/archive-$N.decoded.tar") || DECODE_STATUS=$? ;;
+  *) echo 'Plain tar copy; extract it as is' >&2 ;;
+esac
+printf 'decode=%s\n' "$DECODE_STATUS" >"$RECOVERY_DIR/archive-$N.decode-result"
+```
+
+A compressed Tape file closed at early warning, after a cancellation or after another failure may
+end inside a frame. The decoder then exits with an error after writing the content of the complete
+frames before it; the decoded copy holds the published members and a truncated last member, which
+the extraction below treats as for a plain copy. Any other decoding error is damage outside this
+procedure: preserve the copy and the decoder's diagnostics.
+
 ## Extract the Disk Copies
 
-Run GNU tar against each retained ordinary disk copy in a fresh directory. First inspect file 0 and
-compare `YATM/identity.json` with the retained barcode, initialization UUID and record policy. It
-uses a label-local `profile` with the same snake-case record field names. Extract content archives
-individually; their member paths preserve the Archive's Tape path prefix. This is a separate
+Run GNU tar against each retained ordinary disk copy, using the decoded copy of a compressed Tape
+file, in a fresh directory. Extract content archives
+individually; their member paths are the Archive's target paths, numbered where the Tape already held the name. This is a separate
 invocation using an existing disk copy; inspecting it does not require another Tape read.
 
 ```shell
 set -eu
 export LC_ALL=C
 RECOVERY_DIR=recovered-tape
-N=1
+N=0
+ARCHIVE="$RECOVERY_DIR/archive-$N.tar"
+if [ -e "$RECOVERY_DIR/archive-$N.decoded.tar" ]; then ARCHIVE="$RECOVERY_DIR/archive-$N.decoded.tar"; fi
 EXTRACT_DIR="$RECOVERY_DIR/extracted-$N"
 mkdir -m 700 "$EXTRACT_DIR"
 LIST_STATUS=0
-tar --list --verbose --file="$RECOVERY_DIR/archive-$N.tar" \
+tar --list --verbose --file="$ARCHIVE" \
   --xattrs --warning=missing-zero-blocks --quoting-style=shell-escape-always \
   >"$RECOVERY_DIR/archive-$N.list" 2>"$RECOVERY_DIR/archive-$N.list.log" || LIST_STATUS=$?
 TAR_STATUS=0
-tar --extract --file="$RECOVERY_DIR/archive-$N.tar" \
+tar --extract --file="$ARCHIVE" \
   --directory="$EXTRACT_DIR" --same-permissions --no-same-owner \
   --xattrs --warning=missing-zero-blocks \
   2>"$RECOVERY_DIR/archive-$N.tar.log" || TAR_STATUS=$?
@@ -232,5 +267,15 @@ check the published complete members against retained sizes and hashes; the trun
 GNU tar reports is unpublished and is not restored content. Other
 truncated headers, payloads or padding remain errors outside this procedure. Tar header checksums
 do not verify payload contents.
+A member whose original failed after its header was written is padded with zeros to its declared
+size and followed by a zero-size member of the same name that carries the PAX record `YATM.void=1`.
+YATM never published the padded member; treat both as absent. The listing shows such a name twice,
+the second time with size zero. An ordinary extraction writes the padded file and then replaces it
+with the marker's empty file, which keeps the original mode and modification time but is not
+restored content; members before and after it extract normally. GNU tar reports `Ignoring unknown
+extended header keyword 'YATM.void'` for each marker and still exits successfully. Options that
+keep existing files, such as `--skip-old-files` or `--keep-old-files`, leave the padded file in
+place; do not use them. This was checked on disk with GNU tar 1.34, on a plain copy and on a
+decoded Zstandard copy, and with bsdtar 3.5.3 on libarchive 3.7.4.
 Independent extraction recovers ordinary files and represented metadata, not Library organization,
 Job state or proof of every expected archived copy.

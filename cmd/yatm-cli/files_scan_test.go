@@ -48,10 +48,11 @@ func TestFilesAndScanCommandsThroughCLIProcess(t *testing.T) {
 	build := exec.Command("go", "build", "-o", binary, ".")
 	output, err := build.CombinedOutput()
 	require.NoError(t, err, string(output))
-	files, scan := &filesCommandServer{}, &verifyCommandServer{}
+	files, scan := &filesCommandServer{}, &scanCommandServer{}
 	server, recorder := newGRPCWebTestServer(t, func(server *grpc.Server) {
 		entity.RegisterFilesServiceServer(server, files)
 		entity.RegisterScanJobServiceServer(server, scan)
+		entity.RegisterMediaServiceServer(server, scanDevices())
 	}, nil, nil)
 	run := func(args ...string) []byte {
 		t.Helper()
@@ -109,7 +110,7 @@ func TestFilesAndScanCommandsThroughCLIProcess(t *testing.T) {
 	// Every Scan preset that reads originals can skip writing the signature cache.
 	for _, args := range [][]string{
 		{"scan", "create", "--location-id", "4", "--no-signature-cache"},
-		{"scan", "media", "7", "--no-signature-cache"},
+		{"scan", "media", "--device", "/dev/disk/by-id/ata-A", "--no-signature-cache"},
 		{"preview", "create", "--file-id", "17", "--no-signature-cache"},
 		{"analyze", "create", "4", "--no-signature-cache"},
 	} {
@@ -118,15 +119,14 @@ func TestFilesAndScanCommandsThroughCLIProcess(t *testing.T) {
 		require.False(t, *scan.create.Load().Spec.WriteSignatureCache, args)
 	}
 
-	// Verification forces uncached reads without enabling Preview implicitly.
-	run("scan", "create", "--media-id", "7", "--signature", "known-only", "--result", "verify")
+	// A forced Volume read enables no Preview implicitly.
+	run("scan", "media", "--device", "/dev/disk/by-id/ata-A", "--force-rehash")
 	require.Equal(t, entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ, scan.create.Load().Spec.SignaturePolicy)
-	require.Equal(t, entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES, scan.create.Load().Spec.ResultPolicy)
 	require.Equal(t, entity.PreviewPolicy_PREVIEW_POLICY_NONE, scan.create.Load().Spec.PreviewPolicy)
 	run("scan", "create", "--file-id", "17", "--location", "4:photos", "--result", "report")
 	require.Len(t, scan.create.Load().Spec.Selections, 2)
-	run("scan", "run", "3", "--device", "/dev/test-device")
-	require.Equal(t, "/dev/test-device", scan.run.Load().Target.GetTape().Device)
+	run("scan", "apply", "3", "--vanished", "missing")
+	require.Equal(t, entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_MARK_MISSING, scan.apply.Load().Vanished)
 }
 
 func TestSharedCommandsRejectInvalidPolicyBeforeNetwork(t *testing.T) {

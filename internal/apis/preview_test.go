@@ -66,14 +66,14 @@ func TestPreviewReadsContentAddressedAssets(t *testing.T) {
 	libraryDB := resourcetest.OpenCatalog(t)
 	lib := library.New(libraryDB)
 	require.NoError(t, lib.AutoMigrate())
-	signature, err := library.NewFileSignature(bytes.Repeat([]byte{0x2a}, 32), 4096)
+	signature, err := entity.NewFileSignature(bytes.Repeat([]byte{0x2a}, 32), 4096)
 	require.NoError(t, err)
 	previews := &previewFixture{
 		manifest:  &entity.PreviewManifest{Assets: []*entity.PreviewAsset{{Name: "thumbnail.webp", Role: "thumbnail", MediaType: "image/webp"}}},
 		data:      "preview data",
 		signature: signature,
 	}
-	api := apis.New(lib, executor.New(executorDB, lib, nil, executor.Paths{Work: root}, executor.Scripts{}, previews))
+	api := apis.New(lib, executor.New(executorDB, lib, nil, nil, executor.Paths{Work: root}, executor.Scripts{}, previews), nil)
 	client := entity.NewPreviewServiceClient(domainConnection(t, api))
 
 	// The content identity is the whole request: no File, version or Position is consulted.
@@ -120,7 +120,7 @@ func TestPreviewReadsContentAddressedAssets(t *testing.T) {
 	}
 
 	// A missing derivative is a region-level result, not a failed detail request.
-	unknown, err := library.NewFileSignature(bytes.Repeat([]byte{0x3b}, 32), 8192)
+	unknown, err := entity.NewFileSignature(bytes.Repeat([]byte{0x3b}, 32), 8192)
 	require.NoError(t, err)
 	reply, err = client.Get(ctx, &entity.GetPreviewRequest{Signature: unknown})
 	require.NoError(t, err)

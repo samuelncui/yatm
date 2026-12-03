@@ -10,25 +10,26 @@ import (
 
 	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/device/tape"
+	"github.com/samuelncui/yatm/internal/device/tape/tapetest"
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
-	"github.com/samuelncui/yatm/internal/media/tape"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
 
 type tarBaselineProvider struct {
-	*tarDeviceFixture
+	*tapetest.Drive
 	commandsLock sync.Mutex
 	commands     [][]byte
 }
 
 func (p *tarBaselineProvider) Open(identity tape.Identity) (tape.Transport, error) {
-	transport, err := p.tarDeviceFixture.Open(identity)
+	transport, err := p.Drive.Open(identity)
 	if err != nil {
 		return nil, err
 	}
-	return &fakeNativeTransport{Transport: &fakeTransport{Transport: transport, execute: func(ctx context.Context, command tape.Command) (tape.Response, error) {
+	return &tapetest.NativeTransport{Transport: &tapetest.ScriptedTransport{Transport: transport, Respond: func(ctx context.Context, command tape.Command) (tape.Response, error) {
 		// A documented protocol family reports REOWP unsupported; the command trace detects accidental probes.
 		p.commandsLock.Lock()
 		p.commands = append(p.commands, append([]byte(nil), command.CDB...))
@@ -52,12 +53,12 @@ func TestTarFactoryBaselineFormatAppendSelectedACPReadWithoutOptionalFeatures(t 
 			// Admit AUTO while optional hardware facts remain unavailable; MAM identity is required.
 			exe, backend, fixture, jobID := tarFactoryFixture(t)
 			unsupported := byte(1)
-			fixture.navigationSupport = &unsupported
-			fixture.capacityEOD, fixture.capacityEW = proto.Uint32(math.MaxUint32), proto.Uint32(math.MaxUint32)
-			fixture.mode[8] = 0x58
-			originalMode := append([]byte(nil), fixture.mode...)
-			provider := &tarBaselineProvider{tarDeviceFixture: fixture}
-			exe.tapeProvider = provider
+			fixture.NavigationSupport = &unsupported
+			fixture.CapacityEOD, fixture.CapacityEW = proto.Uint32(math.MaxUint32), proto.Uint32(math.MaxUint32)
+			fixture.Mode[8] = 0x58
+			originalMode := append([]byte(nil), fixture.Mode...)
+			provider := &tarBaselineProvider{Drive: fixture}
+			exe.tapes.UseProvider(provider)
 			defaults := &entity.TapeDeviceSettings{ReadOrder: entity.TapeReadOrder_TAPE_READ_ORDER_AUTO}
 			if source == "configured" {
 				parameters := tarNormalizedParameters()
@@ -73,7 +74,7 @@ func TestTarFactoryBaselineFormatAppendSelectedACPReadWithoutOptionalFeatures(t 
 			ctx, err := exe.withDeviceSettings(t.Context())
 			require.NoError(t, err)
 
-			// FORMAT publishes ordinary file-relative locators without manufacturing physical object anchors.
+			// FORMAT counts the bytes it writes, so its locators need no reported position.
 			contents := [][]byte{[]byte("first archive content")}
 			write, err := newTarFixtureWriteSession(openWrite(ctx, backend, tarFormatTarget(entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE)))
 			require.NoError(t, err)
@@ -81,8 +82,7 @@ func TestTarFactoryBaselineFormatAppendSelectedACPReadWithoutOptionalFeatures(t 
 			formatted, err := write.Finalize(ctx, nil)
 			require.NoError(t, err)
 			require.Equal(t, "ABC001", formatted.Media.Identity)
-			require.NotEmpty(t, formatted.Media.Profile.GetTape().Encryption)
-			require.Equal(t, "AES-256-GCM-128", formatted.Media.Profile.GetTape().Tar.GetEncryptionAlgorithm())
+			require.NotEmpty(t, formatted.Media.Profile.GetTape().EncryptionKey)
 			stored, err := exe.Lib().CreateMedia(ctx, &library.Media{Kind: formatted.Media.Kind,
 				Identity: formatted.Media.Identity, Profile: formatted.Media.Profile})
 			require.NoError(t, err)
@@ -92,22 +92,24 @@ func TestTarFactoryBaselineFormatAppendSelectedACPReadWithoutOptionalFeatures(t 
 				return nil
 			}))
 
-			// APPEND requires long READ POSITION/LOCATE for its bounded tail proof and never scans from BOT.
+			// Without an eligible pair, APPEND counts records and filemarks by SPACE from BOT.
 			exe.endAttempt(jobID)
 			require.NoError(t, exe.beginAttempt(jobID, func(error) {}))
-			writes, marks := fixture.writes, fixture.filemarks
-			_, err = openWrite(ctx, backend, (&entity.ArchiveTapeTarget{
-				Device: "/dev/nst0", Barcode: "ABC001", Mode: entity.ArchiveTapeWriteMode_ARCHIVE_TAPE_WRITE_MODE_APPEND,
-			}).Pack())
-			require.ErrorContains(t, err, "APPEND requires long READ POSITION and LOCATE support")
-			require.Equal(t, writes, fixture.writes)
-			require.Equal(t, marks, fixture.filemarks)
-			require.Len(t, members, 1)
+			contents = append(contents, []byte("appended archive content"))
+			appendSession, err := newTarFixtureWriteSession(openWrite(ctx, backend, &entity.ArchiveMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Compression: offCompression(), Device: "/dev/nst0", Identity: "ABC001", Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_APPEND}))
+			require.NoError(t, err)
+			copied = append(copied, tarWriteFixtureMember(t, appendSession, "second.txt", contents[1]))
+			appended, err := appendSession.Finalize(ctx, nil)
+			require.NoError(t, err)
+			require.NoError(t, tarFixtureInventory(appendSession, appended, ctx, func(member *mediapkg.CompletedFile) error {
+				members = append(members, member)
+				return nil
+			}))
+			require.Len(t, members, 2)
 			for index, member := range members {
 				locator := member.Storage.Metadata.GetTar()
-				require.Equal(t, uint64(index+1), locator.TapeFile)
-				require.Nil(t, locator.Header)
-				require.Nil(t, locator.End)
+				require.Equal(t, uint64(index), locator.TapeFile)
+				require.Equal(t, fixture.FileOffset(index), locator.OffsetBytes, "offsets need no reported position")
 				require.EqualValues(t, len(contents[index]), member.Size)
 			}
 
@@ -116,7 +118,7 @@ func TestTarFactoryBaselineFormatAppendSelectedACPReadWithoutOptionalFeatures(t 
 			require.NoError(t, exe.beginAttempt(jobID, func(error) {}))
 			read, err := openRead(ctx, backend, tarEncryptedReadTarget(stored))
 			require.NoError(t, err)
-			order, reason, err := read.(mediapkg.OrderedReadSession).ReadOrder(ctx)
+			order, reason, err := read.ReadOrder(ctx)
 			require.NoError(t, err)
 			require.Nil(t, order)
 			require.Contains(t, reason, "pairing is unavailable")
@@ -124,18 +126,18 @@ func TestTarFactoryBaselineFormatAppendSelectedACPReadWithoutOptionalFeatures(t 
 			require.Equal(t, source, status.ParametersSource)
 			require.Equal(t, entity.TapeReadOrder_TAPE_READ_ORDER_LOGICAL.String(), status.EffectiveOrder)
 			var inventory []*mediapkg.InventoryEntry
-			require.NoError(t, read.(mediapkg.InventorySession).WalkInventory(ctx, func(entry *mediapkg.InventoryEntry) error {
+			require.NoError(t, read.WalkInventory(ctx, func(entry *mediapkg.InventoryEntry) error {
 				inventory = append(inventory, entry)
 				return nil
 			}))
-			require.Len(t, inventory, 1)
+			require.Len(t, inventory, 2)
 			for index, entry := range inventory {
 				require.Equal(t, members[index].Path, entry.Path)
 				require.True(t, proto.Equal(members[index].Storage, entry.Storage))
 			}
 
-			// Selected ACP reads preserve bytes/hash/file metadata.
-			for _, index := range []int{0} {
+			// Selected ACP reads preserve bytes/hash/file metadata, the later Tape file first.
+			for _, index := range []int{1, 0} {
 				member := members[index]
 				ref, err := read.Source(mediapkg.ReadRequest{Path: member.Path, Storage: member.Storage})
 				require.NoError(t, err)
@@ -153,21 +155,21 @@ func TestTarFactoryBaselineFormatAppendSelectedACPReadWithoutOptionalFeatures(t 
 				require.Equal(t, copied[index].Mode.Perm(), info.Mode().Perm())
 				require.True(t, copied[index].ModTime.Equal(info.ModTime()))
 			}
-			require.NoError(t, read.Finalize(ctx, nil))
+			require.NoError(t, finalizeErr(read.Finalize(ctx, nil)))
 
 			// Optional observations cannot invent geometry, navigation commands or an admitted capacity value.
-			require.Len(t, fixture.positionCommands, fixture.opens, "only the passive partition observation runs per descriptor")
-			require.Empty(t, fixture.locateCommands)
-			require.NotEmpty(t, fixture.capacityQueries)
+			require.Len(t, fixture.PositionCommands, fixture.Opens, "only the passive partition observation runs per descriptor")
+			require.Empty(t, fixture.LocateCommands)
+			require.NotEmpty(t, fixture.CapacityQueries)
 			for _, command := range provider.commands {
 				require.False(t, command[0] == 0xa3 && command[1] == 0x1f, "unsupported REOWP must never be issued")
 			}
 			reloaded, err := exe.Lib().GetMedia(ctx, stored.ID)
 			require.NoError(t, err)
 			require.True(t, proto.Equal(stored.Profile, reloaded.Profile))
-			require.Equal(t, originalMode, fixture.mode)
-			require.Equal(t, fixture.opens, fixture.closes)
-			require.Equal(t, 6, fixture.opens, "FORMAT, refused APPEND and READ each close their preflight descriptor before the script and reopen")
+			require.Equal(t, originalMode, fixture.Mode)
+			require.Equal(t, fixture.Opens, fixture.Closes)
+			require.Equal(t, 6, fixture.Opens, "FORMAT, APPEND and READ each close their preflight descriptor before the script and reopen")
 		})
 	}
 }

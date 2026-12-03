@@ -1,7 +1,6 @@
 package scan
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"fmt"
@@ -13,81 +12,53 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
+	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/compression"
 	"github.com/samuelncui/yatm/internal/executor"
+	"github.com/samuelncui/yatm/internal/executor/executortest"
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	previewpkg "github.com/samuelncui/yatm/internal/preview"
 	"github.com/samuelncui/yatm/internal/resource"
 	settingspkg "github.com/samuelncui/yatm/internal/settings"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 	"gorm.io/gorm"
 )
 
-func TestFailedScanCannotRunOrRetargetReusedMediaID(t *testing.T) {
-	// Freeze a registered Volume in a Job whose first attempt cannot find the physical disk.
-	ctx := context.Background()
-	exe, original, media := setupScanExecutor(t)
-	var backup bytes.Buffer
-	require.NoError(t, exe.Lib().Export(ctx, &backup, []entity.LibraryEntityType{entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_MEDIA}))
-	require.NoError(t, os.Rename(original.Root, filepath.Join(t.TempDir(), "unmounted")))
-	job := createScanJob(t, exe, media.ID, false)
-	failed := waitScanStatus(t, exe, job.ID, entity.JobStatus_JOB_STATUS_FAILED)
-	// Frozen expectations remain diagnostics; they do not permit another Scan execution.
-	require.Equal(t, entity.JobStatus_JOB_STATUS_PREPARING, failed.Checkpoint)
-	require.Equal(t, entity.JobPhase_JOB_PHASE_UNSPECIFIED, failed.Phase)
-
-	// A valid import may reuse a numeric catalog ID, but cannot retarget this existing Job.
-	require.NoError(t, os.Mkdir(original.Root, 0755))
-	replacement, err := mediapkg.InitializeVolume(original.Root, media.Profile.GetVolume())
-	require.NoError(t, err)
-	imported := bytes.ReplaceAll(backup.Bytes(), []byte(original.Marker.UUID), []byte(replacement.Marker.UUID))
-	require.NoError(t, exe.Lib().Import(ctx, bytes.NewReader(imported), false))
-	stored, err := exe.Lib().GetMedia(ctx, media.ID)
-	require.NoError(t, err)
-	require.Equal(t, replacement.Marker.UUID, stored.Identity)
-
-	// A failed Job cannot start again, and its retained expectation cannot adopt the replacement Media.
-	_, err = (&service{exe: exe}).ReadMedia(ctx, &entity.ReadScanMediaRequest{
-		Id:     job.ID,
-		Target: (&entity.ReadVolumeTarget{Uuid: replacement.Marker.UUID}).Pack(),
-	})
-	require.ErrorContains(t, err, "cannot start from status JOB_STATUS_FAILED")
-	value, err := exe.GetJobRunner(ctx, job.ID)
-	require.NoError(t, err)
-	r := value.(*runner)
-	var config Config
-	require.NoError(t, r.db.First(&config, 1).Error)
-	_, err = r.validateMedia(ctx, &config)
-	require.ErrorContains(t, err, "Media identity changed")
+func setupScanExecutor(t *testing.T) (*executor.Executor, *diskVolume, *library.Media) {
+	t.Helper()
+	return setupScanExecutorWithPreview(t, nil)
 }
 
-func setupScanExecutor(t *testing.T) (*executor.Executor, *mediapkg.Volume, *library.Media) {
+func setupScanExecutorWithPreview(t *testing.T, previews executor.Previewer) (*executor.Executor, *diskVolume, *library.Media) {
 	t.Helper()
 	root := t.TempDir()
 	executorDB, err := resource.OpenSQLite(filepath.Join(root, "executor.db"))
 	require.NoError(t, err)
 	libraryDB, err := resource.OpenSQLite(filepath.Join(root, "library.db"))
 	require.NoError(t, err)
-	lib := library.NewWithSettings(libraryDB, testSettings(t, libraryDB))
+	settings := testSettings(t, libraryDB)
+	lib := library.NewWithSettings(libraryDB, settings.LibraryReader)
 	require.NoError(t, lib.AutoMigrate())
+	require.NoError(t, settings.AutoMigrate())
 
-	volumesRoot := filepath.Join(root, "volumes")
-	volumeRoot := filepath.Join(volumesRoot, "fixture")
-	require.NoError(t, os.MkdirAll(volumeRoot, 0o755))
-	profile := &entity.VolumeMediaProfile{Type: entity.VolumeType_VOLUME_TYPE_HDD}
-	volume, err := mediapkg.InitializeVolume(volumeRoot, profile)
-	require.NoError(t, err)
+	volumes := executortest.New(t)
+	volume := newDiskVolume(t, volumes, "fixture")
+	profile := entity.NewVolumeProfile("", false)
 	media, err := lib.CreateMedia(context.Background(), &library.Media{
-		Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: volume.Marker.UUID, Name: "fixture",
-		Profile: profile.Pack(), CreatedAtNS: volume.Marker.CreatedAtNS,
+		Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: volume.Identity, Name: "fixture",
+		Profile: profile, CreatedAtNS: time.Now().UnixNano(),
 	})
 	require.NoError(t, err)
 
-	exe := executor.New(executorDB, lib, nil, executor.Paths{
-		Work: filepath.Join(root, "work"), Volumes: []string{volumesRoot},
-	}, executor.Scripts{}, nil)
+	var scripts executor.Scripts
+	volumes.Configure(&scripts)
+	exe := executor.New(executorDB, lib, settings, nil, executor.Paths{
+		Work: filepath.Join(root, "work"),
+	}, scripts, previews)
+	volumes.Use(exe)
 	require.NoError(t, exe.AutoMigrate())
 	return exe, volume, media
 }
@@ -131,17 +102,28 @@ func writeScanFile(t *testing.T, root, name string, data []byte, mode fs.FileMod
 	require.NoError(t, os.Chtimes(filename, modified, modified))
 }
 
-func createScanJob(t *testing.T, exe *executor.Executor, mediaID int64, forceRehash bool) *executor.Job {
+// createScanJob starts a Media Scan of the Volume that reuses valid signature cache entries, or
+// reads every file when forceRehash is set.
+func createScanJob(t *testing.T, exe *executor.Executor, volume *diskVolume, forceRehash bool) *executor.Job {
 	t.Helper()
 	policy := entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FILL_MISSING
 	if forceRehash {
 		policy = entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ
 	}
-	reply, err := (&service{exe: exe}).Create(context.Background(), &entity.CreateScanJobRequest{
-		Spec: &entity.ScanJobSpec{MediaId: mediaID, SignaturePolicy: policy, ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_INVENTORY},
-	})
+	reply, err := (&service{exe: exe}).Create(context.Background(), &entity.CreateScanJobRequest{Spec: volumeScanSpec(volume.Identity, policy)})
 	require.NoError(t, err)
 	return &executor.Job{ID: reply.Job.Id}
+}
+
+// scanAndApply runs a Media Scan of the Volume to READY, applies its result with req and returns the
+// Job once it is COMPLETED.
+func scanAndApply(t *testing.T, exe *executor.Executor, volume *diskVolume, forceRehash bool, req *entity.ApplyScanJobRequest) *executor.Job {
+	t.Helper()
+	job := createScanJob(t, exe, volume, forceRehash)
+	waitScanStatus(t, exe, job.ID, entity.JobStatus_JOB_STATUS_READY)
+	applied := applyScanJob(t, exe, job.ID, req)
+	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, applied.Status, applied.Error)
+	return job
 }
 
 func waitScanStatus(t *testing.T, exe *executor.Executor, id int64, status entity.JobStatus) *executor.Job {
@@ -176,6 +158,27 @@ func listScanEntries(t *testing.T, exe *executor.Executor, id int64) []*entity.S
 	return changes
 }
 
+// scanMedia is the identified medium a Media Scan of the record holds.
+func scanMedia(media *library.Media) *entity.ScanMedia {
+	return &entity.ScanMedia{MediaId: media.ID, Identity: media.Identity, Profile: media.Profile}
+}
+
+// tapeScanConfig is the configuration of a Media Scan of a Tape, for tests that drive a fake session
+// without a device: it reads every file and takes no signature policy.
+func tapeScanConfig() *Config {
+	return frozenLimits(&Config{Spec: &entity.ScanJobSpec{Target: tapeDevice()}})
+}
+
+// applyResult applies a Media Scan's result to the Library without the attempt machinery, as Apply
+// would after checking its choices.
+func applyResult(t *testing.T, r *runner, config *Config, req *entity.ApplyScanJobRequest) {
+	t.Helper()
+	capabilities, err := mediapkg.CapabilitiesForProfile(config.Media.Profile)
+	require.NoError(t, err)
+	_, err = r.exe.Lib().ApplyScan(context.Background(), config.Media.MediaId, r.job.ID, r.applications(capabilities, req))
+	require.NoError(t, err)
+}
+
 func TestScanManifestPagesAndInventoryGlobalPathOrder(t *testing.T) {
 	ctx := context.Background()
 	exe, volume, media := setupScanExecutor(t)
@@ -186,8 +189,8 @@ func TestScanManifestPagesAndInventoryGlobalPathOrder(t *testing.T) {
 	for index := len(paths) - 1; index >= 0; index-- {
 		writeScanFile(t, volume.Root, paths[index], nil, 0644, time.Unix(1, 0))
 	}
-	job := createScanJob(t, exe, media.ID, false)
-	waitScanStatus(t, exe, job.ID, entity.JobStatus_JOB_STATUS_COMPLETED)
+	job := createScanJob(t, exe, volume, false)
+	waitScanStatus(t, exe, job.ID, entity.JobStatus_JOB_STATUS_READY)
 	var after string
 	var observed []string
 	for {
@@ -205,6 +208,10 @@ func TestScanManifestPagesAndInventoryGlobalPathOrder(t *testing.T) {
 	sort.Strings(paths)
 	sort.Strings(observed)
 	require.Equal(t, paths, observed)
+
+	// A medium without recorded copies adds every observed file once the result is applied.
+	applied := applyScanJob(t, exe, job.ID, &entity.ApplyScanJobRequest{})
+	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, applied.Status, applied.Error)
 	positions, err := exe.Lib().ListMediaFilePositions(ctx, media.ID, "", 1000)
 	require.NoError(t, err)
 	var published []string
@@ -214,7 +221,7 @@ func TestScanManifestPagesAndInventoryGlobalPathOrder(t *testing.T) {
 	require.Equal(t, paths, published)
 }
 
-func TestCachedScanPublishesAutomatically(t *testing.T) {
+func TestMediaScanAppliesTheResultOnlyWhenAsked(t *testing.T) {
 	// Establish Library positions and physical added, changed, removed, and unchanged paths.
 	ctx := context.Background()
 	exe, volume, media := setupScanExecutor(t)
@@ -233,9 +240,9 @@ func TestCachedScanPublishesAutomatically(t *testing.T) {
 	require.NoError(t, os.Symlink("stable.txt", filepath.Join(volume.Root, "ignored-link")))
 	require.NoError(t, os.Mkdir(filepath.Join(volume.Root, "empty"), 0o755))
 
-	// Diff only physical metadata changes and verify hashes are cached.
-	job := createScanJob(t, exe, media.ID, false)
-	indexed := waitScanStatus(t, exe, job.ID, entity.JobStatus_JOB_STATUS_COMPLETED)
+	// The Scan reads every file, since no cache entry exists yet, and caches what it read.
+	job := createScanJob(t, exe, volume, false)
+	indexed := waitScanStatus(t, exe, job.ID, entity.JobStatus_JOB_STATUS_READY)
 	require.Equal(t, entity.JobPhase_JOB_PHASE_UNSPECIFIED, indexed.Phase)
 	entries := listScanEntries(t, exe, job.ID)
 	require.Len(t, entries, 3)
@@ -245,32 +252,191 @@ func TestCachedScanPublishesAutomatically(t *testing.T) {
 	require.Equal(t, entity.ScanChange_SCAN_CHANGE_ADDED, entries[0].Change)
 	require.Equal(t, entity.ScanChange_SCAN_CHANGE_CHANGED, entries[1].Change)
 	require.Equal(t, entity.ScanChange_SCAN_CHANGE_REMOVED, entries[2].Change)
-	require.Len(t, entries[0].Sha256, sha256.Size)
-	require.Len(t, entries[1].Sha256, sha256.Size)
+	require.Len(t, signatureHash(entries[0].Signature), sha256.Size)
+	require.Len(t, signatureHash(entries[1].Signature), sha256.Size)
 	for _, entry := range entries[:2] {
-		signature, valid, err := acp.ReadCachedSignature(filepath.Join(volume.Root, entry.Path))
+		cachedEntry, valid, err := signature.ReadCached(filepath.Join(volume.Root, entry.Path))
 		require.NoError(t, err)
 		require.True(t, valid)
-		require.Equal(t, entry.Sha256, signature.SHA256[:])
+		require.Equal(t, signatureHash(entry.Signature), cachedEntry.SHA256)
 	}
 
-	// Inventory has already been published; reading results needs no Apply operation.
-	completed := waitScanStatus(t, exe, job.ID, entity.JobStatus_JOB_STATUS_COMPLETED)
-	require.Equal(t, entity.JobPhase_JOB_PHASE_UNSPECIFIED, completed.Phase)
+	// The Library keeps its records until the result is applied.
 	positions, err := exe.Lib().ListMediaFilePositions(ctx, media.ID, "", 10)
+	require.NoError(t, err)
+	require.Equal(t, []string{"changed.txt", "removed.txt", "stable.txt"}, []string{
+		positions[0].Path, positions[1].Path, positions[2].Path,
+	})
+	applied := applyScanJob(t, exe, job.ID, &entity.ApplyScanJobRequest{
+		Changed: entity.ScanContentChoice_SCAN_CONTENT_CHOICE_TAKE_CURRENT, Vanished: entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_REMOVE})
+	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, applied.Status, applied.Error)
+	require.Equal(t, entity.JobPhase_JOB_PHASE_UNSPECIFIED, applied.Phase)
+	positions, err = exe.Lib().ListMediaFilePositions(ctx, media.ID, "", 10)
 	require.NoError(t, err)
 	require.Equal(t, []string{"added.txt", "changed.txt", "stable.txt"}, []string{
 		positions[0].Path, positions[1].Path, positions[2].Path,
 	})
-	require.Empty(t, positions[0].StorageOrder)
+	require.Empty(t, positions[0].StorageOrder())
+	newChanged := sha256.Sum256([]byte("new-changed"))
+	require.Equal(t, newChanged[:], signatureHash(positions[1].Signature))
 	data, err := os.ReadFile(filepath.Join(volume.Root, "changed.txt"))
 	require.NoError(t, err)
 	require.Equal(t, []byte("new-changed"), data)
-	require.FileExists(t, filepath.Join(volume.Root, mediapkg.VolumeMarkerName))
 }
 
-func TestForceScanHashesMetadataStableFiles(t *testing.T) {
-	// Preserve metadata while changing content relative to the Library Position.
+func TestMediaScanReportsAndAppliesStoredSizes(t *testing.T) {
+	// Walked entries (added, changed and unchanged) report the stored size their inventory observed;
+	// a vanished copy was not walked and has none. Applying stores the observed sizes.
+	ctx := context.Background()
+	exe, volume, media := setupScanExecutor(t)
+	modified := time.Unix(10, 0)
+	// The walked files are marked zstd copies, read through the algorithm their inventory names.
+	compressed := func(name string, content []byte, mode os.FileMode, mtime time.Time) int64 {
+		filename := filepath.Join(volume.Root, name)
+		stored := writeCompressedCopy(t, filename, content, compression.Zstd)
+		require.NoError(t, os.Chmod(filename, mode))
+		require.NoError(t, os.Chtimes(filename, mtime, mtime))
+		return stored
+	}
+	added := compressed("added.txt.yatm.zst", []byte("added"), 0o600, modified)
+	changed := compressed("changed.txt.yatm.zst", []byte("new-changed"), 0o644, modified.Add(time.Second))
+	stableStored := compressed("stable.txt.yatm.zst", []byte("stable"), 0o644, modified)
+	oldChanged := sha256.Sum256([]byte("old-changed"))
+	removed := sha256.Sum256([]byte("removed"))
+	stable := sha256.Sum256([]byte("stable"))
+	file := func(path string, size, stored int64, hash [32]byte) *library.MediaFile {
+		return &library.MediaFile{Path: path, Size: size, StoredSize: proto.Int64(stored), Mode: 0o644, ModTime: modified, Hash: hash[:],
+			StorageMetadata: &entity.StorageMetadata{Compression: "zstd"}}
+	}
+	commitScanPositions(t, exe, media, file("changed.txt.yatm.zst", 11, changed+1, oldChanged),
+		file("removed.txt.yatm.zst", 7, 3, removed), file("stable.txt.yatm.zst", 6, stableStored, stable))
+
+	id, _ := createPausedScanJob(t, exe, volume, volumeScanSpec(volume.Identity, entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ))
+	value, err := exe.GetJobRunner(ctx, id)
+	require.NoError(t, err)
+	r := value.(*runner)
+	var config Config
+	require.NoError(t, r.db.First(&config, 1).Error)
+	config.Media = scanMedia(media)
+	session := &inventoryFixture{checkSession: checkSession{root: volume.Root, media: media},
+		paths: []string{"added.txt.yatm.zst", "changed.txt.yatm.zst", "stable.txt.yatm.zst"}}
+	require.NoError(t, r.readMediaScope(testAttemptContext(ctx), &config, &Scope{}, session))
+	var rows []*Entry
+	require.NoError(t, r.db.Order("path").Find(&rows).Error)
+	reported := make(map[string]*int64, len(rows))
+	changes := make(map[string]entity.ScanChange, len(rows))
+	for _, row := range rows {
+		reported[row.Path], changes[row.Path] = row.ToEntity().StoredSizeBytes, row.MatchedChange
+	}
+	require.Equal(t, map[string]entity.ScanChange{"added.txt.yatm.zst": entity.ScanChange_SCAN_CHANGE_ADDED,
+		"changed.txt.yatm.zst": entity.ScanChange_SCAN_CHANGE_CHANGED, "removed.txt.yatm.zst": entity.ScanChange_SCAN_CHANGE_REMOVED,
+		"stable.txt.yatm.zst": entity.ScanChange_SCAN_CHANGE_UNCHANGED}, changes)
+	require.Equal(t, map[string]*int64{"added.txt.yatm.zst": proto.Int64(added), "changed.txt.yatm.zst": proto.Int64(changed),
+		"removed.txt.yatm.zst": nil, "stable.txt.yatm.zst": proto.Int64(stableStored)}, reported)
+
+	// Applying stores the observed sizes and leaves the unchanged copy as it was.
+	applyResult(t, r, &config, &entity.ApplyScanJobRequest{
+		Changed: entity.ScanContentChoice_SCAN_CONTENT_CHOICE_TAKE_CURRENT, Vanished: entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_REMOVE})
+	positions, err := exe.Lib().ListMediaFilePositions(ctx, media.ID, "", 10)
+	require.NoError(t, err)
+	stored := make(map[string]*int64, len(positions))
+	for _, position := range positions {
+		stored[position.Path] = position.StoredSize
+		require.Equal(t, "zstd", position.StorageMetadata.GetCompression(), position.Path)
+	}
+	require.Equal(t, map[string]*int64{"added.txt.yatm.zst": proto.Int64(added), "changed.txt.yatm.zst": proto.Int64(changed),
+		"stable.txt.yatm.zst": proto.Int64(stableStored)}, stored)
+}
+
+func TestMediaEntryIsClassifiedOnceAfterTheRead(t *testing.T) {
+	// A compressed copy whose size, mode and mtime equal its Position while a forced read finds other
+	// content is classified once, by the comparison after the read, with the stored size its inventory
+	// saw.
+	ctx := context.Background()
+	exe, volume, media := setupScanExecutor(t)
+	modified := time.Unix(10, 0)
+	before, stable, after := sha256.Sum256([]byte("before")), sha256.Sum256([]byte("stable")), sha256.Sum256([]byte("change"))
+	copy := func(name string, content []byte) int64 {
+		filename := filepath.Join(volume.Root, name)
+		stored := writeCompressedCopy(t, filename, content, compression.Zstd)
+		require.NoError(t, os.Chmod(filename, 0o644))
+		require.NoError(t, os.Chtimes(filename, modified, modified))
+		return stored
+	}
+	sameStored, stableStored := copy("same.txt.yatm.zst", []byte("change")), copy("stable.txt.yatm.zst", []byte("stable"))
+	commitScanPositions(t, exe, media,
+		&library.MediaFile{Path: "same.txt.yatm.zst", Size: 6, StoredSize: proto.Int64(sameStored + 1), Mode: 0o644, ModTime: modified, Hash: before[:],
+			StorageMetadata: &entity.StorageMetadata{Compression: "zstd"}},
+		&library.MediaFile{Path: "stable.txt.yatm.zst", Size: 6, StoredSize: proto.Int64(stableStored), Mode: 0o644, ModTime: modified, Hash: stable[:],
+			StorageMetadata: &entity.StorageMetadata{Compression: "zstd"}})
+	positions, err := exe.Lib().ListMediaFilePositions(ctx, media.ID, "", 10)
+	require.NoError(t, err)
+	require.Len(t, positions, 2)
+	stableSignature := positions[1].Signature
+
+	id, _ := createPausedScanJob(t, exe, volume, volumeScanSpec(volume.Identity, entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ))
+	value, err := exe.GetJobRunner(ctx, id)
+	require.NoError(t, err)
+	r := value.(*runner)
+	var config Config
+	require.NoError(t, r.db.First(&config, 1).Error)
+	config.Media = scanMedia(media)
+	session := &inventoryFixture{checkSession: checkSession{root: volume.Root, media: media},
+		paths: []string{"same.txt.yatm.zst", "stable.txt.yatm.zst"}}
+	entries := func() map[string]*Entry {
+		var rows []*Entry
+		require.NoError(t, r.db.Order("path").Find(&rows).Error)
+		result := make(map[string]*Entry, len(rows))
+		for _, row := range rows {
+			result[row.Path] = row
+		}
+		return result
+	}
+
+	// Enumeration and the read only record what they observe: no entry is related to its record yet.
+	mustWalkInventory(t, r, session, chooseMediaRead(&config, session))
+	require.NoError(t, r.readContent(testAttemptContext(ctx), &config, &Scope{}, r.mediaSource(&config, session), nil))
+	observed := entries()
+	for _, row := range observed {
+		require.Equal(t, entity.ScanChange_SCAN_CHANGE_UNSPECIFIED, row.MatchedChange, row.Path)
+		require.False(t, row.ObservedUnread, row.Path)
+	}
+
+	// Until the comparison, progress reports what was found but counts no file as added or changed.
+	progress, err := (&service{exe: exe}).GetProgress(ctx, &entity.GetScanJobProgressRequest{Id: id})
+	require.NoError(t, err)
+	require.Zero(t, progress.AddedCount+progress.ChangedCount+progress.UnchangedCount)
+	require.Equal(t, after[:], signatureHash(observed["same.txt.yatm.zst"].ObservedSignature))
+	require.Equal(t, proto.Int64(sameStored), observed["same.txt.yatm.zst"].ObservedStoredSize)
+	requireResultsMatch(t, r)
+
+	// The comparison decides each entry once from the complete observation and leaves its stored size.
+	require.NoError(t, r.compareMedia(ctx, &config, &Scope{}))
+	compared := entries()
+	require.Equal(t, entity.ScanChange_SCAN_CHANGE_CHANGED, compared["same.txt.yatm.zst"].MatchedChange)
+	require.Equal(t, entity.ScanFinding_SCAN_FINDING_MISMATCH, compared["same.txt.yatm.zst"].MatchedFinding, "other content behind an unchanged size and mtime")
+	require.Equal(t, proto.Int64(sameStored), compared["same.txt.yatm.zst"].ObservedStoredSize)
+	changedSignature, err := entity.NewFileSignature(after[:], 6)
+	require.NoError(t, err)
+	require.Equal(t, changedSignature, compared["same.txt.yatm.zst"].ObservedSignature)
+	require.Equal(t, entity.ScanChange_SCAN_CHANGE_UNCHANGED, compared["stable.txt.yatm.zst"].MatchedChange)
+	require.Equal(t, stableSignature, compared["stable.txt.yatm.zst"].ObservedSignature, "equal content keeps its signature")
+	requireResultsMatch(t, r)
+
+	// Applying stores the changed copy's observed stored size and leaves the unchanged Position.
+	applyResult(t, r, &config, &entity.ApplyScanJobRequest{LikelyDamaged: entity.ScanContentChoice_SCAN_CONTENT_CHOICE_TAKE_CURRENT})
+	positions, err = exe.Lib().ListMediaFilePositions(ctx, media.ID, "", 10)
+	require.NoError(t, err)
+	require.Len(t, positions, 2)
+	require.Equal(t, after[:], signatureHash(positions[0].Signature))
+	require.Equal(t, proto.Int64(sameStored), positions[0].StoredSize)
+	require.Equal(t, stable[:], signatureHash(positions[1].Signature))
+	require.Equal(t, proto.Int64(stableStored), positions[1].StoredSize)
+}
+
+func TestMediaScanForcedReadFindsContentBehindStableMetadata(t *testing.T) {
+	// Preserve metadata while changing content relative to the Library Position, behind a valid cache
+	// entry of the earlier content.
 	exe, volume, media := setupScanExecutor(t)
 	modified := time.Unix(20, 0)
 	oldHash := sha256.Sum256([]byte("before"))
@@ -281,29 +447,36 @@ func TestForceScanHashesMetadataStableFiles(t *testing.T) {
 	commitScanPositions(t, exe, media, &library.MediaFile{
 		Path: "stable.txt", Size: 6, Mode: 0o644, ModTime: modified, Hash: stableHash[:],
 	})
-	writeScanFile(t, volume.Root, "same.txt", []byte("change"), 0o644, modified)
+	writeScanFile(t, volume.Root, "same.txt", []byte("before"), 0o644, modified)
 	writeScanFile(t, volume.Root, "stable.txt", []byte("stable"), 0o644, modified)
+	primeSignatureCache(t, filepath.Join(volume.Root, "same.txt"))
+	if _, valid, err := signature.ReadCached(filepath.Join(volume.Root, "same.txt")); err != nil || !valid {
+		t.Skip("temporary filesystem does not support signature xattrs")
+	}
+	writeScanFile(t, volume.Root, "same.txt", []byte("change"), 0o644, modified)
 
-	// Cached Diff intentionally skips the metadata-stable path.
-	cached := createScanJob(t, exe, media.ID, false)
-	waitScanStatus(t, exe, cached.ID, entity.JobStatus_JOB_STATUS_COMPLETED)
+	// A Scan that reuses valid cache entries trusts the stale one and skips the metadata-stable path.
+	cached := scanAndApply(t, exe, volume, false, &entity.ApplyScanJobRequest{})
 	require.Empty(t, listScanEntries(t, exe, cached.ID))
 
-	// Forced Diff rereads content, emits the change, and refreshes the cache.
-	forced := createScanJob(t, exe, media.ID, true)
-	waitScanStatus(t, exe, forced.ID, entity.JobStatus_JOB_STATUS_COMPLETED)
+	// A forced read reads the content, reports likely damage, and refreshes the cache.
+	forced := createScanJob(t, exe, volume, true)
+	waitScanStatus(t, exe, forced.ID, entity.JobStatus_JOB_STATUS_READY)
 	entries := listScanEntries(t, exe, forced.ID)
 	require.Len(t, entries, 1)
 	require.Equal(t, entity.ScanChange_SCAN_CHANGE_CHANGED, entries[0].Change)
+	require.Equal(t, entity.ScanFinding_SCAN_FINDING_MISMATCH, entries[0].Finding)
 	newHash := sha256.Sum256([]byte("change"))
-	require.Equal(t, newHash[:], entries[0].Sha256)
-	signature, valid, err := acp.ReadCachedSignature(filepath.Join(volume.Root, "same.txt"))
+	require.Equal(t, newHash[:], signatureHash(entries[0].Signature))
+	entry, valid, err := signature.ReadCached(filepath.Join(volume.Root, "same.txt"))
 	require.NoError(t, err)
 	require.True(t, valid)
-	require.Equal(t, newHash, signature.SHA256)
+	require.Equal(t, newHash[:], entry.SHA256)
+	applied := applyScanJob(t, exe, forced.ID, &entity.ApplyScanJobRequest{LikelyDamaged: entity.ScanContentChoice_SCAN_CONTENT_CHOICE_TAKE_CURRENT})
+	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, applied.Status, applied.Error)
+
 	// Repeating a forced read with no further changes must leave the inventory unchanged.
-	repeated := createScanJob(t, exe, media.ID, true)
-	waitScanStatus(t, exe, repeated.ID, entity.JobStatus_JOB_STATUS_COMPLETED)
+	repeated := scanAndApply(t, exe, volume, true, &entity.ApplyScanJobRequest{})
 	require.Empty(t, listScanEntries(t, exe, repeated.ID))
 }
 
@@ -313,19 +486,23 @@ func TestScanUnavailableIsNotEmptyInventory(t *testing.T) {
 	exe, volume, media := setupScanExecutor(t)
 	hash := sha256.Sum256([]byte("old"))
 	commitScanPositions(t, exe, media, &library.MediaFile{Path: "old.txt", Size: 3, Mode: 0644, ModTime: time.Unix(1, 0), Hash: hash[:]})
-	offline := filepath.Join(t.TempDir(), "offline-volume")
-	require.NoError(t, os.Rename(volume.Root, offline))
-	job := createScanJob(t, exe, media.ID, false)
-	waitScanStatus(t, exe, job.ID, entity.JobStatus_JOB_STATUS_FAILED)
+	replug := hideDisk(t, volume)
+	job := createScanJob(t, exe, volume, false)
+	failed := waitScanStatus(t, exe, job.ID, entity.JobStatus_JOB_STATUS_FAILED)
+	// A Scan that never identified its medium retains no result and cannot run again.
+	require.Equal(t, entity.JobStatus_JOB_STATUS_PREPARING, failed.Checkpoint)
+	require.Equal(t, entity.JobPhase_JOB_PHASE_UNSPECIFIED, failed.Phase)
 	positions, err := exe.Lib().ListMediaFilePositions(ctx, media.ID, "", 10)
 	require.NoError(t, err)
 	require.Len(t, positions, 1)
 
 	// A failed Media step publishes nothing: an unavailable marker never removes a known position.
-	require.NoError(t, os.Rename(offline, volume.Root))
+	replug()
 	failedJob, err := exe.GetJob(ctx, job.ID)
 	require.NoError(t, err)
 	require.Equal(t, entity.JobStatus_JOB_STATUS_FAILED, failedJob.Status)
+	_, err = (&service{exe: exe}).Apply(ctx, &entity.ApplyScanJobRequest{Id: job.ID})
+	require.ErrorContains(t, err, "has not identified its medium")
 	positions, err = exe.Lib().ListMediaFilePositions(ctx, media.ID, "", 10)
 	require.NoError(t, err)
 	require.Len(t, positions, 1)
@@ -337,39 +514,52 @@ type inventoryFixture struct {
 	storage *entity.StoragePosition
 }
 
+// WalkInventory reports a marked compressed copy as a Volume inventory does and any other file as is.
 func (s *inventoryFixture) WalkInventory(ctx context.Context, yield func(*mediapkg.InventoryEntry) error) error {
 	for _, name := range s.paths {
-		info, err := os.Stat(filepath.Join(s.root, name))
+		filename := filepath.Join(s.root, name)
+		info, err := os.Stat(filename)
 		if err != nil {
 			return err
 		}
-		if err := yield(&mediapkg.InventoryEntry{Path: name, Info: info, Storage: s.storage}); err != nil {
+		entry := &mediapkg.InventoryEntry{Path: name, Info: info, Storage: s.storage}
+		mediapkg.InspectCopy(filename, entry)
+		if err := yield(entry); err != nil {
 			return err
 		}
 	}
 	return ctx.Err()
 }
 
-func TestScanInventoryDetectsChangedPlacementWithoutRehash(t *testing.T) {
+func TestMediaScanUnchangedCopyTakesTheObservedPlacement(t *testing.T) {
+	// A copy whose content, mode and mtime equal its record is unchanged even where its recorded
+	// placement is stale; applying keeps the record and takes the placement the Scan observed.
 	ctx := context.Background()
 	exe, volume, media := setupScanExecutor(t)
-	writeScanFile(t, volume.Root, "stable.txt", []byte("stable"), 0644, time.Unix(1, 0))
-	job := createScanJob(t, exe, media.ID, false)
-	waitScanStatus(t, exe, job.ID, entity.JobStatus_JOB_STATUS_COMPLETED)
+	modified := time.Unix(10, 0)
+	filename := filepath.Join(volume.Root, "stable.txt.yatm.zst")
+	stored := writeCompressedCopy(t, filename, []byte("stable"), compression.Zstd)
+	require.NoError(t, os.Chmod(filename, 0o644))
+	require.NoError(t, os.Chtimes(filename, modified, modified))
+	hash := sha256.Sum256([]byte("stable"))
+	commitScanPositions(t, exe, media, &library.MediaFile{Path: "stable.txt.yatm.zst", Size: 6, StoredSize: proto.Int64(stored + 1), Mode: 0o644,
+		ModTime: modified, Hash: hash[:], StorageMetadata: &entity.StorageMetadata{Compression: "zstd"}})
+
+	job := createScanJob(t, exe, volume, true)
+	waitScanStatus(t, exe, job.ID, entity.JobStatus_JOB_STATUS_READY)
+	var row Entry
 	value, err := exe.GetJobRunner(ctx, job.ID)
 	require.NoError(t, err)
-	r := value.(*runner)
-	var config Config
-	require.NoError(t, r.db.First(&config, 1).Error)
-	require.NoError(t, r.freezeMedia(ctx, &config))
-	session := &inventoryFixture{checkSession: checkSession{root: volume.Root, media: media},
-		paths: []string{"stable.txt"}, storage: &entity.StoragePosition{Order: []byte{1, 2, 3}}}
-	require.NoError(t, r.enumerateMedia(ctx, &config, &Scope{}, session))
-	var row Entry
-	require.NoError(t, r.db.First(&row).Error)
-	require.Equal(t, entity.ScanChange_SCAN_CHANGE_CHANGED, row.Change)
-	require.False(t, row.NeedsHash)
-	require.Equal(t, session.storage.Order, row.Storage.Order)
+	require.NoError(t, value.(*runner).db.First(&row).Error)
+	require.Equal(t, entity.ScanChange_SCAN_CHANGE_UNCHANGED, row.MatchedChange)
+	require.Equal(t, entity.ScanFinding_SCAN_FINDING_MATCH, row.MatchedFinding)
+	applied := applyScanJob(t, exe, job.ID, &entity.ApplyScanJobRequest{})
+	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, applied.Status, applied.Error)
+	positions, err := exe.Lib().ListMediaFilePositions(ctx, media.ID, "", 10)
+	require.NoError(t, err)
+	require.Len(t, positions, 1)
+	require.Equal(t, proto.Int64(stored), positions[0].StoredSize)
+	require.Equal(t, hash[:], signatureHash(positions[0].Signature))
 }
 
 func TestScanTypeChangesRemoveOnlyOldRegularInventory(t *testing.T) {
@@ -389,9 +579,8 @@ func TestScanTypeChangesRemoveOnlyOldRegularInventory(t *testing.T) {
 				require.NoError(t, os.Symlink(outside, filename))
 			}
 
-			// A complete scan removes only the old catalog Position without deleting the replacement.
-			job := createScanJob(t, exe, media.ID, false)
-			waitScanStatus(t, exe, job.ID, entity.JobStatus_JOB_STATUS_COMPLETED)
+			// Removing the vanished record deletes only the old catalog Position, not the replacement.
+			job := scanAndApply(t, exe, volume, false, &entity.ApplyScanJobRequest{Vanished: entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_REMOVE})
 			entries := listScanEntries(t, exe, job.ID)
 			require.Len(t, entries, 1)
 			require.Equal(t, entity.ScanChange_SCAN_CHANGE_REMOVED, entries[0].Change)

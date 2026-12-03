@@ -13,7 +13,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/library"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -65,7 +64,7 @@ func previewSignature(req *entity.GetPreviewRequest) ([]byte, error) {
 	if req == nil || len(req.Signature) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "Preview content signature is required")
 	}
-	if err := library.ValidateFileSignature(req.Signature); err != nil {
+	if err := entity.ValidateFileSignature(req.Signature); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	return req.Signature, nil
@@ -74,12 +73,12 @@ func previewSignature(req *entity.GetPreviewRequest) ([]byte, error) {
 func (api *API) servePreview(ctx *gin.Context) {
 	// The content identity in the URL is the request, and the manifest owns which roles exist.
 	encoded := ctx.Query("content")
-	if len(encoded) > base64.RawURLEncoding.EncodedLen(library.SignatureSize) {
+	if len(encoded) > base64.RawURLEncoding.EncodedLen(entity.SignatureSize) {
 		ctx.Status(http.StatusBadRequest)
 		return
 	}
 	signature, err := base64.RawURLEncoding.DecodeString(encoded)
-	if err != nil || library.ValidateFileSignature(signature) != nil || api.exe.Previews() == nil {
+	if err != nil || entity.ValidateFileSignature(signature) != nil || api.exe.Previews() == nil {
 		ctx.Status(http.StatusNotFound)
 		return
 	}

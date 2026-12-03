@@ -3,15 +3,13 @@ import { Feedback } from "@/components/feedback";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, Route, Routes, useNavigate, useParams, useSearchParams } from "react-router";
 import { Box, Button, Card, Chip, Stack, Tab, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from "@mui/material";
-import { locationCli, jobCli } from "@/api";
+import { locationCli } from "@/api";
 import { ActionRow } from "@/components/action-row";
 import { SettingsLoading, SettingsPage } from "@/components/settings-page";
 import { PageHeading } from "@/components/page-heading";
 import { PageTabs } from "@/components/page-navigation";
-import { GetLocationResponse, type Job, type Location } from "@/entity";
+import { GetLocationResponse } from "@/entity";
 import { contentTime } from "@/components/content-status";
-import { LocationJobs } from "@/components/location-jobs";
-import { jobStatusLabel } from "@/components/job-progress";
 import { LocationForm } from "@/components/location-form";
 import { errorMessage } from "@/tools";
 import { LocationEntryBrowser } from "@/components/location-entry-browser";
@@ -31,8 +29,7 @@ export const LocationsBrowser = () => (
 const LocationList = () => {
   const { locations, loading: catalogLoading, error, refresh } = useLocationChoices({ enabled: true });
   const [observations, setObservations] = useState<Record<string, GetLocationResponse>>({});
-  const [jobs, setJobs] = useState<Record<string, Job>>({});
-  const [detailErrors, setDetailErrors] = useState<Record<string, { access?: string; job?: string }>>({});
+  const [accessErrors, setAccessErrors] = useState<Record<string, string>>({});
   const [checking, setChecking] = useState(false);
   const loading = catalogLoading || checking;
   const request = useRef(0);
@@ -45,38 +42,18 @@ const LocationList = () => {
         const page = locations.slice(offset, offset + 20);
         const checks = await Promise.allSettled(page.map((location) => locationCli.get({ id: location.id }).response));
         if (sequence !== request.current) return;
-        const jobLocations: Location[] = [];
         const observations: Record<string, GetLocationResponse> = {};
-        const jobs: Record<string, Job> = {};
-        const errors: Record<string, { access?: string; job?: string }> = {};
+        const errors: Record<string, string> = {};
         checks.forEach((result, index) => {
           const id = String(page[index].id);
-          errors[id] = {};
           if (result.status === "rejected") {
-            errors[id].access = errorMessage(result.reason, t`Could not check access`);
-            errors[id].job = t`Could not load latest analysis`;
+            errors[id] = errorMessage(result.reason, t`Could not check access`);
             return;
           }
           observations[id] = result.value;
-          if (result.value.location?.lastJobId) jobLocations.push(result.value.location);
-        });
-        const recent = await Promise.allSettled(jobLocations.map((location) => jobCli.get({ id: location.lastJobId }).response));
-        if (sequence !== request.current) return;
-        recent.forEach((result, index) => {
-          const location = jobLocations[index];
-          if (result.status === "rejected") {
-            errors[String(location.id)].job = errorMessage(result.reason, t`Could not load Job details`);
-            return;
-          }
-          if (!result.value.job) {
-            errors[String(location.id)].job = t`Job no longer exists`;
-            return;
-          }
-          jobs[String(result.value.job.id)] = result.value.job;
         });
         setObservations((current) => ({ ...current, ...observations }));
-        setJobs((current) => ({ ...current, ...jobs }));
-        setDetailErrors((current) => ({ ...current, ...errors }));
+        setAccessErrors((current) => ({ ...current, ...errors }));
       }
       setChecking(false);
     };
@@ -97,15 +74,13 @@ const LocationList = () => {
                 <TableCell>{t`Name / directory`}</TableCell>
                 <TableCell>{t`Restore preference`}</TableCell>
                 <TableCell>{t`Access`}</TableCell>
-                <TableCell>{t`Latest analysis`}</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
               {locations.map((location) => {
                 const observed = observations[String(location.id)];
                 const observation = observed?.accessibility;
-                const lastJobId = observed?.location?.lastJobId ?? location.lastJobId;
-                const detailsError = detailErrors[String(location.id)];
+                const accessError = accessErrors[String(location.id)];
                 return (
                   <TableRow key={String(location.id)} hover>
                     <TableCell>
@@ -116,30 +91,13 @@ const LocationList = () => {
                     </TableCell>
                     <TableCell>{location.restoreTarget ? t`Preferred` : "—"}</TableCell>
                     <TableCell>
-                      <span title={detailsError?.access || observation?.error || (observation ? contentTime(observation.checkedAtNs || undefined) : "")}>
-                        {!observation ? (detailsError?.access ? t`Check failed` : t`Not checked`) : observation.accessible ? t`Available` : t`Unavailable`}
+                      <span title={accessError || observation?.error || (observation ? contentTime(observation.checkedAtNs || undefined) : "")}>
+                        {!observation ? (accessError ? t`Check failed` : t`Not checked`) : observation.accessible ? t`Available` : t`Unavailable`}
                       </span>
-                      {observation && detailsError?.access && (
-                        <Typography variant="caption" color="text.secondary" component="div" title={detailsError.access}>
+                      {observation && accessError && (
+                        <Typography variant="caption" color="text.secondary" component="div" title={accessError}>
                           {t`Last check · Refresh failed`}
                         </Typography>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      {lastJobId ? (
-                        <>
-                          <Link to={`/jobs/${lastJobId}`}>{jobs[String(lastJobId)] ? jobStatusLabel(jobs[String(lastJobId)]) : t`View job`}</Link>
-                          <Typography variant="caption" color="text.secondary" component="div">
-                            {contentTime(jobs[String(lastJobId)]?.createdAtNs || undefined, "")}
-                          </Typography>
-                          {detailsError?.job && (
-                            <Typography variant="caption" color="text.secondary" component="div" title={detailsError.job}>
-                              {t`Details unavailable`}
-                            </Typography>
-                          )}
-                        </>
-                      ) : (
-                        "—"
                       )}
                     </TableCell>
                   </TableRow>
@@ -237,7 +195,6 @@ const LocationDetail = () => {
       <PageTabs value={tab} onChange={(_, value) => setParams({ tab: value })} aria-label={t`Location details`}>
         <Tab value="configuration" label={t`Configuration`} />
         <Tab value="files" label={t`Files`} />
-        <Tab value="jobs" label={t`Jobs`} />
       </PageTabs>
       <Box sx={{ flex: 1, minHeight: 0, overflowY: tab === "files" ? "hidden" : "auto" }}>
         {tab === "configuration" && (
@@ -289,7 +246,6 @@ const LocationDetail = () => {
             <LocationEntryBrowser source={source} fill />
           </Box>
         )}
-        {tab === "jobs" && <LocationJobs locationID={source.id} />}
       </Box>
       {actionDialog}
     </Stack>

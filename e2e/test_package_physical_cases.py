@@ -15,8 +15,18 @@ from unittest.mock import Mock, patch
 
 from package_physical_cases import PhysicalCases, baseline_files, redact_tape_keys, run_stage
 from package_physical_evidence import (check_positions, check_restore_database,
-                                       check_signature, format_partition_map, library_positions, parse_index, relative_path,
+                                       check_signature, format_partition_map, library_positions, named_target, parse_index, relative_path,
                                        seal_evidence, verify_evidence)
+
+
+class NamedTargetTests(unittest.TestCase):
+    def test_media_path_is_the_target_path_or_its_numbered_form(self):
+        for target, media, want in (
+                ("a/b.txt", "a/b.txt", True), ("a/b.txt", "a/b.1.txt", True), ("a/b.txt", "a/b.12.txt", True),
+                ("a/b.txt", "archives/0001/a/b.txt", False), ("a/b.txt", "a/b.0.txt", False), ("a/b.txt", "a/c.1.txt", False),
+                ("a/b", "a/b.2", True), (".hidden", ".hidden.1", True), ("a/b.tar.gz", "a/b.tar.1.gz", True)):
+            with self.subTest(target=target, media=media):
+                self.assertEqual(named_target(target, media), want)
 
 
 def encoded(data):
@@ -25,7 +35,7 @@ def encoded(data):
 
 def library_export(media_id, identity, key, **media):
     """Private Library export reply; API Media replies carry only encryption_key_saved."""
-    tape = {"encryption": key} if key else {}
+    tape = {"encryption_key": key} if key else {}
     return [{"type": "header", "format": "yatm-library-backup"},
             {"type": "media", "data": {"id": media_id, "identity": identity, "profile": {"tape": tape}, **media}},
             {"type": "end"}]
@@ -49,11 +59,12 @@ class EvidenceTests(unittest.TestCase):
         self.digest = hashlib.sha256(b"abc").digest()
         self.extent = {"partition": "b", "startBlock": "4", "byteOffset": "7", "byteCount": "3"}
         self.order = b"b" + struct.pack(">QQ", 4, 7)
-        self.position = {"media_id": 9, "path": "dataset/a.bin", "size": 3, "hash": encoded(self.digest),
-                         "storage_order": encoded(self.order), "storage_metadata": {"ltfs": {"extents": [self.extent]}}}
+        self.signature = encoded(b"\x01" + self.digest + struct.pack(">Q", 3))
+        self.position = {"media_id": 9, "path": "dataset/a.bin", "size": 3, "signature": self.signature,
+                         "storage_metadata": {"ltfs": {"extents": [self.extent]}}}
         self.item = {"status": "COPY_STATUS_SUBMITTED", "media_id": "9", "size_bytes": "3",
                      "file": {"media_path": "dataset/a.bin", "target_path": "dataset/a.bin",
-                              "expected": {"sha256": encoded(self.digest)}}}
+                              "expected": {"signature": self.signature}}}
         self.positions = {"dataset/a.bin": self.position}
         self.index = parse_index(b'''<ltfsindex><directory><name>root</name><contents>
           <directory><name>dataset</name><contents><file><name>a.bin</name><length>3</length>
@@ -70,8 +81,9 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(positions, self.positions)
         check_positions([self.item], positions, self.index, "9")
         empty = {"status": "COPY_STATUS_SUBMITTED", "media_id": "9", "size_bytes": "0",
-                 "file": {"media_path": "dataset/empty", "expected": {"sha256": encoded(hashlib.sha256(b"").digest())}}}
-        positions["dataset/empty"] = {"hash": empty["file"]["expected"]["sha256"]}
+                 "file": {"media_path": "dataset/empty", "expected": {
+                     "signature": encoded(b"\x01" + hashlib.sha256(b"").digest() + bytes(8))}}}
+        positions["dataset/empty"] = {"signature": empty["file"]["expected"]["signature"]}
         check_positions([empty], positions, self.index, "9")
 
     def test_size_only_policy_checks_non_text_small_files(self):
@@ -79,7 +91,6 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "placement"):
             check_positions([self.item], self.positions, self.index, "9", mapping)
         self.position["storage_metadata"]["ltfs"]["extents"][0]["partition"] = "a"
-        self.position["storage_order"] = encoded(b"a" + self.order[1:])
         self.index["dataset/a.bin"]["extents"][0]["partition"] = "a"
         check_positions([self.item], self.positions, self.index, "9", mapping)
 
@@ -115,7 +126,7 @@ class EvidenceTests(unittest.TestCase):
             parse_index(xml)
 
     def test_rejects_extent_mismatch_gap_wrong_order_and_placement(self):
-        for mutate in (lambda p: p.update(storage_order=encoded(b"a" + self.order[1:])),
+        for mutate in (lambda p: p.update(signature=encoded(b"\x01" + bytes(40))),
                        lambda p: p["storage_metadata"]["ltfs"]["extents"][0].update(byteCount="2")):
             changed = copy.deepcopy(self.positions)
             mutate(changed["dataset/a.bin"])
@@ -135,7 +146,7 @@ class EvidenceTests(unittest.TestCase):
     def test_restore_copy_reads_local_snapshot_without_mutation(self):
         path = self.directory / "state.db"
         with closing(sqlite3.connect(path)) as db:
-            db.execute("CREATE TABLE copies(id INTEGER, media_id INTEGER, media_path TEXT, storage_order BLOB)")
+            db.execute("CREATE TABLE copies(id INTEGER, media_id INTEGER, placement_path TEXT, placement_order BLOB)")
             db.execute("INSERT INTO copies VALUES(1, 9, ?, ?)", ("dataset/a.bin", self.order))
             db.commit()
         before = path.read_bytes()
@@ -145,9 +156,12 @@ class EvidenceTests(unittest.TestCase):
             check_restore_database(path, self.positions, ["missing"], "9")
 
     def test_signature_and_evidence_checksums_fail_closed(self):
-        signature = b"ACPS\x01\x01\x00\x00" + struct.pack(">qq", 3, 0) + self.digest
+        # ACP stores a Protobuf SignatureEntry: size (1), mtime_ns (2), sha256 (3), decoded (4, encoded files only).
+        signature = b"\x08\x03\x10\xc8\x01\x1a\x20" + self.digest
         check_signature(signature, 3, self.digest.hex())
-        for invalid in (signature[:-1], b"WRNG" + signature[4:], signature[:24] + b"x" * 32):
+        legacy = b"ACPS\x01\x01\x00\x00" + struct.pack(">qq", 3, 0) + self.digest
+        for invalid in (signature[:-1], b"", legacy, signature[:7] + b"x" * 32, signature + b"\x22\x00",
+                        b"\x08\x04" + signature[2:]):
             with self.assertRaises(RuntimeError):
                 check_signature(invalid, 3, self.digest.hex())
         (self.directory / "report.json").write_text("{}")
@@ -276,7 +290,9 @@ class StageSafetyTests(unittest.TestCase):
     def test_preview_uses_direct_settings_and_verifies_installed_image_support(self):
         settings = {"generators": [{"image": {"format": "png"}}], "concurrency": 2}
         updated = {**settings, "enabled": True, "command": self.test.install + "/yatm-preview"}
-        self.test.one.side_effect = [settings, updated, {"available": True, "kinds": ["image", "video"]}]
+        capabilities = {"available": True, "input_extensions_by_kind": {
+            "image": {"extensions": ["jpg", "png"]}, "video": {"extensions": ["mp4"]}}}
+        self.test.one.side_effect = [settings, updated, capabilities]
         self.cases.configure_preview()
         sent = json.loads(self.test.write.call_args.args[1])
         self.assertNotIn("settings", sent)
@@ -284,13 +300,17 @@ class StageSafetyTests(unittest.TestCase):
         self.test.one.side_effect = [{"settings": settings}]
         with self.assertRaisesRegex(RuntimeError, "direct PreviewSettings"):
             self.cases.configure_preview()
+        without_png = {"available": True, "input_extensions_by_kind": {"image": {"extensions": ["jpg"]}}}
+        self.test.one.side_effect = [settings, updated, without_png]
+        with self.assertRaisesRegex(RuntimeError, "PNG fixture"):
+            self.cases.configure_preview()
 
     def test_prepared_manifest_checks_source_ids_and_pending_state_before_write(self):
         self.cases.source = "7"
         self.state["fixture_manifest"] = {"dataset/a.bin": {"size": 3, "sha256": hashlib.sha256(b"abc").hexdigest()}}
         good = {"status": "COPY_STATUS_PENDING", "size_bytes": "3", "file": {
             "target_path": "Unforged/Archive/dataset/a.bin", "source_path": self.test.root + "/fixtures/source/dataset/a.bin",
-            "expected": {"file_id": "8", "original_location_id": "7", "sha256": encoded(hashlib.sha256(b"abc").digest())}}}
+            "expected": {"file_id": "8", "size_bytes": "3", "original_location_id": "7"}}}
         self.cases.archive_items = Mock(return_value=[good])
         self.cases.check_prepared({"id": "44"}, "dataset")
         mutations = [lambda i: i["file"].update(source_path="/outside/a.bin"),
@@ -298,7 +318,7 @@ class StageSafetyTests(unittest.TestCase):
                      lambda i: i["file"]["expected"].update(file_id="0"),
                      lambda i: i.update(status="COPY_STATUS_SUBMITTED"),
                      lambda i: i.update(media_id="9"),
-                     lambda i: i["file"]["expected"].update(sha256=encoded(b"x" * 32))]
+                     lambda i: i.update(size_bytes="4")]
         for mutate in mutations:
             changed = copy.deepcopy(good)
             mutate(changed)
@@ -345,6 +365,7 @@ class StageSafetyTests(unittest.TestCase):
                           media_id="9", encryption_sha256=hashlib.sha256(encryption.encode()).hexdigest())
         self.cases.settled = Mock()
         self.cases.ejected = Mock()
+        self.cases.companion_preview = Mock()
         self.cases.format = Mock()
         self.cases.inspect = Mock()
         self.cases.media = Mock(return_value={"id": "9", "identity": "ABC001", "encryption_key_saved": True,
@@ -359,6 +380,8 @@ class StageSafetyTests(unittest.TestCase):
         self.cases.index.assert_called_once_with({"id": "44"})
         self.cases.settled.assert_called_once_with({"id": "44"})
         self.cases.ejected.assert_called_once_with()
+        # The companion Preview Scan is awaited once the completed FORMAT Archive is settled.
+        self.cases.companion_preview.assert_called_once_with({"id": "44"})
         self.cases.format.assert_not_called()
         self.cases.inspect.assert_not_called()
         self.test.cli.assert_not_called()
@@ -371,7 +394,7 @@ class StageSafetyTests(unittest.TestCase):
 
     def test_saved_key_comes_only_from_matching_private_export_media(self):
         self.test.private_cli.return_value = library_export(9, "ABC001", "test-key")
-        self.assertEqual(self.cases.saved_media("9", "ABC001")["profile"]["tape"]["encryption"], "test-key")
+        self.assertEqual(self.cases.saved_media("9", "ABC001")["profile"]["tape"]["encryption_key"], "test-key")
         self.test.private_cli.assert_called_once_with("library", "export", "--output", "-", timeout=600)
         for reply, reason in ((library_export(8, "ABC001", "test-key"), "lacks the saved Media"),
                               (library_export(9, "OTHER1", "test-key"), "lacks the saved Media"),
@@ -416,8 +439,6 @@ class StageSafetyTests(unittest.TestCase):
                         "accessibility": {"accessible": True}}
             if args[:2] == ("archive", "create"):
                 return {"job": {"id": "44"}}
-            if args[:2] == ("job", "progress"):
-                return {"preview_job_id": "45"}
             self.fail("Unexpected preparation command: " + repr(args))
 
         self.test.one.side_effect = one
@@ -429,12 +450,32 @@ class StageSafetyTests(unittest.TestCase):
         self.cases.prepare()
         self.assertTrue(self.state["prepare_complete"])
         self.assertEqual(self.state["format_job_id"], "44")
-        self.assertEqual(self.state["preview_job_id"], "45")
+        # The companion Preview Scan starts only after the Archive completes.
+        self.assertNotIn("preview_job_id", self.state)
         self.assertNotIn("baseline_started", self.state)
         self.assertNotIn("media_id", self.state)
         self.test.cli.assert_not_called()
         self.cases.check_prepared.assert_called_once_with({"id": "44"}, "dataset")
+        self.cases.capture_job.assert_not_called()
+
+    def test_companion_preview_is_read_and_awaited_after_the_archive_completes(self):
+        self.cases.settled, self.cases.capture_job = Mock(), Mock()
+        # Archive progress carries the companion's Job ID beside its Progress.
+        self.test.one.return_value = {"progress": {"total_known": True}, "preview_job_id": "45"}
+        self.cases.companion_preview({"id": "44"})
+        self.test.one.assert_called_once_with("job", "progress", "44")
+        self.assertEqual(self.state["preview_job_id"], "45")
+        self.cases.settled.assert_called_once_with({"id": "45"})
         self.cases.capture_job.assert_called_once_with({"id": "45"})
+        # A resumed baseline reuses the saved Job without reading progress again.
+        self.test.one.reset_mock()
+        self.cases.companion_preview({"id": "44"})
+        self.test.one.assert_not_called()
+        for reply in ({"progress": {}}, {"progress": {}, "preview_error": "helper failed"}):
+            self.state.pop("preview_job_id", None)
+            self.test.one.return_value = reply
+            with self.subTest(reply=reply), self.assertRaisesRegex(RuntimeError, "Preview Scan"):
+                self.cases.companion_preview({"id": "44"})
 
     def test_identity_change_and_uninitialized_resume_fail_closed(self):
         self.test.args.physical_stage = "restore"
@@ -458,6 +499,7 @@ class StageSafetyTests(unittest.TestCase):
         root = self.test.install + "/work/jobs/44"
         files = {self.test.root + "/tmp/physical-job-44.db": b"database snapshot",
                  root + "/job.json": b'{"id":"44"}', root + "/job.log": log,
+                 root + "/media.jsonl": b'{"operation":"archive"}\n',
                  root + "/tapes/ABC001/sg-trace.jsonl": b'{"event":"init"}\n{"raw":"ff"}\n\xff',
                  root + "/tapes/ABC001/sg-trace.jsonl.error": b"observer failed\n\xff",
                  root + "/tapes/ABC001/sg-trace.jsonl.backup": b"not selected"}
@@ -467,6 +509,8 @@ class StageSafetyTests(unittest.TestCase):
                 return SimpleNamespace(stdout=(hashlib.sha256(files[argv[-1]]).hexdigest() + "  file\n").encode())
             if argv[0] == "cat":
                 return SimpleNamespace(stdout=files[argv[-1]])
+            if argv[0] == "find" and "-maxdepth" in argv:
+                return SimpleNamespace(stdout=(root + "/media.jsonl\n").encode())
             if argv[0] == "find":
                 return SimpleNamespace(stdout=b"\x00".join(path.encode() for path in files if "/tapes/" in path) + b"\x00")
             self.assertIn(argv[0], ("sqlite3", "test"))
@@ -476,6 +520,7 @@ class StageSafetyTests(unittest.TestCase):
         self.test.remote.side_effect = remote
         directory = self.cases.capture_job({"id": "44"})
         self.assertEqual((directory / "job.log").read_bytes(), log)
+        self.assertEqual((directory / "media.jsonl").read_bytes(), files[root + "/media.jsonl"])
         self.test.one.assert_called_once_with("job", "get", "44")
         for name in ("sg-trace.jsonl", "sg-trace.jsonl.error"):
             self.assertEqual((directory / "tapes/ABC001" / name).read_bytes(), files[root + "/tapes/ABC001/" + name])
@@ -510,7 +555,7 @@ class StageSafetyTests(unittest.TestCase):
         def one(*args):
             if args[:2] == ("job", "list"):
                 return {"jobs": jobs}
-            if args[:3] == ("tape", "device", "list"):
+            if args[:2] == ("device", "list"):
                 return {"devices": [{"device": "/dev/nst0"}]}
             if args[:2] == ("job", "get"):
                 return {"job": next(job for job in jobs if job["id"] == args[2])}
@@ -727,7 +772,7 @@ class StageSafetyTests(unittest.TestCase):
         self.test.remote.side_effect = remote
         self.cases.ejected()
         self.assertEqual(events, ["lease", "status"])
-        self.test.one.assert_called_once_with("tape", "device", "list")
+        self.test.one.assert_called_once_with("device", "list")
         self.test.remote.assert_called_once_with(["mt", "-f", "/dev/nst0", "status"])
 
     def test_ejected_refuses_unknown_or_busy_device_before_status(self):

@@ -77,8 +77,7 @@ func newResultFixture(t testing.TB, count int) (*inputFixture, *runner, *resultP
 				name := fmt.Sprintf("folder/result-%08d.jpg", index)
 				hash := sha256.Sum256([]byte(name))
 				rows = append(rows, &Entry{ID: int64(index + 1), LocationID: f.locations[0].ID,
-					Path: name, Size: 4096, Mode: 0644, SHA256: hash[:],
-					After: &entity.ObservedEntry{Path: name, SizeBytes: 4096, Sha256: hash[:]},
+					Path: name, ObservedSize: 4096, ObservedDetail: &entity.ScanObservedDetail{Mode: 0644}, ObservedSignature: testSignature(hash[:], 4096),
 				})
 			}
 			if err := tx.Create(&rows).Error; err != nil {
@@ -95,7 +94,7 @@ func newResultFixture(t testing.TB, count int) (*inputFixture, *runner, *resultP
 }
 
 func newResultService(f *inputFixture, previews *resultPreviewer) *service {
-	return &service{exe: executor.New(f.db, f.exe.Lib(), nil, f.exe.Paths(), executor.Scripts{}, previews)}
+	return &service{exe: executor.New(f.db, f.exe.Lib(), f.exe.Settings(), nil, f.exe.Paths(), executor.Scripts{}, previews)}
 }
 
 func closeResultService(t testing.TB, s *service, id int64) {

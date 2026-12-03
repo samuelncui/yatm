@@ -115,7 +115,7 @@ func TestPrepareCommitAndCleanup(t *testing.T) {
 	require.Nil(t, archiveItems[0].MediaID)
 	require.Equal(t, entity.CopyStatus_COPY_STATUS_PENDING, archiveItems[1].Status)
 	require.Equal(t, filepath.Join(root, "b.txt"), archiveItems[1].Data.SourcePath)
-	require.Nil(t, archiveItems[1].Data.Expected, "legacy pending content retains its explicit original source")
+	require.Zero(t, archiveItems[1].Data.FileId, "legacy pending content retains its explicit original source")
 	require.Contains(t, report.Warnings, "job 1 reset 1 submitted archive items because no Media ID was recoverable from the legacy Job log")
 	_ = resource.CloseDB(archiveDB)
 
@@ -133,13 +133,18 @@ func TestPrepareCommitAndCleanup(t *testing.T) {
 	require.NoError(t, restoreDB.First(&restoreFile, "item_id = ?", restoreCopy.ItemID).Error)
 	require.Equal(t, int64(20), restoreFile.FileID)
 	require.Equal(t, int64(7), restoreFile.Size)
-	require.Equal(t, hash[:], restoreFile.Hash)
-	require.True(t, restoreFile.Completed)
+	require.Equal(t, hash[:], entityHash(t, restoreFile.Selected.GetSignature()))
+	require.True(t, restoreFile.ResultCompleted)
+	require.Equal(t, entity.RestoreOutputStage_RESTORE_OUTPUT_STAGE_PENDING, restoreFile.OutputStage)
 	require.Equal(t, int64(10), restoreCopy.MediaID)
-	require.Len(t, restoreCopy.StorageOrder, 17)
-	require.Equal(t, byte('b'), restoreCopy.StorageOrder[0])
-	require.Equal(t, uint64(40), binary.BigEndian.Uint64(restoreCopy.StorageOrder[1:9]))
-	require.Equal(t, uint64(3), binary.BigEndian.Uint64(restoreCopy.StorageOrder[9:17]))
+	var restoreMedia restore.Media
+	require.NoError(t, restoreDB.First(&restoreMedia, restoreCopy.MediaID).Error)
+	require.Equal(t, "ABC010", restoreMedia.Identity)
+	require.NotNil(t, restoreMedia.Profile)
+	require.Len(t, restoreCopy.PlacementOrder, 17)
+	require.Equal(t, byte('b'), restoreCopy.PlacementOrder[0])
+	require.Equal(t, uint64(40), binary.BigEndian.Uint64(restoreCopy.PlacementOrder[1:9]))
+	require.Equal(t, uint64(3), binary.BigEndian.Uint64(restoreCopy.PlacementOrder[9:17]))
 	var restoreConfig restore.Config
 	require.NoError(t, restoreDB.First(&restoreConfig, 1).Error)
 	canonicalRestoreRoot, err := executor.CanonicalConfiguredPath(restoreRoot)
@@ -147,7 +152,7 @@ func TestPrepareCommitAndCleanup(t *testing.T) {
 	require.Equal(t, canonicalRestoreRoot, restoreConfig.LegacyRoot)
 	require.Nil(t, restoreConfig.Spec.GetDestination(), "legacy frozen output is not an invented Location registration")
 	require.Equal(t, "restore.txt", restoreFile.Path)
-	require.Equal(t, restoreFile.Path, restoreFile.DesiredPath)
+	require.Equal(t, restoreFile.Path, restoreFile.Selected.GetDesiredPath())
 	require.NoDirExists(t, restoreRoot, "preparation must not create output directories")
 	_ = resource.CloseDB(restoreDB)
 
@@ -162,16 +167,12 @@ func TestPrepareCommitAndCleanup(t *testing.T) {
 	require.NoError(t, db.Table(dataformat.CatalogTable).Select("revision").Scan(&revision).Error)
 	require.Equal(t, dataformat.CatalogRevision, revision)
 	require.True(t, db.Migrator().HasTable("jobs"))
-	require.True(t, db.Migrator().HasTable("job_properties"))
 	for _, index := range []string{
 		"idx_executor_id", "idx_job_updated_at", "idx_job_deleted_at", "idx_job_revision",
-		"idx_jobs_location", "idx_jobs_media", "idx_jobs_kind",
+		"idx_jobs_kind",
 	} {
 		require.True(t, db.Migrator().HasIndex(executor.ModelJob, index), index)
 	}
-	var properties []executor.JobProperty
-	require.NoError(t, db.Order("job_id").Find(&properties).Error)
-	require.Equal(t, []executor.JobProperty{{JobID: 2, Key: executor.JobPropertyMedia, Value: 10}}, properties)
 	require.True(t, db.Migrator().HasTable("jobs_legacy"))
 	require.True(t, db.Migrator().HasTable("positions_legacy"))
 	indexes, err := db.Migrator().GetIndexes(library.ModelPosition)
@@ -205,10 +206,6 @@ func TestPrepareCommitAndCleanup(t *testing.T) {
 	require.ErrorContains(t, err, "field size differs")
 	require.NoError(t, restoreDB.Model(&restore.File{}).Where("item_id = ?", restoreFile.ItemID).Update("size", restoreFile.Size).Error)
 	_ = resource.CloseDB(restoreDB)
-	require.NoError(t, db.Where("job_id = ?", 2).Delete(&executor.JobProperty{}).Error)
-	_, err = Validate(ctx, db, root, backup)
-	require.ErrorContains(t, err, "Media search properties differ")
-	require.NoError(t, db.Create(&properties).Error)
 
 	// Cleanup removes only the user-confirmed legacy table backup.
 	require.NoError(t, Cleanup(ctx, db, root, backup))
@@ -299,6 +296,16 @@ func TestPrepareRecoversArchiveMediaFromLegacyJobLog(t *testing.T) {
 	require.Equal(t, entity.JobStatus_JOB_STATUS_READY, record.Status)
 }
 
+func TestPrepareRejectsALegacyRootEntryNamedLikeTheTrash(t *testing.T) {
+	db := newLegacyTestDB(t)
+	require.NoError(t, db.Create([]*legacyLibraryFile{
+		{ID: library.TrashFileID, Name: ".Trash", Mode: uint32(os.ModeDir | 0o777)},
+		{ID: 1, Name: library.TrashName, Mode: uint32(os.ModeDir | 0o777)},
+	}).Error)
+	_, err := prepareLegacy(context.Background(), db, t.TempDir())
+	require.ErrorContains(t, err, "reserved for Trash")
+}
+
 func TestPrepareMigratesLibraryAcrossBatches(t *testing.T) {
 	ctx := context.Background()
 	db := newLegacyTestDB(t)
@@ -340,6 +347,9 @@ func TestPrepareMigratesLibraryAcrossBatches(t *testing.T) {
 	require.NoError(t, db.Model(library.ModelMedia).Count(&tapeCount).Error)
 	require.NoError(t, db.Model(&library.Position{}).Count(&positionCount).Error)
 	require.Equal(t, int64(physicalCount+1), fileCount)
+	var trashName string
+	require.NoError(t, db.Model(library.ModelFile).Where("id = ?", library.TrashFileID).Select("name").Scan(&trashName).Error)
+	require.Equal(t, library.TrashName, trashName)
 	require.Equal(t, int64(physicalCount), tapeCount)
 	require.Equal(t, int64(physicalCount+1), positionCount)
 	lib := library.New(db)
@@ -352,18 +362,7 @@ func TestPrepareMigratesLibraryAcrossBatches(t *testing.T) {
 	require.Len(t, children, physicalCount)
 	require.Equal(t, int64(physicalCount), children[physicalCount-1].ID)
 	require.Equal(t, "directory/file-257", children[physicalCount-1].Path)
-	// The empty physical order is stored as bytes, not text or NULL.
-	var storageType string
-	query, want := "SELECT typeof(storage_order) FROM positions WHERE id = ?", "blob"
-	if db.Dialector.Name() == "mysql" {
-		want = "varbinary"
-		query = "SELECT CASE WHEN storage_order IS NULL THEN 'null' ELSE LOWER(DATA_TYPE) END FROM positions, " +
-			"information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'positions' " +
-			"AND column_name = 'storage_order' AND id = ?"
-	}
-	require.NoError(t, db.Raw(query, 1).Scan(&storageType).Error)
-	require.Equal(t, want, storageType)
-	require.Empty(t, children[0].StorageOrder)
+	require.Empty(t, children[0].StorageOrder())
 }
 
 func TestPrepareImportsCapturedLTFSIndex(t *testing.T) {
@@ -395,14 +394,14 @@ func TestPrepareImportsCapturedLTFSIndex(t *testing.T) {
 	require.Empty(t, report.Warnings)
 	position := new(stagedLibraryPosition)
 	require.NoError(t, db.Where("id = ?", 30).First(position).Error)
-	require.Len(t, position.StorageOrder, 17)
-	require.Equal(t, byte('b'), position.StorageOrder[0])
-	require.Equal(t, uint64(40), binary.BigEndian.Uint64(position.StorageOrder[1:9]))
-	require.Equal(t, uint64(3), binary.BigEndian.Uint64(position.StorageOrder[9:17]))
+	require.Len(t, position.StorageOrder(), 17)
+	require.Equal(t, byte('b'), position.StorageOrder()[0])
+	require.Equal(t, uint64(40), binary.BigEndian.Uint64(position.StorageOrder()[1:9]))
+	require.Equal(t, uint64(3), binary.BigEndian.Uint64(position.StorageOrder()[9:17]))
 	require.Len(t, position.StorageMetadata.GetLtfs().Extents, 1)
 	tape := new(stagedLibraryMedia)
 	require.NoError(t, db.First(tape, 10).Error)
-	require.Equal(t, library.TapeFormatLTFSV1, tape.Profile.GetTape().Format)
+	require.NotNil(t, tape.Profile.GetTape().GetLtfs())
 }
 
 func TestPrepareOmitsCapturedLTFSIndexSizeMismatch(t *testing.T) {
@@ -460,10 +459,10 @@ func TestPrepareOmitsCapturedLTFSIndexSizeMismatch(t *testing.T) {
 	require.NoError(t, db.Where("is_dir = ?", false).Order("id").Find(&positions).Error)
 	require.Len(t, positions, 1)
 	require.Equal(t, int64(31), positions[0].ID)
-	expectedSignature, err := library.NewFileSignature(hash[:], 8)
+	expectedSignature, err := entity.NewFileSignature(hash[:], 8)
 	require.NoError(t, err)
 	require.Equal(t, expectedSignature, positions[0].Signature)
-	require.Empty(t, positions[0].StorageOrder)
+	require.Empty(t, positions[0].StorageOrder())
 	require.Nil(t, positions[0].StorageMetadata)
 
 	// The unchecked fallback remains the File's confirmed saved content without retaining the mismatched copy.
@@ -472,7 +471,7 @@ func TestPrepareOmitsCapturedLTFSIndexSizeMismatch(t *testing.T) {
 	require.Len(t, versions, 1)
 	require.Equal(t, int64(20), versions[0].FileID)
 	require.Equal(t, expectedSignature, versions[0].Signature)
-	require.Equal(t, hash[:], versions[0].Hash)
+	require.Equal(t, hash[:], versionHash(versions[0].Signature))
 	require.Equal(t, int64(8), versions[0].Size)
 	var tapes []*stagedLibraryMedia
 	require.NoError(t, db.Order("id").Find(&tapes).Error)
@@ -492,8 +491,8 @@ func TestPrepareOmitsCapturedLTFSIndexSizeMismatch(t *testing.T) {
 	require.NoError(t, library.New(db).AutoMigrate())
 	position := new(library.Position)
 	require.NoError(t, db.First(position, 31).Error)
-	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_UNKNOWN, position.Health)
-	require.Zero(t, position.CheckedAtNS)
+	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_HEALTHY, position.HealthStatus)
+	require.Zero(t, position.HealthDetail.GetCheckedAtNs())
 	require.ErrorIs(t, db.First(new(library.Position), 30).Error, gorm.ErrRecordNotFound)
 }
 
@@ -624,7 +623,9 @@ func TestPrepareMigratesEmptyJobsAsCompleted(t *testing.T) {
 		require.NoError(t, err)
 		var record executor.JobRecord
 		require.NoError(t, jobDB.First(&record, 1).Error)
-		require.Equal(t, kind, record.Kind)
+		var catalog catalogJob
+		require.NoError(t, db.Table("jobs_staging").First(&catalog, id).Error)
+		require.Equal(t, kind, catalog.Kind)
 		require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, record.Status)
 		var count int64
 		if kind == entity.JobKind_JOB_KIND_ARCHIVE {
@@ -746,4 +747,58 @@ func TestPrepareRefusesAnExistingJobDirectory(t *testing.T) {
 	require.ErrorContains(t, err, "a Job directory already exists")
 	require.FileExists(t, marker)
 	require.False(t, db.Migrator().HasTable("jobs_staging"))
+}
+
+func versionHash(signature []byte) []byte {
+	hash, _ := entity.SignatureSHA256(signature)
+	return hash
+}
+
+func entityHash(t *testing.T, signature []byte) []byte {
+	t.Helper()
+	hash, err := entity.SignatureSHA256(signature)
+	require.NoError(t, err)
+	return hash
+}
+
+func TestPrepareKeepsRestoreContentWithoutAMatchingVersion(t *testing.T) {
+	// A legacy Restore item whose frozen hash matches no surviving Library version keeps its own content.
+	ctx := context.Background()
+	db := newLegacyTestDB(t)
+	root := t.TempDir()
+	recorded, frozen := sha256.Sum256([]byte("library")), sha256.Sum256([]byte("restore"))
+	require.NoError(t, db.Create(&legacyLibraryFile{ID: 20, Name: "file.txt", Mode: 0o644, Size: 7, Hash: recorded[:]}).Error)
+	require.NoError(t, db.Create(&legacyLibraryTape{ID: 10, Barcode: "ABC010"}).Error)
+	require.NoError(t, db.Create(&legacyLibraryPosition{
+		ID: 30, FileID: 20, TapeID: 10, Path: "file.txt", Mode: 0o644, Size: 7, Hash: recorded[:],
+	}).Error)
+	require.NoError(t, db.Create(&legacyJob{
+		ID: 1, Status: legacypb.JobStatus_COMPLETED,
+		State: &legacypb.JobState{State: &legacypb.JobState_Restore{Restore: &legacypb.JobRestoreState{
+			Tapes: []*legacypb.RestoreTape{{TapeId: 10, Files: []*legacypb.RestoreFile{{
+				FileId: 20, TapeId: 10, PositionId: 30, Status: legacypb.CopyStatus_SUBMITED, Size: 7, Hash: frozen[:],
+				TapePath: "file.txt", TargetPath: "file.txt",
+			}}}},
+		}}},
+	}).Error)
+	indexRoot := filepath.Join(root, legacyLTFSIndexDirectory)
+	require.NoError(t, os.MkdirAll(indexRoot, 0o755))
+	index := `<ltfsindex><directory><name>ABC010</name><contents>` +
+		`<file><name>file.txt</name><length>7</length><extentinfo><extent>` +
+		`<partition>b</partition><startblock>40</startblock><byteoffset>0</byteoffset>` +
+		`<bytecount>7</bytecount><fileoffset>0</fileoffset>` +
+		`</extent></extentinfo></file></contents></directory></ltfsindex>`
+	require.NoError(t, os.WriteFile(filepath.Join(indexRoot, "ABC010.schema"), []byte(index), 0o644))
+
+	report, err := prepareLegacy(ctx, db, root)
+	require.NoError(t, err)
+	require.True(t, report.Success)
+	restoreDB, err := resource.OpenSQLite(filepath.Join(root, "jobs", "1", "state.db"))
+	require.NoError(t, err)
+	defer resource.CloseDB(restoreDB)
+	var files []*restore.File
+	require.NoError(t, restoreDB.Find(&files).Error)
+	require.Len(t, files, 1)
+	require.Zero(t, files[0].Selected.GetFileVersionId())
+	require.Equal(t, frozen[:], entityHash(t, files[0].Selected.GetSignature()))
 }

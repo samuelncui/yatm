@@ -12,6 +12,7 @@ import (
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestRestoreReservesIndependentPathsForMultipleVersions(t *testing.T) {
@@ -24,8 +25,8 @@ func TestRestoreReservesIndependentPathsForMultipleVersions(t *testing.T) {
 		return yield(&library.MediaFile{
 			Path: "renamed-second-copy.txt", Size: 6, Hash: hash[:], Mode: 0644,
 			ModTime: time.Unix(2, 0), WriteTime: time.Unix(3, 0),
-			Expected: &entity.ExpectedFile{FileId: file.ID, Signature: []byte("opaque-second"),
-				Sha256: hash[:], SizeBytes: 6, Mode: 0600, MtimeNs: 4},
+			Expected: &entity.ExpectedFile{FileId: file.ID, Signature: testSignature(hash[:], 6),
+				SizeBytes: 6, Mode: 0600, MtimeNs: 4},
 		})
 	})
 	require.NoError(t, err)
@@ -48,11 +49,11 @@ func TestRestoreReservesIndependentPathsForMultipleVersions(t *testing.T) {
 	require.NoError(t, runner.db.Order("item_id").Find(&outputs).Error)
 	require.Len(t, outputs, 2)
 	require.Equal(t, "Unforged/VERSIONS/draft.txt", outputs[0].Path)
-	require.Equal(t, "Unforged/VERSIONS/"+library.RestoredName("draft.txt", outputs[1].ItemID), outputs[1].Path)
+	require.Equal(t, "Unforged/VERSIONS/"+entity.NumberedName("draft.txt", 1), outputs[1].Path)
 	var selected File
 	require.NoError(t, runner.db.Where("file_id = ?", file.ID).First(&selected).Error)
-	require.Equal(t, file.ParentID, selected.ParentID)
-	require.Equal(t, file.Name, selected.Name)
+	require.Equal(t, file.ParentID, selected.Selected.GetParentId())
+	require.Equal(t, file.Name, selected.Selected.GetName())
 
 	// Reindexing uses the durable reservations rather than allocating additional suffixes.
 	var config Config
@@ -83,7 +84,8 @@ func TestRestoreCompletionIsPerItemNotFile(t *testing.T) {
 	require.NoError(t, runner.db.Create(&secondRow).Error)
 	var secondFile File
 	require.NoError(t, runner.db.First(&secondFile, first.ItemID).Error)
-	secondFile.ItemID, secondFile.FileVersionID, secondFile.Path = secondRow.ItemID, first.FileVersionID+1, "another-version.txt"
+	secondFile.Selected = proto.Clone(secondFile.Selected).(*entity.RestoreSelected)
+	secondFile.ItemID, secondFile.Selected.FileVersionId, secondFile.Path = secondRow.ItemID, first.FileVersionID+1, "another-version.txt"
 	require.NoError(t, runner.db.Create(&secondFile).Error)
 	session := &testReadSession{root: "/mounted"}
 	resolved, err := session.Source(mediapkg.ReadRequest{Path: first.MediaPath})
@@ -94,7 +96,7 @@ func TestRestoreCompletionIsPerItemNotFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(target, content, 0644))
 
 	// A valid ACP completion cannot complete another content item merely sharing its File ID.
-	require.NoError(t, completeTestCopy(t, runner, first, source, target, first.Hash, content))
+	require.NoError(t, completeTestCopy(t, runner, first, source, target, signatureHash(first.Signature), content))
 	require.NoError(t, runner.finalizeOutputs(ctx, media.ID))
 	require.NoError(t, runner.db.First(&firstRow, first.ID).Error)
 	require.NoError(t, runner.db.First(&secondRow, secondRow.ID).Error)
@@ -103,8 +105,8 @@ func TestRestoreCompletionIsPerItemNotFile(t *testing.T) {
 	stored, err := exe.GetJob(ctx, job.ID)
 	require.NoError(t, err)
 	require.Equal(t, entity.JobStatus_JOB_STATUS_READY, stored.Status)
-	runner.dropProgress()
-	progress := runner.getProgress().ToEntity()
+	runner.progress.Drop()
+	progress := runner.progress.Get().ToEntity()
 	require.EqualValues(t, 2, progress.TotalFileCount)
 	require.EqualValues(t, 1, progress.CopiedFileCount)
 }
@@ -118,8 +120,8 @@ func TestRestoreFileOwnsOneOutcomeAcrossMediaCandidates(t *testing.T) {
 	version, err := lib.LatestFileVersion(ctx, file.ID)
 	require.NoError(t, err)
 	_, err = lib.CommitMedia(ctx, newTapeMedia("SECONDARY"), func(_ context.Context, yield func(*library.MediaFile) error) error {
-		return yield(&library.MediaFile{Path: "copy.txt", Hash: version.Hash, Size: version.Size, Mode: 0644,
-			Expected: &entity.ExpectedFile{FileId: file.ID, Signature: version.Signature, Sha256: version.Hash, SizeBytes: version.Size}})
+		return yield(&library.MediaFile{Path: "copy.txt", Hash: signatureHash(version.Signature), Size: version.Size, Mode: 0644,
+			Expected: &entity.ExpectedFile{FileId: file.ID, Signature: version.Signature, SizeBytes: version.Size}})
 	})
 	require.NoError(t, err)
 	job := createRestoreJob(t, exe, file.ID)
@@ -146,5 +148,5 @@ func TestRestoreFileOwnsOneOutcomeAcrossMediaCandidates(t *testing.T) {
 	require.EqualValues(t, 1, summary.VerifiedFiles)
 	require.NoError(t, runner.db.Find(&files).Error)
 	require.Len(t, files, 1)
-	require.True(t, files[0].Completed)
+	require.True(t, files[0].ResultCompleted)
 }

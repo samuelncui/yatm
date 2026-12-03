@@ -122,12 +122,16 @@ func (s *librarySource) navigation(ctx context.Context, parentID int64, projecti
 	}
 	breadcrumbs := []*entity.FilesEntry{libraryRootEntry(projection)}
 	logicalPath := ""
+	trashed := false
 	for _, ancestor := range ancestors {
 		logicalPath = path.Join(logicalPath, ancestor.Name)
+		trashed = trashed || ancestor.ID == library.TrashFileID
 		entry := basicLibraryEntry(ancestor)
 		entry.Path = logicalPath
+		inTrash := trashed
+		entry.InLibraryTrash = &inTrash
 		if projection[entity.FilesInclude_FILES_INCLUDE_OPERATIONS] {
-			entry.Operations = libraryOperations(ancestor, logicalPath)
+			entry.Operations = files.LibraryOperations(ancestor, trashed)
 		}
 		breadcrumbs = append(breadcrumbs, entry)
 	}

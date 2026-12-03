@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	flags "github.com/jessevdk/go-flags"
 	"github.com/samuelncui/yatm/entity"
@@ -22,6 +23,14 @@ type settingsGeneralCommand struct {
 	ConfirmRemove              *string `long:"confirm-remove" choice:"true" choice:"false" description:"Require browser confirmation before moving entries into Trash; CLI still requires explicit confirmation"`
 	SkipAddEntriesConfirmation *string `long:"skip-add-entries-confirmation" choice:"true" choice:"false" description:"Skip the browser confirmation before adding selected inventory entries to Library"`
 	SkipAddMediaConfirmation   *string `long:"skip-add-media-confirmation" choice:"true" choice:"false" description:"Skip the browser confirmation before adding a Media's whole inventory to Library"`
+}
+
+type settingsCompressionCommand struct {
+	runtime            *runtime
+	ExcludedExtensions *string `long:"excluded-extensions" description:"Replace the excluded extensions with this comma-separated list; an empty value sets an empty list"`
+	OnlyExtensions     *string `long:"only-extensions" description:"Replace the only-compress extensions with this comma-separated list; an empty value sets an empty list"`
+	ResetExcluded      bool    `long:"reset-excluded-extensions" description:"Reset the excluded extensions to the built-in list"`
+	ResetOnly          bool    `long:"reset-only-extensions" description:"Reset the only-compress extensions to the built-in empty list"`
 }
 
 type settingsPreviewCommand struct {
@@ -56,6 +65,7 @@ func registerSettingsCommands(root *flags.Command, rt *runtime) error {
 	}
 	return addCommands(group,
 		commandSpec{name: "general", description: "Read or update the browser confirmation preferences", handler: &settingsGeneralCommand{runtime: rt}},
+		commandSpec{name: "compression", description: "Read or update the file types Compression leaves as is", handler: &settingsCompressionCommand{runtime: rt}},
 		commandSpec{name: "library", description: "Read or update the default Library view", handler: &settingsLibraryCommand{runtime: rt}},
 		commandSpec{name: "preview", description: "Read or update Preview generation preferences", handler: &settingsPreviewCommand{runtime: rt}},
 		commandSpec{name: "job", description: "Read or update the Job pipeline preferences", handler: &settingsJobCommand{runtime: rt}},
@@ -125,6 +135,57 @@ func (c *settingsGeneralCommand) Execute(_ []string) error {
 		return err
 	}
 	return writeProto(c.runtime.stdout, reply.GetGeneral())
+}
+
+func (c *settingsCompressionCommand) Execute(_ []string) error {
+	// Read the effective group before applying only the named lists.
+	if (c.ExcludedExtensions != nil && c.ResetExcluded) || (c.OnlyExtensions != nil && c.ResetOnly) {
+		return usageError(fmt.Errorf("a list is either set or reset to built-in, not both"))
+	}
+	changing := c.ExcludedExtensions != nil || c.OnlyExtensions != nil || c.ResetExcluded || c.ResetOnly
+	ctx, cancel := c.runtime.context()
+	defer cancel()
+	value, err := getSettings(ctx, c.runtime, entity.SettingsGroup_SETTINGS_GROUP_COMPRESSION)
+	if err != nil {
+		return err
+	}
+	settings := value.GetCompression()
+	if settings == nil {
+		return runtimeError("protocol", fmt.Errorf("Compression settings reply is missing"))
+	}
+	if !changing {
+		return writeProto(c.runtime.stdout, settings)
+	}
+
+	// An absent list uses its built-in value; an empty value sets an explicit empty list.
+	if c.ResetExcluded {
+		settings.ExcludedExtensions = nil
+	}
+	if c.ResetOnly {
+		settings.OnlyExtensions = nil
+	}
+	if c.ExcludedExtensions != nil {
+		settings.ExcludedExtensions = extensionList(*c.ExcludedExtensions)
+	}
+	if c.OnlyExtensions != nil {
+		settings.OnlyExtensions = extensionList(*c.OnlyExtensions)
+	}
+	reply, err := updateSettings(ctx, c.runtime, &entity.SettingsValue{Value: &entity.SettingsValue_Compression{Compression: settings}})
+	if err != nil {
+		return err
+	}
+	return writeProto(c.runtime.stdout, reply.GetCompression())
+}
+
+func extensionList(value string) *entity.ExtensionList {
+	list := &entity.ExtensionList{}
+	if value == "" {
+		return list
+	}
+	for _, extension := range strings.Split(value, ",") {
+		list.Extensions = append(list.Extensions, strings.TrimSpace(extension))
+	}
+	return list
 }
 
 func (c *settingsPreviewCommand) Execute(_ []string) error {

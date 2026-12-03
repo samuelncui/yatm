@@ -16,7 +16,6 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/dataformat"
-	"github.com/samuelncui/yatm/internal/executor"
 	legacypb "github.com/samuelncui/yatm/internal/migrate/legacy/pb"
 	"github.com/samuelncui/yatm/internal/resource"
 	"gorm.io/gorm"
@@ -135,7 +134,7 @@ func Validate(ctx context.Context, db *gorm.DB, workRoot string, backup Backup) 
 	defer func() { rerr = errors.Join(rerr, cleanup()) }()
 
 	// Reuse the migration's content reconciliation against captured backup indexes.
-	createdAtNS, err := dataformat.Nanoseconds(time.Now())
+	createdAtNS, err := entity.Nanoseconds(time.Now())
 	if err != nil {
 		return nil, fmt.Errorf("record migration validation time failed, %w", err)
 	}
@@ -217,26 +216,20 @@ func compareJob(ctx context.Context, db *gorm.DB, workRoot, expectedRoot string,
 		return err
 	}
 	defer func() { returnErr = errors.Join(returnErr, closeExpected()) }()
-	var record executor.JobRecord
-	if err := expected.First(&record, 1).Error; err != nil {
-		return err
-	}
-	if catalog.DeletedAtNS != 0 || catalog.ExecutorID != executorID || catalog.CatalogKind != record.Kind {
+	kind := legacyJobKind(job)
+	if catalog.DeletedAtNS != 0 || catalog.ExecutorID != executorID || catalog.Kind != kind {
 		return fmt.Errorf("historical Job %d catalog identity differs", job.ID)
 	}
 
 	// Field-level table comparison covers every item, candidate, status and frozen output path.
 	tables := []string{"job", "config", "items"}
-	if record.Kind == entity.JobKind_JOB_KIND_RESTORE {
-		tables = []string{"job", "config", "files", "copies"}
+	if kind == entity.JobKind_JOB_KIND_RESTORE {
+		tables = []string{"job", "config", "files", "media", "copies"}
 	}
 	for _, table := range tables {
 		if err := compareTable(ctx, expected, table, actual, table); err != nil {
 			return fmt.Errorf("historical Job %d: %w", job.ID, err)
 		}
-	}
-	if err := validateJobProperties(ctx, db, expected, job.ID, record.Kind); err != nil {
-		return err
 	}
 	if err := compareEvidence(filepath.Join(actualDir, "job.log"), filepath.Join(expectedDir, "job.log")); err != nil {
 		return fmt.Errorf("historical Job %d log differs, %w", job.ID, err)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -19,9 +20,9 @@ func TestScanStageSnapshotUsesOnlyActiveScope(t *testing.T) {
 	r := newProgressRunner(t)
 	r.phase = entity.JobPhase_JOB_PHASE_PROCESSING_CONTENT
 	require.NoError(t, r.db.Create(&[]*Entry{
-		{LocationID: 1, Path: "pending", Size: 100, NeedsHash: true},
-		{LocationID: 1, Path: "ready", Size: 900},
-		{LocationID: 2, Path: "other", Size: 900, NeedsHash: true},
+		{LocationID: 1, Path: "pending", ObservedSize: 100, ObservedUnread: true},
+		{LocationID: 1, Path: "ready", ObservedSize: 900},
+		{LocationID: 2, Path: "other", ObservedSize: 900, ObservedUnread: true},
 	}).Error)
 	startContentAttempt(t, r, &Scope{LocationID: 1})
 	r.inflightBytes.Store(20)
@@ -41,14 +42,14 @@ func TestScanReadPreparationFailureReachesJobLog(t *testing.T) {
 	var logs bytes.Buffer
 	r.logger = logrus.New()
 	r.logger.SetOutput(&logs)
-	require.NoError(t, r.db.Create(&Entry{Path: "lost.jpg", SourcePath: filepath.Join(t.TempDir(), "lost.jpg"), NeedsHash: true}).Error)
+	require.NoError(t, r.db.Create(&Entry{Path: "lost.jpg", ObservedDetail: &entity.ScanObservedDetail{SourcePath: filepath.Join(t.TempDir(), "lost.jpg")}, ObservedUnread: true}).Error)
 	config := frozenLimits(&Config{Spec: &entity.ScanJobSpec{ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_REPORT_ONLY}})
 
 	// The file's own finding records the failure while the Job log gains actionable evidence.
-	require.NoError(t, r.readContent(testAttemptContext(context.Background()), config, &Scope{}, nil, nil, nil))
+	require.NoError(t, r.readContent(testAttemptContext(context.Background()), config, &Scope{}, locationSource(config), nil))
 	var stored Entry
 	require.NoError(t, r.db.First(&stored).Error)
-	require.Equal(t, entity.ScanFinding_SCAN_FINDING_MISSING, stored.Finding)
+	require.Equal(t, entity.ScanFinding_SCAN_FINDING_MISSING, stored.MatchedFinding)
 	require.Contains(t, logs.String(), "Scan content file failed")
 	require.Contains(t, logs.String(), "level=warning")
 	require.Contains(t, logs.String(), "path=lost.jpg")
@@ -123,10 +124,10 @@ func TestScanPreviewSamplingExcludesReusedAndSkippedEntries(t *testing.T) {
 				info, err := os.Stat(path)
 				require.NoError(t, err)
 				hash := sha256.Sum256([]byte(content))
-				row := &Entry{Path: name, SourcePath: path, Size: info.Size(), Mode: uint32(info.Mode()),
-					MtimeNS: info.ModTime().UnixNano(), SHA256: hash[:]}
+				row := &Entry{Path: name, ObservedSize: info.Size(), ObservedSignature: testSignature(hash[:], info.Size()),
+					ObservedDetail: &entity.ScanObservedDetail{SourcePath: path, Mode: uint32(info.Mode()), MtimeNs: info.ModTime().UnixNano()}}
 				if name == "unsigned.jpg" {
-					row.SHA256 = nil
+					row.ObservedSignature = nil
 				}
 				require.NoError(t, r.db.Create(row).Error)
 			}
@@ -135,7 +136,7 @@ func TestScanPreviewSamplingExcludesReusedAndSkippedEntries(t *testing.T) {
 			config := frozenLimits(&Config{Spec: &entity.ScanJobSpec{PreviewPolicy: entity.PreviewPolicy_PREVIEW_POLICY_MISSING_ONLY}})
 			require.NoError(t, r.classifyPreviews(context.Background(), config, &Scope{}))
 			settled := newSettledRows()
-			settled.finish()
+			settled.finish(math.MaxInt64)
 			require.NoError(t, r.generatePreviews(context.Background(), config, &Scope{}, settled))
 
 			// Published content never reaches the generator, so a cached scope costs no decoder call

@@ -7,7 +7,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
-	"github.com/samuelncui/yatm/internal/executor/fileops"
+	"github.com/samuelncui/yatm/internal/files"
 	"github.com/samuelncui/yatm/internal/library"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -42,96 +42,6 @@ func identicalScope(value *entity.IdenticalScope) (library.IdenticalScope, error
 
 func identicalGroup(group *library.IdenticalGroup) *entity.IdenticalGroup {
 	return &entity.IdenticalGroup{Id: group.ID, Name: group.Name, MemberCount: group.Count, Fingerprint: group.Fingerprint}
-}
-
-func (s *filesService) ListIdenticalGroups(ctx context.Context, req *entity.ListIdenticalGroupsRequest) (*entity.ListIdenticalGroupsResponse, error) {
-	// Metadata snapshots compute complete groups, independently of the page rendered by clients.
-	scope, err := identicalScope(req.GetScope())
-	if err != nil {
-		return nil, err
-	}
-	limit, err := pageLimit(req.GetLimit())
-	if err != nil {
-		return nil, err
-	}
-	if req.GetCursor() != "" && req.GetResultId() == "" {
-		return nil, status.Error(codes.InvalidArgument, "identical result ID is required for a group continuation")
-	}
-	result, err := s.identicalSnapshot(ctx, req.GetResultId(), scope)
-	if err != nil {
-		return nil, err
-	}
-	completed := false
-	defer func() {
-		s.api.identicalResults.release(result)
-		if !completed && req.GetResultId() == "" {
-			_ = s.api.identicalResults.close(result.id)
-		}
-	}()
-	snapshot := result.snapshot
-	page, err := snapshot.Groups(req.GetCursor(), int64(limit))
-	if err != nil {
-		return nil, err
-	}
-	reply := &entity.ListIdenticalGroupsResponse{NextCursor: page.NextCursor, ResultId: result.id}
-	for _, group := range page.Groups {
-		reply.Groups = append(reply.Groups, identicalGroup(&group))
-	}
-	completed = true
-	return reply, nil
-}
-
-func (s *filesService) ListIdenticalMembers(ctx context.Context, req *entity.ListIdenticalMembersRequest) (*entity.ListIdenticalMembersResponse, error) {
-	// A bounded member page shares the ordinary row hydration and observation pipeline.
-	scope, err := identicalScope(req.GetScope())
-	if err != nil {
-		return nil, err
-	}
-	limit, err := pageLimit(req.GetLimit())
-	if err != nil {
-		return nil, err
-	}
-	if req.GetCursor() != "" && req.GetResultId() == "" {
-		return nil, status.Error(codes.InvalidArgument, "identical result ID is required for a member continuation")
-	}
-	result, err := s.identicalSnapshot(ctx, req.GetResultId(), scope)
-	if err != nil {
-		return nil, err
-	}
-	completed := false
-	defer func() {
-		s.api.identicalResults.release(result)
-		if !completed && req.GetResultId() == "" {
-			_ = s.api.identicalResults.close(result.id)
-		}
-	}()
-	snapshot := result.snapshot
-	group, err := snapshot.Group(req.GetGroupId())
-	if err != nil {
-		return nil, err
-	}
-	page, err := snapshot.Members(req.GetGroupId(), req.GetCursor(), int64(limit))
-	if err != nil {
-		return nil, err
-	}
-	entries, observations, err := s.memberEntries(ctx, page.Members)
-	if err != nil {
-		return nil, err
-	}
-
-	reply := identicalMembers(scope, group, page, entries, observations)
-	reply.ResultId = result.id
-	completed = true
-	return reply, nil
-}
-
-func identicalMembers(scope library.IdenticalScope, group *library.IdenticalGroup, page library.IdenticalMemberPage, entries []*entity.FilesEntry, observations map[int64]*executor.FileReadObservation) *entity.ListIdenticalMembersResponse {
-	// Physical references retain observed object identity; unavailable members remain visible.
-	reply := &entity.ListIdenticalMembersResponse{Group: identicalGroup(group), NextCursor: page.NextCursor}
-	for i, member := range page.Members {
-		reply.Members = append(reply.Members, identicalMember(scope, member, entries[i], observations[member.FileID]))
-	}
-	return reply
 }
 
 func identicalMember(scope library.IdenticalScope, member library.IdenticalMember, entry *entity.FilesEntry, observation *executor.FileReadObservation) *entity.IdenticalMember {
@@ -210,7 +120,7 @@ func (s *filesService) memberEntries(ctx context.Context, members []library.Iden
 }
 
 func (s *filesService) KeepIdentical(req *entity.KeepIdenticalRequest, stream entity.FilesService_KeepIdenticalServer) error {
-	// Scope and survivor are explicit; fileops admits every Location before validating the group.
+	// Scope and survivor are explicit; the file operation engine admits every Location before validating the group.
 	scope, err := identicalScope(req.GetScope())
 	if err != nil {
 		return err
@@ -222,7 +132,7 @@ func (s *filesService) KeepIdentical(req *entity.KeepIdenticalRequest, stream en
 	if err != nil || seed <= 0 {
 		return status.Error(codes.InvalidArgument, "invalid identical group ID")
 	}
-	return fileops.KeepIdentical(s.api.exe, scope, seed, req, fileOperationStream{context: stream.Context(), send: func(result *entity.FileOperationResult) error {
+	return files.KeepIdentical(s.api.exe, scope, seed, req, fileOperationStream{context: stream.Context(), send: func(result *entity.FileOperationResult) error {
 		return stream.Send(&entity.KeepIdenticalResponse{Result: result})
 	}})
 }

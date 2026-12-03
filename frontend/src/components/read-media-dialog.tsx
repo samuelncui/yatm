@@ -4,38 +4,38 @@ import { isLtfsFormat, tapeFormatOf } from "@/components/tape-format";
 import { Feedback } from "@/components/feedback";
 import { Fragment, useContext, useEffect, useRef, useState, type FormEvent } from "react";
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, MenuItem, TextField } from "@mui/material";
-import { mediaCli, volumeSpaceLabel } from "@/api";
-import { type Media, MediaKind, ReadMediaTarget, type InspectDeviceResponse } from "@/entity";
+import { mediaCli } from "@/api";
+import { type Media, MediaKind, type ReadMediaTarget, type InspectDeviceResponse } from "@/entity";
 import { MediaInspectResult, useMediaInspect } from "@/components/media-inspect";
-import { TapeDeviceChoice, soleAvailableDevice, DeviceInspectionResult } from "@/components/tape-device-choice";
+import { HardDiskInspection, useHardDiskChoice } from "@/components/hard-disk-choice";
+import { ScriptGroupSelect } from "@/components/script-group-select";
+import { deviceTarget } from "@/components/scan-device-select";
+import { TapeDeviceChoice, diskUsable, soleAvailableDevice, DeviceInspectionResult } from "@/components/tape-device-choice";
 import { useTapeDevices } from "@/components/use-tape-devices";
+import { mediaKindLabel } from "@/media-kind";
 import { tapeEncryption } from "@/components/media-inspector";
 import { RefreshContext } from "./job-list-state";
 import { errorMessage, runUIAction } from "@/tools";
 
-export const ReadMediaDialog = ({
-  mediaIDs,
-  operation,
-  onRead,
-}: {
-  mediaIDs: bigint[];
-  operation: "restore" | "scan";
-  onRead: (target: ReadMediaTarget) => Promise<void>;
-}) => {
+type Backend = "tape" | "volume" | "disc";
+
+export const ReadMediaDialog = ({ mediaIDs, onRead }: { mediaIDs: bigint[]; onRead: (target: ReadMediaTarget) => Promise<void> }) => {
   const refresh = useContext(RefreshContext);
   const [open, setOpen] = useState(false);
-  const [backend, setBackend] = useState<"tape" | "volume">("volume");
+  const [backend, setBackend] = useState<Backend>("volume");
   const [media, setMedia] = useState<Media[]>([]);
   const [device, setDevice] = useState("");
-  const [volumeUUID, setVolumeUUID] = useState("");
-  const [tapeID, setTapeID] = useState("");
   const [deviceReport, setDeviceReport] = useState<InspectDeviceResponse | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const tapeDevices = useTapeDevices();
+  const discDevices = useTapeDevices(undefined, "disc");
+  const volumeDevices = useTapeDevices(undefined, "volume");
   const { devices } = tapeDevices;
   const inspection = useMediaInspect();
+  // The Hard disk is chosen apart from the drive, which Tape and Disc share.
+  const volume = useHardDiskChoice(volumeDevices);
   const request = useRef(0);
   const deviceRequest = useRef(0);
   useEffect(() => {
@@ -46,15 +46,17 @@ export const ReadMediaDialog = ({
   }, []);
   const volumes = media.filter((value) => value.kind === MediaKind.VOLUME);
   const tapes = media.filter((value) => value.kind === MediaKind.TAPE);
-  const candidates = backend === "volume" ? volumes : tapes;
+  const discs = media.filter((value) => value.kind === MediaKind.DISC);
+  const candidates = backend === "volume" ? volumes : backend === "disc" ? discs : tapes;
+  const kindCount = [volumes, tapes, discs].filter((list) => list.length > 0).length;
 
   // Every open, close and successful read starts from no Media, device or inspection choice.
   const resetChoices = () => {
     tapeDevices.reset();
+    discDevices.reset();
+    volume.reset();
     setMedia([]);
     setDevice("");
-    setVolumeUUID("");
-    setTapeID("");
     setDeviceReport(null);
     inspection.reset();
   };
@@ -78,20 +80,32 @@ export const ReadMediaDialog = ({
       if (mediaIDs.some((id) => !required.some((value) => value.id === id))) throw new Error(t`Required Media is missing from the Library.`);
       const pendingVolumes = required.filter((value) => value.kind === MediaKind.VOLUME);
       const hasTape = required.some((value) => value.kind === MediaKind.TAPE);
-      if (!pendingVolumes.length && !hasTape) throw new Error(t`This Job has no supported Media.`);
+      const hasDisc = required.some((value) => value.kind === MediaKind.DISC);
+      if (!pendingVolumes.length && !hasTape && !hasDisc) throw new Error(t`This Job has no supported Media.`);
       setMedia(required);
-      setBackend(pendingVolumes.length ? "volume" : "tape");
-      if (pendingVolumes.length === 1) setVolumeUUID(pendingVolumes[0].identity);
-      if (!hasTape) return;
-      const listed = await tapeDevices.load();
-      if (!listed || current !== request.current) return;
-      const available = soleAvailableDevice(listed);
-      if (!pendingVolumes.length && available) {
-        setDevice(available);
-        inspectTape(
-          available,
-          required.filter((value) => value.kind === MediaKind.TAPE),
-        );
+      const first: Backend = pendingVolumes.length ? "volume" : hasTape ? "tape" : "disc";
+      setBackend(first);
+      if (pendingVolumes.length) {
+        await volumeDevices.load();
+        if (current !== request.current) return;
+      }
+      if (hasTape) {
+        const listed = await tapeDevices.load();
+        if (current !== request.current) return;
+        const available = listed ? soleAvailableDevice(listed) : "";
+        if (first === "tape" && available) {
+          setDevice(available);
+          void inspectTape(
+            available,
+            required.filter((value) => value.kind === MediaKind.TAPE),
+          );
+        }
+      }
+      if (hasDisc) {
+        const listed = await discDevices.load();
+        if (current !== request.current) return;
+        const available = listed ? soleAvailableDevice(listed) : "";
+        if (first === "disc" && available) setDevice(available);
       }
     } catch (error) {
       if (current === request.current) setError(errorMessage(error, t`Could not load archive storage`));
@@ -106,49 +120,41 @@ export const ReadMediaDialog = ({
     if (!canSubmit) return;
     setSubmitting(true);
     try {
-      const target =
-        backend === "volume"
-          ? { backend: { oneofKind: "volume" as const, volume: { uuid: volumeUUID } } }
-          : { backend: { oneofKind: "tape" as const, tape: { device, ...(tapeID ? { mediaId: BigInt(tapeID) } : {}) } } };
-      const selected = backend === "volume" ? selectedVolume : useLTFS ? inspection.reply?.media : undefined;
-      await onRead(ReadMediaTarget.create({ ...target, ...(selected ? { expectedMediaId: selected.id, expectedIdentity: selected.identity } : {}) }));
+      // The target names no Media: the server selects the pending one from the loaded medium's own identity.
+      await onRead(deviceTarget({ kind: backend, device: backend === "volume" ? volume.device : device }, volume.scriptGroup.value));
       dismiss();
       runUIAction(refresh, t`Media reading started, but the Job list could not refresh`);
     } catch (error) {
-      setError(errorMessage(error, operation === "restore" ? t`Could not start restore` : t`Could not start scan`));
+      setError(errorMessage(error, t`Could not start restore`));
     } finally {
       setSubmitting(false);
     }
   };
-  const selectedVolume = volumes.find((volume) => volume.identity === volumeUUID);
-  const tapeMatches = tapes
-    .filter((value) => !tapeID || value.id.toString() === tapeID)
-    .some((value) => value.id === inspection.reply?.media?.id && value.identity === inspection.reply.identity);
-  const selectedTape = tapes.find((value) => value.id.toString() === tapeID);
-  const isLTFS = (value: Media) => isLtfsFormat(tapeFormatOf(value));
-  const selectedEncryption = selectedTape ? tapeEncryption(selectedTape) : undefined;
-  const useLTFS = selectedTape ? isLTFS(selectedTape) : tapes.length > 0 && tapes.every(isLTFS);
-  const inspectTape = (nextDevice: string, choices = tapes, hint = tapeID) => {
+  const matchedVolume = volumes.find((value) => value.id === volume.inspection.reply?.media?.id && value.identity === volume.inspection.reply.identity);
+  // The readinfo adapter identifies an LTFS and a tar Tape alike; the inspected identity must be a required Tape.
+  const matchedTape = tapes.find((value) => value.id === inspection.reply?.media?.id && value.identity === inspection.reply.identity);
+  const tapeMatches = matchedTape !== undefined;
+  const matchedEncryption = matchedTape ? tapeEncryption(matchedTape) : undefined;
+  // A tar read also shows the drive's details, which tell whether a planned read order applies.
+  const showDeviceDetails = tapes.some((value) => !isLtfsFormat(tapeFormatOf(value)));
+  // Both inspections hold the drive without waiting, so the device details follow the cartridge's.
+  const inspectTape = async (nextDevice: string, choices = tapes) => {
     if (!nextDevice) return;
     const inspectionSequence = ++deviceRequest.current;
-    const selected = choices.find((value) => value.id.toString() === hint);
-    if (selected ? isLTFS(selected) : choices.length > 0 && choices.every(isLTFS)) {
-      void inspection.inspect({ oneofKind: "tape", tape: { device: nextDevice } });
-      return;
-    }
     const sequence = request.current;
-    void mediaCli
-      .inspectDevice({ device: nextDevice })
-      .response.then((reply) => {
-        if (sequence === request.current && inspectionSequence === deviceRequest.current) setDeviceReport(reply);
-      })
-      .catch((reason) => {
-        if (sequence === request.current && inspectionSequence === deviceRequest.current) setError(errorMessage(reason, t`Could not inspect device`));
-      });
+    await inspection.inspect(MediaKind.TAPE, nextDevice);
+    if (!choices.some((value) => !isLtfsFormat(tapeFormatOf(value)))) return;
+    if (sequence !== request.current || inspectionSequence !== deviceRequest.current) return;
+    try {
+      const reply = await mediaCli.inspectDevice({ device: nextDevice }).response;
+      if (sequence === request.current && inspectionSequence === deviceRequest.current) setDeviceReport(reply);
+    } catch (reason) {
+      if (sequence === request.current && inspectionSequence === deviceRequest.current) setError(errorMessage(reason, t`Could not inspect device`));
+    }
   };
   const refreshDevices = async () => {
     const current = request.current;
-    const listed = await tapeDevices.refresh();
+    const listed = await (backend === "disc" ? discDevices : tapeDevices).refresh();
     if (!listed || current !== request.current) return;
     if (!listed.some((value) => value.device === device && !value.busy)) {
       deviceRequest.current++;
@@ -157,17 +163,24 @@ export const ReadMediaDialog = ({
       inspection.reset();
     }
   };
+  const discReady = !discDevices.loading && !!discDevices.devices?.some((value) => value.device === device && !value.busy);
   const canSubmit =
     !loading &&
     !submitting &&
     (backend === "volume"
-      ? selectedVolume?.mounted === true
-      : !tapeDevices.loading && devices?.some((value) => value.device === device && !value.busy) && (!useLTFS || (tapeMatches && !inspection.loading)));
+      ? !volumeDevices.loading &&
+        !!volumeDevices.devices?.some((value) => value.device === volume.device && diskUsable(value)) &&
+        !!matchedVolume &&
+        !volume.inspection.loading &&
+        !!volume.scriptGroup.value
+      : backend === "disc"
+        ? discReady
+        : !tapeDevices.loading && devices?.some((value) => value.device === device && !value.busy) && tapeMatches && !inspection.loading);
 
   return (
     <Fragment>
       <Button size="small" disabled={open || submitting} onClick={show}>
-        {operation === "restore" ? t`Choose archive storage to read` : t`Choose Media to read`}
+        {t`Choose archive storage to read`}
       </Button>
       {open && (
         <Dialog
@@ -185,19 +198,21 @@ export const ReadMediaDialog = ({
             },
           }}
         >
-          <DialogTitle>{operation === "restore" ? t`Restore from archive storage` : t`Read scan Media`}</DialogTitle>
+          <DialogTitle>{t`Restore from archive storage`}</DialogTitle>
           <DialogContent>
             {error && <Feedback severity="error">{error}</Feedback>}
             {loading && <p role="status">{t`Loading required Media…`}</p>}
-            {!loading && candidates.length === 1 && (
-              <p>
-                <strong>
-                  {backend === "tape" ? t`Tape` : t`Volume`}: {candidates[0].name || candidates[0].identity}
-                </strong>
-                {candidates[0].name && <span className="product-muted"> · {candidates[0].identity}</span>}
-              </p>
-            )}
-            {!loading && volumes.length > 0 && tapes.length > 0 && (
+            {!loading &&
+              (backend === "disc" || candidates.length === 1) &&
+              candidates.map((value) => (
+                <p key={value.id.toString()}>
+                  <strong>
+                    {mediaKindLabel(value.kind)}: {value.name || value.identity}
+                  </strong>
+                  {value.name && <span className="product-muted"> · {value.identity}</span>}
+                </p>
+              ))}
+            {!loading && kindCount > 1 && (
               <TextField
                 select
                 required
@@ -207,43 +222,71 @@ export const ReadMediaDialog = ({
                 fullWidth
                 value={backend}
                 onChange={(event) => {
-                  const selected = event.target.value as "tape" | "volume";
+                  const selected = event.target.value as Backend;
+                  // A device belongs to one kind's list, so each kind starts without one.
+                  deviceRequest.current++;
+                  setDevice("");
+                  setDeviceReport(null);
+                  inspection.reset();
+                  volume.select("");
                   setBackend(selected);
+                  if (selected === "disc") {
+                    const available = soleAvailableDevice(discDevices.devices ?? []);
+                    if (available) setDevice(available);
+                    return;
+                  }
+                  if (selected === "volume") return;
                   const available = soleAvailableDevice(devices ?? []);
-                  if (selected === "tape" && available && !device) {
+                  if (selected === "tape" && available) {
                     setDevice(available);
-                    inspectTape(available);
+                    void inspectTape(available);
                   }
                 }}
               >
-                <MenuItem value="tape">{t`Tape`}</MenuItem>
-                <MenuItem value="volume">{t`Mounted Volume`}</MenuItem>
+                {tapes.length > 0 && <MenuItem value="tape">{t`Tape`}</MenuItem>}
+                {discs.length > 0 && <MenuItem value="disc">{t`Disc`}</MenuItem>}
+                {volumes.length > 0 && <MenuItem value="volume">{t`Volume`}</MenuItem>}
               </TextField>
             )}
             {!loading &&
               media.length > 0 &&
               (backend === "volume" ? (
                 <Fragment>
-                  {volumes.length === 1 ? (
-                    selectedVolume?.mounted !== true && <Alert severity="warning">{t`Mount this Volume before continuing.`}</Alert>
-                  ) : (
-                    <TextField
-                      select
-                      required
-                      disabled={submitting}
-                      margin="normal"
-                      label={t`Volume`}
-                      fullWidth
-                      value={volumeUUID}
-                      onChange={(event) => setVolumeUUID(event.target.value)}
-                    >
-                      {volumes.map((volume) => (
-                        <MenuItem key={volume.id.toString()} value={volume.identity} disabled={volume.mounted !== true}>
-                          {volume.name || volume.identity} · {volumeSpaceLabel(volume)}
-                        </MenuItem>
-                      ))}
-                    </TextField>
+                  <DialogContentText>{t`Connect the required Hard disk and select it.`}</DialogContentText>
+                  <TapeDeviceChoice
+                    volume
+                    devices={volumeDevices.devices}
+                    loading={volumeDevices.loading}
+                    value={volume.device}
+                    disabled={submitting}
+                    onRefresh={volume.refresh}
+                    onChange={volume.select}
+                  />
+                  {volumeDevices.error && <Feedback severity="error">{volumeDevices.error}</Feedback>}
+                  <ScriptGroupSelect
+                    groups={volumeDevices.scriptGroups}
+                    value={volume.scriptGroup.value}
+                    disabled={submitting}
+                    onChange={volume.scriptGroup.choose}
+                  />
+                  <HardDiskInspection choice={volume} disabled={submitting} />
+                  {volume.inspection.reply && !volume.inspection.loading && !matchedVolume && (
+                    <Feedback severity="error">{t`The connected Hard disk does not hold this Job’s required Media.`}</Feedback>
                   )}
+                </Fragment>
+              ) : backend === "disc" ? (
+                <Fragment>
+                  <DialogContentText>{t`Insert the required Disc and select its device.`}</DialogContentText>
+                  <TapeDeviceChoice
+                    disc
+                    devices={discDevices.devices}
+                    loading={discDevices.loading}
+                    value={device}
+                    disabled={submitting}
+                    onRefresh={refreshDevices}
+                    onChange={setDevice}
+                  />
+                  {discDevices.error && <Feedback severity="error">{discDevices.error}</Feedback>}
                 </Fragment>
               ) : (
                 <Fragment>
@@ -258,57 +301,25 @@ export const ReadMediaDialog = ({
                       setDevice(value);
                       inspection.reset();
                       setDeviceReport(null);
-                      inspectTape(value);
+                      void inspectTape(value);
                     }}
                   />
                   {tapeDevices.error && <Feedback severity="error">{tapeDevices.error}</Feedback>}
-                  <TextField
-                    select
-                    fullWidth
-                    margin="normal"
-                    label={t`Tape Media`}
-                    slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}
-                    value={tapeID}
-                    disabled={submitting}
-                    onChange={(event) => {
-                      const hint = event.target.value;
-                      setTapeID(hint);
-                      inspection.reset();
-                      setDeviceReport(null);
-                      inspectTape(device, tapes, hint);
-                    }}
-                    helperText={t`The server verifies the loaded Tape against this Job before reading.`}
-                  >
-                    <MenuItem value="">{t`Automatic identification`}</MenuItem>
-                    {tapes.map((value) => (
-                      <MenuItem key={value.id.toString()} value={value.id.toString()}>
-                        {value.name || value.identity} · {value.identity}
-                      </MenuItem>
-                    ))}
-                  </TextField>
                   <Alert severity="info">
                     {[
                       t`Encryption is handled by the configured Encrypt script using the saved Media profile.`,
-                      selectedEncryption && t`Encryption: ${selectedEncryption}.`,
+                      matchedEncryption && t`Encryption: ${matchedEncryption}.`,
                     ]
                       .filter(Boolean)
                       .join(" ")}
                   </Alert>
-                  {useLTFS ? (
-                    <MediaInspectResult {...inspection} />
-                  ) : (
-                    <>
-                      <Alert severity="info">
-                        {t`Automatic identification uses the Tape's cartridge memory barcode, and the matching Media supplies its saved key. YATM does not try multiple keys.`}
-                      </Alert>
-                    </>
-                  )}
-                  {!useLTFS && deviceReport && (
+                  <MediaInspectResult {...inspection} />
+                  {showDeviceDetails && deviceReport && (
                     <SettingsSection title={t`Device details`} collapsible>
                       <DeviceInspectionResult reply={deviceReport} />
                     </SettingsSection>
                   )}
-                  {useLTFS && inspection.reply?.identity && !tapeMatches && (
+                  {inspection.reply?.identity && !tapeMatches && (
                     <Feedback severity="error">{t`The inserted Tape does not match this Job’s required Media.`}</Feedback>
                   )}
                 </Fragment>
@@ -316,7 +327,7 @@ export const ReadMediaDialog = ({
           </DialogContent>
           <DialogActions>
             <Button type="submit" disabled={!canSubmit}>
-              {operation === "restore" ? t`Start restore` : t`Start reading`}
+              {t`Start restore`}
             </Button>
             <Button disabled={submitting} onClick={close}>
               {t`Cancel`}

@@ -7,7 +7,8 @@ from pathlib import PurePosixPath
 import shlex
 
 from package_acceptance import require
-from package_physical_evidence import check_positions, format_partition_map, library_positions, parse_index
+from package_physical_evidence import (check_positions, named_target, decode_bytes, format_partition_map, library_positions, parse_index,
+                                       signature_sha256)
 
 
 def prepare_virtual_tapes(test, config):
@@ -78,7 +79,7 @@ class TapeWorkflows:
         rows = page.get("media", [])
         require(not page.get("has_more") and len(rows) == 1 and rows[0]["identity"] == barcode,
                 "Virtual cartridge was not published with its exact barcode.")
-        require(rows[0]["profile"]["tape"]["format"] == "ltfs_v1", "Virtual cartridge has no appendable LTFS profile.")
+        require("ltfs" in rows[0]["profile"]["tape"], "Virtual cartridge has no appendable LTFS profile.")
         return rows[0]
 
     def positions(self, barcode, items):
@@ -97,7 +98,7 @@ class TapeWorkflows:
             require(len(copies) == 1, "A finalized file has no unique Position on its Tape.")
             position = copies[0]
             require(position["path"] == item["file"]["media_path"] and position["size_bytes"] == item["size_bytes"]
-                    and position["sha256"] == expected["sha256"], "Tape Position differs from its finalized file.")
+                    and position["signature"] == expected["signature"], "Tape Position differs from its finalized file.")
             positions[position["path"]] = position
         require(len(positions) == len(items), "Finalized Tape files share an unexpected physical path.")
         return positions
@@ -128,7 +129,7 @@ class TapeWorkflows:
                 require(item["status"] == "COPY_STATUS_COMPLETED" and not item.get("damaged")
                         and item["candidate"]["media_id"] == media["id"]
                         and item["candidate"]["media_path"] == archived["file"]["media_path"]
-                        and item["actual_sha256"] == archived["file"]["expected"]["sha256"]
+                        and decode_bytes(item["actual_sha256"]).hex() == signature_sha256(archived["file"]["expected"]["signature"])
                         and item["actual_size_bytes"] == archived["size_bytes"],
                         "Tape Restore did not verify the selected physical copy.")
             manifests.extend(restored_items)
@@ -148,30 +149,35 @@ class TapeWorkflows:
             require(actual == expected_hashes[path.name], "Restored Tape bytes differ from their source.")
 
     def verify(self, barcode, items):
+        # A Tape Media Scan reads every file; it stops READY and records the copies' health only when applied.
         test, media = self.test, self.media(barcode)
-        job = test.one("verify", "create", media["id"])["job"]
-        test.wait_job(job, "JOB_STATUS_READY")
-        test.cli("verify", "run", job["id"], "--device", self.device(barcode))
-        test.wait_job(job, timeout=900)
+        job = test.one("scan", "media", "--device", self.device(barcode))["job"]
+        test.wait_job(job, "JOB_STATUS_READY", timeout=900)
         progress = test.one("job", "progress", job["id"])
-        require(int(progress.get("matched_count", 0)) == len(items)
+        require(str(progress.get("media_id")) == str(media["id"])
+                and int(progress.get("matched_count", 0)) == len(items)
+                and int(progress.get("unchanged_count", 0)) == len(items)
                 and all(not int(progress.get(field, 0)) for field in
-                        ("damaged_count", "missing_count", "unreadable_count", "unverifiable_count")),
+                        ("damaged_count", "missing_count", "unreadable_count", "unverifiable_count", "added_count",
+                         "changed_count", "removed_count", "moved_count")),
                 "Virtual Tape integrity findings do not match its finalized manifest.")
-        page = test.one("verify", "entries", job["id"], "--limit", "100")
+        page = test.one("scan", "results", job["id"], "--limit", "100")
         entries = page.get("entries", [])
+        test.cli("scan", "apply", job["id"])
+        test.wait_job(job, timeout=900)
         positions = self.positions(barcode, items)
         require(not page.get("has_more") and len(entries) == len(positions)
                 and {entry["path"] for entry in entries} == set(positions),
-                "Tape Verify did not examine exactly its finalized Position set.")
+                "Tape Scan did not examine exactly its finalized Position set.")
         for entry in entries:
             position = positions[entry["path"]]
-            require(entry["finding"] == "SCAN_FINDING_MATCH" and entry["position_id"] == position["id"]
-                    and entry["sha256"] == entry["actual_hash"] == position["sha256"]
-                    and entry["size_bytes"] == entry["actual_size_bytes"] == position["size_bytes"]
+            require(entry["finding"] == "SCAN_FINDING_MATCH" and entry["change"] == "SCAN_CHANGE_UNCHANGED"
+                    and decode_bytes(position["sha256"]).hex() == signature_sha256(entry["signature"])
+                    and base64.b64decode(entry["before"]["signature"]) == base64.b64decode(entry["signature"])
+                    and entry["size_bytes"] == position["size_bytes"]
                     and int(entry.get("checked_at_ns", 0)) > 0
                     and position["health"] == "POSITION_HEALTH_HEALTHY" and position["health_job_id"] == job["id"],
-                    "Tape Verify did not publish the actual read result for its Position.")
+                    "Tape Scan did not publish the actual read result for its Position.")
 
     def format_append_restore(self):
         test = self.test
@@ -197,8 +203,8 @@ class TapeWorkflows:
                     and all(item["status"] == "COPY_STATUS_SUBMITTED" for item in current),
                     "Format or append did not publish every selected item.")
             if selection != "format":
-                require(all(item["file"]["media_path"].endswith("/" + item["file"]["target_path"]) for item in current),
-                        "Append did not retain its separate physical path prefix.")
+                require(all(named_target(item["file"]["target_path"], item["file"]["media_path"]) for item in current),
+                        "Append did not name its files by their target paths.")
             items.extend(current)
             media = self.media("APP001")
             tape = test.install + "/work/jobs/" + job["id"] + "/tapes/APP001/"
@@ -243,29 +249,28 @@ class TapeWorkflows:
                 "A full Tape did not return to idle Media selection with a reason.")
         items = self.items(job)
         require(len(items) == 3, "Capacity fixture did not retain every selected item.")
-        prefix, ended = [], False
+        published = []
         first_media = self.media("FUL001")
         for item in items:
             if item["status"] == "COPY_STATUS_SUBMITTED":
-                require(not ended and item["media_id"] == first_media["id"], "Finalized items are not a continuous prefix on the first Tape.")
-                prefix.append(item)
+                require(item["media_id"] == first_media["id"], "A finalized item is not on the first Tape.")
+                published.append(item)
             else:
-                ended = True
                 require(item["status"] == "COPY_STATUS_PENDING" and not item.get("media_id")
-                        and not item["file"].get("media_path"), "An unfinished suffix was published or lost its pending state.")
-        require(0 < len(prefix) < len(items), "Capacity fixture did not exercise a partial physical success.")
-        self.positions("FUL001", prefix)
+                        and not item["file"].get("media_path"), "An unfinished item was published or lost its pending state.")
+        require(0 < len(published) < len(items), "Capacity fixture did not exercise a partial physical success.")
+        self.positions("FUL001", published)
         progress = test.one("job", "progress", job["id"])["progress"]
-        completed_bytes = sum(int(item["size_bytes"]) for item in prefix)
+        completed_bytes = sum(int(item["size_bytes"]) for item in published)
         require(progress.get("total_known") and int(progress["total_file_count"]) == len(items)
                 and int(progress["total_bytes"]) == 3 * 1200 * 1024 * 1024
-                and int(progress["copied_file_count"]) == len(prefix) and int(progress["copied_bytes"]) == completed_bytes,
+                and int(progress["copied_file_count"]) == len(published) and int(progress["copied_bytes"]) == completed_bytes,
                 "Archive progress includes unfinalized Tape content.")
-        path = test.install + "/work/jobs/" + job["id"] + "/tapes/FUL001/yatm-report.json"
-        report = json.loads(test.remote(["cat", path]).stdout)
-        require(int(report["media_id"]) == int(first_media["id"]) and int(report["file_count"]) == len(prefix)
-                and int(report["bytes"]) == completed_bytes and report.get("termination_error"),
-                "Tape report does not identify its durable prefix and stopping reason.")
+        path = test.install + "/work/jobs/" + job["id"] + "/media.jsonl"
+        record = json.loads(test.remote(["cat", path]).stdout.splitlines()[0])
+        require(int(record["media_id"]) == int(first_media["id"]) and int(record["file_count"]) == len(published)
+                and int(record["bytes"]) == completed_bytes and record.get("error"),
+                "Media record does not identify its finalized files and stopping reason.")
         log = test.one("job", "log-lines", job["id"], "--query", "archive_media_checkpoint")
         checkpoints = []
         for line in log.get("lines", []):
@@ -273,8 +278,8 @@ class TapeWorkflows:
             if fields.get("event") == "archive_media_checkpoint":
                 checkpoints.append(fields)
         require(checkpoints and all(checkpoints[-1].get(key) == expected for key, expected in {
-            "reason": "no_space", "media_id": first_media["id"], "files": str(len(prefix)), "bytes": str(completed_bytes)
-        }.items()), "Archive log did not explain the finalized prefix at full capacity.")
+            "reason": "no_space", "media_id": first_media["id"], "files": str(len(published)), "bytes": str(completed_bytes)
+        }.items()), "Archive log did not explain the finalized files at full capacity.")
 
         self.format(job, "FUL002")
         test.wait_job(job, timeout=900)
@@ -283,17 +288,17 @@ class TapeWorkflows:
         require(len(completed) == 3 and all(item["status"] == "COPY_STATUS_SUBMITTED" for item in completed)
                 and {item["media_id"] for item in completed} == {first_media["id"], second_media["id"]},
                 "Explicit second-Media selection did not finish exactly the pending suffix.")
-        require(completed[:len(prefix)] == prefix
+        require([item for item in completed if item["media_id"] == first_media["id"]] == published
                 and [item["id"] for item in completed] == [item["id"] for item in items]
-                and all(item["media_id"] == second_media["id"] for item in completed[len(prefix):]),
-                "Second-Media work changed the finalized prefix or the pending suffix.")
+                and all(item["media_id"] == second_media["id"] for item in completed if item not in published),
+                "Second-Media work changed the finalized files or the pending ones.")
         progress = test.one("job", "progress", job["id"])["progress"]
         require(progress.get("total_known") and int(progress["copied_file_count"]) == len(completed)
                 and int(progress["copied_bytes"]) == sum(int(item["size_bytes"]) for item in completed),
                 "Completed Archive progress does not cover both Tape checkpoints.")
         self.restore(completed, ["FUL001", "FUL002"], "ltfs-large", hashes)
-        self.verify("FUL001", prefix)
-        self.verify("FUL002", completed[len(prefix):])
+        self.verify("FUL001", published)
+        self.verify("FUL002", [item for item in completed if item not in published])
 
 
 def run_ltfs_cases(test, source, restored):

@@ -10,6 +10,7 @@ import (
 
 	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
+	devicepkg "github.com/samuelncui/yatm/internal/device"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/resource/resourcetest"
 	settingspkg "github.com/samuelncui/yatm/internal/settings"
@@ -72,8 +73,8 @@ func setupTestExecutor(t *testing.T) *Executor {
 	t.Helper()
 	db := resourcetest.OpenCatalog(t)
 	settings := settingspkg.New(db, settingspkg.PreviewDefinition{})
-	lib := library.NewWithSettings(db, settings)
-	exe := New(db, lib, []string{"/dev/nst0"}, Paths{Work: t.TempDir()}, Scripts{}, nil)
+	lib := library.NewWithSettings(db, settings.LibraryReader)
+	exe := New(db, lib, settings, []string{"/dev/nst0"}, Paths{Work: t.TempDir()}, Scripts{}, nil)
 	require.NoError(t, exe.AutoMigrate())
 	require.NoError(t, settings.AutoMigrate())
 	return exe
@@ -81,7 +82,7 @@ func setupTestExecutor(t *testing.T) *Executor {
 
 func createTestCatalogJob(t *testing.T, exe *Executor, kind entity.JobKind) *Job {
 	t.Helper()
-	row := &jobCatalogRow{ExecutorID: localExecutorID, CatalogKind: kind}
+	row := &jobRow{ExecutorID: localExecutorID, Kind: kind}
 	require.NoError(t, exe.db.Create(row).Error)
 	return row.snapshot()
 }
@@ -230,7 +231,7 @@ func TestExecutorJobCatalogAndBundle(t *testing.T) {
 	require.Positive(t, created.CreatedAtNS)
 	require.Positive(t, created.UpdatedAtNS)
 
-	var catalog jobCatalogRow
+	var catalog jobRow
 	require.NoError(t, exe.db.First(&catalog, created.ID).Error)
 	require.Equal(t, localExecutorID, catalog.ExecutorID)
 	require.FileExists(t, exe.stateDBPath(created.ID))
@@ -262,17 +263,17 @@ func TestExecutorAttemptAndDeviceExclusion(t *testing.T) {
 	exe.endAttempt(1)
 
 	// Operator requests hold the configured drive until their captured release runs.
-	release, acquired, err := exe.TryAcquireTapeDevice("/dev/nst0")
+	release, acquired, err := exe.tapes.TryAcquire("/dev/nst0")
 	require.NoError(t, err)
 	require.True(t, acquired)
-	_, acquired, err = exe.TryAcquireTapeDevice("/dev/nst0")
+	_, acquired, err = exe.tapes.TryAcquire("/dev/nst0")
 	require.NoError(t, err)
 	require.False(t, acquired)
 	release()
 	require.Contains(t, exe.ListAvailableDevices(), "/dev/nst0")
 
 	// A drive the operator did not configure is never offered for inspection or leasing.
-	_, acquired, err = exe.TryAcquireTapeDevice("/dev/nst9")
+	_, acquired, err = exe.tapes.TryAcquire("/dev/nst9")
 	require.ErrorContains(t, err, "not configured")
 	require.False(t, acquired)
 	require.NotContains(t, exe.ListAvailableDevices(), "/dev/nst9")
@@ -333,10 +334,10 @@ func TestAttemptsFreezeJobSettingsAtAdmission(t *testing.T) {
 	exe := setupTestExecutor(t)
 	job := createTestJob(t, exe, entity.JobKind_JOB_KIND_ARCHIVE, 0)
 	waitJobStatus(t, exe, job.ID, entity.JobStatus_JOB_STATUS_READY)
-	stored, err := exe.lib.Settings().Job.Current(ctx)
+	stored, err := exe.settings.Job.Current(ctx)
 	require.NoError(t, err)
 	stored.Execution.ReadBatch = 4
-	_, err = exe.lib.Settings().Job.Save(ctx, stored)
+	_, err = exe.settings.Job.Save(ctx, stored)
 	require.NoError(t, err)
 	started := make(chan int32, 1)
 	release := make(chan struct{})
@@ -362,7 +363,7 @@ func TestAttemptsFreezeJobSettingsAtAdmission(t *testing.T) {
 
 	// Editing Settings cannot retarget the admitted attempt, but its next Media operation observes the new value.
 	stored.Execution.ReadBatch = 8
-	_, err = exe.lib.Settings().Job.Save(ctx, stored)
+	_, err = exe.settings.Job.Save(ctx, stored)
 	require.NoError(t, err)
 	close(release)
 	require.EqualValues(t, 4, <-started)
@@ -452,19 +453,19 @@ func TestJobCatalogSchemaExcludesRuntimeSnapshot(t *testing.T) {
 	// The catalog keeps the published columns and indexes under their existing names.
 	for _, column := range []string{
 		"id", "executor_id", "created_at_ns", "updated_at_ns", "deleted_at_ns", "revision",
-		"target_name", "location_id", "media_id", "catalog_kind",
+		"kind",
 	} {
 		require.True(t, exe.db.Migrator().HasColumn(ModelJob, column), column)
 	}
 	for _, index := range []string{
 		"idx_executor_id", "idx_job_updated_at", "idx_job_deleted_at", "idx_job_revision",
-		"idx_jobs_location", "idx_jobs_media", "idx_jobs_kind",
+		"idx_jobs_kind",
 	} {
 		require.True(t, exe.db.Migrator().HasIndex(ModelJob, index), index)
 	}
 
 	// Hydrated bundle state and live runner observations never become catalog columns.
-	for _, column := range []string{"error", "kind", "status", "priority", "phase", "checkpoint"} {
+	for _, column := range []string{"error", "status", "priority", "phase", "checkpoint"} {
 		require.False(t, exe.db.Migrator().HasColumn(ModelJob, column), column)
 	}
 }
@@ -475,10 +476,10 @@ func TestJobRevisionsSupportIncrementalPollingAndDeletion(t *testing.T) {
 
 	// Persist every catalog instant in an explicit nanosecond column.
 	for _, column := range []string{"created_at_ns", "updated_at_ns", "deleted_at_ns"} {
-		require.True(t, exe.db.Migrator().HasColumn(&jobCatalogRow{}, column), column)
+		require.True(t, exe.db.Migrator().HasColumn(&jobRow{}, column), column)
 	}
 	for _, column := range []string{"created_at", "updated_at", "deleted_at", "create_time", "update_time", "delete_time"} {
-		require.False(t, exe.db.Migrator().HasColumn(&jobCatalogRow{}, column), column)
+		require.False(t, exe.db.Migrator().HasColumn(&jobRow{}, column), column)
 	}
 
 	// Touch through GORM's autoUpdateTime callback at a deterministic nanosecond.
@@ -487,7 +488,7 @@ func TestJobRevisionsSupportIncrementalPollingAndDeletion(t *testing.T) {
 	exe.db.Config.NowFunc = func() time.Time { return time.Unix(0, touchedAt) }
 	t.Cleanup(func() { exe.db.Config.NowFunc = previousNow })
 	exe.TouchJob(job.ID)
-	var touched jobCatalogRow
+	var touched jobRow
 	require.NoError(t, exe.db.First(&touched, job.ID).Error)
 	require.Equal(t, touchedAt, touched.UpdatedAtNS)
 	require.Greater(t, touched.Revision, job.Revision)
@@ -575,7 +576,7 @@ func TestCleanupFailedJobIgnoresCanceledContext(t *testing.T) {
 	cancel()
 	exe.cleanupFailedJob(ctx, job.ID)
 	var count int64
-	require.NoError(t, exe.db.Unscoped().Model(&jobCatalogRow{}).Where("id = ?", job.ID).Count(&count).Error)
+	require.NoError(t, exe.db.Unscoped().Model(&jobRow{}).Where("id = ?", job.ID).Count(&count).Error)
 	require.Zero(t, count)
 	require.NoDirExists(t, exe.jobWorkPath(job.ID))
 }
@@ -584,7 +585,7 @@ func TestExecutorRefusesLegacySchema(t *testing.T) {
 	db := resourcetest.OpenCatalog(t)
 	require.NoError(t, db.Exec("CREATE TABLE jobs (id INTEGER PRIMARY KEY, status INTEGER, priority INTEGER, state BLOB, create_time DATETIME, update_time DATETIME)").Error)
 
-	exe := New(db, &library.Library{}, nil, Paths{Work: t.TempDir()}, Scripts{}, nil)
+	exe := New(db, &library.Library{}, nil, nil, Paths{Work: t.TempDir()}, Scripts{}, nil)
 	require.ErrorContains(t, exe.AutoMigrate(), "yatm-migrate")
 }
 
@@ -592,7 +593,7 @@ func TestReconcileStorageHandlesIncompleteAndOrphanBundles(t *testing.T) {
 	exe := setupTestExecutor(t)
 	emptyCompleted := createTestCatalogJob(t, exe, entity.JobKind_JOB_KIND_ARCHIVE)
 	require.NoError(t, exe.createBundle(context.Background(), emptyCompleted, &JobRecord{
-		ID: singletonJobID, Kind: entity.JobKind_JOB_KIND_ARCHIVE, Status: entity.JobStatus_JOB_STATUS_COMPLETED,
+		ID: singletonJobID, Status: entity.JobStatus_JOB_STATUS_COMPLETED,
 	}, func(db *gorm.DB) error {
 		return db.Exec("CREATE TABLE items (id INTEGER PRIMARY KEY)").Error
 	}))
@@ -608,7 +609,7 @@ func TestReconcileStorageHandlesIncompleteAndOrphanBundles(t *testing.T) {
 	if runner := exe.removeRunner(job.ID); runner != nil {
 		require.NoError(t, runner.Close())
 	}
-	require.NoError(t, exe.db.Unscoped().Delete(&jobCatalogRow{}, job.ID).Error)
+	require.NoError(t, exe.db.Unscoped().Delete(&jobRow{}, job.ID).Error)
 	err := exe.ReconcileStorage(context.Background())
 	require.ErrorIs(t, err, ErrOrphanBundle)
 	require.DirExists(t, exe.jobWorkPath(job.ID))
@@ -618,7 +619,7 @@ func TestReconcileStorageKeepsScanJobWithEmptyDiff(t *testing.T) {
 	exe := setupTestExecutor(t)
 	job := createTestCatalogJob(t, exe, entity.JobKind_JOB_KIND_SCAN)
 	require.NoError(t, exe.createBundle(context.Background(), job, &JobRecord{
-		ID: singletonJobID, Kind: entity.JobKind_JOB_KIND_SCAN, Status: entity.JobStatus_JOB_STATUS_READY,
+		ID: singletonJobID, Status: entity.JobStatus_JOB_STATUS_READY,
 	}, func(db *gorm.DB) error {
 		if err := db.Exec("CREATE TABLE config (id INTEGER PRIMARY KEY)").Error; err != nil {
 			return err
@@ -648,4 +649,59 @@ func TestCreateJobRejectsNegativePriorityBeforeAnyData(t *testing.T) {
 	var jobs int64
 	require.NoError(t, exe.db.Model(&Job{}).Count(&jobs).Error)
 	require.Zero(t, jobs)
+}
+
+// useTapes serves the configured Tape drives again with scripts and, when given, provider. A handle
+// opened before keeps the scripts it was opened with.
+func (e *Executor) useTapes(scripts devicepkg.TapeScripts, provider devicepkg.TapeProvider) {
+	var devices []string
+	for _, listed := range e.tapes.List(context.Background()) {
+		devices = append(devices, listed.Device)
+	}
+	e.tapes = devicepkg.NewTapes(e.queue, devices, scripts, e.paths.Work)
+	if provider != nil {
+		e.tapes.UseProvider(provider)
+	}
+}
+
+// mustTape is the Tape drive the backend's attempt holds.
+func mustTape(t *testing.T, backend *attemptFixture, device string) *devicepkg.Tape {
+	t.Helper()
+	handle, err := backend.tape(device)
+	require.NoError(t, err)
+	return handle
+}
+
+// acquireTestVolume holds one Volume identity for the Job's attempt until the attempt ends.
+func acquireTestVolume(exe *Executor, ctx context.Context, jobID int64, uuid string, onWait func()) error {
+	leases, err := exe.attemptLeases(jobID)
+	if err != nil {
+		return err
+	}
+	return leases.Acquire(ctx, devicepkg.VolumeKey(uuid), onWait)
+}
+
+// attemptFixture is a test's handle on the active attempt of one Job: the executor, the Job and the
+// logger and wait callback its Media operations use.
+type attemptFixture struct {
+	executor  *Executor
+	jobID     int64
+	logger    *logrus.Logger
+	mediaWait func(waiting bool)
+}
+
+func (e *Executor) newAttemptFixture(jobID int64, logger *logrus.Logger, mediaWait func(bool)) *attemptFixture {
+	if logger == nil {
+		logger = logrus.New()
+	}
+	return &attemptFixture{executor: e, jobID: jobID, logger: logger, mediaWait: mediaWait}
+}
+
+// tape takes the Tape drive the active attempt holds.
+func (f *attemptFixture) tape(device string) (*devicepkg.Tape, error) {
+	leases, err := f.executor.attemptLeases(f.jobID)
+	if err != nil {
+		return nil, err
+	}
+	return f.executor.tapes.Open(leases, device, f.logger), nil
 }

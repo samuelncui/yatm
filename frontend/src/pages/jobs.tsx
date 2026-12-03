@@ -5,7 +5,7 @@ import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, 
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import LinearProgress from "@mui/material/LinearProgress";
-import { useParams, useLocation, useSearchParams, Link } from "react-router";
+import { useParams, useSearchParams } from "react-router";
 import { RpcError } from "@protobuf-ts/runtime-rpc";
 
 import { jobCli } from "@/api";
@@ -52,7 +52,6 @@ export const JobsBrowser = () => {
 };
 
 const FocusedJob = ({ id }: { id: bigint }) => {
-  const location = useLocation();
   const [job, setJob] = useState<Job>();
   const [error, setError] = useState("");
   const request = useRef(0);
@@ -104,17 +103,7 @@ const FocusedJob = ({ id }: { id: bigint }) => {
     <RefreshContext.Provider value={refresh}>
       <Box className="browser-box jobs-page focused-job-page">
         <Box sx={{ pb: 2.5 }}>
-          <PageHeading
-            title={t`${kindName} details`}
-            description={job ? t`Created ${createdTime}` : error ? undefined : t`Loading your job…`}
-            actions={
-              typeof location.state?.returnTo === "string" && /^\/settings\/locations\/[1-9]\d*\?tab=jobs$/.test(location.state.returnTo) ? (
-                <Button component={Link} to={location.state.returnTo}>
-                  {t`Back to Location`}
-                </Button>
-              ) : undefined
-            }
-          />
+          <PageHeading title={t`${kindName} details`} description={job ? t`Created ${createdTime}` : error ? undefined : t`Loading your job…`} />
         </Box>
         {error && (
           <Feedback severity="error" action={<Button onClick={() => void refresh()}>{t`Retry`}</Button>}>

@@ -11,6 +11,7 @@ import { UnknownFieldHandler } from "@protobuf-ts/runtime";
 import type { PartialMessage } from "@protobuf-ts/runtime";
 import { reflectionMergePartial } from "@protobuf-ts/runtime";
 import { MessageType } from "@protobuf-ts/runtime";
+import { ScanJobSpec } from "./job_scan";
 import { JobResultOrder } from "./job";
 import { Progress } from "./progress";
 import { ArchiveMediaTarget } from "./media";
@@ -254,6 +255,25 @@ export interface ListArchiveJobFilesResponse {
      * @generated from protobuf field: optional int64 total_file_count = 3
      */
     totalFileCount?: bigint;
+}
+/**
+ * ArchiveCompanionPreview is the companion Preview Scan an Archive creates, stored in its config.
+ *
+ * @generated from protobuf message yatm.v1.ArchiveCompanionPreview
+ */
+export interface ArchiveCompanionPreview {
+    /**
+     * @generated from protobuf field: yatm.v1.ScanJobSpec spec = 1
+     */
+    spec?: ScanJobSpec;
+    /**
+     * @generated from protobuf field: int64 job_id = 2
+     */
+    jobId: bigint;
+    /**
+     * @generated from protobuf field: string error = 3
+     */
+    error: string;
 }
 // @generated message type with reflection information, may provide speed optimized methods
 class EstimateArchiveJobRequest$Type extends MessageType<EstimateArchiveJobRequest> {
@@ -1106,6 +1126,68 @@ class ListArchiveJobFilesResponse$Type extends MessageType<ListArchiveJobFilesRe
  * @generated MessageType for protobuf message yatm.v1.ListArchiveJobFilesResponse
  */
 export const ListArchiveJobFilesResponse = new ListArchiveJobFilesResponse$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class ArchiveCompanionPreview$Type extends MessageType<ArchiveCompanionPreview> {
+    constructor() {
+        super("yatm.v1.ArchiveCompanionPreview", [
+            { no: 1, name: "spec", kind: "message", T: () => ScanJobSpec },
+            { no: 2, name: "job_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 3, name: "error", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
+        ]);
+    }
+    create(value?: PartialMessage<ArchiveCompanionPreview>): ArchiveCompanionPreview {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.jobId = 0n;
+        message.error = "";
+        if (value !== undefined)
+            reflectionMergePartial<ArchiveCompanionPreview>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ArchiveCompanionPreview): ArchiveCompanionPreview {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* yatm.v1.ScanJobSpec spec */ 1:
+                    message.spec = ScanJobSpec.internalBinaryRead(reader, reader.uint32(), options, message.spec);
+                    break;
+                case /* int64 job_id */ 2:
+                    message.jobId = reader.int64().toBigInt();
+                    break;
+                case /* string error */ 3:
+                    message.error = reader.string();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: ArchiveCompanionPreview, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* yatm.v1.ScanJobSpec spec = 1; */
+        if (message.spec)
+            ScanJobSpec.internalBinaryWrite(message.spec, writer.tag(1, WireType.LengthDelimited).fork(), options).join();
+        /* int64 job_id = 2; */
+        if (message.jobId !== 0n)
+            writer.tag(2, WireType.Varint).int64(message.jobId);
+        /* string error = 3; */
+        if (message.error !== "")
+            writer.tag(3, WireType.LengthDelimited).string(message.error);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.ArchiveCompanionPreview
+ */
+export const ArchiveCompanionPreview = new ArchiveCompanionPreview$Type();
 /**
  * @generated ServiceType for protobuf service yatm.v1.ArchiveJobService
  */

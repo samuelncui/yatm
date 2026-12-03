@@ -51,13 +51,7 @@ func prepareArchivedVersions(ctx context.Context, db *gorm.DB, report *Report) e
 		for _, copy := range copies {
 			file := byID[copy.FileID]
 			matches := file != nil && file.Size == copy.Size && (len(file.Hash) == 0 || bytes.Equal(file.Hash, copy.Hash))
-			var signature []byte
-			if matches {
-				signature = file.Signature
-			}
-			if len(signature) == 0 {
-				signature, _ = library.NewFileSignature(copy.Hash, copy.Size)
-			}
+			signature, _ := entity.NewFileSignature(copy.Hash, copy.Size)
 			copy.Signature = signature
 			if file == nil || len(signature) == 0 || file.Kind != entity.FileKind_FILE_KIND_REGULAR {
 				continue
@@ -75,13 +69,10 @@ func prepareArchivedVersions(ctx context.Context, db *gorm.DB, report *Report) e
 				}
 			}
 			if existing != nil {
-				if existing.Size != copy.Size || !bytes.Equal(existing.Hash, copy.Hash) {
-					return fmt.Errorf("legacy archived facts disagree, File %d", file.ID)
-				}
 				continue
 			}
 			version := &stagedLibraryVersion{
-				FileID: file.ID, Signature: signature, Hash: copy.Hash, Size: copy.Size, Mode: copy.Mode, MtimeNS: copy.MtimeNS,
+				FileID: file.ID, Signature: signature, Size: copy.Size, Mode: copy.FileDetail.GetMode(), MtimeNS: copy.FileDetail.GetMtimeNs(),
 			}
 			if matches {
 				version.Mode, version.MtimeNS = file.Mode, file.MtimeNS
@@ -132,9 +123,11 @@ func finishLibraryStaging(ctx context.Context, db *gorm.DB) error {
 			return err
 		}
 	}
-	if db.Migrator().HasColumn(&stagedLibraryPosition{}, "file_id") {
-		if err := db.WithContext(ctx).Migrator().DropColumn(&stagedLibraryPosition{}, "file_id"); err != nil {
-			return err
+	for _, column := range []string{"file_id", "hash"} {
+		if db.Migrator().HasColumn(&stagedLibraryPosition{}, column) {
+			if err := db.WithContext(ctx).Migrator().DropColumn(&stagedLibraryPosition{}, column); err != nil {
+				return err
+			}
 		}
 	}
 

@@ -8,6 +8,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestMediaRootRejectsInvalidUTF8BeforeResolution(t *testing.T) {
+	// Even a component removed by path cleaning cannot disguise unsupported raw input.
+	for _, name := range []string{"invalid\xff", "nul\x00"} {
+		_, err := canonicalDirectory(t.TempDir() + "/" + name + "/..")
+		require.ErrorContains(t, err, "UTF-8 text without NUL")
+	}
+}
+
 func TestResolveMediaPathRejectsSymlinksAndEscapes(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
@@ -25,15 +33,15 @@ func TestResolveMediaPathRejectsSymlinksAndEscapes(t *testing.T) {
 	require.ErrorContains(t, err, "contains a symlink")
 	_, err = ResolveSourcePath(root, "file-link")
 	require.ErrorContains(t, err, "contains a symlink")
-	_, err = ResolveTargetPath(root, "linked/new.txt")
+	_, err = resolveTargetPath(root, "linked/new.txt")
 	require.ErrorContains(t, err, "contains a symlink")
-	_, err = ResolveTargetPath(root, "../outside.txt")
+	_, err = resolveTargetPath(root, "../outside.txt")
 	require.Error(t, err)
 }
 
 func TestResolveTargetPathAllowsMissingComponents(t *testing.T) {
 	root := t.TempDir()
-	resolved, err := ResolveTargetPath(root, "new/child.txt")
+	resolved, err := resolveTargetPath(root, "new/child.txt")
 	require.NoError(t, err)
 	canonical, err := filepath.EvalSymlinks(root)
 	require.NoError(t, err)

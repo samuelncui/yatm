@@ -12,7 +12,7 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-func (a *jobRestoreRunner) completeOutput(ctx context.Context, copy *copyCandidate, hash []byte, size int64, damaged bool) error {
+func (a *jobRestoreRunner) completeOutput(ctx context.Context, copy *copyCandidate, actualSignature []byte, size int64, damaged bool) error {
 	// The same verified final file supplies restore metadata and the new original observation.
 	full, err := a.exe.RestoreOutputPath(ctx, a.destination, copy.TargetPath)
 	if err != nil {
@@ -36,7 +36,7 @@ func (a *jobRestoreRunner) completeOutput(ctx context.Context, copy *copyCandida
 	}
 	result := &library.RestoreResult{SourceFileID: copy.FileID, SourceVersionID: copy.FileVersionID, LocationID: a.destination.GetLocationId(),
 		Path:      path.Join(a.destination.GetPath(), copy.TargetPath),
-		Signature: copy.Signature, ExpectedHash: copy.Hash, ExpectedSize: copy.Size, ActualHash: hash, ActualSize: size}
+		Signature: copy.Signature, ExpectedSize: copy.Size, ActualSignature: actualSignature, ActualSize: size}
 	if damaged {
 		result.Outcome = library.RestoreDamaged
 	}
@@ -53,11 +53,11 @@ func (a *jobRestoreRunner) completeOutput(ctx context.Context, copy *copyCandida
 	if err := a.db.WithContext(ctx).First(&selected, copy.ItemID).Error; err != nil {
 		return err
 	}
-	publication := &library.RestorePublication{Result: *result, Reconnect: selected.Reconnect,
-		ParentID: selected.ParentID, Name: selected.Name,
+	publication := &library.RestorePublication{Result: *result, Reconnect: selected.Selected.GetReconnect(),
+		ParentID: selected.Selected.GetParentId(), Name: selected.Selected.GetName(),
 		Version: &library.FileVersion{ID: copy.FileVersionID, FileID: copy.FileID, Signature: copy.Signature,
-			Hash: copy.Hash, Size: copy.Size, Mode: copy.Mode, MtimeNS: copy.MtimeNS, LastArchivedAtNS: selected.LastArchivedAtNS},
-		Original: &library.FileLocation{Size: size, Mode: facts.Mode, MtimeNS: facts.MtimeNs, Hash: hash}}
+			Size: copy.Size, Mode: copy.Mode, MtimeNS: copy.MtimeNS, LastArchivedAtNS: selected.LastArchivedAtNS},
+		Original: &library.FileLocation{Size: size, Mode: facts.Mode, MtimeNS: facts.MtimeNs, Signature: actualSignature}}
 	if !damaged && !location.Ignored(result.Path, false) {
 		publication.Tracking = a.tracker.Observe(full, info)
 	}
@@ -113,11 +113,12 @@ func (a *jobRestoreRunner) checkpointResult(ctx context.Context, copy *copyCandi
 		case library.RestoreDamaged:
 			message = "Damaged output retained; not linked"
 		}
-		output := &File{ItemID: copy.ItemID, Path: copy.TargetPath, Completed: true, ResultFileID: result.ResultFileID,
-			Linked: result.ResultFileID != 0, Damaged: result.Outcome == library.RestoreDamaged,
-			ActualHash: result.ActualHash, ActualSize: result.ActualSize, ResultMessage: message}
+		output := &File{ItemID: copy.ItemID, Path: copy.TargetPath, ResultCompleted: true, ResultLinked: result.ResultFileID != 0,
+			ResultDamaged: result.Outcome == library.RestoreDamaged,
+			ResultDetail: &entity.RestoreResultDetail{ActualSignature: result.ActualSignature, ActualSize: result.ActualSize,
+				Message: message, ResultFileId: result.ResultFileID}}
 		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "item_id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"completed", "result_file_id", "linked", "damaged", "actual_hash", "actual_size", "result_message"}),
+			DoUpdates: clause.AssignmentColumns([]string{"result_completed", "result_linked", "result_damaged", "result_detail"}),
 		}).Create(output).Error; err != nil {
 			return err
 		}
@@ -134,8 +135,7 @@ func (a *jobRestoreRunner) checkpointResult(ctx context.Context, copy *copyCandi
 		}
 
 		// Completion moves the manifest position with the state: both describe the same Job.
-		return tx.Model(&executor.JobRecord{}).Where("id = ? AND status = ?", 1, entity.JobStatus_JOB_STATUS_READY).
-			Updates(map[string]any{"status": entity.JobStatus_JOB_STATUS_COMPLETED, "checkpoint": entity.JobStatus_JOB_STATUS_COMPLETED}).Error
+		return executor.UpdateJobStatus(tx, entity.JobStatus_JOB_STATUS_READY, entity.JobStatus_JOB_STATUS_COMPLETED)
 	}); err != nil {
 		return err
 	}

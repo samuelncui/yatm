@@ -56,14 +56,6 @@ export interface Job {
      */
     targetName?: string;
     /**
-     * @generated from protobuf field: optional int64 location_id = 11
-     */
-    locationId?: bigint;
-    /**
-     * @generated from protobuf field: optional int64 media_id = 12
-     */
-    mediaId?: bigint;
-    /**
      * @generated from protobuf field: string error = 13
      */
     error: string;
@@ -85,21 +77,9 @@ export interface JobFilter {
      */
     limit?: bigint;
     /**
-     * @generated from protobuf field: optional int64 offset = 34
-     */
-    offset?: bigint;
-    /**
      * @generated from protobuf field: optional int64 before_id = 35
      */
     beforeId?: bigint;
-    /**
-     * @generated from protobuf field: optional int64 location_id = 36
-     */
-    locationId?: bigint;
-    /**
-     * @generated from protobuf field: optional int64 media_id = 37
-     */
-    mediaId?: bigint;
     /**
      * @generated from protobuf field: optional yatm.v1.JobKind kind = 38
      */
@@ -186,32 +166,6 @@ export interface CancelJobRequest {
  * @generated from protobuf message yatm.v1.CancelJobResponse
  */
 export interface CancelJobResponse {
-}
-/**
- * @generated from protobuf message yatm.v1.GetJobLogRequest
- */
-export interface GetJobLogRequest {
-    /**
-     * @generated from protobuf field: int64 id = 1
-     */
-    id: bigint;
-    /**
-     * @generated from protobuf field: optional int64 offset = 2
-     */
-    offset?: bigint;
-}
-/**
- * @generated from protobuf message yatm.v1.GetJobLogResponse
- */
-export interface GetJobLogResponse {
-    /**
-     * @generated from protobuf field: bytes logs = 1
-     */
-    logs: Uint8Array;
-    /**
-     * @generated from protobuf field: int64 offset = 2
-     */
-    offset: bigint;
 }
 /**
  * @generated from protobuf message yatm.v1.ListJobLogLinesRequest
@@ -398,10 +352,6 @@ export enum JobPhase {
      */
     PUBLISHING_SOURCE = 13,
     /**
-     * @generated from protobuf enum value: JOB_PHASE_VERIFYING_MEDIA = 14;
-     */
-    VERIFYING_MEDIA = 14,
-    /**
      * @generated from protobuf enum value: JOB_PHASE_PROCESSING_CONTENT = 15;
      */
     PROCESSING_CONTENT = 15,
@@ -460,8 +410,6 @@ class Job$Type extends MessageType<Job> {
             { no: 8, name: "phase", kind: "enum", T: () => ["yatm.v1.JobPhase", JobPhase, "JOB_PHASE_"] },
             { no: 9, name: "revision", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 10, name: "target_name", kind: "scalar", opt: true, T: 9 /*ScalarType.STRING*/ },
-            { no: 11, name: "location_id", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 12, name: "media_id", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 13, name: "error", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
         ]);
     }
@@ -516,12 +464,6 @@ class Job$Type extends MessageType<Job> {
                 case /* optional string target_name */ 10:
                     message.targetName = reader.string();
                     break;
-                case /* optional int64 location_id */ 11:
-                    message.locationId = reader.int64().toBigInt();
-                    break;
-                case /* optional int64 media_id */ 12:
-                    message.mediaId = reader.int64().toBigInt();
-                    break;
                 case /* string error */ 13:
                     message.error = reader.string();
                     break;
@@ -567,12 +509,6 @@ class Job$Type extends MessageType<Job> {
         /* optional string target_name = 10; */
         if (message.targetName !== undefined)
             writer.tag(10, WireType.LengthDelimited).string(message.targetName);
-        /* optional int64 location_id = 11; */
-        if (message.locationId !== undefined)
-            writer.tag(11, WireType.Varint).int64(message.locationId);
-        /* optional int64 media_id = 12; */
-        if (message.mediaId !== undefined)
-            writer.tag(12, WireType.Varint).int64(message.mediaId);
         /* string error = 13; */
         if (message.error !== "")
             writer.tag(13, WireType.LengthDelimited).string(message.error);
@@ -593,10 +529,7 @@ class JobFilter$Type extends MessageType<JobFilter> {
             { no: 3, name: "changed_after_revision", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 4, name: "snapshot_revision", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 33, name: "limit", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 34, name: "offset", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 35, name: "before_id", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 36, name: "location_id", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 37, name: "media_id", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 38, name: "kind", kind: "enum", opt: true, T: () => ["yatm.v1.JobKind", JobKind, "JOB_KIND_"] }
         ]);
     }
@@ -620,17 +553,8 @@ class JobFilter$Type extends MessageType<JobFilter> {
                 case /* optional int64 limit */ 33:
                     message.limit = reader.int64().toBigInt();
                     break;
-                case /* optional int64 offset */ 34:
-                    message.offset = reader.int64().toBigInt();
-                    break;
                 case /* optional int64 before_id */ 35:
                     message.beforeId = reader.int64().toBigInt();
-                    break;
-                case /* optional int64 location_id */ 36:
-                    message.locationId = reader.int64().toBigInt();
-                    break;
-                case /* optional int64 media_id */ 37:
-                    message.mediaId = reader.int64().toBigInt();
                     break;
                 case /* optional yatm.v1.JobKind kind */ 38:
                     message.kind = reader.int32();
@@ -656,18 +580,9 @@ class JobFilter$Type extends MessageType<JobFilter> {
         /* optional int64 limit = 33; */
         if (message.limit !== undefined)
             writer.tag(33, WireType.Varint).int64(message.limit);
-        /* optional int64 offset = 34; */
-        if (message.offset !== undefined)
-            writer.tag(34, WireType.Varint).int64(message.offset);
         /* optional int64 before_id = 35; */
         if (message.beforeId !== undefined)
             writer.tag(35, WireType.Varint).int64(message.beforeId);
-        /* optional int64 location_id = 36; */
-        if (message.locationId !== undefined)
-            writer.tag(36, WireType.Varint).int64(message.locationId);
-        /* optional int64 media_id = 37; */
-        if (message.mediaId !== undefined)
-            writer.tag(37, WireType.Varint).int64(message.mediaId);
         /* optional yatm.v1.JobKind kind = 38; */
         if (message.kind !== undefined)
             writer.tag(38, WireType.Varint).int32(message.kind);
@@ -1079,115 +994,6 @@ class CancelJobResponse$Type extends MessageType<CancelJobResponse> {
  */
 export const CancelJobResponse = new CancelJobResponse$Type();
 // @generated message type with reflection information, may provide speed optimized methods
-class GetJobLogRequest$Type extends MessageType<GetJobLogRequest> {
-    constructor() {
-        super("yatm.v1.GetJobLogRequest", [
-            { no: 1, name: "id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 2, name: "offset", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
-        ]);
-    }
-    create(value?: PartialMessage<GetJobLogRequest>): GetJobLogRequest {
-        const message = globalThis.Object.create((this.messagePrototype!));
-        message.id = 0n;
-        if (value !== undefined)
-            reflectionMergePartial<GetJobLogRequest>(this, message, value);
-        return message;
-    }
-    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: GetJobLogRequest): GetJobLogRequest {
-        let message = target ?? this.create(), end = reader.pos + length;
-        while (reader.pos < end) {
-            let [fieldNo, wireType] = reader.tag();
-            switch (fieldNo) {
-                case /* int64 id */ 1:
-                    message.id = reader.int64().toBigInt();
-                    break;
-                case /* optional int64 offset */ 2:
-                    message.offset = reader.int64().toBigInt();
-                    break;
-                default:
-                    let u = options.readUnknownField;
-                    if (u === "throw")
-                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
-                    let d = reader.skip(wireType);
-                    if (u !== false)
-                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
-            }
-        }
-        return message;
-    }
-    internalBinaryWrite(message: GetJobLogRequest, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
-        /* int64 id = 1; */
-        if (message.id !== 0n)
-            writer.tag(1, WireType.Varint).int64(message.id);
-        /* optional int64 offset = 2; */
-        if (message.offset !== undefined)
-            writer.tag(2, WireType.Varint).int64(message.offset);
-        let u = options.writeUnknownFields;
-        if (u !== false)
-            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
-        return writer;
-    }
-}
-/**
- * @generated MessageType for protobuf message yatm.v1.GetJobLogRequest
- */
-export const GetJobLogRequest = new GetJobLogRequest$Type();
-// @generated message type with reflection information, may provide speed optimized methods
-class GetJobLogResponse$Type extends MessageType<GetJobLogResponse> {
-    constructor() {
-        super("yatm.v1.GetJobLogResponse", [
-            { no: 1, name: "logs", kind: "scalar", T: 12 /*ScalarType.BYTES*/ },
-            { no: 2, name: "offset", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
-        ]);
-    }
-    create(value?: PartialMessage<GetJobLogResponse>): GetJobLogResponse {
-        const message = globalThis.Object.create((this.messagePrototype!));
-        message.logs = new Uint8Array(0);
-        message.offset = 0n;
-        if (value !== undefined)
-            reflectionMergePartial<GetJobLogResponse>(this, message, value);
-        return message;
-    }
-    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: GetJobLogResponse): GetJobLogResponse {
-        let message = target ?? this.create(), end = reader.pos + length;
-        while (reader.pos < end) {
-            let [fieldNo, wireType] = reader.tag();
-            switch (fieldNo) {
-                case /* bytes logs */ 1:
-                    message.logs = reader.bytes();
-                    break;
-                case /* int64 offset */ 2:
-                    message.offset = reader.int64().toBigInt();
-                    break;
-                default:
-                    let u = options.readUnknownField;
-                    if (u === "throw")
-                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
-                    let d = reader.skip(wireType);
-                    if (u !== false)
-                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
-            }
-        }
-        return message;
-    }
-    internalBinaryWrite(message: GetJobLogResponse, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
-        /* bytes logs = 1; */
-        if (message.logs.length)
-            writer.tag(1, WireType.LengthDelimited).bytes(message.logs);
-        /* int64 offset = 2; */
-        if (message.offset !== 0n)
-            writer.tag(2, WireType.Varint).int64(message.offset);
-        let u = options.writeUnknownFields;
-        if (u !== false)
-            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
-        return writer;
-    }
-}
-/**
- * @generated MessageType for protobuf message yatm.v1.GetJobLogResponse
- */
-export const GetJobLogResponse = new GetJobLogResponse$Type();
-// @generated message type with reflection information, may provide speed optimized methods
 class ListJobLogLinesRequest$Type extends MessageType<ListJobLogLinesRequest> {
     constructor() {
         super("yatm.v1.ListJobLogLinesRequest", [
@@ -1439,6 +1245,5 @@ export const JobService = new ServiceType("yatm.v1.JobService", [
     { name: "List", options: {}, I: ListJobsRequest, O: ListJobsResponse },
     { name: "Delete", options: {}, I: DeleteJobsRequest, O: DeleteJobsResponse },
     { name: "Cancel", options: {}, I: CancelJobRequest, O: CancelJobResponse },
-    { name: "GetLog", options: {}, I: GetJobLogRequest, O: GetJobLogResponse },
     { name: "ListLogLines", options: {}, I: ListJobLogLinesRequest, O: ListJobLogLinesResponse }
 ]);

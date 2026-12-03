@@ -99,7 +99,7 @@ func TestRestorePendingObservationFailureRollsBackCheckpoint(t *testing.T) {
 	require.NoError(t, db.Create(&executor.JobRecord{
 		ID: 1, Status: entity.JobStatus_JOB_STATUS_READY, Checkpoint: entity.JobStatus_JOB_STATUS_READY,
 	}).Error)
-	require.NoError(t, db.Create(&File{ItemID: 1, Path: "one", Ready: true, Finalized: true}).Error)
+	require.NoError(t, db.Create(&File{ItemID: 1, Path: "one", OutputStage: entity.RestoreOutputStage_RESTORE_OUTPUT_STAGE_FINALIZED}).Error)
 	require.NoError(t, db.Create(&[]Copy{
 		{ItemID: 1, MediaID: 1, Status: entity.CopyStatus_COPY_STATUS_PENDING},
 		{ItemID: 1, MediaID: 2, Status: entity.CopyStatus_COPY_STATUS_PENDING},
@@ -115,7 +115,7 @@ func TestRestorePendingObservationFailureRollsBackCheckpoint(t *testing.T) {
 		}
 	}))
 	err = runner.checkpointResult(ctx, &copyCandidate{ItemID: 1, TargetPath: "one"}, &library.RestoreResult{
-		ResultFileID: 99, ActualHash: []byte("observed"), ActualSize: 8,
+		ResultFileID: 99, ActualSignature: []byte("observed"), ActualSize: 8,
 	})
 	require.ErrorIs(t, err, failure)
 	require.NoError(t, db.Callback().Query().Remove(callback))
@@ -123,12 +123,11 @@ func TestRestorePendingObservationFailureRollsBackCheckpoint(t *testing.T) {
 	// Neither completed output facts, replica statuses, nor the Job checkpoint may leak from rollback.
 	var output File
 	require.NoError(t, db.First(&output, 1).Error)
-	require.True(t, output.Ready)
-	require.True(t, output.Finalized)
-	require.False(t, output.Completed)
-	require.Zero(t, output.ResultFileID)
-	require.Empty(t, output.ActualHash)
-	require.Zero(t, output.ActualSize)
+	require.Equal(t, entity.RestoreOutputStage_RESTORE_OUTPUT_STAGE_FINALIZED, output.OutputStage)
+	require.False(t, output.ResultCompleted)
+	require.Zero(t, output.ResultDetail.GetResultFileId())
+	require.Empty(t, output.ResultDetail.GetActualSignature())
+	require.Zero(t, output.ResultDetail.GetActualSize())
 	var copies []Copy
 	require.NoError(t, db.Find(&copies).Error)
 	require.Len(t, copies, 2)

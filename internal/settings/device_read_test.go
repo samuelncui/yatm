@@ -16,7 +16,7 @@ func TestDeviceReadParametersPreserveUnknownsAndIsolateDefaults(t *testing.T) {
 	ctx := context.Background()
 	absent, err := module.Device.Read(ctx)
 	require.NoError(t, err)
-	require.Nil(t, TapeDefaults(absent.Value, "/dev/inactive").ReadParameters)
+	require.Nil(t, entity.TapeDefaults(absent.Value, "/dev/inactive").ReadParameters)
 	value := deviceTestValue()
 	value.Devices[0].GetTape().ReadParameters = []*entity.TapeReadParameters{{
 		AppliesTo:       &entity.TapeReadApplicability{DensityCode: proto.Uint32(0)},
@@ -32,17 +32,17 @@ func TestDeviceReadParametersPreserveUnknownsAndIsolateDefaults(t *testing.T) {
 	// The existing replacement path preserves explicit numeric zero.
 	stored, err := module.Device.Current(ctx)
 	require.NoError(t, err)
-	require.True(t, proto.Equal(value, stored))
+	require.True(t, equalStored(value, stored))
 	var document row
 	require.NoError(t, module.db.Where(&row{Key: "devices"}).First(&document).Error)
 	for _, field := range []string{`"densityCode":0`, `"nominalWraps":80`, `"baseSeconds":0`} {
 		require.Contains(t, string(document.Value), field)
 	}
 	require.NotContains(t, string(document.Value), "filemarkOverheadSeconds")
-	defaults := TapeDefaults(stored, "/dev/inactive")
+	defaults := entity.TapeDefaults(stored, "/dev/inactive")
 	defaults.ReadParameters[0].Geometry.NominalWraps = proto.Uint32(7)
 	defaults.ReadParameters[1].AppliesTo.DriveSerial = proto.String("SN2")
-	require.True(t, proto.Equal(value, stored), "attempt defaults must not mutate committed measurements")
+	require.True(t, equalStored(value, stored), "attempt defaults must not mutate committed measurements")
 
 	// Explicit removal returns to absent inputs through the same group replacement.
 	value.Devices[0].GetTape().ReadParameters = nil
@@ -126,6 +126,6 @@ func TestDeviceReadParametersRoundTripSeekPerWrap(t *testing.T) {
 		require.Nil(t, parameters.Geometry)
 		require.NotNil(t, parameters.Positioning.SeekSecondsPerWrap)
 		require.Equal(t, seconds, parameters.Positioning.GetSeekSecondsPerWrap())
-		require.True(t, proto.Equal(value, stored))
+		require.True(t, equalStored(value, stored))
 	}
 }

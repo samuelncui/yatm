@@ -2,6 +2,8 @@ import { t } from "@lingui/core/macro";
 import { FileSelection, PreviewPolicy, ScanResultPolicy, ScanSignaturePolicy } from "@/entity";
 import type { ScanSelectionEntry } from "@/components/scan-selection";
 import { resultForSource, type LastScan } from "./scan-preferences";
+import { parseDeviceKey } from "./scan-device-select";
+import type { TapeReadInput } from "./scan-tape-read";
 
 export type ScanOptions = {
   signaturePolicy: ScanSignaturePolicy;
@@ -10,7 +12,8 @@ export type ScanOptions = {
   writeSignatureCache: boolean;
 };
 export type ScanPrefill = {
-  target?: { kind: "location" | "media"; id: string } | { kind: "files"; entries: ScanSelectionEntry[] };
+  // A Media ID names the kind of device that reads it, which the user chooses.
+  target?: { kind: "location" | "media" | "device"; id: string } | { kind: "files"; entries: ScanSelectionEntry[] };
   options?: Partial<ScanOptions>;
 };
 export const collectionOptions: Omit<ScanOptions, "writeSignatureCache"> = {
@@ -28,6 +31,9 @@ function checkedPrefill(value: unknown): ScanPrefill {
       case "location":
       case "media":
         if (typeof target.id !== "string" || !/^[1-9]\d*$/.test(target.id)) throw new Error(t`The selected source is invalid. Choose a source.`);
+        break;
+      case "device":
+        if (typeof target.id !== "string" || !parseDeviceKey(target.id)) throw new Error(t`The selected source is invalid. Choose a source.`);
         break;
       case "files":
         if (
@@ -55,9 +61,7 @@ function checkedPrefill(value: unknown): ScanPrefill {
     ((options.signaturePolicy !== undefined &&
       ![ScanSignaturePolicy.KNOWN_ONLY, ScanSignaturePolicy.FILL_MISSING, ScanSignaturePolicy.FORCE_READ].includes(options.signaturePolicy)) ||
       (options.resultPolicy !== undefined &&
-        ![ScanResultPolicy.REPORT_ONLY, ScanResultPolicy.PUBLISH_ORIGINALS, ScanResultPolicy.PUBLISH_INVENTORY, ScanResultPolicy.VERIFY_COPIES].includes(
-          options.resultPolicy,
-        )) ||
+        ![ScanResultPolicy.UNSPECIFIED, ScanResultPolicy.REPORT_ONLY, ScanResultPolicy.PUBLISH_ORIGINALS].includes(options.resultPolicy)) ||
       (options.previewPolicy !== undefined &&
         ![PreviewPolicy.NONE, PreviewPolicy.MISSING_ONLY, PreviewPolicy.REGENERATE_ALL].includes(options.previewPolicy)) ||
       (options.writeSignatureCache !== undefined && typeof options.writeSignatureCache !== "boolean"))
@@ -77,7 +81,6 @@ export function initialScan(params: URLSearchParams, state: unknown, saved?: Las
     if (media) prefill.target = { kind: "media", id: media };
     else if (location) prefill.target = { kind: "location", id: location };
     const options: Partial<ScanOptions> = {};
-    if (params.get("result") === "verify") options.resultPolicy = ScanResultPolicy.VERIFY_COPIES;
     if (params.get("previews") === "1") options.previewPolicy = PreviewPolicy.MISSING_ONLY;
     if (params.get("collect") === "1") {
       Object.assign(options, collectionOptions);
@@ -95,9 +98,9 @@ export function initialScan(params: URLSearchParams, state: unknown, saved?: Las
     prefill = { target: { kind: "files", entries: [] } };
   }
   const explicit = !!prefill.target;
-  const target = prefill.target ?? (saved?.kind === "media" ? { kind: "media" as const, id: saved.id } : { kind: "location" as const, id: saved?.id ?? "" });
+  const target = prefill.target ?? (saved?.kind === "device" ? { kind: "device" as const, id: saved.id } : { kind: "location" as const, id: saved?.id ?? "" });
   const options: ScanOptions = {
-    signaturePolicy: saved?.signaturePolicy ?? ScanSignaturePolicy.FILL_MISSING,
+    signaturePolicy: saved?.signaturePolicy || ScanSignaturePolicy.FILL_MISSING,
     previewPolicy: saved?.previewPolicy ?? PreviewPolicy.NONE,
     writeSignatureCache: saved?.writeSignatureCache ?? true,
     ...prefill.options,
@@ -106,4 +109,4 @@ export function initialScan(params: URLSearchParams, state: unknown, saved?: Las
   return { target, options, error, explicit };
 }
 
-export type InitialScan = ReturnType<typeof initialScan> & { priority?: bigint; creationReason?: string };
+export type InitialScan = ReturnType<typeof initialScan> & { priority?: bigint; creationReason?: string; tapeRead?: TapeReadInput; scriptGroup?: string };

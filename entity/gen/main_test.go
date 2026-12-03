@@ -11,11 +11,11 @@ func TestMixedScalarReferenceUsesNativeProtobufWrappers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	messages, wrappers, err := parsePbGoFile(filepath.Join(dir, "file_operation.pb.go"))
+	messages, wrappers, _, err := parsePbGoFile(filepath.Join(dir, "file_operation.pb.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := renderOneofCode(messages, wrappers)
+	output, err := renderOneofCode(messages, wrappers, func(string) bool { return true })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,11 +24,11 @@ func TestMixedScalarReferenceUsesNativeProtobufWrappers(t *testing.T) {
 	}
 
 	// Existing message-only dispatch helpers remain generated.
-	messages, wrappers, err = parsePbGoFile(filepath.Join(dir, "storage.pb.go"))
+	messages, wrappers, _, err = parsePbGoFile(filepath.Join(dir, "storage.pb.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err = renderOneofCode(messages, wrappers)
+	output, err = renderOneofCode(messages, wrappers, func(string) bool { return true })
 	if err != nil || len(output) == 0 {
 		t.Fatalf("message helpers missing: %s, %v", output, err)
 	}
@@ -40,7 +40,7 @@ func TestRepeatedMessageVariantsKeepTheirDiscriminator(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	messages, wrappers, err := parsePbGoFile(filepath.Join(dir, "files.pb.go"))
+	messages, wrappers, _, err := parsePbGoFile(filepath.Join(dir, "files.pb.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestRepeatedMessageVariantsKeepTheirDiscriminator(t *testing.T) {
 	}
 
 	// Go must use protoc's discriminated oneof instead of duplicate methods.
-	output, err := renderOneofCode(messages, wrappers)
+	output, err := renderOneofCode(messages, wrappers, func(string) bool { return true })
 	if err != nil || len(output) != 0 {
 		t.Fatalf("unexpected wrapper: %s, %v", output, err)
 	}

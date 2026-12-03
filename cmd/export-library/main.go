@@ -19,6 +19,7 @@ import (
 	"github.com/samuelncui/yatm/internal/dataformat"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/resource"
+	settingspkg "github.com/samuelncui/yatm/internal/settings"
 	"github.com/sirupsen/logrus"
 )
 
@@ -99,8 +100,12 @@ func streamLibrary(ctx context.Context, configPath string, output io.Writer, typ
 	}
 
 	// Initialize only the validated release format before streaming the export.
-	lib := library.New(db)
+	settings := settingspkg.New(db, settingspkg.PreviewDefinition{})
+	lib := library.NewWithSettings(db, settings.LibraryReader)
 	if err := lib.AutoMigrate(); err != nil {
+		return err
+	}
+	if err := settings.AutoMigrate(); err != nil {
 		return err
 	}
 

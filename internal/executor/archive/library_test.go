@@ -30,8 +30,9 @@ func publishArchiveOriginal(t *testing.T, exe *executor.Executor, name string, c
 	source := &library.Location{Name: name, RootPath: root, ExecutorID: "local"}
 	require.NoError(t, exe.Lib().CreateLocation(ctx, source))
 	hash := sha256.Sum256(content)
-	source, err = exe.Lib().PublishAnalyzed(ctx, source.ID, 1, func(_ context.Context, yield func(*library.ObservedEntry) error) error {
-		return yield(&library.ObservedEntry{Path: "original.txt", Size: info.Size(), Mode: uint32(info.Mode()), MtimeNS: info.ModTime().UnixNano(), Hash: hash[:]})
+	source, err = exe.Lib().PublishAnalyzed(ctx, source.ID, func(_ context.Context, yield func(*library.ObservedEntry) error) error {
+		return yield(&library.ObservedEntry{Path: "original.txt", Size: info.Size(), Mode: uint32(info.Mode()), MtimeNS: info.ModTime().UnixNano(),
+			Signature: testSignature(hash[:], info.Size())})
 	}, nil)
 	require.NoError(t, err)
 	rows, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, "", 10)
@@ -41,7 +42,7 @@ func publishArchiveOriginal(t *testing.T, exe *executor.Executor, name string, c
 	return source, file, filename
 }
 
-func TestLibraryArchiveFreezesOpaqueIdentityAndFollowsOnlyItsOriginal(t *testing.T) {
+func TestLibraryArchiveFreezesIdentityAndFollowsOnlyItsOriginal(t *testing.T) {
 	// Independent originals never become substitute sources merely because their content matches.
 	exe := setupTestExecutor(t, executor.Scripts{})
 	ctx := context.Background()
@@ -49,10 +50,10 @@ func TestLibraryArchiveFreezesOpaqueIdentityAndFollowsOnlyItsOriginal(t *testing
 	source, file, first := publishArchiveOriginal(t, exe, "first", content)
 	_, duplicate, second := publishArchiveOriginal(t, exe, "second", content)
 	require.NotEqual(t, file.ID, duplicate.ID)
-	file.Signature, file.Note = []byte{2, 0, 255, 17}, "Keep this organization"
+	file.Note = "Keep this organization"
 	require.NoError(t, exe.Lib().SaveFile(ctx, file))
-	source, err := exe.Lib().PublishAnalyzed(ctx, source.ID, 2, func(_ context.Context, yield func(*library.ObservedEntry) error) error {
-		return yield(&library.ObservedEntry{FileID: file.ID, Path: "original.txt", Size: file.Size, Mode: file.Mode, MtimeNS: file.ModTime.UnixNano(), Hash: file.Hash, Signature: file.Signature})
+	source, err := exe.Lib().PublishAnalyzed(ctx, source.ID, func(_ context.Context, yield func(*library.ObservedEntry) error) error {
+		return yield(&library.ObservedEntry{FileID: file.ID, Path: "original.txt", Size: file.Size, Mode: file.Mode, MtimeNS: file.ModTime.UnixNano(), Signature: file.Signature})
 	}, nil)
 	require.NoError(t, err)
 	created, err := (&service{exe: exe}).Create(ctx, &entity.CreateArchiveJobRequest{Spec: &entity.ArchiveJobSpec{Selections: archiveSelections(file.ParentID, file.ID, file.ID)}})
@@ -66,19 +67,15 @@ func TestLibraryArchiveFreezesOpaqueIdentityAndFollowsOnlyItsOriginal(t *testing
 	require.Len(t, items, 1)
 	item := items[0]
 	frozen := item.TargetPath
-	require.Equal(t, file.Signature, item.Data.Expected.Signature)
+	require.Equal(t, file.Signature, item.Data.Signature)
 
 	// A logical rename leaves the frozen target unchanged; an unavailable original cannot borrow the duplicate.
 	file.Name = "renamed-logically.txt"
 	require.NoError(t, exe.Lib().SaveFile(ctx, file))
 	require.NoError(t, os.Rename(first, first+"-unavailable"))
-	volumeRoot := filepath.Join(exe.Paths().Volumes[0], "archive")
-	require.NoError(t, os.Mkdir(volumeRoot, 0755))
-	volume, err := mediapkg.InitializeVolume(volumeRoot, &entity.VolumeMediaProfile{SerialNumber: "online-selected", Type: entity.VolumeType_VOLUME_TYPE_HDD})
-	require.NoError(t, err)
-	_, err = exe.Lib().CreateMedia(ctx, &library.Media{Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: volume.Marker.UUID, Name: "Archive", Profile: volume.Marker.Profile.Pack(), CreatedAtNS: volume.Marker.CreatedAtNS})
-	require.NoError(t, err)
-	_, err = (&service{exe: exe}).WriteMedia(ctx, &entity.WriteArchiveMediaRequest{Id: created.Job.Id, Target: (&entity.ArchiveVolumeTarget{Uuid: volume.Marker.UUID}).Pack()})
+	uuid, _ := newTestVolume(t, exe, "archive")
+	volumeRoot := volumesOf(exe).Dir(uuid)
+	_, err = (&service{exe: exe}).WriteMedia(ctx, &entity.WriteArchiveMediaRequest{Id: created.Job.Id, Target: volumeTarget(exe, uuid)})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return !exe.IsRunning(created.Job.Id) }, 15*time.Second, 10*time.Millisecond)
 	require.NoError(t, r.db.First(item, item.ID).Error)
@@ -97,7 +94,7 @@ func TestLibraryArchiveFreezesOpaqueIdentityAndFollowsOnlyItsOriginal(t *testing
 	// original is retired (the absent manifest a Scan publishes for REMOVED rows).
 	retired, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, "", 100)
 	require.NoError(t, err)
-	_, err = exe.Lib().PublishAnalyzed(ctx, source.ID, 3,
+	_, err = exe.Lib().PublishAnalyzed(ctx, source.ID,
 		func(context.Context, func(*library.ObservedEntry) error) error { return nil },
 		func(_ context.Context, yield func(*library.ObservedEntry) error) error {
 			for _, row := range retired {
@@ -112,27 +109,21 @@ func TestLibraryArchiveFreezesOpaqueIdentityAndFollowsOnlyItsOriginal(t *testing
 	require.NoError(t, exe.Lib().CreateLocation(ctx, relocated))
 	moved, err := os.Stat(movedPath)
 	require.NoError(t, err)
-	_, err = exe.Lib().PublishAnalyzed(ctx, relocated.ID, 4, func(_ context.Context, yield func(*library.ObservedEntry) error) error {
-		return yield(&library.ObservedEntry{FileID: file.ID, Path: "relocated.txt", Size: moved.Size(), Mode: uint32(moved.Mode()), MtimeNS: moved.ModTime().UnixNano(), Hash: file.Hash, Signature: file.Signature})
+	_, err = exe.Lib().PublishAnalyzed(ctx, relocated.ID, func(_ context.Context, yield func(*library.ObservedEntry) error) error {
+		return yield(&library.ObservedEntry{FileID: file.ID, Path: "relocated.txt", Size: moved.Size(), Mode: uint32(moved.Mode()), MtimeNS: moved.ModTime().UnixNano(), Signature: file.Signature})
 	}, nil)
 	require.NoError(t, err)
-	_, err = (&service{exe: exe}).WriteMedia(ctx, &entity.WriteArchiveMediaRequest{Id: created.Job.Id, Target: (&entity.ArchiveVolumeTarget{Uuid: volume.Marker.UUID}).Pack()})
+	_, err = (&service{exe: exe}).WriteMedia(ctx, &entity.WriteArchiveMediaRequest{Id: created.Job.Id, Target: volumeTarget(exe, uuid)})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return !exe.IsRunning(created.Job.Id) }, 15*time.Second, 10*time.Millisecond)
 	require.NoError(t, r.db.First(item, item.ID).Error)
 	require.Equal(t, entity.CopyStatus_COPY_STATUS_SUBMITTED, item.Status)
 	require.Equal(t, movedPath, item.Data.SourcePath)
-	require.Equal(t, source.ID, item.Data.Expected.OriginalLocationId)
+	require.Equal(t, source.ID, item.Data.OriginalLocationId)
 	require.Equal(t, frozen, item.TargetPath)
 	actual, err := os.ReadFile(filepath.Join(volumeRoot, item.MediaPath))
 	require.NoError(t, err)
 	require.Equal(t, content, actual)
-	for _, locationID := range []int64{source.ID, relocated.ID} {
-		jobs, err := exe.ListJob(ctx, &entity.JobFilter{LocationId: &locationID})
-		require.NoError(t, err)
-		require.Len(t, jobs.Jobs, 1)
-		require.Equal(t, created.Job.Id, jobs.Jobs[0].ID)
-	}
 
 	// Publication binds the frozen File directly, without constructing another v1 File identity.
 	positions, err := exe.Lib().ListMediaFilePositions(ctx, *item.MediaID, "", 100)
@@ -145,7 +136,8 @@ func TestLibraryArchiveFreezesOpaqueIdentityAndFollowsOnlyItsOriginal(t *testing
 	require.Equal(t, file.Signature, versions[0].Signature)
 	otherVersions, _, err := exe.Lib().ListFileVersions(ctx, duplicate.ID, 0, 10)
 	require.NoError(t, err)
-	require.Empty(t, otherVersions)
+	// Equal content is covered for the duplicate by the same copy; the copy is not its source.
+	require.Len(t, otherVersions, 1)
 	kept, err := exe.Lib().GetFile(ctx, file.ID)
 	require.NoError(t, err)
 	require.Equal(t, file.Signature, kept.Signature)
@@ -164,13 +156,8 @@ func TestLibraryArchivePublishesActualTransferredContent(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filename, []byte("after!"), 0644))
 	require.NoError(t, os.Chtimes(filename, info.ModTime(), info.ModTime()))
-	volumeRoot := filepath.Join(exe.Paths().Volumes[0], "archive")
-	require.NoError(t, os.Mkdir(volumeRoot, 0755))
-	volume, err := mediapkg.InitializeVolume(volumeRoot, &entity.VolumeMediaProfile{SerialNumber: "changed-original", Type: entity.VolumeType_VOLUME_TYPE_HDD})
-	require.NoError(t, err)
-	_, err = exe.Lib().CreateMedia(ctx, &library.Media{Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: volume.Marker.UUID, Name: "Archive", Profile: volume.Marker.Profile.Pack(), CreatedAtNS: volume.Marker.CreatedAtNS})
-	require.NoError(t, err)
-	_, err = (&service{exe: exe}).WriteMedia(ctx, &entity.WriteArchiveMediaRequest{Id: created.Job.Id, Target: (&entity.ArchiveVolumeTarget{Uuid: volume.Marker.UUID}).Pack()})
+	uuid, _ := newTestVolume(t, exe, "archive")
+	_, err = (&service{exe: exe}).WriteMedia(ctx, &entity.WriteArchiveMediaRequest{Id: created.Job.Id, Target: volumeTarget(exe, uuid)})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return !exe.IsRunning(created.Job.Id) }, 15*time.Second, 10*time.Millisecond)
 
@@ -185,7 +172,7 @@ func TestLibraryArchivePublishesActualTransferredContent(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, versions, 1)
 	actual := sha256.Sum256([]byte("after!"))
-	require.Equal(t, actual[:], versions[0].Hash)
+	require.Equal(t, actual[:], positionHash(versions[0].Signature))
 	require.Equal(t, int64(len("after!")), versions[0].Size)
 }
 
@@ -207,7 +194,7 @@ func TestArchiveCapacityRefusalStillRecordsRelocatedLocation(t *testing.T) {
 	require.NoError(t, os.Rename(first, filepath.Join(movedRoot, "relocated.txt")))
 	retired, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, "", 100)
 	require.NoError(t, err)
-	_, err = exe.Lib().PublishAnalyzed(ctx, source.ID, 2,
+	_, err = exe.Lib().PublishAnalyzed(ctx, source.ID,
 		func(context.Context, func(*library.ObservedEntry) error) error { return nil },
 		func(_ context.Context, yield func(*library.ObservedEntry) error) error {
 			for _, row := range retired {
@@ -222,18 +209,14 @@ func TestArchiveCapacityRefusalStillRecordsRelocatedLocation(t *testing.T) {
 	require.NoError(t, exe.Lib().CreateLocation(ctx, relocated))
 	moved, err := os.Stat(filepath.Join(movedRoot, "relocated.txt"))
 	require.NoError(t, err)
-	_, err = exe.Lib().PublishAnalyzed(ctx, relocated.ID, 1, func(_ context.Context, yield func(*library.ObservedEntry) error) error {
-		return yield(&library.ObservedEntry{FileID: file.ID, Path: "relocated.txt", Size: moved.Size(), Mode: uint32(moved.Mode()), MtimeNS: moved.ModTime().UnixNano(), Hash: file.Hash, Signature: file.Signature})
+	_, err = exe.Lib().PublishAnalyzed(ctx, relocated.ID, func(_ context.Context, yield func(*library.ObservedEntry) error) error {
+		return yield(&library.ObservedEntry{FileID: file.ID, Path: "relocated.txt", Size: moved.Size(), Mode: uint32(moved.Mode()), MtimeNS: moved.ModTime().UnixNano(), Signature: file.Signature})
 	}, nil)
 	require.NoError(t, err)
 
 	value, err := exe.GetJobRunner(ctx, created.Job.Id)
 	require.NoError(t, err)
-	items, err := (&copySource{runner: value.(*jobArchiveRunner), session: capacityBoundarySession{}, pageSize: batchSize}).nextPage(ctx)
+	items, err := (&copySource{failures: new(executor.ReadFailures), runner: value.(*jobArchiveRunner), session: capacityBoundarySession{}, reservations: new(mediapkg.Reservations), pageSize: batchSize}).nextPage(ctx)
 	require.NoError(t, err)
 	require.Len(t, items, 1)
-	jobs, err := exe.ListJob(ctx, &entity.JobFilter{LocationId: &relocated.ID})
-	require.NoError(t, err)
-	require.Len(t, jobs.Jobs, 1)
-	require.Equal(t, created.Job.Id, jobs.Jobs[0].ID)
 }

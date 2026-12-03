@@ -23,7 +23,7 @@ func TestMediaSearchFiltersBeforeStablePagination(t *testing.T) {
 		}
 		value, err := lib.CreateMedia(ctx, &Media{
 			Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: fmt.Sprintf("LTO%04d", index), Name: name,
-			Profile:     (&entity.TapeMediaProfile{Format: TapeFormatLTFSV0}).Pack(),
+			Profile:     entity.NewTapeProfile(nil, ""),
 			CreatedAtNS: time.Unix(int64(index%7), 0).UnixNano(),
 		})
 		require.NoError(t, err)
@@ -33,7 +33,7 @@ func TestMediaSearchFiltersBeforeStablePagination(t *testing.T) {
 	}
 	_, err := lib.CreateMedia(ctx, &Media{
 		Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: "d2719f91-4f8f-4e55-b06e-6b3392b33197",
-		Name: "Quarterly archive", Profile: (&entity.VolumeMediaProfile{Type: entity.VolumeType_VOLUME_TYPE_HDD}).Pack(),
+		Name: "Quarterly archive", Profile: entity.NewVolumeProfile("", false),
 	})
 	require.NoError(t, err)
 
@@ -79,13 +79,13 @@ func TestMediaSearchUsesLiteralNameAndIdentity(t *testing.T) {
 	for index, name := range []string{"Quarterly 100%_! archive", "Quarterly 100AA archive", "literal * ? archive"} {
 		_, err := lib.CreateMedia(ctx, &Media{
 			Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: fmt.Sprintf("LTO%04d", index), Name: name,
-			Profile: (&entity.TapeMediaProfile{Format: TapeFormatLTFSV0}).Pack(),
+			Profile: entity.NewTapeProfile(nil, ""),
 		})
 		require.NoError(t, err)
 	}
 	_, err := lib.CreateMedia(ctx, &Media{
 		Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: "d2719f91-4f8f-4e55-b06e-6b3392b33197",
-		Name: "Volume", Profile: (&entity.VolumeMediaProfile{Type: entity.VolumeType_VOLUME_TYPE_HDD}).Pack(),
+		Name: "Volume", Profile: entity.NewVolumeProfile("", false),
 	})
 	require.NoError(t, err)
 

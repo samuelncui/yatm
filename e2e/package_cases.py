@@ -72,7 +72,7 @@ class Workflows:
         self.files, regular, invalid = fixture_archives(test.args.out)
         test.upload([regular, invalid], test.root)
         test.remote(["tar", "--no-same-owner", "-xf", test.root + "/" + regular.name, "-C", test.root + "/fixtures"])
-        test.remote(["mkdir", test.root + "/fixtures/invalid", test.root + "/fixtures/restored", test.root + "/volumes/disk"])
+        test.remote(["mkdir", test.root + "/fixtures/invalid", test.root + "/fixtures/restored"])
         test.remote(["tar", "--no-same-owner", "-xf", test.root + "/" + invalid.name, "-C", test.root + "/fixtures/invalid"])
         self.locations = {}
         for name in ("source", "second", "invalid", "restored"):
@@ -134,7 +134,7 @@ class Workflows:
                 "Scan lost a Location or duplicated an overlapping selection.")
         for row in entries:
             data = self.files[row["path"]]["data"] if row["location_id"] == self.locations["source"] else b"second"
-            require(base64.b64decode(row["sha256"]) == hashlib.sha256(data).digest(), "Scan did not read the expected bytes.")
+            require(base64.b64decode(row["signature"])[1:33] == hashlib.sha256(data).digest(), "Scan did not read the expected bytes.")
             mtime = self.files[row["path"]]["mtime_ns"] if row["location_id"] == self.locations["source"] else 1_720_000_000_000_000_002
             require(row.get("mtime_ns", "0") == str(mtime), "Scan did not retain the observed nanoseconds.")
         request = check_no_recreation(test, "scan", job)
@@ -192,66 +192,6 @@ class Workflows:
         require(test.remote(["cat", "--", test.root + "/fixtures/source/" + source]).stdout == self.files[source]["data"],
                 "Move from Trash did not recover the literal path and content.")
 
-    def archive_restore(self):
-        test, location = self.test, self.locations["source"]
-        volume = test.one("volume", "initialize", test.root + "/volumes/disk", "--name", "Acceptance Volume", "--type", "hdd")["media"]
-        job = test.one("archive", "create", "--location", location + ":", "--priority", "3")["job"]
-        test.wait_job(job, "JOB_STATUS_READY")
-        creation = check_no_recreation(test, "archive", job)
-        require(creation.get("priority") == "3", "Archive Recreate lost the explicit priority.")
-        test.cli("archive", "write", "volume", str(job["id"]), "--uuid", volume["identity"])
-        test.wait_job(job)
-        versions = {}
-        for name, source in self.files.items():
-            detail = test.one("files", "get", "--location-id", location, "--path", name)
-            identity = file_id(detail["entry"])
-            version = test.one("files", "versions", str(identity))["versions"][0]
-            require(isinstance(version.get("last_archived_at_ns"), str), "Archive time is not a lossless decimal string.")
-            mode = detail["entry"]["reference"]["location"]["facts"]["mode"]
-            require(version["file_id"] == identity and version.get("mtime_ns", "0") == str(source["mtime_ns"])
-                    and version.get("mode") == mode
-                    and base64.b64decode(version["sha256"]) == hashlib.sha256(source["data"]).digest(),
-                    "Archive did not retain the selected File's content and restore metadata.")
-            versions[version["id"]] = {**source, "mode": mode, "path": detail["organization"]["path"]}
-        # Explicit epoch and pre-epoch cutoffs must not be confused with an absent cutoff.
-        for before in ("1969-12-31T23:59:59.999999999Z", "1970-01-01T00:00:00Z"):
-            estimate = test.one("restore", "estimate", "--file-id", str(identity), "--before", before)
-            require(int(estimate.get("unmatched_version_count", 0)) == 1 and not int(estimate.get("file_count", 0)),
-                    "Signed/zero Restore cutoff was dropped or lost precision.")
-        args = ["restore", "create", "--target-location", self.locations["restored"], "--directory", "results"]
-        args += list(versions)
-        restore = test.one(*args)["job"]
-        test.wait_job(restore, "JOB_STATUS_READY")
-        check_no_recreation(test, "restore", restore)
-        manifest = test.one("restore", "files", str(restore["id"]), "--media-id", str(volume["id"]), "--limit", "100")
-        require(not manifest.get("has_more") and len(manifest.get("items", [])) == len(versions)
-                and {item["file"]["file_version_id"] for item in manifest["items"]} == set(versions),
-                "Restore manifest lost or duplicated a selected version.")
-        test.cli("restore", "run", "volume", str(restore["id"]), "--uuid", volume["identity"])
-        test.wait_job(restore)
-        for item in manifest["items"]:
-            expected = versions[item["file"]["file_version_id"]]
-            path = PurePosixPath(item["file"]["target_path"])
-            require(not path.is_absolute() and ".." not in path.parts and item["file"]["target_path"] == expected["path"],
-                    "Restore manifest changed the selected logical path or escaped its Location.")
-            actual = test.remote(["cat", "--", test.root + "/fixtures/restored/results/" + str(path)]).stdout
-            require(actual == expected["data"], "Restored bytes differ from the selected version.")
-            restored = test.one("files", "get", "--location-id", self.locations["restored"], "--path", "results/" + str(path))["entry"]
-            require(restored["mtime_ns"] == str(expected["mtime_ns"])
-                    and restored["reference"]["location"]["facts"]["mode"] == expected["mode"],
-                    "Restore did not apply the selected version's nanoseconds and permissions.")
-        scan = test.one("scan", "media", str(volume["id"]))["job"]
-        test.wait_job(scan)
-        self.volume = volume
-
-    def verify(self):
-        from package_media_cases import verify_volume
-        self.verified_copies, self.position_count = verify_volume(self.test, self.volume, self.locations["source"])
-
-    def inventory(self):
-        from package_media_cases import volume_inventory
-        volume_inventory(self.test, self.volume, self.verified_copies, self.position_count)
-
     def preview(self):
         from package_media_cases import preview_assets
         preview_assets(self.test, self.locations["source"])
@@ -291,11 +231,11 @@ class Workflows:
             broken = json.loads(json.dumps(records))
             broken[files[0]]["data"]["note"] = "Must not survive rejected import"
             later = broken[files[-1]]["data"]
-            require(isinstance(later.get("created_at_ns"), str), "Export omitted a required File instant.")
+            require(isinstance(later.get("updated_at_ns"), str), "Export omitted a required File instant.")
             if shape == "old-key":
-                later["created_at_ms"] = later.pop("created_at_ns")
+                later["updated_at_ms"] = later.pop("updated_at_ns")
             else:
-                later["created_at_ns"] = int(later["created_at_ns"])
+                later["updated_at_ns"] = int(later["updated_at_ns"])
             rejected = test.root + "/incompatible-snapshot.jsonl"
             test.write(rejected, b"".join(json.dumps(record).encode() + b"\n" for record in broken))
             test.cli("library", "import", "--input", rejected, expected=1)
@@ -312,9 +252,6 @@ def run_cases(test):
              ("scan-overlap-multiple-locations-and-recreate", "scan"),
              ("recorded-library-and-live-location-search", "search"),
              ("dryrun-delete-and-recover-literal-path", "file_operations"),
-             ("volume-archive-restore-and-media-scan", "archive_restore"),
-             ("volume-copy-damage-missing-and-health", "verify"),
-             ("volume-inventory-import-delete-and-register", "inventory"),
              ("lossless-jsonl-export-import", "backup"))
     names = [name for name, _ in cases] + ["native-preview-assets-and-generation-policies",
                                          "ltfs-format-append-restore-verify", "ltfs-full-prefix-second-media-restore-verify"]

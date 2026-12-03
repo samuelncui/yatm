@@ -7,6 +7,14 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+func mustSignature(hash []byte, size int64) []byte {
+	signature, err := NewFileSignature(hash, size)
+	if err != nil {
+		panic(err)
+	}
+	return signature
+}
+
 func TestManifestBlobRoundTripAndValidation(t *testing.T) {
 	// Round-trip the storage-only Archive blob through database interfaces.
 	archive := &ArchiveManifestFile{SourcePath: "/source/file"}
@@ -40,11 +48,18 @@ func TestManifestBlobRoundTripAndValidation(t *testing.T) {
 	require.NoError(t, decodedPreviewSpec.Scan(value))
 	require.True(t, proto.Equal(previewSpec, decodedPreviewSpec))
 
-	// Round-trip the attempt-local Archive result blob.
-	copyResult := &ArchiveCopyResult{SizeBytes: 7, Mode: 0o644, ModTimeNs: 1, WriteTimeNs: 2, Sha256: make([]byte, 32)}
+	// Round-trip the attempt-local Archive result blob with and without a stored size.
+	copyResult := &ArchiveCopyResult{SizeBytes: 7, Mode: 0o644, ModTimeNs: 1, WriteTimeNs: 2, Signature: mustSignature(make([]byte, 32), 7)}
 	value, err = copyResult.Value()
 	require.NoError(t, err)
 	decodedResult := new(ArchiveCopyResult)
+	require.NoError(t, decodedResult.Scan(value))
+	require.True(t, proto.Equal(copyResult, decodedResult))
+	require.Nil(t, decodedResult.StoredSizeBytes)
+	copyResult.StoredSizeBytes = proto.Int64(3)
+	value, err = copyResult.Value()
+	require.NoError(t, err)
+	decodedResult = new(ArchiveCopyResult)
 	require.NoError(t, decodedResult.Scan(value))
 	require.True(t, proto.Equal(copyResult, decodedResult))
 	var absentResult *ArchiveCopyResult

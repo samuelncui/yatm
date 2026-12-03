@@ -220,7 +220,7 @@ func TestTrashRootMetadataSurvivesLaterDeletes(t *testing.T) {
 	// Pre-existing Trash metadata belongs to the stable logical root.
 	ctx := context.Background()
 	db, lib := newTestLibrary(t)
-	trash := &File{ID: TrashFileID, Name: ".Trash", Kind: entity.FileKind_FILE_KIND_DIRECTORY, Note: "trash note"}
+	trash := &File{ID: TrashFileID, Name: ".trash", Kind: entity.FileKind_FILE_KIND_DIRECTORY, Note: "trash note"}
 	file := &File{ID: 1, Name: "file.txt", Mode: 0o644}
 	createFileRows(t, db, trash, file)
 	note := "trash note"
@@ -240,7 +240,7 @@ func TestNewTrashReusesCurrentCheckpoint(t *testing.T) {
 	// Create the logical Trash root before preparing timestamped checkpoints.
 	ctx := context.Background()
 	db, lib := newTestLibrary(t)
-	createFileRows(t, db, &File{ID: TrashFileID, Name: ".Trash", Kind: entity.FileKind_FILE_KIND_DIRECTORY})
+	createFileRows(t, db, &File{ID: TrashFileID, Name: ".trash", Kind: entity.FileKind_FILE_KIND_DIRECTORY})
 
 	// Cover the current second and its immediate neighbors so the call deterministically finds an existing checkpoint.
 	now := time.Now()

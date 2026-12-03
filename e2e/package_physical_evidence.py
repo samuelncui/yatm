@@ -21,8 +21,35 @@ def relative_path(value):
     return path
 
 
+def named_target(target, media):
+    """Report whether media is target itself or its last name numbered by the naming function (a.txt, a.1.txt)."""
+    if media == target:
+        return True
+    directory, _, name = target.rpartition("/")
+    stem, dot, extension = name.rpartition(".")
+    if not dot or not stem:
+        stem, extension = name, ""
+    pattern = re.escape((directory + "/" if directory else "") + stem) + r"\.[1-9][0-9]*" + (re.escape("." + extension) if extension else "")
+    return re.fullmatch(pattern, media) is not None
+
+
 def decode_bytes(value):
     return base64.b64decode(value or "", validate=True)
+
+
+def signature_sha256(value):
+    """Return the SHA-256 hex digest inside a base64 content signature (version byte, SHA-256, big-endian size)."""
+    data = decode_bytes(value)
+    require(len(data) == 41 and data[0] == 1, "Unsupported content signature.")
+    return data[1:33].hex()
+
+
+def position_order(position, size):
+    """Derive a Position's read order from its stored extents, the way the Library does."""
+    stored = position.get("storage_metadata", {}).get("ltfs", {}).get("extents", [])
+    return extent_order([{"partition": extent["partition"], **{key: int(extent.get(wire, 0)) for key, wire in (
+        ("start_block", "startBlock"), ("byte_offset", "byteOffset"),
+        ("byte_count", "byteCount"), ("file_offset_bytes", "fileOffsetBytes"))}} for extent in stored], size)
 
 
 def format_partition_map(log):
@@ -121,7 +148,7 @@ def check_positions(items, positions, index, media_id, partition_map=None):
         position, physical = positions[path], index[path]
         size = int(item.get("size_bytes", 0))
         require(int(position.get("size", 0)) == physical["size"] == size
-                and position["hash"] == item["file"]["expected"]["sha256"],
+                and position["signature"] == item["file"]["expected"]["signature"],
                 "Position/Index facts differ from the submitted file.")
         # The Library row uses snake_case, but its embedded StorageMetadata uses protojson's camelCase.
         stored = position.get("storage_metadata", {}).get("ltfs", {}).get("extents", [])
@@ -131,8 +158,7 @@ def check_positions(items, positions, index, media_id, partition_map=None):
         normalized = lambda rows: sorted((e["partition"], *(int(e.get(k, 0)) for k in
                                          ("start_block", "byte_offset", "byte_count", "file_offset_bytes"))) for e in rows)
         require(normalized(extents) == normalized(physical["extents"]), "Persisted extents differ from the Index.")
-        order = extent_order(extents, size)
-        require(decode_bytes(position.get("storage_order")) == order, "Persisted storage order differs from extents.")
+        order = position_order(position, size)
         if not order:
             continue
         partition = chr(order[0])
@@ -147,18 +173,50 @@ def check_positions(items, positions, index, media_id, partition_map=None):
 def check_restore_database(path, positions, selected_paths, media_id):
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as database:
         require(database.execute("PRAGMA quick_check").fetchall() == [("ok",)], "Copied Job database is inconsistent.")
-        rows = database.execute("SELECT media_path, storage_order FROM copies WHERE media_id = ? "
-                                "ORDER BY storage_order, media_path, id", (int(media_id),)).fetchall()
+        rows = database.execute("SELECT placement_path, placement_order FROM copies WHERE media_id = ? "
+                                "ORDER BY placement_order, placement_path, id", (int(media_id),)).fetchall()
     require(len(rows) == len(selected_paths) and {row[0] for row in rows} == set(selected_paths),
             "Restore Copy selection differs from selected archived paths.")
-    require(all(order == decode_bytes(positions[name].get("storage_order")) for name, order in rows),
+    require(all(order == position_order(positions[name], int(positions[name].get("size", 0))) for name, order in rows),
             "Restore Copy did not retain the Position storage order.")
     return [row[0] for row in rows]
 
 
+def signature_entry(data):
+    """Decode ACP's Protobuf SignatureEntry (size, mtime_ns, sha256; decoded only for an encoded file)."""
+    fields, offset = {}, 0
+
+    def varint():
+        nonlocal offset
+        value = shift = 0
+        while True:
+            require(offset < len(data) and shift < 64, "Invalid restored ACP signature xattr.")
+            byte = data[offset]
+            offset += 1
+            value |= (byte & 0x7F) << shift
+            shift += 7
+            if byte < 0x80:
+                return value
+
+    while offset < len(data):
+        key = varint()
+        number, kind = key >> 3, key & 7
+        if kind == 0:
+            fields[number] = varint()
+        elif kind == 2:
+            length = varint()
+            require(offset + length <= len(data), "Invalid restored ACP signature xattr.")
+            fields[number] = data[offset:offset + length]
+            offset += length
+        else:
+            require(False, "Invalid restored ACP signature xattr.")
+    return fields
+
+
 def check_signature(data, size, digest):
-    require(len(data) == 56 and data[:8] == b"ACPS\x01\x01\x00\x00", "Invalid restored ACP signature xattr.")
-    require(struct.unpack(">q", data[8:16])[0] == size and data[24:].hex() == digest,
+    require(0 < len(data) <= 512 and not data.startswith(b"ACPS"), "Invalid restored ACP signature xattr.")
+    entry = signature_entry(data)
+    require(entry.get(1, 0) == size and entry.get(3, b"").hex() == digest and 4 not in entry,
             "Restored signature xattr differs from source size/SHA-256.")
 
 

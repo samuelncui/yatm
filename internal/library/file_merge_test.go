@@ -16,8 +16,8 @@ func TestMergeFilesZipsSavedHistoryAndRetainsSourceIdentity(t *testing.T) {
 	target, source := &File{Name: "same", Note: "target"}, &File{Name: "source", Note: "source"}
 	createFileRows(t, db, target, source)
 	first, last := int64(10), int64(30)
-	preferred := &FileVersion{FileID: target.ID, Signature: []byte("shared"), Hash: bytes.Repeat([]byte{2}, 32), Size: 3, Mode: 0600, FirstArchivedAtNS: &first, LastArchivedAtNS: &first}
-	other := &FileVersion{FileID: source.ID, Signature: []byte("shared"), Hash: bytes.Repeat([]byte{1}, 32), Size: 3, Mode: 0644, FirstArchivedAtNS: &last, LastArchivedAtNS: &last}
+	preferred := &FileVersion{FileID: target.ID, Signature: []byte("shared"), Size: 3, Mode: 0600, FirstArchivedAtNS: &first, LastArchivedAtNS: &first}
+	other := &FileVersion{FileID: source.ID, Signature: []byte("shared"), Size: 3, Mode: 0644, FirstArchivedAtNS: &last, LastArchivedAtNS: &last}
 	unique := &FileVersion{FileID: source.ID, Signature: []byte("old"), Size: 2, Mode: 0644}
 	require.NoError(t, db.Create(preferred).Error)
 	require.NoError(t, db.Create(other).Error)
@@ -30,7 +30,7 @@ func TestMergeFilesZipsSavedHistoryAndRetainsSourceIdentity(t *testing.T) {
 	stored, err := lib.GetFileVersion(ctx, preferred.ID)
 	require.NoError(t, err)
 	require.Equal(t, uint32(0600), stored.Mode)
-	require.Equal(t, preferred.Hash, stored.Hash)
+	require.Equal(t, contentHash(preferred.Signature), contentHash(stored.Signature))
 	require.Equal(t, &first, stored.FirstArchivedAtNS)
 	require.Equal(t, &last, stored.LastArchivedAtNS)
 	var dates []int64
@@ -105,9 +105,9 @@ func TestTrimAndMediaDeleteDryRunsReportWithoutRemoving(t *testing.T) {
 	db, lib := newTestLibrary(t)
 	media, err := lib.CreateMedia(ctx, &Media{Kind: entity.MediaKind_MEDIA_KIND_VOLUME,
 		Identity: "8d0f4c22-9b31-4a6e-8f5d-2c7e1a9b3d40", Name: "Reported",
-		Profile: (&entity.VolumeMediaProfile{Type: entity.VolumeType_VOLUME_TYPE_HDD}).Pack()})
+		Profile: entity.NewVolumeProfile("", false)})
 	require.NoError(t, err)
-	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "saved.txt", Signature: []byte("saved"), Mode: 0o644}).Error)
+	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "saved.txt", Signature: []byte("saved"), FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
 	createFileRows(t, db, &File{Name: "orphan.txt", Kind: entity.FileKind_FILE_KIND_REGULAR})
 
 	// The trim report counts the same rows the real trim removes.

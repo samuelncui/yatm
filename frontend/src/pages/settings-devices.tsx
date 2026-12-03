@@ -3,28 +3,34 @@ import { t } from "@lingui/core/macro";
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router";
 import { defaultTapeFormat, isWritableTapeFormat, ltfsUnsupported, ltfsUnsupportedReason } from "@/components/tape-format";
-import { Alert, Box, Button, LinearProgress, MenuItem, Stack, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, Checkbox, LinearProgress, MenuItem, Stack, TextField, Typography } from "@mui/material";
 import { mediaCli } from "@/api";
 import {
   DeviceConfig,
+  DeviceKind,
   DeviceSettings,
+  DiscDeviceSettings,
   SettingsGroup,
   TapeDeviceSettings,
   TapeReadOrder,
   TapeReadParameters,
-  TarWriteOptions,
+  TarFormat,
   type InspectDeviceResponse,
 } from "@/entity";
 import { useSettingsEditor } from "@/components/settings-editor";
 import { SettingsActions, SettingsEditorFeedback, SettingsSection } from "@/components/settings-page";
+import { SettingsField } from "@/components/settings-field";
+import { deviceReadBack } from "@/components/archive-disc-fields";
 import { DeviceInspectionResult } from "@/components/tape-device-choice";
 import { densityLabel, tapeDensityNames } from "@/components/tape-density";
-import { TarWriteOptionsFields, validateTarWriteOptions } from "@/components/tar-write-options";
+import { TarFormatFields, validateTarFormat } from "@/components/tar-format";
 import { useTapeDevices } from "@/components/use-tape-devices";
 import { Feedback } from "@/components/feedback";
 import { ActionRow } from "@/components/action-row";
 import { errorMessage } from "@/tools";
 import { CalibrationButton } from "./settings-device-calibration";
+import { compressionError } from "@/components/compression-options";
+import { DeviceCompressionFields } from "./settings-device-compression";
 import {
   applyReadParametersForm,
   captureTapeReadConditions,
@@ -40,7 +46,7 @@ import {
 
 export const DeviceSettingsBrowser = () => {
   const editor = useSettingsEditor(SettingsGroup.DEVICE, DeviceSettings);
-  const { devices, loading: listing, error: listError, load: loadDevices } = useTapeDevices(t`Could not list devices`);
+  const { devices, loading: listing, error: listError, load: loadDevices } = useTapeDevices(t`Could not list devices`, "all");
   const [params] = useSearchParams();
   // A link from a Job may name the device to show.
   const [selected, setSelected] = useState(() => params.get("device") ?? "");
@@ -61,10 +67,14 @@ export const DeviceSettingsBrowser = () => {
   // A selection that is neither listed nor saved falls back to the first remaining entry.
   const device = names.includes(selected) ? selected : names[0] || "";
   const summary = devices?.find((value) => value.device === device);
-  const busyDetail = summary?.detail || t`Device in use`;
   const config = editor.draft?.devices.find((value) => value.device === device);
+  // A Disc device has only its read-back setting; an inactive saved entry keeps the kind it was saved with.
+  const disc = summary ? summary.kind === DeviceKind.DISC : config?.options.oneofKind === "disc";
+  const discSettings = config?.options.oneofKind === "disc" ? config.options.disc : DiscDeviceSettings.create();
+  const readBack = editor.draft ? deviceReadBack(editor.draft, device) : true;
+  const busyDetail = summary?.detail || t`Device in use`;
   const tape = config?.options.oneofKind === "tape" ? config.options.tape : TapeDeviceSettings.create();
-  const options = tape.tarWriteOptions ?? TarWriteOptions.create();
+  const options = tape.tarFormat ?? TarFormat.create();
   const format = tape.defaultFormat ?? defaultTapeFormat;
   // A drive known to lack an LTO-5 or later density offers only Tar; a saved LTFS default stays visible as unsupported.
   const noLtfs = ltfsUnsupported(report);
@@ -74,9 +84,10 @@ export const DeviceSettingsBrowser = () => {
   const polling =
     tape.capacityPollIntervalSeconds === undefined ? t`Auto (5 seconds)` : tape.capacityPollIntervalSeconds === 0 ? t`Off` : t`${pollSeconds} seconds`;
   const advancedSummary = t`Tar records ${records} · capacity polling ${polling}`;
-  const change = (next: TapeDeviceSettings) => {
+  const change = (next: TapeDeviceSettings) => replace(DeviceConfig.create({ device, options: { oneofKind: "tape", tape: next } }));
+  const changeDisc = (next: DiscDeviceSettings) => replace(DeviceConfig.create({ device, options: { oneofKind: "disc", disc: next } }));
+  const replace = (value: DeviceConfig) => {
     if (!editor.draft || !device) return;
-    const value = DeviceConfig.create({ device, options: { oneofKind: "tape", tape: next } });
     editor.setDraft({
       ...editor.draft,
       devices: config ? editor.draft.devices.map((entry) => (entry.device === device ? value : entry)) : [...editor.draft.devices, value],
@@ -121,9 +132,10 @@ export const DeviceSettingsBrowser = () => {
       if (entry.options.oneofKind === "tape") {
         error =
           readOrderError(entry.options.tape.readOrder) ||
-          validateTarWriteOptions(entry.options.tape.tarWriteOptions ?? TarWriteOptions.create()) ||
+          validateTarFormat(entry.options.tape.tarFormat ?? TarFormat.create()) ||
           capacityPollError(entry.options.tape.capacityPollIntervalSeconds) ||
           readPlanningError(entry.options.tape.readPlanningSeconds) ||
+          compressionError(entry.options.tape.compression) ||
           validateTapeReadParameterSets(entry.options.tape.readParameters);
       }
       if (!error) continue;
@@ -171,7 +183,7 @@ export const DeviceSettingsBrowser = () => {
               }
             >
               {names.length === 0 ? (
-                devices !== null && <Alert severity="info">{t`No Tape device is configured.`}</Alert>
+                devices !== null && <Alert severity="info">{t`No device is configured.`}</Alert>
               ) : (
                 <>
                   <TextField select fullWidth label={t`Device`} value={device} disabled={disabled} onChange={(event) => selectDevice(event.target.value)}>
@@ -186,60 +198,69 @@ export const DeviceSettingsBrowser = () => {
                     <Alert severity="info">{t`This saved entry is inactive. Its Device settings do not authorize device access.`}</Alert>
                   )}
                   {summary && <p role="status">{summary.busy ? t`Busy · ${busyDetail}` : summary.detail || t`Available`}</p>}
-                  <TextField
-                    select
-                    fullWidth
-                    label={t`Default Tape format`}
-                    // An unset format means Tar, so it shows as Tar rather than as a separate entry.
-                    value={format}
-                    disabled={disabled}
-                    helperText={noLtfs ? ltfsUnsupportedReason() : undefined}
-                    onChange={(event) => change({ ...tape, defaultFormat: event.target.value })}
-                  >
-                    {(!noLtfs || format === "ltfs_v1") && <MenuItem value="ltfs_v1">{noLtfs ? t`LTFS · unsupported` : "LTFS"}</MenuItem>}
-                    <MenuItem value="tar_pax_v1">{t`Tar`}</MenuItem>
-                    {!isWritableTapeFormat(format) && <MenuItem value={format}>{unsupportedLabel(format)}</MenuItem>}
-                  </TextField>
-                  {!isWritableTapeFormat(format) && (
-                    <Alert severity="warning">{noLtfs ? t`Choose Tar before using this default.` : t`Choose LTFS or Tar before using this default.`}</Alert>
+                  {disc && (
+                    <SettingsField
+                      label={t`Read back after burning`}
+                      description={t`Reads every burned file back and keeps only matching files before the Disc is created. A burn can change this for itself.`}
+                      control={<Checkbox checked={readBack} disabled={disabled} onChange={(_, readBack) => changeDisc({ ...discSettings, readBack })} />}
+                    />
                   )}
-                  {noLtfs && format === "ltfs_v1" && <Alert severity="warning">{t`Choose Tar before using this default.`}</Alert>}
-                  {format === "ltfs_v1" && <Alert severity="info">{t`Tar settings are inactive for LTFS.`}</Alert>}
-                  <Alert severity="info">
-                    {t`The configured Encrypt script handles encryption; FORMAT generates a key.`}
-                    {report?.report.oneofKind === "tape" &&
-                      report.report.tape.encryptionEnabled !== undefined &&
-                      " " + (report.report.tape.encryptionEnabled ? t`Last device details: encryption on.` : t`Last device details: encryption off.`)}
-                  </Alert>
-                  <TextField
-                    select
-                    fullWidth
-                    label={t`Read order`}
-                    value={tape.readOrder === TapeReadOrder.UNSPECIFIED ? TapeReadOrder.LOGICAL : tape.readOrder}
-                    disabled={disabled}
-                    error={!!readOrderError(tape.readOrder)}
-                    helperText={
-                      readOrderError(tape.readOrder) || t`Auto plans the selection when positions and costs apply; otherwise it reads in logical order.`
-                    }
-                    onChange={(event) => change({ ...tape, readOrder: Number(event.target.value) })}
-                  >
-                    <MenuItem value={TapeReadOrder.LOGICAL}>{t`Logical`}</MenuItem>
-                    <MenuItem value={TapeReadOrder.AUTO}>{t`Auto`}</MenuItem>
-                    {readOrderError(tape.readOrder) && <MenuItem value={tape.readOrder}>{unsupportedLabel(String(tape.readOrder))}</MenuItem>}
-                  </TextField>
+                  {!disc && (
+                    <>
+                      <TextField
+                        select
+                        fullWidth
+                        label={t`Default Tape format`}
+                        // An unset format means Tar, so it shows as Tar rather than as a separate entry.
+                        value={format}
+                        disabled={disabled}
+                        helperText={noLtfs ? ltfsUnsupportedReason() : undefined}
+                        onChange={(event) => change({ ...tape, defaultFormat: event.target.value })}
+                      >
+                        {(!noLtfs || format === "ltfs_v1") && <MenuItem value="ltfs_v1">{noLtfs ? t`LTFS · unsupported` : "LTFS"}</MenuItem>}
+                        <MenuItem value="tar_pax_v1">{t`Tar`}</MenuItem>
+                        {!isWritableTapeFormat(format) && <MenuItem value={format}>{unsupportedLabel(format)}</MenuItem>}
+                      </TextField>
+                      {!isWritableTapeFormat(format) && (
+                        <Alert severity="warning">{noLtfs ? t`Choose Tar before using this default.` : t`Choose LTFS or Tar before using this default.`}</Alert>
+                      )}
+                      {noLtfs && format === "ltfs_v1" && <Alert severity="warning">{t`Choose Tar before using this default.`}</Alert>}
+                      {format === "ltfs_v1" && <Alert severity="info">{t`Tar settings are inactive for LTFS.`}</Alert>}
+                      <Alert severity="info">
+                        {t`The configured Encrypt script handles encryption; FORMAT generates a key.`}
+                        {report?.report.oneofKind === "tape" &&
+                          report.report.tape.encryptionEnabled !== undefined &&
+                          " " + (report.report.tape.encryptionEnabled ? t`Last device details: encryption on.` : t`Last device details: encryption off.`)}
+                      </Alert>
+                      <TextField
+                        select
+                        fullWidth
+                        label={t`Read order`}
+                        value={tape.readOrder === TapeReadOrder.UNSPECIFIED ? TapeReadOrder.LOGICAL : tape.readOrder}
+                        disabled={disabled}
+                        error={!!readOrderError(tape.readOrder)}
+                        helperText={
+                          readOrderError(tape.readOrder) || t`Auto plans the selection when positions and costs apply; otherwise it reads in logical order.`
+                        }
+                        onChange={(event) => change({ ...tape, readOrder: Number(event.target.value) })}
+                      >
+                        <MenuItem value={TapeReadOrder.LOGICAL}>{t`Logical`}</MenuItem>
+                        <MenuItem value={TapeReadOrder.AUTO}>{t`Auto`}</MenuItem>
+                        {readOrderError(tape.readOrder) && <MenuItem value={tape.readOrder}>{unsupportedLabel(String(tape.readOrder))}</MenuItem>}
+                      </TextField>
+                    </>
+                  )}
                 </>
               )}
             </SettingsSection>
-            {device && (
+            {device && !disc && (
               <SettingsSection
                 title={t`Advanced`}
                 collapsible
-                hasError={
-                  !!(validateTarWriteOptions(options) || capacityPollError(tape.capacityPollIntervalSeconds) || readPlanningError(tape.readPlanningSeconds))
-                }
+                hasError={!!(validateTarFormat(options) || capacityPollError(tape.capacityPollIntervalSeconds) || readPlanningError(tape.readPlanningSeconds))}
                 description={advancedSummary}
               >
-                <TarWriteOptionsFields value={options} disabled={disabled} onChange={(tarWriteOptions) => change({ ...tape, tarWriteOptions })} />
+                <TarFormatFields value={options} disabled={disabled} onChange={(tarFormat) => change({ ...tape, tarFormat })} />
                 <TextField
                   fullWidth
                   size="small"
@@ -268,7 +289,22 @@ export const DeviceSettingsBrowser = () => {
                 />
               </SettingsSection>
             )}
-            {device && (
+            {device && !disc && (
+              <SettingsSection
+                title={t`Compression`}
+                description={t`A field you have not changed uses its built-in value.`}
+                collapsible
+                hasError={!!compressionError(tape.compression)}
+              >
+                <DeviceCompressionFields
+                  value={tape.compression}
+                  builtin={editor.draft.builtinCompression}
+                  disabled={disabled}
+                  onChange={(compression) => change({ ...tape, compression })}
+                />
+              </SettingsSection>
+            )}
+            {device && !disc && (
               <>
                 <SettingsSection title={t`Read parameters`} collapsible hasError={invalidParameters || !!validateTapeReadParameterSets(tape.readParameters)}>
                   <ReadParametersEditor

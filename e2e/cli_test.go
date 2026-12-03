@@ -5,7 +5,6 @@ package e2e
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +19,8 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/apis"
 	"github.com/samuelncui/yatm/internal/executor"
+	"github.com/samuelncui/yatm/internal/executor/executortest"
+	"github.com/samuelncui/yatm/internal/library"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -119,6 +120,11 @@ type cliConnection struct {
 	binary    string
 	url       string
 	directory string
+	// volumes and lib are set when the server runs in this process with made-up Hard disks.
+	volumes *executortest.Volumes
+	lib     *library.Library
+	// disks maps a directory to the made-up disk whose files it holds.
+	disks map[string]string
 }
 
 func serveCLI(t *testing.T, api *apis.API, exe *executor.Executor) *cliConnection {
@@ -175,18 +181,6 @@ func decodeCLIOutput(output []byte, message proto.Message) error {
 	if reply, ok := message.(*entity.GetFileResponse); ok {
 		reply.Detail = new(entity.FilesDetail)
 		return protojson.Unmarshal(output, reply.Detail)
-	}
-	// Job logs intentionally use readable UTF-8 text instead of protobuf's base64 bytes representation.
-	if reply, ok := message.(*entity.GetJobLogResponse); ok {
-		var value struct {
-			Logs   string `json:"logs"`
-			Offset int64  `json:"offset,string"`
-		}
-		if err := json.Unmarshal(output, &value); err != nil {
-			return err
-		}
-		reply.Logs, reply.Offset = []byte(value.Logs), value.Offset
-		return nil
 	}
 	// A listing writes one message per batch, so its batches merge into the one reply a
 	// caller reads; every other command writes exactly one message.

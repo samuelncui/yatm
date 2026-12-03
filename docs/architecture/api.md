@@ -10,28 +10,34 @@ methods, and [Interface contracts](contracts.md) owns the rules shared across su
 | Service | Responsibility |
 | --- | --- |
 | [LibraryService](../../entity/library_service.proto) | Tags and Library maintenance |
-| [MediaService](../../entity/media_service.proto) | Media, inventory, Volume candidate discovery, Volume initialize/register and device discovery |
+| [MediaService](../../entity/media_service.proto) | Media, inventory and device discovery |
 | [PreviewService](../../entity/preview.proto) | Existing current-content or saved-version Preview metadata and role-bound resource URLs; independent optional-helper capabilities |
 | [JobService](../../entity/job.proto) | Common catalog, get/list, delete/cancel and logs |
 | [ArchiveJobService](../../entity/job_archive.proto) | Estimate, Create, GetCreation, WriteMedia, progress, manifest pages |
 | [RestoreJobService](../../entity/job_restore.proto) | Estimate, Create, GetCreation, RestoreMedia, progress, Media/candidate pages |
-| [FilesService](../../entity/files.proto) | Projected List, explicit Measure, basic Get, annotations, Mkdir/Move/Remove, versions, copies, single-signature duplicates, retained identical Find results with bounded rows, [Library-defined sorting](library.md#identical-file-tools) and group/member pages, Keep/Merge, inventory admission and original relocation |
-| [ScanJobService](../../entity/job_scan.proto) | Configurable source/content/result policies, GetCreation, ReadMedia, progress and paged entries |
+| [FilesService](../../entity/files.proto) | Projected List, explicit Measure, basic Get, annotations, Mkdir/Move/Remove, versions, copies, single-signature duplicates, retained identical Find results with bounded rows, [Library-defined sorting](library.md#identical-file-tools), Keep/Merge, inventory admission and original relocation |
+| [ScanJobService](../../entity/job_scan.proto) | Location/Library selections or one device as the source, content/result policies, GetCreation, Apply of a Media Scan's result, progress and paged entries |
 | [CalibrationJobService](../../entity/job_calibration.proto) | Create and run a Calibration on the cartridge loaded in the device: the data it holds, or test data written over it, progress with measured moves and fitted parameters |
 | [LocationService](../../entity/location.proto) | Register/list/get/update/delete, access summary and administrator discovery of unregistered paths |
-| [SettingsService](../../entity/settings.proto) | Typed Get/Update for General (removal confirmation and skipped advisory confirmations), Library visibility, Preview generation, Job pipeline limits and Device settings |
+| [SettingsService](../../entity/settings.proto) | Typed Get/Update for General (removal confirmation and skipped advisory confirmations), Compression extension lists, Library visibility, Preview generation, Job pipeline limits and Device settings, served from the Settings module the process composition passes to the API |
 
-Archive/Restore use typed Tape/Volume operation targets. Archive Tape FORMAT carries optional
-format/write choices; APPEND uses the registered immutable profile. Read Tape targets carry an
-optional Media hint. Restore resolves it against pending frozen candidates; Scan requires its
-configured Media. Their existing WriteMedia, RestoreMedia and ReadMedia envelopes remain the
-operation boundary, with no separate Media-selection RPC. [Interface contracts](contracts.md#tape-options-and-selection)
+Archive/Restore use typed Tape/Disc/Volume operation targets. Archive Tape FORMAT carries optional
+format/write choices; APPEND uses the registered immutable profile. Read Tape targets name only the
+drive; Restore selects the pending Tape by the loaded Tape's barcode, and a Scan names its
+device in its specification. The WriteMedia and RestoreMedia envelopes remain the Media operation
+boundary, with no separate Media-selection RPC; a Media Scan reads its device in Index and its
+Apply changes the Library. [Interface contracts](contracts.md#tape-options-and-selection)
 owns option resolution and [Jobs](jobs.md) owns attempt admission/publication.
 
-A kind's service is registered with its runner; Job listings include kind and optional target identity/name for routing and filtered history. New input browsing reads registered Location directories or administrator-authorized paths. Archive accepts Library/Location `selections`; Scan accepts those `selections` or a whole Media ID. A Scan whose selections all name one Location reports it as the primary target, including partial ranges; mixed Library/Location or multiple-Location selections have no single primary target. Job properties still index every Location actually involved.
+Restore's file and progress replies read the [Restore bundle](persistence.md#job-bundle) and add no stored field, and its Media reply
+counts the bundle's copies and takes each Media's identity from the Library, failing while a Media record is missing: a file reply's
+`sha256` and `actual_sha256` are the SHA-256 that a version-1 signature names (empty for any other signature), and the candidate page
+orders by Media and copy ID.
 
-JobService exposes no Job retry/restart operation. Job listings filter by kind, Location and Media;
-`JobFilter` has no status filter. Typed Media operations require an idle `READY` Job; the
+A kind's service is registered with its runner; Job listings include kind and an optional target name derived from the Job's own parameters and the Library; they filter by kind only. New input browsing reads registered Location directories or administrator-authorized paths. Archive accepts Library/Location `selections`; Scan accepts those `selections` or a whole Media ID. A Scan whose selections all name one Location reports it as the primary target, including partial ranges; mixed Library/Location or multiple-Location selections have no single primary target.
+
+JobService exposes no Job retry/restart operation. Job listings filter by kind only;
+`JobFilter` has no status, Location or Media filter. Typed Media operations require an idle `READY` Job; the
 [shared lifecycle](jobs.md#shared-lifecycle) owns their admission and settlement.
 
 Calibration has no `GetCreation`: its specification is only a device and one option, so a new
@@ -54,8 +60,7 @@ cannot distinguish interruption from normal EOF; download success alone does not
 The existing JSONL `end` record identifies completed snapshot records, and import rejects a missing
 end record while rolling back all changes. The CLI checks transport errors, not JSONL completeness.
 
-`JobService.GetLog` retains its raw forward byte read for CLI and evidence consumers.
-`JobService.ListLogLines` serves the browser's bidirectional log view: no cursor starts at
+`JobService.ListLogLines` is the one Job log read, serving the browser's bidirectional log view and the CLI: no cursor starts at
 the tail for older reads or the beginning for newer reads; returned byte cursors name the
 next region in either direction. Each request scans at most 1 MiB and returns at most 200
 lines, aligned to newlines when possible. A longer line is returned in marked fragments;
@@ -65,6 +70,8 @@ the bounded read is returned as context even when that fragment cannot confirm a
 match. The browser labels such fragments as unverified and continues a filtered search until
 it finds a confirmed line or reaches the boundary. An empty response may still move its cursor;
 the caller continues until the corresponding `has_older` or `has_newer` flag is false.
+The Executor owns the bounded scan and level parsing of `jobs/<id>/job.log`; the API handler
+validates the request shape and maps the result onto the response.
 
 Files.Get supplies organization, original navigation and applicable content references for explicit workflows without opening file bytes in the browser. User Ignore hides an entry from browsing, measurement and Location selection but does not prevent explicit admission. Physical mutations accept typed relative references, never shell commands or unrestricted absolute paths.
 
@@ -90,12 +97,19 @@ longer retains it.
 
 ## Device Discovery
 
-MediaService.ListDevices returns all configured Tape entries as DeviceSummary values with the
-configured device spelling, kind, busy status and detail. It reports configuration and lease state
-without issuing SCSI commands. Busy entries remain visible; Job resource admission retains its
-existing queued behavior.
+MediaService.ListDevices returns all configured Tape entries, then all configured Disc entries, then
+every Hard disk, as DeviceSummary values with the device spelling, kind (`DEVICE_KIND_TAPE`,
+`DEVICE_KIND_DISC` or `DEVICE_KIND_VOLUME`), busy status and detail. It reports configuration and lease
+state without hardware access. A Hard disk is listed only when at least one Script group is configured,
+by its `/dev/disk/by-id` path, with `capacity_bytes`, a `state` (`DEVICE_STATE_USABLE`,
+`DEVICE_STATE_MOUNTED_ELSEWHERE` or `DEVICE_STATE_CLAIMED`, the last two with the reason in `detail`) and
+`busy` while a Job or an inspection holds its lease; Tape and Disc entries leave `state` unspecified. The
+response also lists the configured `script_groups` in configuration order, with the medium `types` each is
+recommended for and whether it `can_format`. A Disc device is leased by its configured path
+(`disc:<path>`) and a Hard disk by its canonical device (`volume:<path>`); configure each drive once. Busy
+entries remain visible; Job resource admission retains its existing queued behavior.
 
-MediaService.InspectDevice accepts one configured device and returns transient passive observations.
+MediaService.InspectDevice accepts one configured Tape device and returns transient passive observations.
 Busy devices return a typed reason without hardware queries.
 The optional `prepared_read` is separately timestamped last-prepared-read information from this
 process, including Job/Media, requested/prepared order, parameter and position sources, applicability
@@ -119,11 +133,21 @@ retains separate qualification and availability.
 Permission, missing tools, no medium, clean unsupported forms, malformed responses and unknown
 ownership have distinct reasons. No capability report is saved in the Catalog. The
 [Tape device contract](tape.md#device-observation-and-raw-transport) defines physical access and cleanup.
-InspectDevice supplies no write recommendations. The existing MediaService.Inspect retains its
-cartridge-oriented LTFS/Volume behavior. Tar label validation occurs under the operation lease.
+InspectDevice supplies no write recommendations. MediaService.Inspect takes a `kind` and a `device`: a
+configured Tape or Disc device, or a Hard disk's `/dev/disk/by-id` path as ListDevices returns it. It takes
+the device's non-waiting lease (a busy device is an error) and identifies the loaded medium once with the
+kind's identification script, never mounting, ejecting or writing, and never creating Media. The reply's
+`identity` is the Tape barcode, or the Disc's or Volume's filesystem UUID; an optional request `identity`
+is a Tape's fallback when the script reports none. `profile` holds what identification reported (type,
+serial number, label), and when a record with that identity exists, `media` with its file count and
+last-written time. A medium with no identity, such as a disc without a filesystem UUID or a blank Hard
+disk, returns its profile with an empty identity and no Media. For a Hard disk, Inspect refuses a disk that
+is not usable, with its detail, checks it under the lease, and names in `recommended_script_group` the
+first Script group whose types list the profile's type, empty when none does. For a Hard disk it also returns `signatures`, the existing filesystems, partition tables and member data (type, UUID, label, offset) on the disk and its partitions as `wipefs --no-act` reports them, which a FORMAT would erase. An empty drive, an
+unconfigured device and read failures are errors. Tar tail verification occurs under the operation lease.
 An optional `write_target` asks about one tar Archive write on the inspected device. The reply
-then answers with `resolved_tar_options`, the options the attempt would use after the
-[Tape option resolution](contracts.md#tape-options-and-selection), and with `writable` and, when false, `write_detail`. The answer comes from the
+then answers with `writable` and, when false, `write_detail`, after the
+[Tape option resolution](contracts.md#tape-options-and-selection). The answer comes from the
 attempt's own resolution and Media checks (FORMAT needs an unregistered barcode, APPEND an
 available registered tar profile that explicit options match) plus known physical blockers: busy,
 write protection, or a device reason other than an optional diagnostic (unsupported, malformed or
@@ -137,6 +161,9 @@ Library JSONL backups carry the locators. There is no separate recovery export.
 Device Settings also carries the optional tar capacity-polling interval. The admitted Device
 snapshot owns its effective value for both FORMAT and APPEND; the [tar capacity admission contract](tape.md#tar-capacity-admission)
 owns its defaults, query-failure handling and confirmed-WRITE accounting.
+A Disc device's entry holds `DiscDeviceSettings.read_back` (absent is on); `ArchiveMediaTarget.read_back`
+is required: the form and the CLI copy the device's value, the user may change it for one burn,
+and a target without it is rejected before the Disc device is acquired.
 The repeated `TapeDeviceSettings.read_parameters` uses this same replacement and snapshot path.
 It holds at most one set per recorded density code; each set names its `applies_to.density_code`
 and optionally a `drive_serial`, and contains nominal geometry, nonnegative positioning terms,
@@ -157,8 +184,27 @@ serial and its built-in source reference; they are the values read preparation u
 of that density without an applicable configured set. Get and Update return them; Update ignores
 and never stores a supplied copy, so replacing the group with an earlier reply is accepted.
 There is no measurement RPC, registry, cartridge-position table or new tar metadata.
+`TapeDeviceSettings.compression` holds one write's `CompressionOptions` (`enabled`, `algorithm`,
+`level`, `workers`); an absent field uses the built-in value. The algorithm is a string, `zstd` or `lz4`,
+the same names a copy's storage metadata and ACP's encoder use. Validation rejects any other algorithm
+name, an unspecified or unknown level and workers outside 1 to 256; a Disc entry has no such field. The read-only
+`DeviceSettings.builtin_compression` has every field set (off, `zstd`, Default, and
+`runtime.GOMAXPROCS(0)` clamped to 1 to 256) and follows the `builtin_read_parameters` rule: Get and
+Update return it and Update ignores and never stores a supplied copy.
+`entity.MergeCompressionOptions` layers a device's choice over the built-in one into concrete options, and
+`compression.ParseAlgorithm` is the one check of an algorithm name and `compression.LevelOf` maps the wire
+level enum to the codec's level (`entity` does not import the codec).
 The same Device group carries optional `read_planning_seconds` (omitted means 300; explicit values must be
 positive). Settings Update replaces the stored Device settings.
+
+The Compression group (`SETTINGS_GROUP_COMPRESSION`) holds two optional extension lists for every
+write, `excluded_extensions` and `only_extensions`. Each extension is nonempty, at most 255 bytes, and has no `.`, `/`, NUL or
+whitespace; Update stores it lowercase and rejects a case-insensitive duplicate within a list, while an
+extension may appear in both lists. An absent list uses its built-in value (the built-in excluded
+extensions, and an empty only list); a present empty list is explicit. The read-only
+`builtin_excluded_extensions` follows the `builtin_read_parameters` rule: Get and Update return it and
+Update ignores and never stores a supplied copy. `settings.EffectiveExtensions` resolves a value's lists
+for a write.
 
 ## Browser Endpoint Addresses
 
@@ -186,13 +232,20 @@ a persisted directory, and a missing ID returns NotFound rather than an empty
 directory. Read commands accept that ID without relaxing mutation validation.
 
 **One operation layer serves both sources.** A Library directory and a live Location are
-two implementations of one interface, whose methods carry the `FilesService` operation
-names and meanings (list, get, measure, mkdir, move, remove, update metadata). Service
-handlers bind a request to one implementation, ask it for exactly the fact groups the
+two implementations of one `Source` interface that lists, searches and reads with
+the `FilesService` meanings; the file operation engine in `internal/files` carries out
+the mutations (mkdir, move, remove). Service handlers bind a request to one implementation, ask it for exactly the fact groups the
 request asked for, and project the result; they do not branch on which source a request
 came from, and neither does the client. Where the two differ is the implementation's
 business: on a Location a move changes disk entries, while on the Library it changes logical
 organization without moving the physical original.
+
+**A listing offers what admission accepts.** Each source has one operations function, next to the
+admission that enforces it. `FilesEntry.operations` is its result for the entry, and a request is
+accepted only for an operation the entry offers. Inside a Location's `.trash` an entry offers only Move. Inside the Library Trash it offers Move and
+Delete, and the Delete is accepted only with `permanent`. Neither Trash accepts a new directory or a
+moved entry. The server decides what lies inside Library Trash by ancestry from the Trash record, not by
+path spelling, and reports the result as `FilesEntry.in_library_trash` whenever the reply computed places (operations, navigation or full paths); it is absent otherwise and for Location entries. The web interface marks rows as Library Trash from that field alone, and the server refuses a plain Remove of them either way.
 
 **A listing is enumerated once and projected one batch at a time.** `List` is a server
 stream whose batches are work units, not just transport slices: the source enumerates the

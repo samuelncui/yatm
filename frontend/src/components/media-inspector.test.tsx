@@ -1,12 +1,13 @@
 import { MediaInspectResult } from "./media-inspect";
 import { InspectMediaResponse } from "@/entity";
 import { contentTime } from "./content-status";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { beforeEach, expect, it, vi } from "vitest";
-import { Media, MediaAccess, MediaKind, Position, PositionHealth, PreviewAvailability, VolumeType, TapeRecordMode } from "@/entity";
+import { Media, MediaAccess, MediaKind, Position, PositionHealth, PreviewAvailability } from "@/entity";
 import { formatFilesize } from "@/tools";
 import { MediaInspector } from "./media-inspector";
+import { tapeProfile } from "@/test/media-profile";
 
 const { copies, mediaList, preview } = vi.hoisted(() => ({ copies: vi.fn(), mediaList: vi.fn(), preview: vi.fn() }));
 vi.mock("@/api", async (original) => ({
@@ -38,14 +39,14 @@ const media = Media.create({
   identity: "2ff9fb24-83d9-4a39-a32b-6434bb66d902",
   name: "Archive HDD",
   capabilities: { read: MediaAccess.CONCURRENT_RANDOM, write: MediaAccess.RANDOM },
-  profile: { kind: { oneofKind: "volume", volume: { serialNumber: "REVIEW-HDD-001", type: VolumeType.HM_SMR } } },
+  profile: { kind: { oneofKind: "volume", volume: { sequentialWrite: true } }, type: "HM-SMR", serialNumber: "REVIEW-HDD-001" },
   createdAtNs: 1789910806000000000n,
   capacityBytes: 2199023255552n,
   writtenBytes: 9562n,
-  mounted: true,
-  filesystemAvailableBytes: 68912308224n,
 });
 const mediaRow = { id: "3", name: "Archive HDD", isDir: true, isMedia: true as const, media };
+/** The value beside one fact label in the Position summary. */
+const fact = (label: string) => screen.getByText(label, { selector: "dt" }).nextElementSibling;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -62,16 +63,41 @@ it("details one Position from the row the list already has", async () => {
   expect(screen.getByTitle("photo.jpg")).toBeInTheDocument();
   expect(screen.getByText("Archive HDD · Volume")).toBeInTheDocument();
   expect(screen.getByText("Camera A/photo.jpg")).toBeInTheDocument();
-  expect(screen.getByText("942 B")).toBeInTheDocument();
+  expect(fact("Size")).toHaveTextContent("942 B");
+  // A copy that records no stored size occupies its size on Media.
+  expect(fact("Size on Media")).toHaveTextContent("942 B");
   expect(screen.getByText("644")).toBeInTheDocument();
   expect(screen.getByText("Modified")).toBeInTheDocument();
   expect(screen.getByText("Written")).toBeInTheDocument();
-  expect(screen.getAllByText(/Last check passed/).length).toBeGreaterThan(0);
+  expect(screen.getAllByText(/Healthy/).length).toBeGreaterThan(0);
   expect(screen.getByRole("link", { name: "Check results" })).toHaveAttribute("href", "/jobs/12");
   // The content-addressed reads use the Signature the Position records, with no File identity.
   expect(preview).toHaveBeenCalledWith({ signature }, { abort: expect.any(AbortSignal) });
   await waitFor(() => expect(copies).toHaveBeenCalledWith({ signature, afterId: 0n, limit: 20 }));
   expect(await screen.findByRole("region", { name: "Archived copies" })).toBeInTheDocument();
+});
+
+it("shows the stored size of a compressed copy as its Size on Media", () => {
+  const compressed = Position.create({ ...position, storedSizeBytes: 300n });
+  render(<MediaInspector selection={{ ...positionRow, position: compressed }} media={mediaRow} />, { wrapper: MemoryRouter });
+  expect(fact("Size")).toHaveTextContent("942 B");
+  expect(fact("Size on Media")).toHaveTextContent("300 B");
+});
+
+it("shows a Disc's filesystem label among its profile facts", () => {
+  const disc = {
+    ...mediaRow,
+    media: Media.create({
+      id: 4n,
+      kind: MediaKind.DISC,
+      identity: "2026-11-24-10-11-12-34",
+      name: "D000004",
+      profile: { kind: { oneofKind: "disc", disc: {} }, label: "D000004" },
+    }),
+  };
+  render(<MediaInspector selection={{ ...disc, id: "4", name: "D000004" }} />, { wrapper: MemoryRouter });
+
+  expect(screen.getByText("Filesystem label", { selector: "dt" }).nextElementSibling).toHaveTextContent("D000004");
 });
 
 it("details the selected Media", () => {
@@ -82,9 +108,12 @@ it("details the selected Media", () => {
   expect(screen.getByTitle("Archive HDD")).toBeInTheDocument();
   expect(screen.getByText("2ff9fb24-83d9-4a39-a32b-6434bb66d902")).toBeInTheDocument();
   expect(screen.getByText("REVIEW-HDD-001")).toBeInTheDocument();
-  expect(screen.getByText("HM-SMR")).toBeInTheDocument();
+  // The stored profile type sits in Technical details beside the serial number.
+  expect(within(container.querySelector(".file-detail-technical") as HTMLElement).getByText("Type", { selector: "dt" }).nextElementSibling).toHaveTextContent(
+    "HM-SMR",
+  );
   expect(screen.getByText("concurrent random read · random write")).toBeInTheDocument();
-  expect(screen.getAllByText("Online").length).toBeGreaterThan(0);
+  expect(screen.getAllByText("Restore required").length).toBeGreaterThan(0);
   expect(screen.getByText(formatFilesize(media.capacityBytes))).toBeInTheDocument();
   expect(screen.getByText(formatFilesize(media.writtenBytes))).toBeInTheDocument();
   // A Media has no content of its own, so nothing asks for a Preview or copies.
@@ -110,7 +139,7 @@ it("renders ns Media dates and distinguishes an optional epoch write from an abs
 it("preserves zero sentinels for unrecorded Position times", () => {
   const unchecked = Position.create({ ...position, mtimeNs: 0n, writtenAtNs: 0n, checkedAtNs: 0n });
   render(<MediaInspector selection={{ ...positionRow, position: unchecked }} media={mediaRow} />, { wrapper: MemoryRouter });
-  expect(screen.getByText(/Not checked/)).toBeInTheDocument();
+  expect(screen.queryByText(/Checked/)).not.toBeInTheDocument();
   expect(screen.getAllByText("Date unknown")).toHaveLength(2);
 });
 
@@ -137,10 +166,9 @@ it("states that a Position without a Signature cannot match its copies", () => {
 });
 
 it.each([
-  { saved: false, encryptionAlgorithm: undefined, label: "Off" },
-  { saved: true, encryptionAlgorithm: "AES-256-GCM-128", label: "AES-256-GCM-128" },
-  { saved: true, encryptionAlgorithm: undefined, label: "Configured · algorithm not recorded" },
-])("shows stored Tape encryption as $label without extra reads", ({ saved, encryptionAlgorithm, label }) => {
+  { saved: false, label: "Off" },
+  { saved: true, label: "On" },
+])("shows stored Tape encryption as $label without extra reads", ({ saved, label }) => {
   const selected = Media.create({
     id: 8n,
     encryptionKeySaved: saved,
@@ -150,17 +178,7 @@ it.each([
     profile: {
       kind: {
         oneofKind: "tape",
-        tape: {
-          format: "tar_pax_v1",
-          encryption: "",
-          serialNumber: "",
-          tar: {
-            initializationId: "initialized-cartridge",
-            recordMode: TapeRecordMode.VARIABLE,
-            recordBytes: 262144,
-            encryptionAlgorithm,
-          },
-        },
+        tape: tapeProfile("tar_pax_v1"),
       },
     },
   });

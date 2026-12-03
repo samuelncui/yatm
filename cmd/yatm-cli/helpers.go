@@ -101,25 +101,20 @@ func (o jobResultPageOptions) pageLimit() int32 {
 	return *o.Limit
 }
 
-// mediaKinds maps --kind values, which the flag parser restricts to tape and volume.
+// mediaKinds maps --kind values, which the flag parser restricts to tape, volume and disc.
 func mediaKinds(values []string) []entity.MediaKind {
 	result := make([]entity.MediaKind, 0, len(values))
 	for _, value := range values {
 		kind := entity.MediaKind_MEDIA_KIND_TAPE
-		if value == "volume" {
+		switch value {
+		case "volume":
 			kind = entity.MediaKind_MEDIA_KIND_VOLUME
+		case "disc":
+			kind = entity.MediaKind_MEDIA_KIND_DISC
 		}
 		result = append(result, kind)
 	}
 	return result
-}
-
-// volumeType maps --type, which the flag parser restricts to hdd and hm-smr.
-func volumeType(value string) entity.VolumeType {
-	if value == "hm-smr" {
-		return entity.VolumeType_VOLUME_TYPE_HM_SMR
-	}
-	return entity.VolumeType_VOLUME_TYPE_HDD
 }
 
 func parseCopyStatuses(values []string) ([]entity.CopyStatus, error) {

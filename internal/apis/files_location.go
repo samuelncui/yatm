@@ -9,6 +9,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
+	"github.com/samuelncui/yatm/internal/files"
 	"github.com/samuelncui/yatm/internal/library"
 )
 
@@ -66,16 +67,7 @@ func locationDirectoryError(row executor.LocationDirectoryEntry) *entity.FilesEn
 func basicLocationEntry(live *entity.LocationEntry, projection filesProjection) *entity.FilesEntry {
 	entry := &entity.FilesEntry{Reference: &entity.FileOperationRef{Target: &entity.FileOperationRef_Location{Location: live.Reference}}, Name: path.Base(live.Path), Path: live.Path}
 	mode := os.FileMode(live.Reference.GetFacts().GetMode())
-	switch {
-	case mode.IsDir():
-		entry.Kind = entity.EntryKind_ENTRY_KIND_DIRECTORY
-	case mode.IsRegular():
-		entry.Kind = entity.EntryKind_ENTRY_KIND_FILE
-	case mode&os.ModeSymlink != 0:
-		entry.Kind = entity.EntryKind_ENTRY_KIND_LINK
-	default:
-		entry.Kind = entity.EntryKind_ENTRY_KIND_OTHER
-	}
+	entry.Kind = files.LocationEntryKind(mode)
 	if projection[entity.FilesInclude_FILES_INCLUDE_ATTRIBUTES] {
 		mtime := live.Reference.Facts.MtimeNs
 		entry.MtimeNs = &mtime
@@ -85,35 +77,12 @@ func basicLocationEntry(live *entity.LocationEntry, projection filesProjection) 
 		}
 	}
 	if projection[entity.FilesInclude_FILES_INCLUDE_OPERATIONS] {
-		entry.Operations = locationOperations(live.Path, entry.Kind)
+		entry.Operations = files.LocationOperations(live.Path, entry.Kind)
 	}
 	if projection[entity.FilesInclude_FILES_INCLUDE_STATUS] && mode.IsRegular() {
 		entry.Status = &entity.FilesStatus{Original: entity.OriginalAvailability_ORIGINAL_AVAILABILITY_PRESENT, Archive: entity.FilesArchive_FILES_ARCHIVE_UNSPECIFIED, Current: entity.FilesCoverage_FILES_COVERAGE_UNSPECIFIED}
 	}
 	return entry
-}
-
-func locationOperations(relative string, kind entity.EntryKind) []entity.FileOperationKind {
-	if library.IsLocationTrashPath(relative) {
-		if library.IsLocationTrashContent(relative) {
-			return []entity.FileOperationKind{entity.FileOperationKind_FILE_OPERATION_KIND_MOVE}
-		}
-		return nil
-	}
-	var operations []entity.FileOperationKind
-	if relative != "" {
-		operations = append(operations, entity.FileOperationKind_FILE_OPERATION_KIND_MOVE, entity.FileOperationKind_FILE_OPERATION_KIND_REMOVE)
-	}
-	if kind == entity.EntryKind_ENTRY_KIND_DIRECTORY {
-		operations = append(operations, entity.FileOperationKind_FILE_OPERATION_KIND_MKDIR)
-	}
-	if kind == entity.EntryKind_ENTRY_KIND_DIRECTORY || kind == entity.EntryKind_ENTRY_KIND_FILE {
-		operations = append(operations, entity.FileOperationKind_FILE_OPERATION_KIND_SCAN, entity.FileOperationKind_FILE_OPERATION_KIND_ARCHIVE, entity.FileOperationKind_FILE_OPERATION_KIND_ADMIT)
-	}
-	if kind == entity.EntryKind_ENTRY_KIND_FILE {
-		operations = append(operations, entity.FileOperationKind_FILE_OPERATION_KIND_UPDATE_METADATA)
-	}
-	return operations
 }
 
 func (s *filesService) locationEntries(ctx context.Context, live []*entity.LocationEntry, projection filesProjection) ([]*entity.FilesEntry, map[int64]*library.FileReadFacts, map[int64]*executor.FileReadObservation, error) {

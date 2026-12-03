@@ -40,8 +40,8 @@ func contentEntries(t *testing.T, r *runner, locationID int64, contents ...strin
 		require.NoError(t, os.WriteFile(filename, []byte(content), 0o644))
 		info, err := os.Stat(filename)
 		require.NoError(t, err)
-		entry := &Entry{LocationID: locationID, Path: name, SourcePath: filename,
-			Size: info.Size(), Mode: uint32(info.Mode()), MtimeNS: info.ModTime().UnixNano(), NeedsHash: true}
+		entry := &Entry{LocationID: locationID, Path: name, ObservedSize: info.Size(), ObservedUnread: true,
+			ObservedDetail: &entity.ScanObservedDetail{SourcePath: filename, Mode: uint32(info.Mode()), MtimeNs: info.ModTime().UnixNano()}}
 		require.NoError(t, r.db.Create(entry).Error)
 		entries = append(entries, entry)
 	}
@@ -52,12 +52,12 @@ func contentEntries(t *testing.T, r *runner, locationID int64, contents ...strin
 // the entry's own ACP item, which is what the results callback asserts Result.Job back to.
 func completedResult(t *testing.T, entry *Entry) acp.Result {
 	t.Helper()
-	content, err := os.ReadFile(entry.SourcePath)
+	content, err := os.ReadFile(entry.ObservedDetail.GetSourcePath())
 	require.NoError(t, err)
-	info, err := os.Stat(entry.SourcePath)
+	info, err := os.Stat(entry.ObservedDetail.GetSourcePath())
 	require.NoError(t, err)
 	hash := sha256.Sum256(content)
-	return acp.Result{Job: &contentItem{Entry: entry}, Size: info.Size(), Mode: info.Mode(),
+	return acp.Result{Job: boundItem(entry), Size: info.Size(), Mode: info.Mode(),
 		ModTime: info.ModTime(), SHA256: hash[:]}
 }
 
@@ -135,16 +135,13 @@ func recordStatements(t *testing.T, db *gorm.DB) *statementRecorder {
 	return recorder
 }
 
-func TestContentHashPolicyFollowsPhaseAndResultPolicy(t *testing.T) {
-	// One ACP policy value expresses each combination of Scan signature and result policy.
+func TestContentHashPolicyFollowsSignaturePolicyAndSession(t *testing.T) {
+	// One ACP policy value expresses each combination of Scan signature policy and source.
+	const uuid = "11111111-1111-1111-1111-111111111111"
 	location := &entity.ScanJobSpec{Selections: scanLocationSelections(1), SignaturePolicy: entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FILL_MISSING,
 		ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_ORIGINALS}
-	media := &entity.ScanJobSpec{MediaId: 1, SignaturePolicy: entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FILL_MISSING,
-		ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_INVENTORY}
-	verify := &entity.ScanJobSpec{MediaId: 1, SignaturePolicy: entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ,
-		ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES}
-	forced := &entity.ScanJobSpec{MediaId: 1, SignaturePolicy: entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ,
-		ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_INVENTORY}
+	media := volumeScanSpec(uuid, entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FILL_MISSING)
+	forced := volumeScanSpec(uuid, entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ)
 	for _, tc := range []struct {
 		name    string
 		spec    *entity.ScanJobSpec
@@ -152,18 +149,22 @@ func TestContentHashPolicyFollowsPhaseAndResultPolicy(t *testing.T) {
 		want    acp.HashPolicy
 	}{
 		{"Location observes its own content and refreshes the cache", location, nil, acp.HashReadRefresh},
-		{"Location verification reads real content", verify, nil, acp.HashRead},
-		{"Media fill-missing reuses the cache", media, &sequentialCheckSession{checkSession{}}, acp.HashCachedOrReadRefresh},
-		{"Media verification never reuses a stored hash", verify, &sequentialCheckSession{checkSession{}}, acp.HashRead},
-		{"Forced Media read cannot reuse a stored hash", forced, &sequentialCheckSession{checkSession{}}, acp.HashReadRefresh},
+		{"Media fill-missing reuses the cache", media, &checkSession{}, acp.HashCachedOrReadRefresh},
+		{"Forced Media read cannot reuse a stored hash", forced, &checkSession{}, acp.HashReadRefresh},
 		{"Location without signature cache writes reads only", noCache(location), nil, acp.HashRead},
 		{"Location with an explicit signature cache choice refreshes", withCache(location), nil, acp.HashReadRefresh},
-		{"Media fill-missing without signature cache reuses without refreshing", noCache(media), &sequentialCheckSession{checkSession{}}, acp.HashCachedOrRead},
-		{"Forced Media read without signature cache reads only", noCache(forced), &sequentialCheckSession{checkSession{}}, acp.HashRead},
-		{"Verification ignores the signature cache choice", withCache(verify), nil, acp.HashRead},
+		{"Media fill-missing without signature cache reuses without refreshing", noCache(media), &checkSession{}, acp.HashCachedOrRead},
+		{"Forced Media read without signature cache reads only", noCache(forced), &checkSession{}, acp.HashRead},
+		{"Media without a signature cache are read completely", media, &sequentialCheckSession{checkSession{}}, acp.HashRead},
+		{"Media without a signature cache are never given one", withCache(forced), &sequentialCheckSession{checkSession{}}, acp.HashRead},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, contentHashPolicy(frozenLimits(&Config{Spec: tc.spec}), tc.session))
+			config := frozenLimits(&Config{Spec: tc.spec})
+			source := locationSource(config)
+			if tc.session != nil {
+				source = (&runner{}).mediaSource(config, tc.session)
+			}
+			require.Equal(t, tc.want, source.hash)
 		})
 	}
 }
@@ -186,13 +187,13 @@ func TestContentKnownOnlyNeverReadsContent(t *testing.T) {
 	entry := contentEntries(t, r, 1, "content")[0]
 	config := frozenLimits(&Config{Spec: &entity.ScanJobSpec{Selections: scanLocationSelections(1), SignaturePolicy: entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY,
 		ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_REPORT_ONLY}})
-	require.NoError(t, r.readContent(testAttemptContext(context.Background()), config, &Scope{LocationID: 1}, nil, nil, nil))
+	require.NoError(t, r.readContent(testAttemptContext(context.Background()), config, &Scope{LocationID: 1}, locationSource(config), nil))
 
 	var stored Entry
 	require.NoError(t, r.db.First(&stored, entry.ID).Error)
-	require.True(t, stored.NeedsHash)
-	require.Empty(t, stored.SHA256)
-	require.Equal(t, entity.ScanFinding_SCAN_FINDING_NOT_CHECKED, stored.Finding)
+	require.True(t, stored.ObservedUnread)
+	require.Empty(t, signatureHash(stored.ObservedSignature))
+	require.Equal(t, entity.ScanFinding_SCAN_FINDING_NOT_CHECKED, stored.MatchedFinding)
 }
 
 func TestContentReadsTheStoredSourcePath(t *testing.T) {
@@ -200,16 +201,15 @@ func TestContentReadsTheStoredSourcePath(t *testing.T) {
 	r := newProgressRunner(t)
 	entry := contentEntries(t, r, 0, "stored content")[0]
 	session := &countingSourceSession{checkSession: checkSession{root: t.TempDir()}}
-	config := frozenLimits(&Config{Spec: &entity.ScanJobSpec{MediaId: 1, SignaturePolicy: entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ,
-		ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_INVENTORY}})
-	require.NoError(t, r.readContent(testAttemptContext(context.Background()), config, &Scope{}, nil, session, nil))
+	config := frozenLimits(&Config{Spec: volumeScanSpec("11111111-1111-1111-1111-111111111111", entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ)})
+	require.NoError(t, r.readContent(testAttemptContext(context.Background()), config, &Scope{}, r.mediaSource(config, session), nil))
 	require.Zero(t, session.resolutions, "the stored path is authoritative")
 
 	var stored Entry
 	require.NoError(t, r.db.First(&stored, entry.ID).Error)
-	require.False(t, stored.NeedsHash)
+	require.False(t, stored.ObservedUnread)
 	expected := sha256.Sum256([]byte("stored content"))
-	require.Equal(t, expected[:], stored.SHA256)
+	require.Equal(t, expected[:], signatureHash(stored.ObservedSignature))
 }
 
 type countingSourceSession struct {
@@ -230,7 +230,7 @@ func TestContentFlushPersistsBatchedStatements(t *testing.T) {
 	recorder := recordStatements(t, r.db)
 	config := flushLimits(8, 2, 60000)
 	ctx := executor.WithJobExecutionSettings(context.Background(), flushSettings(8, 2, 60000))
-	require.NoError(t, r.readContent(ctx, config, &Scope{LocationID: 1}, nil, nil, nil))
+	require.NoError(t, r.readContent(ctx, config, &Scope{LocationID: 1}, locationSource(config), nil))
 
 	// The shared writer persists one statement per batch, and one batch carries at most two rows.
 	require.GreaterOrEqual(t, recorder.createCount(), (len(entries)+1)/2, "results are batched")
@@ -248,8 +248,8 @@ func TestContentFlushPersistsBatchedStatements(t *testing.T) {
 	require.NoError(t, r.db.Order("id").Find(&stored).Error)
 	require.Len(t, stored, len(entries))
 	for _, row := range stored {
-		require.False(t, row.NeedsHash)
-		require.Len(t, row.SHA256, sha256.Size)
+		require.False(t, row.ObservedUnread)
+		require.Len(t, signatureHash(row.ObservedSignature), sha256.Size)
 	}
 }
 
@@ -280,7 +280,7 @@ func TestContentResultsFollowTheACPFlushInterval(t *testing.T) {
 	)
 	require.NoError(t, err)
 	engine := openContentRun(context.Background(), t, r, stream)
-	require.NoError(t, engine.Submit(&contentItem{Entry: entry}))
+	require.NoError(t, engine.Submit(boundItem(entry)))
 
 	// The run is still open: only the interval can deliver this result.
 	require.Eventually(t, func() bool { return recorder.createCount() == 1 }, 5*time.Second, 5*time.Millisecond)
@@ -328,7 +328,7 @@ func TestContentCallbackOnlyEnqueuesAcceptedResults(t *testing.T) {
 	require.NoError(t, r.db.Order("id").Find(&stored).Error)
 	require.Len(t, stored, len(entries))
 	for _, row := range stored {
-		require.False(t, row.NeedsHash)
+		require.False(t, row.ObservedUnread)
 	}
 }
 
@@ -340,75 +340,141 @@ func TestOriginalContentFailureIsAPerFileFinding(t *testing.T) {
 	} {
 		t.Run(policy.String(), func(t *testing.T) {
 			r := newProgressRunner(t)
-			entry := &Entry{LocationID: 1, Path: "lost", SourcePath: filepath.Join(t.TempDir(), "lost"), Size: 3, NeedsHash: true}
+			entry := &Entry{LocationID: 1, Path: "lost", ObservedDetail: &entity.ScanObservedDetail{SourcePath: filepath.Join(t.TempDir(), "lost")}, ObservedSize: 3, ObservedUnread: true}
 			require.NoError(t, r.db.Create(entry).Error)
 			config := frozenLimits(&Config{Spec: &entity.ScanJobSpec{SignaturePolicy: entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ,
 				ResultPolicy: policy}})
-			require.NoError(t, r.readContent(testAttemptContext(context.Background()), config, &Scope{LocationID: 1}, nil, nil, nil))
+			require.NoError(t, r.readContent(testAttemptContext(context.Background()), config, &Scope{LocationID: 1}, locationSource(config), nil))
 
 			var stored Entry
 			require.NoError(t, r.db.First(&stored, entry.ID).Error)
-			require.False(t, stored.NeedsHash)
-			require.NotZero(t, stored.CheckedAtNS)
-			require.Equal(t, entity.ScanFinding_SCAN_FINDING_MISSING, stored.Finding)
-			require.Contains(t, stored.Detail, "no such file")
+			require.False(t, stored.ObservedUnread)
+			require.NotZero(t, stored.ObservedDetail.GetCheckedAtNs())
+			require.Equal(t, entity.ScanFinding_SCAN_FINDING_MISSING, stored.MatchedFinding)
+			require.Contains(t, stored.ObservedDetail.GetFailure(), "no such file")
 		})
 	}
 }
 
-func TestContentItemFailureFollowsResultPolicy(t *testing.T) {
-	// A failure the results callback receives is handed to the writer with everything else.
-	// Original files and Media verification record the finding and continue; any other Media
-	// policy reports the cause, which stops the feed exactly like a caller cancellation.
+func TestContentItemFailureIsThatFilesFinding(t *testing.T) {
+	// A failure the results callback receives is handed to the writer with everything else. A
+	// file's failure is its finding for every source and the read continues; only a lost device
+	// reports the cause, which stops the feed exactly like a caller cancellation.
 	cause := errors.New("read failed")
-	// A damaged block of an original file reads as EIO, which on Media is a device error.
+	// A damaged block reads as EIO, which cannot tell a bad sector from a lost device.
 	damaged := &fs.PathError{Op: "read", Path: "content", Err: syscall.EIO}
+	gone := &fs.PathError{Op: "read", Path: "content", Err: syscall.ENODEV}
 	for _, tc := range []struct {
 		name    string
-		policy  entity.ScanResultPolicy
+		spec    *entity.ScanJobSpec
 		session mediapkg.ReadSession
 		cause   error
 		wantErr error
 		finding entity.ScanFinding
 	}{
-		{"original file failure is recorded", entity.ScanResultPolicy_SCAN_RESULT_POLICY_REPORT_ONLY, nil, cause, nil, entity.ScanFinding_SCAN_FINDING_UNREADABLE},
-		{"original file I/O error is recorded", entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_ORIGINALS, nil, damaged, nil, entity.ScanFinding_SCAN_FINDING_UNREADABLE},
-		{"ordinary Media failure stops the scope", entity.ScanResultPolicy_SCAN_RESULT_POLICY_REPORT_ONLY, &endpointReadSession{}, cause, cause, entity.ScanFinding_SCAN_FINDING_NOT_CHECKED},
-		{"Media verification records the item failure", entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES, &endpointReadSession{}, cause, nil, entity.ScanFinding_SCAN_FINDING_UNREADABLE},
-		{"Media device I/O error stops verification", entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES, &endpointReadSession{}, damaged, syscall.EIO, entity.ScanFinding_SCAN_FINDING_NOT_CHECKED},
+		{"original file failure is recorded", contentSpec(entity.ScanResultPolicy_SCAN_RESULT_POLICY_REPORT_ONLY), nil, cause, nil, entity.ScanFinding_SCAN_FINDING_UNREADABLE},
+		{"original file I/O error is recorded", contentSpec(entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_ORIGINALS), nil, damaged, nil, entity.ScanFinding_SCAN_FINDING_UNREADABLE},
+		{"Media failure is recorded", tapeScanConfig().Spec, &endpointReadSession{}, cause, nil, entity.ScanFinding_SCAN_FINDING_UNREADABLE},
+		{"Media I/O error is the file's finding", tapeScanConfig().Spec, &endpointReadSession{}, damaged, nil, entity.ScanFinding_SCAN_FINDING_UNREADABLE},
+		{"lost device stops the Scan", tapeScanConfig().Spec, &endpointReadSession{}, gone, syscall.ENODEV, entity.ScanFinding_SCAN_FINDING_NOT_CHECKED},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newProgressRunner(t)
 			entry := contentEntries(t, r, 1, "content")[0]
-			config := flushLimits(8, 8, 1000)
-			config.Spec.ResultPolicy = tc.policy
+			config := frozenLimits(&Config{Spec: tc.spec})
 			stream, err := openTestContentStream(t, context.Background(), r, config, &Scope{LocationID: 1}, tc.session)
 			require.NoError(t, err)
 
-			// The writer may record the failure before the callback returns; Close reports it either way.
-			callbackErr := stream.onResults([]acp.Result{{Job: &contentItem{Entry: entry}, Err: tc.cause}})
-			writeErr := stream.writer.Close()
+			// The callback stops the feed on a lost device and enqueues no result for that file.
+			callbackErr := stream.onResults([]acp.Result{{Job: boundItem(entry), Err: tc.cause}})
 			if tc.wantErr == nil {
 				require.NoError(t, callbackErr)
-				require.NoError(t, writeErr)
 			} else {
-				if callbackErr != nil {
-					require.ErrorIs(t, callbackErr, tc.wantErr)
-				}
-				require.ErrorIs(t, writeErr, tc.wantErr)
-				require.ErrorIs(t, stream.onResults([]acp.Result{{Job: &contentItem{Entry: entry}, Err: tc.cause}}), tc.wantErr,
-					"a recorded failure stops the feed")
+				require.ErrorIs(t, callbackErr, tc.wantErr)
+				require.ErrorIs(t, stream.onResults([]acp.Result{{Job: boundItem(entry), Err: tc.cause}}), tc.wantErr,
+					"a lost device stops the feed")
 			}
+			require.NoError(t, stream.writer.Close())
 
 			// A recorded finding is persisted before the drain returns.
 			var stored Entry
 			require.NoError(t, r.db.First(&stored, entry.ID).Error)
-			require.Equal(t, tc.finding, stored.Finding)
+			require.Equal(t, tc.finding, stored.MatchedFinding)
 			if tc.wantErr == nil {
-				require.Equal(t, tc.cause.Error(), stored.Detail)
+				require.Equal(t, tc.cause.Error(), stored.ObservedDetail.GetFailure())
 			}
 		})
 	}
+}
+
+func TestContentReadStopsAfterConsecutiveIOFailures(t *testing.T) {
+	// Each failing file keeps its finding; the file that reaches the limit stops the feed.
+	r := newProgressRunner(t)
+	contents := make([]string, executor.ReadFailureLimit)
+	for i := range contents {
+		contents[i] = fmt.Sprintf("content-%d", i)
+	}
+	entries := contentEntries(t, r, 1, contents...)
+	require.Len(t, entries, executor.ReadFailureLimit)
+	config := tapeScanConfig()
+	stream, err := openTestContentStream(t, context.Background(), r, config, &Scope{LocationID: 1}, &endpointReadSession{})
+	require.NoError(t, err)
+	damaged := &fs.PathError{Op: "read", Path: "content", Err: syscall.EIO}
+	for i, entry := range entries {
+		item := boundItem(entry)
+		stream.failures.Issue([]acp.Item{item})
+		err := stream.onResults([]acp.Result{{Job: item, Err: damaged}})
+		if i < len(entries)-1 {
+			require.NoError(t, err, i)
+			continue
+		}
+		require.ErrorIs(t, err, executor.ErrReadFailureLimit)
+	}
+	require.NoError(t, stream.writer.Close())
+	for _, entry := range entries {
+		var stored Entry
+		require.NoError(t, r.db.First(&stored, entry.ID).Error)
+		require.Equal(t, entity.ScanFinding_SCAN_FINDING_UNREADABLE, stored.MatchedFinding)
+	}
+}
+
+func TestOriginalReadLimitLeavesUnstartedFilesUnchecked(t *testing.T) {
+	// ACP hands the callback's stop error to every accepted item it can no longer start. On original
+	// files that error is the read limit itself, which stops the scope instead of becoming a finding.
+	r := newProgressRunner(t)
+	contents := make([]string, executor.ReadFailureLimit+1)
+	for i := range contents {
+		contents[i] = fmt.Sprintf("content-%d", i)
+	}
+	entries := contentEntries(t, r, 1, contents...)
+	stream, err := openTestContentStream(t, context.Background(), r, flushLimits(8, 8, 1000), &Scope{LocationID: 1}, nil)
+	require.NoError(t, err)
+	damaged := &fs.PathError{Op: "read", Path: "content", Err: syscall.EIO}
+	for i, entry := range entries[:executor.ReadFailureLimit] {
+		item := boundItem(entry)
+		stream.failures.Issue([]acp.Item{item})
+		err := stream.onResults([]acp.Result{{Job: item, Err: damaged}})
+		if i < executor.ReadFailureLimit-1 {
+			require.NoError(t, err, i)
+		} else {
+			require.ErrorIs(t, err, executor.ErrReadFailureLimit)
+		}
+	}
+	unstarted := boundItem(entries[executor.ReadFailureLimit])
+	stream.failures.Issue([]acp.Item{unstarted})
+	_ = stream.onResults([]acp.Result{{Job: unstarted, Err: executor.ErrReadFailureLimit}})
+	require.ErrorIs(t, stream.writer.Close(), executor.ErrReadFailureLimit)
+
+	for _, entry := range entries[:executor.ReadFailureLimit] {
+		var stored Entry
+		require.NoError(t, r.db.First(&stored, entry.ID).Error)
+		require.Equal(t, entity.ScanFinding_SCAN_FINDING_UNREADABLE, stored.MatchedFinding)
+	}
+	var stored Entry
+	require.NoError(t, r.db.First(&stored, unstarted.ID).Error)
+	require.Equal(t, entity.ScanFinding_SCAN_FINDING_NOT_CHECKED, stored.MatchedFinding)
+	require.Zero(t, stored.ObservedDetail.GetCheckedAtNs())
+	require.True(t, stored.ObservedUnread)
 }
 
 func TestContentAbandonedItemIsAccountedWithoutAFinding(t *testing.T) {
@@ -430,8 +496,8 @@ func TestContentAbandonedItemIsAccountedWithoutAFinding(t *testing.T) {
 
 	var stored Entry
 	require.NoError(t, r.db.First(&stored, entry.ID).Error)
-	require.True(t, stored.NeedsHash)
-	require.Equal(t, entity.ScanFinding_SCAN_FINDING_NOT_CHECKED, stored.Finding)
+	require.True(t, stored.ObservedUnread)
+	require.Equal(t, entity.ScanFinding_SCAN_FINDING_NOT_CHECKED, stored.MatchedFinding)
 }
 
 func TestContentCancellationAccountsForEveryAcceptedItem(t *testing.T) {
@@ -451,16 +517,15 @@ func TestContentCancellationAccountsForEveryAcceptedItem(t *testing.T) {
 			return
 		}
 		for _, row := range *rows {
-			if !row.NeedsHash {
+			if !row.ObservedUnread {
 				once.Do(cancel)
 				return
 			}
 		}
 	}))
 
-	config := frozenLimits(&Config{Spec: &entity.ScanJobSpec{MediaId: 1, SignaturePolicy: entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ,
-		ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES}})
-	stream, err := openTestContentStream(t, ctx, r, config, &Scope{LocationID: 1}, nil)
+	config := tapeScanConfig()
+	stream, err := openTestContentStream(t, ctx, r, config, &Scope{LocationID: 1}, &endpointReadSession{})
 	require.NoError(t, err)
 
 	// The engine reports how many items it accepted, which is the set that must be accounted for.
@@ -494,13 +559,20 @@ func TestContentCancellationAccountsForEveryAcceptedItem(t *testing.T) {
 	require.Len(t, stored, len(entries))
 	persisted := 0
 	for _, row := range stored {
-		if row.NeedsHash {
+		if row.ObservedUnread {
 			continue
 		}
 		persisted++
-		require.NotZero(t, row.CheckedAtNS)
-		require.Len(t, row.ActualHash, sha256.Size)
+		require.NotZero(t, row.ObservedDetail.GetCheckedAtNs(), "a Media read stamps the content it read")
+		require.Len(t, signatureHash(row.ObservedSignature), sha256.Size)
 	}
 	require.NotZero(t, persisted, "the closing flush still persists the results it holds")
 	require.LessOrEqual(t, persisted, int(accepted.Load()))
+}
+
+// boundItem is a manifest entry as ACP's native-path item.
+func boundItem(entry *Entry) *contentItem {
+	item := &contentItem{Entry: entry}
+	item.bind(mediapkg.SourceRef{Path: entry.ObservedDetail.GetSourcePath()})
+	return item
 }

@@ -50,6 +50,30 @@ func (x *ScanJobSpec) Value() (driver.Value, error) {
 	return Value(x)
 }
 
+func (x *ScanMedia) Scan(src any) error {
+	return Scan(x, src)
+}
+
+func (x *ScanMedia) Value() (driver.Value, error) {
+	return Value(x)
+}
+
+func (x *ScanObservedDetail) Scan(src any) error { return Scan(x, src) }
+func (x *ScanObservedDetail) Value() (driver.Value, error) {
+	if x == nil {
+		return nil, nil
+	}
+	return Value(x)
+}
+
+func (x *ScanMatchedDetail) Scan(src any) error { return Scan(x, src) }
+func (x *ScanMatchedDetail) Value() (driver.Value, error) {
+	if x == nil {
+		return nil, nil
+	}
+	return Value(x)
+}
+
 func (x *CalibrationJobSpec) Scan(src any) error {
 	return Scan(x, src)
 }
@@ -63,6 +87,52 @@ func (x *TapeReadParameters) Scan(src any) error {
 }
 
 func (x *TapeReadParameters) Value() (driver.Value, error) {
+	return Value(x)
+}
+
+// ExpectedFile states the frozen facts as an ExpectedFile, with the size the item records.
+func (x *ArchiveManifestFile) ExpectedFile(size int64) *ExpectedFile {
+	return &ExpectedFile{FileId: x.GetFileId(), Signature: x.GetSignature(), SizeBytes: size, Mode: x.GetMode(),
+		MtimeNs: x.GetMtimeNs(), OriginalLocationId: x.GetOriginalLocationId()}
+}
+
+func (x *ArchiveCompanionPreview) Scan(src any) error { return Scan(x, src) }
+func (x *ArchiveCompanionPreview) Value() (driver.Value, error) {
+	if x == nil {
+		return nil, nil
+	}
+	return Value(x)
+}
+
+func (x *RestoreSelected) Scan(src any) error { return Scan(x, src) }
+func (x *RestoreSelected) Value() (driver.Value, error) {
+	if x == nil {
+		return nil, nil
+	}
+	return Value(x)
+}
+
+func (x *RestoreResultDetail) Scan(src any) error { return Scan(x, src) }
+func (x *RestoreResultDetail) Value() (driver.Value, error) {
+	if x == nil {
+		return nil, nil
+	}
+	return Value(x)
+}
+
+func (x *RestoreCopyPlacement) Scan(src any) error { return Scan(x, src) }
+func (x *RestoreCopyPlacement) Value() (driver.Value, error) {
+	if x == nil {
+		return nil, nil
+	}
+	return Value(x)
+}
+
+func (x *RestoreCopyHealth) Scan(src any) error { return Scan(x, src) }
+func (x *RestoreCopyHealth) Value() (driver.Value, error) {
+	if x == nil {
+		return nil, nil
+	}
 	return Value(x)
 }
 
@@ -115,8 +185,8 @@ func (x *ArchiveCopyResult) Validate() error {
 	if x.SizeBytes < 0 {
 		return fmt.Errorf("invalid archive copy size, size=%d", x.SizeBytes)
 	}
-	if len(x.Sha256) != 32 {
-		return fmt.Errorf("invalid archive copy SHA-256 length, length=%d", len(x.Sha256))
+	if err := ValidateFileSignature(x.Signature); err != nil {
+		return fmt.Errorf("invalid archive copy signature, %w", err)
 	}
 	return nil
 }

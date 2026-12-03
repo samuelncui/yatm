@@ -4,18 +4,30 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	devicepkg "github.com/samuelncui/yatm/internal/device"
 	"github.com/samuelncui/yatm/internal/executor"
-	"github.com/samuelncui/yatm/internal/library"
-	mediapkg "github.com/samuelncui/yatm/internal/media"
+	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+// TestArchiveMediaOperationParams pins what Archive's state machine differs by: indexing never
+// completes the Job, and copying reports COPYING_TO_MEDIA.
+func TestArchiveMediaOperationParams(t *testing.T) {
+	machine := executor.NewMediaOperationMachine(archiveOperation, new(sync.Mutex), entity.JobStatus_JOB_STATUS_PREPARING, func() {}, logrus.New())
+	require.NoError(t, machine.Transition(executor.MediaOperationIndexing))
+	require.EqualError(t, machine.Transition(executor.MediaOperationCompleted), "invalid archive state transition, from=1 to=7")
+	require.NoError(t, machine.Transition(executor.MediaOperationWaitingForMedia))
+	require.NoError(t, machine.Transition(executor.MediaOperationPreparingMedia))
+	require.NoError(t, machine.Transition(executor.MediaOperationCopying))
+	require.Equal(t, entity.JobPhase_JOB_PHASE_COPYING_TO_MEDIA, machine.Phase())
+}
 
 func TestArchiveFailedMediaAttemptSettlesPhaseAndReopens(t *testing.T) {
 	for _, failStateRead := range []bool{false, true} {
@@ -38,17 +50,7 @@ func TestArchiveFailedMediaAttemptSettlesPhaseAndReopens(t *testing.T) {
 			require.NoError(t, err)
 			runner := value.(*jobArchiveRunner)
 			t.Cleanup(func() { _ = runner.Close() })
-			root := filepath.Join(exe.Paths().Volumes[0], "failure")
-			require.NoError(t, os.MkdirAll(root, 0o755))
-			volume, err := mediapkg.InitializeVolume(root, &entity.VolumeMediaProfile{
-				SerialNumber: "failure", Type: entity.VolumeType_VOLUME_TYPE_HDD,
-			})
-			require.NoError(t, err)
-			_, err = exe.Lib().CreateMedia(ctx, &library.Media{
-				Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: volume.Marker.UUID, Name: "Failure",
-				Profile: volume.Marker.Profile.Pack(), CreatedAtNS: volume.Marker.CreatedAtNS,
-			})
-			require.NoError(t, err)
+			uuid, _ := newTestVolume(t, exe, "failure")
 			require.NoError(t, os.Rename(filename, filename+"-unavailable"))
 
 			// Fail only the final Job read, after the ordinary source failure has finalized.
@@ -62,11 +64,11 @@ func TestArchiveFailedMediaAttemptSettlesPhaseAndReopens(t *testing.T) {
 				}))
 				t.Cleanup(func() { _ = runner.db.Callback().Query().Remove("test:final-state-read") })
 			}
-			release, err := exe.AcquireJobResource(ctx, "volume:"+volume.Marker.UUID, nil)
-			require.NoError(t, err)
+			release, acquired := exe.Queue().TryAcquire(devicepkg.VolumeKey(uuid))
+			require.True(t, acquired)
 			defer func() { release() }()
 			request := &entity.WriteArchiveMediaRequest{Id: job.ID,
-				Target: (&entity.ArchiveVolumeTarget{Uuid: volume.Marker.UUID}).Pack()}
+				Target: volumeTarget(exe, uuid)}
 			_, err = api.WriteMedia(ctx, request)
 			require.NoError(t, err)
 			require.Eventually(t, func() bool {

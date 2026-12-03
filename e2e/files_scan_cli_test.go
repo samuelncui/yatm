@@ -88,10 +88,9 @@ func TestCLISharedFilesQueriesAndMerges(t *testing.T) {
 		waitCLIJob(t, ctx, connection, job.Job.Id, false)
 
 		// Cache-only and actual reads both expose useful Job logs and frozen attempt timing through the CLI.
-		logs := new(entity.GetJobLogResponse)
-		cliResult(t, ctx, connection, logs, "job", "log", decimal(job.Job.Id))
-		require.Contains(t, string(logs.Logs), "Scan phase started")
-		require.Contains(t, string(logs.Logs), "Scan scope finished")
+		logs := cliJobLogText(t, ctx, connection, job.Job.Id)
+		require.Contains(t, logs, "Scan phase started")
+		require.Contains(t, logs, "Scan scope finished")
 		lines := new(entity.ListJobLogLinesResponse)
 		cliResult(t, ctx, connection, lines, "job", "log-lines", decimal(job.Job.Id))
 		require.NotEmpty(t, lines.Lines)
@@ -121,6 +120,8 @@ func TestCLISharedFilesQueriesAndMerges(t *testing.T) {
 			continue
 		}
 		require.NotEmpty(t, results.Entries[0].Signature)
-		require.Len(t, results.Entries[0].Sha256, 32)
+		hash, err := entity.SignatureSHA256(results.Entries[0].Signature)
+		require.NoError(t, err)
+		require.Len(t, hash, 32)
 	}
 }

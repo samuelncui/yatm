@@ -61,6 +61,11 @@ message FileOperationSummary {
   bool completed = 7;
   // The request only reported plans: entry paths are the resolved intent and nothing changed.
   bool dryrun = 8;
+  // A permanent Remove's dry run states what it would remove: the Files and directories with all
+  // their descendants, and the saved versions of those Files. Otherwise zero.
+  int64 file_count = 9;
+  int64 directory_count = 10;
+  int64 version_count = 11;
 }
 message FileOperationResult {
   FileOperationEntry entry = 1;

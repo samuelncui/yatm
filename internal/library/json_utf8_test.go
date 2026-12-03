@@ -14,7 +14,7 @@ func filenameImportJSON(legacy bool, name string) string {
 		return `{"files":[{"id":0,"name":"/","mode":2147484141},{"id":1,"name":` + name + `,"mode":420}]}`
 	}
 	return `{"type":"header","format":"yatm-library-backup","version":1,"entities":["file"]}` + "\n" +
-		`{"type":"file","data":{"id":1,"name":` + name + `,"kind":1,"created_at_ns":"0","updated_at_ns":"0"}}` + "\n" + `{"type":"end"}` + "\n"
+		`{"type":"file","data":{"id":1,"name":` + name + `,"kind":1,"updated_at_ns":"0"}}` + "\n" + `{"type":"end"}` + "\n"
 }
 
 func TestLibraryImportRejectsLossyFilenameDecoding(t *testing.T) {

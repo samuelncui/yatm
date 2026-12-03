@@ -4,12 +4,12 @@
 
 | Store | Runtime tables | Authoritative data |
 | --- | --- | --- |
-| Executor catalog | `jobs`, `job_properties` | Job identity, state/name projections, Location/Media search values, timestamps and revisions |
+| Executor catalog | `jobs` | Job identity, kind, timestamps and revisions |
 | Library catalog | `catalog_metadata`, `files`, `file_tags`, `file_versions`, `file_version_archives`, `media`, `positions`, `locations`, `file_locations`, `file_tracking_keys` | Format identity, organization, saved content/dates, copy health, originals and tracking |
-| Settings store | `settings` | Independently stored Library, Preview, Job and Device settings groups |
+| Settings store | `settings` | Independently stored Library, Preview, Job, Device and Compression settings groups, one `key`/`value` row each |
 | Archive Job database | `job`, `config`, `items` | Specification, frozen inputs, copy results and submission checkpoints |
-| Restore Job database | `job`, `config`, `files`, `copies` | One selected version/output per File row; separate Media candidates with frozen storage locators |
-| Scan Job database | `job`, `config`, `entries` | Specification and one manifest of observations, matching evidence, content/check/Preview results |
+| Restore Job database | `job`, `config`, `files`, `media`, `copies` | One selected version/output per File row; the Media the Job may read; separate Media candidates with frozen placements |
+| Scan Job database | `job`, `config`, `entries` | Specification, the medium a Media Scan identified, and one `entries` manifest in four column groups: the entry, what the read observed, the comparison with the Library, and publication/Preview |
 
 These are three ownership categories. Executor, Library and Settings use the configured Catalog connections; Job bundles have separate SQLite databases. Each table row is declared in its owning module and new databases use those GORM row definitions, not independently maintained SQL schemas or a shared models layer. Runtime snapshots and query projections are assembled explicitly and are never schema inputs.
 
@@ -47,8 +47,8 @@ spaces as equal. Startup refuses any other collation before format admission. Ea
 `READ COMMITTED` isolation, affected-row counts of matched rows as in SQLite, and parsed
 `DATETIME` values, which only the v0.1.x import reads.
 Reads and writes share one pool of at most 16 connections, recycled after five minutes, so writes
-run concurrently. Values that can exceed 64 KiB (Settings values, Media profiles, Position
-storage metadata, tracking details and Location configuration) are `mediumblob`/`mediumtext`;
+run concurrently. Protobuf values and other values that can exceed 64 KiB (Settings values, Media
+profiles, Position storage metadata, file and health details and Location configuration) are `mediumblob`/`mediumtext`;
 SQLite keeps `blob`/`text`.
 
 Catalog write transactions use [one entry](../../internal/resource/transaction.go) that repeats
@@ -57,7 +57,7 @@ more times; a nested transaction never repeats alone. Each body derives its resu
 reads. A Library import, which consumes its input stream, and file-tree organization, whose
 outcomes go to its temporary manifest, run once and report such an error. Check-then-insert paths
 rely on unique constraints rather than locking reads: a directory creation that loses to a
-concurrent one adopts the committed directory, while Trash containers and Job properties fail the
+concurrent one adopts the committed directory, while Trash containers fail the
 losing request with the constraint error. Settings saves are single upserts, and Job state and
 revision changes stay serialized by the Executor's in-process revision lock. `ON DUPLICATE KEY
 UPDATE` ignores a conflict target, so Catalog upserts either target only the primary key or
@@ -95,20 +95,23 @@ create it.
 
 Device settings are user-owned; each save replaces the whole group. A device's read parameters for
 the loaded cartridge's density take precedence over built-in ones; admitted settings and parameters
-remain frozen through the current operation.
+remain frozen through the current operation. The Device group itself strips the built-in read
+parameters before a save and attaches them to every value it returns. Saves and Calibration's
+replacement of one device's set for a density are serialized under the group's lock, but a
+whole-group save based on an earlier read still replaces parameters written after that read.
 
 ## Timestamps
 
 Persisted instants use signed 64-bit Unix nanoseconds in explicitly named `_ns` columns and
 fields. This includes the Catalog, Settings, Job manifests and attempt records, metadata backups,
-Job bundle metadata and Volume markers. SQLite stores integers; JSON and JSONL store decimal
+Job bundle metadata. SQLite stores integers; JSON and JSONL store decimal
 strings, so a browser never rounds an instant through a floating-point number. Optional unknown
 dates remain absent; existing nonoptional unknown/unset sentinels remain zero. Epoch zero remains
 a valid value where presence is represented separately, such as an optional Restore cutoff.
 
 Sources with second or millisecond precision fill the remaining digits with zero. Nanoseconds
 retain available precision but do not guarantee uniqueness or preserve a source timezone. The
-supported signed range is approximately 1677–2262. [Checked conversion](../../internal/dataformat/time.go)
+supported signed range is approximately 1677–2262. [Checked conversion](../../entity/time.go)
 rejects instants outside that range before persistence instead of allowing `UnixNano` to wrap.
 Runtime filesystem and Media descriptors may keep `time.Time`; their persistence boundaries own
 the conversion. The supported v0.1.x reader still accepts its original date encoding.
@@ -137,10 +140,10 @@ of a `jobs` table alone does not make a database empty. The supported offline le
 migration establishes the same Catalog and bundle identities and revision 1 as fresh creation.
 Job bundles share one format definition across runners and the migrator.
 
-Only the v0.1.x migration path is supported; an Alpha Catalog or bundle with the current marker and
-revision is used as it stands, without layout checks or conversion. Bundle, backup and Volume
-marker readers require their current timestamp shape. Migrated v0.1.x Restore candidates carry
-`copies.storage_metadata` with absent locators.
+Only the v0.1.x migration path is supported and writes the current layout; an Alpha Catalog or bundle with the current marker and
+revision is used as it stands, without layout checks or conversion, and a deployed one is converted by hand. Bundle and backup
+readers require their current timestamp shape. Migrated v0.1.x Restore candidates carry
+no placement detail, so their locators are absent.
 
 Unmarked nonempty catalogs, prototype JSONL headers, unmarked pre-stable bundles and
 unknown format revisions are rejected with their data retained. Prototype
@@ -149,20 +152,33 @@ development fixtures require an explicit reset.
 
 Legacy whole-object JSON remains a separate supported import. Its compressed protobuf
 header, encryption-key prefix and opaque signature bytes retain their original
-encoding. LTFS/tar profiles and Volume markers identify physical storage contracts,
+encoding. LTFS/tar profiles identify physical storage contracts,
 not Catalog revisions or backup versions. Existing wire names such as the compressed
 protobuf header, key/signature headers and `ltfs_v1` identify actual encodings;
 they are independent of the `v0.1.x` and v1 software release names.
 
 ## Job Bundle
 
-Each Job owns `work/jobs/<job_id>/`: `job.json` describes the bundle, `state.db` stores execution state, and `job.log` records events. Tape-specific reports and LTFS logs/indexes live below `tapes/<barcode>/`; the existing Media/Job profiles retain their keys. Temporary script key files do not become additional durable recovery records. The complete append-only log remains with its Job until deletion; it is not rotated or truncated. A bundle is the retention and cleanup unit; detailed Job state is never a Library blob.
+Each Job owns `work/jobs/<job_id>/`: `job.json` describes the bundle, `state.db` stores execution state, `job.log` records events, `media.jsonl` records the outcome of each Media operation ([`media.jsonl`](jobs.md#mediajsonl)). LTFS logs/indexes live below `tapes/<barcode>/`; the existing Media/Job profiles retain their keys, and a Media Scan's specification retains a key given for a Tape without a record until the Job is deleted, without returning it. Temporary script key files do not become additional durable recovery records. The complete append-only log remains with its Job until deletion; it is not rotated or truncated. A bundle is the retention and cleanup unit; detailed Job state is never a Library blob.
 
-[Bundle creation](../../internal/executor/db.go) finishes before Create returns. [Job records](../../internal/executor/job.go) keep authoritative kind, durable status and priority in the Job database's single `job` row. The private `jobs` catalog row contains only identity, navigation, revision and query projections; runtime `Job` snapshots combine that row with the authoritative Job record and the attached runner's live phase. The Executor's `catalog_kind` is an indexed query projection, published with a new revision when the durable state changes. A Job's state and live phase are read from its own record on every hydration, so no catalog column carries either. Append-only `job_properties(job_id, key, value)` stores `location_id` and `media_id` values for catalog filters, without source/destination roles. Values come from frozen selections or actual operations.
+[Bundle creation](../../internal/executor/db.go) finishes before Create returns. [Job records](../../internal/executor/job.go) keep authoritative durable status and priority in the Job database's single `job` row. The private `jobs` catalog row contains only identity, the Job kind set at creation, navigation timestamps and revision; runtime `Job` snapshots combine that row with the authoritative Job record and the attached runner's live phase. A Job's state and live phase are read from its own record on every hydration, so no catalog column carries either, and a new revision is published when the durable state changes. A Job's list name derives from its own parameters and the Library when it is read; the catalog stores no Location or Media of a Job, and Jobs are filtered by kind only. A Calibration's measured moves are appended to `moves.jsonl` in its Job directory as protojson lines, and a last line cut short by a crash is skipped when read.
 
 Tar profile and locator variants occupy the existing Media profile and Position storage BLOBs;
-Restore copies freeze a nullable storage metadata BLOB alongside their existing path/order/profile.
-Scan uses its existing entries and expected-position configuration. There are no separate tar
+A Restore copy freezes its placement: the derived order key and the path that page its reads in physical order are columns, and the
+Library copy it came from, its nullable storage metadata and its stored size are one `placement_detail` Protobuf value. The
+Media identity and profile live once per Media in the bundle `media` table, whose ID is the Library Media ID. A Restore file keeps its
+entry (item, path, File, content size, last archive time) and the flags SQL counts (`result_completed`, `result_damaged`,
+`result_linked`) as columns; the selected version (`selected`), the output stage (`output_stage`: pending, ready, finalized, with
+`output_read_media_id`) and the result (`result_detail`: written signature and size, message, linked File) are not scattered into
+more columns. A read copy keeps `health_pending` until its Session finalizes and `health_detail` (status and check time).
+A Scan entry is its Location and path plus three column groups with separate writers, because Preview can run during the comparison.
+The observed group (`observed_*`) holds what enumeration and the read found, and the comparison rewrites it only for a compressed copy
+read as is, so that the entry describes the recorded copy (Preview never writes it): the signature of the uncompressed content, the content
+size summed for progress, the stored size when a copy is compressed, the unread flag, the read-order key derived from the placement,
+native evidence (`observed_native_*`) and an `observed_detail` Protobuf value (mode, mtime, the path the read opened, the Media
+placement, the read time and a per-file failure). The matched group (`matched_*`) holds the Library File, the change, the finding
+and a `matched_detail` value (the compared Media copy and what the Library recorded before publication). The remaining columns are
+`published` and `preview_error`. A content hash is derived from the signature; it has no column. A Media Scan keeps the medium it identified in `config`. There are no separate tar
 inventory, locator-map or per-file xattr tables. [Library](library.md#archive-inventory) owns validation
 and [Jobs](jobs.md#restore) owns frozen candidate use.
 
@@ -172,9 +188,9 @@ and [Jobs](jobs.md#restore) owns frozen candidate use.
 - Library catalog updates use operation-local GORM model values because update callbacks and save hooks can mutate the model passed to a write.
 - Current Job mutations use the Executor's `withNextJobRevision` allocator and explicit GORM writes/transactions, not Job-model revision hooks. Every mutated row gets a distinct revision; polling orders by `(revision, id)` but exposes a revision-only cursor because those revisions are unique. Initial/older pages use the snapshot revision and Job ID; tombstones remain visible to change polling. High-frequency progress is not a catalog fact.
 - Explicit transactions are avoided by default: an existing operation boundary or a single statement carries ordinary writes. A transaction is introduced only for a concrete consistency requirement that nothing else satisfies; the invariant that requires it is documented, its scope stays minimal, and it never substitutes for operation admission, validation or recovery. Catalog transactions never span physical I/O or long-running work.
-- Separately queried or indexed values are columns. Location's unindexed Ignore and mmap settings share one JSON `config` column; its separately queried Restore preference remains a column. Typed protobuf blobs hold cohesive specification/results or backend metadata; Scanner/Valuer implementations handle their encoding.
-- Location revisions advance through GORM save hooks for configuration, attempted Job and successful publication changes. A live Search cursor binds the Location, path, query and lexical continuation, not a directory snapshot. Request references name the Location and relative path; an operation resolves the current object once for the action it is performing.
-- Global configuration uses `settings(key, value, created_at_ns, updated_at_ns)`. The independent typed groups in the [Settings module](../../internal/settings/settings.go) bind `general`, `library`, `preview`, `jobs` and `devices` to protobuf JSON values, defaults and validation. The DEVICE group occupies one `devices` row; its configured-device entries are preferences, not hardware authorization or persisted capability reports. Reads never insert defaults, and each save replaces one complete group. A malformed stored group is reported instead of becoming defaults. Fields unknown to the running build are ignored on read and omitted by the next save, so Settings stay readable across builds. Visibility of Files without saved versions (Library group) and Trash-removal confirmation (General group) default on and remain independent; preference changes never collect files. Queries resolve visibility before filtering/paging, and jobs freeze the resolved scope. Library metadata backups do not contain Settings. Incompatible pre-stable automatic-collection/physical-delete schemas are rejected before AutoMigrate; data is preserved for an explicitly selected conversion or reinstall.
+- Separately queried or indexed values are columns. Location's unindexed Ignore and mmap settings share one Protobuf `config` column; its separately queried Restore preference remains a column. Typed protobuf blobs hold cohesive specification/results or backend metadata; Scanner/Valuer implementations handle their encoding.
+- Location revisions advance through GORM save hooks for configuration and successful publication changes. A live Search cursor binds the Location, path, query and lexical continuation, not a directory snapshot. Request references name the Location and relative path; an operation resolves the current object once for the action it is performing.
+- Global configuration uses `settings(key, value)`. The independent typed groups in the [Settings module](../../internal/settings/settings.go) bind `general`, `library`, `preview`, `jobs`, `devices` and `compression` to protobuf JSON values, defaults and validation. The DEVICE group occupies one `devices` row; its configured-device entries are preferences, not hardware authorization or persisted capability reports. The process composition root migrates the `settings` table after the Library, and Library migration does not create it. Reads never insert defaults, and each save replaces one complete group. A malformed stored group is reported instead of becoming defaults. Fields unknown to the running build are ignored on read and omitted by the next save, so Settings stay readable across builds. Visibility of Files without saved versions (Library group) and Trash-removal confirmation (General group) default on and remain independent; preference changes never collect files. Queries resolve visibility before filtering/paging, and jobs freeze the resolved scope. Library metadata backups do not contain Settings.
 - Large manifests and Positions use ordered, indexed pages or streams. `parent_path` indexes direct physical children. Query aggregates from authoritative rows instead of adding duplicate counters when the query is bounded and indexed.
 - Restore's optional complete read plan is a disposable execution index under `work/temporary/`, not part of the Job bundle or Library. It maps computed ranks to existing Copy IDs, retains physical locators unchanged and is rebuilt for a new explicit attempt. The [read-order owner](read-planning.md#software-read-ordering) defines its bounded planning and cleanup; no retained schema migration or automatic resume is involved.
 - File, Tag, duplicate-group and duplicate-member cursors have distinct centrally declared operation kinds as well as query bindings. A cursor from another operation cannot be reused as a directory continuation.
@@ -188,7 +204,7 @@ The [Job lifecycle](jobs.md#shared-lifecycle) owns durable states, live phases a
 
 Library and Job commits are separate. A successful Library commit remains authoritative even if the following Job checkpoint fails; there is no distributed transaction, mid-operation attempt journal, or extra SIGKILL/power-loss recovery protocol. Archive initialization resets leftover STAGED rows. Unexpected Volume files can be examined through explicit Scan.
 
-Restore publishes Library associations before its Job checkpoint. If that checkpoint fails, the Library commit remains authoritative and the error is returned; there is no permanent receipt, inferred replay or automatic completion repair. Verify reads against frozen Position facts and publishes the resulting historical observation after Media identity validation. Detailed per-item results remain in each Job bundle.
+Restore publishes Library associations before its Job checkpoint. If that checkpoint fails, the Library commit remains authoritative and the error is returned; there is no permanent receipt, inferred replay or automatic completion repair. A Media Scan applies the copy health its read observed, compared with the recorded Positions after the read, only when the user applies its result. Detailed per-item results remain in each Job bundle.
 
 File operations update their original associations and return the request outcome without a persistent result table or automatic metadata retry. Their temporary manifest is removed at request end. [Physical-operation outcomes](library.md#physical-file-operations) define partial failure and explicit follow-up; no filesystem rollback is attempted.
 

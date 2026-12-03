@@ -1,7 +1,6 @@
 package library
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"slices"
@@ -36,7 +35,8 @@ func (l *Library) PublishPositionHealth(ctx context.Context, observation *Positi
 	// Update only observation columns; the expected content facts remain untouched.
 	result := l.db.WithContext(ctx).Model(&Position{}).Where("id = ? AND is_dir = ?", observation.PositionID, false).
 		Updates(map[string]any{
-			"health": observation.Health, "checked_at_ns": observation.CheckedAtNS, "health_job_id": observation.JobID,
+			"health_status": observation.Health,
+			"health_detail": &entity.PositionHealthDetail{CheckedAtNs: observation.CheckedAtNS, JobId: observation.JobID},
 		})
 	if result.Error != nil {
 		return fmt.Errorf("publish Position health failed, %w", result.Error)
@@ -47,17 +47,17 @@ func (l *Library) PublishPositionHealth(ctx context.Context, observation *Positi
 	return nil
 }
 
-// RestoreCandidateHealth lists the Position health a Restore may read: unverified and healthy
-// copies, plus known damaged or unreadable copies only when the request allows them.
+// RestoreCandidateHealth lists the Position health a Restore may read: healthy copies, plus known
+// damaged or unreadable copies only when the request allows them.
 func RestoreCandidateHealth(allowDamaged bool) []entity.PositionHealth {
-	health := []entity.PositionHealth{entity.PositionHealth_POSITION_HEALTH_UNKNOWN, entity.PositionHealth_POSITION_HEALTH_HEALTHY}
+	health := []entity.PositionHealth{entity.PositionHealth_POSITION_HEALTH_HEALTHY}
 	if allowDamaged {
 		health = append(health, entity.PositionHealth_POSITION_HEALTH_DAMAGED, entity.PositionHealth_POSITION_HEALTH_UNREADABLE)
 	}
 	return health
 }
 
-// PositionRestoreEligible keeps unverified inventory usable while excluding known unusable copies.
+// PositionRestoreEligible excludes copies known to be unusable.
 func PositionRestoreEligible(health entity.PositionHealth) bool {
 	return slices.Contains(RestoreCandidateHealth(false), health)
 }
@@ -76,7 +76,7 @@ func (l *Library) ContentMedia(ctx context.Context, signatures [][]byte) (map[st
 		MediaID   int64
 	}
 	if err := l.readDB().WithContext(ctx).Model(ModelPosition).Distinct("signature", "media_id").
-		Where("signature IN ? AND is_dir = ? AND health IN ?", signatures, false, RestoreCandidateHealth(false)).
+		Where("signature IN ? AND is_dir = ? AND health_status IN ?", signatures, false, RestoreCandidateHealth(false)).
 		Order("media_id").Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("count content Media failed, %w", err)
 	}
@@ -107,16 +107,4 @@ func (l *Library) CountReachedContent(ctx context.Context, originals []*FileLoca
 		}
 	}
 	return count, nil
-}
-
-func preservePositionHealth(updated, previous *Position) {
-	updated.Health = entity.PositionHealth_POSITION_HEALTH_UNKNOWN
-	updated.CheckedAtNS, updated.HealthJobID = 0, 0
-	if updated.MediaID != previous.MediaID || updated.Path != previous.Path || updated.IsDir != previous.IsDir {
-		return
-	}
-	if updated.Size != previous.Size || !bytes.Equal(updated.Hash, previous.Hash) || !bytes.Equal(updated.Signature, previous.Signature) {
-		return
-	}
-	updated.Health, updated.CheckedAtNS, updated.HealthJobID = previous.Health, previous.CheckedAtNS, previous.HealthJobID
 }

@@ -23,8 +23,8 @@ func (e *Executor) ReadJobConfig(ctx context.Context, jobID int64, kind entity.J
 	}
 	unlockJob := e.lockJob(jobID)
 	defer unlockJob()
-	var row jobCatalogRow
-	if err := e.readDB().WithContext(ctx).Select("id").First(&row, jobID).Error; err != nil {
+	var row jobRow
+	if err := e.readDB().WithContext(ctx).Select("id", "kind").First(&row, jobID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return 0, fmt.Errorf("read Job config failed, id=%d, %w", jobID, ErrJobNotFound)
 		}
@@ -58,8 +58,8 @@ func (e *Executor) ReadJobConfig(ctx context.Context, jobID int64, kind entity.J
 	if err := db.WithContext(ctx).First(&record, singletonJobID).Error; err != nil {
 		return 0, fmt.Errorf("read Job record failed, id=%d, %w", jobID, err)
 	}
-	if record.Kind != kind {
-		return 0, fmt.Errorf("unexpected job kind, id=%d got=%s want=%s", jobID, record.Kind, kind)
+	if row.Kind != kind {
+		return 0, fmt.Errorf("unexpected job kind, id=%d got=%s want=%s", jobID, row.Kind, kind)
 	}
 	if err := db.WithContext(ctx).Find(config, 1).Error; err != nil {
 		return 0, fmt.Errorf("read Job config failed, id=%d, %w", jobID, err)
@@ -70,7 +70,7 @@ func (e *Executor) ReadJobConfig(ctx context.Context, jobID int64, kind entity.J
 // LatestJobID returns the most recently created Job of kind with an ID below before, or zero when
 // there is none; a zero before considers every Job. Deleted Jobs are not considered.
 func (e *Executor) LatestJobID(ctx context.Context, kind entity.JobKind, before int64) (int64, error) {
-	query := e.readDB().WithContext(ctx).Model(&jobCatalogRow{}).Where("catalog_kind = ?", kind)
+	query := e.readDB().WithContext(ctx).Model(&jobRow{}).Where("kind = ?", kind)
 	if before > 0 {
 		query = query.Where("id < ?", before)
 	}

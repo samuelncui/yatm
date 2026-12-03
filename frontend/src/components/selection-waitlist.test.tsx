@@ -86,6 +86,11 @@ describe("Chonky selection waitlist", () => {
     expect(await screen.findByRole("menu")).toBeInTheDocument();
   });
 
+  it("explains Add to list and dragging when the list is empty", () => {
+    render(<SelectionWaitlist kind="archive" label="Archive" entries={[]} busy={false} onRemove={vi.fn()} onClear={vi.fn()} onChooseVersion={vi.fn()} />);
+    expect(screen.getByText("Select files and choose Add to list, or drag them here.")).toBeTruthy();
+  });
+
   it("does not reserve a footer or change the list container when no footer is provided", async () => {
     const { container } = render(<Harness choose={vi.fn()} />);
     const list = (await screen.findByText("Trip/one.jpg")).closest('[role="list"]')!;
@@ -145,7 +150,10 @@ describe("Chonky selection waitlist", () => {
   it.each(["archive", "restore"])("navigates nested %s folders and returns to the waitlist without changing selection roots", async (kind) => {
     filesPage.mockImplementation((reference) =>
       Promise.resolve({
-        files: reference.target.fileId === 1n ? [{ id: "7", name: "Day one", isDir: true }] : [{ id: "8", name: "image.jpg", size: 12 }],
+        files:
+          reference.target.fileId === 1n
+            ? [{ id: "7", libraryFileID: 7n, name: "Day one", isDir: true }]
+            : [{ id: "8", libraryFileID: 8n, name: "image.jpg", size: 12 }],
         nextCursor: "",
         scope: FileScope.SAVED,
       }),
@@ -171,7 +179,7 @@ describe("Chonky selection waitlist", () => {
   });
 
   it("shows custom versions inside a selected directory without creating automatic duplicates", async () => {
-    filesPage.mockResolvedValue({ files: [{ id: "8", name: "image.jpg" }], nextCursor: "", scope: FileScope.SAVED });
+    filesPage.mockResolvedValue({ files: [{ id: "8", libraryFileID: 8n, name: "image.jpg" }], nextCursor: "", scope: FileScope.SAVED });
     const custom: SelectionEntry = {
       key: "version:81",
       name: "image.jpg",

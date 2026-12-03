@@ -29,8 +29,8 @@ func (a *jobRestoreRunner) applySpec(ctx context.Context, spec *entity.RestoreJo
 		return err
 	}
 	if !config.ManifestFrozen {
-		a.dropProgress()
-		progress := a.getProgress()
+		a.progress.Drop()
+		progress := a.progress.Get()
 		if err := a.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return a.buildManifest(ctx, spec, tx, progress) }); err != nil {
 			return err
 		}
@@ -42,7 +42,7 @@ func (a *jobRestoreRunner) applySpec(ctx context.Context, spec *entity.RestoreJo
 	if err := a.prepareOutputs(ctx); err != nil {
 		return err
 	}
-	a.dropProgress()
+	a.progress.Drop()
 	return nil
 }
 
@@ -52,16 +52,7 @@ func (a *jobRestoreRunner) buildManifest(ctx context.Context, spec *entity.Resto
 		return err
 	}
 	var totalFiles, totalBytes int64
-	resources := make([]executor.JobProperty, 0, batchSize)
-	seenMedia := make(map[int64]bool, batchSize)
-	flushResources := func() error {
-		if err := a.exe.AddJobProperties(ctx, a.job.ID, resources...); err != nil {
-			return err
-		}
-		resources = resources[:0]
-		seenMedia = make(map[int64]bool, batchSize)
-		return nil
-	}
+	frozenMedia := make(map[int64]bool)
 	appendVersion := func(item *library.RestoreSelectionItem) error {
 		// A File never saved has nothing to restore and is left out with a notice. Missing policy
 		// matches require explicit omission; unavailable physical copies never do.
@@ -88,7 +79,10 @@ func (a *jobRestoreRunner) buildManifest(ctx context.Context, spec *entity.Resto
 			return err
 		}
 		file := item.File
-		if err := db.Create(&File{ItemID: id, FileID: version.FileID, FileVersionID: id, ParentID: file.ParentID, Name: file.Name, LastArchivedAtNS: version.LastArchivedAtNS, DesiredPath: target, Signature: version.Signature, Hash: version.Hash, Size: version.Size, Mode: version.Mode, MtimeNS: version.MtimeNS}).Error; err != nil {
+		selected := &entity.RestoreSelected{FileVersionId: id, ParentId: file.ParentID, Name: file.Name, DesiredPath: target,
+			Signature: version.Signature, Mode: version.Mode, MtimeNs: version.MtimeNS}
+		if err := db.Create(&File{ItemID: id, FileID: version.FileID, Size: version.Size, LastArchivedAtNS: version.LastArchivedAtNS,
+			Selected: selected, OutputStage: entity.RestoreOutputStage_RESTORE_OUTPUT_STAGE_PENDING}).Error; err != nil {
 			return err
 		}
 
@@ -108,15 +102,23 @@ func (a *jobRestoreRunner) buildManifest(ctx context.Context, spec *entity.Resto
 				copies := make([]*Copy, 0, len(positions))
 				for _, position := range positions {
 					// Eligible copies come first; requested damaged copies follow in the second pass.
-					if (pass == 0) != library.PositionRestoreEligible(position.Health) {
+					if (pass == 0) != library.PositionRestoreEligible(position.HealthStatus) {
 						continue
 					}
-					if !slices.Contains(library.RestoreCandidateHealth(spec.AllowDamagedCopies), position.Health) {
+					if !slices.Contains(library.RestoreCandidateHealth(spec.AllowDamagedCopies), position.HealthStatus) {
 						continue
 					}
-					media, err := a.exe.Lib().GetMedia(ctx, position.MediaID)
-					if err != nil {
-						return err
+					if !frozenMedia[position.MediaID] {
+						media, err := a.exe.Lib().GetMedia(ctx, position.MediaID)
+						if err != nil {
+							return err
+						}
+						if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&Media{
+							ID: media.ID, Identity: media.Identity, Profile: proto.Clone(media.Profile).(*entity.MediaProfile),
+						}).Error; err != nil {
+							return err
+						}
+						frozenMedia[position.MediaID] = true
 					}
 					var metadata *entity.StorageMetadata
 					if position.StorageMetadata != nil {
@@ -124,21 +126,9 @@ func (a *jobRestoreRunner) buildManifest(ctx context.Context, spec *entity.Resto
 					}
 					copies = append(copies, &Copy{
 						ItemID: id, Status: entity.CopyStatus_COPY_STATUS_PENDING, MediaID: position.MediaID,
-						Health:    entity.PositionHealth_POSITION_HEALTH_UNKNOWN,
-						MediaPath: position.Path, StorageOrder: append([]byte{}, position.StorageOrder...),
-						StorageMetadata: metadata,
-						MediaIdentity:   media.Identity, MediaProfile: proto.Clone(media.Profile).(*entity.MediaProfile),
-						PositionID: position.ID})
-					if !seenMedia[position.MediaID] {
-						seenMedia[position.MediaID] = true
-						resources = append(resources, executor.JobProperty{
-							Key: executor.JobPropertyMedia, Value: position.MediaID})
-						if len(resources) == batchSize {
-							if err := flushResources(); err != nil {
-								return err
-							}
-						}
-					}
+						PlacementOrder: position.StorageOrder(), PlacementPath: position.Path,
+						PlacementDetail: &entity.RestoreCopyPlacement{PositionId: position.ID, StorageMetadata: metadata,
+							StoredSize: position.StoredSize}})
 				}
 				if len(copies) > 0 {
 					found = true
@@ -172,9 +162,6 @@ func (a *jobRestoreRunner) buildManifest(ctx context.Context, spec *entity.Resto
 	if totalFiles == 0 {
 		return fmt.Errorf("Restore selection contains no matching saved versions")
 	}
-	if err := flushResources(); err != nil {
-		return err
-	}
 	if err := freezeFileSelections(db); err != nil {
 		return err
 	}
@@ -184,6 +171,9 @@ func (a *jobRestoreRunner) buildManifest(ctx context.Context, spec *entity.Resto
 func (a *jobRestoreRunner) resetManifest(ctx context.Context, db *gorm.DB) error {
 	// Build the initial manifest from the complete creation specification.
 	if err := db.WithContext(ctx).Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&Copy{}).Error; err != nil {
+		return err
+	}
+	if err := db.WithContext(ctx).Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&Media{}).Error; err != nil {
 		return err
 	}
 	return db.WithContext(ctx).Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&File{}).Error

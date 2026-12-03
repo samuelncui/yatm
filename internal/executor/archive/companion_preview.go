@@ -15,10 +15,10 @@ func (a *jobArchiveRunner) createCompanionPreview(ctx context.Context) {
 		a.logger.WithError(err).Error("read archive job config for companion Preview failed")
 		return
 	}
-	if config.Preview == nil || config.PreviewJobID != 0 {
+	if config.CompanionPreview.GetSpec() == nil || config.CompanionPreview.GetJobId() != 0 {
 		return
 	}
-	job, err := scanjob.CreateIndexed(ctx, a.exe, a.job.Priority, config.Preview,
+	job, err := scanjob.CreateIndexed(ctx, a.exe, a.job.Priority, config.CompanionPreview.GetSpec(),
 		func(ctx context.Context, yield func(string, *entity.ExpectedFile) error) error {
 			var after int64
 			for {
@@ -30,7 +30,7 @@ func (a *jobArchiveRunner) createCompanionPreview(ctx context.Context) {
 					return nil
 				}
 				for _, item := range items {
-					if err := yield(item.Data.SourcePath, item.Data.Expected); err != nil {
+					if err := yield(item.Data.SourcePath, item.expected()); err != nil {
 						return err
 					}
 				}
@@ -39,14 +39,14 @@ func (a *jobArchiveRunner) createCompanionPreview(ctx context.Context) {
 		})
 
 	// Companion failure never rolls back Archive preparation or changes its success state.
-	config.PreviewError = ""
+	result := &entity.ArchiveCompanionPreview{Spec: config.CompanionPreview.GetSpec()}
 	if err != nil {
-		config.PreviewError = err.Error()
+		result.Error = err.Error()
 		a.logger.WithError(err).Error("create companion Preview failed")
 	} else {
-		config.PreviewJobID = job.ID
+		result.JobId = job.ID
 	}
-	if err := a.db.WithContext(ctx).Save(config).Error; err != nil {
+	if err := a.db.WithContext(ctx).Model(&Config{}).Where("id = ?", 1).Update("companion_preview", result).Error; err != nil {
 		a.logger.WithError(err).Error("record companion Preview result failed")
 	}
 }

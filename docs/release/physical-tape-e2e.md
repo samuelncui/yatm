@@ -78,7 +78,7 @@ Expected results:
 - The captured LTFS Index contains valid extents for every non-empty file. Each persisted Position has the same first logical extent encoded as partition, block, and byte offset in its 17-byte storage order.
 - `index-small.txt`, `data-small.bin` and `payload.png` are on the index partition.
   `data-large.txt` is on the data partition; `empty.bin` has no extent.
-- The Job Tape directory contains the LTFS log, captured Index, Archive report, and manifest.
+- The Job Tape directory contains the LTFS log, captured Index and manifest, and the Job's `media.jsonl` has one line for the Archive.
 - The Preview bundle and its HTTP asset are readable.
 
 ### PT-03: Reload and Inspect the Durable Tape
@@ -116,7 +116,7 @@ Expected results:
 
 - Append reuses the original Media ID and encryption key.
 - Existing files and Positions remain unchanged.
-- Appended files use a collision-resistant Media path prefix and become `SUBMITTED`.
+- Appended files keep their target paths, or the next numbered name where the Tape holds one, and become `SUBMITTED`.
 - The format-time placement policy remains effective: appended `index-small.txt` is on the index partition and `data.bin` is on the data partition.
 - The final captured Index contains both Archive Jobs with valid extents and storage order.
 - Within each partition, physical storage order matches the deterministic Archive item order even when source preparation completes out of order.
@@ -137,7 +137,7 @@ Expected results:
 - Position storage order is propagated unchanged into Restore Copies. The sequential-source unit test verifies that requests follow ascending partition, block, and byte offset rather than logical path order; the physical run verifies that the resulting files are restored correctly.
 - Every selected file completes, including the zero-byte file.
 - Restored paths, sizes, bytes, and SHA-256 values match the source fixture.
-- Restored ACP signature xattrs contain the expected size and SHA-256.
+- Restored ACP signature xattrs (Protobuf entries) contain the expected size and SHA-256; a zero-byte file has none.
 - Restore logs are stored under the Restore Job's `tapes/<barcode>/` directory.
 - Job completion and device availability occur only after the cartridge has ejected.
 
@@ -152,7 +152,7 @@ a completed Archive whose input fits does not establish capacity exhaustion.
 2. Run `capacity-write` once. It hashes all source files, saves the immutable size/hash manifest,
    prepares one ordinary Archive and submits one APPEND. Keep continuous samples through settlement.
 3. Review `capacity/write-result.json`, item order/states, progress, Library export, final Index,
-   Archive report and Job/LTFS logs, including before-copy and before-unmount observations.
+   `media.jsonl` and Job/LTFS logs, including before-copy and before-unmount observations.
 4. Once the Job is observed idle and the device is released/ejected, run `capacity-verify` once.
    It restores **every published file**, up to the 100-file bound, and verifies actual output
    size/SHA-256, ACP signatures and persisted Position storage order. An empty selection fails.
@@ -165,7 +165,7 @@ Expected results and interpretation:
 - A late write, Close or finalization failure is a distinct failure finding. `no_space` alone
   cannot distinguish pre-write refusal from partial output. Compare the logs, temporary-file
   observations, final Index and publication; successful readback does not erase the write failure.
-- Published items form a continuous prefix on the assigned Media. Final Index paths, sizes,
+- Published items are the files the final Index confirms on the assigned Media. Final Index paths, sizes,
   extents and storage order match their Positions. The setup Archive remains present. Pending
   items have no Media/path publication; no item remains staged. Report counts match published
   files and bytes. Missing or contradictory finalization evidence remains a failed check.
@@ -177,7 +177,7 @@ Expected results and interpretation:
 ### PT-08: Cleanup and Evidence
 
 1. Require completed baseline Restore or capacity readback. Check the entire isolated Job catalog is idle, the device lease is released, the cartridge is ejected and no owned mounts remain. Export the Library metadata backup into preserved evidence.
-2. Before deleting anything, capture each Job's catalog and bundle metadata, complete Job log, LTFS log, Archive report, captured Index, before-copy/before-unmount snapshots, and the exact `sg-trace.jsonl` and `sg-trace.jsonl.error` files when present. Capture verifies each transfer against the host SHA-256; unrelated Tape files are not swept into evidence.
+2. Before deleting anything, capture each Job's catalog and bundle metadata, complete Job log, LTFS log, `media.jsonl`, captured Index, before-copy/before-unmount snapshots, and the exact `sg-trace.jsonl` and `sg-trace.jsonl.error` files when present. Capture verifies each transfer against the host SHA-256; unrelated Tape files are not swept into evidence.
 3. Require the source manifests and original stage timing reports described below. Finalize every supplied syscall trace and checksum-copy it into preserved evidence. Generate a path-sorted SHA-256 manifest covering these files and all Job evidence. Missing prerequisites, active observers, capture failures or checksum mismatches stop cleanup before Job deletion.
 4. Recheck preserved checksums, the saved manifest digest and unchanged Job catalog, then delete only those idle test Jobs through the API. A resumed cleanup also checks the remaining catalog against the sealed inventory and compares live Tape artifacts with their preserved checksums. An old seal that omitted an SG trace or its error file cannot authorize deletion.
 5. Check mounts again, stop the owned service and remove only its installation, source files and Restore output. Keep state, stage reports, sealed evidence and the written cartridge. Cleanup issues no load, format, mount, unmount, eject or Media submission.

@@ -9,6 +9,7 @@ import (
 
 	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/stretchr/testify/require"
 )
 
@@ -20,7 +21,7 @@ func TestRestoreCopyEstimateComesFromACPWorkEvents(t *testing.T) {
 	media := newTapeMedia("STAGE")
 	fileIDs := make([]int64, 0, 4)
 	for index := 0; index < 4; index++ {
-		_, file := createMediaFile(t, lib, media, "", fmt.Sprintf("file-%d", index), []byte("0123456789"), nil)
+		_, file := createMediaFile(t, lib, media, "", fmt.Sprintf("file-%d", index), []byte(fmt.Sprintf("%010d", index)), nil)
 		fileIDs = append(fileIDs, file.ID)
 	}
 	job := createRestoreJob(t, exe, fileIDs...)
@@ -29,11 +30,11 @@ func TestRestoreCopyEstimateComesFromACPWorkEvents(t *testing.T) {
 	require.NoError(t, err)
 	runner := value.(*jobRestoreRunner)
 	// Reach the copying phase through the same transitions a Media attempt makes.
-	require.NoError(t, runner.transition(restoreStatePreparingMedia))
-	require.NoError(t, runner.transition(restoreStateCopying))
+	require.NoError(t, runner.state.Transition(executor.MediaOperationPreparingMedia))
+	require.NoError(t, runner.state.Transition(executor.MediaOperationCopying))
 
 	// Initialize the durable base the way a request or a new attempt does.
-	runner.getProgress()
+	runner.progress.Get()
 	synctest.Test(t, func(t *testing.T) {
 		// The bubble's fake clock makes every sample an exact five-second productive window. The
 		// attempt stays incomplete on purpose, so a remaining time exists to be estimated.

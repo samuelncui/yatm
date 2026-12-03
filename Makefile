@@ -71,7 +71,7 @@ release-check:
 	node build/release/check-preview-fixtures.mjs
 	$(MAKE) GOWORK=off check
 	$(MAKE) GOWORK=off test-race
-	GOWORK=off CGO_ENABLED=0 go test ./internal/library ./entity ./internal/executor/... ./internal/apis ./internal/migrate/legacy ./internal/demo ./internal/preview/... ./internal/media/... ./internal/resource
+	GOWORK=off CGO_ENABLED=0 go test ./internal/library ./entity ./internal/executor/... ./internal/files ./internal/apis ./internal/migrate/legacy ./internal/demo ./internal/preview/... ./internal/media/... ./internal/resource
 	$(MAKE) GOWORK=off generate
 	node build/release/check-source.mjs
 	$(MAKE) GOWORK=off generate

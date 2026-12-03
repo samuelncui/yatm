@@ -232,19 +232,19 @@ func newIdenticalPerfCatalog(t testing.TB, count int) (*Library, []identicalPerf
 		// Equal signatures carry equal content facts; originals override the latest saved size.
 		var size int64
 		for index, label := range saved {
-			hash, signature, bytes := identicalPerfContent(t, label)
+			_, signature, bytes := identicalPerfContent(t, label)
 			archived := int64(1_700_000_000_000+index) * int64(time.Millisecond)
-			versions = append(versions, FileVersion{FileID: id, Hash: hash, Signature: signature, Size: bytes,
+			versions = append(versions, FileVersion{FileID: id, Signature: signature, Size: bytes,
 				Mode: 0o644, MtimeNS: 1_700_000_000_000_000_000, FirstArchivedAtNS: &archived, LastArchivedAtNS: &archived})
 			size = bytes
 		}
 		if current != "" {
-			hash, signature, bytes := identicalPerfContent(t, current)
+			_, signature, bytes := identicalPerfContent(t, current)
 			if unsigned {
-				hash, signature = nil, nil
+				signature = nil
 			}
 			originals = append(originals, FileLocation{FileID: id, LocationID: int64(i%4 + 1),
-				Path: fmt.Sprintf("photos/%02d/%s", i%32, name), Hash: hash, Signature: signature,
+				Path: fmt.Sprintf("photos/%02d/%s", i%32, name), Signature: signature,
 				Size: bytes, Mode: 0o644, MtimeNS: 1_700_000_000_000_000_000})
 			size = bytes
 		}
@@ -275,7 +275,7 @@ func identicalPerfContent(t testing.TB, label string) ([]byte, []byte, int64) {
 	t.Helper()
 	hash := sha256.Sum256([]byte(label))
 	size := int64(binary.BigEndian.Uint32(hash[:4])%65)*1024*1024 + int64(hash[4])*4096
-	signature, err := NewFileSignature(hash[:], size)
+	signature, err := entity.NewFileSignature(hash[:], size)
 	require.NoError(t, err)
 	return hash[:], signature, size
 }

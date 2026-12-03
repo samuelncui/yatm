@@ -28,7 +28,7 @@ func TestOpenIdenticalComponentLibraryTransitiveAndStale(t *testing.T) {
 	}
 	require.NoError(t, db.Create(&FileVersion{FileID: files[1].ID, Signature: []byte("x")}).Error)
 	require.NoError(t, db.Create(&FileVersion{FileID: files[2].ID, Signature: []byte("y")}).Error)
-	createFileRows(t, db, &File{ID: TrashFileID, Name: ".Trash", Kind: entity.FileKind_FILE_KIND_DIRECTORY})
+	createFileRows(t, db, &File{ID: TrashFileID, Name: ".trash", Kind: entity.FileKind_FILE_KIND_DIRECTORY})
 	trashed := File{ParentID: TrashFileID, Name: "trashed", Kind: entity.FileKind_FILE_KIND_REGULAR}
 	createFileRows(t, db, &trashed)
 	require.NoError(t, db.Create(&FileVersion{FileID: trashed.ID, Signature: []byte("x")}).Error)
@@ -41,12 +41,11 @@ func TestOpenIdenticalComponentLibraryTransitiveAndStale(t *testing.T) {
 	component, err := lib.OpenIdenticalComponent(ctx, scope, files[2].ID)
 	require.NoError(t, err)
 	defer component.Close()
-	groups, err := full.Groups("", 20)
+	groups := identicalGroups(t, full)
+	require.Len(t, groups, 1)
+	group, err := component.Group(groups[0].ID)
 	require.NoError(t, err)
-	require.Len(t, groups.Groups, 1)
-	group, err := component.Group(groups.Groups[0].ID)
-	require.NoError(t, err)
-	require.Equal(t, groups.Groups[0], *group)
+	require.Equal(t, groups[0], *group)
 	var staged int64
 	require.NoError(t, component.db.Model(&identicalNode{}).Count(&staged).Error)
 	require.Equal(t, int64(3), staged)
@@ -74,11 +73,9 @@ func TestOpenIdenticalComponentLibraryTransitiveAndStale(t *testing.T) {
 	withoutBridge, err := lib.OpenIdenticalComponent(ctx, scope, files[2].ID)
 	require.NoError(t, err)
 	defer withoutBridge.Close()
-	current, err := withoutBridge.Groups("", 20)
+	current, err := withoutBridge.Group(strconv.FormatInt(files[2].ID, 10))
 	require.NoError(t, err)
-	require.Len(t, current.Groups, 1)
-	require.Equal(t, strconv.FormatInt(files[2].ID, 10), current.Groups[0].ID)
-	require.NotEqual(t, group.Fingerprint, current.Groups[0].Fingerprint)
+	require.NotEqual(t, group.Fingerprint, current.Fingerprint)
 }
 
 func TestIdenticalUnsignedOriginalChangesLibraryFingerprint(t *testing.T) {
@@ -101,17 +98,16 @@ func TestIdenticalUnsignedOriginalChangesLibraryFingerprint(t *testing.T) {
 		full, err := lib.OpenIdenticalSnapshot(ctx, scope)
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, full.Close()) })
-		groups, err := full.Groups("", 20)
-		require.NoError(t, err)
-		require.Len(t, groups.Groups, 1)
-		require.Equal(t, int64(2), groups.Groups[0].Count)
+		groups := identicalGroups(t, full)
+		require.Len(t, groups, 1)
+		require.Equal(t, int64(2), groups[0].Count)
 		component, err := lib.OpenIdenticalComponent(ctx, scope, target.ID)
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, component.Close()) })
-		current, err := component.Group(groups.Groups[0].ID)
+		current, err := component.Group(groups[0].ID)
 		require.NoError(t, err)
-		require.Equal(t, groups.Groups[0], *current)
-		return full, component, groups.Groups[0]
+		require.Equal(t, groups[0], *current)
+		return full, component, groups[0]
 	}
 
 	// Both paths must retain the unsigned original without adding a content edge.
@@ -128,9 +124,8 @@ func TestIdenticalUnsignedOriginalChangesLibraryFingerprint(t *testing.T) {
 	locations, err := lib.OpenIdenticalSnapshot(ctx, IdenticalScope{Source: IdenticalLocations, Roots: []IdenticalRoot{{LocationID: one.ID}}})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, locations.Close()) })
-	locationGroups, err := locations.Groups("", 20)
-	require.NoError(t, err)
-	require.Empty(t, locationGroups.Groups)
+	locationGroups := identicalGroups(t, locations)
+	require.Empty(t, locationGroups)
 
 	// Moving the unsigned original within a Location, then to another Location, invalidates the old token.
 	original.Path = "after/source"
@@ -168,12 +163,11 @@ func TestOpenIdenticalComponentLocationsScopeAndRemoval(t *testing.T) {
 	component, err := lib.OpenIdenticalComponent(ctx, scope, files[1].ID)
 	require.NoError(t, err)
 	defer component.Close()
-	groups, err := full.Groups("", 20)
+	groups := identicalGroups(t, full)
+	require.Len(t, groups, 1)
+	group, err := component.Group(groups[0].ID)
 	require.NoError(t, err)
-	require.Len(t, groups.Groups, 1)
-	group, err := component.Group(groups.Groups[0].ID)
-	require.NoError(t, err)
-	require.Equal(t, groups.Groups[0], *group)
+	require.Equal(t, groups[0], *group)
 	require.Equal(t, int64(3), group.Count)
 	var staged int64
 	require.NoError(t, component.db.Model(&identicalNode{}).Count(&staged).Error)
@@ -215,12 +209,11 @@ func TestOpenIdenticalComponentLargeFrontierAndDetachedContext(t *testing.T) {
 	require.NoError(t, err)
 	defer snapshot.Close()
 	cancel()
-	groups, err := snapshot.Groups("", 20)
+	group, err := snapshot.Group(strconv.FormatInt(files[0].ID, 10))
 	require.NoError(t, err)
-	require.Len(t, groups.Groups, 1)
-	require.Equal(t, int64(550), groups.Groups[0].Count)
+	require.Equal(t, int64(550), group.Count)
 	count := 0
-	require.NoError(t, snapshot.WalkMembers(groups.Groups[0].ID, func(members []IdenticalMember) error {
+	require.NoError(t, snapshot.WalkMembers(group.ID, func(members []IdenticalMember) error {
 		require.LessOrEqual(t, len(members), identicalBatch)
 		count += len(members)
 		return nil
@@ -242,8 +235,7 @@ func TestOpenIdenticalComponentExcludesOnlyExactTrashPaths(t *testing.T) {
 	component, err := lib.OpenIdenticalComponent(ctx, scope, files[0].ID)
 	require.NoError(t, err)
 	defer component.Close()
-	groups, err := component.Groups("", 20)
+	group, err := component.Group(strconv.FormatInt(files[0].ID, 10))
 	require.NoError(t, err)
-	require.Len(t, groups.Groups, 1)
-	require.Equal(t, int64(2), groups.Groups[0].Count)
+	require.Equal(t, int64(2), group.Count)
 }

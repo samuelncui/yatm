@@ -12,16 +12,9 @@ import (
 	"time"
 
 	"github.com/samuelncui/acp"
-	"github.com/samuelncui/yatm/internal/media/tape"
+	"github.com/samuelncui/yatm/internal/device/tape"
 	"github.com/stretchr/testify/require"
 )
-
-func tarCapacityTestCost(encoded, records uint64, marks uint32) (uint64, error) {
-	if records > (math.MaxUint64-uint64(marks)*256)/64 || encoded > math.MaxUint64-records*64-uint64(marks)*256 {
-		return 0, errors.New("cost overflow")
-	}
-	return encoded + records*64 + uint64(marks)*256, nil
-}
 
 func tarCapacityTestSample(remaining uint64, quality tape.CapacityQuality) *tape.CapacitySample {
 	now := time.Now().Add(-time.Millisecond)
@@ -29,7 +22,7 @@ func tarCapacityTestSample(remaining uint64, quality tape.CapacityQuality) *tape
 }
 
 func tarCapacityTestOptions(remaining uint64) *TarCapacityOptions {
-	return &TarCapacityOptions{Initial: tarCapacityTestSample(remaining, tape.CapacityEstimate), Cost: tarCapacityTestCost}
+	return &TarCapacityOptions{Initial: tarCapacityTestSample(remaining, tape.CapacityEstimate)}
 }
 
 type tarCapacityTestDevice struct {
@@ -37,14 +30,11 @@ type tarCapacityTestDevice struct {
 	afterIssue func()
 }
 
-func (d *tarCapacityTestDevice) WriteObserved(ctx context.Context, data []byte, issued func() error) (tape.RecordResult, error) {
-	if err := issued(); err != nil {
-		return tape.RecordResult{AcceptedKnown: true}, err
-	}
+func (d *tarCapacityTestDevice) Write(ctx context.Context, data []byte) (tape.RecordResult, error) {
 	if d.afterIssue != nil {
 		d.afterIssue()
 	}
-	return d.Write(ctx, data)
+	return d.tarTestDevice.Write(ctx, data)
 }
 
 func TestTarCapacityUsesObservedMetadataAndCapturedPAX(t *testing.T) {
@@ -52,9 +42,9 @@ func TestTarCapacityUsesObservedMetadataAndCapturedPAX(t *testing.T) {
 		t.Run(fmt.Sprintf("pax=%t", pax), func(t *testing.T) {
 			// A one-record member fits; observed payload/PAX larger than the Target hint does not.
 			options := tarTestOptions(t, false, 4096)
-			options.Capacity = tarCapacityTestOptions(1344 + 1088)
+			options.Capacity = tarCapacityTestOptions(4608 + 1024)
 			if pax {
-				options.Capacity = tarCapacityTestOptions(1344 + 2112)
+				options.Capacity = tarCapacityTestOptions(4608 + 2048)
 			}
 			device := &tarTestDevice{}
 			session, err := newTarTestWriteSession(device, options)
@@ -91,7 +81,7 @@ func TestTarCapacityUsesObservedMetadataAndCapturedPAX(t *testing.T) {
 			reader := tar.NewReader(bytes.NewReader(device.records[0].data))
 			header, err := reader.Next()
 			require.NoError(t, err)
-			require.Equal(t, tarPrefix(1)+"/member", header.Name)
+			require.Equal(t, "member", header.Name)
 			_, err = reader.Next()
 			require.ErrorIs(t, err, io.EOF)
 		})
@@ -99,10 +89,10 @@ func TestTarCapacityUsesObservedMetadataAndCapturedPAX(t *testing.T) {
 }
 
 func TestTarCapacityPackedMembersChargeSharedRecordsOnce(t *testing.T) {
-	// Eight zero-length headers exactly fill one record; record overhead is charged once.
+	// Eight zero-length headers exactly fill one record; the last record is charged once.
 	device := &tarTestDevice{}
 	options := tarTestOptions(t, false, 4096)
-	options.Capacity = tarCapacityTestOptions(1344 + 4096 + 64)
+	options.Capacity = tarCapacityTestOptions(4608 + 4096)
 	session, err := newTarTestWriteSession(device, options)
 	require.NoError(t, err)
 	for i := range 8 {
@@ -123,46 +113,44 @@ func TestTarCapacityAbsoluteSamplesUseFullReturnsAndNewReservations(t *testing.T
 	// Initial unknown permits baseline admission; only known full returns reduce the sampled debit.
 	options := tarCapacityTestOptions(100000)
 	options.Initial = nil
-	budget, err := newTarCapacityBudget(options, tape.RecordMode{MaximumBytes: 4096})
+	budget, err := newTarCapacityBudget(options, tape.RecordMode{MaximumBytes: 4096}, nil)
 	require.NoError(t, err)
 	require.NoError(t, budget.reserve(8192))
-	require.NoError(t, budget.returned(4096))
-	issue := tarCapacityIssue{returned: 4160}
+	budget.returned(4096)
+	issue := uint64(4096)
 	remaining := uint64(20000)
 	sample := tarCapacityTestSample(remaining, tape.CapacityEstimate)
 	// The response already arrived; a later admission still belongs to A until atomic publication.
 	require.NoError(t, budget.reserve(1024))
 	budget.publish(sample, issue)
-	require.Equal(t, uint64(20000-4160-1088-1344), budget.available)
+	require.Equal(t, uint64(20000-4096-1024-4608), budget.available())
 
 	// Repeated absolute observations do not debit prior, fully returned lifetime bytes again.
-	require.NoError(t, budget.returned(4096))
-	issue = tarCapacityIssue{returned: 8320}
+	budget.returned(4096)
+	issue = 8192
 	sample = tarCapacityTestSample(remaining, tape.CapacityEstimate)
 	sample.IssuedAt = sample.IssuedAt.Add(time.Microsecond)
 	sample.CompletedAt = sample.IssuedAt
 	budget.publish(sample, issue)
-	require.Equal(t, uint64(20000-1088-1344), budget.available)
-	previous := budget.available
+	require.Equal(t, uint64(20000-1024-4608), budget.available())
+	previous := budget.available()
 	budget.publish(sample, issue)
-	require.Equal(t, previous, budget.available)
+	require.Equal(t, previous, budget.available())
 }
 
-func TestTarCapacityStaleUnknownAndInvalidSamplesCannotCreateHeadroom(t *testing.T) {
+func TestTarCapacityUnknownAndInvalidSamplesCannotCreateHeadroom(t *testing.T) {
 	for name, change := range map[string]func(*tape.CapacitySample){
 		"unknown":     func(s *tape.CapacitySample) { s.RemainingBytes = nil },
 		"bad quality": func(s *tape.CapacitySample) { s.Quality = 255 },
-		"future":      func(s *tape.CapacitySample) { s.CompletedAt = time.Now().Add(time.Hour) },
-		"partition":   func(s *tape.CapacitySample) { s.Partition = 1 },
 	} {
 		t.Run(name, func(t *testing.T) {
 			options := tarCapacityTestOptions(10000)
 			options.Initial = nil
-			budget, err := newTarCapacityBudget(options, tape.RecordMode{MaximumBytes: 4096})
+			budget, err := newTarCapacityBudget(options, tape.RecordMode{MaximumBytes: 4096}, nil)
 			require.NoError(t, err)
 			sample := tarCapacityTestSample(100000, tape.CapacityEstimate)
 			change(sample)
-			budget.publish(sample, tarCapacityIssue{})
+			budget.publish(sample, 0)
 			require.False(t, budget.known)
 			require.NoError(t, budget.reserve(1000000))
 		})
@@ -175,10 +163,10 @@ func TestTarCapacityPendingObserverDoesNotBlockAdmissionOrWrite(t *testing.T) {
 	options := tarTestOptions(t, false, 4096)
 	options.Capacity = tarCapacityTestOptions(100000)
 	options.Capacity.Interval = time.Hour
-	options.Capacity.Observe = func(ctx context.Context, _ func() error) (*tape.CapacitySample, bool, error) {
+	options.Capacity.Observe = func(ctx context.Context) (*tape.CapacitySample, error) {
 		close(started)
 		<-ctx.Done()
-		return nil, false, ctx.Err()
+		return nil, ctx.Err()
 	}
 	device := &tarCapacityTestDevice{tarTestDevice: &tarTestDevice{}}
 	session, err := newTarTestWriteSession(device, options)
@@ -198,22 +186,19 @@ func TestTarCapacityObserverPublicationIncludesOverlappingAdmissions(t *testing.
 	options := tarTestOptions(t, false, 4096)
 	options.Capacity = tarCapacityTestOptions(100000)
 	options.Capacity.Interval = time.Hour
-	options.Capacity.Observe = func(ctx context.Context, issue func() error) (*tape.CapacitySample, bool, error) {
+	options.Capacity.Observe = func(ctx context.Context) (*tape.CapacitySample, error) {
 		select {
 		case <-allowIssue:
 		case <-ctx.Done():
-			return nil, false, ctx.Err()
-		}
-		if err := issue(); err != nil {
-			return nil, false, err
+			return nil, ctx.Err()
 		}
 		close(issued)
 		select {
 		case <-respond:
 		case <-ctx.Done():
-			return nil, true, ctx.Err()
+			return nil, ctx.Err()
 		}
-		return tarCapacityTestSample(10000, tape.CapacityEstimate), true, nil
+		return tarCapacityTestSample(10000, tape.CapacityEstimate), nil
 	}
 	device := &tarCapacityTestDevice{tarTestDevice: &tarTestDevice{}}
 	session, err := newTarTestWriteSession(device, options)
@@ -227,38 +212,11 @@ func TestTarCapacityObserverPublicationIncludesOverlappingAdmissions(t *testing.
 	require.Eventually(t, func() bool {
 		budget.mu.Lock()
 		defer budget.mu.Unlock()
-		return budget.available == 10000-1088-1024-1344
+		return budget.available() == 10000-1024-1024-4608
 	}, time.Second, time.Millisecond)
 	result, err := session.Finalize(context.Background(), nil)
 	require.NoError(t, err)
 	require.Len(t, tarTestCompleted(t, session, result), 2)
-}
-
-func TestTarCapacityShutdownUncertaintyWithholdsPublication(t *testing.T) {
-	// A command issued before shutdown must settle, and uncertainty cannot hide behind cancellation.
-	issued := make(chan struct{})
-	options := tarTestOptions(t, false, 4096)
-	options.Capacity = tarCapacityTestOptions(100000)
-	options.Capacity.Interval = time.Hour
-	options.Capacity.Observe = func(ctx context.Context, issue func() error) (*tape.CapacitySample, bool, error) {
-		if err := issue(); err != nil {
-			return nil, false, err
-		}
-		close(issued)
-		<-ctx.Done()
-		return nil, true, errors.Join(ctx.Err(), tape.ErrUncertain)
-	}
-	device := &tarCapacityTestDevice{tarTestDevice: &tarTestDevice{}}
-	session, err := newTarTestWriteSession(device, options)
-	require.NoError(t, err)
-	<-issued
-	writeTarPositionMember(t, session, "member", 1)
-	result, err := session.Finalize(context.Background(), nil)
-	require.Nil(t, result)
-	require.ErrorIs(t, err, tape.ErrUncertain)
-	require.ErrorIs(t, err, ErrFinalizeUnusable)
-	require.Zero(t, device.writes)
-	require.Zero(t, device.marks)
 }
 
 func TestTarCapacityPositiveBudgetCannotOverrideWriteWarning(t *testing.T) {
@@ -276,7 +234,7 @@ func TestTarCapacityPositiveBudgetCannotOverrideWriteWarning(t *testing.T) {
 	require.ErrorIs(t, cause, tape.ErrEarlyWarning)
 	_ = writer.Finish(cause)
 	require.Equal(t, uint64(4096), session.tarWriteSession.capacity.reservedBytes)
-	require.Equal(t, uint64(4160), session.tarWriteSession.capacity.reservedCost)
+	require.Equal(t, uint64(4096), session.tarWriteSession.capacity.reservedBytes)
 	ref, err = session.Target("later", 1)
 	require.NoError(t, err)
 	_, err = ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "later", size: 1}}})
@@ -295,17 +253,14 @@ func TestTarCapacityIssuedObserverDoesNotBlockWrite(t *testing.T) {
 	options := tarTestOptions(t, false, 4096)
 	options.Capacity = tarCapacityTestOptions(100000)
 	options.Capacity.Interval = time.Hour
-	options.Capacity.Observe = func(ctx context.Context, issue func() error) (*tape.CapacitySample, bool, error) {
-		if err := issue(); err != nil {
-			return nil, false, err
-		}
+	options.Capacity.Observe = func(ctx context.Context) (*tape.CapacitySample, error) {
 		close(issued)
 		select {
 		case <-respond:
 		case <-ctx.Done():
-			return nil, true, ctx.Err()
+			return nil, ctx.Err()
 		}
-		return tarCapacityTestSample(10000, tape.CapacityEstimate), true, nil
+		return tarCapacityTestSample(10000, tape.CapacityEstimate), nil
 	}
 	session, err := newTarTestWriteSession(device, options)
 	require.NoError(t, err)
@@ -327,14 +282,14 @@ func TestTarCapacityIssuedObserverDoesNotBlockWrite(t *testing.T) {
 	require.NoError(t, writer.Finish(nil))
 	budget := session.tarWriteSession.capacity
 	budget.mu.Lock()
-	returned := budget.returnedCost
+	returned := budget.returnedBytes
 	budget.mu.Unlock()
-	require.Equal(t, uint64(4160), returned)
+	require.Equal(t, uint64(4096), returned)
 	close(respond)
 	require.Eventually(t, func() bool {
 		budget.mu.Lock()
 		defer budget.mu.Unlock()
-		return budget.available == 10000-4160-1344
+		return budget.available() == 10000-4096-4608
 	}, time.Second, time.Millisecond)
 
 	// Normal shutdown joins the held observer before flushing the remaining standard trailer.
@@ -350,118 +305,29 @@ func TestTarCapacityRefreshFailureRetainsDebitedBudget(t *testing.T) {
 			returned := make(chan struct{})
 			options := tarCapacityTestOptions(10000)
 			options.Interval = time.Hour
-			options.Observe = func(_ context.Context, issue func() error) (*tape.CapacitySample, bool, error) {
-				if err := issue(); err != nil {
-					return nil, false, err
-				}
+			options.Observe = func(_ context.Context) (*tape.CapacitySample, error) {
 				close(returned)
-				return nil, true, failure
+				return nil, failure
 			}
-			budget, err := newTarCapacityBudget(options, tape.RecordMode{MaximumBytes: 4096})
+			budget, err := newTarCapacityBudget(options, tape.RecordMode{MaximumBytes: 4096}, nil)
 			require.NoError(t, err)
 			require.NoError(t, budget.reserve(1024))
-			before := budget.available
+			before := budget.available()
 			budget.start()
 			<-returned
-			if tape.CleanUnsupported(failure) || failure == tape.ErrMalformed {
-				require.NoError(t, budget.stop())
-			} else {
-				require.ErrorIs(t, budget.stop(), failure)
-			}
-			require.Equal(t, before, budget.available)
+			budget.stop()
+			require.Equal(t, before, budget.available())
 		})
 	}
-}
-
-func TestTarCapacityNoMediumObservationFailsAttempt(t *testing.T) {
-	// A real device-wide failure is not an optional missing estimate.
-	failure := &tape.CommandError{Response: tape.Response{Completed: true, Status: 2}, Sense: tape.Sense{Key: 2, ASC: 0x3a}}
-	options := tarCapacityTestOptions(10000)
-	options.Interval = time.Hour
-	options.Observe = func(_ context.Context, issue func() error) (*tape.CapacitySample, bool, error) {
-		if err := issue(); err != nil {
-			return nil, false, err
-		}
-		return nil, true, failure
-	}
-	budget, err := newTarCapacityBudget(options, tape.RecordMode{MaximumBytes: 4096})
-	require.NoError(t, err)
-	budget.start()
-	budget.worker.Wait()
-	require.ErrorIs(t, budget.reserve(1024), failure)
-	require.ErrorIs(t, budget.stop(), failure)
 }
 
 func TestTarCapacityFailedReservationsAreNotCharged(t *testing.T) {
 	// A refused reservation leaves the admitted work unchanged.
 	options := tarCapacityTestOptions(10000)
-	budget, err := newTarCapacityBudget(options, tape.RecordMode{MaximumBytes: 4096})
+	budget, err := newTarCapacityBudget(options, tape.RecordMode{MaximumBytes: 4096}, nil)
 	require.NoError(t, err)
 	require.NoError(t, budget.reserve(1024))
-	before := budget.reservedCost
+	before := budget.reservedBytes
 	require.ErrorIs(t, budget.reserve(10000), ErrTargetNoSpace)
-	require.Equal(t, before, budget.reservedCost)
-}
-
-func TestTarCapacityLiveRequiresActualSubmissionHook(t *testing.T) {
-	options := tarTestOptions(t, false, 4096)
-	options.Capacity = tarCapacityTestOptions(10000)
-	options.Capacity.Interval = time.Hour
-	options.Capacity.Observe = func(context.Context, func() error) (*tape.CapacitySample, bool, error) { return nil, false, nil }
-	session, err := newTarTestWriteSession(&tarTestDevice{}, options)
-	require.Nil(t, session)
-	require.ErrorContains(t, err, "actual WRITE issue")
-}
-
-func TestTarCapacityTerminalObservationStopsBeforePositionQuery(t *testing.T) {
-	// Device-wide capacity failure closes the writer before optional navigation or content access.
-	failure := &tape.CommandError{Response: tape.Response{Completed: true, Status: 2}, Sense: tape.Sense{Key: 2, ASC: 0x3a}}
-	options := tarTestOptions(t, false, 4096)
-	options.Capacity = tarCapacityTestOptions(100000)
-	options.Capacity.Interval = time.Hour
-	options.Capacity.Observe = func(_ context.Context, issue func() error) (*tape.CapacitySample, bool, error) {
-		if err := issue(); err != nil {
-			return nil, false, err
-		}
-		return nil, true, failure
-	}
-	navigation := newTarWritePositionDevice()
-	options.Navigator = navigation
-	device := &tarCapacityTestDevice{tarTestDevice: &tarTestDevice{}}
-	session, err := newTarTestWriteSession(device, options)
-	require.NoError(t, err)
-	session.tarWriteSession.capacity.worker.Wait()
-	ref, err := session.Target("member", 1)
-	require.NoError(t, err)
-	_, err = ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "member", size: 1}}})
-	require.ErrorIs(t, err, failure)
-	require.Zero(t, navigation.queries)
-	result, err := session.Finalize(context.Background(), nil)
-	require.Nil(t, result)
-	require.ErrorIs(t, err, failure)
-	require.Zero(t, device.writes)
-	require.Zero(t, device.marks)
-}
-
-func TestTarCapacityBusyObserverDoesNotPublishOrScaleWithMembers(t *testing.T) {
-	// A busy unissued observation contributes no evidence, regardless of how many members open.
-	returned := make(chan struct{})
-	options := tarTestOptions(t, false, 4096)
-	options.Capacity = tarCapacityTestOptions(100000)
-	options.Capacity.Interval = time.Hour
-	options.Capacity.Observe = func(context.Context, func() error) (*tape.CapacitySample, bool, error) {
-		close(returned)
-		return tarCapacityTestSample(0, tape.CapacityEstimate), false, nil
-	}
-	device := &tarCapacityTestDevice{tarTestDevice: &tarTestDevice{}}
-	session, err := newTarTestWriteSession(device, options)
-	require.NoError(t, err)
-	<-returned
-	for i := range 100 {
-		writeTarPositionMember(t, session, fmt.Sprintf("member%d", i), 0)
-	}
-	result, err := session.Finalize(context.Background(), nil)
-	require.NoError(t, err)
-	require.Len(t, tarTestCompleted(t, session, result), 100)
-	require.Nil(t, result.Stop)
+	require.Equal(t, before, budget.reservedBytes)
 }

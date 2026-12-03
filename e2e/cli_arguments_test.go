@@ -19,12 +19,6 @@ func (c *cliConnection) arguments(method string, request any) ([]string, error) 
 	switch r := request.(type) {
 	case *entity.GetJobRequest:
 		return []string{"job", "get", decimal(r.Id)}, nil
-	case *entity.GetJobLogRequest:
-		args := []string{"job", "log", decimal(r.Id)}
-		if r.Offset != nil {
-			args = append(args, "--offset", decimal(*r.Offset))
-		}
-		return args, nil
 	case *entity.CancelJobRequest:
 		return []string{"job", "cancel", decimal(r.Id)}, nil
 	case *entity.DeleteJobsRequest:
@@ -41,9 +35,6 @@ func (c *cliConnection) arguments(method string, request any) ([]string, error) 
 			}
 			if r.Filter.BeforeId != nil {
 				args = append(args, "--before-id", decimal(*r.Filter.BeforeId))
-			}
-			if r.Filter.Offset != nil {
-				args = append(args, "--offset", decimal(*r.Filter.Offset))
 			}
 			if r.Filter.SnapshotRevision != nil {
 				args = append(args, "--snapshot-revision", decimal(*r.Filter.SnapshotRevision))
@@ -90,7 +81,7 @@ func (c *cliConnection) arguments(method string, request any) ([]string, error) 
 		}
 		return args, nil
 	case *entity.ListDevicesRequest:
-		return []string{"tape", "device", "list"}, nil
+		return []string{"device", "list"}, nil
 	case *entity.ListMediaRequest:
 		if value := r.GetIds(); value != nil {
 			args := []string{"media", "get"}
@@ -128,22 +119,14 @@ func (c *cliConnection) arguments(method string, request any) ([]string, error) 
 		}
 		return args, nil
 	case *entity.InspectMediaRequest:
-		if value := r.GetTape(); value != nil {
-			args := []string{"media", "inspect", "tape", "--device", value.Device}
-			if r.Identity != nil {
-				args = append(args, "--identity", *r.Identity)
-			}
-			return args, nil
+		kinds := map[entity.MediaKind]string{
+			entity.MediaKind_MEDIA_KIND_TAPE: "tape", entity.MediaKind_MEDIA_KIND_DISC: "disc", entity.MediaKind_MEDIA_KIND_VOLUME: "volume",
 		}
-		return []string{"media", "inspect", "volume", "--uuid", r.GetVolume().Uuid}, nil
-	case *entity.InitializeVolumeRequest:
-		typeName := "hdd"
-		if r.Profile.Type == entity.VolumeType_VOLUME_TYPE_HM_SMR {
-			typeName = "hm-smr"
+		args := []string{"media", "inspect", kinds[r.Kind], "--device", r.Device}
+		if r.Identity != nil {
+			args = append(args, "--identity", *r.Identity)
 		}
-		return []string{"volume", "initialize", r.MountPoint, "--name", r.Name, "--type", typeName, "--serial-number", r.Profile.SerialNumber}, nil
-	case *entity.RegisterVolumeRequest:
-		return []string{"volume", "register", r.MountPoint, "--name", r.Name}, nil
+		return args, nil
 	case *entity.CreateLocationRequest:
 		return c.locationArguments([]string{"location", "create"}, r.Location)
 	case *entity.UpdateLocationRequest:
@@ -158,6 +141,22 @@ func (c *cliConnection) arguments(method string, request any) ([]string, error) 
 		}
 	case *entity.CreateScanJobRequest:
 		return scanArguments(r)
+	case *entity.ApplyScanJobRequest:
+		args := []string{"scan", "apply", decimal(r.Id)}
+		content := map[entity.ScanContentChoice]string{entity.ScanContentChoice_SCAN_CONTENT_CHOICE_TAKE_CURRENT: "take", entity.ScanContentChoice_SCAN_CONTENT_CHOICE_MARK_DAMAGED: "damaged"}
+		if r.Changed != entity.ScanContentChoice_SCAN_CONTENT_CHOICE_UNSPECIFIED {
+			args = append(args, "--changed", content[r.Changed])
+		}
+		if r.LikelyDamaged != entity.ScanContentChoice_SCAN_CONTENT_CHOICE_UNSPECIFIED {
+			args = append(args, "--likely-damaged", content[r.LikelyDamaged])
+		}
+		if r.Unread != entity.ScanUnreadChoice_SCAN_UNREAD_CHOICE_UNSPECIFIED {
+			args = append(args, "--unread", map[entity.ScanUnreadChoice]string{entity.ScanUnreadChoice_SCAN_UNREAD_CHOICE_KEEP: "keep", entity.ScanUnreadChoice_SCAN_UNREAD_CHOICE_MARK_UNREADABLE: "unreadable"}[r.Unread])
+		}
+		if r.Vanished != entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_UNSPECIFIED {
+			args = append(args, "--vanished", map[entity.ScanVanishedChoice]string{entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_REMOVE: "remove", entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_MARK_MISSING: "missing"}[r.Vanished])
+		}
+		return args, nil
 	case *entity.ListScanJobEntriesRequest:
 		args := []string{"scan", "results", decimal(r.Id), "--limit", pageSize(r.Limit)}
 		if r.Cursor != "" {
@@ -179,6 +178,21 @@ func (c *cliConnection) arguments(method string, request any) ([]string, error) 
 		return []string{"job", "progress", decimal(r.Id)}, nil
 	case *entity.GetRestoreJobProgressRequest:
 		return []string{"job", "progress", decimal(r.Id)}, nil
+	case *entity.ListJobLogLinesRequest:
+		args := []string{"job", "log-lines", decimal(r.Id)}
+		if r.Direction == entity.JobLogDirection_JOB_LOG_DIRECTION_NEWER {
+			args = append(args, "--direction", "newer")
+		}
+		if r.Cursor != nil {
+			args = append(args, "--cursor", decimal(*r.Cursor))
+		}
+		if r.Level != "" {
+			args = append(args, "--level", r.Level)
+		}
+		if r.Query != "" {
+			args = append(args, "--query", r.Query)
+		}
+		return args, nil
 	case *entity.GetFileVersionRequest:
 		return []string{"files", "version", decimal(r.Id)}, nil
 	case *entity.ListFileVersionsRequest:
@@ -199,17 +213,34 @@ func (c *cliConnection) arguments(method string, request any) ([]string, error) 
 		}
 		return args, nil
 	case *entity.WriteArchiveMediaRequest:
-		if target := r.Target.GetVolume(); target != nil {
-			return []string{"archive", "write", "volume", decimal(r.Id), "--uuid", target.Uuid}, nil
+		target := r.Target
+		if target.Kind == entity.MediaKind_MEDIA_KIND_VOLUME {
+			args := []string{"archive", "write", "volume", "append", decimal(r.Id), "--device", target.Device}
+			if target.Mode == entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT {
+				args[3] = "format"
+				args = append(args, "--confirm-format", target.Device)
+			}
+			if target.Name != "" {
+				args = append(args, "--name", target.Name)
+			}
+			if target.ScriptGroup != "" {
+				args = append(args, "--script-group", target.ScriptGroup)
+			}
+			if target.Identity != "" {
+				args = append(args, "--expect-identity", target.Identity)
+			}
+			return args, nil
 		}
-		target := r.Target.GetTape()
-		args := []string{"archive", "write", "tape", "append", decimal(r.Id), "--device", target.Device, "--barcode", target.Barcode}
-		if target.Mode == entity.ArchiveTapeWriteMode_ARCHIVE_TAPE_WRITE_MODE_FORMAT {
+		if target.Kind != entity.MediaKind_MEDIA_KIND_TAPE {
+			return nil, fmt.Errorf("E2E Archive write maps only Tape and Volume targets, kind=%s", target.Kind)
+		}
+		args := []string{"archive", "write", "tape", "append", decimal(r.Id), "--device", target.Device, "--barcode", target.Identity}
+		if target.Mode == entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT {
 			args[3] = "format"
-			args = append(args, "--name", target.Name, "--confirm-format", target.Barcode)
+			args = append(args, "--name", target.Name, "--confirm-format", target.Identity)
 		}
-		if target.Format != nil {
-			args = append(args, "--format", target.GetFormat())
+		if format := target.GetProfile().GetTape().FormatName(); format != "" {
+			args = append(args, "--format", format)
 		}
 		return args, nil
 	case *entity.ListArchiveJobFilesRequest:
@@ -231,10 +262,19 @@ func (c *cliConnection) arguments(method string, request any) ([]string, error) 
 		}
 		return args, nil
 	case *entity.RestoreMediaRequest:
-		if target := r.Target.GetVolume(); target != nil {
-			return []string{"restore", "run", "volume", decimal(r.Id), "--uuid", target.Uuid}, nil
+		args := []string{"restore", "run", "", decimal(r.Id), "--device", r.Target.Device}
+		switch r.Target.Kind {
+		case entity.MediaKind_MEDIA_KIND_VOLUME:
+			args[2] = "volume"
+			if r.Target.ScriptGroup != "" {
+				args = append(args, "--script-group", r.Target.ScriptGroup)
+			}
+		case entity.MediaKind_MEDIA_KIND_TAPE:
+			args[2] = "tape"
+		default:
+			return nil, fmt.Errorf("E2E Restore maps only Tape and Volume targets, kind=%s", r.Target.Kind)
 		}
-		return []string{"restore", "run", "tape", decimal(r.Id), "--device", r.Target.GetTape().Device}, nil
+		return args, nil
 	case *entity.ListRestoreJobMediaRequest:
 		return jobResultPageArguments([]string{"restore", "media", decimal(r.Id)}, r.Limit, r.Cursor, r.Order, r.Offset, r.IncludeTotal, r.FilterStatus), nil
 	case *entity.ListRestoreJobFilesRequest:
@@ -250,21 +290,27 @@ func (c *cliConnection) arguments(method string, request any) ([]string, error) 
 func scanArguments(request *entity.CreateScanJobRequest) ([]string, error) {
 	// Preserve explicit policies; leave unspecified values to the CLI defaults.
 	policies := map[entity.ScanSignaturePolicy]string{entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY: "known-only", entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FILL_MISSING: "fill-missing", entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ: "force-read"}
-	results := map[entity.ScanResultPolicy]string{entity.ScanResultPolicy_SCAN_RESULT_POLICY_REPORT_ONLY: "report", entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_ORIGINALS: "originals", entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_INVENTORY: "inventory", entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES: "verify"}
+	results := map[entity.ScanResultPolicy]string{entity.ScanResultPolicy_SCAN_RESULT_POLICY_REPORT_ONLY: "report", entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_ORIGINALS: "originals"}
 	spec := request.Spec
-	selections, err := selectionArguments(spec.Selections)
-	if err != nil {
-		return nil, err
+	var args []string
+	switch {
+	case spec.Target != nil:
+		args = []string{"scan", "media", "--priority", decimal(request.Priority), "--device", spec.Target.Device}
+		if spec.Target.ScriptGroup != "" {
+			args = append(args, "--script-group", spec.Target.ScriptGroup)
+		}
+	default:
+		selections, err := selectionArguments(spec.Selections)
+		if err != nil {
+			return nil, err
+		}
+		args = append([]string{"scan", "create", "--priority", decimal(request.Priority)}, selections...)
 	}
-	args := append([]string{"scan", "create", "--priority", decimal(request.Priority)}, selections...)
 	if spec.SignaturePolicy != entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_UNSPECIFIED {
 		args = append(args, "--signature", policies[spec.SignaturePolicy])
 	}
 	if spec.ResultPolicy != entity.ScanResultPolicy_SCAN_RESULT_POLICY_UNSPECIFIED {
 		args = append(args, "--result", results[spec.ResultPolicy])
-	}
-	if spec.MediaId != 0 {
-		args = append(args, "--media-id", decimal(spec.MediaId))
 	}
 	if spec.PreviewPolicy != entity.PreviewPolicy_PREVIEW_POLICY_UNSPECIFIED {
 		args = append(args, "--preview-policy", previewPolicyArgument(spec.PreviewPolicy))

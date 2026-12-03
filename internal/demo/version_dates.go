@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/samuelncui/yatm/internal/dataformat"
+	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/library"
 	"gorm.io/gorm"
 )
@@ -35,19 +35,14 @@ func seedVersionDates(ctx context.Context, lib *library.Library, db *gorm.DB) er
 			return fmt.Errorf("unexpected version count for %q", sample.path)
 		}
 
-		// Endpoints and observations change together; restoration never uses the source modification date.
+		// Observations are the only save dates; restoration never uses the source modification date.
 		if err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			for index, version := range versions {
-				stamp, err := dataformat.Nanoseconds(time.Date(
+				stamp, err := entity.Nanoseconds(time.Date(
 					2026, time.August, sample.days[index], 2, 0, 0, 0, time.UTC,
 				))
 				if err != nil {
 					return fmt.Errorf("convert Demo archive date failed, %w", err)
-				}
-				if err := tx.Model(version).Updates(map[string]any{
-					"first_archived_at_ns": stamp, "last_archived_at_ns": stamp,
-				}).Error; err != nil {
-					return err
 				}
 				if err := tx.Where("version_id = ?", version.ID).Delete(&library.FileVersionArchive{}).Error; err != nil {
 					return err

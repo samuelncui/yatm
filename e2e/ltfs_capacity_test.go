@@ -5,8 +5,6 @@ package e2e
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -16,6 +14,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/apis"
+	devicepkg "github.com/samuelncui/yatm/internal/device"
 	"github.com/samuelncui/yatm/internal/executor"
 	_ "github.com/samuelncui/yatm/internal/executor/archive"
 	_ "github.com/samuelncui/yatm/internal/executor/restore"
@@ -24,7 +23,6 @@ import (
 	"github.com/samuelncui/yatm/internal/resource"
 	settingspkg "github.com/samuelncui/yatm/internal/settings"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 )
 
 func TestLTFSFullTapeSpansMediaAndRestores(t *testing.T) {
@@ -46,8 +44,9 @@ func TestLTFSFullTapeSpansMediaAndRestores(t *testing.T) {
 		Default:  func() (*entity.PreviewSettings, error) { return previewcore.SettingsFromConfig(previewcore.Config{}) },
 		Validate: previewcore.ValidateSettings,
 	})
-	lib := library.NewWithSettings(libraryDB, appSettings)
+	lib := library.NewWithSettings(libraryDB, appSettings.LibraryReader)
 	require.NoError(t, lib.AutoMigrate())
+	require.NoError(t, appSettings.AutoMigrate())
 	paths := executor.Paths{
 		Work: filepath.Join(root, "work"), Source: filepath.Join(root, "source"), Target: filepath.Join(root, "target"),
 		Access: []executor.AccessRange{{Root: filepath.Join(root, "source")}, {Root: filepath.Join(root, "target")}},
@@ -55,12 +54,12 @@ func TestLTFSFullTapeSpansMediaAndRestores(t *testing.T) {
 	require.NoError(t, lib.PrepareTemporary(paths.Work))
 	firstDevice := filepath.Join(root, "tapes", "FUL001")
 	secondDevice := filepath.Join(root, "tapes", "FUL002")
-	scripts := executor.Scripts{
+	scripts := executor.Scripts{Tapes: devicepkg.TapeScripts{
 		Encrypt: testScript(t, "encrypt-noop.sh"), Mkfs: testScript(t, "mkfs-file-capacity.sh"),
 		Mount: testLTFSFileMount(t), Umount: testScript(t, "umount-file.sh"),
 		ReadInfo: testScript(t, "read-info-file.sh"),
-	}
-	exe := executor.New(executorDB, lib, []string{firstDevice, secondDevice}, paths, scripts, nil)
+	}}
+	exe := executor.New(executorDB, lib, appSettings, []string{firstDevice, secondDevice}, paths, scripts, nil)
 	require.NoError(t, exe.AutoMigrate())
 	require.NoError(t, exe.ReconcileStorage(context.Background()))
 	require.NoError(t, os.MkdirAll(filepath.Join(paths.Source, "dataset"), 0o755))
@@ -79,7 +78,7 @@ func TestLTFSFullTapeSpansMediaAndRestores(t *testing.T) {
 	}
 
 	// Serve the public API and create one Archive Job whose ordered files cannot fit on one cartridge.
-	api := apis.New(lib, exe)
+	api := apis.New(lib, exe, appSettings)
 	conn := serveCLI(t, api, exe)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -93,13 +92,10 @@ func TestLTFSFullTapeSpansMediaAndRestores(t *testing.T) {
 	archiveID := created.Job.Id
 	waitForReadyJob(t, ctx, jobClient, archiveID)
 
-	// Fill the first Tape, then assert that only its continuous verified prefix was published.
+	// Fill the first Tape, then assert that only the files its final Index confirms were published.
 	_, err = archiveClient.WriteMedia(ctx, &entity.WriteArchiveMediaRequest{
-		Id: archiveID,
-		Target: (&entity.ArchiveTapeTarget{
-			Device: firstDevice, Barcode: "FUL001", Name: "Full Tape 1",
-			Mode: entity.ArchiveTapeWriteMode_ARCHIVE_TAPE_WRITE_MODE_FORMAT, Format: proto.String(library.TapeFormatLTFSV1),
-		}).Pack(),
+		Id:     archiveID,
+		Target: &entity.ArchiveMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Compression: offCompression(), Device: firstDevice, Identity: "FUL001", Name: "Full Tape 1", Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT, Profile: entity.NewTapeProfile(nil, "")},
 	})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return !exe.IsRunning(archiveID) }, time.Minute, 100*time.Millisecond)
@@ -113,16 +109,13 @@ func TestLTFSFullTapeSpansMediaAndRestores(t *testing.T) {
 	require.Len(t, firstReply.Items, len(files))
 	submitted := 0
 	var submittedBytes int64
-	prefixEnded := false
 	for _, item := range firstReply.Items {
 		if item.Status == entity.CopyStatus_COPY_STATUS_SUBMITTED {
-			require.False(t, prefixEnded)
 			require.NotNil(t, item.MediaId)
 			submitted++
 			submittedBytes += item.SizeBytes
 			continue
 		}
-		prefixEnded = true
 		require.Equal(t, entity.CopyStatus_COPY_STATUS_PENDING, item.Status)
 		require.Nil(t, item.MediaId)
 		require.Empty(t, item.File.MediaPath)
@@ -130,11 +123,11 @@ func TestLTFSFullTapeSpansMediaAndRestores(t *testing.T) {
 	require.Positive(t, submitted)
 	require.Less(t, submitted, len(files))
 
-	// Verify the first Tape checkpoint contains exactly the submitted prefix.
+	// Verify the first Tape checkpoint contains exactly the submitted files.
 	firstTape, err := lib.GetMediaByIdentity(ctx, entity.MediaKind_MEDIA_KIND_TAPE, "FUL001")
 	require.NoError(t, err)
 	require.NotNil(t, firstTape)
-	require.Equal(t, library.TapeFormatLTFSV1, firstTape.Profile.GetTape().Format)
+	require.NotNil(t, firstTape.Profile.GetTape().GetLtfs())
 	firstPositions, err := lib.ListMediaFilePositions(ctx, firstTape.ID, "", len(files))
 	require.NoError(t, err)
 	require.Len(t, firstPositions, submitted)
@@ -150,39 +143,27 @@ func TestLTFSFullTapeSpansMediaAndRestores(t *testing.T) {
 		}
 	}
 
-	// Count only the durable prefix in progress and the per-Tape report.
+	// Count only the durable files in progress and the Media record.
 	progressReply, err := archiveClient.GetProgress(ctx, &entity.GetArchiveJobProgressRequest{Id: archiveID})
 	require.NoError(t, err)
 	require.True(t, progressReply.Progress.TotalKnown)
 	require.Equal(t, int64(submitted), progressReply.Progress.CopiedFileCount)
 	require.Equal(t, submittedBytes, progressReply.Progress.CopiedBytes)
 	require.Equal(t, int64(len(files)), progressReply.Progress.TotalFileCount)
-	reportData, err := os.ReadFile(filepath.Join(
-		paths.Work, "jobs", fmt.Sprint(archiveID), "tapes", "FUL001", "yatm-report.json",
-	))
-	require.NoError(t, err)
-	var report struct {
-		MediaID          int64  `json:"media_id"`
-		FileCount        int64  `json:"file_count"`
-		Bytes            int64  `json:"bytes"`
-		TerminationError string `json:"termination_error"`
-	}
-	require.NoError(t, json.Unmarshal(reportData, &report))
-	require.Equal(t, firstTape.ID, report.MediaID)
-	require.Equal(t, int64(submitted), report.FileCount)
-	require.Equal(t, submittedBytes, report.Bytes)
-	require.NotEmpty(t, report.TerminationError)
+	records := readMediaRecords(t, paths.Work, archiveID)
+	require.Len(t, records, 1)
+	require.Equal(t, firstTape.ID, records[0].MediaID)
+	require.Equal(t, int64(submitted), records[0].FileCount)
+	require.Equal(t, submittedBytes, records[0].Bytes)
+	require.NotEmpty(t, records[0].Error)
 	requireArchiveNoSpaceCheckpointLog(
 		t, ctx, jobClient, archiveID, firstTape.ID, int64(submitted), submittedBytes,
 	)
 
 	// Write every remaining item to the second Tape and verify that the Job spans exactly two Media.
 	_, err = archiveClient.WriteMedia(ctx, &entity.WriteArchiveMediaRequest{
-		Id: archiveID,
-		Target: (&entity.ArchiveTapeTarget{
-			Device: secondDevice, Barcode: "FUL002", Name: "Full Tape 2",
-			Mode: entity.ArchiveTapeWriteMode_ARCHIVE_TAPE_WRITE_MODE_FORMAT, Format: proto.String(library.TapeFormatLTFSV1),
-		}).Pack(),
+		Id:     archiveID,
+		Target: &entity.ArchiveMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Compression: offCompression(), Device: secondDevice, Identity: "FUL002", Name: "Full Tape 2", Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT, Profile: entity.NewTapeProfile(nil, "")},
 	})
 	require.NoError(t, err)
 	waitForCompletedJob(t, ctx, jobClient, archiveID)
@@ -230,12 +211,12 @@ func TestLTFSFullTapeSpansMediaAndRestores(t *testing.T) {
 	restoreID := restored.Job.Id
 	waitForReadyJob(t, ctx, jobClient, restoreID)
 	_, err = restoreClient.RestoreMedia(ctx, &entity.RestoreMediaRequest{
-		Id: restoreID, Target: (&entity.ReadTapeTarget{Device: firstDevice}).Pack(),
+		Id: restoreID, Target: &entity.ReadMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Device: firstDevice},
 	})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return !exe.IsRunning(restoreID) }, time.Minute, 100*time.Millisecond)
 	_, err = restoreClient.RestoreMedia(ctx, &entity.RestoreMediaRequest{
-		Id: restoreID, Target: (&entity.ReadTapeTarget{Device: secondDevice}).Pack(),
+		Id: restoreID, Target: &entity.ReadMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Device: secondDevice},
 	})
 	require.NoError(t, err)
 	waitForCompletedJob(t, ctx, jobClient, restoreID)

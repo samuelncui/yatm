@@ -250,7 +250,7 @@ describe("Version Restore selection", () => {
   });
 
   it("retains a directory root and sends a nested custom version as an override", async () => {
-    browserFiles.current = [{ id: "1", name: "Trips", isDir: true }];
+    browserFiles.current = [{ id: "1", libraryFileID: 1n, name: "Trips", isDir: true }];
     await show("/restore");
     await userEvent.click(screen.getByRole("button", { name: "Add Trips" }));
     await userEvent.click(await screen.findByRole("button", { name: "Choose nested file version" }));
@@ -272,8 +272,8 @@ describe("Version Restore selection", () => {
   });
   it("keeps automatic file identity and folder roots, resolves against the selected time, and freezes the policy on create", async () => {
     browserFiles.current = [
-      { id: "7", name: "organized.jpg" },
-      { id: "1", name: "Trips", isDir: true },
+      { id: "7", libraryFileID: 7n, name: "organized.jpg" },
+      { id: "1", libraryFileID: 1n, name: "Trips", isDir: true },
     ];
     inspect.mockImplementation((request: EstimateRestoreJobRequest) =>
       call(
@@ -332,7 +332,7 @@ describe("Version Restore selection", () => {
     expect(screen.queryByRole("button", { name: "Apply current policy to all" })).not.toBeInTheDocument();
   });
   it("requires explicit skip for unmatched versions, resets that consent on time changes, and never skips missing copies", async () => {
-    browserFiles.current = [{ id: "7", name: "organized.jpg" }];
+    browserFiles.current = [{ id: "7", libraryFileID: 7n, name: "organized.jpg" }];
     inspect.mockImplementation((request: EstimateRestoreJobRequest) =>
       call(
         SelectionInspectionResult.create({

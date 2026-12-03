@@ -28,7 +28,7 @@ func TestFailedPreparedJobCannotRestartAfterReopening(t *testing.T) {
 	previous := attemptProgress(t, exe, job.ID)
 
 	// Neither the cached nor the reopened Executor runs or clears a terminal Job's reason and timing.
-	for _, current := range []*Executor{exe, New(exe.db, exe.lib, nil, exe.paths, Scripts{}, nil)} {
+	for _, current := range []*Executor{exe, New(exe.db, exe.lib, exe.settings, nil, exe.paths, Scripts{}, nil)} {
 		called := false
 		err := current.StartJob(ctx, job.ID, job.Kind, func(context.Context, Runner) error {
 			called = true

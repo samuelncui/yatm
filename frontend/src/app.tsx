@@ -53,6 +53,7 @@ const SettingsBrowser = lazy(async () => ({ default: (await import("@/pages/sett
 const PreviewSettingsBrowser = lazy(async () => ({ default: (await import("@/pages/settings-preview")).PreviewSettingsBrowser }));
 const JobSettingsBrowser = lazy(async () => ({ default: (await import("@/pages/settings-jobs")).JobSettingsBrowser }));
 
+const CompressionSettingsBrowser = lazy(async () => ({ default: (await import("@/pages/settings-compression")).CompressionSettingsBrowser }));
 const DeviceSettingsBrowser = lazy(async () => ({ default: (await import("@/pages/settings-devices")).DeviceSettingsBrowser }));
 
 const NewJobType = "new-job";
@@ -112,7 +113,7 @@ const ModuleNavigation = ({
         <PageTabs
           placement="module"
           value={
-            ["/settings/general", "/settings/library", "/settings/preview", "/settings/jobs", "/settings/devices"].includes(path)
+            ["/settings/general", "/settings/library", "/settings/preview", "/settings/jobs", "/settings/compression", "/settings/devices"].includes(path)
               ? path.slice(1)
               : LocationsType
           }
@@ -122,6 +123,7 @@ const ModuleNavigation = ({
           <Tab component={Link} to="/settings/library" label={t`Library`} value="settings/library" />
           <Tab component={Link} to="/settings/preview" label={t`Preview`} value="settings/preview" />
           <Tab component={Link} to="/settings/jobs" label={t`Jobs`} value="settings/jobs" />
+          <Tab component={Link} to="/settings/compression" label={t`Compression`} value="settings/compression" />
           <Tab component={Link} to="/settings/devices" label={t`Devices`} value="settings/devices" />
         </PageTabs>
       </PageNavigation>
@@ -302,6 +304,14 @@ const App = () => {
                         description={t`Pipeline limits for Archive, Restore and Scan Jobs, captured when the next attempt starts. Running attempts keep their current limits.`}
                       >
                         <JobSettingsBrowser />
+                      </SettingsEditorPage>
+                    }
+                  />
+                  <Route
+                    path="settings/compression"
+                    element={
+                      <SettingsEditorPage key="compression" title={t`Compression`} description={t`The file types Compression leaves as is, for every write.`}>
+                        <CompressionSettingsBrowser />
                       </SettingsEditorPage>
                     }
                   />

@@ -16,7 +16,7 @@ export function revisions(eventName, event, accepted) {
 
 // Compare already checked-out bytes; the scope check needs neither another checkout nor network access.
 export function readPlannerChanged(baseline, candidate) {
-  const roots = ["internal/media", "internal/executor/restore", "dev/performance", "e2e/fixtures/restore-1p5tb-v1"];
+  const roots = ["internal/media", "internal/device", "internal/executor/restore", "dev/performance", "e2e/fixtures/restore-1p5tb-v1"];
   const names = new Set(["dev/check-performance.mjs", ".github/workflows/performance.yml"]);
   const collect = (source, directory) => {
     if (!existsSync(join(source, directory))) return;

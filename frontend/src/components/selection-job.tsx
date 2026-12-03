@@ -461,7 +461,7 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
                     }
                     label={t`Write signature cache onto Media`}
                   />
-                  <span>{t`Stores the signature of each file read from a Volume or LTFS Tape on that file. On an LTFS Tape this rewrites its Index.`}</span>
+                  <span>{t`Stores the signature of each file read from a Volume on that file. A Restore from a Tape or Disc leaves the Media unchanged.`}</span>
                   <FormControlLabel
                     control={
                       <Checkbox
@@ -593,7 +593,7 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
       </Dialog>
       {choosing?.fileID && (
         <ChooseVersionDialog
-          file={{ id: choosing.fileID, name: choosing.name }}
+          file={{ id: choosing.fileID, libraryFileID: BigInt(choosing.fileID), name: choosing.name }}
           selectedVersion={
             choosing.version ??
             choosing.resolvedVersion ??

@@ -22,7 +22,7 @@ func TestLogicalRemoveAndMergeShareTrashPlacement(t *testing.T) {
 	target := &File{Name: "target"}
 	createFileRows(t, db, first, second, target)
 	require.NoError(t, db.Create(&FileLocation{FileID: first.ID, LocationID: 1, Path: "first", Mode: 0644}).Error)
-	require.NoError(t, db.Create(&FileTrackingKey{FileID: first.ID, Kind: TrackingNative, LocationID: 1, KeyValue: []byte("first")}).Error)
+	require.NoError(t, db.Create(&FileTrackingKey{FileID: first.ID, Kind: TrackingNative, KeyValue: []byte("first")}).Error)
 	version := &FileVersion{FileID: first.ID, Signature: []byte("saved")}
 	require.NoError(t, db.Create(version).Error)
 	require.NoError(t, trashFiles(ctx, lib, first.ID, second.ID))
@@ -66,7 +66,7 @@ func TestTrashPlacementSuffixesOccupiedContainersAndBatchesLookups(t *testing.T)
 		files = append(files, file)
 	}
 	name := strconv.FormatInt(files[0].ID, 10)
-	createFileRows(t, db, &File{ParentID: checkpoint.ID, Name: name}, &File{ParentID: checkpoint.ID, Name: name + " (2)", Kind: entity.FileKind_FILE_KIND_DIRECTORY})
+	createFileRows(t, db, &File{ParentID: checkpoint.ID, Name: name}, &File{ParentID: checkpoint.ID, Name: name + ".1", Kind: entity.FileKind_FILE_KIND_DIRECTORY})
 	queries := 0
 	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("count-trash-reads", func(tx *gorm.DB) {
 		if tx.Statement.Table == "files" {
@@ -79,7 +79,7 @@ func TestTrashPlacementSuffixesOccupiedContainersAndBatchesLookups(t *testing.T)
 	require.LessOrEqual(t, queries, 5)
 	folder := new(fileRow)
 	require.NoError(t, db.First(folder, files[0].ParentID).Error)
-	require.Equal(t, name+" (3)", folder.Name)
+	require.Equal(t, name+".2", folder.Name)
 	for _, file := range files {
 		var row fileRow
 		require.NoError(t, db.First(&row, file.ID).Error)
@@ -96,7 +96,7 @@ func TestRetirementPrimitivesRollBackTheirDependentRows(t *testing.T) {
 			file := &File{Name: "file"}
 			createFileRows(t, db, file)
 			require.NoError(t, db.Create(&FileLocation{FileID: file.ID, LocationID: 1, Path: "original", Mode: 0644}).Error)
-			require.NoError(t, db.Create(&FileTrackingKey{FileID: file.ID, LocationID: 1, Kind: TrackingNative, KeyValue: []byte("key")}).Error)
+			require.NoError(t, db.Create(&FileTrackingKey{FileID: file.ID, Kind: TrackingNative, KeyValue: []byte("key")}).Error)
 			version := &FileVersion{FileID: file.ID, Signature: []byte("saved")}
 			require.NoError(t, db.Create(version).Error)
 			date := int64(123)
@@ -122,4 +122,24 @@ func TestRetirementPrimitivesRollBackTheirDependentRows(t *testing.T) {
 			require.NoError(t, db.First(new(FileVersionArchive), "version_id = ?", version.ID).Error)
 		})
 	}
+}
+
+func TestTrashNameIsReservedAtTheLibraryRoot(t *testing.T) {
+	// Creating, moving or renaming an ordinary entry to the root name fails; the same name deeper is free.
+	ctx := context.Background()
+	db, lib := newTestLibrary(t)
+	require.ErrorIs(t, db.Create(&fileRow{Name: TrashName, Kind: entity.FileKind_FILE_KIND_DIRECTORY}).Error, errReservedTrashName)
+	_, err := lib.MkdirAll(ctx, 0, TrashName, 0o755)
+	require.ErrorContains(t, err, "reserved for Trash")
+	folder, err := lib.MkdirAll(ctx, 0, "folder", 0o755)
+	require.NoError(t, err)
+	file := &File{ParentID: folder.ID, Name: "file.txt"}
+	createFileRows(t, db, file)
+	_, err = lib.MkdirAll(ctx, folder.ID, TrashName, 0o755)
+	require.NoError(t, err)
+	file.ParentID, file.Name = 0, TrashName
+	require.ErrorIs(t, saveFileRow(db, file), errReservedTrashName)
+	require.ErrorContains(t, lib.moveTree(ctx, file, TrashName), "reserved for Trash")
+	_, err = lib.newTrash(ctx, db)
+	require.NoError(t, err)
 }

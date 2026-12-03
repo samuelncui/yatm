@@ -15,12 +15,12 @@ func TestRemovingLastVersionLeavesPositionIndependent(t *testing.T) {
 	location := locationTestSource(t, lib)
 	observation := observedTestEntry("covered.txt", "known archived content")
 	media, err := lib.CreateMedia(ctx, &Media{Kind: entity.MediaKind_MEDIA_KIND_VOLUME,
-		Identity: "11111111-1111-1111-1111-111111111111", Profile: (&entity.VolumeMediaProfile{Type: entity.VolumeType_VOLUME_TYPE_HDD}).Pack()})
+		Identity: "11111111-1111-1111-1111-111111111111", Profile: entity.NewVolumeProfile("", false)})
 	require.NoError(t, err)
-	_, err = lib.PublishAnalyzed(ctx, location.ID, 1, observedTestManifest(observation), nil)
+	_, err = lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(observation), nil)
 	require.NoError(t, err)
 	_, err = lib.CommitMedia(ctx, media, func(_ context.Context, yield func(*MediaFile) error) error {
-		return yield(&MediaFile{Path: "covered-copy", Hash: observation.Hash, Size: observation.Size, Mode: 0644})
+		return yield(&MediaFile{Path: "covered-copy", Hash: contentHash(observation.Signature), Size: observation.Size, Mode: 0644})
 	})
 	require.NoError(t, err)
 	versions, _, err := lib.ListFileVersions(ctx, observation.FileID, 0, 10)

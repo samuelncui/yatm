@@ -2,7 +2,6 @@ package library
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"strings"
 	"testing"
@@ -80,7 +79,7 @@ func TestFilePresentationIsLoadedExplicitly(t *testing.T) {
 	file := &File{Name: "explicit.txt", Kind: entity.FileKind_FILE_KIND_REGULAR}
 	require.NoError(t, lib.SaveFile(ctx, file))
 	require.NoError(t, db.Create(&FileLocation{FileID: file.ID, LocationID: location.ID, Path: file.Name,
-		Mode: 0o640, MtimeNS: 123, Size: 7, Hash: []byte("hash"), Signature: []byte("signature")}).Error)
+		Mode: 0o640, MtimeNS: 123, Size: 7, Signature: []byte("signature")}).Error)
 	var row fileRow
 	require.NoError(t, db.First(&row, file.ID).Error)
 	stored := row.file()
@@ -104,13 +103,12 @@ func TestFileReadFactsRestoreEligibilityAndHistory(t *testing.T) {
 	file := &File{Name: "changed"}
 	createFileRows(t, db, file)
 	require.NoError(t, db.Create(&FileLocation{FileID: file.ID, LocationID: location.ID, Path: file.Name, Size: 9}).Error)
-	hash := sha256.Sum256([]byte("old"))
 	signature := []byte("opaque-content")
-	media := &Media{Name: "Disk", Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: "11111111-1111-1111-1111-111111111111", Profile: (&entity.VolumeMediaProfile{Type: entity.VolumeType_VOLUME_TYPE_HDD}).Pack()}
+	media := &Media{Name: "Disk", Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: "11111111-1111-1111-1111-111111111111", Profile: entity.NewVolumeProfile("", false)}
 	require.NoError(t, db.Create(media).Error)
-	version := &FileVersion{FileID: file.ID, Signature: signature, Hash: hash[:], Size: 3}
+	version := &FileVersion{FileID: file.ID, Signature: signature, Size: 3}
 	require.NoError(t, db.Create(version).Error)
-	require.NoError(t, lib.db.Create(&Position{MediaID: media.ID, Path: "saved", Signature: signature, Hash: hash[:], Size: 3}).Error)
+	require.NoError(t, lib.db.Create(&Position{MediaID: media.ID, Path: "saved", Signature: signature, Size: 3}).Error)
 	facts, err := lib.ReadFileFacts(ctx, []int64{file.ID}, false, true)
 	require.NoError(t, err)
 	require.True(t, facts[file.ID].HasArchive)
@@ -118,7 +116,7 @@ func TestFileReadFactsRestoreEligibilityAndHistory(t *testing.T) {
 	require.False(t, facts[file.ID].LatestUnavailable)
 
 	// A bad copy is retained as history but cannot count as a default Restore candidate.
-	require.NoError(t, db.Model(&Position{}).Where("path = ?", "saved").Update("health", entity.PositionHealth_POSITION_HEALTH_DAMAGED).Error)
+	require.NoError(t, db.Model(&Position{}).Where("path = ?", "saved").Update("health_status", entity.PositionHealth_POSITION_HEALTH_DAMAGED).Error)
 	facts, err = lib.ReadFileFacts(ctx, []int64{file.ID}, false, true)
 	require.NoError(t, err)
 	require.False(t, facts[file.ID].HasArchive)

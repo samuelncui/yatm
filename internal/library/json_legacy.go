@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/dataformat"
 	"github.com/samuelncui/yatm/internal/resource"
 	"gorm.io/gorm"
 )
@@ -102,14 +101,17 @@ func (l *Library) importLegacyJSON(ctx context.Context, r io.Reader, dryRun bool
 			if err := eachLegacyRow(ctx, stage, func(v *legacyLibraryFile) error {
 				// legacy stored type in Mode; only this compatibility boundary converts it to Kind.
 				file := &File{ID: v.ID, ParentID: v.ParentID, Name: v.Name, Kind: entity.FileKind_FILE_KIND_REGULAR}
+				if file.ID == TrashFileID {
+					file.Name = TrashName
+				}
 				if fs.FileMode(v.Mode).IsDir() {
 					file.Kind = entity.FileKind_FILE_KIND_DIRECTORY
 				}
-				modified, err := dataformat.Nanoseconds(v.ModTime)
+				modified, err := entity.Nanoseconds(v.ModTime)
 				if err != nil {
 					return fmt.Errorf("convert legacy File mtime, file_id=%d: %w", v.ID, err)
 				}
-				file.CreatedAtNS, file.UpdatedAtNS = modified, modified
+				file.UpdatedAtNS = modified
 				// Missing legacy source times retain zero while normal name validation still runs.
 				return createFileRow(tx.Session(&gorm.Session{NowFunc: func() time.Time { return time.Unix(0, 0) }}), file)
 			}); err != nil {
@@ -139,16 +141,16 @@ func (l *Library) importLegacyJSON(ctx context.Context, r io.Reader, dryRun bool
 				if err := entity.ValidateRelativePath(v.Path); err != nil {
 					return err
 				}
-				modified, err := dataformat.Nanoseconds(v.ModTime)
+				modified, err := entity.Nanoseconds(v.ModTime)
 				if err != nil {
 					return fmt.Errorf("convert legacy Position mtime, position_id=%d: %w", v.ID, err)
 				}
-				written, err := dataformat.Nanoseconds(v.WriteTime)
+				written, err := entity.Nanoseconds(v.WriteTime)
 				if err != nil {
 					return fmt.Errorf("convert legacy Position write time, position_id=%d: %w", v.ID, err)
 				}
-				position := &Position{ID: v.ID, MediaID: v.TapeID, Path: v.Path, Mode: v.Mode, MtimeNS: modified,
-					WrittenAtNS: written, Size: v.Size, Hash: v.Hash}
+				position := &Position{ID: v.ID, MediaID: v.TapeID, Path: v.Path,
+					FileDetail: &entity.PositionFile{Mode: v.Mode, MtimeNs: modified}, WrittenAtNS: written, Size: v.Size}
 				var file legacyLibraryFile
 				if v.FileID > 0 {
 					if err := stage.Where("id = ?", v.FileID).Limit(1).Find(&file).Error; err != nil {
@@ -159,7 +161,7 @@ func (l *Library) importLegacyJSON(ctx context.Context, r io.Reader, dryRun bool
 				matches := file.ID != 0 && file.Size == v.Size && (len(file.Hash) == 0 || bytes.Equal(file.Hash, v.Hash))
 				if !matches || len(signature) == 0 {
 					// Incomplete legacy facts remain inventory, not invented content history.
-					signature, _ = NewFileSignature(v.Hash, v.Size)
+					signature, _ = entity.NewFileSignature(v.Hash, v.Size)
 				}
 				position.Signature = signature
 				if err := tx.Create(position).Error; err != nil {
@@ -170,13 +172,13 @@ func (l *Library) importLegacyJSON(ctx context.Context, r io.Reader, dryRun bool
 				}
 				mode, mtime := v.Mode, modified
 				if matches {
-					mtime, err = dataformat.Nanoseconds(file.ModTime)
+					mtime, err = entity.Nanoseconds(file.ModTime)
 					if err != nil {
 						return fmt.Errorf("convert legacy version mtime, file_id=%d: %w", file.ID, err)
 					}
 					mode = file.Mode
 				}
-				_, err = recordVersion(tx, &FileVersion{FileID: file.ID, Signature: signature, Hash: v.Hash, Size: v.Size, Mode: mode, MtimeNS: mtime})
+				_, err = recordVersion(tx, &FileVersion{FileID: file.ID, Signature: signature, Size: v.Size, Mode: mode, MtimeNS: mtime})
 				return err
 			}); err != nil {
 				return err
@@ -231,16 +233,14 @@ func eachLegacyRow[T any](ctx context.Context, db *gorm.DB, yield func(*T) error
 
 func legacyTapeToMedia(value *legacyLibraryTape) (*Media, error) {
 	// Legacy text times retain their original encoding until this checked catalog boundary.
-	created, err := dataformat.Nanoseconds(value.CreateTime)
+	created, err := entity.Nanoseconds(value.CreateTime)
 	if err != nil {
 		return nil, fmt.Errorf("convert legacy Tape creation time, tape_id=%d: %w", value.ID, err)
 	}
 	return &Media{
 		ID: value.ID, Kind: entity.MediaKind_MEDIA_KIND_TAPE,
-		Identity: NormalizeMediaIdentity(entity.MediaKind_MEDIA_KIND_TAPE, value.Barcode), Name: value.Name,
-		Profile: (&entity.TapeMediaProfile{
-			Encryption: value.Encryption, Format: TapeFormatLTFSV0,
-		}).Pack(),
+		Identity: entity.NormalizeMediaIdentity(entity.MediaKind_MEDIA_KIND_TAPE, value.Barcode), Name: value.Name,
+		Profile:       entity.NewTapeProfile(nil, value.Encryption),
 		CreatedAtNS:   created,
 		CapacityBytes: value.CapacityBytes, WrittenBytes: value.WritenBytes,
 	}, nil

@@ -30,22 +30,23 @@ func TestVersionMetadataSurvivesCorruptPreview(t *testing.T) {
 	require.NoError(t, lib.AutoMigrate())
 	file := &library.File{Name: "photo.jpg", Kind: entity.FileKind_FILE_KIND_REGULAR}
 	require.NoError(t, lib.SaveFile(ctx, file))
-	version := &library.FileVersion{FileID: file.ID, Signature: []byte("opaque"), Hash: make([]byte, 32), Size: 42, Mode: 0644}
+	saved, err := entity.NewFileSignature(make([]byte, 32), 42)
+	require.NoError(t, err)
+	version := &library.FileVersion{FileID: file.ID, Signature: saved, Size: 42, Mode: 0644}
 	require.NoError(t, db.Create(version).Error)
 	previews, err := preview.New(preview.Config{}, root)
 	require.NoError(t, err)
 
 	// A damaged derivative must not hide the independently saved version's metadata.
-	signature, err := library.NewFileSignature(version.Hash, version.Size)
-	require.NoError(t, err)
+	signature := version.Signature
 	encoded := hex.EncodeToString(signature)
 	bundle := filepath.Join(preview.ResolveRoot("", root), encoded[:2], encoded[2:4], encoded[4:6], encoded[6:]+".zip")
 	require.NoError(t, os.MkdirAll(filepath.Dir(bundle), 0755))
 	require.NoError(t, os.WriteFile(bundle, []byte("invalid ZIP"), 0644))
 	_, err = previews.Manifest(signature)
 	require.Error(t, err)
-	exe := executor.New(db, lib, nil, executor.Paths{Work: root}, executor.Scripts{}, previews)
-	service := &filesService{api: New(lib, exe)}
+	exe := executor.New(db, lib, nil, nil, executor.Paths{Work: root}, executor.Scripts{}, previews)
+	service := &filesService{api: New(lib, exe, nil)}
 	reply, err := service.GetVersion(ctx, &entity.GetFileVersionRequest{Id: version.ID})
 	require.NoError(t, err)
 	require.Equal(t, version.ID, reply.Version.Id)
@@ -65,16 +66,16 @@ func TestImportArchiveDirectoryReportsBoundedResults(t *testing.T) {
 	require.NoError(t, lib.AutoMigrate())
 	media, err := lib.CreateMedia(ctx, &library.Media{Kind: entity.MediaKind_MEDIA_KIND_VOLUME,
 		Identity: "b95355a8-e71d-4528-a49d-434724d56e41", Name: "Archive",
-		Profile: (&entity.VolumeMediaProfile{Type: entity.VolumeType_VOLUME_TYPE_HDD}).Pack()})
+		Profile: entity.NewVolumeProfile("", false)})
 	require.NoError(t, err)
 	directory := &library.Position{MediaID: media.ID, Path: "folder/", IsDir: true}
 	require.NoError(t, db.Create(directory).Error)
-	require.NoError(t, db.Create(&library.Position{MediaID: media.ID, Path: "folder/saved.txt", Signature: []byte("saved"), Mode: 0o644}).Error)
-	require.NoError(t, db.Create(&library.Position{MediaID: media.ID, Path: "folder/second.txt", Signature: []byte("second"), Mode: 0o644}).Error)
-	require.NoError(t, db.Create(&library.Position{MediaID: media.ID, Path: "folder/unknown.txt", Mode: 0o644}).Error)
+	require.NoError(t, db.Create(&library.Position{MediaID: media.ID, Path: "folder/saved.txt", Signature: []byte("saved"), FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
+	require.NoError(t, db.Create(&library.Position{MediaID: media.ID, Path: "folder/second.txt", Signature: []byte("second"), FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
+	require.NoError(t, db.Create(&library.Position{MediaID: media.ID, Path: "folder/unknown.txt", FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
 
 	// A public report counts each missing parent once without admitting any File.
-	service := &filesService{api: New(lib, executor.New(db, lib, nil, executor.Paths{Work: root}, executor.Scripts{}, nil))}
+	service := &filesService{api: New(lib, executor.New(db, lib, nil, nil, executor.Paths{Work: root}, executor.Scripts{}, nil), nil)}
 	preview, err := service.ImportPositions(ctx, &entity.ImportPositionsRequest{PositionIds: []int64{directory.ID}, Dryrun: true})
 	require.NoError(t, err)
 	require.EqualValues(t, 2, preview.FileCount)
@@ -115,7 +116,7 @@ func TestFileResponsesTolerateCatalogReplacement(t *testing.T) {
 			require.NoError(t, db.Create(version).Error)
 			previews, err := preview.New(preview.Config{}, root)
 			require.NoError(t, err)
-			api := New(lib, executor.New(db, lib, nil, executor.Paths{Work: root}, executor.Scripts{}, previews))
+			api := New(lib, executor.New(db, lib, nil, nil, executor.Paths{Work: root}, executor.Scripts{}, previews), nil)
 
 			// Replace reused IDs between identity lookup and response hydration/mutation.
 			attempted := false

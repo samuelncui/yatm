@@ -61,12 +61,11 @@ func newManifestFixture(t testing.TB, count int) *jobArchiveRunner {
 					ID: int64(index + 1), Status: entity.CopyStatus_COPY_STATUS_SUBMITTED,
 					Size: 4096, TargetPath: path, MediaPath: path, MediaID: proto.Int64(1),
 					Data: &entity.ArchiveManifestFile{
-						SourcePath: "/synthetic/" + path,
-						Expected: &entity.ExpectedFile{
-							FileId: int64(index + 1), SizeBytes: 4096, Mode: 0644,
-							Signature:          []byte("0123456789abcdef0123456789abcdef"),
-							OriginalLocationId: 1,
-						},
+						SourcePath:         "/synthetic/" + path,
+						FileId:             int64(index + 1),
+						Mode:               0644,
+						Signature:          []byte("0123456789abcdef0123456789abcdef"),
+						OriginalLocationId: 1,
 					},
 				})
 			}

@@ -1,7 +1,6 @@
 package library
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"math"
@@ -20,7 +19,7 @@ func restoreSelection(fileID int64) *entity.FileSelection {
 func savedSelectionVersion(t *testing.T, db *gorm.DB, fileID, savedAt, size int64) *FileVersion {
 	t.Helper()
 	version := &FileVersion{FileID: fileID, Signature: []byte(fmt.Sprintf("%d-%d", fileID, savedAt)),
-		Hash: bytes.Repeat([]byte{1}, 32), Size: size, Mode: 0644, FirstArchivedAtNS: &savedAt, LastArchivedAtNS: &savedAt}
+		Size: size, Mode: 0644, FirstArchivedAtNS: &savedAt, LastArchivedAtNS: &savedAt}
 	require.NoError(t, db.Create(version).Error)
 	return version
 }

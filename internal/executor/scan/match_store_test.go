@@ -17,11 +17,11 @@ func TestEntryMatchStoreMapsOwnedSchemaAndScope(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(&Entry{}))
 	evidence := observation.Evidence{
-		NativeScope: "executor/filesystem", NativeKey: []byte{1}, BirthNS: 7, Generation: 2,
+		Scope: "executor/filesystem", Key: []byte{1}, BirthNS: 7, Generation: 2,
 	}
 	require.NoError(t, db.Create([]*Entry{
-		{LocationID: 1, Path: "b.txt", Signature: []byte("signature"), Evidence: evidence, Size: 3, SHA256: []byte("hash")},
-		{LocationID: 2, Path: "a.txt", Signature: []byte("signature"), Evidence: evidence},
+		{LocationID: 1, Path: "b.txt", ObservedSignature: []byte("signature"), ObservedNative: evidence, ObservedSize: 3},
+		{LocationID: 2, Path: "a.txt", ObservedSignature: []byte("signature"), ObservedNative: evidence},
 	}).Error)
 	store := observation.NewMatchStore(db.Model(&Entry{}).Where("location_id = ?", 1))
 
@@ -49,7 +49,7 @@ func TestEntryMatchStoreMapsOwnedSchemaAndScope(t *testing.T) {
 	var inside, outside Entry
 	require.NoError(t, db.Where("location_id = ?", 1).First(&inside).Error)
 	require.NoError(t, db.Where("location_id = ?", 2).First(&outside).Error)
-	require.Equal(t, int64(41), inside.FileID)
-	require.Equal(t, []byte("carried"), inside.Signature)
-	require.Zero(t, outside.FileID)
+	require.Equal(t, int64(41), inside.MatchedFileID)
+	require.Equal(t, []byte("carried"), inside.ObservedSignature)
+	require.Zero(t, outside.MatchedFileID)
 }

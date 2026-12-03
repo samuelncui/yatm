@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/device/tape"
 	"github.com/samuelncui/yatm/internal/media/readplan"
-	"github.com/samuelncui/yatm/internal/media/tape"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -152,15 +152,15 @@ func makeReadScenario(recipe readScenarioRecipe, backend, split string, seed uin
 	random := rand.New(rand.NewPCG(seed, 0x7a746d01))
 	scenario := readScenario{ID: fmt.Sprintf("%s/%s/%s/%s/%d", backend, recipe.Family, recipe.Name, split, seed),
 		Family: recipe.Family, Backend: backend, Split: split, Seed: seed, PopulationFiles: recipe.Count, PlanningBudgetNS: int64(readScenarioPlanningBudget)}
-	partition, stream := uint32(0), tarPrefix(1)
+	// A tar Tape's first member starts at BOT in Tape file 0; an LTFS data partition starts two objects in.
+	partition, stream, cursor := uint32(0), tarStream(0), uint64(0)
 	if backend == "ltfs" {
-		partition, stream = 1, "ltfs"
+		partition, stream, cursor = 1, "ltfs", 2*readScenarioRecord
 	}
 	selected := make([]bool, recipe.Count)
 	for _, index := range random.Perm(recipe.Count)[:max(1, recipe.Count*recipe.Percent/100)] {
 		selected[index] = true
 	}
-	cursor := 2 * readScenarioRecord
 	groups := recipe.Groups
 	if recipe.Name == "uneven-groups" {
 		groups = 10
@@ -232,7 +232,7 @@ func makeReadScenario(recipe readScenarioRecipe, backend, split string, seed uin
 		if recipe.Name == "append" && index > 0 && index%6 == 0 {
 			cursor = (cursor+readScenarioRecord-1)/readScenarioRecord*readScenarioRecord + 3*readScenarioRecord
 			if backend == "tar" {
-				stream = tarPrefix(uint64(index/6 + 1))
+				stream = tarStream(uint64(index / 6))
 			}
 		}
 		ranges := []readplan.Range{{Start: readScenarioPosition(cursor, partition), End: readScenarioPosition(cursor+size, partition), Stream: stream}}
@@ -324,8 +324,8 @@ func (s readScenario) provider(tb testing.TB) ReadOrderProvider {
 	}
 	session := &tarReadSession{options: TarSessionOptions{Mode: tape.RecordMode{MaximumBytes: int(readScenarioRecord)}, ReadModel: model,
 		ReadTiming: timing, ReadCompletion: &m.Completion, ReadPlanningBudget: budget,
-		Finish: func(context.Context) error { panic("scenario must never issue physical I/O") }}, navigator: readScenarioNavigator{},
-		file: 1, fileKnown: true, records: &tarRecordReader{nextObject: 2, nextKnown: true}}
+		Release: func(context.Context) error { panic("scenario must never issue physical I/O") }}, navigator: readScenarioNavigator{},
+		records: &tarRecordReader{buffer: make([]byte, readScenarioRecord), file: 0}}
 	return &tarReadOrderProvider{session: session}
 }
 

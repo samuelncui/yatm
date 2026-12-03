@@ -1,27 +1,24 @@
 package scan
 
 import (
-	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"iter"
 	"os"
 	"sync"
-	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/samuelncui/acp"
+	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/dataformat"
 	"github.com/samuelncui/yatm/internal/executor"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/samuelncui/yatm/internal/media/readplan"
-	"github.com/samuelncui/yatm/internal/media/tape"
 	"github.com/sirupsen/logrus"
+	"google.golang.org/protobuf/proto"
 )
 
 // contentStream owns the content phase's manifest paging and its shared result writer. It is the
@@ -29,11 +26,10 @@ import (
 // the writer, which persists the batch outside the read pipeline, so the callback never waits for
 // a database write. ACP owns the result queue and the batch.
 type contentStream struct {
-	runner  *runner
-	config  *Config
-	scope   *Scope
-	session mediapkg.ReadSession
-	ctx     context.Context
+	runner *runner
+	scope  *Scope
+	source *contentSource
+	ctx    context.Context
 
 	page        []*Entry
 	index       int
@@ -44,11 +40,15 @@ type contentStream struct {
 	// writer persists the results the callback accepts. It is the phase's only persistence path,
 	// and its terminal error is what the phase reports.
 	writer *executor.ResultWriter[contentWrite]
+	// failures stops the read once files fail with I/O errors too many times in a row.
+	failures executor.ReadFailures
 
 	// lock guards the run counters.
 	lock      sync.Mutex
 	processed int64
 	readBytes int64
+	// stopped is the first stop the results callback returned.
+	stopped error
 
 	// totals is the attempt's durable denominator and completed base, read before ACP starts.
 	totals contentTotals
@@ -56,14 +56,9 @@ type contentStream struct {
 	settled *settledRows
 
 	pageLimit    int
-	readModes    map[int64]acp.ReadMode
 	orderChecked bool
-	provider     mediapkg.ReadOrderProvider
 	sequence     *readplan.Sequence
 	readStarted  time.Time
-	trackReads   bool
-	reads        *mediapkg.ReadBatch
-	hardStopped  <-chan struct{}
 }
 
 // contentWrite is one result waiting for the writer: a validated manifest row, or an item failure
@@ -79,9 +74,10 @@ type contentWrite struct {
 // the results callback recovers by asserting Result.Job back to this type.
 type contentItem struct {
 	*Entry
-	content acp.ContentSource
-	opened  atomic.Bool
-	reads   *mediapkg.ReadBatch
+	// ACPSource binds the row's Media or original-file source once the item is resolved.
+	*mediapkg.ACPSource
+	// stored hashes the stored bytes of a compressed copy as ACP decodes them.
+	stored mediapkg.StoredHash
 	// loaded removes the row's result contribution before the content stage changes it.
 	loaded resultCounts
 }
@@ -92,30 +88,27 @@ func newContentItem(row *Entry) *contentItem {
 	return item
 }
 
-func (i *contentItem) Source() string {
-	if i.content != nil {
-		return i.Path
-	}
-	return i.SourcePath
-}
 func (i *contentItem) Targets() []string { return nil }
 
-func (i *contentItem) ContentSource() acp.ContentSource {
-	if i.content == nil {
-		return nil
+// bind attaches the resolved source of the row's copy; the stored bytes of a compressed copy are
+// hashed as ACP decodes them.
+func (i *contentItem) bind(ref mediapkg.SourceRef) {
+	i.ACPSource = mediapkg.NewACPSource(i.Path, ref, i.ObservedDetail.GetStorage(), i.ObservedSize, &i.stored)
+}
+
+// observeStored records on the row the signature of the stored bytes of a compressed copy that a
+// decoding read hashed itself, so a result that is applied keeps what the read saw. A read that
+// hashed nothing leaves the row as the listing made it: with the stored bytes' hash that a fresh
+// marker holds (recordMarkedStored), or with none.
+func (i *contentItem) observeStored() {
+	signature := i.stored.Signature()
+	if signature == nil {
+		return
 	}
-	return &scanContentSource{item: i}
+	storage := proto.Clone(i.observed().GetStorage()).(*entity.StorageMetadata)
+	storage.StoredSignature = signature
+	i.observed().Storage = storage
 }
-
-type scanContentSource struct{ item *contentItem }
-
-func (s *scanContentSource) Open(ctx context.Context) (fs.File, error) {
-	// Every endpoint policy retains actual source entry, independently of optional page planning.
-	s.item.opened.Store(true)
-	return s.item.content.Open(ctx)
-}
-
-func (i *contentItem) ContentTargets() []acp.ContentTarget { return nil }
 
 // Indexed Preview input can contain originals from several Locations in one ACP stream.
 type indexedContentItem struct {
@@ -128,11 +121,10 @@ func (i *indexedContentItem) ReadMode() acp.ReadMode { return i.mode }
 // newContentStream opens the content phase's manifest stream. The writer is created first, so an
 // invalid execution setting fails before ACP can read anything.
 func newContentStream(
-	ctx context.Context, r *runner, config *Config, scope *Scope, session mediapkg.ReadSession, settings *entity.JobExecutionSettings,
+	ctx context.Context, r *runner, scope *Scope, source *contentSource, settings *entity.JobExecutionSettings,
 ) (*contentStream, error) {
 	stream := &contentStream{
-		runner: r, config: config, scope: scope, session: session, ctx: ctx,
-		pageLimit: int(settings.GetReadBatch()), readModes: make(map[int64]acp.ReadMode),
+		runner: r, scope: scope, source: source, ctx: ctx, pageLimit: int(settings.GetReadBatch()),
 	}
 	// A write survives the operator's stop: a cancelled attempt still persists what it reported.
 	// ACP owns the result queue and the batch, so the phase passes its write limits to the engine
@@ -145,9 +137,7 @@ func newContentStream(
 	return stream, nil
 }
 
-func (r *runner) readContent(
-	ctx context.Context, config *Config, scope *Scope, local *locationStage, session mediapkg.ReadSession, settled *settledRows,
-) error {
+func (r *runner) readContent(ctx context.Context, config *Config, scope *Scope, source *contentSource, settled *settledRows) error {
 	// Durable rows remain the authority for work earlier attempts completed. Read this attempt's
 	// denominator and completed base once and publish them before the phase becomes observable, so
 	// a request that sees the content phase always reads the attempt's snapshot instead of querying.
@@ -164,7 +154,7 @@ func (r *runner) readContent(
 		return err
 	}
 	// Start timing before ACP can read the first bytes or report its first progress event.
-	stream, err := newContentStream(ctx, r, config, scope, session, settings)
+	stream, err := newContentStream(ctx, r, scope, source, settings)
 	if err != nil {
 		return err
 	}
@@ -175,12 +165,7 @@ func (r *runner) readContent(
 	r.publishContentStage(stream)
 
 	// Reading is the only Scan phase that can expose ACP throughput.
-	checking := config.Spec.ResultPolicy == entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES
-	if checking {
-		r.setPhase(entity.JobPhase_JOB_PHASE_VERIFYING_MEDIA)
-	} else {
-		r.setPhase(entity.JobPhase_JOB_PHASE_PROCESSING_CONTENT)
-	}
+	r.setPhase(entity.JobPhase_JOB_PHASE_PROCESSING_CONTENT)
 	// The work path opens the stage window before ACP can report its first sample.
 	r.sampleContentStage()
 
@@ -189,16 +174,12 @@ func (r *runner) readContent(
 		return nil
 	}
 	options := []acp.Option{
-		acp.WithHashPolicy(contentHashPolicy(config, session)),
+		acp.WithHashPolicy(source.hash),
 		acp.WithLogger(r.logger),
 		acp.WithEventHandler(stream.eventHandler()),
 	}
 	options = append(options, executor.ACPOptions(settings)...)
-	if session != nil {
-		options = append(options, acp.SetFromDevice(mediapkg.DeviceOptions(session.Capabilities().Read)...))
-	} else if local != nil && local.source.Config.GetUseMmap() {
-		options = append(options, acp.SetFromDevice(acp.WithReadMode(acp.ReadMapped)))
-	}
+	options = append(options, source.options...)
 	// An invalid stored setting is an option error, so it fails before the attempt opens a window.
 	engine, err := acp.NewStream(ctx, stream.onResults, options...)
 	if err != nil {
@@ -215,6 +196,12 @@ func (r *runner) readContent(
 		runErr = writeErr
 	} else if writeErr != nil && !errors.Is(runErr, writeErr) {
 		runErr = errors.Join(runErr, writeErr)
+	}
+	// ACP reports the first source failure as its own error, so a stop the callback decided on the
+	// way, such as the member failure that ended a tar read, joins it. A failed write fails the
+	// read whatever stopped it, because accepted results were not all persisted.
+	if stopped := stream.stopCause(); stopped != nil && writeErr == nil && !errors.Is(runErr, stopped) {
+		runErr = errors.Join(runErr, stopped)
 	}
 	readBytes, processed := stream.counters()
 	progress.UpdateSessionCurrent(readBytes, processed)
@@ -233,42 +220,13 @@ func (r *runner) readContent(
 	return runErr
 }
 
-// contentHashPolicy maps Scan's signature and result policies onto ACP's single content
-// policy. KNOWN_ONLY never enters this phase. The Job's signature cache choice selects the
-// refreshing or non-refreshing form of the same policy; an unset choice refreshes.
-func contentHashPolicy(config *Config, session mediapkg.ReadSession) acp.HashPolicy {
-	if config.Spec.ResultPolicy == entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES {
-		// Verification compares real content against frozen prior facts, never a stored hash.
-		return acp.HashRead
-	}
-	refresh := config.Spec.WriteSignatureCache == nil || *config.Spec.WriteSignatureCache
-	// A Location observes its own content, and a forced read cannot reuse a stored hash.
-	if session == nil || config.Spec.SignaturePolicy == entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ {
-		if refresh {
-			return acp.HashReadRefresh
-		}
-		return acp.HashRead
-	}
-	// Media use the cache like any other source, sequential Media included.
-	if refresh {
-		return acp.HashCachedOrReadRefresh
-	}
-	return acp.HashCachedOrRead
-}
-
 func (s *contentStream) consume(ctx context.Context, engine *acp.StreamCopyer) (rerr error) {
 	// Release the disposable route only after ACP has drained every accepted source; a complete
 	// planned read logs its realized time beside the estimates.
 	defer func() {
-		if s.sequence != nil {
-			if rerr == nil {
-				executor.LogReadOrderRealized(ctx, s.runner.logger, "Scan", s.sequence, time.Since(s.readStarted))
-			}
-			rerr = errors.Join(rerr, s.sequence.Close())
-		}
+		rerr = executor.CloseReadOrder(ctx, s.runner.logger, "Scan", s.sequence, s.readStarted, rerr)
 	}()
-	s.hardStopped = engine.HardStopped()
-	return executor.RunCopyPages(ctx, engine, s.nextPage)
+	return executor.RunCopyPages(ctx, engine, &s.failures, s.nextPage)
 }
 
 // onResults validates one batch of results and hands what it accepts to the writer. It performs no
@@ -278,6 +236,7 @@ func (s *contentStream) consume(ctx context.Context, engine *acp.StreamCopyer) (
 // items still inside the read pipeline are delivered as failures with this error.
 func (s *contentStream) onResults(results []acp.Result) error {
 	batch := make([]contentWrite, 0, len(results))
+	var stop error
 	for _, result := range results {
 		var item *contentItem
 		switch value := result.Job.(type) {
@@ -288,21 +247,57 @@ func (s *contentStream) onResults(results []acp.Result) error {
 		default:
 			continue
 		}
-		if item.reads != nil {
-			if _, err := item.reads.AcknowledgeResult(item.ID); err != nil {
-				return err
-			}
-		}
-		if item.content != nil && !item.opened.Load() {
+		unopened := item.Unopened()
+		if unopened {
 			// A copied stop cause is an attempt error; it cannot observe the unopened member's health.
 			result.Err = errors.Join(mediapkg.ErrReadUnavailable, result.Err)
 		}
-		if accepted, ok := s.accept(item.Entry, result); ok {
-			accepted.loaded = item.loaded
-			batch = append(batch, accepted)
+		// The file that reaches the limit keeps its own finding; the limit then stops the feed. The
+		// first stop is kept.
+		if err := s.failures.Observe(result.Job, result.Err); err != nil && stop == nil {
+			stop = err
 		}
+		accepted, ok := s.accept(item.Entry, result)
+		if !ok || unopened {
+			// An unopened member stays unread: its stop is the one that left it unopened.
+			continue
+		}
+		// Only the failure ACP reported can end the read; a result Scan cannot record, such as a
+		// modification time it cannot represent, is the file's own.
+		if err := s.source.stop(item, result.Err); err != nil {
+			if stop == nil {
+				stop = err
+			}
+			// A failure that shows the device is gone is no file's finding; the member whose own
+			// failure ended the read keeps that failure as its finding.
+			if mediapkg.IsReadUnavailable(accepted.cause) {
+				s.runner.logFileFailure(item.Entry, err)
+				continue
+			}
+		}
+		if result.Err == nil {
+			item.observeStored()
+		}
+		accepted.loaded = item.loaded
+		batch = append(batch, accepted)
 	}
-	return s.writer.Enqueue(batch...)
+	s.noteStop(stop)
+	if err := s.writer.Enqueue(batch...); err != nil {
+		return err
+	}
+	return stop
+}
+
+// noteStop keeps the first stop the callback returned, which ACP may not report as its own error.
+func (s *contentStream) noteStop(stop error) {
+	if stop == nil {
+		return
+	}
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	if s.stopped == nil {
+		s.stopped = stop
+	}
 }
 
 // nextPage returns the next manifest page in deterministic physical read order. Paging preserves
@@ -315,13 +310,13 @@ func (s *contentStream) nextPage(ctx context.Context) ([]acp.Item, error) {
 			return nil, err
 		}
 	}
-	if s.sequence != nil || s.trackReads {
+	if s.sequence != nil {
 		return s.nextOrderedPage(ctx)
 	}
 
-	// Ordinary manifest reads keep their existing source binding and Indexed Preview behavior.
-	items := make([]acp.Item, 0, s.pageLimit)
-	for len(items) < s.pageLimit {
+	// Ordinary manifest reads bind each row's source before the source turns the page into items.
+	rows := make([]*contentItem, 0, s.pageLimit)
+	for len(rows) < s.pageLimit {
 		row, err := s.nextRow(ctx)
 		if errors.Is(err, io.EOF) {
 			break
@@ -330,63 +325,29 @@ func (s *contentStream) nextPage(ctx context.Context) ([]acp.Item, error) {
 			return nil, err
 		}
 		item := newContentItem(row)
-		// Native paths stay frozen; endpoints bind the recorded path and storage at submission.
-		if s.session != nil && row.SourcePath == "" {
-			source, err := s.session.Source(mediapkg.ReadRequest{Path: row.Path, Storage: row.Storage})
-			if err == nil {
-				err = source.Validate()
-			}
-			if err != nil {
-				return nil, err
-			}
-			item.SourcePath, item.content = source.Path, source.Content
-		}
-		if !s.config.IndexedInput {
-			items = append(items, item)
-			continue
-		}
-		mode, err := s.indexedReadMode(ctx, row.Expected.GetOriginalLocationId())
+		ref, err := s.source.bind(item)
 		if err != nil {
 			return nil, err
 		}
-		items = append(items, &indexedContentItem{contentItem: item, mode: mode})
+		item.bind(ref)
+		rows = append(rows, item)
 	}
-	if len(items) == 0 {
+	if len(rows) == 0 {
 		return nil, io.EOF
 	}
-	// Only ID order lets Preview follow the read; a sequential source orders by storage instead.
-	if s.session == nil || s.session.Capabilities().Read != mediapkg.AccessSequential {
-		ids := make([]int64, len(items))
-		for i, item := range items {
-			switch value := item.(type) {
-			case *contentItem:
-				ids[i] = value.ID
-			case *indexedContentItem:
-				ids[i] = value.ID
-			}
+	items, err := s.source.items(ctx, rows)
+	if err != nil {
+		return nil, err
+	}
+	// Only ID order lets Preview follow the read; a source paged by storage orders by storage.
+	if !s.source.byStorage {
+		ids := make([]int64, len(rows))
+		for i, row := range rows {
+			ids[i] = row.ID
 		}
 		s.settled.submit(ids)
 	}
 	return items, nil
-}
-
-func (s *contentStream) indexedReadMode(ctx context.Context, locationID int64) (acp.ReadMode, error) {
-	if locationID <= 0 {
-		return acp.ReadBuffered, nil
-	}
-	if mode, ok := s.readModes[locationID]; ok {
-		return mode, nil
-	}
-	location, err := s.runner.exe.Lib().GetLocation(ctx, locationID)
-	if err != nil {
-		return acp.ReadBuffered, err
-	}
-	mode := acp.ReadBuffered
-	if location.Config.GetUseMmap() {
-		mode = acp.ReadMapped
-	}
-	s.readModes[locationID] = mode
-	return mode, nil
 }
 
 // nextRow returns the next manifest row in deterministic physical read order. Paging preserves
@@ -410,9 +371,9 @@ func (s *contentStream) nextRow(ctx context.Context) (*Entry, error) {
 		row := s.page[s.index]
 		s.index++
 		s.cursor = row.ID
-		s.cursorOrder = row.StorageOrder
+		s.cursorOrder = row.ObservedOrder
 		s.cursorPath = row.Path
-		if row.Change == entity.ScanChange_SCAN_CHANGE_REMOVED {
+		if row.MatchedChange == entity.ScanChange_SCAN_CHANGE_REMOVED {
 			continue
 		}
 		return row, nil
@@ -421,12 +382,12 @@ func (s *contentStream) nextRow(ctx context.Context) (*Entry, error) {
 
 // loadPage preserves the SQL baseline; callers freeze its high-water before any permutation.
 func (s *contentStream) loadPage(ctx context.Context, limit int) ([]*Entry, error) {
-	query := s.runner.scopeQuery(ctx, s.scope).Where("needs_hash = ? AND published = ?", true, false)
+	query := s.runner.scopeQuery(ctx, s.scope).Where("observed_unread = ? AND published = ?", true, false)
 	order := "id"
-	if s.session != nil && s.session.Capabilities().Read == mediapkg.AccessSequential {
-		order = "storage_order, path, id"
+	if s.source.byStorage {
+		order = "observed_order, path, id"
 		if s.cursor > 0 {
-			query = query.Where("storage_order > ? OR (storage_order = ? AND path > ?) OR (storage_order = ? AND path = ? AND id > ?)",
+			query = query.Where("observed_order > ? OR (observed_order = ? AND path > ?) OR (observed_order = ? AND path = ? AND id > ?)",
 				s.cursorOrder, s.cursorOrder, s.cursorPath, s.cursorOrder, s.cursorPath, s.cursor)
 		}
 	} else {
@@ -440,38 +401,21 @@ func (s *contentStream) loadPage(ctx context.Context, limit int) ([]*Entry, erro
 }
 
 func (s *contentStream) prepareSequence(ctx context.Context) error {
-	// The complete selected-Media route is frozen before the feed can open its first source.
-	ordered, ok := s.session.(mediapkg.OrderedReadSession)
-	if !ok || s.config.Spec.ResultPolicy != entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES {
-		return nil
-	}
-	provider, _, err := ordered.ReadOrder(ctx)
-	if err != nil {
-		return err
-	}
-	if provider == nil {
-		return nil
-	}
-
 	// Independent input traversal leaves a complete manifest fallback available after a soft stop.
-	s.provider, s.trackReads = provider, true
-	sequence, err := executor.PlanReadOrder(
-		ctx, s.runner.logger, "Scan", s.runner.exe.Paths().Work, ordered, provider, s.readSpans(ctx),
-	)
+	sequence, err := s.source.plan(ctx, func(provider mediapkg.ReadOrderProvider) iter.Seq2[readplan.Span, error] {
+		return s.readSpans(ctx, provider)
+	})
 	if err != nil {
 		return err
-	}
-	if sequence == nil {
-		s.provider = nil
 	}
 	s.sequence, s.readStarted = sequence, time.Now()
 	return nil
 }
 
-func (s *contentStream) readSpans(ctx context.Context) iter.Seq2[readplan.Span, error] {
+func (s *contentStream) readSpans(ctx context.Context, provider mediapkg.ReadOrderProvider) iter.Seq2[readplan.Span, error] {
 	return func(yield func(readplan.Span, error) bool) {
 		// A private keyset cursor leaves the original LOGICAL stream intact after a soft budget stop.
-		cursor := &contentStream{runner: s.runner, scope: s.scope, session: s.session}
+		cursor := &contentStream{runner: s.runner, scope: s.scope, source: s.source}
 		for {
 			page, err := cursor.loadPage(ctx, batchSize)
 			if err != nil {
@@ -482,33 +426,23 @@ func (s *contentStream) readSpans(ctx context.Context) iter.Seq2[readplan.Span, 
 				return
 			}
 			last := page[len(page)-1]
-			cursor.cursor, cursor.cursorOrder, cursor.cursorPath = last.ID, last.StorageOrder, last.Path
+			cursor.cursor, cursor.cursorOrder, cursor.cursorPath = last.ID, last.ObservedOrder, last.Path
 			for _, row := range page {
-				if row.Change == entity.ScanChange_SCAN_CHANGE_REMOVED {
+				if row.MatchedChange == entity.ScanChange_SCAN_CHANGE_REMOVED {
 					continue
 				}
-				request := mediapkg.ReadRequest{Path: row.Path, Storage: row.Storage}
-				if row.SourcePath != "" {
-					s.trackReads = false
-				} else {
-					source, err := s.session.Source(request)
-					if err == nil {
-						err = source.Validate()
-					}
-					if err != nil {
-						yield(readplan.Span{}, err)
-						return
-					}
-					s.trackReads = s.trackReads && source.Content != nil
+				request := mediapkg.ReadRequest{Path: row.Path, Storage: row.storage()}
+				if _, err := s.source.bind(newContentItem(row)); err != nil {
+					yield(readplan.Span{}, err)
+					return
 				}
 
-				// Geometry belongs to Media, independently of native paths or endpoint-boundary tracking.
-				ranges, available := s.provider.Ranges(request)
+				// Geometry belongs to Media, independently of native paths.
+				ranges, available := provider.Ranges(request)
 				if !available {
 					ranges = nil
 				}
-				span := readplan.Span{ID: row.ID, Ranges: ranges, Path: row.Path, Size: row.Size}
-				if !yield(span, nil) {
+				if !yield(readplan.Span{ID: row.ID, Ranges: ranges}, nil) {
 					return
 				}
 			}
@@ -517,26 +451,6 @@ func (s *contentStream) readSpans(ctx context.Context) iter.Seq2[readplan.Span, 
 }
 
 func (s *contentStream) loadOrderedPage(ctx context.Context) ([]*Entry, error) {
-	// A soft planning stop retains the original manifest and its source-boundary protection.
-	if s.sequence == nil {
-		page, err := s.loadPage(ctx, min(s.pageLimit, mediapkg.ReadOrderMaxItems))
-		if err != nil {
-			return nil, err
-		}
-		if len(page) == 0 {
-			return nil, io.EOF
-		}
-		last := page[len(page)-1]
-		s.cursor, s.cursorOrder, s.cursorPath = last.ID, last.StorageOrder, last.Path
-		selected := page[:0]
-		for _, row := range page {
-			if row.Change != entity.ScanChange_SCAN_CHANGE_REMOVED {
-				selected = append(selected, row)
-			}
-		}
-		return selected, nil
-	}
-
 	// The fixed route names existing manifest rows; only this handoff page needs hydration.
 	ids, err := s.sequence.Next(ctx, min(s.pageLimit, mediapkg.ReadOrderMaxItems))
 	if err != nil {
@@ -547,7 +461,7 @@ func (s *contentStream) loadOrderedPage(ctx context.Context) ([]*Entry, error) {
 	}
 	var page []*Entry
 	if err := s.runner.scopeQuery(ctx, s.scope).
-		Where("id IN ? AND needs_hash = ? AND published = ? AND change != ?", ids, true, false,
+		Where("id IN ? AND observed_unread = ? AND published = ? AND matched_change != ?", ids, true, false,
 			entity.ScanChange_SCAN_CHANGE_REMOVED).Limit(len(ids)).Find(&page).Error; err != nil {
 		return nil, fmt.Errorf("load Scan planned content page failed, %w", err)
 	}
@@ -566,64 +480,25 @@ func (s *contentStream) loadOrderedPage(ctx context.Context) ([]*Entry, error) {
 
 func (s *contentStream) nextOrderedPage(ctx context.Context) ([]acp.Item, error) {
 	for {
-		// Source boundaries still stop the feed on failure, without repricing the fixed route.
-		if s.reads != nil {
-			if err := s.reads.WaitSources(ctx, s.hardStopped); err != nil {
-				return nil, err
-			}
-		}
 		page, err := s.loadOrderedPage(ctx)
 		if err != nil {
 			return nil, err
 		}
 
 		// Bind only the bounded handoff page; planning preflight never retained content endpoints.
-		items := make([]*contentItem, 0, len(page))
-		endpoints := s.trackReads
+		rows := make([]*contentItem, 0, len(page))
 		for _, row := range page {
 			item := newContentItem(row)
-			if row.SourcePath == "" {
-				source, err := s.session.Source(mediapkg.ReadRequest{Path: row.Path, Storage: row.Storage})
-				if err == nil {
-					err = source.Validate()
-				}
-				if err != nil {
-					return nil, err
-				}
-				item.SourcePath, item.content = source.Path, source.Content
-			}
-			endpoints = endpoints && item.content != nil
-			items = append(items, item)
-		}
-		if len(items) == 0 {
-			continue
-		}
-
-		// Native sources retain the ordinary pipeline; endpoint pages keep the existing fatal-stop boundary.
-		s.reads = nil
-		s.trackReads = endpoints
-		if endpoints {
-			selected := make([]int64, len(items))
-			for i, item := range items {
-				selected[i] = item.ID
-			}
-			s.reads, err = mediapkg.NewReadBatch(selected)
+			ref, err := s.source.bind(item)
 			if err != nil {
 				return nil, err
 			}
-			for _, item := range items {
-				item.reads = s.reads
-				item.content, err = s.reads.WrapSource(item.ID, item.content)
-				if err != nil {
-					return nil, err
-				}
-			}
+			item.bind(ref)
+			rows = append(rows, item)
 		}
-		result := make([]acp.Item, len(items))
-		for i, item := range items {
-			result[i] = item
+		if len(rows) > 0 {
+			return s.source.items(ctx, rows)
 		}
-		return result, nil
 	}
 }
 
@@ -640,25 +515,19 @@ func (s *contentStream) accept(row *Entry, result acp.Result) (contentWrite, boo
 	if len(result.SHA256) != 32 {
 		return s.failed(row, fmt.Errorf("Scan ACP result has no SHA-256"))
 	}
-	mtime, err := dataformat.Nanoseconds(result.ModTime)
+	mtime, err := entity.Nanoseconds(result.ModTime)
 	if err != nil {
 		return s.failed(row, err)
 	}
-	// Expected-copy comparison retains the old baseline even when a complete read returns different bytes.
-	if s.config.Spec.ResultPolicy == entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES {
-		row.Finding = entity.ScanFinding_SCAN_FINDING_UNVERIFIABLE
-		if expected := row.Expected; expected != nil && len(expected.Sha256) == 32 && expected.SizeBytes >= 0 {
-			row.Finding = entity.ScanFinding_SCAN_FINDING_MATCH
-			if expected.SizeBytes != result.Size || !bytes.Equal(expected.Sha256, result.SHA256) {
-				row.Finding = entity.ScanFinding_SCAN_FINDING_MISMATCH
-			}
-		}
-		row.ActualSize, row.ActualHash, row.CheckedAtNS = result.Size, result.SHA256, time.Now().UnixNano()
-		row.ReadMode, row.ReadMtimeNS = uint32(result.Mode), mtime
-		row.NeedsHash = false
-	} else {
-		row.Size, row.Mode, row.MtimeNS = result.Size, uint32(result.Mode), mtime
-		setHash(row, result.SHA256)
+	// The read records what it observed and decides nothing about it; a Media read stamps the
+	// content it read. A hash ACP answered from a cache entry, such as a compressed copy's marker,
+	// was not read and is no check.
+	row.ObservedSize = result.Size
+	detail := row.observed()
+	detail.Mode, detail.MtimeNs = uint32(result.Mode), mtime
+	recordHash(row, result.SHA256)
+	if s.source.stamps && !result.SignatureCacheHit {
+		detail.CheckedAtNs = time.Now().UnixNano()
 	}
 
 	s.lock.Lock()
@@ -681,22 +550,12 @@ func (s *contentStream) failed(row *Entry, cause error) (contentWrite, bool) {
 	return contentWrite{row: row, cause: cause}, true
 }
 
-// recordReadError classifies one file failure. Original files and verification persist a per-file
-// finding and continue; every other mode stops its scope by returning the cause.
+// recordReadError persists one file failure the read reported. A per-file failure persists a
+// finding and continues; every other failure stops its scope by returning the cause.
 func (s *contentStream) recordReadError(ctx context.Context, row *Entry, cause error) error {
-	// Every file failure reaches the Job log, including failures discovered before ACP opens it.
-	s.runner.logResult("Scan content file failed", time.Time{}, cause, logrus.Fields{
-		"path": row.Path, "location_id": row.LocationID,
-	})
-
-	// Original files are read without a Media session, so no failure of one describes the others;
-	// on Media only verification separates a file's failure from a device failure.
-	if s.session != nil {
-		if s.config.Spec.ResultPolicy != entity.ScanResultPolicy_SCAN_RESULT_POLICY_VERIFY_COPIES || isDeviceReadError(cause) {
-			return cause
-		}
+	if err := s.runner.recordFileFailure(row, cause); err != nil {
+		return err
 	}
-	recordReadFinding(row, cause)
 	if err := s.runner.db.WithContext(ctx).Save(row).Error; err != nil {
 		return err
 	}
@@ -706,13 +565,27 @@ func (s *contentStream) recordReadError(ctx context.Context, row *Entry, cause e
 	return nil
 }
 
-// recordReadFinding turns one file-local read failure into a per-file finding.
-func recordReadFinding(row *Entry, cause error) {
-	row.Finding = entity.ScanFinding_SCAN_FINDING_UNREADABLE
-	if errors.Is(cause, os.ErrNotExist) {
-		row.Finding = entity.ScanFinding_SCAN_FINDING_MISSING
+// recordFileFailure is the read core's one rule for a failure while it enumerates, resolves or
+// reads a file. Every failure reaches the Job log. A failure of that file alone becomes its
+// MISSING or UNREADABLE finding on the row, which the caller persists; any other failure is
+// returned to stop the scope (isFileReadFailure decides which). A Media's results callback and
+// listing stop on a lost device before they reach this rule.
+func (r *runner) recordFileFailure(row *Entry, cause error) error {
+	r.logFileFailure(row, cause)
+	if !isFileReadFailure(cause) {
+		return cause
 	}
-	row.Detail, row.CheckedAtNS, row.NeedsHash = cause.Error(), time.Now().UnixNano(), false
+	row.MatchedFinding = entity.ScanFinding_SCAN_FINDING_UNREADABLE
+	if errors.Is(cause, os.ErrNotExist) {
+		row.MatchedFinding = entity.ScanFinding_SCAN_FINDING_MISSING
+	}
+	detail := row.observed()
+	detail.Failure, detail.CheckedAtNs, row.ObservedUnread = cause.Error(), time.Now().UnixNano(), false
+	return nil
+}
+
+func (r *runner) logFileFailure(row *Entry, cause error) {
+	r.logResult("Scan content file failed", time.Time{}, cause, logrus.Fields{"path": row.Path, "location_id": row.LocationID})
 }
 
 // writeBatch persists accepted results using bounded SQL statements independently of ACP batches.
@@ -765,11 +638,13 @@ func (s *contentStream) writeBatch(ctx context.Context, batch []contentWrite) er
 }
 
 func (s *contentStream) logFinished(row *Entry) {
-	if row.Finding == entity.ScanFinding_SCAN_FINDING_UNREADABLE || row.Finding == entity.ScanFinding_SCAN_FINDING_MISSING {
-		return
-	}
-	s.runner.logInfo("Scan content file finished", logrus.Fields{
-		"path": row.Path, "location_id": row.LocationID, "bytes": row.Size, "finding": row.Finding.String()})
+	s.runner.logInfo("Scan content file finished", logrus.Fields{"path": row.Path, "location_id": row.LocationID, "bytes": row.ObservedSize})
+}
+
+func (s *contentStream) stopCause() error {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	return s.stopped
 }
 
 func (s *contentStream) counters() (int64, int64) {
@@ -802,17 +677,20 @@ func (s *contentStream) eventHandler() acp.EventHandler {
 	}
 }
 
-func isDeviceReadError(err error) bool {
-	return errors.Is(err, syscall.EIO) || errors.Is(err, syscall.ENODEV) || errors.Is(err, syscall.ENXIO) ||
-		errors.Is(err, tape.ErrUncertain) || errors.Is(err, tape.ErrOwnershipUnknown) || errors.Is(err, tape.ErrBusy) ||
-		errors.Is(err, mediapkg.ErrReadUnavailable)
+// reusableSignature reads the signature entry of one file and decides whether it is a reusable hash.
+func reusableSignature(filename string) (signature.Entry, bool, error) {
+	entry, status, err := signature.Read(filename)
+	return cachedSignature(mediapkg.SignatureRead{Entry: entry, Status: status, Err: err})
 }
 
-func reusableSignature(filename string) (acp.CachedSignature, bool, error) {
-	// Malformed disposable xattrs are misses; real access failures must not look like unsigned success.
-	signature, valid, err := acp.ReadCachedSignature(filename)
-	if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) || isDeviceReadError(err) {
-		return signature, false, err
+// cachedSignature decides whether one read of a file's signature entry is a fresh plain hash. A
+// missing, stale or malformed entry is a miss; an access failure is the file's error, so it never
+// looks like unsigned success.
+func cachedSignature(read mediapkg.SignatureRead) (signature.Entry, bool, error) {
+	if errors.Is(read.Err, os.ErrNotExist) || errors.Is(read.Err, os.ErrPermission) ||
+		mediapkg.IsReadIOError(read.Err) || mediapkg.IsReadUnavailable(read.Err) {
+		return read.Entry, false, read.Err
 	}
-	return signature, valid && err == nil, nil
+	fresh := read.Err == nil && read.Status == signature.Fresh && len(read.Entry.SHA256) == sha256.Size
+	return read.Entry, fresh, nil
 }

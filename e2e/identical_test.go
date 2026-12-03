@@ -16,7 +16,7 @@ import (
 
 func TestCLIIdenticalHistoryAndLocationKeep(t *testing.T) {
 	// Build the A{x,y}, B{y,z}, C{z} graph through public Location and Archive commands.
-	connection, root := startBinaryInstallation(t)
+	connection, root := startVolumeInstallation(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	originals := filepath.Join(root, "originals")
@@ -35,15 +35,12 @@ func TestCLIIdenticalHistoryAndLocationKeep(t *testing.T) {
 		files[name] = filesEntryID(metadata.Entries[0].Entry)
 	}
 
-	volume := new(entity.InitializeVolumeResponse)
-	cliResult(t, ctx, connection, volume, "volume", "initialize", filepath.Join(root, "volumes", "disk"), "--name", "Identical disk", "--type", "hdd")
 	archiveCurrent := func(fileID int64) {
 		t.Helper()
 		created := new(entity.CreateArchiveJobResponse)
 		cliResult(t, ctx, connection, created, "archive", "create", "--file-id", decimal(fileID))
 		waitCLIJob(t, ctx, connection, created.Job.Id, true)
-		cliResult(t, ctx, connection, new(entity.WriteArchiveMediaResponse), "archive", "write", "volume", decimal(created.Job.Id), "--uuid", volume.Media.Identity)
-		waitCLIJob(t, ctx, connection, created.Job.Id, false)
+		writeArchiveVolume(t, ctx, connection, created.Job.Id, filepath.Join(root, "volumes", "disk"), "Identical disk")
 	}
 
 	// Saving B while it is x, then saving it again while y, connects it to A and C by history.
@@ -61,26 +58,22 @@ func TestCLIIdenticalHistoryAndLocationKeep(t *testing.T) {
 	cliResult(t, ctx, connection, found, "identical", "find")
 	require.NotEmpty(t, found.ResultId)
 	require.EqualValues(t, 4, found.AllRowCount)
-	groups := new(entity.ListIdenticalGroupsResponse)
-	cliResult(t, ctx, connection, groups, "identical", "groups", "--result", found.ResultId)
-	require.Len(t, groups.Groups, 1)
-	require.EqualValues(t, 3, groups.Groups[0].MemberCount)
-	require.NotEmpty(t, groups.ResultId)
-	require.Equal(t, found.ResultId, groups.ResultId)
-	group := groups.Groups[0]
-	members := new(entity.ListIdenticalMembersResponse)
-	cliResult(t, ctx, connection, members, "identical", "members", "--result", groups.ResultId, "--group", group.Id)
-	require.Len(t, members.Members, 3)
-	for _, member := range members.Members {
-		require.NotEmpty(t, member.Evidence)
-	}
 	rows := new(entity.ListIdenticalRowsResponse)
-	cliResult(t, ctx, connection, rows, "identical", "rows", "--result", groups.ResultId, "--offset", "2", "--limit", "2", "--include-hidden")
+	cliResult(t, ctx, connection, rows, "identical", "rows", "--result", found.ResultId, "--include-hidden")
+	require.EqualValues(t, 4, rows.TotalRowCount)
+	require.Len(t, rows.Rows, 4)
+	require.Nil(t, rows.Rows[0].Member, "the first row heads the group")
+	group := rows.Rows[0].Group
+	require.EqualValues(t, 3, group.MemberCount)
+	for _, row := range rows.Rows[1:] {
+		require.NotEmpty(t, row.Member.Evidence)
+	}
+	cliResult(t, ctx, connection, rows, "identical", "rows", "--result", found.ResultId, "--offset", "2", "--limit", "2", "--include-hidden")
 	require.EqualValues(t, 4, rows.TotalRowCount)
 	require.Len(t, rows.Rows, 2)
 	require.EqualValues(t, 2, rows.Rows[0].Position)
 	positions := new(entity.LookupIdenticalPositionsResponse)
-	cliResult(t, ctx, connection, positions, "identical", "positions", "--result", groups.ResultId, "--file-id", decimal(files["a.txt"]))
+	cliResult(t, ctx, connection, positions, "identical", "positions", "--result", found.ResultId, "--file-id", decimal(files["a.txt"]))
 	require.Len(t, positions.Positions, 1)
 	require.EqualValues(t, 1, positions.Positions[0].AllPosition)
 
@@ -88,11 +81,11 @@ func TestCLIIdenticalHistoryAndLocationKeep(t *testing.T) {
 	merged := new(entity.MergeIdenticalResponse)
 	cliResult(t, ctx, connection, merged, "identical", "merge", "--group", group.Id, "--fingerprint", group.Fingerprint, "--target-file", decimal(files["a.txt"]))
 	require.Equal(t, files["a.txt"], merged.TargetFileId)
-	cliResult(t, ctx, connection, rows, "identical", "rows", "--result", groups.ResultId, "--offset", "2", "--limit", "1", "--include-hidden")
+	cliResult(t, ctx, connection, rows, "identical", "rows", "--result", found.ResultId, "--offset", "2", "--limit", "1", "--include-hidden")
 	require.EqualValues(t, 4, rows.TotalRowCount, "the retained Find result remains pageable after Merge")
 	require.Len(t, rows.Rows, 1)
 	require.Equal(t, files["b.txt"], filesEntryID(rows.Rows[0].Member.Entry))
-	cliResult(t, ctx, connection, new(entity.CloseIdenticalResultResponse), "identical", "close", "--result", groups.ResultId)
+	cliResult(t, ctx, connection, new(entity.CloseIdenticalResultResponse), "identical", "close", "--result", found.ResultId)
 	versions := new(entity.ListFileVersionsResponse)
 	cliResult(t, ctx, connection, versions, "files", "versions", decimal(files["a.txt"]))
 	require.Len(t, versions.Versions, 3)
@@ -113,11 +106,13 @@ func TestCLIIdenticalHistoryAndLocationKeep(t *testing.T) {
 	indexed := new(entity.CreateScanJobResponse)
 	cliResult(t, ctx, connection, indexed, "scan", "create", "--location-id", locationID, "--signature", "fill-missing", "--result", "originals")
 	waitCLIJob(t, ctx, connection, indexed.Job.Id, false)
-	cliResult(t, ctx, connection, groups, "identical", "groups", "--source", "locations", "--root", locationID)
-	require.Len(t, groups.Groups, 1)
-	require.EqualValues(t, 2, groups.Groups[0].MemberCount)
-	require.NotEmpty(t, groups.ResultId)
-	group = groups.Groups[0]
+	foundLocations := new(entity.FindIdenticalResponse)
+	cliResult(t, ctx, connection, foundLocations, "identical", "find", "--source", "locations", "--root", locationID)
+	require.EqualValues(t, 1, foundLocations.GroupCount)
+	cliResult(t, ctx, connection, rows, "identical", "rows", "--result", foundLocations.ResultId)
+	group = rows.Rows[0].Group
+	require.EqualValues(t, 2, group.MemberCount)
+	cliResult(t, ctx, connection, new(entity.CloseIdenticalResultResponse), "identical", "close", "--result", foundLocations.ResultId)
 	_, err := connection.run(ctx, "identical", "keep", "--source", "locations", "--root", locationID, "--group", group.Id, "--fingerprint", group.Fingerprint, "--keep-location", locationID, "--keep-path", "d.txt")
 	require.NoError(t, err)
 	require.FileExists(t, filepath.Join(originals, "d.txt"))

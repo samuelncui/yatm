@@ -32,11 +32,6 @@ type statusOutput struct {
 	GRPCWeb bool `json:"grpc_web"`
 }
 
-type jobLogOutput struct {
-	Logs   string `json:"logs"`
-	Offset int64  `json:"offset,string"`
-}
-
 type fileOutput struct {
 	Output string `json:"output"`
 	Bytes  int64  `json:"bytes,string"`

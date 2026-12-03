@@ -26,7 +26,7 @@ var rpcCommandBindings = map[string]string{
 	entity.FilesService_Get_FullMethodName:               "files get",
 
 	entity.FilesService_UpdateMetadata_FullMethodName: "files metadata",
-	entity.ScanJobService_ReadMedia_FullMethodName:    "scan run",
+	entity.ScanJobService_Apply_FullMethodName:        "scan apply",
 
 	entity.SettingsService_Get_FullMethodName:         "settings library",
 	entity.SettingsService_Update_FullMethodName:      "settings library",
@@ -43,8 +43,6 @@ var rpcCommandBindings = map[string]string{
 	entity.FilesService_ListIdenticalRows_FullMethodName:        "identical rows",
 	entity.FilesService_LookupIdenticalPositions_FullMethodName: "identical positions",
 	entity.FilesService_CloseIdenticalResult_FullMethodName:     "identical close",
-	entity.FilesService_ListIdenticalGroups_FullMethodName:      "identical groups",
-	entity.FilesService_ListIdenticalMembers_FullMethodName:     "identical members",
 	entity.FilesService_KeepIdentical_FullMethodName:            "identical keep",
 	entity.FilesService_MergeIdentical_FullMethodName:           "identical merge",
 	entity.FilesService_ImportPositions_FullMethodName:          "files import-positions",
@@ -59,21 +57,17 @@ var rpcCommandBindings = map[string]string{
 	entity.MediaService_Inspect_FullMethodName:              "media inspect tape",
 	entity.MediaService_Delete_FullMethodName:               "media delete",
 	entity.MediaService_ListPositions_FullMethodName:        "media positions",
-	entity.MediaService_InitializeVolume_FullMethodName:     "volume initialize",
-	entity.MediaService_RegisterVolume_FullMethodName:       "volume register",
-	entity.MediaService_ListVolumeCandidates_FullMethodName: "volume candidates",
-	entity.MediaService_ListDevices_FullMethodName:          "tape device list",
-	entity.MediaService_InspectDevice_FullMethodName:        "tape device inspect",
+	entity.MediaService_ListDevices_FullMethodName:          "device list",
+	entity.MediaService_InspectDevice_FullMethodName:        "device inspect",
 	entity.LibraryService_Trim_FullMethodName:               "library trim",
 	entity.JobService_Get_FullMethodName:                    "job get",
 	entity.JobService_List_FullMethodName:                   "job list",
 	entity.JobService_Delete_FullMethodName:                 "job delete",
 	entity.JobService_Cancel_FullMethodName:                 "job cancel",
-	entity.JobService_GetLog_FullMethodName:                 "job log",
 	entity.JobService_ListLogLines_FullMethodName:           "job log-lines",
 	entity.ArchiveJobService_Create_FullMethodName:          "archive create",
 	entity.ArchiveJobService_GetCreation_FullMethodName:     "archive creation",
-	entity.ArchiveJobService_WriteMedia_FullMethodName:      "archive write volume",
+	entity.ArchiveJobService_WriteMedia_FullMethodName:      "archive write volume append",
 	entity.ArchiveJobService_GetProgress_FullMethodName:     "job progress",
 	entity.ArchiveJobService_ListFiles_FullMethodName:       "archive files",
 	entity.RestoreJobService_Create_FullMethodName:          "restore create",
@@ -163,19 +157,18 @@ func TestDocumentedCommandTreeUsesRealLeaves(t *testing.T) {
 	// Resolve every promised user-facing path as a concrete parser leaf.
 	commands := []string{
 		"status",
-		"settings general", "settings library", "settings access", "settings browse",
+		"settings general", "settings compression", "settings library", "settings access", "settings browse",
 		"ls", "mv", "rm", "mkdir", "files get", "files metadata", "files version", "files versions", "files copies", "files duplicates",
 		"files remove-version", "files import-positions",
 		"identical find", "identical rows", "identical positions", "identical close",
-		"identical groups", "identical members", "identical keep", "identical merge",
+		"identical keep", "identical merge",
 		"tag list",
-		"media list", "media get", "media positions", "media inspect tape", "media inspect volume", "media delete",
-		"volume initialize", "volume register", "volume candidates",
-		"tape device list", "tape device inspect",
-		"job list", "job changes", "job get", "job progress", "job wait", "job log", "job log-lines", "job cancel", "job delete",
-		"archive create", "archive files", "archive write volume", "archive write tape append", "archive write tape format",
+		"media list", "media get", "media positions", "media inspect tape", "media inspect disc", "media inspect volume", "media delete",
+		"device list", "device inspect",
+		"job list", "job changes", "job get", "job progress", "job wait", "job log-lines", "job cancel", "job delete",
+		"archive create", "archive files", "archive write volume append", "archive write volume format", "archive write disc", "archive write tape append", "archive write tape format",
 		"archive creation", "restore creation", "scan creation",
-		"restore create", "restore media", "restore files", "restore run volume", "restore run tape",
+		"restore create", "restore media", "restore files", "restore run volume", "restore run tape", "restore run disc",
 		"preview create",
 		"scan create", "scan media", "scan progress", "scan results",
 		"calibration create",
@@ -194,7 +187,7 @@ func TestDocumentedCommandTreeUsesRealLeaves(t *testing.T) {
 func TestEveryUploaderRouteIsClassified(t *testing.T) {
 	// Inspect the registered routes without opening a network listener.
 	gin.SetMode(gin.TestMode)
-	router := apis.New(nil, nil).Uploader()
+	router := apis.New(nil, nil, nil).Uploader()
 	seen := make(map[string]struct{})
 
 	// Enumerate Gin's registered transfer routes rather than maintaining a second route list.

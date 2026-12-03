@@ -50,17 +50,17 @@ func readResourceInput(count int) (iter.Seq2[readplan.Span, error], uint64) {
 	const spacing = 8
 	return func(yield func(readplan.Span, error) bool) {
 		for i := range count {
-			object := 2 + uint64(i)*spacing
+			object := uint64(i) * spacing
 			span := readplan.Span{ID: int64(i + 1), Ranges: []readplan.Range{{
 				Start:  &entity.TapeBytePosition{LogicalObject: object},
 				End:    &entity.TapeBytePosition{LogicalObject: object + 1},
-				Stream: tarPrefix(1),
+				Stream: tarStream(0),
 			}}}
 			if !yield(span, nil) {
 				return
 			}
 		}
-	}, 2 + uint64(count)*spacing
+	}, uint64(count) * spacing
 }
 
 // BenchmarkReadSequenceBudgetResources measures one budgeted attempt on a large streamed selection,

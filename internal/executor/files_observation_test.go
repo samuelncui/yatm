@@ -49,7 +49,7 @@ func TestParentGuardChecksEachLocationSeparately(t *testing.T) {
 	for _, root := range []string{firstRoot, secondRoot} {
 		require.NoError(t, os.MkdirAll(filepath.Join(root, "shared"), 0755))
 	}
-	exe := New(nil, nil, nil, Paths{Access: []AccessRange{{Root: firstRoot}, {Root: secondRoot, Ignore: "/shared\n"}}}, Scripts{}, nil)
+	exe := New(nil, nil, nil, nil, Paths{Access: []AccessRange{{Root: firstRoot}, {Root: secondRoot, Ignore: "/shared\n"}}}, Scripts{}, nil)
 	first := &library.Location{ID: 1, RootPath: firstRoot}
 	second := &library.Location{ID: 2, RootPath: secondRoot}
 
@@ -69,7 +69,7 @@ func TestParentGuardRejectsSymlinkParent(t *testing.T) {
 	require.NoError(t, os.Mkdir(root, 0755))
 	require.NoError(t, os.Mkdir(outside, 0755))
 	require.NoError(t, os.Symlink(outside, filepath.Join(root, "shared")))
-	exe := New(nil, nil, nil, Paths{Access: []AccessRange{{Root: base}}}, Scripts{}, nil)
+	exe := New(nil, nil, nil, nil, Paths{Access: []AccessRange{{Root: base}}}, Scripts{}, nil)
 	location := &library.Location{ID: 1, RootPath: root}
 
 	// Check the parent itself rather than following it through a child file.

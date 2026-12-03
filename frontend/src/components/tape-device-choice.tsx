@@ -9,6 +9,7 @@ import {
   DeviceFeatureKind,
   DeviceFeatureSupport,
   DeviceReason,
+  DeviceState,
   TapeCapacityQuality,
   type TapeCapacityLimits,
   type TapeEncryptionLimits,
@@ -21,7 +22,7 @@ import { Feedback } from "@/components/feedback";
 import { densityLabel } from "@/components/tape-density";
 import { ActionRow } from "@/components/action-row";
 import { contentTime } from "@/components/content-status";
-import { errorMessage } from "@/tools";
+import { errorMessage, formatFilesize } from "@/tools";
 import { dateFromNs } from "@/tools/time";
 
 export const soleAvailableDevice = (devices: DeviceSummary[]): string => {
@@ -285,16 +286,29 @@ export const DeviceInspectionResult = ({ reply }: { reply: InspectDeviceResponse
   );
 };
 
+/** A Hard disk that can be chosen now: not busy and in a usable state. */
+export const diskUsable = (device: DeviceSummary) => !device.busy && device.state === DeviceState.USABLE;
+
+/** A device's list label: its name, its capacity when `capacity`, and what its detail says. */
+export const deviceLabel = (device: DeviceSummary, capacity: boolean) =>
+  `${device.device}${capacity ? ` · ${formatFilesize(device.capacityBytes)}` : ""}${device.busy ? ` · ${device.detail || t`Busy`}` : device.detail ? ` · ${device.detail}` : ""}`;
+
 // Shared operation choice and passive diagnostics keep cartridge inspection with their caller.
 export const TapeDeviceChoice = ({
   devices,
   value,
   disabled = false,
   loading = false,
+  disc = false,
+  volume = false,
   onChange,
   onRefresh,
 }: {
   devices: DeviceSummary[] | null;
+  /** The list holds Disc devices; only the wording changes. */
+  disc?: boolean;
+  /** The list holds Hard disks; only usable ones can be chosen. */
+  volume?: boolean;
   loading?: boolean;
   value: string;
   disabled?: boolean;
@@ -358,15 +372,19 @@ export const TapeDeviceChoice = ({
         required
         disabled={disabled || refreshing || loading || devices === null}
         margin="normal"
-        label={t`Tape device`}
+        label={volume ? t`Hard disk` : disc ? t`Disc device` : t`Tape device`}
         fullWidth
         value={value}
         onChange={(event) => onChange(event.target.value)}
       >
         {entries.map((device) => (
-          <MenuItem key={device.device} value={device.device} disabled={device.busy} sx={{ whiteSpace: "normal", overflowWrap: "anywhere" }}>
-            {device.device}
-            {device.busy ? ` · ${device.detail || t`Busy`}` : device.detail ? ` · ${device.detail}` : ""}
+          <MenuItem
+            key={device.device}
+            value={device.device}
+            disabled={volume ? !diskUsable(device) : device.busy}
+            sx={{ whiteSpace: "normal", overflowWrap: "anywhere" }}
+          >
+            {deviceLabel(device, volume)}
           </MenuItem>
         ))}
       </TextField>
@@ -374,19 +392,29 @@ export const TapeDeviceChoice = ({
         <Button disabled={disabled || refreshing || loading} onClick={() => void refresh()}>
           {refreshing ? t`Refreshing devices…` : t`Refresh devices`}
         </Button>
-        <Button
-          disabled={disabled || loading || !entries.length}
-          onClick={() => {
-            setDetailsOpen(true);
-            void inspect(value || entries[0].device);
-          }}
-        >
-          {t`Device details`}
-        </Button>
+        {!disc && !volume && (
+          <Button
+            disabled={disabled || loading || !entries.length}
+            onClick={() => {
+              setDetailsOpen(true);
+              void inspect(value || entries[0].device);
+            }}
+          >
+            {t`Device details`}
+          </Button>
+        )}
       </ActionRow>
       {loading && <p role="status">{t`Loading devices…`}</p>}
       {!loading && devices === null && <Alert severity="info">{t`Device availability is unknown. Refresh devices to try again.`}</Alert>}
-      {!loading && devices !== null && !devices.length && <Alert severity="info">{t`No Tape drive is configured.`}</Alert>}
+      {!loading && devices !== null && !devices.length && (
+        <Alert severity="info">
+          {volume
+            ? t`No Hard disk is listed. Configure a Script group to use Hard disks.`
+            : disc
+              ? t`No Disc device is configured.`
+              : t`No Tape drive is configured.`}
+        </Alert>
+      )}
       {refreshError && <Feedback severity="error">{refreshError}</Feedback>}
       {detailsOpen && (
         <Dialog open onClose={closeDetails} maxWidth="sm" fullWidth>

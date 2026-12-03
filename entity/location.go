@@ -12,3 +12,10 @@ func (x *ObservedEntry) Value() (driver.Value, error) {
 }
 func (x *ExpectedFile) Scan(src any) error           { return Scan(x, src) }
 func (x *ExpectedFile) Value() (driver.Value, error) { return Value(x) }
+func (x *LocationConfig) Scan(src any) error         { return Scan(x, src) }
+func (x *LocationConfig) Value() (driver.Value, error) {
+	if x == nil {
+		return nil, nil
+	}
+	return Value(x)
+}

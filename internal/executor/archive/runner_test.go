@@ -17,8 +17,12 @@ import (
 	"time"
 
 	"github.com/samuelncui/acp"
+	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/compression"
+	devicepkg "github.com/samuelncui/yatm/internal/device"
 	"github.com/samuelncui/yatm/internal/executor"
+	"github.com/samuelncui/yatm/internal/executor/executortest"
 	scanjob "github.com/samuelncui/yatm/internal/executor/scan"
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
@@ -33,9 +37,10 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-type capacityBoundarySession struct{}
+type capacityBoundarySession struct{ plainWrite }
 
 type capacityAfterOneSession struct {
+	plainWrite
 	requests int
 }
 
@@ -89,10 +94,52 @@ func (s *capacityAfterOneSession) Target(path string, _ int64) (mediapkg.TargetR
 	if s.requests > 1 {
 		return mediapkg.TargetRef{}, mediapkg.ErrCapacityBoundary
 	}
-	return mediapkg.TargetRef{Path: path}, nil
+	return mediapkg.TargetRef{Path: path, MediaPath: path}, nil
 }
 
 func (s *capacityAfterOneSession) Finalize(context.Context, error) (*mediapkg.WriteResult, error) {
+	return &mediapkg.WriteResult{Media: s.Media()}, nil
+}
+
+// reservingSession admits compressed copies while its free bytes cover their size, holds each
+// copy's reservation until it settles, and returns what the copy did not store.
+type reservingSession struct {
+	plainWrite
+	reservations mediapkg.Reservations
+
+	mu       sync.Mutex
+	free     int64
+	requests int
+}
+
+func (*reservingSession) Capabilities() mediapkg.Capabilities { return mediapkg.Capabilities{} }
+
+func (*reservingSession) Media() *mediapkg.Descriptor { return new(mediapkg.Descriptor) }
+
+func (s *reservingSession) Reservations() *mediapkg.Reservations { return &s.reservations }
+
+func (s *reservingSession) Target(path string, size int64) (mediapkg.TargetRef, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.requests++
+	if size > s.free {
+		return mediapkg.TargetRef{}, mediapkg.ErrCapacityBoundary
+	}
+	s.free -= size
+	return mediapkg.TargetRef{Path: path, MediaPath: path, Encoding: s.reservations.Encoding(compression.StreamOptions{}, func(stored int64) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.free += size - stored
+	})}, nil
+}
+
+func (s *reservingSession) targetRequests() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.requests
+}
+
+func (s *reservingSession) Finalize(context.Context, error) (*mediapkg.WriteResult, error) {
 	return &mediapkg.WriteResult{Media: s.Media()}, nil
 }
 
@@ -105,26 +152,40 @@ func setupTestExecutorWithPreviewer(
 	scripts executor.Scripts,
 	previews executor.Previewer,
 ) *executor.Executor {
+	return setupTestExecutorWithDiscs(t, scripts, previews, nil)
+}
+
+func setupTestExecutorWithDiscs(
+	t *testing.T,
+	scripts executor.Scripts,
+	previews executor.Previewer,
+	discDevices []string,
+) *executor.Executor {
 	t.Helper()
 
 	// Create isolated Executor and Library stores for the requested backend scripts.
+	volumes := executortest.New(t)
+	volumes.Configure(&scripts)
 	root := t.TempDir()
 	mainDB, err := resource.OpenSQLite(filepath.Join(root, "executor.db"))
 	require.NoError(t, err)
 	libraryDB, err := resource.OpenSQLite(filepath.Join(root, "library.db"))
 	require.NoError(t, err)
-	lib := library.NewWithSettings(libraryDB, testSettings(t, libraryDB))
+	settings := testSettings(t, libraryDB)
+	lib := library.NewWithSettings(libraryDB, settings.LibraryReader)
 	require.NoError(t, lib.AutoMigrate())
+	require.NoError(t, settings.AutoMigrate())
 
 	// Initialize the complete storage layout and optional Preview dependency.
-	exe := executor.New(mainDB, lib, []string{"/dev/nst0"}, executor.Paths{
+	exe := executor.NewWithCatalog(mainDB, mainDB, lib, settings, []string{"/dev/nst0"}, discDevices, executor.Paths{
 		Work: filepath.Join(root, "work"), Source: filepath.Join(root, "source"),
-		Target: filepath.Join(root, "target"), Volumes: []string{filepath.Join(root, "volumes")},
+		Target: filepath.Join(root, "target"),
 		Access: []executor.AccessRange{{Root: filepath.Join(root, "source")}, {Root: filepath.Join(root, "target")}},
 	}, scripts, previews)
 	require.NoError(t, exe.AutoMigrate())
 	require.NoError(t, os.MkdirAll(exe.Paths().Source, 0o755))
-	require.NoError(t, os.MkdirAll(exe.Paths().Volumes[0], 0o755))
+	volumes.Use(exe)
+	testVolumes.Store(exe, volumes)
 	return exe
 }
 
@@ -208,7 +269,7 @@ func archiveFixtureItems(t *testing.T, exe *executor.Executor, sources []*archiv
 			expected.FileId = file.ID
 			items = append(items, &Item{
 				Status: entity.CopyStatus_COPY_STATUS_PENDING, Size: expected.SizeBytes, TargetPath: target,
-				Data: &entity.ArchiveManifestFile{SourcePath: filename, Expected: expected},
+				Data: &entity.ArchiveManifestFile{SourcePath: filename, FileId: expected.FileId, Signature: expected.Signature, Mode: expected.Mode, MtimeNs: expected.MtimeNs},
 			})
 			return nil
 		}))
@@ -261,7 +322,7 @@ func TestArchivePreviewPoliciesPropagateToCompanionPreview(t *testing.T) {
 	items, err = api.ListFiles(context.Background(), &entity.ListArchiveJobFilesRequest{Id: reply.Job.Id})
 	require.NoError(t, err)
 	want := sha256.Sum256([]byte("preview source"))
-	require.Equal(t, want[:], items.Items[0].File.Expected.Sha256)
+	require.Equal(t, testSignature(want[:], int64(len("preview source"))), items.Items[0].File.Expected.Signature)
 	require.NotEmpty(t, items.Items[0].File.Expected.Signature)
 	progress, err = api.GetProgress(context.Background(), &entity.GetArchiveJobProgressRequest{Id: reply.Job.Id})
 	require.NoError(t, err)
@@ -286,7 +347,6 @@ func TestArchivePreviewPoliciesPropagateToCompanionPreview(t *testing.T) {
 	require.Empty(t, config.Spec.Selections, "the companion must not re-admit Archive selections")
 	var record executor.JobRecord
 	require.NoError(t, db.First(&record, 1).Error)
-	require.Equal(t, entity.JobKind_JOB_KIND_SCAN, record.Kind)
 	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, record.Status)
 }
 
@@ -333,11 +393,12 @@ func TestArchiveSignatureCacheFollowsTheJobChoice(t *testing.T) {
 			require.Equal(t, tc.choice, creation.Request.Spec.WriteSignatureCache)
 
 			// The original carries a cache entry only when the Job writes it.
-			signature, valid, err := acp.ReadCachedSignature(filename)
+			entry, valid, err := signature.ReadCached(filename)
 			require.NoError(t, err)
 			require.Equal(t, tc.writes, valid)
 			if tc.writes {
-				require.Equal(t, sha256.Sum256([]byte("cache source")), signature.SHA256)
+				cacheSum := sha256.Sum256([]byte("cache source"))
+				require.Equal(t, cacheSum[:], entry.SHA256)
 			}
 		})
 	}
@@ -369,20 +430,12 @@ func TestArchiveCompanionFailurePreservesCompletedArchive(t *testing.T) {
 func archiveToVolume(t *testing.T, exe *executor.Executor, id int64) {
 	t.Helper()
 	ctx := context.Background()
-	root := filepath.Join(exe.Paths().Volumes[0], "archive")
-	require.NoError(t, os.Mkdir(root, 0o755))
-	volume, err := mediapkg.InitializeVolume(root, &entity.VolumeMediaProfile{Type: entity.VolumeType_VOLUME_TYPE_HDD})
-	require.NoError(t, err)
-	_, err = exe.Lib().CreateMedia(ctx, &library.Media{
-		Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: volume.Marker.UUID, Name: "Archive",
-		Profile: volume.Marker.Profile.Pack(), CreatedAtNS: volume.Marker.CreatedAtNS,
-	})
-	require.NoError(t, err)
+	identity, _ := newTestVolume(t, exe, "archive")
 	value, err := exe.GetJobRunner(ctx, id)
 	require.NoError(t, err)
 	runner := value.(*jobArchiveRunner)
 	_, err = (&service{exe: exe}).WriteMedia(ctx, &entity.WriteArchiveMediaRequest{
-		Id: id, Target: (&entity.ArchiveVolumeTarget{Uuid: volume.Marker.UUID}).Pack(),
+		Id: id, Target: volumeTarget(exe, identity),
 	})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
@@ -416,7 +469,7 @@ func writeTestScript(t *testing.T, name, body string) string {
 
 func fakeTapeScripts(t *testing.T) executor.Scripts {
 	t.Helper()
-	return executor.Scripts{
+	return executor.Scripts{Tapes: devicepkg.TapeScripts{
 		ReadInfo: writeTestScript(t, "read-info", `printf '%s\n' '{"barcode":"ABC001"}' > "$OUT"`),
 		Encrypt:  writeTestScript(t, "encrypt", `printf 'encrypt\n' >> "$TAPE_DIR/ltfs.log"`),
 		Mkfs:     writeTestScript(t, "mkfs", `printf 'mkfs\n' >> "$TAPE_DIR/ltfs.log"`),
@@ -436,7 +489,7 @@ printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
   '<file><name>z.txt</name><length>4</length><extentinfo><extent><fileoffset>0</fileoffset><partition>b</partition><startblock>10</startblock><byteoffset>0</byteoffset><bytecount>4</bytecount></extent></extentinfo></file>' \
   '</contents></directory></ltfsindex>' > "$TAPE_DIR/$barcode.schema"
 `),
-	}
+	}}
 }
 
 func TestArchiveManifestUsesMediaFields(t *testing.T) {
@@ -458,7 +511,10 @@ func TestArchiveManifestUsesMediaFields(t *testing.T) {
 
 func TestArchiveTapeBackendCommitsVerifiedFiles(t *testing.T) {
 	ctx := context.Background()
-	exe := setupTestExecutor(t, fakeTapeScripts(t))
+	scripts := fakeTapeScripts(t)
+	identified := filepath.Join(t.TempDir(), "identified")
+	scripts.Tapes.ReadInfo = writeTestScript(t, "read-info", `printf x >> '`+identified+`'; printf '%s\n' '{"barcode":"ABC001"}' > "$OUT"`)
+	exe := setupTestExecutor(t, scripts)
 	for name, content := range map[string]string{"z.txt": "last", "a.txt": "first"} {
 		require.NoError(t, os.WriteFile(filepath.Join(exe.Paths().Source, name), []byte(content), 0o644))
 	}
@@ -471,10 +527,7 @@ func TestArchiveTapeBackendCommitsVerifiedFiles(t *testing.T) {
 	require.NoError(t, err)
 	runner := value.(*jobArchiveRunner)
 
-	request := &entity.WriteArchiveMediaRequest{Id: job.ID, Target: (&entity.ArchiveTapeTarget{
-		Device: "/dev/nst0", Barcode: "ABC001", Name: "fixture",
-		Mode: entity.ArchiveTapeWriteMode_ARCHIVE_TAPE_WRITE_MODE_FORMAT, Format: proto.String(library.TapeFormatLTFSV1),
-	}).Pack()}
+	request := &entity.WriteArchiveMediaRequest{Id: job.ID, Target: &entity.ArchiveMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Compression: offCompression(), Device: "/dev/nst0", Identity: "ABC001", Name: "fixture", Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT, Profile: entity.NewTapeProfile(nil, "")}}
 	_, err = (&service{exe: exe}).WriteMedia(ctx, request)
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
@@ -496,31 +549,33 @@ func TestArchiveTapeBackendCommitsVerifiedFiles(t *testing.T) {
 	positions, _, err := exe.Lib().ListPositionsPage(ctx, media.ID, "", "", 1000)
 	require.NoError(t, err)
 	require.Len(t, positions, 2)
-	require.Len(t, positions[0].StorageOrder, 17)
+	require.Len(t, positions[0].StorageOrder(), 17)
 	require.FileExists(t, filepath.Join(
 		exe.Paths().Work, "jobs", fmt.Sprint(job.ID), "tapes", "ABC001", "ABC001.schema",
 	))
+
+	// The attempt identified its Tape once, for admission and the Session together.
+	probes, err := os.ReadFile(identified)
+	require.NoError(t, err)
+	require.Equal(t, "x", string(probes))
 }
 
 func TestArchiveHMSMRVolumeUsesSequentialWriteWithoutStorageOrder(t *testing.T) {
 	// Initialize an HM-SMR profile and verify its asymmetric access capabilities.
 	ctx := context.Background()
 	exe := setupTestExecutor(t, executor.Scripts{})
-	volumeRoot := filepath.Join(exe.Paths().Volumes[0], "offline-disk")
-	require.NoError(t, os.Mkdir(volumeRoot, 0o755))
-	volume, err := mediapkg.InitializeVolume(volumeRoot, &entity.VolumeMediaProfile{
-		SerialNumber: "serial-1", Type: entity.VolumeType_VOLUME_TYPE_HM_SMR,
-	})
-	require.NoError(t, err)
-	capabilities, err := mediapkg.CapabilitiesForProfile(volume.Marker.Profile.Pack())
+	device, identity, volumeRoot := volumesOf(exe).Add(t, "offline-disk", true)
+	profile := entity.NewVolumeProfile("SN-offline-disk", true)
+	capabilities, err := mediapkg.CapabilitiesForProfile(profile)
 	require.NoError(t, err)
 	require.Equal(t, mediapkg.AccessConcurrentRandom, capabilities.Read)
 	require.Equal(t, mediapkg.AccessSequential, capabilities.Write)
 	stored, err := exe.Lib().CreateMedia(ctx, &library.Media{
-		Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: volume.Marker.UUID, Name: "Offline Disk",
-		Profile: volume.Marker.Profile.Pack(), CreatedAtNS: volume.Marker.CreatedAtNS,
+		Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: identity, Name: "Offline Disk",
+		Profile: profile, CreatedAtNS: time.Now().UnixNano(),
 	})
 	require.NoError(t, err)
+	_ = device
 
 	// Archive through the sequential writer while retaining concurrent-random read semantics.
 	contents := map[string][]byte{"a.txt": []byte("first"), "folder/z.txt": []byte("last")}
@@ -537,7 +592,7 @@ func TestArchiveHMSMRVolumeUsesSequentialWriteWithoutStorageOrder(t *testing.T) 
 	value, err := exe.GetJobRunner(ctx, job.ID)
 	require.NoError(t, err)
 	_, err = (&service{exe: exe}).WriteMedia(ctx, &entity.WriteArchiveMediaRequest{
-		Id: job.ID, Target: (&entity.ArchiveVolumeTarget{Uuid: strings.ToUpper(volume.Marker.UUID)}).Pack(),
+		Id: job.ID, Target: volumeTarget(exe, identity),
 	})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
@@ -554,7 +609,6 @@ func TestArchiveHMSMRVolumeUsesSequentialWriteWithoutStorageOrder(t *testing.T) 
 		require.Equal(t, entity.CopyStatus_COPY_STATUS_SUBMITTED, item.Status)
 		require.NotNil(t, item.MediaId)
 		require.Equal(t, stored.ID, *item.MediaId)
-		require.NotEqual(t, item.File.TargetPath, item.File.MediaPath)
 		content, err := os.ReadFile(filepath.Join(volumeRoot, filepath.FromSlash(item.File.MediaPath)))
 		require.NoError(t, err)
 		require.Equal(t, contents[item.File.TargetPath], content)
@@ -563,23 +617,21 @@ func TestArchiveHMSMRVolumeUsesSequentialWriteWithoutStorageOrder(t *testing.T) 
 			filepath.Join(exe.Paths().Source, filepath.FromSlash(item.File.TargetPath)),
 			filepath.Join(volumeRoot, filepath.FromSlash(item.File.MediaPath)),
 		} {
-			signature, valid, err := acp.ReadCachedSignature(path)
+			entry, valid, err := signature.ReadCached(path)
 			require.NoError(t, err)
 			require.True(t, valid)
-			require.Equal(t, wantHash, signature.SHA256)
+			require.Equal(t, wantHash[:], entry.SHA256)
 		}
 	}
 	positions, err := exe.Lib().ListMediaFilePositions(ctx, stored.ID, "", 10)
 	require.NoError(t, err)
 	require.Len(t, positions, 2)
 	for _, position := range positions {
-		require.Empty(t, position.StorageOrder)
+		require.Empty(t, position.StorageOrder())
 		require.Nil(t, position.StorageMetadata)
-		require.Equal(t, entity.PositionHealth_POSITION_HEALTH_UNKNOWN, position.Health)
-		require.Zero(t, position.CheckedAtNS, "writing is not an independent read-back check")
-		require.Zero(t, position.HealthJobID)
+		require.Equal(t, entity.PositionHealth_POSITION_HEALTH_HEALTHY, position.HealthStatus)
+		require.Zero(t, position.HealthDetail.GetJobId())
 	}
-	require.FileExists(t, filepath.Join(volumeRoot, mediapkg.VolumeMarkerName))
 }
 
 func TestStageCopyResultRecordsPathOnlyAfterSuccess(t *testing.T) {
@@ -596,7 +648,7 @@ func TestStageCopyResultRecordsPathOnlyAfterSuccess(t *testing.T) {
 	runner := value.(*jobArchiveRunner)
 	item := new(Item)
 	require.NoError(t, runner.db.First(item).Error)
-	target := &copyItem{runner: runner, item: item, mediaTarget: mediapkg.TargetRef{Path: "target"}}
+	target := &copyItem{runner: runner, item: item, mediaTarget: mediapkg.TargetRef{Path: "target", MediaPath: item.TargetPath}}
 
 	// Normalization must retain the original write and cleanup causes without staging a result.
 	writeErr := errors.New("write failed")
@@ -640,7 +692,7 @@ func TestStageCopyResultRecordsPathOnlyAfterSuccess(t *testing.T) {
 	}
 
 	// A failed target gives publication no candidates and creates no Media inventory.
-	_, bytes, files, err := runner.commitStagedMedia(ctx, &mediapkg.Descriptor{CreateTime: time.Unix(0, 1)})
+	_, bytes, files, err := runner.commitStagedMedia(ctx, &mediapkg.Descriptor{CreateTime: time.Unix(0, 1)}, time.Time{})
 	require.NoError(t, err)
 	require.Zero(t, bytes)
 	require.Zero(t, files)
@@ -653,7 +705,7 @@ func TestStageCopyResultRecordsPathOnlyAfterSuccess(t *testing.T) {
 	success := acp.Result{
 		Job: target, Size: int64(len(content)), Mode: 0o644,
 		WriteTime: time.Unix(0, 1), SHA256: hash[:],
-		Targets: []acp.TargetResult{{Path: "target", Size: int64(len(content))}},
+		Targets: []acp.TargetResult{{Path: "target"}},
 	}
 	reporter := startTestReporter(t, runner)
 	require.NoError(t, reporter.onResults([]acp.Result{success}))
@@ -687,7 +739,9 @@ func newItemTestRunner(t *testing.T, items ...*Item) *jobArchiveRunner {
 	for _, item := range items {
 		require.NoError(t, db.Create(item).Error)
 	}
-	return &jobArchiveRunner{db: db, logger: logrus.New()}
+	runner := &jobArchiveRunner{db: db, logger: logrus.New()}
+	runner.progress = executor.NewMediaOperationProgress(&runner.lock, runner.progressTotals)
+	return runner
 }
 
 func TestArchiveReporterPersistsTheBatchItReceives(t *testing.T) {
@@ -703,7 +757,7 @@ func TestArchiveReporterPersistsTheBatchItReceives(t *testing.T) {
 	require.NoError(t, reporter.onResults([]acp.Result{{
 		Job: target, Size: 4, Mode: 0o644, WriteTime: time.Unix(0, 1),
 		SHA256:  sha256Sum([]byte("data")),
-		Targets: []acp.TargetResult{{Path: "file.txt", Size: 4}},
+		Targets: []acp.TargetResult{{Path: "file.txt"}},
 	}}))
 	require.NoError(t, reporter.Close())
 	require.Equal(t, entity.CopyStatus_COPY_STATUS_STAGED, readItemStatus(t, runner, 1))
@@ -728,15 +782,16 @@ func TestArchiveReporterReportsAFailedFlush(t *testing.T) {
 	err := reporter.onResults([]acp.Result{{
 		Job: target, Size: 4, Mode: 0o644, WriteTime: time.Unix(0, 1),
 		SHA256:  sha256Sum([]byte("data")),
-		Targets: []acp.TargetResult{{Path: "file.txt", Size: 4}},
+		Targets: []acp.TargetResult{{Path: "file.txt"}},
 	}})
 	if err != nil {
 		require.ErrorIs(t, err, failure)
 	}
 
-	// Draining always observes the error and must leave the manifest item unchanged.
+	// Draining always observes the error and must leave the manifest item unchanged; the failure
+	// is the writer's terminal error, not a file's own failure.
 	require.ErrorIs(t, reporter.Close(), failure)
-	require.ErrorIs(t, reporter.err(), failure)
+	require.NoError(t, reporter.err())
 	require.Equal(t, entity.CopyStatus_COPY_STATUS_PENDING, readItemStatus(t, runner, 1))
 }
 
@@ -760,6 +815,7 @@ func sha256Sum(content []byte) []byte {
 
 // recordingSession is a WriteSession whose targets are ordinary files in a test root.
 type recordingSession struct {
+	plainWrite
 	db     *gorm.DB
 	root   string
 	mutex  sync.Mutex
@@ -783,7 +839,7 @@ func (s *recordingSession) Target(relative string, _ int64) (mediapkg.TargetRef,
 	s.mutex.Lock()
 	s.target = append(s.target, relative)
 	s.mutex.Unlock()
-	return mediapkg.TargetRef{Path: filepath.Join(s.root, filepath.FromSlash(relative))}, nil
+	return mediapkg.TargetRef{Path: filepath.Join(s.root, filepath.FromSlash(relative)), MediaPath: relative}, nil
 }
 
 func (s *recordingSession) Finalize(context.Context, error) (*mediapkg.WriteResult, error) {
@@ -824,7 +880,7 @@ func TestArchiveCopyConsumesItemsThroughACP(t *testing.T) {
 		acp.WithLogger(runner.logger),
 	)
 	require.NoError(t, err)
-	require.NoError(t, (&copySource{runner: runner, session: session, pageSize: batchSize}).consume(ctx, engine))
+	require.NoError(t, (&copySource{failures: new(executor.ReadFailures), reservations: new(mediapkg.Reservations), runner: runner, session: session, pageSize: batchSize}).consume(ctx, engine))
 
 	// ACP wrote the targets and reported both requested items in request order.
 	require.Equal(t, []string{"a.txt", "b.txt"}, session.targets())
@@ -844,7 +900,7 @@ func TestArchiveCopyConsumesItemsThroughACP(t *testing.T) {
 		require.Equal(t, entity.CopyStatus_COPY_STATUS_STAGED, item.Status)
 		require.Equal(t, item.TargetPath, item.MediaPath)
 		require.NotNil(t, item.Result)
-		require.Len(t, item.Result.Sha256, 32)
+		require.NoError(t, entity.ValidateFileSignature(item.Result.Signature))
 		require.Equal(t, item.Size, item.Result.SizeBytes)
 	}
 }
@@ -865,7 +921,7 @@ func TestArchiveResultsArePersistedByTheSharedWriter(t *testing.T) {
 	require.NoError(t, reporter.onResults([]acp.Result{{
 		Job: target, Size: 4, Mode: 0o644, WriteTime: time.Unix(0, 1),
 		SHA256:  sha256Sum([]byte("data")),
-		Targets: []acp.TargetResult{{Path: "file.txt", Size: 4}},
+		Targets: []acp.TargetResult{{Path: "file.txt"}},
 	}}))
 	require.NoError(t, reporter.Close())
 	require.Greater(t, counting.count(), baseline, "the batch reaches the database")
@@ -906,8 +962,8 @@ func TestArchiveSourceRejectsFirstFileBeyondMediaCapacity(t *testing.T) {
 
 	// The refused file is still handed over, so ACP reports one outcome for it and no item
 	// is silently dropped.
-	items, err := (&copySource{
-		runner: runner, session: capacityBoundarySession{}, pageSize: batchSize,
+	items, err := (&copySource{failures: new(executor.ReadFailures),
+		runner: runner, session: capacityBoundarySession{}, reservations: new(mediapkg.Reservations), pageSize: batchSize,
 	}).nextPage(ctx)
 	require.NoError(t, err)
 	require.Len(t, items, 1)
@@ -940,7 +996,7 @@ func TestArchiveSourceStopsHandingOverItemsAfterCapacityBoundary(t *testing.T) {
 	require.NoError(t, err)
 	runner := value.(*jobArchiveRunner)
 	reporter := startTestReporter(t, runner)
-	source := &copySource{runner: runner, session: new(capacityAfterOneSession), pageSize: batchSize}
+	source := &copySource{failures: new(executor.ReadFailures), reservations: new(mediapkg.Reservations), runner: runner, session: new(capacityAfterOneSession), pageSize: batchSize}
 
 	items, err := source.nextPage(ctx)
 	require.NoError(t, err)
@@ -977,6 +1033,164 @@ func TestArchiveSourceStopsHandingOverItemsAfterCapacityBoundary(t *testing.T) {
 		require.Empty(t, item.MediaPath)
 		require.Nil(t, item.Result)
 	}
+}
+
+// newStepBackSource indexes files of one byte each, named a.bin, b.bin and so on, and returns a
+// copySource over a reservingSession that has free bytes of capacity.
+func newStepBackSource(t *testing.T, count int, pageSize int, free int64) (*copySource, *reservingSession) {
+	t.Helper()
+	exe := setupTestExecutor(t, executor.Scripts{})
+	var sources []*archiveTestSource
+	for i := range count {
+		name := fmt.Sprintf("%c.bin", 'a'+i)
+		require.NoError(t, os.WriteFile(filepath.Join(exe.Paths().Source, name), []byte("x"), 0o644))
+		sources = append(sources, &archiveTestSource{Base: exe.Paths().Source, Path: []string{name}})
+	}
+	job := createArchiveJob(t, exe, sources...)
+	waitIndexed(t, exe, job.ID)
+	value, err := exe.GetJobRunner(context.Background(), job.ID)
+	require.NoError(t, err)
+	session := &reservingSession{free: free}
+	return &copySource{
+		failures: new(executor.ReadFailures), runner: value.(*jobArchiveRunner), session: session,
+		reservations: session.Reservations(), hardStopped: make(chan struct{}), pageSize: pageSize,
+	}, session
+}
+
+type pageResult struct {
+	items []acp.Item
+	err   error
+}
+
+// asyncPage calls nextPage in a goroutine so a test can observe a wait.
+func asyncPage(ctx context.Context, source *copySource) <-chan pageResult {
+	done := make(chan pageResult, 1)
+	go func() {
+		items, err := source.nextPage(ctx)
+		done <- pageResult{items, err}
+	}()
+	return done
+}
+
+func requireBlocked(t *testing.T, done <-chan pageResult) {
+	t.Helper()
+	select {
+	case got := <-done:
+		t.Fatalf("nextPage returned instead of waiting: %d items, %v", len(got.items), got.err)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func requirePage(t *testing.T, done <-chan pageResult) pageResult {
+	t.Helper()
+	select {
+	case got := <-done:
+		return got
+	case <-time.After(5 * time.Second):
+		t.Fatal("nextPage did not return")
+		return pageResult{}
+	}
+}
+
+func TestArchiveStepBackWaitsAndOffersTheRefusedFileAgain(t *testing.T) {
+	ctx := context.Background()
+	source, session := newStepBackSource(t, 2, batchSize, 1)
+
+	// The first file is admitted and holds the only byte; the second is refused, so the page ends
+	// after the first and nothing is stopped.
+	items, err := source.nextPage(ctx)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	first := items[0].(*copyItem)
+	require.Equal(t, "a.bin", first.item.TargetPath)
+	require.True(t, source.settling)
+	require.False(t, source.stopped)
+
+	// The next page waits for the open copy and then offers the refused file again.
+	done := asyncPage(ctx, source)
+	requireBlocked(t, done)
+	first.mediaTarget.Encoding.Settle(0)
+	got := requirePage(t, done)
+	require.NoError(t, got.err)
+	require.Len(t, got.items, 1)
+	second := got.items[0].(*copyItem)
+	require.Equal(t, "b.bin", second.item.TargetPath)
+	require.Equal(t, []string{"b.bin"}, second.Targets())
+	require.Nil(t, second.preparedErr)
+	require.Equal(t, 3, session.targetRequests())
+}
+
+func TestArchiveStepBackEmptyBatchWaitsInPlace(t *testing.T) {
+	ctx := context.Background()
+	source, session := newStepBackSource(t, 2, 1, 1)
+
+	items, err := source.nextPage(ctx)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	first := items[0].(*copyItem)
+
+	// The next page starts with a refused file: it waits once without submitting an empty page and
+	// without offering the file again while the copy is open.
+	done := asyncPage(ctx, source)
+	requireBlocked(t, done)
+	require.Equal(t, 2, session.targetRequests())
+	first.mediaTarget.Encoding.Settle(0)
+	got := requirePage(t, done)
+	require.NoError(t, got.err)
+	require.Len(t, got.items, 1)
+	require.Equal(t, "b.bin", got.items[0].(*copyItem).item.TargetPath)
+}
+
+func TestArchiveStepBackStopsWhenNothingIsOpen(t *testing.T) {
+	ctx := context.Background()
+	source, _ := newStepBackSource(t, 2, batchSize, 0)
+
+	// Nothing is open to return capacity, so the refused file ends the Media as before.
+	items, err := source.nextPage(ctx)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	require.ErrorIs(t, items[0].(*copyItem).preparedErr, mediapkg.ErrTargetNoSpace)
+	require.True(t, source.stopped)
+	_, err = source.nextPage(ctx)
+	require.ErrorIs(t, err, io.EOF)
+
+	// Once the open copies settle and the file still does not fit, the Media stops too.
+	source, _ = newStepBackSource(t, 2, batchSize, 1)
+	items, err = source.nextPage(ctx)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	items[0].(*copyItem).mediaTarget.Encoding.Settle(1)
+	items, err = source.nextPage(ctx)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	require.ErrorIs(t, items[0].(*copyItem).preparedErr, mediapkg.ErrTargetNoSpace)
+}
+
+func TestArchiveStepBackWaitEndsWithCancelAndHardStop(t *testing.T) {
+	// A cancel during the wait returns the plain context error, even when the context has a cause.
+	ctx, cancel := context.WithCancelCause(context.Background())
+	source, _ := newStepBackSource(t, 2, batchSize, 1)
+	_, err := source.nextPage(ctx)
+	require.NoError(t, err)
+	done := asyncPage(ctx, source)
+	requireBlocked(t, done)
+	cancel(errors.New("operator stopped the Job"))
+	got := requirePage(t, done)
+	require.Equal(t, context.Canceled, got.err)
+
+	// ACP drops its unstarted copies on a hard stop, so their reservations never settle: the wait ends
+	// with the stop and RunCopyPages can close the engine.
+	source, _ = newStepBackSource(t, 2, batchSize, 1)
+	stopped := make(chan struct{})
+	source.hardStopped = stopped
+	_, err = source.nextPage(context.Background())
+	require.NoError(t, err)
+	done = asyncPage(context.Background(), source)
+	requireBlocked(t, done)
+	close(stopped)
+	got = requirePage(t, done)
+	require.Error(t, got.err)
+	require.NotErrorIs(t, got.err, context.Canceled)
 }
 
 func TestArchiveNoSpaceCheckpointUsesStableStructuredFields(t *testing.T) {
