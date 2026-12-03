@@ -1,0 +1,493 @@
+package compression
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+
+	"github.com/klauspost/compress/zstd"
+	"github.com/pierrec/lz4/v4"
+)
+
+var (
+	// ErrTruncated reports a source that ended inside a frame, as a Tape file cut at early warning does.
+	ErrTruncated = fmt.Errorf("compressed stream truncated, %w", io.ErrUnexpectedEOF)
+	// ErrCorrupt reports a structural, checksum or decoding failure.
+	ErrCorrupt = errors.New("compressed stream corrupt")
+)
+
+// maxFrameHeader is the longest frame header: the Zstandard magic, descriptor, window, dictionary ID
+// and content size. The longest LZ4 header, 15 bytes, is shorter.
+const maxFrameHeader = 4 + 1 + 1 + 4 + 8
+
+// FrameAlgorithm returns the algorithm of the data frame that head, at least its first four bytes,
+// starts; it is empty for anything else, a skippable frame included.
+func FrameAlgorithm(head []byte) Algorithm {
+	if len(head) < 4 {
+		return ""
+	}
+	switch binary.LittleEndian.Uint32(head) {
+	case zstdMagic:
+		return Zstd
+	case lz4Magic:
+		return LZ4
+	}
+	return ""
+}
+
+// FrameInfo describes one frame of a stream.
+type FrameInfo struct {
+	// Offset is the physical offset of the frame's first byte within the reader's input.
+	Offset uint64
+	// Size is the frame's physical length, known once Skip or Decode completes.
+	Size uint64
+	// Skippable reports a skippable frame, whose payload carries no plaintext.
+	Skippable bool
+	// Algorithm is the format of a data frame; it is empty for a skippable frame.
+	Algorithm Algorithm
+	// ContentSize is the plaintext length a data frame declares, at most ChunkBytes.
+	ContentSize uint64
+}
+
+// FrameReader reads a stream one frame at a time and never reads past the end of the current frame.
+// It is not safe for concurrent use. Any error other than a clean io.EOF from Next is sticky.
+type FrameReader struct {
+	src    io.Reader
+	offset uint64
+	err    error
+	frame  FrameInfo
+	open   bool // the current frame's header is read but not the rest of the frame
+	head   [maxFrameHeader]byte
+	walk   frameWalker
+	data   frameData
+	dec    *zstd.Decoder
+	lz4    *lz4.Reader
+}
+
+// NewFrameReader reads frames from src, counting physical offsets from its current position.
+func NewFrameReader(src io.Reader) *FrameReader {
+	return &FrameReader{src: src}
+}
+
+// Next reads the next frame header, first skipping the rest of a frame that was neither skipped nor
+// decoded. It returns io.EOF only when the source ends cleanly before a frame.
+func (r *FrameReader) Next() (FrameInfo, error) {
+	if r.err != nil {
+		return FrameInfo{}, r.err
+	}
+	if r.open {
+		if _, err := r.Skip(); err != nil {
+			return FrameInfo{}, err
+		}
+	}
+
+	// A source ending before the first magic byte ends the stream; ending later truncates the frame.
+	r.frame = FrameInfo{Offset: r.offset}
+	if _, err := io.ReadFull(r.src, r.head[:1]); err != nil {
+		if err == io.EOF {
+			return FrameInfo{}, io.EOF
+		}
+		return FrameInfo{}, r.fail(fmt.Errorf("read frame at offset %d failed, %w", r.offset, err))
+	}
+	r.offset++
+	if err := r.readFull(r.head[1:4]); err != nil {
+		return FrameInfo{}, r.fail(err)
+	}
+
+	// Parse the header that the magic number selects.
+	switch magic := binary.LittleEndian.Uint32(r.head[:4]); {
+	case magic&^0xF == skippableMagic:
+		if err := r.readFull(r.head[4:8]); err != nil {
+			return FrameInfo{}, r.fail(err)
+		}
+		r.frame.Skippable = true
+		r.walk = frameWalker{r: r, body: uint64(binary.LittleEndian.Uint32(r.head[4:8])), last: true}
+	case magic == zstdMagic:
+		r.frame.Algorithm = Zstd
+		if err := r.readZstdHeader(); err != nil {
+			return FrameInfo{}, r.fail(err)
+		}
+	case magic == lz4Magic:
+		r.frame.Algorithm = LZ4
+		if err := r.readLZ4Header(); err != nil {
+			return FrameInfo{}, r.fail(err)
+		}
+	default:
+		return FrameInfo{}, r.fail(fmt.Errorf("frame at offset %d has unknown magic %#08x, %w",
+			r.frame.Offset, magic, ErrCorrupt))
+	}
+	if !r.frame.Skippable && r.frame.ContentSize > ChunkBytes {
+		return FrameInfo{}, r.fail(fmt.Errorf("frame at offset %d declares %d bytes above the %d-byte chunk, %w",
+			r.frame.Offset, r.frame.ContentSize, ChunkBytes, ErrCorrupt))
+	}
+	r.open = true
+	return r.frame, nil
+}
+
+// Skip consumes the rest of the current frame without decoding it, walking data frames by their
+// block headers.
+func (r *FrameReader) Skip() (FrameInfo, error) {
+	if err := r.current(); err != nil {
+		return FrameInfo{}, err
+	}
+	if _, err := io.Copy(io.Discard, &r.walk); err != nil {
+		return FrameInfo{}, r.fail(err)
+	}
+	return r.finish(), nil
+}
+
+// Decode writes the plaintext of the current frame to dst, verifying its checksum and that its length
+// equals the declared content size. A frame using a window larger than ChunkBytes is corrupt. A
+// skippable frame is skipped and writes nothing.
+func (r *FrameReader) Decode(dst io.Writer) (FrameInfo, error) {
+	if err := r.current(); err != nil {
+		return FrameInfo{}, err
+	}
+	if r.frame.Skippable {
+		return r.Skip()
+	}
+
+	// Copy the checked plaintext; a dst failure leaves the source inside the frame.
+	data, err := r.plaintext()
+	if err != nil {
+		return FrameInfo{}, err
+	}
+	if _, err := io.Copy(dst, data); err != nil {
+		if r.err == nil {
+			r.err = fmt.Errorf("write decoded frame at offset %d failed, %w", r.frame.Offset, err)
+		}
+		return FrameInfo{}, r.err
+	}
+	return r.frame, nil
+}
+
+// Plaintext returns a reader of the current data frame's plaintext with the checks Decode makes: it
+// reports io.EOF once the whole frame is consumed and verified. Next skips what it leaves unread.
+func (r *FrameReader) Plaintext() (io.Reader, error) {
+	if err := r.current(); err != nil {
+		return nil, err
+	}
+	if r.frame.Skippable {
+		return nil, errors.New("a skippable frame has no plaintext")
+	}
+	return r.plaintext()
+}
+
+// readZstdHeader reads the rest of a Zstandard frame header after its magic number.
+func (r *FrameReader) readZstdHeader() error {
+	// The descriptor determines the lengths of the optional header fields.
+	if err := r.readFull(r.head[4:5]); err != nil {
+		return err
+	}
+	descriptor := r.head[4]
+	if descriptor&reservedFlag != 0 {
+		return fmt.Errorf("frame at offset %d sets a reserved header bit, %w", r.frame.Offset, ErrCorrupt)
+	}
+	single := descriptor&singleSegmentFlag != 0
+	fcsBytes := [4]int{0, 2, 4, 8}[descriptor>>6]
+	if single && fcsBytes == 0 {
+		fcsBytes = 1
+	}
+	size := 5 + [4]int{0, 1, 2, 4}[descriptor&3] + fcsBytes
+	if !single {
+		size++ // Window_Descriptor
+	}
+
+	// Read the fields and decode Frame_Content_Size, the last one.
+	if err := r.readFull(r.head[5:size]); err != nil {
+		return err
+	}
+	fcs := r.head[size-fcsBytes : size]
+	switch fcsBytes {
+	case 0:
+		return fmt.Errorf("frame at offset %d declares no content size, %w", r.frame.Offset, ErrCorrupt)
+	case 1:
+		r.frame.ContentSize = uint64(fcs[0])
+	case 2:
+		r.frame.ContentSize = uint64(binary.LittleEndian.Uint16(fcs)) + 256
+	case 4:
+		r.frame.ContentSize = uint64(binary.LittleEndian.Uint32(fcs))
+	case 8:
+		r.frame.ContentSize = binary.LittleEndian.Uint64(fcs)
+	}
+	r.walk = frameWalker{r: r, pending: r.head[:size], checksum: descriptor&checksumFlag != 0}
+	return nil
+}
+
+// readLZ4Header reads the rest of an LZ4 frame header after its magic number and checks its
+// descriptor.
+func (r *FrameReader) readLZ4Header() error {
+	// FLG and BD select the optional fields; a reserved bit or an unknown version makes the frame corrupt.
+	if err := r.readFull(r.head[4:6]); err != nil {
+		return err
+	}
+	flg, bd := r.head[4], r.head[5]
+	maxBlock := uint64(1) << (8 + 2*(bd>>4&7))
+	switch {
+	case flg>>lz4VersionShift != 1:
+		return fmt.Errorf("frame at offset %d has LZ4 version %d, %w", r.frame.Offset, flg>>lz4VersionShift, ErrCorrupt)
+	case flg&lz4ReservedFlag != 0 || bd&0x8F != 0 || bd>>4&7 < 4:
+		return fmt.Errorf("frame at offset %d sets a reserved header bit or size, %w", r.frame.Offset, ErrCorrupt)
+	case flg&lz4DictFlag != 0:
+		return fmt.Errorf("frame at offset %d uses a dictionary, %w", r.frame.Offset, ErrCorrupt)
+	case flg&lz4SizeFlag == 0:
+		return fmt.Errorf("frame at offset %d declares no content size, %w", r.frame.Offset, ErrCorrupt)
+	}
+
+	// Read the content size and the header checksum, then verify the checksum of the descriptor.
+	const size = 6 + 8
+	if err := r.readFull(r.head[6 : size+1]); err != nil {
+		return err
+	}
+	if r.head[size] != lz4HeaderChecksum(r.head[4:size]) {
+		return fmt.Errorf("frame at offset %d has a bad header checksum, %w", r.frame.Offset, ErrCorrupt)
+	}
+	r.frame.ContentSize = binary.LittleEndian.Uint64(r.head[6:14])
+	r.walk = frameWalker{r: r, pending: r.head[:size+1], checksum: flg&lz4SumFlag != 0,
+		lz4: true, maxBlock: maxBlock, blockSum: flg&lz4BlockSumFlag != 0}
+	return nil
+}
+
+// plaintext starts decoding the current data frame. Its reader reports io.EOF only after the whole
+// frame is consumed and the decoder checked its plaintext length.
+func (r *FrameReader) plaintext() (io.Reader, error) {
+	// One single-threaded decoder per format serves every frame; it reads only the walker's frame bytes.
+	var src io.Reader
+	if r.frame.Algorithm == LZ4 {
+		if r.lz4 == nil {
+			r.lz4 = lz4.NewReader(&r.walk)
+		} else {
+			r.lz4.Reset(&r.walk)
+		}
+		src = r.lz4
+	} else {
+		if r.dec == nil {
+			dec, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxWindow(ChunkBytes))
+			if err != nil {
+				return nil, r.fail(fmt.Errorf("create zstd decoder failed, %w", err))
+			}
+			r.dec = dec
+		}
+		if err := r.dec.Reset(&r.walk); err != nil {
+			return nil, r.fail(fmt.Errorf("reset zstd decoder failed, %w", err))
+		}
+		src = r.dec
+	}
+	r.data = frameData{r: r, src: src}
+	return &r.data, nil
+}
+
+// current returns the sticky failure, or an error when Next has not opened a frame.
+func (r *FrameReader) current() error {
+	if r.err != nil {
+		return r.err
+	}
+	if !r.open {
+		return errors.New("no compressed frame is open; call Next first")
+	}
+	return nil
+}
+
+// finish closes the current frame after its last byte is consumed.
+func (r *FrameReader) finish() FrameInfo {
+	r.open = false
+	r.frame.Size = r.offset - r.frame.Offset
+	return r.frame
+}
+
+// fail makes err sticky.
+func (r *FrameReader) fail(err error) error {
+	r.err = err
+	return err
+}
+
+// readFull reads bytes the current frame requires; a source ending first truncates the frame.
+func (r *FrameReader) readFull(p []byte) error {
+	n, err := io.ReadFull(r.src, p)
+	r.offset += uint64(n)
+	switch {
+	case err == io.EOF || err == io.ErrUnexpectedEOF:
+		return fmt.Errorf("frame at offset %d ends at offset %d, %w", r.frame.Offset, r.offset, ErrTruncated)
+	case err != nil:
+		return fmt.Errorf("read frame at offset %d failed, %w", r.frame.Offset, err)
+	}
+	return nil
+}
+
+// frameWalker yields the bytes of the current frame and then io.EOF. It parses each block header as it
+// passes, so neither Skip nor the decoder can read beyond the frame.
+type frameWalker struct {
+	r        *FrameReader
+	pending  []byte // header bytes already read and not yet yielded
+	block    [4]byte
+	body     uint64 // bytes of the current block payload, checksum or skippable payload still unread
+	last     bool   // the last block header has been read
+	checksum bool   // the 4-byte checksum still follows the last block
+	err      error  // sticky, including io.EOF at the frame end
+
+	lz4      bool   // the frame is LZ4: 4-byte block size words, an end mark and optional block checksums
+	maxBlock uint64 // the largest block the LZ4 frame declares
+	blockSum bool   // a 4-byte checksum follows each LZ4 block payload
+}
+
+func (w *frameWalker) Read(p []byte) (int, error) {
+	if w.err != nil {
+		return 0, w.err
+	}
+	if len(w.pending) == 0 && w.body == 0 {
+		if w.err = w.advance(); w.err != nil {
+			return 0, w.err
+		}
+	}
+
+	// Yield buffered header bytes first, then pass the payload through from the source.
+	if len(w.pending) > 0 {
+		n := copy(p, w.pending)
+		w.pending = w.pending[n:]
+		return n, nil
+	}
+	n := min(uint64(len(p)), w.body)
+	if w.err = w.r.readFull(p[:n]); w.err != nil {
+		return 0, w.err
+	}
+	w.body -= n
+	return int(n), nil
+}
+
+// advance reads the next block header, or selects the checksum after the last block. It returns
+// io.EOF at the frame end.
+func (w *frameWalker) advance() error {
+	if w.last {
+		if !w.checksum {
+			return io.EOF
+		}
+		w.checksum = false
+		w.body = 4
+		return nil
+	}
+
+	if w.lz4 {
+		return w.advanceLZ4()
+	}
+
+	// Block header: Last_Block, Block_Type and Block_Size, which bounds the payload to 128 KiB.
+	if err := w.r.readFull(w.block[:3]); err != nil {
+		return err
+	}
+	header := uint32(w.block[0]) | uint32(w.block[1])<<8 | uint32(w.block[2])<<16
+	size := uint64(header >> 3)
+	if size > maxBlockBytes {
+		return fmt.Errorf("frame at offset %d has a %d-byte block, %w", w.r.frame.Offset, size, ErrCorrupt)
+	}
+	switch header >> 1 & 3 {
+	case 0, 2: // Raw, Compressed
+		w.body = size
+	case 1: // RLE stores one byte
+		w.body = 1
+	default:
+		return fmt.Errorf("frame at offset %d has a reserved block type, %w", w.r.frame.Offset, ErrCorrupt)
+	}
+	w.last = header&1 != 0
+	w.pending = w.block[:3]
+	return nil
+}
+
+// advanceLZ4 reads an LZ4 block size word: zero is the end mark, otherwise the word is followed by
+// the payload and, with block checksums, its 4-byte checksum.
+func (w *frameWalker) advanceLZ4() error {
+	if err := w.r.readFull(w.block[:]); err != nil {
+		return err
+	}
+	word := binary.LittleEndian.Uint32(w.block[:])
+	size := uint64(word &^ lz4StoredBlock)
+	if size > w.maxBlock {
+		return fmt.Errorf("frame at offset %d has a %d-byte block above its %d-byte maximum, %w",
+			w.r.frame.Offset, size, w.maxBlock, ErrCorrupt)
+	}
+	w.last = word == 0
+	w.body = size
+	if w.blockSum && !w.last {
+		w.body += 4
+	}
+	w.pending = w.block[:]
+	return nil
+}
+
+// frameData yields the decoded plaintext of the current data frame and maps walker and decoder
+// errors; the decoder checks the declared content size.
+type frameData struct {
+	r   *FrameReader
+	src io.Reader // the format's decoder reading the walker
+}
+
+func (d *frameData) Read(p []byte) (int, error) {
+	r := d.r
+	if r.err != nil {
+		return 0, r.err
+	}
+	n, err := d.src.Read(p)
+	switch {
+	case r.walk.err != nil && r.walk.err != io.EOF:
+		// The walker's truncation or corruption explains the decoder failure it caused.
+		return 0, r.fail(r.walk.err)
+	case err == io.EOF:
+		r.finish()
+		return n, io.EOF
+	case err != nil:
+		return 0, r.fail(fmt.Errorf("decode frame at offset %d failed, %w: %w", r.frame.Offset, ErrCorrupt, err))
+	}
+	return n, nil
+}
+
+// streamReader decodes the data frames of one stream in order.
+type streamReader struct {
+	frames *FrameReader
+	data   io.Reader // plaintext of the current data frame, nil between frames
+}
+
+// NewStreamReader decodes every data frame of src in order and skips skippable frames. A data frame
+// must declare its content size, at most ChunkBytes.
+func NewStreamReader(src io.Reader) io.ReadCloser {
+	return &streamReader{frames: NewFrameReader(src)}
+}
+
+func (s *streamReader) Read(p []byte) (int, error) {
+	for {
+		// Return plaintext of the open frame until it ends.
+		if s.data != nil {
+			n, err := s.data.Read(p)
+			if err != io.EOF {
+				return n, err
+			}
+			s.data = nil
+			if n > 0 {
+				return n, nil
+			}
+			continue
+		}
+
+		// Open the next data frame; io.EOF here is the clean end of the stream.
+		info, err := s.frames.Next()
+		if err != nil {
+			return 0, err
+		}
+		if info.Skippable {
+			if _, err := s.frames.Skip(); err != nil {
+				return 0, err
+			}
+			continue
+		}
+		if s.data, err = s.frames.plaintext(); err != nil {
+			return 0, err
+		}
+	}
+}
+
+// Close releases the decoder.
+func (s *streamReader) Close() error {
+	if s.frames.dec != nil {
+		s.frames.dec.Close()
+	}
+	return nil
+}
