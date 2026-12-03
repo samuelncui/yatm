@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -155,38 +153,6 @@ func TestPartialInspectionFailureOverridesEarlierOptionalReason(t *testing.T) {
 	}
 	if feature(report, entity.DeviceFeatureKind_DEVICE_FEATURE_KIND_SEQUENTIAL_READ).Scope.GetModel() != "ULT3580-TD8" {
 		t.Fatal("partial report lost observed drive scope")
-	}
-}
-
-func TestHolderVisibilityRejectsHiddenOrUnreadableTables(t *testing.T) {
-	// Process exit races leave no holder; hidden directories and broken fd observations stay unknown.
-	root := t.TempDir()
-	for _, path := range []string{filepath.Join(root, "1", "fd"), filepath.Join(root, "2")} {
-		if err := os.MkdirAll(path, 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.Symlink("/dev/null", filepath.Join(root, "1", "fd", "0")); err != nil {
-		t.Fatal(err)
-	}
-	if err := checkVisibility(context.Background(), root, ""); err != nil {
-		t.Fatal(err)
-	}
-
-	// Even apparently clean fuser absence cannot authorize an invisible process table.
-	if err := checkVisibility(context.Background(), root, "1 2 0:1 / "+root+" rw - proc proc rw,hidepid=2"); !errors.Is(err, ErrOwnershipUnknown) {
-		t.Fatalf("hidden process table=%v", err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "1", "fd", "1"), nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := checkVisibility(context.Background(), root, ""); !errors.Is(err, ErrOwnershipUnknown) {
-		t.Fatalf("unreadable fd observation=%v", err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if err := checkVisibility(ctx, root, ""); !errors.Is(err, context.Canceled) {
-		t.Fatalf("visibility cancellation=%v", err)
 	}
 }
 

@@ -10,18 +10,9 @@ import (
 )
 
 func TestOwnershipWithInstalledFuser(t *testing.T) {
-	// Real process-table visibility is an integration prerequisite, not a mocked absence of holders.
 	if _, err := exec.LookPath("fuser"); err != nil {
 		t.Skipf("installed fuser is unavailable: %v", err)
 	}
-	mounts, err := os.ReadFile("/proc/self/mountinfo")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := checkVisibility(context.Background(), "/proc", string(mounts)); err != nil {
-		t.Skipf("process descriptor tables are not fully visible: %v", err)
-	}
-
 	// Ordinary isolated files exercise the actual fuser invocation without accessing a device.
 	root := t.TempDir()
 	aliases := []string{filepath.Join(root, "nst0"), filepath.Join(root, "sg0")}

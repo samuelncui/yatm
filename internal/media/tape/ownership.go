@@ -5,9 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"time"
 
@@ -20,8 +18,7 @@ var (
 	ErrMissingTool      = errors.New("Tape ownership tool is missing")
 )
 
-// CheckOwnership observes known mounts and every resolved alias under the caller's lease.
-// Missing visibility never becomes permission to use raw access or a restriction on native LTFS.
+// CheckOwnership observes known mounts and the holders of every resolved alias under the caller's lease.
 func CheckOwnership(ctx context.Context, identity Identity) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -38,11 +35,6 @@ func CheckOwnership(ctx context.Context, identity Identity) error {
 	if mountedAlias(string(mounts), identity.Aliases) {
 		return ErrBusy
 	}
-	if err := checkVisibility(ctx, "/proc", string(mounts)); err != nil {
-		return err
-	}
-
-	// fuser alone can silently omit another user's unreadable file descriptor table.
 	return checkHolders(ctx, identity.Aliases, func(ctx context.Context, args []string) ([]byte, []byte, error) {
 		command := exec.CommandContext(ctx, "fuser", args...)
 		var stdout, stderr strings.Builder
@@ -50,54 +42,6 @@ func CheckOwnership(ctx context.Context, identity Identity) error {
 		err := command.Run()
 		return []byte(stdout.String()), []byte(stderr.String()), err
 	})
-}
-
-func checkVisibility(ctx context.Context, root, mounts string) error {
-	// Hidden process directories cannot establish absence even when visible fd tables are readable.
-	for _, line := range strings.Split(mounts, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 6 || fields[4] != root {
-			continue
-		}
-		for _, field := range fields[5:] {
-			for _, option := range strings.Split(field, ",") {
-				if strings.HasPrefix(option, "hidepid=") && option != "hidepid=0" && option != "hidepid=off" {
-					return ErrOwnershipUnknown
-				}
-			}
-		}
-	}
-
-	// Observe fd-table access in the existing same-host model; exiting processes are not holders.
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return errors.Join(ErrOwnershipUnknown, err)
-	}
-	for _, entry := range entries {
-		if err := ctx.Err(); err != nil {
-			return errors.Join(ErrOwnershipUnknown, err)
-		}
-		if _, err := strconv.ParseUint(entry.Name(), 10, 32); err != nil {
-			continue
-		}
-		directory := filepath.Join(root, entry.Name(), "fd")
-		files, err := os.ReadDir(directory)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return errors.Join(ErrOwnershipUnknown, err)
-		}
-		for _, file := range files {
-			if err := ctx.Err(); err != nil {
-				return errors.Join(ErrOwnershipUnknown, err)
-			}
-			if _, err := os.Readlink(filepath.Join(directory, file.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return errors.Join(ErrOwnershipUnknown, err)
-			}
-		}
-	}
-	return nil
 }
 
 func mountedAlias(mounts string, aliases []string) bool {

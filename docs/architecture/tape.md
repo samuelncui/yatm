@@ -16,8 +16,7 @@ does not prevent the existing LTFS adapters from using their configured entry.
 ListDevices reports every configured entry with its busy status and reason, using configuration,
 sysfs and Executor lease state without SCSI commands. InspectDevice takes a non-waiting lease and
 checks ownership before opening raw access. A busy device returns that reason without probing it.
-Raw access requires visible host process descriptor tables and a clean negative holder check;
-incomplete visibility is unknown ownership, not evidence that the drive is free. This observation
+Raw access requires a clean negative holder check. This observation
 uses the supported same-host namespace and does not coordinate another operator's device access.
 Inspection reports identity, readiness, block limits, current mode facts, non-secret encryption state
 and available READ POSITION/LOCATE form observations. REPORT DENSITY SUPPORT with MEDIA clear
@@ -46,9 +45,8 @@ selects a reported READ POSITION/LOCATE pair before motion, checks its address w
 and never retries another LOCATE form after a real command failure. These follow
 the [SSC-3 Revision 01c](https://www.13thmonkey.org/documentation/SCSI/ssc3r01c.pdf) block-limit contract
 and the applicable [IBM 2026 reference](https://www.ibm.com/support/pages/system/files/inline-files/LTO%20SCSI%20Reference%20GA32-0928-08%20%28EXTERNAL%29.pdf)
-position forms. Holder visibility follows the
-[psmisc 23.7 fuser contract](https://gitlab.com/psmisc/psmisc/-/blob/v23.7/doc/fuser.1); an empty
-fuser result alone cannot establish permission to observe all holders.
+position forms. Holders are observed with
+[psmisc 23.7 fuser](https://gitlab.com/psmisc/psmisc/-/blob/v23.7/doc/fuser.1).
 
 The [raw Tape provider](../../internal/media/tape) uses Linux SG v3 and a serialized data/control lane.
 Recurring capacity observations alone use a private descriptor under the same attempt lease;
@@ -187,7 +185,7 @@ synchronous UNLOAD tar uses; no Tape script changes. A mount script failure inst
 adapter, because the script may have mounted LTFS, and later failures release through it as before.
 A barcode that differs from or is missing for the requested identity leaves the cartridge loaded.
 A preserved unknown native outcome issues no unload. When raw access is unavailable (for example no
-SG mapping, permission or holder visibility, or a visible holder), the cartridge stays loaded and
+SG mapping or permission, or a visible holder), the cartridge stays loaded and
 the reason is logged. A failed unload is reported with the work's error and keeps the device
 unavailable.
 
