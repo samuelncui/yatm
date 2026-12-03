@@ -171,7 +171,7 @@ func TestPrepareScaledIdenticalFixture(t *testing.T) {
 	require.NoError(t, lib.PrepareTemporary(filepath.Join(root, "work")))
 
 	// Scaling adds only regular Files; Locations, retained Jobs and curated annotations stay small.
-	requireTableCount(t, db, library.ModelFile, 363+1001-207)
+	requireTableCount(t, db, library.ModelFile, 371+1001-207)
 	requireTableCount(t, db, library.ModelFileTag, 345)
 	requireTableCount(t, db, executor.ModelJob, 12)
 	locations, more, err := lib.ListLocations(ctx, library.LocationListFilter{Limit: 10})
