@@ -15,7 +15,7 @@ import (
 func TestMigrationBackupMapsEvidenceButPreservesRestoreDestination(t *testing.T) {
 	// The preserved configuration contains the original absolute installation paths.
 	root := t.TempDir()
-	backupRoot := filepath.Join(root, ".yatm-upgrades", "attempt", "legacy.backup")
+	backupRoot := filepath.Join(root, ".backup", "attempt", "legacy.backup")
 	require.NoError(t, os.MkdirAll(filepath.Join(backupRoot, "scripts"), 0o700))
 	text := fmt.Sprintf("database:\n  dialect: sqlite\n  dsn: %s\npaths:\n  work: %s\n  target: ./restore-here\nscripts:\n  mount: ./scripts/mount\n", filepath.Join(root, "tapes.db"), root)
 	require.NoError(t, os.WriteFile(filepath.Join(backupRoot, "config.yaml"), []byte(text), 0o600))

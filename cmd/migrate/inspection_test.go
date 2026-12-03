@@ -184,8 +184,8 @@ func TestBackupScopeExcludesOnlyBackupDirectory(t *testing.T) {
 	_, err := inspectInstallation(context.Background(), nil, conf, filepath.Join(root, "config.yaml"), root, true, 0)
 	require.NoError(t, err)
 
-	// The former installer directory is part of the full archive and is checked normally.
-	old := filepath.Join(root, ".yatm-upgrades")
+	// Any other hidden directory is part of the full archive and is checked normally.
+	old := filepath.Join(root, ".hidden")
 	require.NoError(t, os.Mkdir(old, 0o700))
 	require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(old, "external")))
 	_, err = inspectInstallation(context.Background(), nil, conf, filepath.Join(root, "config.yaml"), root, true, 0)
