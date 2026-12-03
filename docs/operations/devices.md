@@ -9,7 +9,7 @@ browser or CLI client. LTFS operations retain the configured scripts and their l
 
 Device diagnostics and raw tar need Linux SG_IO
 access to the configured entry's resolved generic device, read/write permission for the service
-account, and `fuser` from psmisc with visibility of host process holders; **Device details**
+account, and `fuser` from psmisc; **Device details**
 reports permission, missing-tool, busy or unknown-ownership reasons when that access is missing.
 Listing devices sends no hardware commands.
 
@@ -41,7 +41,7 @@ yatm-cli tape device inspect --device /dev/nst0
 ```
 
 Raw Tape access requires Linux, the configured device's SCSI generic mapping, suitable permissions,
-and visibility of host device holders. A busy or unknown ownership result must be resolved before
+and `fuser`. A busy or unknown ownership result must be resolved before
 raw access. `media inspect tape` is a separate LTFS cartridge action that can load the cartridge;
 passive diagnostics do not replace it for LTFS.
 
