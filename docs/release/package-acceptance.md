@@ -60,8 +60,7 @@ selection, Restore and Verify. It requires the optional LTFS dependencies, `find
 and 16 GiB of free space including the installation backups (4 GiB without LTFS). Its cartridge paths
 are newly allocated beneath the attempt root;
 physical device paths are not accepted. Omitting this flag records the missing acceptance explicitly.
-SQLite acceptance enables WAL on the stopped test service, writes through the CLI, restarts with
-WAL disabled and compares committed Catalog data. Two same-version replacements check decline/EOF,
+Two same-version replacements check decline/EOF,
 whole-directory backup contents without Previews, hidden files,
 links, permissions, user attributes, customization and removal of obsolete managed files. A
 `--restore-backup` recovery retains the displaced tree, keeps live Previews and restores Catalog/Job

@@ -250,7 +250,7 @@ class PhysicalControllerTests(unittest.TestCase):
 
     def owned_config(self, controller):
         return {"tape_devices": ["/dev/nst0"], "domain": controller.url,
-                "database": {"dialect": "sqlite", "dsn": "./catalog.db", "sqlite_wal": True},
+                "database": {"dialect": "sqlite", "dsn": "./catalog.db"},
                 "paths": {"work": controller.install + "/work", "access": [{"root": controller.root + "/fixtures"}]},
                 "scripts": {key: controller.root + "/tape-scripts/" + name for key, name in
                             (("read_info", "readinfo"), ("encrypt", "encrypt"), ("mkfs", "mkfs"),

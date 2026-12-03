@@ -357,7 +357,6 @@ class PhysicalAcceptance(Acceptance):
             self.write(adapters + "/" + name, data.encode())
         self.remote(["chmod", "700", *[adapters + "/" + name for name in names]])
         config["tape_devices"] = [self.args.physical_device]
-        config["database"]["sqlite_wal"] = True
         config["scripts"] = {key: adapters + "/" + name for key, name in TAPE_SCRIPTS.items() if name in names}
         self.write(self.root + "/config.yaml", json.dumps(config, indent=2).encode() + b"\n")
 
@@ -374,7 +373,7 @@ class PhysicalAcceptance(Acceptance):
         scripts = {key: self.root + "/tape-scripts/" + name for key, name in TAPE_SCRIPTS.items()
                    if self.args.physical_format != "tar_pax_v1" or key == "encrypt"}
         require(value["tape_devices"] == [self.args.physical_device]
-                and value["database"] == {"dialect": "sqlite", "dsn": "./catalog.db", "sqlite_wal": True}
+                and value["database"] == {"dialect": "sqlite", "dsn": "./catalog.db"}
                 and value["scripts"] == scripts
                 and value["paths"]["work"] == self.install + "/work"
                 and value["paths"]["access"] == [{"root": self.root + "/fixtures"}]

@@ -16,7 +16,7 @@ import (
 
 func TestCatalogReadersAndTransactionViewsUseTheirOwnedConnections(t *testing.T) {
 	// Exercise Library and Settings consumers, not only raw SQLite connections.
-	catalog, err := resource.OpenCatalog("sqlite", filepath.Join(t.TempDir(), "catalog.db"), true, func(db *gorm.DB) error {
+	catalog, err := resource.OpenCatalog("sqlite", filepath.Join(t.TempDir(), "catalog.db"), func(db *gorm.DB) error {
 		_, err := dataformat.CheckCatalog(db)
 		return err
 	})

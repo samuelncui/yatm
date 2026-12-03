@@ -14,7 +14,7 @@ import (
 
 func TestFileReadsUseCatalogReaderAndTransactionsKeepTheirOwnView(t *testing.T) {
 	// Real read-only WAL connections must remain usable while the sole writer owns an uncommitted change.
-	catalog, err := resource.OpenCatalog("sqlite", filepath.Join(t.TempDir(), "catalog.db"), true, func(db *gorm.DB) error {
+	catalog, err := resource.OpenCatalog("sqlite", filepath.Join(t.TempDir(), "catalog.db"), func(db *gorm.DB) error {
 		return New(db).AutoMigrate()
 	})
 	require.NoError(t, err)

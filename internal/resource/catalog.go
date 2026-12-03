@@ -20,18 +20,14 @@ type Catalog struct {
 
 // OpenCatalog validates the existing format before changing journal mode. The
 // validator also owns application-specific checks, such as Job bundle admission.
-func OpenCatalog(dialect, dsn string, wal bool, validate func(*gorm.DB) error) (_ *Catalog, rerr error) {
+func OpenCatalog(dialect, dsn string, validate func(*gorm.DB) error) (_ *Catalog, rerr error) {
 	// Reject contradictory configuration before opening or changing any database.
 	if validate == nil {
 		return nil, errors.New("Catalog format validation is required")
 	}
-	if wal && dialect != "sqlite" {
-		return nil, errors.New("database.sqlite_wal requires a file-backed SQLite Catalog")
-	}
-	var memory bool
 	if dialect == "sqlite" {
 		var err error
-		dsn, memory, err = catalogSQLiteDSN(dsn, wal)
+		dsn, err = catalogSQLiteDSN(dsn)
 		if err != nil {
 			return nil, err
 		}
@@ -55,20 +51,13 @@ func OpenCatalog(dialect, dsn string, wal bool, validate func(*gorm.DB) error) (
 		return catalog, nil
 	}
 
-	// Journal mode persists across restarts, so false must actively restore DELETE.
-	mode := "DELETE"
-	if wal {
-		mode = "WAL"
-	}
+	// The SQLite Catalog always uses WAL, selected only after format admission.
 	var actual string
-	if err := write.Raw("PRAGMA journal_mode=" + mode).Scan(&actual).Error; err != nil {
-		return nil, fmt.Errorf("set Catalog journal mode to %s failed, %w", mode, err)
+	if err := write.Raw("PRAGMA journal_mode=WAL").Scan(&actual).Error; err != nil {
+		return nil, fmt.Errorf("set Catalog journal mode to WAL failed, %w", err)
 	}
-	if !strings.EqualFold(actual, mode) && !(memory && actual == "memory") {
-		return nil, fmt.Errorf("Catalog journal mode is %s, expected %s", actual, mode)
-	}
-	if !wal {
-		return catalog, nil
+	if !strings.EqualFold(actual, "WAL") {
+		return nil, fmt.Errorf("Catalog journal mode is %s, expected WAL", actual)
 	}
 
 	// Separate read-only connections permit reads during the sole writer's transaction.
@@ -113,39 +102,35 @@ func CloseDB(db *gorm.DB) error {
 	return connections.Close()
 }
 
-func catalogSQLiteDSN(dsn string, wal bool) (string, bool, error) {
+func catalogSQLiteDSN(dsn string) (string, error) {
 	// A URI is needed for read-only readers; preserve caller-supplied URI options.
 	base, query, _ := strings.Cut(dsn, "?")
 	options, err := url.ParseQuery(query)
 	if err != nil {
-		return "", false, errors.New("invalid SQLite Catalog connection options")
+		return "", errors.New("invalid SQLite Catalog connection options")
 	}
-	memory := base == "" || base == ":memory:" || base == "file::memory:" || options.Get("mode") == "memory"
-	if wal && memory {
-		return "", false, errors.New("database.sqlite_wal requires a file-backed SQLite Catalog")
+	if base == "" || base == ":memory:" || base == "file::memory:" || options.Get("mode") == "memory" {
+		return "", errors.New("the SQLite Catalog must be file-backed")
 	}
 	if mode := options.Get("mode"); mode == "ro" || options.Get("immutable") == "1" {
-		return "", false, errors.New("the service Catalog must be writable")
+		return "", errors.New("the service Catalog must be writable")
 	}
 
-	// Journal configuration belongs to YAML and is applied only after format admission.
-	wanted := "delete"
-	if wal {
-		wanted = "wal"
-	}
+	// Journal configuration belongs to the Catalog and is applied only after format admission.
+	const wanted = "wal"
 	for key, values := range options {
 		switch strings.ToLower(key) {
 		case "_journal", "_journal_mode":
 			for _, value := range values {
 				if !strings.EqualFold(value, wanted) {
-					return "", false, errors.New("SQLite DSN journal mode conflicts with database.sqlite_wal")
+					return "", errors.New("SQLite DSN journal mode conflicts with the Catalog WAL journal mode")
 				}
 			}
 			delete(options, key)
 		case "_sync", "_synchronous":
 			for _, value := range values {
 				if !strings.EqualFold(value, "FULL") && value != "2" {
-					return "", false, errors.New("the Catalog requires SQLite synchronous=FULL")
+					return "", errors.New("the Catalog requires SQLite synchronous=FULL")
 				}
 			}
 			delete(options, key)
@@ -156,16 +141,16 @@ func catalogSQLiteDSN(dsn string, wal bool) (string, bool, error) {
 			for _, value := range values {
 				parts := strings.FieldsFunc(strings.ToLower(value), func(r rune) bool { return r == '(' || r == ')' || r == '=' || r == ' ' })
 				if len(parts) == 0 {
-					return "", false, errors.New("empty SQLite Catalog pragma")
+					return "", errors.New("empty SQLite Catalog pragma")
 				}
 				switch parts[0] {
 				case "journal_mode":
 					if len(parts) != 2 || parts[1] != wanted {
-						return "", false, errors.New("SQLite DSN journal mode conflicts with database.sqlite_wal")
+						return "", errors.New("SQLite DSN journal mode conflicts with the Catalog WAL journal mode")
 					}
 				case "synchronous":
 					if len(parts) != 2 || (parts[1] != "full" && parts[1] != "2") {
-						return "", false, errors.New("the Catalog requires SQLite synchronous=FULL")
+						return "", errors.New("the Catalog requires SQLite synchronous=FULL")
 					}
 				case "busy_timeout":
 					// One bounded wait policy applies to every replacement connection.
@@ -185,5 +170,5 @@ func catalogSQLiteDSN(dsn string, wal bool) (string, bool, error) {
 	if base != "" && base != ":memory:" && !strings.HasPrefix(base, "file:") {
 		base = (&url.URL{Scheme: "file", OmitHost: !strings.HasPrefix(base, "/"), Path: base}).String()
 	}
-	return base + "?" + options.Encode(), memory, nil
+	return base + "?" + options.Encode(), nil
 }

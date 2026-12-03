@@ -12,10 +12,7 @@ debug_listen: 127.0.0.1:8081
 database:
   dialect: sqlite
   dsn: ./tapes.db
-  # Concurrent Catalog reads during a write; on by default for SQLite. The SQLite database
-  # must be on a local filesystem. Restart after changing this setting. Job databases always
-  # use WAL.
-  sqlite_wal: true
+  # The SQLite database must be on a local filesystem; it always uses WAL.
 
 # Volume-only installations leave this empty. For one Tape drive, use its actual
 # non-rewinding device path, for example: tape_devices: [/dev/nst0]

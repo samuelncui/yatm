@@ -96,7 +96,6 @@ class SelectionTests(unittest.TestCase):
                 stack.enter_context(mock.patch.object(controller, method))
             workflows = stack.enter_context(mock.patch("package_cases.Workflows"))
             workflows.return_value.locations = {"source": "1", "restored": "2"}
-            stack.enter_context(mock.patch("package_install_cases.sqlite_wal_restart"))
             stack.enter_context(mock.patch("package_install_cases.installation_replacement"))
             stack.enter_context(mock.patch("package_ltfs_cases.TapeWorkflows"))
             stack.enter_context(redirect_stdout(io.StringIO()))
