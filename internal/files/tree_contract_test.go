@@ -61,14 +61,18 @@ func (f organizationFixture) ref(t *testing.T, name string) *entity.FileOperatio
 
 func (f organizationFixture) exists(t *testing.T, name string, want bool) {
 	t.Helper()
+	require.Equal(t, want, f.has(t, name), name)
+}
+
+func (f organizationFixture) has(t *testing.T, name string) bool {
+	t.Helper()
 	if !f.logical {
 		_, err := os.Lstat(filepath.Join(f.f.root, name))
-		require.Equal(t, want, err == nil, name)
-		return
+		return err == nil
 	}
 	file, err := f.f.exe.Lib().GetByPath(context.Background(), 0, name)
 	require.NoError(t, err)
-	require.Equal(t, want, file != nil, name)
+	return file != nil
 }
 
 func TestOrganizationStoreContract(t *testing.T) {
@@ -173,11 +177,11 @@ func TestMoveNumbersAgainstNamesPlannedByTheSameSelection(t *testing.T) {
 				Sources: []*entity.FileOperationRef{source}, Destination: destination}, nil)
 			require.Zero(t, stream.summary().FailedCount)
 			require.Zero(t, stream.summary().UnprocessedCount)
-			for name, want := range map[string]bool{
-				"to/folder/a.txt": true, "to/folder/a.1.txt": true, "to/folder/a.1.1.txt": true, "from/folder": false,
-			} {
+			for name, want := range map[string]bool{"to/folder/a.txt": true, "to/folder/a.1.txt": true, "from/folder": false} {
 				f.exists(t, name, want)
 			}
+			// The source listing order decides which moved file keeps a.1.txt; the other is numbered past it.
+			require.NotEqual(t, f.has(t, "to/folder/a.1.1.txt"), f.has(t, "to/folder/a.2.txt"))
 		})
 	}
 }
