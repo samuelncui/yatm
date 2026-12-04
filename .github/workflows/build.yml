@@ -415,18 +415,22 @@ jobs:
           pnpm --dir frontend install --frozen-lockfile --registry=https://registry.npmjs.org
           pnpm --dir frontend exec playwright install --with-deps chromium
       - name: Exercise the packaged UI with disposable Demo data
+        timeout-minutes: 20
         run: |
           set -euo pipefail
           demo=$(mktemp -d "${TMPDIR:-/tmp}/yatm-demo-browser.XXXXXX")
-          go run ./cmd/demo -root "$demo" -reset -listen 127.0.0.1:18080 -identical-files 1001
-          (cd "$YATM_E2E_BIN_DIR" && exec ./yatm-httpd -config "$demo/config.yaml") > "$RUNNER_TEMP/browser-server.log" 2>&1 &
+          go build -o "$RUNNER_TEMP/yatm-demo" ./cmd/demo
+          # The Demo serves its fixture itself, with its stand-in Hard disks, and the packaged frontend.
+          "$RUNNER_TEMP/yatm-demo" -root "$demo" -reset -listen 127.0.0.1:18080 -identical-files 1001 \
+            -frontend "$YATM_E2E_BIN_DIR/frontend" > "$RUNNER_TEMP/browser-server.log" 2>&1 &
           server=$!
           trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; rm -rf -- "$demo"' EXIT
-          for attempt in {1..30}; do
-            curl --fail --silent http://127.0.0.1:18080/ > /dev/null && break
+          for attempt in {1..60}; do
+            curl --fail --silent --max-time 5 http://127.0.0.1:18080/ > /dev/null && break
             kill -0 "$server"
             sleep 1
           done
+          curl --fail --silent --max-time 5 http://127.0.0.1:18080/ > /dev/null
           YATM_BROWSER_URL=http://127.0.0.1:18080 YATM_BROWSER_COMMIT="$(git rev-parse HEAD)" pnpm --dir frontend test:e2e
       - uses: actions/upload-artifact@v4
         if: failure()
