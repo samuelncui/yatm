@@ -89,18 +89,19 @@ Low-level fault injection requiring a custom server remains local/CI coverage. R
 ### Packaged browser acceptance
 
 The maintained Playwright suite in `frontend/e2e/` operates on disposable Demo data
-and deletes two files. Create a fresh Demo root locally from the candidate source,
-with `go run ./cmd/demo -root /tmp/yatm-demo-browser-UNIQUE -reset -listen 127.0.0.1:18080
--identical-files 1001`. Then start the extracted candidate's `yatm-httpd` from its
-package directory with `-config /tmp/yatm-demo-browser-UNIQUE/config.yaml`; this loads
-the packaged frontend and server while all data stays inside the Demo root. The Demo
-generator prepares fixtures only. Never use a regular installation or physical Tape.
+and deletes two files. Start the Demo locally from the candidate source with
+`go run ./cmd/demo -root /tmp/yatm-demo-browser-UNIQUE -reset -listen 127.0.0.1:18080
+-identical-files 1001 -frontend PACKAGE_DIR/frontend`, where `PACKAGE_DIR` is the extracted
+candidate's package directory. The Demo prepares a fresh fixture and serves it itself with its
+stand-in Hard disks, so the suite exercises the packaged frontend while all data stays inside the
+Demo root; the packaged `yatm-httpd` is exercised by the harness runs and the remote packaged-binary
+acceptance above. Never use a regular installation or physical Tape.
 
 Run `YATM_BROWSER_URL=http://127.0.0.1:18080 YATM_BROWSER_COMMIT=FULL_COMMIT
 pnpm --dir frontend test:e2e` after installing Chromium as described in the
 [frontend guide](../../frontend/README.md#packaged-browser-acceptance). Record the main
 archive checksum alongside the output. Stop the owned server after the run. CI runs
-this same suite on the extracted Linux package. Browser acceptance covers actual
+this same suite with the extracted Linux package's frontend. Browser acceptance covers actual
 rendering and interaction; backend large-data tests own million-entry completion.
 
 The [Tape device browser fixture](../../frontend/e2e/tape-device.spec.ts) intercepts service reads

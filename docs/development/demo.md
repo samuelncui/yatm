@@ -4,7 +4,7 @@
 it, and serves Vite hot reload at `http://localhost:5173`, proxying the selected backend listen address.
 `YATM_DEMO_FRONTEND_PORT` overrides the strict frontend port. A port conflict fails startup;
 both children stop on signals or either child's exit. Fixture reset remains explicit through
-`YATM_DEMO_RESET=1`. `make demo` retains the production frontend build for packaged-browser checks.
+`YATM_DEMO_RESET=1`. `make demo` serves the production frontend build.
 
 `make demo` builds and serves the disposable review fixture at `http://127.0.0.1:18080`, normally
 under the system temporary directory. Restarting preserves reviewer changes. Select an isolated
