@@ -222,6 +222,14 @@ class Acceptance:
         self.run(["scp", "-q", "-o", "BatchMode=yes", "--", *map(str, files),
                   self.args.host + ":" + shlex.quote(directory + "/")])
 
+    def download(self, path, local, timeout=180):
+        require(path.startswith(self.root + "/"), "Download is outside the owned root.")
+        if self.args.host == "local":
+            self.run(["cp", "--", path, str(local)], timeout=timeout)
+            return
+        self.run(["scp", "-q", "-o", "BatchMode=yes", "--", self.args.host + ":" + shlex.quote(path), str(local)],
+                 timeout=timeout)
+
     def write(self, path, data):
         require(path.startswith(self.root + "/"), "Fixture write is outside the owned root.")
         self.remote(["tee", path], body=data)

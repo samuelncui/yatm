@@ -150,7 +150,7 @@ def run_legacy(test):
         exports = []
         for remote in (snapshot, after):
             local = args.out / PurePosixPath(remote).name
-            test.run(["scp", "-q", args.host + ":" + remote, str(local)], timeout=600)
+            test.download(remote, local, timeout=600)
             exports.append(local)
         require(sha256(exports[0]) == before.decode(), "Copied export checksum differs.")
         require(snapshot_records(exports[0]) == snapshot_records(exports[1]),
@@ -164,7 +164,7 @@ def run_legacy(test):
         observed = test.root + "/" + name + ".tar.gz"
         test.remote(["tar", "-czf", observed, "-C", test.install, "tapes.db", "jobs"], timeout=600)
         target = args.out / (name + ".tar.gz")
-        test.run(["scp", "-q", args.host + ":" + observed, str(target)], timeout=600)
+        test.download(observed, target, timeout=600)
         migrated = args.out / name
         extract_data_archive(target, migrated, {"tapes.db", "jobs"})
         return migrated

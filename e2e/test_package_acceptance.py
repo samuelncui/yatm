@@ -103,6 +103,29 @@ class ControllerTests(unittest.TestCase):
                                      self.args.host + ":" + shlex.quote(destination + "/")])
         self.assertEqual(shlex.split(run.call_args.args[0][-1].split(":", 1)[1]), [destination + "/"])
 
+    def test_ssh_download_keeps_source_quoted_inside_the_owned_root(self):
+        controller = self.controller()
+        source = controller.root + "/日本語 space '$(literal)'"
+        local = self.directory / "copy"
+        with mock.patch.object(controller, "run") as run:
+            controller.download(source, local, timeout=42)
+            with self.assertRaisesRegex(RuntimeError, "outside the owned root"):
+                controller.download(controller.root + "-other/file", local)
+        run.assert_called_once_with(["scp", "-q", "-o", "BatchMode=yes", "--",
+                                     self.args.host + ":" + shlex.quote(source), str(local)], timeout=42)
+
+    def test_local_download_copies_and_records_command(self):
+        self.args.host = "local"
+        controller = self.controller()
+        root = self.directory / "owned"
+        root.mkdir()
+        controller.root = str(root)
+        source, local = root / "export.jsonl", self.directory / "copy"
+        source.write_bytes(b"fixture")
+        controller.download(str(source), local)
+        self.assertEqual(local.read_bytes(), b"fixture")
+        self.assertEqual(controller.report["commands"][-1]["argv"], ["cp", "--", str(source), str(local)])
+
     def test_cli_stream_keeps_escaped_newline_and_precise_ns(self):
         raw = b'{"entries":[{"name":"line\\nbreak","mtime_ns":"1720000000000000001"}]}\n{"total_entry_count":"1"}\n'
         values = documents(raw)
