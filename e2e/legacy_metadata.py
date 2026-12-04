@@ -18,6 +18,9 @@ import sqlite3
 import subprocess
 import xml.etree.ElementTree as ET
 
+# The reserved Trash row keeps its ID; current releases name it .trash.
+TRASH_ID, TRASH_NAME = -1, ".trash"
+
 
 @contextlib.contextmanager
 def _connect(path):
@@ -158,7 +161,8 @@ def check(original_directory, migrated_directory, *, staged=False, revisions=Non
         assert {row["id"] for row in observed} == files.keys(), "File IDs differ"
         for row in observed:
             source = files[row["id"]]
-            assert (row["parent_id"], row["name"]) == (source["parent_id"], source["name"]), "File identity differs"
+            name = TRASH_NAME if row["id"] == TRASH_ID else source["name"]
+            assert (row["parent_id"], row["name"]) == (source["parent_id"], name), "File identity differs"
             assert row["kind"] == (2 if source["mode"] & (1 << 31) else 1), "File kind differs"
             assert row["updated_at_ns"] == _stamp(source["mod_time"]), "File times differ"
         result["files"] = len(observed)
@@ -233,7 +237,9 @@ def check(original_directory, migrated_directory, *, staged=False, revisions=Non
         assert {row["id"] for row in observed_media} == source_media.keys(), "Media IDs differ"
         for row in observed_media:
             source = source_media[row["id"]]
-            assert row["identity"] == source["barcode"] and row["name"] == source["name"], "Media identity differs"
+            # Barcodes are stored trimmed and upper-case; captured indexes keep the recorded spelling.
+            identity = source["barcode"].strip().upper()
+            assert row["identity"] == identity and row["name"] == source["name"], "Media identity differs"
             assert row["created_at_ns"] == _stamp(source["create_time"]), "Media creation time differs"
             assert row["capacity_bytes"] == source["capacity_bytes"], "Media capacity differs"
             # MediaProfile.tape is field 4; TapeProfile.ltfs is field 1 and encryption_key field 3.
@@ -276,10 +282,10 @@ def check(original_directory, migrated_directory, *, staged=False, revisions=Non
                 sources = _fields(state[1][0])[2]
                 # Archive items the migration cannot place on one logged Media return to pending, and
                 # their Job to READY for another Media choice.
-                if job["kind"] != 1 or job["status"] not in (2, 4):
+                if row["kind"] != 1 or job["status"] not in (2, 4):
                     raise NotImplementedError(
                         f"Unsupported Job kind/state for Job ID {source['id']} "
-                        f"(kind {job['kind']}, state {job['status']}); "
+                        f"(kind {row['kind']}, state {job['status']}); "
                         "only completed Archive Jobs are audited"
                     )
                 assert job["priority"] == source["priority"], "Archive Job priority differs"

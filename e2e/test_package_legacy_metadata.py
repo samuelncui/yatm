@@ -137,6 +137,7 @@ class MetadataAuditTest(unittest.TestCase):
                 INSERT INTO jobs VALUES (2, 255, 0, NULL, NULL, X'1200');
             """)
             db.executemany("INSERT INTO files VALUES (?,?,?,?,?,?,?,?)", [
+                (-1, 0, ".Trash", 1 << 31, 0, None, None, modified),
                 (1, 0, "folder", 1 << 31, 0, None, None, modified),
                 (2, 1, "sample", 420, 3, file_hash, signature, modified),
             ])
@@ -173,9 +174,9 @@ class MetadataAuditTest(unittest.TestCase):
                 CREATE TABLE file_versions (file_id, signature, size, mode, mtime_ns);
                 CREATE TABLE media (id INTEGER PRIMARY KEY, identity, name, created_at_ns,
                     capacity_bytes, written_bytes, profile);
-                CREATE TABLE jobs (id INTEGER PRIMARY KEY, created_at_ns, updated_at_ns, revision);
-                INSERT INTO files VALUES (1, 0, 'folder', 2, -1), (2, 1, 'sample', 1, -1);
-                INSERT INTO jobs VALUES (1, 3000000004, 3000000004, 1);
+                CREATE TABLE jobs (id INTEGER PRIMARY KEY, kind, created_at_ns, updated_at_ns, revision);
+                INSERT INTO files VALUES (-1, 0, '.trash', 2, -1), (1, 0, 'folder', 2, -1), (2, 1, 'sample', 1, -1);
+                INSERT INTO jobs VALUES (1, 1, 3000000004, 3000000004, 1);
             """)
             # PositionFile: mode is field 1, mtime_ns field 2 (-1 is a ten-byte varint).
             detail = lambda mode: b"\x08" + varint(mode) + b"\x10" + varint((1 << 64) - 1)
@@ -192,8 +193,8 @@ class MetadataAuditTest(unittest.TestCase):
             ))
         with contextlib.closing(sqlite3.connect(self.state_db)) as db, db:
             db.executescript("""
-                CREATE TABLE job (kind, status, priority);
-                INSERT INTO job VALUES (1, 4, 3);
+                CREATE TABLE job (status, priority);
+                INSERT INTO job VALUES (4, 3);
                 CREATE TABLE items (id INTEGER PRIMARY KEY, size, target_path, media_path, status, media_id, data);
             """)
             db.execute("INSERT INTO items VALUES (1,3,'folder/sample','folder/sample',4,1,?)", (
@@ -212,7 +213,7 @@ class MetadataAuditTest(unittest.TestCase):
                 result = audit.check(self.original, self.migrated)
                 run.assert_not_called()
         self.assertEqual(result, {
-            "independent": True, "staged": False, "files": 2, "positions": 1,
+            "independent": True, "staged": False, "files": 3, "positions": 1,
             "omitted_positions": [2, 3], "indexed_positions": 1, "versions": 1,
             "directories": 1, "media": 1,
             "jobs": [{"id": 1, "items": 1, "log_bytes": len(self.log)}],
@@ -226,6 +227,7 @@ class MetadataAuditTest(unittest.TestCase):
         baseline = self.catalog.read_bytes()
         cases = [
             ("UPDATE files SET updated_at_ns=0 WHERE id=2", "File times differ"),
+            ("UPDATE files SET name='.Trash' WHERE id=-1", "File identity differs"),
             ("UPDATE positions SET id=7 WHERE id=1", "Position IDs differ"),
             ("UPDATE positions SET signature=X'00' WHERE id=1", "Position signature differs"),
             ("UPDATE file_versions SET mtime_ns=0", "FileVersion attributes differ"),
@@ -241,6 +243,11 @@ class MetadataAuditTest(unittest.TestCase):
                         audit.check(self.original, self.migrated)
                 finally:
                     self.catalog.write_bytes(baseline)
+
+    def test_tape_identity_is_compared_in_its_stored_form(self):
+        self.sql(self.original / "tapes.db", "UPDATE tapes SET barcode=' synthetic'")
+        self.index.rename(self.index.with_name(" synthetic.schema"))
+        self.assertEqual(audit.check(self.original, self.migrated)["media"], 1)
 
     def test_captured_index_is_independent_evidence(self):
         self.index.write_text(self.index.read_text().replace("<length>3</length>", "<length>4</length>"))
@@ -336,12 +343,13 @@ class MetadataAuditTest(unittest.TestCase):
                 with self.assertRaisesRegex(NotImplementedError, "Unsupported legacy Job kind.*1.*only completed Archive"):
                     audit.check(self.original, self.migrated)
 
-    def test_unsupported_bundle_kinds_and_states_precede_item_assumptions(self):
+    def test_unsupported_migrated_kinds_and_states_precede_item_assumptions(self):
         # A missing Archive items table must not obscure an unsupported Job boundary.
         self.sql(self.state_db, "DROP TABLE items")
-        for kind, status in ((2, 4), (3, 4), (1, 1), (1, 5)):
+        for kind, status in ((2, 4), (4, 4), (1, 1), (1, 5)):
             with self.subTest(kind=kind, status=status):
-                self.sql(self.state_db, "UPDATE job SET kind=?,status=?", (kind, status))
+                self.sql(self.catalog, "UPDATE jobs SET kind=?", (kind,))
+                self.sql(self.state_db, "UPDATE job SET status=?", (status,))
                 with self.assertRaisesRegex(NotImplementedError, "Unsupported Job kind/state.*only completed Archive"):
                     audit.check(self.original, self.migrated)
 
