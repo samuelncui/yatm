@@ -131,13 +131,13 @@ and use the input names every Media kind shares.
 - `scripts.volume.info` receives `DEVICE`, the whole disk by its by-id path, and `OUT`, and writes
   one JSON object to `OUT`, for example `{"identity": "7c3b1a52-0c7e-4a43-9b5e-1f0d2e8a9c11",
   "format": "ext4", "label": "Archive 01", "type": "HDD", "serial_number": "WD-SER1",
-  "name": "WDC WD40EFRX WD-SER1", "sequential_write": false, "capacity_bytes": 4000787030016}`. `identity` is the filesystem UUID,
+  "name": "WDC WD40EFRX_WD-SER1", "sequential_write": false, "capacity_bytes": 4000787030016}`. `identity` is the filesystem UUID,
   empty when the disk holds no filesystem YATM can mount, and its key must be present. `format`, the
   filesystem type, is required with an identity and is passed to the mount script as `MEDIA_FORMAT`.
   `label`, `type` (`HDD`, `SSD` or `HM-SMR`) and `serial_number` are shown and never matched.
   `name` is optional: it is the name a new Volume record takes when you give none, and an absent or
   empty `name` means the identity. The bundled script reports the disk's model and serial number
-  (`<model> <serial>`, read from sysfs) and leaves it empty when either is missing. An info script
+  (`<model>_<serial>`, read from sysfs, as `/dev/disk/by-id` joins them) and leaves it empty when either is missing. An info script
   you installed earlier keeps working without `name`; to get readable default names, print a `name`
   key from your own script.
   `sequential_write` says the disk accepts only sequential writes, and `capacity_bytes` is the size of

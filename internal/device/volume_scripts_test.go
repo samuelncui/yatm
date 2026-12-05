@@ -121,7 +121,7 @@ func TestBundledVolumeInfoScriptReportsTheDisk(t *testing.T) {
 	}{
 		{
 			name: "a whole-disk filesystem on a hard disk", diskFacts: ext4Facts, layout: "/dev/sda disk\n", rotational: "1", zoned: "none", serial: "  WD-SER1 ", model: "WDC WD40EFRX   ", size: "4000787030016",
-			want: report{Identity: "7c3b1a52-0c7e-4a43-9b5e-1f0d2e8a9c11", Format: "ext4", Label: "Archive 01", Type: "HDD", SerialNumber: "WD-SER1", Name: "WDC WD40EFRX WD-SER1", CapacityBytes: 4000787030016},
+			want: report{Identity: "7c3b1a52-0c7e-4a43-9b5e-1f0d2e8a9c11", Format: "ext4", Label: "Archive 01", Type: "HDD", SerialNumber: "WD-SER1", Name: "WDC WD40EFRX_WD-SER1", CapacityBytes: 4000787030016},
 		},
 		{
 			name: "a model without a serial number suggests no name", diskFacts: "UUID=u1\nTYPE=ext4\nUSAGE=filesystem\n", layout: "/dev/sda disk\n", rotational: "1", model: "WDC WD40EFRX", size: "100",
