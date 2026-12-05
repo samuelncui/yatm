@@ -3,7 +3,7 @@ import { FileBrowser, useFileListPreferences } from "@/components/file-browser";
 import type { FileListPreferences } from "@/state/file-lists";
 import { Feedback } from "@/components/feedback";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Box, Button, FormControlLabel, Grid, MenuItem, Switch, TextField, Typography } from "@mui/material";
+import { Box, Button, FormControlLabel, Grid, MenuItem, Switch, TextField } from "@mui/material";
 import { useNavigate, useSearchParams } from "react-router";
 import { toast } from "react-toastify";
 import { RpcError } from "@protobuf-ts/runtime-rpc";
@@ -52,7 +52,6 @@ import { useActionDialog } from "@/components/action-dialog";
 import { FileInspector } from "@/components/file-detail";
 import { ArchiveLibraryAction, EditFileMetadataAction, ScanFilesAction, LocateInOtherPaneAction } from "@/actions";
 import { associatedLibraryFileID, selectionForFile } from "@/components/location-files";
-import { contentHex } from "@/components/content-status";
 import { chonkyI18n, errorMessage, formatFilesize, runUIAction } from "@/tools";
 
 const keepID = "identical-keep";
@@ -70,18 +69,13 @@ const staleGroup = (error: unknown) => error instanceof RpcError && error.code =
 
 function memberFile(member: IdenticalMember): FileData {
   const entry = member.entry!;
-  const matches = new Map<string, string[]>();
-  for (const item of member.evidence) {
-    const signature = contentHex(item.signature);
-    const versionId = String(item.versionId);
-    matches.set(signature, [...(matches.get(signature) ?? []), item.versionId ? t`version ${versionId}` : t`current`]);
-  }
-  const evidence = [...matches].map(([signature, sources]) => `${signature.slice(0, 14)}… (${sources.join(", ")})`).join(" · ");
+  // A member whose current content is not among the shared signatures is in its group through a saved version.
+  const savedVersion = member.evidence.length > 0 && member.evidence.every((item) => item.versionId !== 0n) ? String(member.evidence[0].versionId) : "";
   return {
     ...filesEntryData(entry),
     details: [
       [member.locationName, entry.path, entry.sizeBytes === undefined ? "" : formatFilesize(entry.sizeBytes)].filter(Boolean).join(" · "),
-      t`Matching examples: ${evidence}`,
+      ...(savedVersion ? [t`Matches saved version ${savedVersion}`] : []),
     ],
     draggable: false,
     droppable: false,
@@ -180,7 +174,7 @@ export const IdenticalFiles = () => {
     busyGroupIds,
     asFile,
     groupActionIds,
-    source === IdenticalSource.LIBRARY ? t`Related content` : t`Matching content`,
+    "",
   );
   const { fileRows, invalidate, listRows, lookupPositions } = sparse;
   useEffect(() => {
@@ -788,9 +782,6 @@ export const IdenticalFiles = () => {
   return (
     <Box className="browser-box library-file-browser">
       <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-        <Button variant="contained" disabled={loading || (source === IdenticalSource.LOCATIONS && !roots.length)} onClick={() => void search()}>
-          {t`Find`}
-        </Button>
         <TextField
           select
           size="small"
@@ -803,16 +794,14 @@ export const IdenticalFiles = () => {
           <MenuItem value={IdenticalSource.LOCATIONS}>{t`Locations`}</MenuItem>
         </TextField>
         {source === IdenticalSource.LOCATIONS && <IdenticalScopePicker value={roots} onChange={setRoots} />}
+        <Button variant="contained" disabled={loading || (source === IdenticalSource.LOCATIONS && !roots.length)} onClick={() => void search()}>
+          {t`Find`}
+        </Button>
         <FormControlLabel
           control={<Switch checked={includeHidden} disabled={switchingHidden} onChange={(_, checked) => void switchHidden(checked)} />}
           label={t`Show hidden files`}
         />
       </Box>
-      <Typography variant="body2" color="text.secondary" sx={{ textAlign: "left", px: 1.5, pb: error || sparse.unavailable || sparse.errors.size > 0 ? 0 : 1 }}>
-        {source === IdenticalSource.LIBRARY
-          ? t`Files connected through matching current content or saved versions. Members may have different current content.`
-          : t`Matching recorded content in the selected Locations. Run Scan separately to update content information.`}
-      </Typography>
       {error && (
         <Feedback severity="error" action={<Button onClick={() => void search()}>{t`Retry`}</Button>}>
           {error}
@@ -866,7 +855,9 @@ export const IdenticalFiles = () => {
                 ) : sparse.unavailable ? (
                   <ListPlaceholder label={t`Find again to refresh this result`} />
                 ) : result ? (
-                  <ListPlaceholder label={t`No matching groups`} />
+                  <ListPlaceholder
+                    label={source === IdenticalSource.LOCATIONS ? t`No matching groups. Run Scan to update content information.` : t`No matching groups`}
+                  />
                 ) : (
                   <ListPlaceholder label={t`Find identical files to search`} />
                 )

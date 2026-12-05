@@ -117,13 +117,18 @@ it("keeps read order visible and page actions together while encryption belongs 
   expect(screen.getByRole("button", { name: "Read parameters" })).toHaveAttribute("aria-expanded", "false");
   expect(screen.getByRole("button", { name: /Device details/ })).toHaveAttribute("aria-expanded", "false");
   expect(screen.queryByRole("combobox", { name: "Tar hardware encryption" })).not.toBeInTheDocument();
-  expect(screen.getByText(/The configured Encrypt script handles encryption/)).toBeVisible();
+  expect(screen.queryByText(/Encrypt script/)).not.toBeInTheDocument();
+  // The Device chooser scopes every section, so it, its availability and the list refresh below it precede them, apart from Save and Cancel.
+  const device = screen.getByRole("combobox", { name: "Device" });
   const refresh = screen.getByRole("button", { name: "Refresh devices" });
+  expect(device).toHaveAccessibleDescription("Available");
+  expect(device.compareDocumentPosition(refresh)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(refresh.compareDocumentPosition(screen.getByText("Device defaults"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   expect(
-    within(refresh.parentElement!)
+    within(screen.getByRole("button", { name: "Save" }).parentElement!)
       .getAllByRole("button")
       .map((button) => button.textContent),
-  ).toEqual(["Save", "Cancel", "Refresh devices"]);
+  ).toEqual(["Save", "Cancel"]);
   // Refreshing the device list reports itself, not a reload of saved Device settings.
   let listed!: (value: unknown) => void;
   listDevices.mockReturnValueOnce({ response: new Promise((resolve) => (listed = resolve)) });
@@ -463,7 +468,9 @@ it("fills the set from the existing report without activating it or retargeting 
   expect(set.getByRole("textbox", { name: "Drive serial number" })).toHaveValue("previous-drive");
   await userEvent.click(screen.getByRole("button", { name: /Device details/ }));
   await userEvent.click(screen.getByRole("button", { name: "Refresh device details" }));
-  await screen.findByText(/Last device details: encryption off/);
+  expect(await screen.findByText(/FW1/)).toBeVisible();
+  expect(screen.getByText(/Observed:/)).toBeVisible();
+  expect(inspectDevice).toHaveBeenCalled();
   set = parameterSet("0x58 LTO-5");
   await userEvent.click(set.getByRole("button", { name: "From device details" }));
   expect(set.getByRole("textbox", { name: "Drive serial number" })).toHaveValue("actual-drive");
@@ -678,7 +685,8 @@ const withBuiltin = (tape: Partial<TapeDeviceReport>) => {
 const refreshDetails = async () => {
   await userEvent.click(screen.getByRole("button", { name: /Device details/ }));
   await userEvent.click(screen.getByRole("button", { name: "Refresh device details" }));
-  await screen.findByText(/Last device details/);
+  expect(await screen.findByText(/Observed:/)).toBeVisible();
+  expect(inspectDevice).toHaveBeenCalled();
 };
 
 // builtinTexts reads each built-in line, found by its Edit button.
@@ -755,6 +763,26 @@ it("edits a built-in line into a configured set and Reset returns the built-in l
   await screen.findByText("Settings saved.");
   expect(savedParameters(1)).toEqual([]);
 });
+it("offers the device list refresh when Device settings fail to load", async () => {
+  get.mockReturnValue({ response: Promise.reject(new Error("settings offline")) });
+  listDevices.mockReturnValueOnce({ response: Promise.reject(new Error("list offline")) });
+  renderPage(<DeviceSettingsBrowser />);
+  expect(await screen.findByText(/list offline/)).toBeVisible();
+  listDevices.mockReturnValue({ response: Promise.resolve({ devices: [] }) });
+  await userEvent.click(screen.getByRole("button", { name: "Refresh devices" }));
+  await waitFor(() => expect(listDevices).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(screen.queryByText(/list offline/)).not.toBeInTheDocument());
+});
+it("keeps the list refresh and the Device guide when no device is configured", async () => {
+  get.mockReturnValue({ response: Promise.resolve({ value: SettingsValue.create({ value: { oneofKind: "device", device: DeviceSettings.create() } }) }) });
+  listDevices.mockReturnValue({ response: Promise.resolve({ devices: [] }) });
+  renderPage(<DeviceSettingsBrowser />);
+  await screen.findByText("No device is configured.");
+  expect(screen.queryByRole("combobox", { name: "Device" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Refresh devices" })).toBeEnabled();
+  expect(screen.getByRole("link", { name: "Device guide" })).toBeVisible();
+});
+
 it("saves a Disc device's read-back setting, which starts on", async () => {
   listDevices.mockReturnValue({
     response: Promise.resolve({
@@ -773,6 +801,9 @@ it("saves a Disc device's read-back setting, which starts on", async () => {
   const readBack = await screen.findByRole("checkbox", { name: "Read back after burning" });
   expect(readBack).toBeChecked();
   expect(screen.queryByRole("combobox", { name: "Default Tape format" })).not.toBeInTheDocument();
+  // The FORMAT and storage-profile description is Tape-only; the guide link stays.
+  expect(screen.queryByText(/Write defaults apply to new FORMAT/)).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Device guide" })).toBeVisible();
   await userEvent.click(readBack);
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   await screen.findByText("Settings saved.");

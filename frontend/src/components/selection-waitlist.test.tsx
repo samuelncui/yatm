@@ -205,4 +205,15 @@ describe("Chonky selection waitlist", () => {
     await userEvent.dblClick(row);
     expect(choose).toHaveBeenCalledWith(expect.objectContaining({ key: "version:81" }), custom.version);
   });
+  it("resolves the version of a root file row and preselects it for Change version", async () => {
+    const choose = vi.fn();
+    const entry: SelectionEntry = { key: "root-file", name: "auto.jpg", path: "Auto/auto.jpg", fileID: "8" };
+    render(<SelectionWaitlist kind="restore" label="Restore" entries={[entry]} busy={false} onChooseVersion={choose} onClear={vi.fn()} onRemove={vi.fn()} />);
+    expect(screen.getByText("Finding version…")).toBeInTheDocument();
+    expect(await screen.findByText(/Saved .*Latest/)).toBeInTheDocument();
+    expect(screen.queryByText("Finding version…")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByText("Auto/auto.jpg"));
+    await userEvent.click(screen.getByRole("button", { name: "Change version" }));
+    expect(choose).toHaveBeenCalledWith(entry, expect.objectContaining({ id: 80n }));
+  });
 });

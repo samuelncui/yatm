@@ -3,7 +3,7 @@ import { SettingsSection } from "@/components/settings-page";
 import { isLtfsFormat, tapeFormatOf } from "@/components/tape-format";
 import { Feedback } from "@/components/feedback";
 import { Fragment, useContext, useEffect, useRef, useState, type FormEvent } from "react";
-import { Alert, Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, MenuItem, TextField } from "@mui/material";
+import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, TextField } from "@mui/material";
 import { mediaCli } from "@/api";
 import { type Media, MediaKind, type ReadMediaTarget, type InspectDeviceResponse } from "@/entity";
 import { MediaInspectResult, useMediaInspect } from "@/components/media-inspect";
@@ -131,7 +131,7 @@ export const ReadMediaDialog = ({ mediaIDs, onRead }: { mediaIDs: bigint[]; onRe
     }
   };
   const matchedVolume = volumes.find((value) => value.id === volume.inspection.reply?.media?.id && value.identity === volume.inspection.reply.identity);
-  // The readinfo adapter identifies an LTFS and a tar Tape alike; the inspected identity must be a required Tape.
+  // The readinfo adapter identifies an LTFS and a tar Tape alike. The match is shown as information; the attempt checks the medium.
   const matchedTape = tapes.find((value) => value.id === inspection.reply?.media?.id && value.identity === inspection.reply.identity);
   const tapeMatches = matchedTape !== undefined;
   const matchedEncryption = matchedTape ? tapeEncryption(matchedTape) : undefined;
@@ -168,14 +168,10 @@ export const ReadMediaDialog = ({ mediaIDs, onRead }: { mediaIDs: bigint[]; onRe
     !loading &&
     !submitting &&
     (backend === "volume"
-      ? !volumeDevices.loading &&
-        !!volumeDevices.devices?.some((value) => value.device === volume.device && diskUsable(value)) &&
-        !!matchedVolume &&
-        !volume.inspection.loading &&
-        !!volume.scriptGroup.value
+      ? !volumeDevices.loading && !!volumeDevices.devices?.some((value) => value.device === volume.device && diskUsable(value)) && !!volume.scriptGroup.value
       : backend === "disc"
         ? discReady
-        : !tapeDevices.loading && devices?.some((value) => value.device === device && !value.busy) && tapeMatches && !inspection.loading);
+        : !tapeDevices.loading && devices?.some((value) => value.device === device && !value.busy));
 
   return (
     <Fragment>
@@ -252,7 +248,6 @@ export const ReadMediaDialog = ({ mediaIDs, onRead }: { mediaIDs: bigint[]; onRe
               media.length > 0 &&
               (backend === "volume" ? (
                 <Fragment>
-                  <DialogContentText>{t`Connect the required Hard disk and select it.`}</DialogContentText>
                   <TapeDeviceChoice
                     volume
                     devices={volumeDevices.devices}
@@ -271,12 +266,11 @@ export const ReadMediaDialog = ({ mediaIDs, onRead }: { mediaIDs: bigint[]; onRe
                   />
                   <HardDiskInspection choice={volume} disabled={submitting} />
                   {volume.inspection.reply && !volume.inspection.loading && !matchedVolume && (
-                    <Feedback severity="error">{t`The connected Hard disk does not hold this Job’s required Media.`}</Feedback>
+                    <Feedback severity="warning">{t`The connected Hard disk does not hold this Job’s required Media.`}</Feedback>
                   )}
                 </Fragment>
               ) : backend === "disc" ? (
                 <Fragment>
-                  <DialogContentText>{t`Insert the required Disc and select its device.`}</DialogContentText>
                   <TapeDeviceChoice
                     disc
                     devices={discDevices.devices}
@@ -290,7 +284,6 @@ export const ReadMediaDialog = ({ mediaIDs, onRead }: { mediaIDs: bigint[]; onRe
                 </Fragment>
               ) : (
                 <Fragment>
-                  <DialogContentText>{t`Load the required Tape and select its drive.`}</DialogContentText>
                   <TapeDeviceChoice
                     devices={devices}
                     loading={tapeDevices.loading}
@@ -305,14 +298,7 @@ export const ReadMediaDialog = ({ mediaIDs, onRead }: { mediaIDs: bigint[]; onRe
                     }}
                   />
                   {tapeDevices.error && <Feedback severity="error">{tapeDevices.error}</Feedback>}
-                  <Alert severity="info">
-                    {[
-                      t`Encryption is handled by the configured Encrypt script using the saved Media profile.`,
-                      matchedEncryption && t`Encryption: ${matchedEncryption}.`,
-                    ]
-                      .filter(Boolean)
-                      .join(" ")}
-                  </Alert>
+                  {matchedEncryption && <Alert severity="info">{t`Encryption: ${matchedEncryption}.`}</Alert>}
                   <MediaInspectResult {...inspection} />
                   {showDeviceDetails && deviceReport && (
                     <SettingsSection title={t`Device details`} collapsible>
@@ -320,7 +306,7 @@ export const ReadMediaDialog = ({ mediaIDs, onRead }: { mediaIDs: bigint[]; onRe
                     </SettingsSection>
                   )}
                   {inspection.reply?.identity && !tapeMatches && (
-                    <Feedback severity="error">{t`The inserted Tape does not match this Job’s required Media.`}</Feedback>
+                    <Feedback severity="warning">{t`The inserted Tape does not match this Job’s required Media.`}</Feedback>
                   )}
                 </Fragment>
               ))}

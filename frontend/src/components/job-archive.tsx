@@ -46,14 +46,13 @@ export const ArchiveCard = ({ job }: { job: Job }) => {
 
 /** The target Media count skips, the companion Preview the Archive started, or the reason it could not be created. */
 export const archiveExtras = (reply: GetArchiveJobProgressResponse): ReactNode => {
-  const targetReached = String(reply.skippedTargetReachedCount);
+  const targetReached = String(reply.skippedTargetReachedCount ?? 0n);
   const alreadyOnMedia = String(reply.skippedAlreadyOnMediaCount ?? 0n);
   const previewError = reply.previewError;
   return (
     <>
-      {reply.skippedTargetReachedCount !== undefined && (
-        <span>{t`Skipped: target Media count reached ${targetReached} · already on this Media ${alreadyOnMedia}`}</span>
-      )}
+      {!!reply.skippedTargetReachedCount && <span>{t`${targetReached} skipped: target Media count reached`}</span>}
+      {!!reply.skippedAlreadyOnMediaCount && <span>{t`${alreadyOnMedia} already on this Media`}</span>}
       {!!reply.previewJobId && <Link to={`/jobs/${reply.previewJobId}`}>{t`View preview job`}</Link>}
       {reply.previewError && <Feedback severity="warning">{t`Preview creation failed: ${previewError}`}</Feedback>}
     </>

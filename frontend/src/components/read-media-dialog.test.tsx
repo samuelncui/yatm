@@ -218,7 +218,6 @@ describe("Job-bound Media selection", () => {
     render(<ReadMediaDialog mediaIDs={[4n]} onRead={onRead} />);
     await userEvent.click(screen.getByRole("button", { name: "Choose archive storage to read" }));
     expect(await screen.findByText("Tape: Quarterly Tape", { selector: "strong" })).toBeInTheDocument();
-    expect(screen.getByText("Load the required Tape and select its drive.")).toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "Storage type" })).not.toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "Volume" })).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("button", { name: "Start restore" })).toBeEnabled());
@@ -302,7 +301,7 @@ describe("Job-bound Media selection", () => {
     expect(mediaInspect).toHaveBeenCalledTimes(2);
   });
 
-  it("rejects a Hard disk that does not hold the required Volume", async () => {
+  it("shows that a Hard disk does not hold the required Volume without blocking the start", async () => {
     mediaList.mockReturnValue(call({ media: [volume] }));
     chooseHardDisk();
     mediaInspect.mockReturnValue(call(InspectMediaResponse.create({ identity: "another-uuid", recommendedScriptGroup: "ext4" })));
@@ -311,7 +310,7 @@ describe("Job-bound Media selection", () => {
     await userEvent.click(await screen.findByRole("combobox", { name: "Hard disk" }));
     await userEvent.click(await screen.findByRole("option", { name: /ata-A/ }));
     expect(await screen.findByText("The connected Hard disk does not hold this Job’s required Media.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Start restore" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Start restore" })).toBeEnabled();
   });
 
   it("keeps a known empty candidate list distinct from loading", async () => {
@@ -333,12 +332,20 @@ describe("Job-bound Media selection", () => {
     expect(screen.getByRole("button", { name: "Start restore" })).toBeDisabled();
   });
 
-  it("rejects an inserted Tape whose identity differs even if the catalog ID matches", async () => {
+  it("shows an inserted Tape whose identity differs without blocking the start", async () => {
     mediaInspect.mockReturnValue(call(InspectMediaResponse.create({ media: tape, identity: "ANOTHERL9" })));
     render(<ReadMediaDialog mediaIDs={[4n]} onRead={vi.fn()} />);
     await userEvent.click(screen.getByRole("button", { name: "Choose archive storage to read" }));
     expect(await screen.findByText("The inserted Tape does not match this Job’s required Media.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Start restore" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Start restore" })).toBeEnabled();
+  });
+
+  it("keeps the start available while the Tape inspection is pending or failed", async () => {
+    mediaInspect.mockReturnValueOnce({ response: new Promise(() => {}) });
+    render(<ReadMediaDialog mediaIDs={[4n]} onRead={vi.fn()} />);
+    await userEvent.click(screen.getByRole("button", { name: "Choose archive storage to read" }));
+    await waitFor(() => expect(mediaInspect).toHaveBeenCalled());
+    expect(screen.getByRole("button", { name: "Start restore" })).toBeEnabled();
   });
 
   it("retains both storage types for a Restore with candidates on both", async () => {

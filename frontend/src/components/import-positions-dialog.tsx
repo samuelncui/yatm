@@ -141,8 +141,8 @@ export const ImportPositionsDialog = ({ admission, name }: { admission: ReturnTy
               <Typography>
                 {admission.counts.files > 0n
                   ? name
-                    ? t`${fileCount} files from ${name} will be added as independent Library files.`
-                    : t`${fileCount} files will be added as independent Library files.`
+                    ? t`${fileCount} files from ${name} will be added to Library.`
+                    : t`${fileCount} files will be added to Library.`
                   : t`No new Files will be added.`}
               </Typography>
               <Summary counts={admission.counts} />

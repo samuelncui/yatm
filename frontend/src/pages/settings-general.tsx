@@ -50,9 +50,10 @@ export const GeneralSettingsBrowser = () => {
           void save();
         }}
       >
-        <SettingsSection title={t`Language`} description={t`Applies to this browser only.`}>
+        <SettingsSection title={t`Language`}>
           <SettingsField
             label={t`Interface language`}
+            description={t`Applies to this browser only.`}
             control={
               <Select<Locale>
                 size="small"
@@ -71,10 +72,7 @@ export const GeneralSettingsBrowser = () => {
           />
         </SettingsSection>
         {draft && (
-          <SettingsSection
-            title={t`Confirmations`}
-            description={t`Checked confirmations appear before their action. A confirmation turned off with “Don’t show this again” is unchecked here.`}
-          >
+          <SettingsSection title={t`Confirmations`}>
             <SettingsField
               label={t`Confirm Delete`}
               description={

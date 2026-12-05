@@ -19,7 +19,6 @@ import {
   PreviewPolicy,
   ScanResultPolicy,
   ScanSignaturePolicy,
-  SelectionInspectionResult,
   type FileOperationRef,
 } from "@/entity";
 import { createAppStore } from "@/state/store";
@@ -129,10 +128,6 @@ beforeEach(() => {
   mocks.get.mockImplementation(({ reference }: { reference: FileOperationRef }) => call({ detail: detail(reference) }));
   mocks.location.mockImplementation(({ id }: { id: bigint }) => call({ location: Location.create({ id, name: `Location ${id}`, rootPath: `/target/${id}` }) }));
   mocks.version.mockImplementation(({ id }: { id: bigint }) => call({ version: FileVersion.create({ id, fileId: 12n, sizeBytes: 14n }) }));
-  const estimate = ({ selections }: { selections: FileSelection[] }) =>
-    call({ result: SelectionInspectionResult.create({ selections, fileCount: 2n, totalBytes: 10n }) });
-  mocks.archiveEstimate.mockImplementation(estimate);
-  mocks.restoreEstimate.mockImplementation(estimate);
   for (const create of [mocks.archiveCreate, mocks.restoreCreate, mocks.scanCreate]) create.mockReturnValue(call({ job: { id: 90n } }));
 });
 
@@ -148,7 +143,7 @@ it("keeps an Archive's unrecorded Preview policy unset so the form asks for one"
   expect(mocks.archiveCreate).not.toHaveBeenCalled();
 });
 
-it("opens Archive without submitting and preserves roots, scope, Preview, force rehash and priority through a fresh estimate", async () => {
+it("opens Archive without submitting and preserves roots, scope, Preview, force rehash and priority without an estimate", async () => {
   const request = CreateArchiveJobRequest.create({
     priority: 23n,
     spec: { selections: [selection(7n, FileScope.SAVED), live], writeSignatureCache: false, targetMediaCount: 3 },
@@ -173,8 +168,7 @@ it("opens Archive without submitting and preserves roots, scope, Preview, force 
   expect(screen.getByRole("checkbox", { name: "Write signature cache" })).not.toBeChecked();
   expect(screen.getByRole("textbox", { name: "Target Media count" })).toHaveValue("3");
   await waitFor(() => expect(screen.getByRole("button", { name: "Prepare archive" })).toBeEnabled());
-  expect(mocks.archiveEstimate.mock.calls[0][0].selections).toEqual(request.spec!.selections);
-  expect(mocks.archiveEstimate.mock.calls[0][0].targetMediaCount).toBe(3);
+  expect(mocks.archiveEstimate).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole("button", { name: "Prepare archive" }));
   expect(mocks.archiveCreate).toHaveBeenCalledExactlyOnceWith(request);
 });
@@ -213,7 +207,7 @@ it.each([1700000000789123456n, -1n, 0n, minUnixNs, maxUnixNs])(
     expect(screen.getByRole("checkbox", { name: "Write signature cache onto restored files" })).toBeChecked();
     await waitFor(() => expect(screen.getByRole("button", { name: "Prepare restore" })).toBeEnabled());
     expect(mocks.location.mock.calls.map(([arg]) => arg.id)).toEqual([5n]);
-    expect(mocks.restoreEstimate.mock.calls.at(-1)![0].versionPolicy.beforeAtNs).toBe(cutoff);
+    expect(mocks.restoreEstimate).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: "Prepare restore" }));
     expect(mocks.restoreCreate).toHaveBeenCalledExactlyOnceWith(request);
   },
@@ -529,6 +523,6 @@ it("lets a deliberate reselection replace an unavailable root while retaining it
   expect(store.getState().selections.archive.entries[0].unavailableReason).toBeUndefined();
   await userEvent.click(screen.getByRole("button", { name: "Archive…" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Prepare archive" })).toBeEnabled());
-  expect(mocks.archiveEstimate.mock.calls[0][0].selections).toEqual([selection(7n)]);
+  expect(mocks.archiveEstimate).not.toHaveBeenCalled();
   expect(mocks.archiveCreate).not.toHaveBeenCalled();
 });

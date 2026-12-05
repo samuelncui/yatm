@@ -38,7 +38,7 @@ const ExtensionListField = ({
   onChange,
 }: {
   label: string;
-  helper: string;
+  helper?: string;
   value: ExtensionList | undefined;
   builtin: string[];
   disabled: boolean;
@@ -121,7 +121,6 @@ export const CompressionSettingsBrowser = () => {
           >
             <ExtensionListField
               label={t`Excluded extensions`}
-              helper={t`Files with these extensions are written as is.`}
               value={draft.excludedExtensions}
               builtin={draft.builtinExcludedExtensions}
               disabled={disabled}

@@ -21,7 +21,6 @@ describe("Job card phase rules", () => {
     progress: Progress | null;
     percentage: number | undefined;
     counter: string;
-    phase: string;
     eta: string;
     files: string | number;
     bytes?: string | number;
@@ -33,7 +32,6 @@ describe("Job card phase rules", () => {
       progress: progress({ copiedFileCount: 25n, copiedBytes: 1024n }),
       percentage: undefined,
       counter: "Found",
-      phase: "indexing",
       eta: "--",
       files: 25,
       bytes: "1 KB",
@@ -52,7 +50,6 @@ describe("Job card phase rules", () => {
       }),
       percentage: undefined,
       counter: "Processed",
-      phase: "Queued — waiting for Media",
       eta: "--",
       files: 12,
       bytes: "2 KB",
@@ -82,7 +79,6 @@ describe("Job card phase rules", () => {
       }),
       percentage: 50,
       counter: "Processed",
-      phase: "processing content",
       eta: "About 0:42",
       files: 4,
       bytes: "4 KB",
@@ -108,7 +104,6 @@ describe("Job card phase rules", () => {
       }),
       percentage: 25,
       counter: "Generated",
-      phase: "generating previews",
       eta: "Estimating…",
       files: 2,
       totalFileCount: 8,
@@ -119,7 +114,6 @@ describe("Job card phase rules", () => {
       progress: progress({ copiedFileCount: 9n, copiedBytes: 90n }),
       percentage: undefined,
       counter: "Processed",
-      phase: "publishing source",
       eta: "--",
       files: 9,
       bytes: "90 B",
@@ -138,7 +132,6 @@ describe("Job card phase rules", () => {
       }),
       percentage: 100,
       counter: "Processed",
-      phase: "completed",
       eta: "--",
       files: 6,
       bytes: "60 B",
@@ -150,7 +143,6 @@ describe("Job card phase rules", () => {
       progress: null,
       percentage: undefined,
       counter: "Copied",
-      phase: "--",
       eta: "--",
       files: "--",
       bytes: "--",
@@ -162,7 +154,6 @@ describe("Job card phase rules", () => {
       progress: null,
       percentage: undefined,
       counter: "Found",
-      phase: "indexing",
       eta: "--",
       files: "--",
       bytes: "--",
@@ -181,7 +172,6 @@ describe("Job card phase rules", () => {
       }),
       percentage: 60,
       counter: "Copied",
-      phase: "copying from media",
       eta: "--",
       files: 3,
       bytes: "30 B",
@@ -189,13 +179,12 @@ describe("Job card phase rules", () => {
     },
   ];
 
-  it.each(cases)("$name", ({ job: value, progress: snapshot, percentage, counter, phase, eta, files, bytes, totalFileCount }) => {
+  it.each(cases)("$name", ({ job: value, progress: snapshot, percentage, counter, eta, files, bytes, totalFileCount }) => {
     const view = stageView(value, snapshot);
     expect(view.percentage).toBe(percentage);
     expect(view.counterLabel).toBe(counter);
     const rows = counterRows(view, snapshot);
     const row = (name: string) => rows.find((value) => value.name === name)?.value;
-    expect(row("Current Phase")).toBe(phase);
     expect(row("Stage Remaining")).toBe(eta);
     expect(row(`${counter} Files`)).toBe(files);
     // A phase measured in items alone reports no byte counter at all.

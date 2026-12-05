@@ -23,7 +23,6 @@ import { densityLabel } from "@/components/tape-density";
 import { ActionRow } from "@/components/action-row";
 import { contentTime } from "@/components/content-status";
 import { errorMessage, formatFilesize } from "@/tools";
-import { dateFromNs } from "@/tools/time";
 
 export const soleAvailableDevice = (devices: DeviceSummary[]): string => {
   const available = devices.filter((device) => !device.busy);
@@ -139,8 +138,8 @@ const CapacityDetails = ({ capacity }: { capacity: TapeCapacityLimits }) => {
   const partition = capacity.partition === undefined ? t`Unknown` : String(capacity.partition);
   const remainingBytes = String(capacity.remainingBytes);
   const remaining = capacity.remainingBytes === undefined ? t`Unknown` : t`${remainingBytes} bytes`;
-  const started = dateFromNs(capacity.issuedAtNs)?.toISOString() ?? t`Unknown`;
-  const completed = dateFromNs(capacity.completedAtNs)?.toISOString() ?? t`Unknown`;
+  const started = contentTime(capacity.issuedAtNs, t`Unknown`);
+  const completed = contentTime(capacity.completedAtNs, t`Unknown`);
   return (
     <>
       <span>{t`Capacity quality: ${quality}`}</span>

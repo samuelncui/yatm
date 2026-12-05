@@ -11,6 +11,7 @@ type VirtuosoProps = {
   firstItemIndex?: number;
   followOutput?: unknown;
   atBottomStateChange?: (atBottom: boolean) => void;
+  atTopStateChange?: (atTop: boolean) => void;
   startReached?: () => void;
   endReached?: () => void;
 };
@@ -28,7 +29,7 @@ vi.mock("react-virtuoso", () => ({
     );
   },
 }));
-import { ViewLogDialog } from "./job-log";
+import { ViewLogDialog, parseLogFields } from "./job-log";
 
 const line = (offset: bigint, text: string, level = "info", complete = true): JobLogLine => ({
   offset,
@@ -71,7 +72,7 @@ it("opens at the log tail and pages older lines using the returned cursor", asyn
   expect(listLogLines).toHaveBeenNthCalledWith(1, { id: 7n, direction: JobLogDirection.OLDER, cursor: undefined, level: "", query: "" });
   expect(virtuoso.current?.initialTopMostItemIndex).toBe((virtuoso.current?.firstItemIndex ?? 0) + 1 - 1);
 
-  fireEvent.click(screen.getByRole("button", { name: "Load older" }));
+  act(() => virtuoso.current?.startReached?.());
   expect(await screen.findByText(/earlier/)).toBeInTheDocument();
   expect(listLogLines).toHaveBeenNthCalledWith(2, { id: 7n, direction: JobLogDirection.OLDER, cursor: 5000000n, level: "", query: "" });
   expect(screen.getByText(/last failure/)).toBeInTheDocument();
@@ -101,7 +102,7 @@ it("retries a failed newer read from its failed cursor", async () => {
     .mockReturnValueOnce(result(page([next], first.endOffset, next.endOffset)));
   open();
   expect(await screen.findByText(/first/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Load newer" }));
+  act(() => virtuoso.current?.endReached?.());
 
   expect(await screen.findByRole("alert")).toHaveTextContent("temporary failure");
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -121,8 +122,10 @@ it("searches past an empty filtered page and highlights the retained raw line", 
   fireEvent.click(screen.getByRole("option", { name: "error" }));
   expect(await screen.findByText(/needle/)).toBeInTheDocument();
   expect(listLogLines).toHaveBeenNthCalledWith(3, { id: 7n, direction: JobLogDirection.OLDER, cursor: 300n, level: "error", query: "" });
-  expect(screen.getByText(/needle/).closest(".job-log-line")).toHaveClass("job-log-line--error");
-  expect(screen.getByText("time=now")).toHaveClass("job-log-timestamp");
+  expect(screen.getByText("error", { selector: ".job-log-level-value" })).toHaveClass("job-log-level-value--error");
+  expect(screen.getByText("needle")).toHaveClass("job-log-msg");
+  expect(screen.getByText("now")).toHaveClass("job-log-timestamp");
+  expect(screen.getByTestId("log-lines").textContent).toBe("time=now level=error msg=needle");
 });
 
 it("continues past an unverified long-line fragment during a filtered search", async () => {
@@ -224,7 +227,7 @@ it("keeps following an active Job after a scrolled log is filtered to no matches
     .mockReturnValueOnce(result(page([second], first.endOffset, second.endOffset)));
   open(true);
   await act(async () => {});
-  expect(screen.getByText(/msg=old/)).toBeInTheDocument();
+  expect(screen.getByText(/old/)).toBeInTheDocument();
   act(() => virtuoso.current?.atBottomStateChange?.(false));
   expect(virtuoso.current?.followOutput).toBe(false);
 
@@ -263,7 +266,7 @@ it("polls an empty filtered page even when the old viewport reports atBottom fal
     .mockReturnValueOnce(result(page([match], old.endOffset, match.endOffset)));
   open(true);
   await act(async () => {});
-  expect(screen.getByText(/msg=old/)).toBeInTheDocument();
+  expect(screen.getByText(/old/)).toBeInTheDocument();
   const reportAtBottom = virtuoso.current?.atBottomStateChange;
 
   filterErrors();
@@ -290,7 +293,7 @@ it("loads newer lines and replaces a growing partial row", async () => {
   expect(await screen.findByText(/half/)).toBeInTheDocument();
   expect(listLogLines).toHaveBeenCalledTimes(1);
   expect((await listLogLines.mock.results[0].value.response).hasNewer).toBe(true);
-  fireEvent.click(await screen.findByRole("button", { name: "Load newer" }));
+  act(() => virtuoso.current?.endReached?.());
   expect(await screen.findByText(/half done/)).toBeInTheDocument();
   expect(virtuoso.current?.data).toHaveLength(1);
 });
@@ -337,4 +340,85 @@ it("rechecks the raw partial tail before a text-filtered newer read", async () =
   expect(screen.getByText(/needle/)).toBeInTheDocument();
   expect(listLogLines).toHaveBeenNthCalledWith(3, { id: 7n, direction: JobLogDirection.OLDER, cursor: partial.endOffset, level: "", query: "" });
   expect(listLogLines).toHaveBeenNthCalledWith(4, { id: 7n, direction: JobLogDirection.NEWER, cursor: 0n, level: "", query: "needle" });
+});
+
+it("titles the dialog with the Job number and shows no search status while polling without a filter", async () => {
+  listLogLines.mockReturnValue({ response: new Promise(() => {}) });
+  open();
+  expect(screen.getByRole("dialog", { name: "Log · Job 7" })).toBeInTheDocument();
+  expect(screen.queryByText("Searching log…")).not.toBeInTheDocument();
+  filterErrors();
+  expect(await screen.findByText("Searching log…")).toBeInTheDocument();
+});
+
+it("keeps older lines reachable when the top was reached while another read was pending", async () => {
+  vi.useFakeTimers();
+  let resolveNewer!: (reply: ListJobLogLinesResponse) => void;
+  const tail = line(5000n, "level=info msg=tail");
+  listLogLines
+    .mockReturnValueOnce(result(page([tail], 5000n, tail.endOffset, true)))
+    .mockReturnValueOnce({ response: new Promise<ListJobLogLinesResponse>((resolve) => (resolveNewer = resolve)) })
+    .mockReturnValueOnce(result(page([line(4000n, "level=info msg=earlier")], 4000n, 5000n)));
+  open(true);
+  await act(async () => {});
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
+  expect(listLogLines).toHaveBeenCalledTimes(2);
+
+  act(() => virtuoso.current?.atTopStateChange?.(true));
+  act(() => virtuoso.current?.startReached?.());
+  expect(listLogLines).toHaveBeenCalledTimes(2);
+
+  await act(async () => resolveNewer(page([], 5000n, tail.endOffset)));
+  expect(listLogLines).toHaveBeenNthCalledWith(3, { id: 7n, direction: JobLogDirection.OLDER, cursor: 5000n, level: "", query: "" });
+  expect(screen.getByText(/earlier/)).toBeInTheDocument();
+});
+
+it("does not chain another older load while the top position persists after a load", async () => {
+  const tail = line(5000n, "level=info msg=tail");
+  listLogLines
+    .mockReturnValueOnce(result(page([tail], 5000n, tail.endOffset, true)))
+    .mockReturnValueOnce(result(page([line(4000n, "level=info msg=earlier")], 4000n, 5000n, true)))
+    .mockReturnValue(result(page([line(3000n, "level=info msg=earliest")], 3000n, 4000n)));
+  open();
+  expect(await screen.findByText(/tail/)).toBeInTheDocument();
+
+  act(() => virtuoso.current?.atTopStateChange?.(true));
+  act(() => virtuoso.current?.startReached?.());
+  expect(await screen.findByText(/earlier/)).toBeInTheDocument();
+  await act(async () => {});
+  expect(listLogLines).toHaveBeenCalledTimes(2);
+});
+
+it("parses logrus fields as raw tokens with quotes, escapes and CJK text", () => {
+  const text = 'time="2026-12-05T06:26:02+08:00" level=info msg="Scan \\x1b[0m \\a \\U0001f600 done" bytes=1118 path="data/a b.flac"';
+  const fields = parseLogFields(text);
+  expect(fields?.map(({ key, value }) => [key, value])).toEqual([
+    ["time", '"2026-12-05T06:26:02+08:00"'],
+    ["level", "info"],
+    ["msg", '"Scan \\x1b[0m \\a \\U0001f600 done"'],
+    ["bytes", "1118"],
+    ["path", '"data/a b.flac"'],
+  ]);
+  expect(fields?.map(({ key, value, gap }) => `${key}=${value}${gap}`).join("")).toBe(text);
+  const cjk = 'level=error msg="say \\"hi\\"" error="读取失败: 磁带"';
+  expect(
+    parseLogFields(cjk)
+      ?.map(({ key, value, gap }) => `${key}=${value}${gap}`)
+      .join(""),
+  ).toBe(cjk);
+});
+
+it("renders every character of a structured line unchanged", async () => {
+  const text = 'time="2026-12-05T06:26:02+08:00" level=warning msg="a \\n b \\x1b" error="读取失败"';
+  listLogLines.mockReturnValueOnce(result(page([line(0n, text, "warning")], 0n, 100n)));
+  open();
+  expect(await screen.findByText("warning", { selector: ".job-log-level-value" })).toHaveClass("job-log-level-value--warning");
+  expect(screen.getByTestId("log-lines").textContent).toBe(text);
+  expect(screen.getByText('"读取失败"')).toHaveClass("job-log-error-value");
+});
+
+it("treats a line that is not logrus text as unparsable", () => {
+  expect(parseLogFields("panic: runtime error: index out of range")).toBeNull();
+  expect(parseLogFields("level=info only")).toBeNull();
+  expect(parseLogFields("time=now bytes=1")).toBeNull();
 });

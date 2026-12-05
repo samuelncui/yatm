@@ -51,7 +51,7 @@ describe("Calibration start dialog", () => {
     expect(inspect).toHaveBeenCalledWith({ kind: MediaKind.TAPE, device: "drive", identity: undefined });
     expect(within(dialog).getByText(/about nine minutes on LTO-5/)).toBeInTheDocument();
     expect(within(dialog).getByText(/reads no files and changes nothing/)).toBeInTheDocument();
-    expect(await within(dialog).findByText("Tape: Cartridge ABC123")).toBeInTheDocument();
+    expect(await within(dialog).findByText("Cartridge ABC123")).toBeInTheDocument();
     expect(within(dialog).queryByRole("combobox")).not.toBeInTheDocument();
     expect(create).not.toHaveBeenCalled();
     await userEvent.click(within(dialog).getByRole("button", { name: "Start calibration" }));

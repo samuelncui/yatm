@@ -1,4 +1,4 @@
-import { t } from "@lingui/core/macro";
+import { plural, t } from "@lingui/core/macro";
 import { Fragment, useContext, useEffect, useState, type FormEvent } from "react";
 import {
   Button,
@@ -64,7 +64,7 @@ const ChoiceGroup = <T extends number>({
  * without a record have no such choice. Entries an incomplete read did not reach ask on every kind of recorded
  * Media, whether it changes in place or not.
  */
-export const ScanApplyDialog = ({ jobID, scan }: { jobID: bigint; scan: GetScanJobProgressResponse }) => {
+export const ScanApplyDialog = ({ jobID, scan, targetName }: { jobID: bigint; scan: GetScanJobProgressResponse; targetName?: string }) => {
   const refresh = useContext(RefreshContext);
   const [open, setOpen] = useState(false);
   const [mutable, setMutable] = useState<boolean | null>(null);
@@ -130,8 +130,8 @@ export const ScanApplyDialog = ({ jobID, scan }: { jobID: bigint; scan: GetScanJ
       setBusy(false);
     }
   };
-  const identity = scan.mediaIdentity;
-  const added = String(scan.addedCount);
+  const identity = targetName || scan.mediaIdentity;
+  const added = Number(scan.addedCount);
   const [changedCount, likelyCount, vanishedCount, unreadCount] = [kinds.changed, kinds.likelyDamaged, kinds.vanished, kinds.unread].map(String);
   const content: [ScanContentChoice, string][] = [
     [ScanContentChoice.TAKE_CURRENT, t`These are my own edits: take the current content`],
@@ -164,20 +164,17 @@ export const ScanApplyDialog = ({ jobID, scan }: { jobID: bigint; scan: GetScanJ
             {!recorded ? (
               <DialogContentText>
                 {scan.mediaKind === MediaKind.TAPE || scan.mediaKind === MediaKind.DISC || scan.mediaKind === MediaKind.VOLUME
-                  ? t`${identity} has no Library record. Applying creates it and adds its ${added} readable files as healthy copies.`
+                  ? plural(added, {
+                      one: `Applying creates Media ${identity} and records # file as its copy. It adds no Library files; use Add existing inventory to Library on the Media page for that.`,
+                      other: `Applying creates Media ${identity} and records # files as its copies. It adds no Library files; use Add existing inventory to Library on the Media page for that.`,
+                    })
                   : t`Applying adds the files this Scan found.`}
               </DialogContentText>
             ) : mutable === false ? (
               <DialogContentText>
-                {t`This Media cannot change in place: changed copies, likely damage included, are marked damaged and vanished copies missing, both keeping their records. New files are added, moved copies take their new path, and unchanged copies record their current permissions and modification time, marked healthy when the Scan read them.`}
+                {t`This Media cannot change in place: changed copies, likely damage included, are marked damaged and vanished copies missing, both keeping their records.`}
               </DialogContentText>
-            ) : (
-              mutable === true && (
-                <DialogContentText>
-                  {t`New files are added, moved copies take their new path, and unchanged copies record their current permissions and modification time, marked healthy when the Scan read them. Choose how to apply each kind of change below.`}
-                </DialogContentText>
-              )
-            )}
+            ) : null}
             {needed.changed && (
               <ChoiceGroup
                 label={t`Changed content (${changedCount})`}

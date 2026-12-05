@@ -1,3 +1,5 @@
+import { i18n, type MessageDescriptor } from "@lingui/core";
+import { msg } from "@lingui/core/macro";
 import { memo } from "react";
 import { Link } from "react-router";
 
@@ -30,6 +32,16 @@ export const JobResultText = ({ primary, secondary }: { primary: string; seconda
   />
 );
 
+const copyStatusLabels: Record<CopyStatus, MessageDescriptor> = {
+  [CopyStatus.UNSPECIFIED]: msg({ message: "unspecified", context: "Copy status" }),
+  [CopyStatus.PENDING]: msg({ message: "pending", context: "Copy status" }),
+  [CopyStatus.STAGED]: msg({ message: "staged", context: "Copy status" }),
+  [CopyStatus.SUBMITTED]: msg({ message: "submitted", context: "Copy status" }),
+  [CopyStatus.COMPLETED]: msg({ message: "completed", context: "Copy status" }),
+};
+
+export const copyStatusLabel = (status: CopyStatus) => i18n._(copyStatusLabels[status]);
+
 export interface FileState {
   path: string;
   status: CopyStatus;
@@ -39,11 +51,14 @@ export interface FileState {
   resultFileID?: bigint;
 }
 
+// The normal COMPLETED outcome adds nothing to the size, so only another state or a result is named.
 export const FileRow = ({ src }: { src: FileState }) => (
   <JobResultRow component="div" disablePadding>
     <JobResultText
       primary={src.path}
-      secondary={`${formatFilesize(src.size)} · ${src.resultLabel || CopyStatus[src.status]}${src.resultMessage ? ` · ${src.resultMessage}` : ""}`}
+      secondary={[formatFilesize(src.size), src.resultLabel || (src.status === CopyStatus.COMPLETED ? "" : copyStatusLabel(src.status)), src.resultMessage]
+        .filter(Boolean)
+        .join(" · ")}
     />
     {src.resultFileID ? (
       <Typography component={Link} to={`/file?file=${src.resultFileID}`} variant="body2" noWrap sx={{ ml: 2, flexShrink: 0 }}>

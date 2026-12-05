@@ -194,6 +194,13 @@
 }
 
 .job-view-dialog {
+  .job-log-console {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+
   .job-log-controls {
     display: flex;
     align-items: center;
@@ -239,6 +246,38 @@
   }
 
   .job-log-continuation {
+    color: #687481;
+  }
+
+  .job-log-key {
+    color: #687481;
+  }
+
+  .job-log-msg {
+    font-weight: 600;
+  }
+
+  .job-log-error-value {
+    color: #b42318;
+  }
+
+  .job-log-level-value {
+    font-weight: 700;
+  }
+
+  .job-log-level-value--error {
+    color: #b42318;
+  }
+
+  .job-log-level-value--warning {
+    color: #9a6700;
+  }
+
+  .job-log-level-value--info {
+    color: #17618c;
+  }
+
+  .job-log-level-value--debug {
     color: #687481;
   }
 }

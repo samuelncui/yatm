@@ -161,7 +161,7 @@ it("explains registration defaults without copying rules into the request", asyn
   });
 });
 
-it("shows the retained-history notice only while directory or Ignore differs", async () => {
+it("does not show a retained-history notice when directory or Ignore differs", async () => {
   show(source);
   const warning = () => screen.queryByText(/Recorded history is kept/);
   expect(warning()).not.toBeInTheDocument();
@@ -171,12 +171,10 @@ it("shows the retained-history notice only while directory or Ignore differs", a
   await userEvent.click(screen.getByRole("checkbox", { name: "Use mmap for content reads" }));
   expect(warning()).not.toBeInTheDocument();
   fireEvent.change(screen.getByRole("textbox", { name: "Directory" }), { target: { value: "/different" } });
-  expect(warning()).toBeVisible();
-  expect(warning()).toHaveTextContent("existing Jobs keep their original selections and paths");
   fireEvent.change(screen.getByRole("textbox", { name: "Directory" }), { target: { value: source.rootPath } });
   expect(warning()).not.toBeInTheDocument();
   fireEvent.change(screen.getByRole("textbox", { name: "Ignore" }), { target: { value: "*.tmp" } });
-  expect(warning()).toBeVisible();
+  expect(warning()).not.toBeInTheDocument();
   fireEvent.change(screen.getByRole("textbox", { name: "Ignore" }), { target: { value: "" } });
   expect(warning()).not.toBeInTheDocument();
   expect(screen.queryByText(/Leave blank to use the server's default rules/)).not.toBeInTheDocument();

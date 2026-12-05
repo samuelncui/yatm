@@ -64,7 +64,7 @@ export const useArchiveTape = ({ opening, onError }: { opening: boolean; onError
   const [checkedOptions, setCheckedOptions] = useState<TarFormat | undefined>();
   const checkingBarcode = useRef("");
   const inspection = useMediaInspect();
-  const { reply: inspected, loading: inspecting, inspect, reset: resetInspection } = inspection;
+  const { reply: inspected, inspect, reset: resetInspection } = inspection;
   const request = useRef(0);
   const deviceRequest = useRef(0);
   const formatEdited = useRef(false);
@@ -306,6 +306,9 @@ export const useArchiveTape = ({ opening, onError }: { opening: boolean; onError
   const devicesError = [tapeDevices.error, defaultsError].filter(Boolean).join(" · ");
   const existing = registered ?? inspected?.media;
   const barcode = form.barcode.trim().toUpperCase();
+  // The name a FORMAT gives a new Tape when its own Name field is empty: readinfo's suggested name,
+  // else the barcode. Only the LTFS inspection above, not the tar write check, carries a suggestion.
+  const defaultName = inspected?.defaultName || barcode;
   const tar = form.format === "tar_pax_v1";
   const formatMode = form.mode === ArchiveWriteMode.FORMAT;
   // The server's answer covers the checked barcode, action and, for FORMAT, record options only.
@@ -315,17 +318,12 @@ export const useArchiveTape = ({ opening, onError }: { opening: boolean; onError
   const optionError = validateConcreteTarFormat(effectiveOptions);
   const compressionIssue = concreteCompressionError(form.compression);
   const writeDetail = verdict && !verdict.writable ? verdict.writeDetail : "";
+  // The inspection and the server's write answer are shown as information; the attempt checks the medium.
   const canSubmit =
     !devicesLoading &&
-    !checking &&
     devices?.some((value) => value.device === form.device && !value.busy) &&
     /^[A-Z0-9]{6}$/.test(barcode) &&
-    (tar
-      ? !!verdict?.writable && (!formatMode || !optionError)
-      : form.format === "ltfs_v1" &&
-        !inspecting &&
-        inspected !== null &&
-        (inspected.identity === barcode || (formatMode && !existing && !inspected.identity))) &&
+    (tar ? !formatMode || !optionError : form.format === "ltfs_v1") &&
     form.mode !== ArchiveWriteMode.UNSPECIFIED &&
     !compressionIssue &&
     (!formatMode || confirmation === barcode);
@@ -351,6 +349,7 @@ export const useArchiveTape = ({ opening, onError }: { opening: boolean; onError
     deviceReport,
     existing,
     barcode,
+    defaultName,
     tar,
     formatMode,
     checking,

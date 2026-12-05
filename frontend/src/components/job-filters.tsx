@@ -1,5 +1,5 @@
 import { t } from "@lingui/core/macro";
-import { Button, MenuItem, TextField } from "@mui/material";
+import { MenuItem, TextField } from "@mui/material";
 import { useSearchParams } from "react-router";
 import { JobKind, type JobFilter } from "@/entity";
 import { jobLabel } from "@/components/job-progress";
@@ -38,7 +38,6 @@ export const JobFilters = () => {
           </MenuItem>
         ))}
       </TextField>
-      {filter.kind !== undefined && <Button onClick={() => setParams({})}>{t`Clear`}</Button>}
     </div>
   );
 };

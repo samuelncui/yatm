@@ -47,6 +47,7 @@ const names: Record<string, MessageDescriptor> = {
   trim_library: msg({ message: "Clean up Library", context: "file action" }),
   inspect_media: msg({ message: "Properties", context: "file action" }),
   load_more: msg({ message: "Load More", context: "file action" }),
+  rename_media: msg({ message: "Rename Media", context: "file action" }),
   remove_media_from_library: msg({ message: "Remove from Library", context: "file action" }),
   // Other defineFileAction calls.
   "choose-location-file": msg({ message: "Choose file", context: "file action" }),

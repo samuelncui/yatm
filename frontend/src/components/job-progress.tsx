@@ -143,7 +143,7 @@ export const DeleteJobButton = ({ jobID }: { jobID: bigint }) => {
           })
         }
       >
-        {t`Delete Job`}
+        {t`Delete`}
       </Button>
       {dialog}
     </>
@@ -199,21 +199,29 @@ export const JobCard = ({
 
   const status = JobStatus[job.status] ?? "UNKNOWN";
   const jobNumber = String(job.id);
+  const heading = `${jobLabel(job.kind)} · ${t`Job ${jobNumber}`}`;
   const creationRoute = job.kind === JobKind.ARCHIVE ? "archive" : job.kind === JobKind.RESTORE ? "restore" : job.kind === JobKind.SCAN ? "scan" : undefined;
 
   return (
     <Card sx={{ overflow: "hidden", textAlign: "left" }} className="job-detail" ref={containerRef}>
       <CardContent sx={{ p: "18px 20px 16px" }}>
         <div className="job-card-header">
-          <Typography className="job-title" component="h2" sx={{ fontSize: 19, fontWeight: 700 }}>
-            <MuiLink
-              component={Link}
-              color="inherit"
-              underline="hover"
-              to={`/jobs/${job.id}`}
-              state={{ returnTo: location.pathname + location.search }}
-            >{`${jobLabel(job.kind)}${job.targetName ? ` · ${job.targetName}` : ""} · ${t`Job ${jobNumber}`}`}</MuiLink>
-          </Typography>
+          <div className="job-heading">
+            <Typography className="job-title" component="h2" sx={{ fontSize: 19, fontWeight: 700 }}>
+              {location.pathname === `/jobs/${job.id}` ? (
+                heading
+              ) : (
+                <MuiLink component={Link} color="inherit" underline="hover" to={`/jobs/${job.id}`} state={{ returnTo: location.pathname + location.search }}>
+                  {heading}
+                </MuiLink>
+              )}
+            </Typography>
+            {job.targetName && (
+              <Typography variant="body2" color="text.secondary" noWrap title={job.targetName}>
+                {job.targetName}
+              </Typography>
+            )}
+          </div>
           <span className={`job-status job-status-${status.toLowerCase()}`}>{jobStatusLabel(job)}</span>
         </div>
         {(job.error || job.status === JobStatus.FAILED) && <Feedback>{job.error || t`The attempt recorded no reason.`}</Feedback>}
@@ -293,7 +301,6 @@ export function counterRows(view: StageView, progress: Progress | null): Progres
   const completed = Number(progress?.copiedFileCount ?? 0n);
   const totalFileCount = Number(progress?.totalFileCount ?? 0n);
   return [
-    { name: t`Current Phase`, value: phaseLabel(view.phase) },
     {
       name: t`Elapsed Time`,
       value: progress?.elapsedMs !== undefined && !view.loading ? format(Number(progress.elapsedMs)) : "--",

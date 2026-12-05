@@ -8,7 +8,6 @@ import Stack from "@mui/material/Stack";
 import { contentTime } from "@/components/content-status";
 
 import { mediaCli, volumeSpaceLabel } from "@/api";
-import { mediaKindLabel } from "@/media-kind";
 import { MediaKind } from "@/entity";
 import type { InspectMediaResponse } from "@/entity";
 import { formatFilesize, errorMessage } from "@/tools";
@@ -61,12 +60,10 @@ export const MediaInspectResult = ({ reply, loading, error }: { reply: InspectMe
   if (!reply) return null;
 
   const media = reply.media;
-  const kind = media ? mediaKindLabel(media.kind) : t`Media`;
-  const name = media?.name || t`Unnamed`;
   const fileCount = media ? reply.fileCount.toString() : "";
   const written = media ? formatFilesize(media.writtenBytes) : "";
-  const created = media ? contentTime(media.createdAtNs) : "";
   const lastWritten = reply.lastWrittenAtNs !== undefined ? contentTime(reply.lastWrittenAtNs) : "";
+  const summary = lastWritten ? t`${fileCount} files · ${written} written · last written ${lastWritten}` : t`${fileCount} files · ${written} written`;
   const space = media?.kind === MediaKind.VOLUME ? volumeSpaceLabel(media) : "";
   const profile = reply.profile;
   const disc = profile?.kind.oneofKind === "disc";
@@ -77,17 +74,15 @@ export const MediaInspectResult = ({ reply, loading, error }: { reply: InspectMe
   const scriptGroup = reply.recommendedScriptGroup;
   return (
     <Stack spacing={0.5} sx={{ mt: 2, overflowWrap: "anywhere" }}>
-      <strong>{reply.identity || t`No Media identity detected`}</strong>
+      <strong>{media?.name || reply.identity || t`No Media identity detected`}</strong>
+      {media?.name && media.name !== reply.identity && <span>{reply.identity}</span>}
       {(disc || profile?.label) && <span>{t`Filesystem label: ${filesystemLabel}`}</span>}
       {profileType && <span>{t`Type: ${profileType}`}</span>}
       {serialNumber && <span>{t`Serial number: ${serialNumber}`}</span>}
       {volume && <span>{scriptGroup ? t`Recommended Script group: ${scriptGroup}` : t`No Script group is recommended for this type.`}</span>}
       {media ? (
         <>
-          <span>{t`${kind}: ${name}`}</span>
-          <span>{t`${fileCount} files · ${written} written`}</span>
-          <span>{t`Created ${created}`}</span>
-          {reply.lastWrittenAtNs !== undefined && <span>{t`Last written ${lastWritten}`}</span>}
+          <span>{summary}</span>
           {media.kind === MediaKind.VOLUME && <span>{space}</span>}
         </>
       ) : (

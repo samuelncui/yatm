@@ -76,13 +76,21 @@ describe("ArchiveCard", () => {
   it("shows both target Media count skip counts only for a Job with a target", async () => {
     getProgress.mockReturnValue(call({ progress: Progress.create({ totalFileCount: 1n }), skippedTargetReachedCount: 4n, skippedAlreadyOnMediaCount: 2n }));
     const page = render(<ArchiveCard job={Job.create(job)} />);
-    expect(await screen.findByText("Skipped: target Media count reached 4 · already on this Media 2")).toBeInTheDocument();
+    expect(await screen.findByText("4 skipped: target Media count reached")).toBeInTheDocument();
+    expect(screen.getByText("2 already on this Media")).toBeInTheDocument();
+    page.unmount();
+
+    getProgress.mockReturnValue(call({ progress: Progress.create({ totalFileCount: 1n }), skippedTargetReachedCount: 0n, skippedAlreadyOnMediaCount: 0n }));
+    render(<ArchiveCard job={Job.create(job)} />);
+    await waitFor(() => expect(getProgress).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText(/skipped: target Media count/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/already on this Media/)).not.toBeInTheDocument();
     page.unmount();
 
     getProgress.mockReturnValue(call({ progress: Progress.create({ totalFileCount: 1n }) }));
     render(<ArchiveCard job={Job.create(job)} />);
-    await waitFor(() => expect(getProgress).toHaveBeenCalledTimes(2));
-    expect(screen.queryByText(/Skipped: target Media count/)).not.toBeInTheDocument();
+    await waitFor(() => expect(getProgress).toHaveBeenCalledTimes(3));
+    expect(screen.queryByText(/skipped: target Media count/)).not.toBeInTheDocument();
   });
 
   it("does not offer Media for a terminal FAILED Archive even when manifest totals are known", async () => {
@@ -102,7 +110,7 @@ describe("ArchiveCard", () => {
     // A live phase says the runner owns the Job, so only stopping it is meaningful.
     expect(await screen.findByRole("button", { name: "Cancel" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Choose archive storage" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Delete Job" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
   });
 
   it.each([JobStatus.COMPLETED, JobStatus.FAILED])("blocks deletion and another Media start during live cleanup after status %s", async (status) => {
@@ -111,13 +119,13 @@ describe("ArchiveCard", () => {
     const page = render(<ArchiveCard job={cleanup} />);
 
     await screen.findByText("1");
-    expect(screen.queryByRole("button", { name: "Delete Job" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Choose archive storage" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Start archive" })).not.toBeInTheDocument();
     expect(writeMedia).not.toHaveBeenCalled();
 
     page.rerender(<ArchiveCard job={Job.create({ ...cleanup, phase: JobPhase.UNSPECIFIED })} />);
-    expect(screen.getByRole("button", { name: "Delete Job" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Delete" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Choose archive storage" })).not.toBeInTheDocument();
     expect(writeMedia).not.toHaveBeenCalled();
   });

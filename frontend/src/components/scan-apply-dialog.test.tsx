@@ -12,10 +12,10 @@ const call = (value: unknown) => ({ response: Promise.resolve(value) });
 const scan = (values: Partial<GetScanJobProgressResponse>) =>
   GetScanJobProgressResponse.create({ mediaKind: MediaKind.VOLUME, mediaId: 5n, mediaIdentity: "VOL-5", ...values });
 const media = (mutable: boolean) => Media.create({ id: 5n, kind: MediaKind.VOLUME, capabilities: { mutable } });
-const open = async (value: GetScanJobProgressResponse, refresh = vi.fn().mockResolvedValue(undefined)) => {
+const open = async (value: GetScanJobProgressResponse, refresh = vi.fn().mockResolvedValue(undefined), targetName?: string) => {
   render(
     <RefreshContext.Provider value={refresh}>
-      <ScanApplyDialog jobID={12n} scan={value} />
+      <ScanApplyDialog jobID={12n} scan={value} targetName={targetName} />
     </RefreshContext.Provider>,
   );
   await userEvent.click(screen.getByRole("button", { name: "Apply result" }));
@@ -43,9 +43,23 @@ describe("resultKinds", () => {
 });
 
 describe("ScanApplyDialog", () => {
+  it("names the Media the record will take from the Job's target name", async () => {
+    await open(scan({ mediaId: 0n, addedCount: 7n }), undefined, "Suggested Disk");
+    expect(screen.getByText(/^Applying creates Media Suggested Disk and records 7 files/)).toBeInTheDocument();
+  });
+
+  it("uses the singular form for one added copy", async () => {
+    await open(scan({ mediaId: 0n, addedCount: 1n }), undefined, "Suggested Disk");
+    expect(screen.getByText(/^Applying creates Media Suggested Disk and records 1 file as its copy\./)).toBeInTheDocument();
+  });
+
   it("has no choice for a medium without a Library record and applies with nothing chosen", async () => {
     const refresh = await open(scan({ mediaId: 0n, addedCount: 7n, changedCount: 2n, removedCount: 1n }));
-    expect(screen.getByText("VOL-5 has no Library record. Applying creates it and adds its 7 readable files as healthy copies.")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Applying creates Media VOL-5 and records 7 files as its copies. It adds no Library files; use Add existing inventory to Library on the Media page for that.",
+      ),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
     expect(list).not.toHaveBeenCalled();
     expect(applyButton()).toBeEnabled();
@@ -167,7 +181,6 @@ describe("ScanApplyDialog", () => {
 
   it("does not ask about unread entries when the read reached everything", async () => {
     await open(scan({ addedCount: 1n }));
-    await screen.findByText(/Choose how to apply each kind of change below/);
     expect(screen.queryByText(/Not read:/)).not.toBeInTheDocument();
     await waitFor(() => expect(applyButton()).toBeEnabled());
     await userEvent.click(applyButton());
@@ -176,7 +189,6 @@ describe("ScanApplyDialog", () => {
 
   it("applies a mutable Volume's result without a question when nothing changed", async () => {
     await open(scan({ addedCount: 1n }));
-    await screen.findByText(/Choose how to apply each kind of change below/);
     expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
     await waitFor(() => expect(applyButton()).toBeEnabled());
   });

@@ -15,10 +15,10 @@ import {
   type ChonkyFileActionData,
   type FileData,
 } from "@samuelncui/chonky";
-import type { FileVersion, RestoreVersionResolution } from "@/entity";
+import type { FileVersion } from "@/entity";
 import { restoreVersionLabel } from "@/components/restore-version-policy";
 import { ListPlaceholder } from "@/components/list-placeholder";
-import { useWaitlistDirectory } from "@/components/waitlist-directory";
+import { useVersionResolutions, useWaitlistDirectory } from "@/components/waitlist-directory";
 import type { SelectionEntry } from "@/components/selection-waitlist-state";
 
 export type { SelectionEntry } from "@/components/selection-waitlist-state";
@@ -47,7 +47,6 @@ export const SelectionWaitlist = ({
   onClear,
   onChooseVersion,
   footer,
-  resolutions,
   cutoff,
 }: {
   kind: string;
@@ -58,7 +57,6 @@ export const SelectionWaitlist = ({
   onClear: () => void;
   onChooseVersion: (entry: SelectionEntry, version?: FileVersion) => void;
   footer?: ReactNode;
-  resolutions?: RestoreVersionResolution[];
   cutoff?: bigint;
 }) => {
   const theme = useTheme();
@@ -67,10 +65,13 @@ export const SelectionWaitlist = ({
   const activeTrail = entries.some((entry) => entry.key === trail[0]?.key) ? trail : [];
   const directory = activeTrail.at(-1);
   const browse = useWaitlistDirectory(directory, kind === "restore", cutoff);
-  const automaticVersions = useMemo(
-    () => new Map((directory ? browse.resolutions : resolutions)?.map((resolution) => [String(resolution.fileId), resolution])),
-    [directory, browse.resolutions, resolutions],
+  const rootFileIDs = useMemo(
+    () => (directory || kind !== "restore" ? [] : entries.flatMap((entry) => (entry.fileID && !entry.version ? [entry.fileID] : []))),
+    [directory, entries, kind],
   );
+  const rootVersions = useVersionResolutions(rootFileIDs, cutoff);
+  const resolutions = directory ? browse.resolutions : rootVersions.resolutions;
+  const automaticVersions = useMemo(() => new Map(resolutions.map((resolution) => [String(resolution.fileId), resolution])), [resolutions]);
   const displayed = useMemo(() => {
     if (!directory) return entries;
     const versionsByFile = new Map<string | undefined, SelectionEntry[]>();
@@ -177,9 +178,9 @@ export const SelectionWaitlist = ({
       >
         <FileNavbar />
         <FileToolbar layout="inline" />
-        {directory && browse.error && (
-          <Feedback severity="error" action={<Button onClick={browse.retry}>{t`Retry`}</Button>}>
-            {browse.error}
+        {(directory ? browse.error : rootVersions.error) && (
+          <Feedback severity="error" action={<Button onClick={directory ? browse.retry : rootVersions.retry}>{t`Retry`}</Button>}>
+            {directory ? browse.error : rootVersions.error}
           </Feedback>
         )}
         <FileList

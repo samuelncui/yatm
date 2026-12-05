@@ -393,7 +393,6 @@ describe("Scan form", () => {
     expect(screen.getByText("Not supported on Tape")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /Advanced/ }));
     expect(screen.queryByRole("combobox", { name: "Signatures" })).not.toBeInTheDocument();
-    expect(screen.getByText(/Tapes and Discs keep no signature cache/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Start scan" }));
     expect(scan).toHaveBeenCalledWith(
       expect.objectContaining({

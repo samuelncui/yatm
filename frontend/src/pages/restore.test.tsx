@@ -12,13 +12,11 @@ import {
   Position,
   Location,
   SelectionInspectionResult,
-  RestoreVersionMatch,
   EntryKind,
   FileOperationKind,
   FilesEntry,
   ListFilesResponse,
   CreateRestoreJobRequest,
-  type EstimateRestoreJobRequest,
 } from "@/entity";
 const { parents, getVersion, listVersions, listCopies, create, latest, list, get, listFiles, inspect, browserFiles } = vi.hoisted(() => ({
   parents: vi.fn(),
@@ -101,13 +99,11 @@ vi.mock("@/components/selection-waitlist", async (original) => ({
     entries,
     footer,
     onChooseVersion,
-    resolutions,
     cutoff,
   }: {
     entries: import("@/components/selection-waitlist").SelectionEntry[];
     footer?: React.ReactNode;
     onChooseVersion: (entry: import("@/components/selection-waitlist").SelectionEntry) => void;
-    resolutions?: import("@/entity").RestoreVersionResolution[];
     cutoff?: bigint;
   }) => (
     <div>
@@ -115,13 +111,7 @@ vi.mock("@/components/selection-waitlist", async (original) => ({
       {entries.map((entry) => (
         <span key={entry.key}>
           {entry.path}
-          <span>
-            {restoreVersionLabel(
-              entry,
-              resolutions?.find((resolution) => String(resolution.fileId) === entry.fileID),
-              cutoff,
-            )}
-          </span>
+          <span>{restoreVersionLabel(entry, undefined, cutoff)}</span>
         </span>
       ))}
       {entries.length > 0 && <button onClick={() => onChooseVersion(entries[0])}>Change version</button>}
@@ -270,27 +260,11 @@ describe("Version Restore selection", () => {
       }),
     );
   });
-  it("keeps automatic file identity and folder roots, resolves against the selected time, and freezes the policy on create", async () => {
+  it("keeps automatic file identity and folder roots and freezes the selected time on create", async () => {
     browserFiles.current = [
       { id: "7", libraryFileID: 7n, name: "organized.jpg" },
       { id: "1", libraryFileID: 1n, name: "Trips", isDir: true },
     ];
-    inspect.mockImplementation((request: EstimateRestoreJobRequest) =>
-      call(
-        SelectionInspectionResult.create({
-          selections: request.selections,
-          fileCount: 1n,
-          totalBytes: 90n,
-          resolvedVersions: [
-            {
-              fileId: 7n,
-              version: { id: request.versionPolicy?.beforeAtNs ? 18n : 19n, fileId: 7n },
-              archivedAtNs: request.versionPolicy?.beforeAtNs ?? 1790000000000000000n,
-            },
-          ],
-        }),
-      ),
-    );
     await show("/restore");
     await userEvent.click(screen.getByRole("button", { name: "Add organized.jpg" }));
     await userEvent.click(screen.getByRole("button", { name: "Add Trips" }));
@@ -298,19 +272,18 @@ describe("Version Restore selection", () => {
     await before("2026-09-01T12:00");
     await waitFor(() => expect(screen.getByRole("button", { name: "Prepare restore" })).toBeEnabled());
     const cutoff = BigInt(new Date("2026-09-01T12:00").getTime()) * 1_000_000n;
-    expect(inspect).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        fileVersionIds: [],
-        versionPolicy: { beforeAtNs: cutoff },
-        selections: [
-          FileSelection.create({ target: { oneofKind: "library", library: { fileId: 7n } }, scope: FileScope.SAVED }),
-          FileSelection.create({ target: { oneofKind: "library", library: { fileId: 1n } }, scope: FileScope.SAVED }),
-        ],
-      }),
-    );
     await userEvent.click(screen.getByRole("button", { name: "Prepare restore" }));
     expect(create).toHaveBeenCalledWith(
-      expect.objectContaining({ spec: expect.objectContaining({ fileVersionIds: [], versionPolicy: { beforeAtNs: cutoff }, selections: expect.any(Array) }) }),
+      expect.objectContaining({
+        spec: expect.objectContaining({
+          fileVersionIds: [],
+          versionPolicy: { beforeAtNs: cutoff },
+          selections: [
+            FileSelection.create({ target: { oneofKind: "library", library: { fileId: 7n } }, scope: FileScope.SAVED }),
+            FileSelection.create({ target: { oneofKind: "library", library: { fileId: 1n } }, scope: FileScope.SAVED }),
+          ],
+        }),
+      }),
     );
   });
   it("keeps explicit versions across time changes and can reset all overrides into a deduplicated File selection", async () => {
@@ -319,121 +292,56 @@ describe("Version Restore selection", () => {
     await userEvent.click(screen.getByRole("button", { name: "Add another version" }));
     await target();
     await before("2026-09-01T12:00");
-    await waitFor(() => expect(inspect).toHaveBeenLastCalledWith(expect.objectContaining({ fileVersionIds: [19n, 20n], selections: [] })));
     await userEvent.click(screen.getByRole("button", { name: "Apply current policy to all" }));
-    await waitFor(() =>
-      expect(inspect).toHaveBeenLastCalledWith(
-        expect.objectContaining({
+    expect(screen.queryByRole("button", { name: "Apply current policy to all" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Prepare restore" }));
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        spec: expect.objectContaining({
           fileVersionIds: [],
           selections: [FileSelection.create({ target: { oneofKind: "library", library: { fileId: 7n } }, scope: FileScope.SAVED })],
         }),
-      ),
+      }),
     );
-    expect(screen.queryByRole("button", { name: "Apply current policy to all" })).not.toBeInTheDocument();
   });
-  it("requires explicit skip for unmatched versions, resets that consent on time changes, and never skips missing copies", async () => {
-    browserFiles.current = [{ id: "7", libraryFileID: 7n, name: "organized.jpg" }];
-    inspect.mockImplementation((request: EstimateRestoreJobRequest) =>
-      call(
-        SelectionInspectionResult.create({
-          selections: request.selections,
-          fileCount: 1n,
-          totalBytes: 50n,
-          unmatchedVersionCount: request.versionPolicy?.beforeAtNs ? 1n : 0n,
-          skippedVersionCount: request.skipUnmatchedVersions ? 1n : 0n,
-          missingCopyCount: request.allowDamagedCopies ? 1n : 0n,
-          resolvedVersions: [{ fileId: 7n, match: RestoreVersionMatch.AFTER_CUTOFF }],
-        }),
-      ),
-    );
-    await show("/restore");
-    await userEvent.click(screen.getByRole("button", { name: "Add organized.jpg" }));
-    await target();
-    await before("2026-09-01T12:00");
-    await screen.findByText("1 item has no version matching this policy.");
-    expect(screen.getByRole("button", { name: "Prepare restore" })).toBeDisabled();
-    await userEvent.click(screen.getByRole("button", { name: "Skip 1 item" }));
-    await screen.findByText("1 item has no version to restore and is left out.");
-    expect(screen.getByRole("button", { name: "Prepare restore" })).toBeEnabled();
-    await before("2026-09-02T12:00");
-    await screen.findByText("1 item has no version matching this policy.");
-    expect(screen.getByRole("button", { name: "Prepare restore" })).toBeDisabled();
-    await userEvent.click(screen.getByRole("button", { name: "Skip 1 item" }));
-    await screen.findByText("1 item has no version to restore and is left out.");
-    await userEvent.click(screen.getByRole("button", { name: /^Advanced/ }));
-    await userEvent.click(screen.getByRole("checkbox", { name: "Allow damaged copies" }));
-    await screen.findByText("1 item has no usable archived copy.");
-    expect(screen.getByRole("button", { name: "Prepare restore" })).toBeDisabled();
-  });
-  it("does not create an empty restore after explicitly skipping all unmatched files", async () => {
-    inspect.mockImplementation((request: EstimateRestoreJobRequest) =>
-      call(
-        SelectionInspectionResult.create({
-          selections: request.selections,
-          unmatchedVersionCount: 1n,
-          skippedVersionCount: request.skipUnmatchedVersions ? 1n : 0n,
-        }),
-      ),
-    );
+  it("enables Create without any estimate and carries the skip consent only with a cutoff", async () => {
     await show();
     await target();
+    expect(screen.getByRole("button", { name: "Prepare restore" })).toBeEnabled();
+    expect(screen.queryByText(/Estimating|no version matching this policy\.|no usable archived copy|Ignore rules/)).not.toBeInTheDocument();
+    const skip = screen.getByRole("checkbox", { name: "Skip items with no version matching this policy" });
+    expect(skip).toBeDisabled();
     await before("2026-09-01T12:00");
-    await userEvent.click(await screen.findByRole("button", { name: "Skip 1 item" }));
-    await screen.findByText("1 item has no version to restore and is left out.");
-    expect(screen.getByRole("button", { name: "Prepare restore" })).toBeDisabled();
-    expect(create).not.toHaveBeenCalled();
+    expect(skip).toBeEnabled();
+    await userEvent.click(skip);
+    expect(skip).toBeChecked();
+    // A changed policy withdraws the consent.
+    await before("2026-09-02T12:00");
+    expect(skip).not.toBeChecked();
+    await userEvent.click(skip);
+    await userEvent.click(screen.getByRole("button", { name: /^Advanced/ }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Allow damaged copies" }));
+    expect(screen.getByText(/Complete damaged output may be retained/)).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Prepare restore" }));
+    const cutoff = BigInt(new Date("2026-09-02T12:00").getTime()) * 1_000_000n;
+    expect(create).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        spec: expect.objectContaining({ skipUnmatchedVersions: true, allowDamagedCopies: true, versionPolicy: { beforeAtNs: cutoff } }),
+      }),
+    );
+    expect(inspect).not.toHaveBeenCalled();
   });
-  it("discards an older policy response and keeps the selected policy with the waitlist", async () => {
-    let resolveOld!: (value: SelectionInspectionResult) => void;
-    const oldCutoff = BigInt(new Date("2026-09-01T12:00").getTime()) * 1_000_000n;
-    inspect.mockImplementation((request: EstimateRestoreJobRequest) => {
-      if (request.versionPolicy?.beforeAtNs === oldCutoff)
-        return {
-          response: new Promise<SelectionInspectionResult>((resolve) => {
-            resolveOld = resolve;
-          }),
-        };
-      return call(SelectionInspectionResult.create({ selections: request.selections, fileCount: 1n, totalBytes: 100n }));
-    });
+  it("keeps the selected policy with the waitlist", async () => {
     const page = await show();
     await target();
     await before("2026-09-01T12:00");
-    await waitFor(() => expect(resolveOld).toBeTypeOf("function"));
     await before("2026-09-02T12:00");
-    await waitFor(() => expect(screen.getByRole("button", { name: "Prepare restore" })).toBeEnabled());
-    await act(async () => resolveOld(SelectionInspectionResult.create({ missingCopyCount: 1n, fileCount: 1n })));
-    expect(screen.queryByText("1 item has no usable archived copy.")).not.toBeInTheDocument();
     page.unmount();
     await show("/restore");
     await userEvent.click(screen.getByRole("button", { name: "Restore…" }));
     const picker = await screen.findByRole("group", { name: "Restore time" });
     expect(within(picker).getByRole("spinbutton", { name: "Day" })).toHaveTextContent("02");
     expect(within(picker).getByRole("spinbutton", { name: "Hours" })).toHaveTextContent("12");
-  });
-  it("warns about ignored outputs after confirming a target", async () => {
-    inspect.mockImplementation(({ selections, destination }: { selections: FileSelection[]; destination?: unknown }) =>
-      call(SelectionInspectionResult.create({ selections, fileCount: 1n, ignoredOutputCount: destination ? 1n : 0n })),
-    );
-    await show();
-    await target();
-    expect(await screen.findByText(/1 outputs match Ignore rules/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Prepare restore" })).toBeEnabled();
-  });
-  it("can deliberately include damaged copies and re-estimates eligibility", async () => {
-    inspect.mockImplementation(({ selections, allowDamagedCopies }: { selections: FileSelection[]; allowDamagedCopies: boolean }) =>
-      call(SelectionInspectionResult.create({ selections, fileCount: 1n, missingCopyCount: allowDamagedCopies ? 0n : 1n })),
-    );
-    await show();
-    await target();
-    await screen.findByText("1 item has no usable archived copy.");
-    expect(screen.getByRole("button", { name: "Prepare restore" })).toBeDisabled();
-    await userEvent.click(screen.getByRole("button", { name: /^Advanced/ }));
-    await userEvent.click(screen.getByRole("checkbox", { name: "Allow damaged copies" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Prepare restore" })).toBeEnabled());
-    await userEvent.click(screen.getByRole("button", { name: /^Advanced/ }));
-    expect(screen.getByText(/Complete damaged output may be retained/)).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Prepare restore" }));
-    expect(create).toHaveBeenCalledWith(expect.objectContaining({ spec: expect.objectContaining({ allowDamagedCopies: true }) }));
   });
   it("starts from the latest Restore's signature cache choices and destination, and from nothing else", async () => {
     latest.mockReturnValue(
@@ -544,15 +452,6 @@ describe("Version Restore selection", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Prepare restore" })).toBeEnabled());
     await userEvent.click(await screen.findByRole("button", { name: "Prepare restore" }));
     await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ spec: expect.objectContaining({ fileVersionIds: [19n, 20n] }) })));
-  });
-  it("keeps a version with no remaining copy visible but blocks creation", async () => {
-    listCopies.mockReturnValue(call({ positions: [], hasMore: false }));
-    inspect.mockImplementation(() => call(SelectionInspectionResult.create({ fileCount: 1n, missingCopyCount: 1n })));
-    await show();
-    await target();
-    await screen.findByText("1 item has no usable archived copy.");
-    expect(await screen.findByRole("button", { name: "Prepare restore" })).toBeDisabled();
-    expect(create).not.toHaveBeenCalled();
   });
   it("keeps the confirmed target and version choice when configuration is cancelled", async () => {
     await show();

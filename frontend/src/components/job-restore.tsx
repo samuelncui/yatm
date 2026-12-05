@@ -1,5 +1,4 @@
-import { i18n, type MessageDescriptor } from "@lingui/core";
-import { msg, t } from "@lingui/core/macro";
+import { t } from "@lingui/core/macro";
 import { Fragment, useCallback, useMemo, useState } from "react";
 
 import Chip from "@mui/material/Chip";
@@ -9,7 +8,7 @@ import { mediaCli, restoreJobCli } from "@/api";
 import { CopyStatus, GetRestoreJobProgressResponse, Job, JobResultOrder, JobStatus, Media, RestoreMedia, type RestoreItem } from "@/entity";
 import { ReadMediaDialog } from "@/components/read-media-dialog";
 import { CancelJobButton, JobProgressCard, isJobRunning } from "@/components/job-progress";
-import { FileRow } from "@/components/job-file-list-item";
+import { FileRow, copyStatusLabel } from "@/components/job-file-list-item";
 import { JobResultsDialog, type JobItemView } from "@/components/job-results-dialog";
 import { useJobProgress } from "@/components/use-job-progress";
 
@@ -102,23 +101,16 @@ const restoreSummary = (summary: GetRestoreJobProgressResponse["summary"]) => {
   return (
     <Stack className="product-actions" direction="row" spacing={1} useFlexGap sx={{ alignItems: "center", flexWrap: "wrap" }} aria-label={t`Restore results`}>
       <Chip label={t`${verified} verified`} color="success" variant="outlined" />
-      <Chip label={t`${damaged} recovered with damage`} color={summary!.damagedFiles > 0n ? "warning" : "default"} variant="outlined" />
-      <Chip label={t`${unlinked} not linked`} variant="outlined" />
-      <Chip label={t`${pending} pending`} variant="outlined" />
+      {summary!.damagedFiles > 0n && <Chip label={t`${damaged} recovered with damage`} color="warning" variant="outlined" />}
+      {summary!.unlinkedFiles > 0n && <Chip label={t`${unlinked} not linked`} variant="outlined" />}
+      {summary!.pendingFiles > 0n && <Chip label={t`${pending} pending`} variant="outlined" />}
     </Stack>
   );
 };
 
-const copyStatusLabels: Record<CopyStatus, MessageDescriptor> = {
-  [CopyStatus.UNSPECIFIED]: msg({ message: "unspecified", context: "Copy status" }),
-  [CopyStatus.PENDING]: msg({ message: "pending", context: "Copy status" }),
-  [CopyStatus.STAGED]: msg({ message: "staged", context: "Copy status" }),
-  [CopyStatus.SUBMITTED]: msg({ message: "submitted", context: "Copy status" }),
-  [CopyStatus.COMPLETED]: msg({ message: "completed", context: "Copy status" }),
-};
-
 const mediaStatusLabel = (name: string, status: CopyStatus) => {
-  const state = i18n._(copyStatusLabels[status]);
+  if (status === CopyStatus.COMPLETED) return name;
+  const state = copyStatusLabel(status);
   return t`${name}: ${state}`;
 };
 

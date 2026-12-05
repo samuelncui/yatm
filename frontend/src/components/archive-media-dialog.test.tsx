@@ -131,7 +131,8 @@ const useHardDisk = ({
   recommended = "btrfs-zoned",
   identity = diskIdentity,
   signatures = [],
-}: { media?: Media; recommended?: string; identity?: string; signatures?: DiskSignature[] } = {}) => {
+  defaultName = "",
+}: { media?: Media; recommended?: string; identity?: string; signatures?: DiskSignature[]; defaultName?: string } = {}) => {
   deviceList.mockReturnValue(
     call({
       devices: [hardDisk(disk), hardDisk("/dev/disk/by-id/ata-B", DeviceState.MOUNTED_ELSEWHERE, "mounted at /mnt/b")],
@@ -150,6 +151,7 @@ const useHardDisk = ({
       profile: { type: "hdd", serialNumber: "SER-1", label: "BACKUP", kind: { oneofKind: "volume", volume: { sequentialWrite: false } } },
       recommendedScriptGroup: recommended,
       signatures,
+      defaultName,
     }),
   );
 };
@@ -296,6 +298,17 @@ describe("WriteMediaDialog", () => {
     );
   });
 
+  it("shows the readinfo script's suggested name as the Tape Name placeholder", async () => {
+    mediaInspect.mockReturnValue(call({ identity: "ABC001", fileCount: 0n, defaultName: "LTO-8 S/N 12345" }));
+    render(<WriteMediaDialog job={job} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Choose archive storage" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Storage type" }));
+    await userEvent.click(screen.getByRole("option", { name: "Tape" }));
+    expect(await screen.findByDisplayValue("ABC001")).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: "Tape Name" })).toHaveAttribute("placeholder", "LTO-8 S/N 12345");
+  });
+
   it("formats a new Tape without a name, which the barcode then names", async () => {
     mediaInspect.mockReturnValue(call({ identity: "ABC001", fileCount: 0n }));
     render(<WriteMediaDialog job={job} />);
@@ -304,7 +317,7 @@ describe("WriteMediaDialog", () => {
     await userEvent.click(screen.getByRole("combobox", { name: "Storage type" }));
     await userEvent.click(screen.getByRole("option", { name: "Tape" }));
     expect(await screen.findByDisplayValue("ABC001")).toBeDisabled();
-    expect(screen.getByText("Empty uses the Tape's barcode.")).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Tape Name" })).toHaveAttribute("placeholder", "ABC001");
     await userEvent.type(screen.getByRole("textbox", { name: "Confirm FORMAT barcode" }), "ABC001");
     await waitFor(() => expect(screen.getByRole("button", { name: "Start archive" })).toBeEnabled());
     await userEvent.click(screen.getByRole("button", { name: "Start archive" }));
@@ -398,7 +411,7 @@ describe("WriteMediaDialog", () => {
     expect(mediaInspect).toHaveBeenLastCalledWith({ kind: MediaKind.TAPE, device: "/dev/nst0", identity: "ABC001" });
     if (result === "probe error") expect(await screen.findByText("Tape probe failed")).toBeInTheDocument();
     else if (result === "mismatched barcode") expect(await screen.findByText(/Tape barcode does not match/)).toBeInTheDocument();
-    else expect(await screen.findByText("Tape: Unnamed")).toBeInTheDocument();
+    else expect(await screen.findByText(/0 files · 0 B written/)).toBeInTheDocument();
     if (result !== "registered Media") expect(screen.getByRole("button", { name: "Start archive" })).toBeDisabled();
     expect(screen.queryByRole("textbox", { name: "Tape Name" })).not.toBeInTheDocument();
     expect(screen.queryByText(/The Tape will be formatted before writing/)).not.toBeInTheDocument();
@@ -462,7 +475,7 @@ describe("WriteMediaDialog", () => {
     expect(screen.getByRole("option", { name: /ata-B.*mounted at \/mnt\/b/ })).toHaveAttribute("aria-disabled", "true");
     await userEvent.click(screen.getByRole("option", { name: /ata-A/ }));
     expect(mediaInspect).toHaveBeenCalledExactlyOnceWith({ kind: MediaKind.VOLUME, device: disk, identity: undefined });
-    expect(await screen.findByText("Volume: Offline HDD")).toBeInTheDocument();
+    expect(await screen.findByText("Offline HDD")).toBeInTheDocument();
     expect(screen.getByText("Type: hdd")).toBeInTheDocument();
     expect(screen.getByText("Serial number: SER-1")).toBeInTheDocument();
     expect(screen.getByText("Filesystem label: BACKUP")).toBeInTheDocument();
@@ -484,6 +497,27 @@ describe("WriteMediaDialog", () => {
         },
       }),
     );
+  });
+
+  it("shows the name the Volume script suggested as the placeholder of a Hard disk that is not registered", async () => {
+    useHardDisk({ defaultName: "HSH721414ALN6M0 SN0A1B2C" });
+    render(<WriteMediaDialog job={job} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Choose archive storage" }));
+    await chooseHardDisk();
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveAttribute("placeholder", "HSH721414ALN6M0 SN0A1B2C");
+  });
+
+  it("shows the new identity, not the current one, as the Name placeholder when FORMAT has no suggested name", async () => {
+    useHardDisk({ signatures: [{ type: "ext4", uuid: diskIdentity, label: "BACKUP", offset: "0x438" }], defaultName: diskIdentity });
+    render(<WriteMediaDialog job={job} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Choose archive storage" }));
+    await chooseHardDisk();
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveAttribute("placeholder", diskIdentity);
+    await userEvent.click(screen.getByRole("combobox", { name: "Hard disk action" }));
+    await userEvent.click(screen.getByRole("option", { name: "FORMAT" }));
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveAttribute("placeholder", "The Volume's new identity");
   });
 
   it("names the new Library record of a Hard disk that is not registered and sends the chosen Script group", async () => {
@@ -688,9 +722,9 @@ it.each(
     },
   });
   if (writeDetail) {
+    // The answer is information; the attempt checks the medium, so Submit stays available.
     expect(screen.getByText(writeDetail)).toBeVisible();
-    expect(screen.getByRole("button", { name: "Start archive" })).toBeDisabled();
-    expect(writeMedia).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Start archive" })).toBeEnabled();
     return;
   }
   await waitFor(() => expect(screen.getByRole("button", { name: "Start archive" })).toBeEnabled());
@@ -892,7 +926,7 @@ it("uses script encryption without a per-FORMAT toggle or algorithm admission ga
   deviceInspect.mockImplementation(serverVerdict());
   await openTar();
   await confirmTar();
-  expect(screen.getByText(/Encryption is handled by the configured Encrypt script/)).toBeVisible();
+  expect(screen.getByText("A new key is generated for FORMAT.")).toBeVisible();
   expect(screen.queryByRole("combobox", { name: "Tar hardware encryption" })).not.toBeInTheDocument();
   expect(screen.queryByRole("combobox", { name: "Encryption algorithm" })).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Start archive" }));
@@ -972,7 +1006,7 @@ it("checks a registered barcode again when APPEND switches to FORMAT and back", 
   await userEvent.click(screen.getByRole("option", { name: "FORMAT" }));
   await userEvent.type(screen.getByRole("textbox", { name: "Confirm FORMAT barcode" }), "ABC123");
   expect(await screen.findByText(registeredDetail)).toBeVisible();
-  expect(screen.getByRole("button", { name: "Start archive" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Start archive" })).toBeEnabled();
   await userEvent.click(screen.getByRole("combobox", { name: "Tape action" }));
   await userEvent.click(screen.getByRole("option", { name: "APPEND" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Start archive" })).toBeEnabled());
@@ -1033,7 +1067,17 @@ it("checks a pending APPEND barcode again after switching to FORMAT", async () =
   expect(screen.getByRole("combobox", { name: "Tape action" })).toHaveTextContent("FORMAT");
   expect(screen.getByRole("textbox", { name: "Tape Name" })).toHaveValue("Requested FORMAT");
   expect(screen.getByText(registeredDetail)).toBeVisible();
-  expect(screen.getByRole("button", { name: "Start archive" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Start archive" })).toBeEnabled();
+});
+
+it("keeps Start archive available while a tar write check is pending", async () => {
+  tarDefaults();
+  deviceInspect.mockImplementation((request: InspectDeviceRequest) => (request.writeTarget ? { response: new Promise(() => {}) } : serverVerdict()(request)));
+  await openTar();
+  await userEvent.type(screen.getByRole("textbox", { name: "Tape barcode" }), "ABC123");
+  await userEvent.click(screen.getByRole("button", { name: "Check Tape" }));
+  await userEvent.type(screen.getByRole("textbox", { name: "Confirm FORMAT barcode" }), "ABC123");
+  expect(screen.getByRole("button", { name: "Start archive" })).toBeEnabled();
 });
 
 it("uses Tar for a drive without a saved default format", async () => {

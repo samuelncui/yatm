@@ -147,19 +147,14 @@ export const FileContent = ({
     regular &&
     (view === "overview" ? (
       detail.contentSignature.length > 0 ? (
-        <ContentPreview signature={detail.contentSignature} refresh={detail} label={t`Preview · current original`} reserveSpace />
+        <ContentPreview signature={detail.contentSignature} refresh={detail} reserveSpace />
       ) : !detail.contentReference ? (
         <SavedPreview detail={detail} reserveSpace />
       ) : (
-        <ContentPreview signature={new Uint8Array()} label={t`Preview · current original`} reserveSpace />
+        <ContentPreview signature={new Uint8Array()} reserveSpace />
       )
     ) : (
-      <ContentPreview
-        signature={selectedVersion?.signature ?? new Uint8Array()}
-        refresh={selectedVersion}
-        label={t`Preview · selected saved version`}
-        reserveSpace
-      />
+      <ContentPreview signature={selectedVersion?.signature ?? new Uint8Array()} refresh={selectedVersion} reserveSpace />
     ));
   return (
     <DetailSurface
@@ -298,12 +293,14 @@ const OverviewTechnical = ({ detail }: { detail: FilesDetail }) => {
     <details className="technical-details file-detail-technical">
       <summary>{t`Technical details`}</summary>
       <dl className="file-detail-summary">
-        <dt>{t`Permission`}</dt>
-        <dd>{live?.facts ? contentMode(live.facts.mode) : t`Not recorded`}</dd>
+        {live?.facts && (
+          <>
+            <dt>{t`Permission`}</dt>
+            <dd>{contentMode(live.facts.mode)}</dd>
+          </>
+        )}
         <dt>{t`Signature`}</dt>
         <dd className="file-detail-hash">{contentHex(detail.contentSignature) || t`Not recorded`}</dd>
-        <dt>SHA-256</dt>
-        <dd className="file-detail-hash">{t`Not recorded for the current original`}</dd>
       </dl>
     </details>
   );
@@ -550,7 +547,8 @@ const CopyList = ({ signature, versionID, fileID }: CopyProps) => {
                 <span className="copy-heading-text">
                   <strong>{value?.name || value?.identity || t`Archive storage`}</strong>
                   <small>
-                    {mediaKindLabel(value?.kind ?? MediaKind.VOLUME)} · {t`Not connected`} · {copyHealthLabel(health)}
+                    {mediaKindLabel(value?.kind ?? MediaKind.VOLUME)}
+                    {!normalCopy && ` · ${copyHealthLabel(health)}`}
                   </small>
                 </span>
               </span>
@@ -574,13 +572,6 @@ const CopyList = ({ signature, versionID, fileID }: CopyProps) => {
                     : t`Not used by normal Restore.`}
                 </Feedback>
               )}
-              <p className="product-muted">
-                {value?.kind === MediaKind.TAPE
-                  ? t`Load this tape to restore`
-                  : value?.kind === MediaKind.DISC
-                    ? t`Insert this disc to restore`
-                    : t`Connect this volume to restore`}
-              </p>
             </AccordionDetails>
           </ArchivedCopy>
         );

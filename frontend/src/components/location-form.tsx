@@ -1,7 +1,7 @@
 import { t } from "@lingui/core/macro";
 import { Feedback } from "@/components/feedback";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Alert, Button, Checkbox, Grid, Stack, TextField } from "@mui/material";
+import { Button, Checkbox, Grid, Stack, TextField } from "@mui/material";
 import { locationCli } from "@/api";
 import { Location } from "@/entity";
 import { SettingsField } from "@/components/settings-field";
@@ -36,7 +36,6 @@ export const LocationForm = ({
   const [browsing, setBrowsing] = useState(false);
   const leave = useRef(false);
   const dirty = JSON.stringify(value) !== JSON.stringify(initial);
-  const scopeChanged = value.rootPath !== initial.rootPath || value.ignore !== initial.ignore;
   useEffect(() => {
     onDirtyChange?.(dirty);
     return () => onDirtyChange?.(false);
@@ -101,7 +100,6 @@ export const LocationForm = ({
                   label={t`Directory`}
                   value={value.rootPath}
                   onChange={(event) => setValue({ ...value, rootPath: event.target.value })}
-                  helperText={t`A directory on the computer running YATM, within the administrator's allowed roots.`}
                 />
                 <Button disabled={busy} onClick={() => setBrowsing(true)} sx={{ flexShrink: 0, mt: { sm: 1 } }}>
                   {t`Browse directories`}
@@ -128,8 +126,8 @@ export const LocationForm = ({
                 helperText={
                   <>
                     {source
-                      ? t`Gitignore syntax for browsing, selection and new original links; folder .gitignore files are not loaded.`
-                      : t`Gitignore syntax for browsing, selection and new original links; folder .gitignore files are not loaded. Leave blank to use the server's default rules. Custom text replaces those defaults.`}
+                      ? t`Gitignore syntax; folder .gitignore files are not loaded.`
+                      : t`Gitignore syntax; folder .gitignore files are not loaded. Leave blank to use the server's default rules. Custom text replaces those defaults.`}
                   </>
                 }
               />
@@ -143,11 +141,6 @@ export const LocationForm = ({
             control={<Checkbox disabled={busy} checked={value.useMmap} onChange={(_, useMmap) => setValue({ ...value, useMmap })} />}
           />
         </SettingsSection>
-        {source && scopeChanged && (
-          <Alert severity="info">
-            {t`Recorded history is kept. Later operations use the current directory and Ignore rules; existing Jobs keep their original selections and paths.`}
-          </Alert>
-        )}
         {error && <Feedback severity="error">{error}</Feedback>}
         <ActionRow>
           <Button type="submit" variant="contained" disabled={busy || !value.name.trim() || !value.rootPath.trim() || (!!source && !dirty)}>

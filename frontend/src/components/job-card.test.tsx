@@ -71,7 +71,7 @@ describe("Job confirmations", () => {
     );
     const row = screen.getByRole("button", { name: "Review results" }).parentElement;
     expect(screen.getByRole("button", { name: "View Log" }).parentElement).toBe(row);
-    expect(screen.getByRole("button", { name: "Delete Job" }).parentElement).toBe(row);
+    expect(screen.getByRole("button", { name: "Delete" }).parentElement).toBe(row);
     expect(row).toHaveStyle({ overflowX: "auto", flexWrap: "nowrap" });
     expect(screen.getByRole("button", { name: "Review results" })).toHaveStyle({ flexShrink: "0" });
   });
@@ -82,7 +82,7 @@ describe("Job confirmations", () => {
         <JobCard job={Job.create({ id: 8n, kind: JobKind.ARCHIVE, status: JobStatus.READY, phase })} />
       </MemoryRouter>,
     );
-    expect(screen.queryByRole("button", { name: "Delete Job" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
     expect(deleteJob).not.toHaveBeenCalled();
   });
 
@@ -107,6 +107,26 @@ describe("Job confirmations", () => {
     expect(screen.getByText("Job details").parentElement).toHaveClass("job-card-body");
   });
 
+  it("names the target under the heading and links the heading except on its own Job page", () => {
+    const job = Job.create({ id: 8n, kind: JobKind.SCAN, targetName: "TAPE-01" });
+    const list = render(
+      <MemoryRouter initialEntries={["/jobs"]}>
+        <JobCard job={job} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("link", { name: "Scan · Job 8" })).toHaveAttribute("href", "/jobs/8");
+    expect(screen.getByText("TAPE-01")).toHaveAttribute("title", "TAPE-01");
+    list.unmount();
+
+    render(
+      <MemoryRouter initialEntries={["/jobs/8"]}>
+        <JobCard job={Job.create({ id: 8n, kind: JobKind.SCAN })} />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole("link", { name: "Scan · Job 8" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Scan · Job 8" })).toBeInTheDocument();
+  });
+
   it("requires confirmation for deletion and does not offer another submission when only refresh fails", async () => {
     const refresh = vi.fn().mockRejectedValue(new Error("List offline"));
     render(
@@ -116,7 +136,7 @@ describe("Job confirmations", () => {
         </RefreshContext.Provider>
       </MemoryRouter>,
     );
-    await userEvent.click(screen.getByRole("button", { name: "Delete Job" }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete" }));
     expect(screen.getByRole("dialog", { name: "Delete Job 9?" })).toHaveTextContent(
       "Job attachments will be removed, including recovery files left by older versions.",
     );

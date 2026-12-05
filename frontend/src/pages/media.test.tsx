@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ChonkyActions, type ChonkyFileActionData, type FileData } from "@samuelncui/chonky";
 
-import { DeleteMediaAction, InspectMediaAction, LoadMoreAction, ScanMediaAction, ImportPositionsAction, TrimLibraryAction } from "@/actions";
+import { DeleteMediaAction, RenameMediaAction, InspectMediaAction, LoadMoreAction, ScanMediaAction, ImportPositionsAction, TrimLibraryAction } from "@/actions";
 import { DeviceKind, DeviceState, GeneralSettings, Media, MediaAccess, MediaKind, Position, SettingsGroup, SettingsValue } from "@/entity";
 import { loadCommittedSettings } from "@/components/settings-editor";
 import { AppStateProvider } from "@/state/react";
@@ -17,6 +17,7 @@ const {
   mediaInspect,
   mediaList,
   mediaDelete,
+  mediaRename,
   libraryTrim,
   importPositions,
   createScan,
@@ -31,6 +32,7 @@ const {
   mediaInspect: vi.fn(),
   mediaList: vi.fn(),
   mediaDelete: vi.fn(),
+  mediaRename: vi.fn(),
   libraryTrim: vi.fn(),
   importPositions: vi.fn(),
   createScan: vi.fn(),
@@ -49,6 +51,7 @@ vi.mock("@/api", async (original) => ({
     inspect: mediaInspect,
     list: mediaList,
     delete: mediaDelete,
+    rename: mediaRename,
   },
   cli: { trim: libraryTrim },
   filesCli: { importPositions },
@@ -169,6 +172,7 @@ beforeEach(() => {
   deviceList.mockReturnValue(call({ devices: [{ device: "/dev/nst0", busy: false, detail: "", kind: 1 }] }));
   mediaInspect.mockReturnValue(call({ identity: "" }));
   mediaDelete.mockReturnValue(call({}));
+  mediaRename.mockReturnValue(call({ media: Media.create({ id: 7n, name: "HSH721414ALN6M0 SN0A1B2C" }) }));
   libraryTrim.mockReturnValue(call({}));
   importPositions.mockReturnValue(call({ fileIds: [8n], fileCount: 1n, directoryCount: 0n, existingCount: 0n, skippedFileCount: 0n }));
   createScan.mockReturnValue(call({ job: { id: 20n } }));
@@ -228,6 +232,103 @@ describe("Media page", () => {
     await userEvent.click(screen.getByText("Technical details"));
     expect(screen.getByText("Technical details").closest("details")).toHaveAttribute("open");
     expect(screen.getByTitle("Archive")).toBeInTheDocument();
+  });
+
+  it("renames one selected Media through the name prompt and shows the new name", async () => {
+    const selectFile = vi.fn();
+    const Harness = ({ selected }: { selected: FileData[] }) => {
+      const browser = useMediaBrowser(
+        () => {},
+        () => {},
+        selectFile,
+      );
+      return (
+        <>
+          <button
+            onClick={() =>
+              browser.browserProps.onFileAction({ id: RenameMediaAction.id, state: { selectedFiles: selected, selectedFilesForAction: selected } } as any)
+            }
+          >
+            Request
+          </button>
+          <ul aria-label="Listed Media">
+            {(browser.browserProps.files as (FileData | null)[]).map((file) => (
+              <li key={file?.id}>{file?.name}</li>
+            ))}
+          </ul>
+          {browser.dialog}
+        </>
+      );
+    };
+    mediaList.mockReturnValue(call({ media: [Media.create({ id: 7n, name: "3b58e79e", kind: MediaKind.VOLUME })], hasMore: false }));
+    const row = { id: "7", name: "3b58e79e", isMedia: true as const, media: Media.create({ id: 7n, name: "3b58e79e", kind: MediaKind.VOLUME }) };
+
+    // Only a single Media row offers the action.
+    expect(RenameMediaAction.fileFilter?.(row)).toBe(true);
+    expect(RenameMediaAction.fileFilter?.({ id: "1:file", name: "file" })).toBe(false);
+    expect(RenameMediaAction.customVisibility?.({ selectedFilesForAction: [row, row] } as any)).toBe(0);
+    expect(RenameMediaAction.customVisibility?.({ selectedFilesForAction: [row] } as any)).toBe(2);
+
+    // The prompt starts from the current name and renames only after confirmation.
+    render(<Harness selected={[row]} />);
+    expect(await within(screen.getByRole("list", { name: "Listed Media" })).findByText("3b58e79e")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Request" }));
+    const dialog = screen.getByRole("dialog", { name: "Rename Media" });
+    const input = within(dialog).getByRole("textbox", { name: "Name" });
+    expect(input).toHaveValue("3b58e79e");
+    expect(mediaRename).not.toHaveBeenCalled();
+    await userEvent.clear(input);
+    await userEvent.type(input, "HSH721414ALN6M0 SN0A1B2C");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
+    await waitFor(() => expect(mediaRename).toHaveBeenCalledWith({ id: 7n, name: "HSH721414ALN6M0 SN0A1B2C" }));
+    await waitFor(() => expect(selectFile).toHaveBeenCalledWith(expect.objectContaining({ id: "7", name: "HSH721414ALN6M0 SN0A1B2C" })));
+    // The listed row is replaced by the renamed Media.
+    const listed = within(screen.getByRole("list", { name: "Listed Media" }));
+    expect(listed.getByText("HSH721414ALN6M0 SN0A1B2C")).toBeInTheDocument();
+    expect(listed.queryByText("3b58e79e")).not.toBeInTheDocument();
+  });
+
+  it("keeps the rename prompt open with the error when renaming fails", async () => {
+    const selectFile = vi.fn();
+    const Harness = ({ selected }: { selected: FileData[] }) => {
+      const browser = useMediaBrowser(
+        () => {},
+        () => {},
+        selectFile,
+      );
+      return (
+        <>
+          <button
+            onClick={() =>
+              browser.browserProps.onFileAction({ id: RenameMediaAction.id, state: { selectedFiles: selected, selectedFilesForAction: selected } } as any)
+            }
+          >
+            Request
+          </button>
+          <ul aria-label="Listed Media">
+            {(browser.browserProps.files as (FileData | null)[]).map((file) => (
+              <li key={file?.id}>{file?.name}</li>
+            ))}
+          </ul>
+          {browser.dialog}
+        </>
+      );
+    };
+    mediaList.mockReturnValue(call({ media: [Media.create({ id: 7n, name: "3b58e79e", kind: MediaKind.VOLUME })], hasMore: false }));
+    mediaRename.mockImplementation(() => ({ response: Promise.reject(new Error("name already used")) }));
+    const row = { id: "7", name: "3b58e79e", isMedia: true as const, media: Media.create({ id: 7n, name: "3b58e79e", kind: MediaKind.VOLUME }) };
+    render(<Harness selected={[row]} />);
+    await within(screen.getByRole("list", { name: "Listed Media" })).findByText("3b58e79e");
+    await userEvent.click(screen.getByRole("button", { name: "Request" }));
+    const dialog = screen.getByRole("dialog", { name: "Rename Media" });
+    await userEvent.clear(within(dialog).getByRole("textbox", { name: "Name" }));
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "Name" }), "Taken");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
+
+    expect(await within(dialog).findByText("name already used")).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Rename Media" })).toBeInTheDocument();
+    expect(selectFile).not.toHaveBeenCalled();
+    expect(within(screen.getByRole("list", { name: "Listed Media", hidden: true })).getByText("3b58e79e")).toBeInTheDocument();
   });
 
   it("offers each selection action only for files with the required capability", () => {

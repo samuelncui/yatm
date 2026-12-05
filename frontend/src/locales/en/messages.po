@@ -24,6 +24,12 @@ msgstr "{0} items/s"
 msgid "{0}/s"
 msgstr "{0}/s"
 
+msgid "{added, plural, one {Applying creates Media {identity} and records # file as its copy. It adds no Library files; use Add existing inventory to Library on the Media page for that.} other {Applying creates Media {identity} and records # files as its copies. It adds no Library files; use Add existing inventory to Library on the Media page for that.}}"
+msgstr "{added, plural, one {Applying creates Media {identity} and records # file as its copy. It adds no Library files; use Add existing inventory to Library on the Media page for that.} other {Applying creates Media {identity} and records # files as its copies. It adds no Library files; use Add existing inventory to Library on the Media page for that.}}"
+
+msgid "{alreadyOnMedia} already on this Media"
+msgstr "{alreadyOnMedia} already on this Media"
+
 msgid "{amount} MB/s"
 msgstr "{amount} MB/s"
 
@@ -72,26 +78,17 @@ msgstr "{existingCount} already in Library"
 msgid "{failedCount} failed"
 msgstr "{failedCount} failed"
 
-msgid "{fileCount} file"
-msgstr "{fileCount} file"
-
-msgid "{fileCount} files"
-msgstr "{fileCount} files"
-
 msgid "{fileCount} files · {written} written"
 msgstr "{fileCount} files · {written} written"
 
-msgid "{fileCount} files from {name} will be added as independent Library files."
-msgstr "{fileCount} files from {name} will be added as independent Library files."
+msgid "{fileCount} files · {written} written · last written {lastWritten}"
+msgstr "{fileCount} files · {written} written · last written {lastWritten}"
 
-msgid "{fileCount} files will be added as independent Library files."
-msgstr "{fileCount} files will be added as independent Library files."
+msgid "{fileCount} files from {name} will be added to Library."
+msgstr "{fileCount} files from {name} will be added to Library."
 
-msgid "{fileCount} restore item"
-msgstr "{fileCount} restore item"
-
-msgid "{fileCount} restore items"
-msgstr "{fileCount} restore items"
+msgid "{fileCount} files will be added to Library."
+msgstr "{fileCount} files will be added to Library."
 
 msgid "{fileTotal, plural, one {# file} other {# files}}, {directoryTotal, plural, one {# folder} other {# folders}} and {versionTotal, plural, one {# saved version} other {# saved versions}} will be deleted permanently. This cannot be undone."
 msgstr "{fileTotal, plural, one {# file} other {# files}}, {directoryTotal, plural, one {# folder} other {# folders}} and {versionTotal, plural, one {# saved version} other {# saved versions}} will be deleted permanently. This cannot be undone."
@@ -108,23 +105,11 @@ msgstr "{format} · unsupported"
 msgid "{gigabytes} GB"
 msgstr "{gigabytes} GB"
 
-msgid "{identity} has no Library record. Applying creates it and adds its {added} readable files as healthy copies."
-msgstr "{identity} has no Library record. Applying creates it and adds its {added} readable files as healthy copies."
-
-msgid "{ignoredCount} outputs match Ignore rules. They will be restored without linking them to Library files."
-msgstr "{ignoredCount} outputs match Ignore rules. They will be restored without linking them to Library files."
-
-msgid "{kind} · {read} read · {write} write · {availability}"
-msgstr "{kind} · {read} read · {write} write · {availability}"
-
-msgid "{kind}: {name}"
-msgstr "{kind}: {name}"
+msgid "{kind} · {space}"
+msgstr "{kind} · {space}"
 
 msgid "{kindName} details"
 msgstr "{kindName} details"
-
-msgid "{label} (<0>{field}</0>): {value}"
-msgstr "{label} (<0>{field}</0>): {value}"
 
 msgctxt "file browser"
 msgid "{label} files"
@@ -150,18 +135,6 @@ msgstr "{mediaName} · Properties"
 
 msgid "{megabytes} MB"
 msgstr "{megabytes} MB"
-
-msgid "{missingCopyCount} item has no usable archived copy."
-msgstr "{missingCopyCount} item has no usable archived copy."
-
-msgid "{missingCopyCount} items have no usable archived copy."
-msgstr "{missingCopyCount} items have no usable archived copy."
-
-msgid "{missingOriginalCount} file has no linked original and will be skipped."
-msgstr "{missingOriginalCount} file has no linked original and will be skipped."
-
-msgid "{missingOriginalCount} files have no linked original and will be skipped."
-msgstr "{missingOriginalCount} files have no linked original and will be skipped."
 
 msgid "{name} · index {index} · key {keyBytes} bytes"
 msgstr "{name} · index {index} · key {keyBytes} bytes"
@@ -233,12 +206,6 @@ msgstr "{selectedCount, plural, one {# item will move to Library Trash.} other {
 msgid "{selectedCount} selected files"
 msgstr "{selectedCount} selected files"
 
-msgid "{skippedCount} item has no version to restore and is left out."
-msgstr "{skippedCount} item has no version to restore and is left out."
-
-msgid "{skippedCount} items have no version to restore and are left out."
-msgstr "{skippedCount} items have no version to restore and are left out."
-
 msgid "{skippedCount} without signatures"
 msgstr "{skippedCount} without signatures"
 
@@ -248,20 +215,14 @@ msgstr "{space} available"
 msgid "{subject} will be added as independent Library files."
 msgstr "{subject} will be added as independent Library files."
 
+msgid "{targetReached} skipped: target Media count reached"
+msgstr "{targetReached} skipped: target Media count reached"
+
 msgid "{title} details"
 msgstr "{title} details"
 
-msgid "{totalSize} known · {unknownSizes} sizes unknown"
-msgstr "{totalSize} known · {unknownSizes} sizes unknown"
-
 msgid "{unlinked} not linked"
 msgstr "{unlinked} not linked"
-
-msgid "{unmatchedCount} item has no version matching this policy."
-msgstr "{unmatchedCount} item has no version matching this policy."
-
-msgid "{unmatchedCount} items have no version matching this policy."
-msgstr "{unmatchedCount} items have no version matching this policy."
 
 msgid "{unprocessedCount} not processed"
 msgstr "{unprocessedCount} not processed"
@@ -305,17 +266,14 @@ msgstr "300 seconds (default)"
 msgid "512 KiB (default)"
 msgstr "512 KiB (default)"
 
-msgid "A directory on the computer running YATM, within the administrator's allowed roots."
-msgstr "A directory on the computer running YATM, within the administrator's allowed roots."
-
-msgid "A field you have not changed uses its built-in value."
-msgstr "A field you have not changed uses its built-in value."
-
 msgid "A file operation is already in progress for this group."
 msgstr "A file operation is already in progress for this group."
 
 msgid "A Hard disk that is a member of a storage pool, a RAID or LVM, or that holds LUKS data is refused, and so is one whose filesystem is registered in the Library."
 msgstr "A Hard disk that is a member of a storage pool, a RAID or LVM, or that holds LUKS data is refused, and so is one whose filesystem is registered in the Library."
+
+msgid "A new key is generated for FORMAT."
+msgstr "A new key is generated for FORMAT."
 
 msgid "A read uses the set for the loaded cartridge's density code, otherwise built-in values. Missing values stay unknown."
 msgstr "A read uses the set for the loaded cartridge's density code, otherwise built-in values. Missing values stay unknown."
@@ -337,9 +295,6 @@ msgstr "Access identity"
 msgctxt "file action group"
 msgid "Actions"
 msgstr "Actions"
-
-msgid "Add an original directory or a restore destination."
-msgstr "Add an original directory or a restore destination."
 
 msgid "Add another tag"
 msgstr "Add another tag"
@@ -509,8 +464,8 @@ msgctxt "Tape action"
 msgid "APPEND"
 msgstr "APPEND"
 
-msgid "APPEND uses {appendFormat} and its immutable cartridge profile."
-msgstr "APPEND uses {appendFormat} and its immutable cartridge profile."
+msgid "APPEND uses {appendFormat}."
+msgstr "APPEND uses {appendFormat}."
 
 msgid "Applicability: {applicability}"
 msgstr "Applicability: {applicability}"
@@ -588,6 +543,9 @@ msgstr "Archived content"
 
 msgid "Archived copies"
 msgstr "Archived copies"
+
+msgid "At most 32 bytes, no control characters. The disc in the drive must be blank; it is closed after burning."
+msgstr "At most 32 bytes, no control characters. The disc in the drive must be blank; it is closed after burning."
 
 msgid "Auto"
 msgstr "Auto"
@@ -694,9 +652,6 @@ msgctxt "file action"
 msgid "Cancel Data Usage"
 msgstr "Cancel Data Usage"
 
-msgid "Capabilities of the saved Preview executable."
-msgstr "Capabilities of the saved Preview executable."
-
 msgid "Capacity"
 msgstr "Capacity"
 
@@ -745,9 +700,6 @@ msgstr "Check Tape"
 msgid "Checked {checkedAt}"
 msgstr "Checked {checkedAt}"
 
-msgid "Checked confirmations appear before their action. A confirmation turned off with “Don’t show this again” is unchecked here."
-msgstr "Checked confirmations appear before their action. A confirmation turned off with “Don’t show this again” is unchecked here."
-
 msgid "Checking Preview generation…"
 msgstr "Checking Preview generation…"
 
@@ -765,9 +717,6 @@ msgstr "Choose a density code"
 
 msgid "Choose a density code."
 msgstr "Choose a density code."
-
-msgid "Choose a Hard disk to read its facts and identity without mounting it."
-msgstr "Choose a Hard disk to read its facts and identity without mounting it."
 
 msgid "Choose a Preview option before preparing."
 msgstr "Choose a Preview option before preparing."
@@ -934,12 +883,6 @@ msgstr "Confirm FORMAT device name"
 msgid "Confirmations"
 msgstr "Confirmations"
 
-msgid "Connect the required Hard disk and select it."
-msgstr "Connect the required Hard disk and select it."
-
-msgid "Connect this volume to restore"
-msgstr "Connect this volume to restore"
-
 msgid "Content not checked"
 msgstr "Content not checked"
 
@@ -1015,9 +958,6 @@ msgstr "Could not create job"
 
 msgid "Could not create scan"
 msgstr "Could not create scan"
-
-msgid "Could not estimate selection"
-msgstr "Could not estimate selection"
 
 msgid "Could not find identical files"
 msgstr "Could not find identical files"
@@ -1225,9 +1165,6 @@ msgstr "Create folder"
 msgid "Created"
 msgstr "Created"
 
-msgid "Created {created}"
-msgstr "Created {created}"
-
 msgid "Created {createdTime}"
 msgstr "Created {createdTime}"
 
@@ -1236,9 +1173,6 @@ msgstr "Creating folder…"
 
 msgid "Creating…"
 msgstr "Creating…"
-
-msgid "current"
-msgstr "current"
 
 msgctxt "Device field"
 msgid "Current algorithm index"
@@ -1249,9 +1183,6 @@ msgstr "Current content archived"
 
 msgid "Current content not checked"
 msgstr "Current content not checked"
-
-msgid "Current Phase"
-msgstr "Current Phase"
 
 msgid "Current Speed"
 msgstr "Current Speed"
@@ -1304,9 +1235,6 @@ msgstr "Default"
 msgid "Default Tape format"
 msgstr "Default Tape format"
 
-msgid "Defaults apply to later Tape FORMAT choices. Saving Device settings does not operate the device."
-msgstr "Defaults apply to later Tape FORMAT choices. Saving Device settings does not operate the device."
-
 msgid "Defaults to 512 KiB (524288 bytes) unless set for the device or FORMAT. Sizes must be aligned to 512 bytes."
 msgstr "Defaults to 512 KiB (524288 bytes) unless set for the device or FORMAT. Sizes must be aligned to 512 bytes."
 
@@ -1325,9 +1253,6 @@ msgstr "Delete failed: {failureDetail}"
 
 msgid "Delete files?"
 msgstr "Delete files?"
-
-msgid "Delete Job"
-msgstr "Delete Job"
 
 msgid "Delete Job {jobNumber}?"
 msgstr "Delete Job {jobNumber}?"
@@ -1405,9 +1330,6 @@ msgstr "Devices"
 msgid "Directories"
 msgstr "Directories"
 
-msgid "Directories YATM may read originals from and write Restore output to."
-msgstr "Directories YATM may read originals from and write Restore output to."
-
 msgid "Directory"
 msgstr "Directory"
 
@@ -1477,18 +1399,6 @@ msgstr "Elapsed Time"
 msgid "Empty for Auto, 0 for Off, otherwise at least 5 seconds."
 msgstr "Empty for Auto, 0 for Off, otherwise at least 5 seconds."
 
-msgid "Empty names the Disc after its identity, the filesystem UUID the burn writes. The name is the volume label: at most 32 bytes, no control characters. The disc in the drive must be blank; it is closed after burning."
-msgstr "Empty names the Disc after its identity, the filesystem UUID the burn writes. The name is the volume label: at most 32 bytes, no control characters. The disc in the drive must be blank; it is closed after burning."
-
-msgid "Empty names the Volume after its identity."
-msgstr "Empty names the Volume after its identity."
-
-msgid "Empty names the Volume after its new identity."
-msgstr "Empty names the Volume after its new identity."
-
-msgid "Empty uses the Tape's barcode."
-msgstr "Empty uses the Tape's barcode."
-
 msgid "Enable generation"
 msgstr "Enable generation"
 
@@ -1504,15 +1414,6 @@ msgstr "Encryption"
 msgctxt "Device field"
 msgid "Encryption enabled"
 msgstr "Encryption enabled"
-
-msgid "Encryption is handled by the configured Encrypt script using the saved Media profile."
-msgstr "Encryption is handled by the configured Encrypt script using the saved Media profile."
-
-msgid "Encryption is handled by the configured Encrypt script."
-msgstr "Encryption is handled by the configured Encrypt script."
-
-msgid "Encryption is handled by the configured Encrypt script. A new key is generated for FORMAT."
-msgstr "Encryption is handled by the configured Encrypt script. A new key is generated for FORMAT."
 
 msgid "Encryption key"
 msgstr "Encryption key"
@@ -1560,9 +1461,6 @@ msgstr "Entire Location"
 
 msgid "Estimate"
 msgstr "Estimate"
-
-msgid "Estimating selection…"
-msgstr "Estimating selection…"
 
 msgid "Estimating…"
 msgstr "Estimating…"
@@ -1663,14 +1561,8 @@ msgstr "Files"
 msgid "Files and folders move into this Location’s .trash folder. Original associations are removed; Library records and saved versions are kept."
 msgstr "Files and folders move into this Location’s .trash folder. Original associations are removed; Library records and saved versions are kept."
 
-msgid "Files connected through matching current content or saved versions. Members may have different current content."
-msgstr "Files connected through matching current content or saved versions. Members may have different current content."
-
 msgid "Files move into each Location’s .trash folder. Library records and saved versions are kept."
 msgstr "Files move into each Location’s .trash folder. Library records and saved versions are kept."
-
-msgid "Files with these extensions are written as is."
-msgstr "Files with these extensions are written as is."
 
 msgid "Filesystem label"
 msgstr "Filesystem label"
@@ -1786,9 +1678,6 @@ msgstr "FORMAT erases the Tape. Confirm its barcode before starting."
 msgid "FORMAT erases the whole Hard disk. Confirm its device name before starting."
 msgstr "FORMAT erases the whole Hard disk. Confirm its device name before starting."
 
-msgid "Format ID"
-msgstr "Format ID"
-
 msgid "Found"
 msgstr "Found"
 
@@ -1800,6 +1689,9 @@ msgstr "From device details needs a report: use Refresh device details on this p
 
 msgid "From span"
 msgstr "From span"
+
+msgid "From the Tape's Media profile in your Library export."
+msgstr "From the Tape's Media profile in your Library export."
 
 msgid "From wrap"
 msgstr "From wrap"
@@ -1826,11 +1718,11 @@ msgstr "Generation"
 msgid "Geometry"
 msgstr "Geometry"
 
-msgid "Gitignore syntax for browsing, selection and new original links; folder .gitignore files are not loaded."
-msgstr "Gitignore syntax for browsing, selection and new original links; folder .gitignore files are not loaded."
+msgid "Gitignore syntax; folder .gitignore files are not loaded."
+msgstr "Gitignore syntax; folder .gitignore files are not loaded."
 
-msgid "Gitignore syntax for browsing, selection and new original links; folder .gitignore files are not loaded. Leave blank to use the server's default rules. Custom text replaces those defaults."
-msgstr "Gitignore syntax for browsing, selection and new original links; folder .gitignore files are not loaded. Leave blank to use the server's default rules. Custom text replaces those defaults."
+msgid "Gitignore syntax; folder .gitignore files are not loaded. Leave blank to use the server's default rules. Custom text replaces those defaults."
+msgstr "Gitignore syntax; folder .gitignore files are not loaded. Leave blank to use the server's default rules. Custom text replaces those defaults."
 
 msgid "Go to {sourceName} root"
 msgstr "Go to {sourceName} root"
@@ -1914,9 +1806,6 @@ msgstr "Importing…"
 msgid "Inactive"
 msgstr "Inactive"
 
-msgid "Include again"
-msgstr "Include again"
-
 msgid "Include files without saved versions"
 msgstr "Include files without saved versions"
 
@@ -1927,12 +1816,6 @@ msgstr "indexing"
 msgctxt "Device report"
 msgid "initialize"
 msgstr "initialize"
-
-msgid "Insert the required Disc and select its device."
-msgstr "Insert the required Disc and select its device."
-
-msgid "Insert this disc to restore"
-msgstr "Insert this disc to restore"
 
 msgid "Inspect Disc failed"
 msgstr "Inspect Disc failed"
@@ -1955,9 +1838,6 @@ msgstr "Inspector"
 msgid "Interface language"
 msgstr "Interface language"
 
-msgid "Interface language and which confirmations appear before an action."
-msgstr "Interface language and which confirmations appear before an action."
-
 msgid "Invalid Job ID."
 msgstr "Invalid Job ID."
 
@@ -1976,8 +1856,8 @@ msgstr "Invalid Scan shortcut. Choose the source again."
 msgid "Invalid Scan source. Choose a source."
 msgstr "Invalid Scan source. Choose a source."
 
-msgid "Items per manifest page. Does not change the full selection used for Tape planning."
-msgstr "Items per manifest page. Does not change the full selection used for Tape planning."
+msgid "Items per manifest page."
+msgstr "Items per manifest page."
 
 msgid "Job"
 msgstr "Job"
@@ -2057,20 +1937,8 @@ msgstr "Last archived {archived} · {fileSize}"
 msgid "Last check"
 msgstr "Last check"
 
-msgid "Last check · Refresh failed"
-msgstr "Last check · Refresh failed"
-
-msgid "Last device details: encryption off."
-msgstr "Last device details: encryption off."
-
-msgid "Last device details: encryption on."
-msgstr "Last device details: encryption on."
-
 msgid "Last prepared read"
 msgstr "Last prepared read"
-
-msgid "Last written {lastWritten}"
-msgstr "Last written {lastWritten}"
 
 msgid "Latest archive at or before…"
 msgstr "Latest archive at or before…"
@@ -2148,27 +2016,6 @@ msgstr "Load more saved versions"
 msgid "Load more tags"
 msgstr "Load more tags"
 
-msgid "Load newer"
-msgstr "Load newer"
-
-msgid "Load older"
-msgstr "Load older"
-
-msgid "Load the disc into a Disc device to read its facts and identity."
-msgstr "Load the disc into a Disc device to read its facts and identity."
-
-msgid "Load the required Tape and select its drive."
-msgstr "Load the required Tape and select its drive."
-
-msgid "Load the Tape and select its drive."
-msgstr "Load the Tape and select its drive."
-
-msgid "Load the Tape into a drive to verify its physical identity."
-msgstr "Load the Tape into a drive to verify its physical identity."
-
-msgid "Load this tape to restore"
-msgstr "Load this tape to restore"
-
 msgid "Load versions failed"
 msgstr "Load versions failed"
 
@@ -2236,9 +2083,6 @@ msgstr "Loading settings"
 msgid "Loading source…"
 msgstr "Loading source…"
 
-msgid "Loading your job…"
-msgstr "Loading your job…"
-
 msgctxt "file browser"
 msgid "Loading…"
 msgstr "Loading…"
@@ -2299,6 +2143,9 @@ msgstr "Locations"
 msgid "Locations unavailable"
 msgstr "Locations unavailable"
 
+msgid "Log · Job {jobNumber}"
+msgstr "Log · Job {jobNumber}"
+
 msgid "Logical"
 msgstr "Logical"
 
@@ -2327,21 +2174,12 @@ msgstr "Match unknown"
 msgid "Matched the prepared conditions"
 msgstr "Matched the prepared conditions"
 
-msgid "Matching content"
-msgstr "Matching content"
-
-msgid "Matching examples: {evidence}"
-msgstr "Matching examples: {evidence}"
-
-msgid "Matching recorded content in the selected Locations. Run Scan separately to update content information."
-msgstr "Matching recorded content in the selected Locations. Run Scan separately to update content information."
+msgid "Matches saved version {savedVersion}"
+msgstr "Matches saved version {savedVersion}"
 
 msgctxt "Device field"
 msgid "Maximum bytes"
 msgstr "Maximum bytes"
-
-msgid "Maximum completed results waiting to be recorded; this is not a Tape byte buffer."
-msgstr "Maximum completed results waiting to be recorded; this is not a Tape byte buffer."
 
 msgid "Maximum files generating Previews at the same time. Higher values use more memory."
 msgstr "Maximum files generating Previews at the same time. Higher values use more memory."
@@ -2358,17 +2196,20 @@ msgstr "Maximum input pixels"
 msgid "Maximum input pixels must be between 1 and 64000000."
 msgstr "Maximum input pixels must be between 1 and 64000000."
 
-msgid "Maximum queued reads. Larger queues can use more memory."
-msgstr "Maximum queued reads. Larger queues can use more memory."
+msgid "Maximum queued reads."
+msgstr "Maximum queued reads."
 
-msgid "Maximum results in one update. Larger batches can delay progress reporting."
-msgstr "Maximum results in one update. Larger batches can delay progress reporting."
+msgid "Maximum results in one update."
+msgstr "Maximum results in one update."
+
+msgid "Maximum results waiting to be recorded."
+msgstr "Maximum results waiting to be recorded."
 
 msgid "Maximum timeline frames"
 msgstr "Maximum timeline frames"
 
-msgid "Maximum wait before a result update, in milliseconds."
-msgstr "Maximum wait before a result update, in milliseconds."
+msgid "Maximum wait before an update, in milliseconds."
+msgstr "Maximum wait before an update, in milliseconds."
 
 msgid "Maximum width (px)"
 msgstr "Maximum width (px)"
@@ -2517,9 +2358,6 @@ msgstr "Native space before early warning: {remaining}"
 msgid "New"
 msgstr "New"
 
-msgid "New files are added, moved copies take their new path, and unchanged copies record their current permissions and modification time, marked healthy when the Scan read them. Choose how to apply each kind of change below."
-msgstr "New files are added, moved copies take their new path, and unchanged copies record their current permissions and modification time, marked healthy when the Scan read them. Choose how to apply each kind of change below."
-
 msgid "New folder"
 msgstr "New folder"
 
@@ -2575,11 +2413,17 @@ msgstr "No Location registered"
 msgid "No locations"
 msgstr "No locations"
 
+msgid "No locations."
+msgstr "No locations."
+
 msgid "No matching files"
 msgstr "No matching files"
 
 msgid "No matching groups"
 msgstr "No matching groups"
+
+msgid "No matching groups. Run Scan to update content information."
+msgstr "No matching groups. Run Scan to update content information."
 
 msgid "No matching Location"
 msgstr "No matching Location"
@@ -2669,9 +2513,6 @@ msgstr "None"
 msgid "Not checked"
 msgstr "Not checked"
 
-msgid "Not connected"
-msgstr "Not connected"
-
 msgctxt "Device report"
 msgid "not implemented"
 msgstr "not implemented"
@@ -2691,9 +2532,6 @@ msgstr "not ready"
 
 msgid "Not recorded"
 msgstr "Not recorded"
-
-msgid "Not recorded for the current original"
-msgstr "Not recorded for the current original"
 
 msgid "Not supported on Tape"
 msgstr "Not supported on Tape"
@@ -2857,9 +2695,6 @@ msgstr "Permission"
 msgid "Pipeline limits"
 msgstr "Pipeline limits"
 
-msgid "Pipeline limits for Archive, Restore and Scan Jobs, captured when the next attempt starts. Running attempts keep their current limits."
-msgstr "Pipeline limits for Archive, Restore and Scan Jobs, captured when the next attempt starts. Running attempts keep their current limits."
-
 msgid "PNG is lossless; quality does not apply."
 msgstr "PNG is lossless; quality does not apply."
 
@@ -2903,12 +2738,6 @@ msgstr "Preview"
 msgid "Preview · archived content"
 msgstr "Preview · archived content"
 
-msgid "Preview · current original"
-msgstr "Preview · current original"
-
-msgid "Preview · selected saved version"
-msgstr "Preview · selected saved version"
-
 msgid "Preview creation failed: {previewError}"
 msgstr "Preview creation failed: {previewError}"
 
@@ -2929,9 +2758,6 @@ msgstr "Preview not available"
 
 msgid "Preview of the latest saved version"
 msgstr "Preview of the latest saved version"
-
-msgid "Preview ready"
-msgstr "Preview ready"
 
 msgid "Preview skipped"
 msgstr "Preview skipped"
@@ -3120,9 +2946,6 @@ msgstr "Reads every burned file back and keeps only matching files before the Di
 msgid "Reads every burned file back and keeps only matching files. This choice applies to this burn only."
 msgstr "Reads every burned file back and keeps only matching files. This choice applies to this burn only."
 
-msgid "Reads source files again to identify previews before copying. The Archive copy hashes content independently."
-msgstr "Reads source files again to identify previews before copying. The Archive copy hashes content independently."
-
 msgctxt "Device report"
 msgid "ready"
 msgstr "ready"
@@ -3156,11 +2979,8 @@ msgstr "Record size (bytes)"
 msgid "Record size must be a multiple of 512 bytes between 512 and 4294966784."
 msgstr "Record size must be a multiple of 512 bytes between 512 and 4294966784."
 
-msgid "Recorded history is kept. Later operations use the current directory and Ignore rules; existing Jobs keep their original selections and paths."
-msgstr "Recorded history is kept. Later operations use the current directory and Ignore rules; existing Jobs keep their original selections and paths."
-
-msgid "Records {recordBytes} bytes."
-msgstr "Records {recordBytes} bytes."
+msgid "Records {recordSize}."
+msgstr "Records {recordSize}."
 
 msgid "Recovered with damage"
 msgstr "Recovered with damage"
@@ -3198,12 +3018,6 @@ msgstr "Refreshing devices…"
 
 msgid "Regenerate all"
 msgstr "Regenerate all"
-
-msgid "Register a directory YATM may read originals from."
-msgstr "Register a directory YATM may read originals from."
-
-msgid "Related content"
-msgstr "Related content"
 
 msgid "Reload saved settings"
 msgstr "Reload saved settings"
@@ -3256,6 +3070,13 @@ msgstr "Rename"
 msgctxt "file action"
 msgid "Rename File"
 msgstr "Rename File"
+
+msgid "Rename Media"
+msgstr "Rename Media"
+
+msgctxt "file action"
+msgid "Rename Media"
+msgstr "Rename Media"
 
 msgid "Renaming…"
 msgstr "Renaming…"
@@ -3311,12 +3132,6 @@ msgstr "Restore"
 msgid "Restore from archive storage"
 msgstr "Restore from archive storage"
 
-msgid "Restore preference"
-msgstr "Restore preference"
-
-msgid "Restore required"
-msgstr "Restore required"
-
 msgid "Restore results"
 msgstr "Restore results"
 
@@ -3352,9 +3167,6 @@ msgstr "Retry availability"
 
 msgid "Retry destinations"
 msgstr "Retry destinations"
-
-msgid "Retry estimate"
-msgstr "Retry estimate"
 
 msgid "Retry loading more jobs"
 msgstr "Retry loading more jobs"
@@ -3395,9 +3207,6 @@ msgstr "Right file pane"
 
 msgid "RPC Request Error"
 msgstr "RPC Request Error"
-
-msgid "Runtime controls apply to the next file; routes and output choices apply to new Jobs."
-msgstr "Runtime controls apply to the next file; routes and output choices apply to new Jobs."
 
 msgid "Samples cover the whole video. The minimum interval and maximum frame count limit sampling; available keyframes may produce fewer samples."
 msgstr "Samples cover the whole video. The minimum interval and maximum frame count limit sampling; available keyframes may produce fewer samples."
@@ -3654,14 +3463,8 @@ msgstr "size unresolved"
 msgid "Sizes must be aligned to 512 bytes."
 msgstr "Sizes must be aligned to 512 bytes."
 
-msgid "Skip {unmatchedCount} item"
-msgstr "Skip {unmatchedCount} item"
-
-msgid "Skip {unmatchedCount} items"
-msgstr "Skip {unmatchedCount} items"
-
-msgid "Skipped: target Media count reached {targetReached} · already on this Media {alreadyOnMedia}"
-msgstr "Skipped: target Media count reached {targetReached} · already on this Media {alreadyOnMedia}"
+msgid "Skip items with no version matching this policy"
+msgstr "Skip items with no version matching this policy"
 
 msgctxt "Device report"
 msgid "software read order"
@@ -3744,18 +3547,6 @@ msgstr "Storage path"
 msgid "Storage type"
 msgstr "Storage type"
 
-msgid "Stores each read file's signature in an extended attribute so later reads can reuse it. File content is unchanged."
-msgstr "Stores each read file's signature in an extended attribute so later reads can reuse it. File content is unchanged."
-
-msgid "Stores each read original's signature in an extended attribute so later reads can reuse it. File content is unchanged."
-msgstr "Stores each read original's signature in an extended attribute so later reads can reuse it. File content is unchanged."
-
-msgid "Stores each restored file's signature in an extended attribute so later reads can reuse it. File content is unchanged."
-msgstr "Stores each restored file's signature in an extended attribute so later reads can reuse it. File content is unchanged."
-
-msgid "Stores the signature of each file read from a Volume on that file. A Restore from a Tape or Disc leaves the Media unchanged."
-msgstr "Stores the signature of each file read from a Volume on that file. A Restore from a Tape or Disc leaves the Media unchanged."
-
 msgid "Streaming distance"
 msgstr "Streaming distance"
 
@@ -3826,9 +3617,6 @@ msgstr "Tape Media page did not advance."
 msgid "Tape Name"
 msgstr "Tape Name"
 
-msgid "Tapes and Discs keep no signature cache, so the Scan reads and checks every file."
-msgstr "Tapes and Discs keep no signature cache, so the Scan reads and checks every file."
-
 msgid "Tar"
 msgstr "Tar"
 
@@ -3850,20 +3638,11 @@ msgstr "Tar settings are inactive for LTFS."
 msgid "Target Media count"
 msgstr "Target Media count"
 
-msgid "Target Media count {targetMediaCount}: {targetReachedCount} file already reaches it and will be skipped."
-msgstr "Target Media count {targetMediaCount}: {targetReachedCount} file already reaches it and will be skipped."
-
-msgid "Target Media count {targetMediaCount}: {targetReachedCount} files already reach it and will be skipped."
-msgstr "Target Media count {targetMediaCount}: {targetReachedCount} files already reach it and will be skipped."
-
 msgid "Technical details"
 msgstr "Technical details"
 
 msgid "The attempt recorded no reason."
 msgstr "The attempt recorded no reason."
-
-msgid "The configured Encrypt script handles encryption; FORMAT generates a key."
-msgstr "The configured Encrypt script handles encryption; FORMAT generates a key."
 
 msgid "The connected Hard disk does not hold this Job’s required Media."
 msgstr "The connected Hard disk does not hold this Job’s required Media."
@@ -3882,9 +3661,6 @@ msgstr "The existing data on this disk will be erased:"
 
 msgid "The extension \"{extension}\" is assigned more than once."
 msgstr "The extension \"{extension}\" is assigned more than once."
-
-msgid "The file types Compression leaves as is, for every write."
-msgstr "The file types Compression leaves as is, for every write."
 
 msgid "The inserted Tape does not match this Job’s required Media."
 msgstr "The inserted Tape does not match this Job’s required Media."
@@ -3910,9 +3686,6 @@ msgstr "The original Restore inputs are unavailable."
 msgid "The original selection has no available reference."
 msgstr "The original selection has no available reference."
 
-msgid "The profile.tape.encryption_key value from the Library export."
-msgstr "The profile.tape.encryption_key value from the Library export."
-
 msgid "The read did not reach every file."
 msgstr "The read did not reach every file."
 
@@ -3931,12 +3704,6 @@ msgstr "The result is being applied, but the Job list could not refresh"
 msgid "The saved version record is removed. Archive copies and other versions are kept. A later Scan or Archive may establish this version again."
 msgstr "The saved version record is removed. Archive copies and other versions are kept. A later Scan or Archive may establish this version again."
 
-msgid "The Scan reads the medium and compares it with the Library. Nothing changes until you review the result and apply it."
-msgstr "The Scan reads the medium and compares it with the Library. Nothing changes until you review the result and apply it."
-
-msgid "The Scan reads whatever medium the device holds when it starts."
-msgstr "The Scan reads whatever medium the device holds when it starts."
-
 msgid "The scanned Media is missing from the Library."
 msgstr "The scanned Media is missing from the Library."
 
@@ -3951,6 +3718,12 @@ msgstr "The selected source is invalid. Choose a source."
 
 msgid "The selections changed while this form was opening. Review them before replacing."
 msgstr "The selections changed while this form was opening. Review them before replacing."
+
+msgid "The Volume's identity"
+msgstr "The Volume's identity"
+
+msgid "The Volume's new identity"
+msgstr "The Volume's new identity"
 
 msgid "Their tags and notes are deleted too. Archive copies, previews and original files are kept."
 msgstr "Their tags and notes are deleted too. Archive copies, previews and original files are kept."
@@ -4051,8 +3824,8 @@ msgstr "This Location is unavailable."
 msgid "This Location no longer exists."
 msgstr "This Location no longer exists."
 
-msgid "This Media cannot change in place: changed copies, likely damage included, are marked damaged and vanished copies missing, both keeping their records. New files are added, moved copies take their new path, and unchanged copies record their current permissions and modification time, marked healthy when the Scan read them."
-msgstr "This Media cannot change in place: changed copies, likely damage included, are marked damaged and vanished copies missing, both keeping their records. New files are added, moved copies take their new path, and unchanged copies record their current permissions and modification time, marked healthy when the Scan read them."
+msgid "This Media cannot change in place: changed copies, likely damage included, are marked damaged and vanished copies missing, both keeping their records."
+msgstr "This Media cannot change in place: changed copies, likely damage included, are marked damaged and vanished copies missing, both keeping their records."
 
 msgid "This Media is not registered in the Library."
 msgstr "This Media is not registered in the Library."
@@ -4205,9 +3978,6 @@ msgctxt "file browser"
 msgid "Unknown total"
 msgstr "Unknown total"
 
-msgid "Unnamed"
-msgstr "Unnamed"
-
 msgid "Unreadable"
 msgstr "Unreadable"
 
@@ -4276,9 +4046,6 @@ msgstr "Verified · Linked"
 msgid "Verified · Not linked"
 msgstr "Verified · Not linked"
 
-msgid "version {versionId}"
-msgstr "version {versionId}"
-
 msgid "Version #{number}"
 msgstr "Version #{number}"
 
@@ -4328,9 +4095,6 @@ msgstr "Wait for sorting to finish before merging files."
 msgid "Wait for the current operation to finish before sorting."
 msgstr "Wait for the current operation to finish before sorting."
 
-msgid "What Library shows and where its data can go."
-msgstr "What Library shows and where its data can go."
-
 msgid "When not empty, only files with these extensions are compressed. An empty list allows every extension."
 msgstr "When not empty, only files with these extensions are compressed. An empty list allows every extension."
 
@@ -4342,6 +4106,9 @@ msgstr "When set, the set does not apply to a drive reporting another serial num
 
 msgid "Whole number of wraps on the cartridge; required to derive geometry from a live wrap report."
 msgstr "Whole number of wraps on the cartridge; required to derive geometry from a live wrap report."
+
+msgid "Without this, preparation fails when an item has no matching version. Requires a \"Latest archive at or before\" date."
+msgstr "Without this, preparation fails when an item has no matching version. Requires a \"Latest archive at or before\" date."
 
 msgid "Workers"
 msgstr "Workers"
@@ -4376,6 +4143,12 @@ msgstr "Write test data"
 
 msgid "Write test data overwrites the cartridge in the drive from the beginning of tape. Never use it on a cartridge that holds data. To use the cartridge again afterwards, initialize it with FORMAT. Confirm before starting."
 msgstr "Write test data overwrites the cartridge in the drive from the beginning of tape. Never use it on a cartridge that holds data. To use the cartridge again afterwards, initialize it with FORMAT. Confirm before starting."
+
+msgid "Writes an extended attribute; file content is unchanged."
+msgstr "Writes an extended attribute; file content is unchanged."
+
+msgid "Writes an extended attribute; file content is unchanged. A Restore from a Tape or Disc leaves the Media unchanged."
+msgstr "Writes an extended attribute; file content is unchanged. A Restore from a Tape or Disc leaves the Media unchanged."
 
 msgid "Written"
 msgstr "Written"

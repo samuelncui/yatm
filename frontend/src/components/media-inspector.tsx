@@ -6,7 +6,7 @@ import StorageRoundedIcon from "@mui/icons-material/StorageRounded";
 import { PositionHealth, TapeRecordMode, type Media, type Position } from "@/entity";
 import { ContentCopies, ContentPreview, copyHealthLabel, sizeOnMedia } from "@/components/file-content";
 import { archiveColors, contentHex, contentMode, contentTime } from "@/components/content-status";
-import { accessLabel, isArchivePosition, isMediaFile, mediaAvailabilityLabel, type MediaFileData, type MediaPositionFileData } from "@/api";
+import { accessLabel, isArchivePosition, isMediaFile, type MediaFileData, type MediaPositionFileData } from "@/api";
 import { mediaKindLabel } from "@/media-kind";
 import { formatFilesize } from "@/tools";
 import { DetailSurface } from "./detail-surface";
@@ -26,13 +26,7 @@ export const MediaInspector = ({ selection, media }: { selection?: MediaFileData
     <DetailSurface
       title={name || t`Media details`}
       icon={<StorageRoundedIcon fontSize="small" />}
-      status={
-        selected
-          ? { label: mediaAvailabilityLabel(), color: archiveColors.info }
-          : position
-            ? { label: copyHealthLabel(health), color: health === PositionHealth.HEALTHY ? archiveColors.success : archiveColors.info }
-            : undefined
-      }
+      status={position ? { label: copyHealthLabel(health), color: health === PositionHealth.HEALTHY ? archiveColors.success : archiveColors.info } : undefined}
       preview={position?.signature.length ? <ContentPreview signature={position.signature} label={t`Preview · archived content`} reserveSpace /> : undefined}
     >
       {selected ? (
@@ -64,7 +58,7 @@ const MediaContent = ({ media }: { media: Media }) => {
   const tape = profile?.oneofKind === "tape" ? profile.tape : undefined;
   const tar = tapeTarOf(tape);
   const format = tapeFormatName(tape);
-  const recordBytes = String(tar?.recordBytes);
+  const recordSize = tar?.recordBytes === undefined ? t`Unknown` : formatFilesize(tar.recordBytes);
   const readAccess = accessLabel(media.capabilities?.read);
   const writeAccess = accessLabel(media.capabilities?.write);
   const discLabel = profile?.oneofKind === "disc" ? (media.profile?.label ?? "") : "";
@@ -94,7 +88,7 @@ const MediaContent = ({ media }: { media: Media }) => {
                     : t`Unknown`}
               </dd>
               <dt>{t`Record size`}</dt>
-              <dd>{t`${recordBytes} bytes`}</dd>
+              <dd>{recordSize}</dd>
             </>
           )}
           <dt>{t`Capacity`}</dt>
@@ -119,12 +113,6 @@ const MediaContent = ({ media }: { media: Media }) => {
         <dl className="file-detail-summary">
           <dt>{t`Identity`}</dt>
           <dd className="file-detail-path">{media.identity || "—"}</dd>
-          {format && (
-            <>
-              <dt>{t`Format ID`}</dt>
-              <dd>{format}</dd>
-            </>
-          )}
           {serial && (
             <>
               <dt>{t`Serial number`}</dt>

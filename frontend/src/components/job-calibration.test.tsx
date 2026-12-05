@@ -46,7 +46,8 @@ describe("Calibration Job", () => {
   it("shows measured moves out of the sequence, elapsed time and Cancel while calibrating", async () => {
     progress.mockReturnValue(call(GetCalibrationJobProgressResponse.create({ moves, totalMoves: 22, elapsedMs: 65_000n, spec: { device: "drive" } })));
     render(<CalibrationCard job={job({ status: JobStatus.PREPARING, phase: JobPhase.CALIBRATING })} />, { wrapper });
-    expect(screen.getByRole("link", { name: "Calibration · drive · Job 12" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Calibration · Job 12" })).toBeInTheDocument();
+    expect(screen.getByText("drive")).toHaveAttribute("title", "drive");
     expect(await screen.findByTitle("2 / 22")).toBeInTheDocument();
     expect(screen.getByTitle("1:05")).toBeInTheDocument();
     expect(screen.getAllByText("calibrating").length).toBeGreaterThan(0);
@@ -54,7 +55,7 @@ describe("Calibration Job", () => {
     const rows = within(screen.getByRole("table", { name: "Measured moves" })).getAllByRole("row");
     expect(rows.map((row) => row.textContent)).toEqual(["From wrapFrom spanTo wrapTo spanSeconds", "00.10000.60012.35", "00.60010.25020.50"]);
     expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Delete Job" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Recreate" })).not.toBeInTheDocument();
     expect(progress).toHaveBeenCalledWith({ id: 12n }, { abort: expect.any(AbortSignal) });
   });
@@ -64,17 +65,17 @@ describe("Calibration Job", () => {
     render(<CalibrationCard job={job({ status: JobStatus.COMPLETED })} />, { wrapper });
     expect(await screen.findByText(/Fitted read parameters · Density code 88 · Serial number HU1234/)).toBeInTheDocument();
     for (const text of [
-      "Fixed positioning time (base_seconds): 4.25 s",
-      "Seek time for one span (seek_seconds_per_wrap): 52.50 s",
-      "Added time when arriving against the wrap direction (approach_reversal_seconds): 2.75 s",
-      "Read rate (bytes_per_second): 140.0 MB/s",
-      "Streaming distance (streaming_bytes): 1.50 GB",
+      "Fixed positioning time: 4.25 s",
+      "Seek time for one span: 52.50 s",
+      "Added time when arriving against the wrap direction: 2.75 s",
+      "Read rate: 140.0 MB/s",
+      "Streaming distance: 1.50 GB",
     ]) {
       expect(screen.getByText((_, element) => element?.tagName === "SPAN" && element.textContent === text)).toBeInTheDocument();
     }
     expect(screen.getByRole("link", { name: "Read parameters in Device settings" })).toHaveAttribute("href", "/settings/devices?device=drive%20a");
     expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "100");
-    expect(screen.getByRole("button", { name: "Delete Job" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
     // A Job that was already settled when shown stored nothing new in this view.
     expect(settingsGet).not.toHaveBeenCalled();
@@ -87,7 +88,7 @@ describe("Calibration Job", () => {
     expect(await screen.findByTitle("1 / 22")).toBeInTheDocument();
     expect(screen.queryByText(/Fitted read parameters/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Delete Job" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete" })).toBeInTheDocument();
   });
 
   it("reads Device settings again after observing the Job complete", async () => {

@@ -20,6 +20,7 @@ import {
 
 const { inspectDevice } = vi.hoisted(() => ({ inspectDevice: vi.fn() }));
 vi.mock("@/api", () => ({ mediaCli: { inspectDevice } }));
+import { contentTime } from "@/components/content-status";
 import { TapeDeviceChoice, DeviceInspectionResult, soleAvailableDevice } from "./tape-device-choice";
 
 const busy = DeviceSummary.create({ device: "busy-drive", kind: DeviceKind.TAPE, busy: true, detail: "Archive owns the device" });
@@ -205,8 +206,8 @@ it.each([TapeCapacityQuality.ESTIMATE, TapeCapacityQuality.UNSPECIFIED])("keeps 
   expect(screen.getByText(`Capacity quality: ${quality === TapeCapacityQuality.ESTIMATE ? "Estimate" : "Unknown"}`)).toBeVisible();
   expect(screen.getByText("Native space before early warning: 18446744073709551615 bytes")).toBeVisible();
   expect(screen.getByText("Partition: 0")).toBeVisible();
-  expect(screen.getByText("Observation started: 2026-10-15T02:00:00.000Z")).toBeVisible();
-  expect(screen.getByText("Observation completed: 2026-10-15T02:01:00.000Z")).toBeVisible();
+  expect(screen.getByText(`Observation started: ${contentTime(issuedAtNs)}`)).toBeVisible();
+  expect(screen.getByText(`Observation completed: ${contentTime(completedAtNs)}`)).toBeVisible();
   expect(screen.getByText(/does not guarantee that a file will fit/)).toBeVisible();
 });
 

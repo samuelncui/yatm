@@ -111,6 +111,10 @@ export type ArchiveVolume = ReturnType<typeof useArchiveVolume>;
 export const ArchiveVolumeFields = ({ volume, submitting }: { volume: ArchiveVolume; submitting: boolean }) => {
   const { inspection } = volume;
   const { registered, format } = volume;
+  // Inspect falls back to the current identity for defaultName; FORMAT gives the record a new identity, so only a real suggestion is shown there.
+  const identity = inspection.reply?.identity ?? "";
+  const suggested = inspection.reply?.defaultName && inspection.reply.defaultName !== identity ? inspection.reply.defaultName : "";
+  const namePlaceholder = suggested || (format ? t`The Volume's new identity` : identity || t`The Volume's identity`);
   return (
     <>
       <TapeDeviceChoice
@@ -153,10 +157,9 @@ export const ArchiveVolumeFields = ({ volume, submitting }: { volume: ArchiveVol
               margin="normal"
               fullWidth
               label={t`Name`}
-              placeholder={inspection.reply?.identity}
+              placeholder={namePlaceholder}
               value={volume.name}
               disabled={submitting}
-              helperText={format ? t`Empty names the Volume after its new identity.` : t`Empty names the Volume after its identity.`}
               onChange={(event) => volume.setName(event.target.value)}
             />
           )}

@@ -156,7 +156,7 @@ it("keeps the file tabs fixed and loads versions and their copies when opened", 
   expect(await screen.findByRole("region", { name: "Archived copies" })).toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Restore this version" })).not.toBeInTheDocument();
   expect(versions).toHaveBeenCalledWith({ fileId: 7n, afterId: 0n, limit: 20 }, expect.objectContaining({ abort: expect.any(AbortSignal) }));
-  expect(screen.getAllByText("Permission")).toHaveLength(2);
+  expect(screen.getAllByText("Permission")).toHaveLength(1);
   await waitFor(() => expect(copies).toHaveBeenCalledWith({ signature: saved.signature, afterId: 0n, limit: 20 }));
   expect(copies).toHaveBeenCalledOnce();
   await userEvent.click(screen.getByRole("tab", { name: "Overview" }));
@@ -474,8 +474,9 @@ it("shows copy availability and Restore guidance without a file-byte Open link",
   copies.mockReturnValue(call({ positions: [Position.create({ id: 1n, mediaId: 3n, health: PositionHealth.HEALTHY })], hasMore: false }));
   media.mockReturnValue(call({ media: [Media.create({ id: 3n, kind: MediaKind.VOLUME, capabilities: { read: MediaAccess.CONCURRENT_RANDOM } })] }));
   render(<ContentCopies signature={new Uint8Array([1])} versionID={2n} />);
-  await userEvent.click(await screen.findByRole("button", { name: /Volume · Not connected · Healthy/ }));
-  expect(await screen.findByText("Connect this volume to restore")).toBeInTheDocument();
+  await userEvent.click(await screen.findByRole("button", { name: /Volume/ }));
+  expect(screen.queryByText("Connect this volume to restore")).not.toBeInTheDocument();
+  expect(await screen.findByText("Storage path")).toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Open copy" })).not.toBeInTheDocument();
   expect(screen.getByTestId("ExpandMoreRoundedIcon")).toBeInTheDocument();
 });

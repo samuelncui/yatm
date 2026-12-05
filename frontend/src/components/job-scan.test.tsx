@@ -79,11 +79,11 @@ describe("Media Scan", () => {
     expect(Number(bar.getAttribute("aria-valuenow"))).toBe(0);
     expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Apply result" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Delete Job" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
 
     page.rerender(<ScanCard job={Job.create({ ...active, phase: JobPhase.UNSPECIFIED })} />);
     expect(await screen.findByRole("button", { name: "Apply result" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Delete Job" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Delete" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
   });
 
@@ -124,7 +124,8 @@ describe("Media Scan", () => {
     expect(screen.queryByRole("button", { name: /Apply/ })).not.toBeInTheDocument();
     await userEvent.click(await screen.findByRole("button", { name: "Results" }));
     expect(await screen.findByText("added.txt")).toBeInTheDocument();
-    expect(screen.getByText((text) => text.includes(new Date("2023-11-14T22:13:20.123Z").toLocaleString()))).toBeInTheDocument();
+    expect(screen.getByText("added")).toBeInTheDocument();
+    expect(screen.queryByText(/Not checked|Check passed/)).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Coverage" })).not.toBeInTheDocument();
     expect(listEntries).toHaveBeenCalledWith(
       { id: 30n, limit: 200, cursor: "", order: JobResultOrder.ASCENDING, includeTotal: true },
@@ -216,9 +217,10 @@ describe("Media Scan", () => {
           ScanEntry.create({ id: 3n, path: "moved.jpg", change: ScanChange.MOVED, finding: ScanFinding.MATCH }),
           ScanEntry.create({ id: 4n, path: "touched.jpg", change: ScanChange.UNCHANGED, finding: ScanFinding.MATCH }),
           ScanEntry.create({ id: 5n, path: "other.jpg", finding: ScanFinding.UNVERIFIABLE }),
+          ScanEntry.create({ id: 6n, path: "trusted.jpg", change: ScanChange.UNCHANGED, finding: ScanFinding.NOT_CHECKED }),
         ],
         hasMore: false,
-        totalEntryCount: 5n,
+        totalEntryCount: 6n,
       }),
     );
     render(<ScanCard job={Job.create({ id: 34n, kind: JobKind.SCAN, status: JobStatus.COMPLETED })} />);
@@ -231,8 +233,9 @@ describe("Media Scan", () => {
     expect(await screen.findByText("damaged.jpg")).toBeInTheDocument();
     expect(screen.getByText("unchanged · Likely damage")).toBeInTheDocument();
     expect(screen.getByText("Missing", { selector: "span" })).toBeInTheDocument();
-    expect(screen.getByText("moved · Check passed")).toBeInTheDocument();
-    expect(screen.getByText("unchanged · Check passed")).toBeInTheDocument();
+    expect(screen.getByText("moved")).toBeInTheDocument();
+    expect(screen.getByText("unchanged")).toBeInTheDocument();
+    expect(screen.getByText("unchanged · Not checked")).toBeInTheDocument();
     expect(screen.getByText("Content not compared", { selector: "p" })).toBeInTheDocument();
   });
   it("tells that the read stopped early and labels the entries it did not reach", async () => {

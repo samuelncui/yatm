@@ -316,11 +316,7 @@ export const ScanForm = ({ initial }: { initial: InitialScan }) => {
               )}
             </>
           )}
-          {target.kind === "device" ? (
-            <Typography variant="body2" color="text.secondary">
-              {t`The Scan reads the medium and compares it with the Library. Nothing changes until you review the result and apply it.`}
-            </Typography>
-          ) : (
+          {target.kind !== "device" && (
             <TextField
               select
               label={t`Results`}
@@ -359,11 +355,7 @@ export const ScanForm = ({ initial }: { initial: InitialScan }) => {
               .filter(Boolean)
               .join(" · ")}
           >
-            {complete ? (
-              <Typography variant="body2" color="text.secondary">
-                {t`Tapes and Discs keep no signature cache, so the Scan reads and checks every file.`}
-              </Typography>
-            ) : (
+            {!complete && (
               <TextField
                 select
                 label={t`Signatures`}
@@ -387,7 +379,7 @@ export const ScanForm = ({ initial }: { initial: InitialScan }) => {
               label={t`Write signature cache`}
             />
             <Typography variant="body2" color="text.secondary">
-              {t`Stores each read file's signature in an extended attribute so later reads can reuse it. File content is unchanged.`}
+              {t`Writes an extended attribute; file content is unchanged.`}
             </Typography>
           </SettingsSection>
           {!complete && options.signaturePolicy === ScanSignaturePolicy.KNOWN_ONLY && options.previewPolicy !== PreviewPolicy.NONE && (

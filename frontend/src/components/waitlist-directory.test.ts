@@ -96,6 +96,19 @@ describe("waitlist directory reads", () => {
     expect(filesPage).toHaveBeenCalledTimes(2);
     expect(result.current.entries.map((entry) => entry.fileID)).toEqual(["8", "9"]);
   });
+  it("shows resolved versions batch by batch while later batches are pending", async () => {
+    const files = Array.from({ length: 101 }, (_, index) => ({ id: String(index + 1), libraryFileID: BigInt(index + 1), name: `f${index}` }));
+    filesPage.mockResolvedValue({ files, scope: FileScope.SAVED, nextCursor: "" });
+    let finish!: (value: SelectionInspectionResult) => void;
+    inspect
+      .mockReturnValueOnce({ response: Promise.resolve(SelectionInspectionResult.create({ resolvedVersions: [{ fileId: 1n }] })) })
+      .mockReturnValueOnce({ response: new Promise((resolve) => (finish = resolve)) });
+    const { result } = renderHook(() => useWaitlistDirectory(folder(1n), true));
+    await waitFor(() => expect(result.current.resolutions.map((value) => value.fileId)).toEqual([1n]));
+    expect(inspect).toHaveBeenCalledTimes(2);
+    await act(async () => finish(SelectionInspectionResult.create({ resolvedVersions: [{ fileId: 101n }] })));
+    expect(result.current.resolutions.map((value) => value.fileId)).toEqual([1n, 101n]);
+  });
   it("rejects late pages after directory navigation", async () => {
     let finish!: (value: ReturnType<typeof page>) => void;
     filesPage

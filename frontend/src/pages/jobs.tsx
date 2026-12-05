@@ -103,7 +103,7 @@ const FocusedJob = ({ id }: { id: bigint }) => {
     <RefreshContext.Provider value={refresh}>
       <Box className="browser-box jobs-page focused-job-page">
         <Box sx={{ pb: 2.5 }}>
-          <PageHeading title={t`${kindName} details`} description={job ? t`Created ${createdTime}` : error ? undefined : t`Loading your job…`} />
+          <PageHeading title={t`${kindName} details`} description={job ? t`Created ${createdTime}` : undefined} />
         </Box>
         {error && (
           <Feedback severity="error" action={<Button onClick={() => void refresh()}>{t`Retry`}</Button>}>

@@ -6,7 +6,7 @@ Jobs is described in [Devices and Tape operations](devices.md).
 
 ## Archive and Restore
 
-Archive and Scan with Preview accept Library selections or live Location entries without prior content analysis. Accumulate Archive files/directories across folders in the Chonky waitlist. A Library File without an original association has no Add to Archive action; a directory can be added without checking its descendants. For Library selections, the estimate counts only Files with original associations and reports skipped Files separately; live Location selections count their observed ordinary files. Preparation skips those same Files and requires at least one eligible regular File. Expansion is bounded, overlap is deduplicated, and unknown sizes are reported separately. Archive preparation establishes File identities and freezes Library-relative archive targets without reading file content; the copy to Media reads each file once and records its content. Physical selection does not imply mirrored archive paths.
+Archive and Scan with Preview accept Library selections or live Location entries without prior content analysis. Accumulate Archive files/directories across folders in the Chonky waitlist. A Library File without an original association has no Add to Archive action; a directory can be added without checking its descendants. The dialog requests no estimate; creation submits directly and the Job's preparation reports its counts. For Library selections, preparation skips Files without original associations and counts the rest; live Location selections count their observed ordinary files. Preparation requires at least one eligible regular File. Expansion is bounded, overlap is deduplicated, and unknown sizes are reported separately by the Job. Archive preparation establishes File identities and freezes Library-relative archive targets without reading file content; the copy to Media reads each file once and records its content. Physical selection does not imply mirrored archive paths.
 
     yatm-cli archive create --location 2:photos --location 3:reports
     yatm-cli archive create --file-id 42 --file-id 43
@@ -50,10 +50,10 @@ to choose explicit content. Custom versions remain selected when the global time
 changes; **Apply current policy to all** returns them to automatic selection.
 
 A file with no saved version, such as one an Archive never finished writing, is left out
-of the Restore: the dialog shows how many are left out and the Job log names each one.
+of the Restore: the Job log names each one.
 Files without a matching dated version remain in the waitlist. Change the cutoff,
-choose an explicit version, remove the entry, or explicitly skip unmatched entries
-before preparing. A version with no usable copy remains an error; skipping a date
+choose an explicit version, remove the entry, or tick **Skip items with no version matching this policy** (it needs a date)
+before creating; without it, preparation fails and the Job card names the cause. A version with no usable copy remains an error; skipping a date
 mismatch never substitutes newer content or bypasses a copy failure. Selecting a
 date chooses recorded file content, not a historical directory snapshot. Older
 metadata may retain only first/last archive dates, not every intermediate save.

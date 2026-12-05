@@ -64,7 +64,7 @@ describe("Routed Location settings", () => {
     await screen.findByText("Available");
     get.mockImplementation(() => ({ response: Promise.reject(new Error("Connection lost")) }));
     await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
-    expect(await screen.findByText("Last check · Refresh failed")).toBeInTheDocument();
+    expect(await screen.findByText("Refresh failed")).toBeInTheDocument();
     expect(screen.getByText("Available")).toBeInTheDocument();
     expect(screen.queryByText("Not checked")).not.toBeInTheDocument();
   });

@@ -118,12 +118,8 @@ it("starts a Scan of a Disc drive without a result or signature policy, keeping 
   expect(screen.getByRole("combobox", { name: "Source" })).toHaveTextContent("Device");
   expect(screen.getByRole("combobox", { name: "Device" })).toHaveTextContent("/dev/sr0");
   expect(screen.queryByRole("combobox", { name: "Results" })).not.toBeInTheDocument();
-  expect(
-    screen.getByText("The Scan reads the medium and compares it with the Library. Nothing changes until you review the result and apply it."),
-  ).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: /Advanced/ }));
   expect(screen.queryByRole("combobox", { name: "Signatures" })).not.toBeInTheDocument();
-  expect(screen.getByText("Tapes and Discs keep no signature cache, so the Scan reads and checks every file.")).toBeVisible();
   await userEvent.click(start);
   await screen.findByText("Created Job 43");
   const spec = create.mock.calls[0][0].spec;

@@ -1,7 +1,6 @@
 import { t } from "@lingui/core/macro";
 import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
-import DialogContentText from "@mui/material/DialogContentText";
 import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
 
@@ -13,6 +12,7 @@ import { tapeEncryption } from "@/components/media-inspector";
 import { SettingsSection } from "@/components/settings-page";
 import { DeviceInspectionResult, TapeDeviceChoice } from "@/components/tape-device-choice";
 import { isWritableTapeFormat, ltfsUnsupported, ltfsUnsupportedReason, tapeFormatOf, tapeProfileOf, tapeTarOf } from "@/components/tape-format";
+import { formatFilesize } from "@/tools";
 import { TarFormatFields } from "@/components/tar-format";
 import type { ArchiveTape } from "@/components/use-archive-tape";
 
@@ -24,7 +24,6 @@ export const ArchiveTapeFields = ({ tape, submitting }: { tape: ArchiveTape; sub
   const format = form.format;
   return (
     <>
-      <DialogContentText>{t`Load the Tape and select its drive.`}</DialogContentText>
       <TapeDeviceChoice
         devices={tape.devices}
         loading={tape.devicesLoading}
@@ -73,7 +72,7 @@ export const ArchiveTapeFields = ({ tape, submitting }: { tape: ArchiveTape; sub
           {tar && tape.deviceReport?.reason !== DeviceReason.UNSPECIFIED && tape.deviceReport && (
             <Alert severity="warning">{tape.deviceReport.detail || t`Device compatibility is unavailable.`}</Alert>
           )}
-          {tar && tape.writeDetail && <Feedback severity="error">{tape.writeDetail}</Feedback>}
+          {tar && tape.writeDetail && <Feedback severity="warning">{tape.writeDetail}</Feedback>}
           <TapeProfileNotes tape={tape} />
           {tape.formatMode && <FormatFields tape={tape} submitting={submitting} />}
           <ArchiveCompressionSection value={form.compression} disabled={submitting} onChange={tape.changeCompression} />
@@ -116,29 +115,18 @@ const TapeBarcodeFields = ({ tape, submitting }: { tape: ArchiveTape; submitting
   );
 };
 
-/** The recorded profile APPEND keeps, and how encryption is handled. */
+/** The recorded profile APPEND keeps. */
 const TapeProfileNotes = ({ tape }: { tape: ArchiveTape }) => {
   const { existing } = tape;
-  const existingProfile = tapeProfileOf(existing);
-  const existingTar = tapeTarOf(existingProfile);
+  const existingTar = tapeTarOf(tapeProfileOf(existing));
   const appendFormat = existing ? tapeFormatOf(existing) : "";
-  const recordBytes = String(existingTar?.recordBytes);
   const encryption = existing ? String(tapeEncryption(existing)) : "";
+  const recordSize = existingTar?.recordBytes ? formatFilesize(existingTar.recordBytes) : "";
+  if (tape.form.mode !== ArchiveWriteMode.APPEND || !existing) return null;
   return (
-    <>
-      {tape.form.mode === ArchiveWriteMode.APPEND && existing && (
-        <Alert severity="info">
-          {[t`APPEND uses ${appendFormat} and its immutable cartridge profile.`, existingTar && t`Records ${recordBytes} bytes.`, t`Encryption: ${encryption}.`]
-            .filter(Boolean)
-            .join(" ")}
-        </Alert>
-      )}
-      <Alert severity="info">
-        {existingProfile
-          ? t`Encryption is handled by the configured Encrypt script.`
-          : t`Encryption is handled by the configured Encrypt script. A new key is generated for FORMAT.`}
-      </Alert>
-    </>
+    <Alert severity="info">
+      {[t`APPEND uses ${appendFormat}.`, recordSize && t`Records ${recordSize}.`, t`Encryption: ${encryption}.`].filter(Boolean).join(" ")}
+    </Alert>
   );
 };
 
@@ -159,13 +147,14 @@ const FormatFields = ({ tape, submitting }: { tape: ArchiveTape; submitting: boo
         <Feedback severity="error">{t`This barcode is registered. Choose APPEND, or delete its Media metadata explicitly before FORMAT.`}</Feedback>
       )}
       <Alert severity="warning">{t`FORMAT erases the Tape. Confirm its barcode before starting.`}</Alert>
+      {!tape.existing && <Alert severity="info">{t`A new key is generated for FORMAT.`}</Alert>}
       <TextField
         margin="normal"
         label={t`Tape Name`}
+        placeholder={tape.defaultName}
         fullWidth
         value={tape.form.name}
         disabled={submitting}
-        helperText={t`Empty uses the Tape's barcode.`}
         onChange={(event) => tape.changeName(event.target.value)}
       />
       <TextField

@@ -54,7 +54,7 @@ export const JobSettingsBrowser = () => {
               <Grid size={{ xs: 12, sm: 6, lg: 4 }}>
                 <SettingsNumberField
                   label={t`Manifest batch (items)`}
-                  helperText={t`Items per manifest page. Does not change the full selection used for Tape planning.`}
+                  helperText={t`Items per manifest page.`}
                   value={execution.readBatch}
                   disabled={loading || saving}
                   onChange={(readBatch) => changeExecution({ readBatch })}
@@ -63,7 +63,7 @@ export const JobSettingsBrowser = () => {
               <Grid size={{ xs: 12, sm: 6, lg: 4 }}>
                 <SettingsNumberField
                   label={t`Queued read items`}
-                  helperText={t`Maximum queued reads. Larger queues can use more memory.`}
+                  helperText={t`Maximum queued reads.`}
                   disabled={loading || saving}
                   value={execution.readBufferMax}
                   max={1000000}
@@ -73,7 +73,7 @@ export const JobSettingsBrowser = () => {
               <Grid size={{ xs: 12, sm: 6, lg: 4 }}>
                 <SettingsNumberField
                   label={t`Queued results`}
-                  helperText={t`Maximum completed results waiting to be recorded; this is not a Tape byte buffer.`}
+                  helperText={t`Maximum results waiting to be recorded.`}
                   disabled={loading || saving}
                   value={execution.writeBufferMax}
                   max={1000000}
@@ -83,7 +83,7 @@ export const JobSettingsBrowser = () => {
               <Grid size={{ xs: 12, sm: 6, lg: 4 }}>
                 <SettingsNumberField
                   label={t`Results per update`}
-                  helperText={validation || t`Maximum results in one update. Larger batches can delay progress reporting.`}
+                  helperText={validation || t`Maximum results in one update.`}
                   error={!!validation}
                   disabled={loading || saving}
                   value={execution.writeBatchSize}
@@ -93,7 +93,7 @@ export const JobSettingsBrowser = () => {
               <Grid size={{ xs: 12, sm: 6, lg: 4 }}>
                 <SettingsNumberField
                   label={t`Result flush interval (ms)`}
-                  helperText={t`Maximum wait before a result update, in milliseconds.`}
+                  helperText={t`Maximum wait before an update, in milliseconds.`}
                   disabled={loading || saving}
                   value={execution.flushIntervalMs}
                   min={100}

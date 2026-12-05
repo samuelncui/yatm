@@ -52,7 +52,7 @@ it("keeps one Settings shell from the cold route chunk through the first Setting
   get.mockReturnValueOnce({ response: new Promise((resolve) => (finishRead = resolve)) });
   open();
   const heading = screen.getByRole("heading", { name: "Jobs" });
-  expect(screen.getByText(/next attempt starts/)).toBeVisible();
+  expect(heading).toBeVisible();
   expect(screen.getAllByRole("progressbar")).toHaveLength(1);
   expect(screen.getByRole("progressbar", { name: "Loading settings" })).toBeVisible();
   expect(jobsTab()).toHaveAttribute("aria-selected", "true");

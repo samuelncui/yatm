@@ -19,9 +19,9 @@ import { useBeforeUnload, useBlocker } from "react-router";
  * A whole Settings surface: its heading and the settings it holds across the available width.
  * Surfaces compose sections; none of them brings its own frame.
  */
-export const SettingsPage = ({ title, description, children }: { title: string; description?: ReactNode; children: ReactNode }) => (
+export const SettingsPage = ({ title, children }: { title: string; children: ReactNode }) => (
   <Stack useFlexGap spacing={2} sx={{ width: "100%", height: "100%", minHeight: 0, p: 3, overflowY: "auto", textAlign: "left" }}>
-    <PageHeading title={title} description={description} />
+    <PageHeading title={title} />
     {children}
   </Stack>
 );
@@ -77,19 +77,7 @@ export const SettingsSection = ({
 };
 
 /** The page-level commit controls shared by editable Settings pages. */
-export const SettingsActions = ({
-  dirty,
-  loading,
-  saving,
-  onCancel,
-  children,
-}: {
-  dirty: boolean;
-  loading: boolean;
-  saving: boolean;
-  onCancel: () => void;
-  children?: ReactNode;
-}) => (
+export const SettingsActions = ({ dirty, loading, saving, onCancel }: { dirty: boolean; loading: boolean; saving: boolean; onCancel: () => void }) => (
   <ActionRow>
     <Button variant="contained" type="submit" disabled={!dirty || saving || loading}>
       {saving ? t`Saving…` : t`Save`}
@@ -97,7 +85,6 @@ export const SettingsActions = ({
     <Button disabled={!dirty || saving || loading} onClick={onCancel}>
       {t`Cancel`}
     </Button>
-    {children}
   </ActionRow>
 );
 
@@ -105,8 +92,8 @@ export const SettingsActions = ({
 export const SettingsLoading = ({ loading }: { loading: boolean }) => (loading ? <LinearProgress aria-label={t`Loading settings`} /> : null);
 
 /** Keep the page frame in place while its editor code and then its values load. */
-export const SettingsEditorPage = ({ title, description, children }: { title: string; description: string; children: ReactNode }) => (
-  <SettingsPage title={title} description={description}>
+export const SettingsEditorPage = ({ title, children }: { title: string; children: ReactNode }) => (
+  <SettingsPage title={title}>
     <Suspense fallback={<SettingsLoading loading />}>{children}</Suspense>
   </SettingsPage>
 );

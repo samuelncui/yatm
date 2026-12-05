@@ -1,8 +1,6 @@
 import { i18n, type MessageDescriptor } from "@lingui/core";
 import { msg, t } from "@lingui/core/macro";
 import { Feedback } from "@/components/feedback";
-import { formattingLocale } from "@/i18n/locale";
-import { dateFromNs } from "@/tools/time";
 import { useCallback, useMemo, useState } from "react";
 import { scanJobCli } from "@/api";
 import { Job, JobStatus, GetScanJobProgressResponse, MediaKind, ScanFinding, ScanPreviewOutcome, ScanChange, ScanEntry } from "@/entity";
@@ -47,7 +45,7 @@ export const ScanCard = ({ job }: { job: Job }) => {
       buttons={
         <>
           {running && <CancelJobButton jobID={job.id} />}
-          {waiting && <ScanApplyDialog jobID={job.id} scan={scan} />}
+          {waiting && <ScanApplyDialog jobID={job.id} scan={scan} targetName={job.targetName} />}
           <JobResultsDialog jobId={job.id} title={t`Scan results`} view={resultView} />
         </>
       }
@@ -112,12 +110,16 @@ const changeLabels: Record<ScanChange, MessageDescriptor> = {
 const scanEntryLabel = (entry: ScanEntry) => {
   const previewError = entry.previewError;
   const notRead = entry.change === ScanChange.UNSPECIFIED && entry.finding === ScanFinding.NOT_CHECKED;
+  // A passed check, or no check on a newly added entry, is the normal outcome and goes unsaid.
+  const normal = entry.finding === ScanFinding.MATCH || (entry.finding === ScanFinding.NOT_CHECKED && entry.change === ScanChange.ADDED && !entry.detail);
+  // An entry that is not new and was not checked says so, so a trusted-by-cache copy differs from a verified one.
+  const unchecked = entry.finding === ScanFinding.NOT_CHECKED && entry.change !== ScanChange.ADDED && entry.change !== ScanChange.UNSPECIFIED;
   return [
     notRead ? t`Not read` : "",
     entry.change !== ScanChange.UNSPECIFIED ? i18n._(changeLabels[entry.change]) : "",
-    entry.finding !== ScanFinding.NOT_CHECKED && entry.finding !== ScanFinding.UNSPECIFIED ? i18n._(findingLabels[entry.finding]) : "",
-    entry.checkedAtNs ? dateFromNs(entry.checkedAtNs)?.toLocaleString(formattingLocale()) : "",
-    entry.preview === ScanPreviewOutcome.READY ? t`Preview ready` : "",
+    unchecked || (entry.finding !== ScanFinding.NOT_CHECKED && entry.finding !== ScanFinding.UNSPECIFIED && !normal)
+      ? i18n._(findingLabels[entry.finding])
+      : "",
     entry.preview === ScanPreviewOutcome.FAILED ? t`Preview failed: ${previewError}` : "",
     entry.preview === ScanPreviewOutcome.SKIPPED ? t`Preview skipped` : "",
     entry.detail,

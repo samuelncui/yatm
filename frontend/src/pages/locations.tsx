@@ -63,7 +63,7 @@ const LocationList = () => {
     };
   }, [locations]);
   return (
-    <SettingsPage title={t`Locations`} description={t`Directories YATM may read originals from and write Restore output to.`}>
+    <SettingsPage title={t`Locations`}>
       <SettingsLoading loading={catalogLoading} />
       {error && <Feedback severity="error">{error}</Feedback>}
       <Card>
@@ -72,7 +72,6 @@ const LocationList = () => {
             <TableHead>
               <TableRow>
                 <TableCell>{t`Name / directory`}</TableCell>
-                <TableCell>{t`Restore preference`}</TableCell>
                 <TableCell>{t`Access`}</TableCell>
               </TableRow>
             </TableHead>
@@ -85,18 +84,18 @@ const LocationList = () => {
                   <TableRow key={String(location.id)} hover>
                     <TableCell>
                       <Link to={String(location.id)}>{location.name}</Link>
+                      {location.restoreTarget && <Chip size="small" label={t`Preferred`} sx={{ ml: 1 }} />}
                       <Typography variant="caption" color="text.secondary" component="div">
                         <code>{location.rootPath}</code>
                       </Typography>
                     </TableCell>
-                    <TableCell>{location.restoreTarget ? t`Preferred` : "—"}</TableCell>
                     <TableCell>
                       <span title={accessError || observation?.error || (observation ? contentTime(observation.checkedAtNs || undefined) : "")}>
                         {!observation ? (accessError ? t`Check failed` : t`Not checked`) : observation.accessible ? t`Available` : t`Unavailable`}
                       </span>
                       {observation && accessError && (
                         <Typography variant="caption" color="text.secondary" component="div" title={accessError}>
-                          {t`Last check · Refresh failed`}
+                          {t`Refresh failed`}
                         </Typography>
                       )}
                     </TableCell>
@@ -109,7 +108,7 @@ const LocationList = () => {
       </Card>
       {!loading && !error && !locations.length && (
         <Typography variant="body2" color="text.secondary">
-          {t`Add an original directory or a restore destination.`}
+          {t`No locations.`}
         </Typography>
       )}
       <ActionRow>
@@ -128,7 +127,7 @@ const NewLocation = () => {
   const store = useAppStore();
   const navigate = useNavigate();
   return (
-    <SettingsPage title={t`Add location`} description={t`Register a directory YATM may read originals from.`}>
+    <SettingsPage title={t`Add location`}>
       <LocationForm
         onCancel={() => navigate("/settings/locations")}
         onSaved={(location) => {

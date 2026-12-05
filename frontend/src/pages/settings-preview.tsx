@@ -158,12 +158,7 @@ export const PreviewSettingsBrowser = () => {
                 </Grid>
               </Grid>
             </SettingsSection>
-            <SettingsSection
-              title={t`Supported formats`}
-              collapsible
-              hasError={!!generation.error}
-              description={t`Capabilities of the saved Preview executable.`}
-            >
+            <SettingsSection title={t`Supported formats`} collapsible hasError={!!generation.error}>
               <Stack useFlexGap spacing={1}>
                 {generation.capabilities && (
                   <>

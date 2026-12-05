@@ -274,6 +274,18 @@ beforeEach(() => {
   state.locations.mockReturnValue(reply({ locations: [Location.create({ id: 1n, name: "Documents" })], hasMore: false }));
 });
 
+it("explains a member that is in its group only through a saved version", async () => {
+  const byVersion = fileRow(2n, 2n);
+  byVersion.member.evidence = [{ signature: new Uint8Array([1]), versionId: 7n }];
+  state.rows.mockReturnValue(reply({ rows: [header(), fileRow(1n, 1n), byVersion], totalRowCount: 503n }));
+  mount();
+  await find();
+  await screen.findByText("copy-2.txt");
+  const details = (name: string) => state.props!.files.find((file) => file?.name === name)?.details;
+  expect(details("copy-2.txt")).toContain("Matches saved version 7");
+  expect(details("copy-1.txt")).toHaveLength(1);
+});
+
 it("only exposes default actions that work with server-positioned rows", () => {
   mount();
   const disabled = new Set(state.props!.disableDefaultFileActions as string[]);

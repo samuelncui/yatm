@@ -82,7 +82,7 @@ export const ScanTapeReadFields = ({ value, disabled, onChange }: { value: TapeR
           value={value.key}
           disabled={disabled}
           error={!!error}
-          helperText={error || t`The profile.tape.encryption_key value from the Library export.`}
+          helperText={error || t`From the Tape's Media profile in your Library export.`}
           slotProps={{ htmlInput: { autoComplete: "off" } }}
           onChange={(event) => onChange({ ...value, key: event.target.value })}
         />

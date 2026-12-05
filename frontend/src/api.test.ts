@@ -20,6 +20,8 @@ describe("convertMedia", () => {
       kind: MediaKind.VOLUME,
       identity: "11111111-1111-1111-1111-111111111111",
       name: "Offline Disk",
+      capacityBytes: 1000n,
+      writtenBytes: 400n,
       capabilities: { read: MediaAccess.CONCURRENT_RANDOM, write: MediaAccess.SEQUENTIAL },
       profile: { kind: { oneofKind: "volume", volume: { sequentialWrite: true } } },
     });
@@ -32,9 +34,9 @@ describe("convertMedia", () => {
     });
 
     expect(convertMedia([volume])[0]?.name).toBe("Offline Disk");
-    expect(convertMedia([volume])[0]?.details).toContain("HM-SMR · concurrent random read · sequential write · Restore required");
+    expect(convertMedia([volume])[0]?.details).toContain("HM-SMR · 600 B available");
     expect(convertMedia([tape])[0]?.name).toBe("ABC001");
-    expect(convertMedia([tape])[0]?.details).toContain("Tape · sequential read · sequential write · Restore required");
+    expect(convertMedia([tape])[0]?.details).toContain("Tape");
 
     const disc = Media.create({
       id: 3n,
@@ -43,7 +45,12 @@ describe("convertMedia", () => {
       capabilities: { read: MediaAccess.RANDOM, write: MediaAccess.SEQUENTIAL },
       profile: { kind: { oneofKind: "disc", disc: {} }, label: "PHOTOS" },
     });
-    expect(convertMedia([disc])[0]?.details).toContain("Disc · random read · sequential write · Restore required");
+    expect(convertMedia([disc])[0]?.details).toContain("Disc");
+
+    // A burned Disc keeps the blank disc's capacity but has no space left to offer.
+    const sized = (kind: MediaKind) => Media.create({ id: 4n, kind, identity: "x", capacityBytes: 1000n, writtenBytes: 400n });
+    expect(convertMedia([sized(MediaKind.TAPE)])[0]?.details).toContain("Tape · 600 B available");
+    expect(convertMedia([sized(MediaKind.DISC)])[0]?.details).toEqual(["Disc"]);
   });
 });
 

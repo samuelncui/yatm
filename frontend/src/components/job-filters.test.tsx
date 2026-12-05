@@ -17,7 +17,7 @@ function FilterPage() {
 }
 
 describe("Jobs filters", () => {
-  it("filters by Job type only and clears the filter", async () => {
+  it("filters by Job type only and clears it with All types", async () => {
     render(
       <MemoryRouter initialEntries={["/jobs"]}>
         <FilterPage />
@@ -27,7 +27,8 @@ describe("Jobs filters", () => {
     await userEvent.click(screen.getByRole("combobox", { name: "Job type" }));
     await userEvent.click(await screen.findByRole("option", { name: "Archive" }));
     expect(screen.getByLabelText("Query")).toHaveTextContent(`?kind=${JobKind.ARCHIVE}`);
-    await userEvent.click(screen.getByRole("button", { name: "Clear" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Job type" }));
+    await userEvent.click(await screen.findByRole("option", { name: "All types" }));
     expect(screen.getByLabelText("Query")).toBeEmptyDOMElement();
   });
 

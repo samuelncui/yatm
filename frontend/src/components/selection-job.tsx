@@ -2,7 +2,7 @@ import { t } from "@lingui/core/macro";
 import { FileBrowser } from "@/components/file-browser";
 import { SettingsSection } from "@/components/settings-page";
 import { Feedback } from "@/components/feedback";
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Stack, TextField } from "@mui/material";
 import {
@@ -25,10 +25,8 @@ import {
   EntryKind,
   PreviewPolicy,
   RestoreJobSpec,
-  EstimateRestoreJobRequest,
   type CreateArchiveJobRequest,
   type CreateRestoreJobRequest,
-  type SelectionInspectionResult,
 } from "@/entity";
 import { RefreshListAction } from "@/actions";
 import { useFileBrowser } from "@/components/use-file-browser";
@@ -39,7 +37,7 @@ import { ToobarInfo } from "@/components/toolbarInfo";
 import { SelectionWaitlist, waitlistRootID } from "@/components/selection-waitlist";
 import { canAddFileToSelection, loadRestoreVersionEntry, selectionEntriesForFiles, type SelectionEntry as Entry } from "@/components/selection-waitlist-state";
 import { followRestorePolicy, restoreCutoff, type RestorePolicy } from "@/components/restore-version-policy";
-import { errorMessage, formatFilesize, runUIAction } from "@/tools";
+import { errorMessage, runUIAction } from "@/tools";
 import { libraryDirectoryReference } from "@/components/files-browser";
 
 import { useSelections } from "@/state/react";
@@ -95,10 +93,6 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
   const [skipConsent, setSkipConsent] = useState(initial?.kind === "restore" && initial.request.spec?.skipUnmatchedVersions ? consentKey : "");
   const cutoff = restoreCutoff(versionPolicy);
   const validPolicy = kind !== "restore" || versionPolicy.mode === "latest" || cutoff !== undefined;
-  const [review, setReview] = useState<{ key: string; result: SelectionInspectionResult }>();
-  const [estimating, setEstimating] = useState(false);
-  const [estimateError, setEstimateError] = useState("");
-  const [estimateAttempt, setEstimateAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [configuring, setConfiguring] = useState(false);
   const creationTitleID = useId();
@@ -238,7 +232,7 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
     setBusy(true);
     setError("");
     try {
-      const selections = summary.selections;
+      const selections = entries.flatMap((entry) => (entry.selection ? [entry.selection] : []));
       const reply =
         kind === "archive"
           ? await archiveJobCli.create({
@@ -270,63 +264,15 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
       submitting.current = false;
     }
   };
-  const inspection = useMemo(
-    () =>
-      EstimateRestoreJobRequest.create({
-        selections: entries.flatMap((entry) => (entry.selection ? [entry.selection] : [])),
-        fileVersionIds: entries.flatMap((entry) => (entry.version ? [entry.version.id] : entry.versionID ? [BigInt(entry.versionID)] : [])),
-        destination: kind === "restore" && destinationID ? { locationId: BigInt(destinationID), path: destinationPath } : undefined,
-        allowDamagedCopies,
-        versionPolicy: kind === "restore" ? { beforeAtNs: cutoff } : undefined,
-        skipUnmatchedVersions,
-      }),
-    [entries, kind, destinationID, destinationPath, allowDamagedCopies, cutoff, skipUnmatchedVersions],
-  );
-  const inspectionKey = `${JSON.stringify(inspection, (_, value) => (typeof value === "bigint" ? value.toString() : value))}|${targetMediaCount ?? ""}`;
-  const summary = validPolicy && validTarget && review?.key === inspectionKey ? review.result : undefined;
-  useEffect(() => {
-    if (!entries.length || !validPolicy || !validTarget || unavailable) return;
-    let active = true;
-    const timer = setTimeout(() => {
-      setEstimating(true);
-      setEstimateError("");
-      void (kind === "restore" ? restoreJobCli.estimate(inspection) : archiveJobCli.estimate({ selections: inspection.selections, targetMediaCount })).response
-        .then((response) => {
-          if (!response.result) throw new Error(t`Selection estimate is missing`);
-          if (active) setReview({ key: inspectionKey, result: response.result });
-        })
-        .catch((error) => {
-          if (active) setEstimateError(errorMessage(error, t`Could not estimate selection`));
-        })
-        .finally(() => {
-          if (active) setEstimating(false);
-        });
-    }, 350);
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [inspection, inspectionKey, estimateAttempt, entries.length, validPolicy, validTarget, targetMediaCount, kind, unavailable]);
   const canCreate =
     validPolicy &&
     validTarget &&
+    entries.length > 0 &&
     (kind !== "archive" || (validPreview && (previewPolicy === PreviewPolicy.NONE || generation.available))) &&
     !unavailable &&
-    !estimating &&
-    !!summary &&
-    summary.fileCount > 0n &&
     !busy &&
-    (kind !== "restore" || (summary.missingCopyCount === 0n && (summary.unmatchedVersionCount === 0n || skipUnmatchedVersions) && !!destinationID));
+    (kind !== "restore" || !!destinationID);
   const canAdd = (file: FileData | null) => canAddFileToSelection(kind, file);
-  const fileCount = Number(summary?.fileCount ?? 0n);
-  const totalSize = formatFilesize(Number(summary?.totalBytes ?? 0n));
-  const unknownSizes = Number(summary?.unknownSizeFileCount ?? 0n);
-  const unmatchedCount = Number(summary?.unmatchedVersionCount ?? 0n);
-  const skippedCount = Number(summary?.skippedVersionCount ?? 0n);
-  const targetReachedCount = Number(summary?.skippedTargetReachedCount ?? 0n);
-  const missingOriginalCount = Number(summary?.missingOriginalCount ?? 0n);
-  const missingCopyCount = Number(summary?.missingCopyCount ?? 0n);
-  const ignoredCount = String(summary?.ignoredOutputCount ?? 0n);
   return (
     <Box className="browser-box selection-job-page">
       <div className="selection-job-workspace">
@@ -362,7 +308,6 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
             kind={kind}
             label={kindLabel(kind)}
             entries={entries}
-            resolutions={summary?.resolvedVersions}
             cutoff={cutoff}
             busy={busy}
             onClear={() => setEntries([])}
@@ -391,19 +336,6 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
         <DialogTitle id={creationTitleID}>{kindLabel(kind)}</DialogTitle>
         <DialogContent dividers>
           <Stack spacing={2}>
-            {summary && (
-              <strong>
-                {kind === "restore"
-                  ? fileCount === 1
-                    ? t`${fileCount} restore item`
-                    : t`${fileCount} restore items`
-                  : fileCount === 1
-                    ? t`${fileCount} file`
-                    : t`${fileCount} files`}
-                {" · "}
-                {unknownSizes > 0 ? t`${totalSize} known · ${unknownSizes} sizes unknown` : totalSize}
-              </strong>
-            )}
             {kind === "restore" ? (
               <>
                 <TextField
@@ -434,6 +366,17 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
                 )}
                 <RestoreDestinationPicker value={destination} onChange={chooseDestination} disabled={busy} last={lastRestore?.destination} />
                 {destinationError && <Feedback severity="error">{destinationError}</Feedback>}
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      checked={skipUnmatchedVersions}
+                      disabled={busy || cutoff === undefined}
+                      onChange={(_, checked) => setSkipConsent(checked ? consentKey : "")}
+                    />
+                  }
+                  label={t`Skip items with no version matching this policy`}
+                />
+                <span>{t`Without this, preparation fails when an item has no matching version. Requires a "Latest archive at or before" date.`}</span>
                 <SettingsSection
                   title={t`Advanced`}
                   collapsible
@@ -461,7 +404,7 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
                     }
                     label={t`Write signature cache onto Media`}
                   />
-                  <span>{t`Stores the signature of each file read from a Volume on that file. A Restore from a Tape or Disc leaves the Media unchanged.`}</span>
+                  <span>{t`Writes an extended attribute; file content is unchanged. A Restore from a Tape or Disc leaves the Media unchanged.`}</span>
                   <FormControlLabel
                     control={
                       <Checkbox
@@ -472,7 +415,7 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
                     }
                     label={t`Write signature cache onto restored files`}
                   />
-                  <span>{t`Stores each restored file's signature in an extended attribute so later reads can reuse it. File content is unchanged.`}</span>
+                  <span>{t`Writes an extended attribute; file content is unchanged.`}</span>
                 </SettingsSection>
                 {allowDamagedCopies && (
                   <Alert severity="warning">
@@ -504,7 +447,6 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
                       control={<Checkbox checked={force} disabled={busy} onChange={(_, checked) => setForce(checked)} />}
                       label={t`Recheck source hashes for previews`}
                     />
-                    <span>{t`Reads source files again to identify previews before copying. The Archive copy hashes content independently.`}</span>
                   </SettingsSection>
                 )}
                 <SettingsSection title={t`Advanced`} collapsible description={writeSignatureCache ? undefined : t`No signature cache`}>
@@ -512,73 +454,13 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
                     control={<Checkbox checked={writeSignatureCache} disabled={busy} onChange={(_, checked) => setWriteSignatureCache(checked)} />}
                     label={t`Write signature cache`}
                   />
-                  <span>{t`Stores each read original's signature in an extended attribute so later reads can reuse it. File content is unchanged.`}</span>
+                  <span>{t`Writes an extended attribute; file content is unchanged.`}</span>
                 </SettingsSection>
               </Stack>
             )}
             {error && <Feedback severity="error">{error}</Feedback>}
-            {estimateError && (
-              <Feedback severity="error" action={<Button onClick={() => setEstimateAttempt((value) => value + 1)}>{t`Retry estimate`}</Button>}>
-                {estimateError}
-              </Feedback>
-            )}
             {unavailable && (
               <Feedback severity="error">{t`Some selected entries are unavailable. Remove them or select them again before preparing.`}</Feedback>
-            )}
-            {entries.length > 0 && validPolicy && !unavailable && !summary && !estimateError && <Box role="status">{t`Estimating selection…`}</Box>}
-            {kind === "restore" && summary && summary.unmatchedVersionCount > 0n && !skipUnmatchedVersions && (
-              <Feedback
-                severity="warning"
-                action={
-                  cutoff !== undefined && (
-                    <Button disabled={busy} onClick={() => setSkipConsent(consentKey)}>
-                      {unmatchedCount === 1 ? t`Skip ${unmatchedCount} item` : t`Skip ${unmatchedCount} items`}
-                    </Button>
-                  )
-                }
-              >
-                {unmatchedCount === 1
-                  ? t`${unmatchedCount} item has no version matching this policy.`
-                  : t`${unmatchedCount} items have no version matching this policy.`}
-              </Feedback>
-            )}
-            {kind === "restore" && summary && summary.skippedVersionCount > 0n && (
-              <Feedback
-                severity="warning"
-                action={
-                  skipUnmatchedVersions && (
-                    <Button disabled={busy} onClick={() => setSkipConsent("")}>
-                      {t`Include again`}
-                    </Button>
-                  )
-                }
-              >
-                {skippedCount === 1
-                  ? t`${skippedCount} item has no version to restore and is left out.`
-                  : t`${skippedCount} items have no version to restore and are left out.`}
-              </Feedback>
-            )}
-            {kind === "archive" && summary && targetMediaCount !== undefined && (
-              <Feedback severity="info">
-                {targetReachedCount === 1
-                  ? t`Target Media count ${targetMediaCount}: ${targetReachedCount} file already reaches it and will be skipped.`
-                  : t`Target Media count ${targetMediaCount}: ${targetReachedCount} files already reach it and will be skipped.`}
-              </Feedback>
-            )}
-            {kind !== "restore" && summary && summary.missingOriginalCount > 0n && (
-              <Alert severity="warning">
-                {missingOriginalCount === 1
-                  ? t`${missingOriginalCount} file has no linked original and will be skipped.`
-                  : t`${missingOriginalCount} files have no linked original and will be skipped.`}
-              </Alert>
-            )}
-            {kind === "restore" && summary && summary.missingCopyCount > 0n && (
-              <Alert severity="warning">
-                {missingCopyCount === 1 ? t`${missingCopyCount} item has no usable archived copy.` : t`${missingCopyCount} items have no usable archived copy.`}
-              </Alert>
-            )}
-            {kind === "restore" && summary && summary.ignoredOutputCount > 0n && (
-              <Alert severity="warning">{t`${ignoredCount} outputs match Ignore rules. They will be restored without linking them to Library files.`}</Alert>
             )}
           </Stack>
         </DialogContent>
@@ -594,11 +476,7 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
       {choosing?.fileID && (
         <ChooseVersionDialog
           file={{ id: choosing.fileID, libraryFileID: BigInt(choosing.fileID), name: choosing.name }}
-          selectedVersion={
-            choosing.version ??
-            choosing.resolvedVersion ??
-            summary?.resolvedVersions.find((resolution) => String(resolution.fileId) === choosing.fileID)?.version
-          }
+          selectedVersion={choosing.version ?? choosing.resolvedVersion}
           cutoff={cutoff}
           allowDamagedCopies={allowDamagedCopies}
           onClose={() => setChoosing(undefined)}

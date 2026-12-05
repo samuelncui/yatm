@@ -270,7 +270,7 @@ const App = () => {
                   <Route
                     path="settings/general"
                     element={
-                      <SettingsEditorPage key="general" title={t`General`} description={t`Interface language and which confirmations appear before an action.`}>
+                      <SettingsEditorPage key="general" title={t`General`}>
                         <GeneralSettingsBrowser />
                       </SettingsEditorPage>
                     }
@@ -278,7 +278,7 @@ const App = () => {
                   <Route
                     path="settings/library"
                     element={
-                      <SettingsEditorPage key="library" title={t`Library`} description={t`What Library shows and where its data can go.`}>
+                      <SettingsEditorPage key="library" title={t`Library`}>
                         <SettingsBrowser />
                       </SettingsEditorPage>
                     }
@@ -286,11 +286,7 @@ const App = () => {
                   <Route
                     path="settings/preview"
                     element={
-                      <SettingsEditorPage
-                        key="preview"
-                        title={t`Preview`}
-                        description={t`Runtime controls apply to the next file; routes and output choices apply to new Jobs.`}
-                      >
+                      <SettingsEditorPage key="preview" title={t`Preview`}>
                         <PreviewSettingsBrowser />
                       </SettingsEditorPage>
                     }
@@ -298,11 +294,7 @@ const App = () => {
                   <Route
                     path="settings/jobs"
                     element={
-                      <SettingsEditorPage
-                        key="jobs"
-                        title={t`Jobs`}
-                        description={t`Pipeline limits for Archive, Restore and Scan Jobs, captured when the next attempt starts. Running attempts keep their current limits.`}
-                      >
+                      <SettingsEditorPage key="jobs" title={t`Jobs`}>
                         <JobSettingsBrowser />
                       </SettingsEditorPage>
                     }
@@ -310,7 +302,7 @@ const App = () => {
                   <Route
                     path="settings/compression"
                     element={
-                      <SettingsEditorPage key="compression" title={t`Compression`} description={t`The file types Compression leaves as is, for every write.`}>
+                      <SettingsEditorPage key="compression" title={t`Compression`}>
                         <CompressionSettingsBrowser />
                       </SettingsEditorPage>
                     }
@@ -318,11 +310,7 @@ const App = () => {
                   <Route
                     path="settings/devices"
                     element={
-                      <SettingsEditorPage
-                        key="devices"
-                        title={t`Devices`}
-                        description={t`Defaults apply to later Tape FORMAT choices. Saving Device settings does not operate the device.`}
-                      >
+                      <SettingsEditorPage key="devices" title={t`Devices`}>
                         <DeviceSettingsBrowser />
                       </SettingsEditorPage>
                     }

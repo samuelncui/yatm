@@ -1,5 +1,4 @@
 import { t } from "@lingui/core/macro";
-import { Trans } from "@lingui/react/macro";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import MuiLink from "@mui/material/Link";
@@ -50,7 +49,7 @@ export const CalibrationCard = ({ job }: { job: Job }) => {
     }
   }, [running, job.status, store]);
 
-  const sharedRows = new Set([t`Current Phase`, t`Elapsed Time`]);
+  const sharedRows = new Set([t`Elapsed Time`]);
   const progress = data ? calibrationProgress(job, data) : null;
   const view = stageView(job, progress);
   const rows = [
@@ -120,17 +119,17 @@ const decimalBytes = (value?: bigint) => {
   return bytes >= 1e9 ? t`${gigabytes} GB` : t`${megabytes} MB`;
 };
 
-/** The fitted terms, labelled as the Read parameters form labels them, with their stored field names. */
+/** The fitted terms, labelled as the Read parameters form labels them. */
 const FittedParameters = ({ parameters, device }: { parameters: TapeReadParameters; device: string }) => {
   const { positioning, reading, appliesTo } = parameters;
   const densityCode = String(appliesTo?.densityCode ?? t`unknown`);
   const driveSerial = appliesTo?.driveSerial;
   const terms = [
-    [t`Fixed positioning time`, "base_seconds", seconds(positioning?.baseSeconds)],
-    [t`Seek time for one span`, "seek_seconds_per_wrap", seconds(positioning?.seekSecondsPerWrap)],
-    [t`Added time when arriving against the wrap direction`, "approach_reversal_seconds", seconds(positioning?.approachReversalSeconds)],
-    [t`Read rate`, "bytes_per_second", megabytesPerSecond(reading?.bytesPerSecond)],
-    [t`Streaming distance`, "streaming_bytes", decimalBytes(positioning?.streamingBytes)],
+    [t`Fixed positioning time`, seconds(positioning?.baseSeconds)],
+    [t`Seek time for one span`, seconds(positioning?.seekSecondsPerWrap)],
+    [t`Added time when arriving against the wrap direction`, seconds(positioning?.approachReversalSeconds)],
+    [t`Read rate`, megabytesPerSecond(reading?.bytesPerSecond)],
+    [t`Streaming distance`, decimalBytes(positioning?.streamingBytes)],
   ];
   return (
     <Stack spacing={0.5} sx={{ borderTop: 1, borderColor: "divider", pt: 1 }}>
@@ -139,12 +138,8 @@ const FittedParameters = ({ parameters, device }: { parameters: TapeReadParamete
           ? t`Fitted read parameters · Density code ${densityCode}`
           : t`Fitted read parameters · Density code ${densityCode} · Serial number ${driveSerial}`}
       </strong>
-      {terms.map(([label, field, value]) => (
-        <span key={field}>
-          <Trans>
-            {label} (<code>{field}</code>): {value}
-          </Trans>
-        </span>
+      {terms.map(([label, value]) => (
+        <span key={label}>{t`${label}: ${value}`}</span>
       ))}
       <MuiLink component={Link} to={`/settings/devices?device=${encodeURIComponent(device)}`}>
         {t`Read parameters in Device settings`}

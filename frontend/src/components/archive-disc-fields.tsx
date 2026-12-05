@@ -102,7 +102,7 @@ export const ArchiveDiscFields = ({ disc, submitting }: { disc: ArchiveDisc; sub
       placeholder={t`The Disc's filesystem UUID`}
       value={disc.name}
       disabled={submitting}
-      helperText={t`Empty names the Disc after its identity, the filesystem UUID the burn writes. The name is the volume label: at most 32 bytes, no control characters. The disc in the drive must be blank; it is closed after burning.`}
+      helperText={t`At most 32 bytes, no control characters. The disc in the drive must be blank; it is closed after burning.`}
       onChange={(event) => disc.setName(event.target.value)}
     />
     {disc.settingsMissing && <Feedback severity="error">{t`Device defaults are unavailable. Refresh devices to try again.`}</Feedback>}

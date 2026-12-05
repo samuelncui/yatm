@@ -7,24 +7,13 @@ import { addSelectionEntries } from "@/state/selections";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Navigate, Routes, Route, useParams } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  ArchiveJobSpec,
-  CreateArchiveJobRequest,
-  File,
-  FileScope,
-  FileOperationKind,
-  FileKind,
-  EntryKind,
-  SelectionInspectionResult,
-  PreviewPolicy,
-  FileSelection,
-} from "@/entity";
+import { ArchiveJobSpec, CreateArchiveJobRequest, File, FileScope, FileOperationKind, FileKind, EntryKind, PreviewPolicy, FileSelection } from "@/entity";
 
-const { archiveCreate, latest, parents, inspect, capabilities, previewSettings } = vi.hoisted(() => ({
+const { archiveCreate, latest, parents, estimate, capabilities, previewSettings } = vi.hoisted(() => ({
   archiveCreate: vi.fn(),
   latest: vi.fn(),
   parents: vi.fn(),
-  inspect: vi.fn(),
+  estimate: vi.fn(),
   capabilities: vi.fn(),
   previewSettings: vi.fn(),
 }));
@@ -33,7 +22,7 @@ vi.mock("@/api", async (original) => ({
   archiveJobCli: {
     create: archiveCreate,
     getCreation: latest,
-    estimate: (...args: unknown[]) => ({ response: inspect(...args).response.then((result: unknown) => ({ result })) }),
+    estimate,
   },
   previewCli: { getCapabilities: capabilities },
   // The Preview policy select reads the generation group, not the Library group.
@@ -212,9 +201,6 @@ beforeEach(() => {
   capabilities.mockReturnValue(call({ available: true }));
   previewSettings.mockReturnValue(call({ value: { value: { oneofKind: "preview", preview: PreviewSettings.create({ enabled: true }) } } }));
   vi.clearAllMocks();
-  inspect.mockImplementation(({ selections }: { selections: FileSelection[] }) =>
-    call(SelectionInspectionResult.create({ selections, fileCount: BigInt(selections.length), totalBytes: 100n })),
-  );
   sessionStorage.clear();
   localStorage.clear();
   archiveCreate.mockReturnValue(call({ job: { id: 42n } }));
@@ -269,82 +255,31 @@ describe("Unified Archive selection", () => {
     await userEvent.click(screen.getByRole("button", { name: "Drag to waitlist" }));
     expect(await screen.findByText("Selected · 1")).toBeInTheDocument();
     await configure();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Prepare archive" })).toBeEnabled());
-    expect(inspect).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: "Prepare archive" })).toBeEnabled();
+    expect(estimate).not.toHaveBeenCalled();
     expect(archiveCreate).not.toHaveBeenCalled();
   });
-  it("reports unknown sizes separately from signatures and ignores an obsolete estimate", async () => {
-    let resolve!: (result: SelectionInspectionResult) => void;
-    inspect.mockImplementationOnce(() => ({
-      response: new Promise<SelectionInspectionResult>((done) => {
-        resolve = done;
-      }),
-    }));
-    inspect.mockImplementation(({ selections }: { selections: FileSelection[] }) =>
-      call(SelectionInspectionResult.create({ selections, fileCount: 3n, totalBytes: 10n, unknownSizeFileCount: 1n })),
-    );
-    await show();
-    await userEvent.click(screen.getByRole("button", { name: "Add two files" }));
-    await waitFor(() => expect(inspect).toHaveBeenCalledOnce());
-    await userEvent.click(screen.getByRole("button", { name: "Add another directory" }));
-    resolve(SelectionInspectionResult.create({ fileCount: 99n, missingOriginalCount: 99n }));
-    await configure();
-    expect(await screen.findByText(/3 files · 10 B known · 1 sizes unknown/)).toBeInTheDocument();
-    expect(screen.queryByText(/99 files have no usable/)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Prepare archive" })).toBeEnabled();
-  });
-  it("allows usable originals but invalidates the review when the selection changes", async () => {
-    inspect.mockImplementation(({ selections }: { selections: FileSelection[] }) => call(SelectionInspectionResult.create({ selections, fileCount: 2n })));
+  it("enables Create at once without requesting any estimate and submits the selections", async () => {
     await show();
     await userEvent.click(screen.getByRole("button", { name: "Add two files" }));
     await screen.findByText("Selected · 2");
     await configure();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Prepare archive" })).toBeEnabled());
-    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    await userEvent.click(screen.getAllByRole("button", { name: "Remove" })[0]);
-    await configure();
-    expect(screen.getByRole("button", { name: "Prepare archive" })).toBeDisabled();
-  });
-  it("reports skipped originals while preparing the eligible files in a directory", async () => {
-    inspect.mockReturnValue(call(SelectionInspectionResult.create({ fileCount: 3n, missingOriginalCount: 1n })));
-    await show();
-    await userEvent.click(screen.getByRole("button", { name: "Add another directory" }));
-    await screen.findByText("Selected · 1");
-    await configure();
-    expect(await screen.findByText(/1 file has no linked original and will be skipped/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Prepare archive" })).toBeEnabled();
+    expect(screen.queryByText(/Estimating|already reach|files? has no linked original|sizes unknown/)).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Prepare archive" }));
+    expect(await screen.findByText("Job 42")).toBeInTheDocument();
     expect(archiveCreate).toHaveBeenCalledOnce();
+    expect(archiveCreate.mock.calls[0][0].spec.selections).toHaveLength(2);
+    expect(estimate).not.toHaveBeenCalled();
   });
-  it("does not prepare a directory when every file lacks an original", async () => {
-    inspect.mockReturnValue(call(SelectionInspectionResult.create({ fileCount: 0n, missingOriginalCount: 2n })));
-    await show();
-    await userEvent.click(screen.getByRole("button", { name: "Add another directory" }));
-    await configure();
-    expect(await screen.findByText(/2 files have no linked original and will be skipped/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Prepare archive" })).toBeDisabled();
-    expect(archiveCreate).not.toHaveBeenCalled();
-  });
-  it("keeps the selection summary compact without hiding paths or warnings", async () => {
-    inspect.mockReturnValue(
-      call(
-        SelectionInspectionResult.create({
-          fileCount: 22n,
-          totalBytes: 100n,
-          unknownSizeFileCount: 1n,
-          missingOriginalCount: 1n,
-        }),
-      ),
-    );
+  it("shows selection paths without counts in the dialog", async () => {
     await show();
     expect(screen.queryByText(/Drag files or folders here/)).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Add two files" }));
     await configure();
-    expect(await screen.findByText(/22 files · 100 B known · 1 sizes unknown/)).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent("1 file has no linked original and will be skipped");
     expect(screen.getByText("Trips/photo.jpg")).toBeInTheDocument();
     expect(screen.getByText("Trips/notes.md")).toBeInTheDocument();
-    expect(screen.queryByText(/Output paths|Estimate only|hashed during preparation/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/known|Output paths|Estimate only|hashed during preparation/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Prepare archive" })).toBeEnabled();
   });
   it("accumulates multiple files and directories across navigation and deduplicates repeated additions", async () => {
@@ -447,17 +382,7 @@ describe("Unified Archive selection", () => {
     expect(archiveCreate).toHaveBeenCalledWith(expect.objectContaining({ spec: expect.objectContaining({ writeSignatureCache: false }) }));
     expect(localStorage.getItem("archive:last-options")).toBeNull();
   });
-  it("starts the target Media count off, reviews its skips and submits the entered value", async () => {
-    inspect.mockImplementation(({ selections, targetMediaCount }: { selections: FileSelection[]; targetMediaCount?: number }) =>
-      call(
-        SelectionInspectionResult.create({
-          selections,
-          fileCount: BigInt(selections.length),
-          totalBytes: 100n,
-          skippedTargetReachedCount: targetMediaCount === undefined ? undefined : 1n,
-        }),
-      ),
-    );
+  it("starts the target Media count off, validates it and submits the entered value", async () => {
     await show();
     await userEvent.click(screen.getByRole("button", { name: "Add two files" }));
     await screen.findByText("Selected · 2");
@@ -466,14 +391,13 @@ describe("Unified Archive selection", () => {
     expect(target).toHaveValue("");
     expect(screen.getByText(/Files whose current content is not confirmed are archived normally/)).toBeInTheDocument();
 
-    // An invalid value blocks preparation; a valid one is reviewed with its skip count.
+    // An invalid value blocks creation; a valid one is submitted.
     await userEvent.type(target, "0");
     expect(screen.getByText("Enter a whole number of at least 1, or leave it empty.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Prepare archive" })).toBeDisabled();
     await userEvent.clear(target);
     await userEvent.type(target, "2");
-    expect(await screen.findByText(/Target Media count 2: 1 file already reaches it/)).toBeInTheDocument();
-    expect(inspect).toHaveBeenLastCalledWith(expect.objectContaining({ targetMediaCount: 2 }));
+    expect(screen.queryByText(/already reach/)).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("button", { name: "Prepare archive" })).toBeEnabled());
     await userEvent.click(screen.getByRole("button", { name: "Prepare archive" }));
     await screen.findByText("Job 42");
@@ -489,7 +413,7 @@ describe("Unified Archive selection", () => {
     await userEvent.click(screen.getByRole("combobox", { name: "Previews" }));
     await userEvent.click(screen.getByRole("option", { name: "Regenerate all" }));
     await userEvent.click(screen.getByRole("button", { name: "Advanced Preview" }));
-    expect(screen.getByText(/Reads source files again to identify previews before copying/)).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: "Recheck source hashes for previews" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("checkbox", { name: "Recheck source hashes for previews" }));
     await userEvent.click(screen.getByRole("combobox", { name: "Previews" }));
     await userEvent.click(screen.getByRole("option", { name: "Don’t generate" }));
@@ -625,17 +549,5 @@ describe("Unified Archive selection", () => {
     } finally {
       remove.mockRestore();
     }
-  });
-  it("shows an estimate failure inside configuration and retries without creating a Job", async () => {
-    inspect.mockImplementationOnce(() => ({ response: Promise.reject(new Error("Could not inspect originals")) }));
-    await show();
-    await userEvent.click(screen.getByRole("button", { name: "Add two files" }));
-    await screen.findByText("Selected · 2");
-    await configure();
-    expect(await within(screen.getByRole("dialog", { name: "Archive" })).findByRole("alert")).toHaveTextContent("Could not inspect originals");
-    expect(screen.getByRole("button", { name: "Prepare archive" })).toBeDisabled();
-    await userEvent.click(screen.getByRole("button", { name: "Retry estimate" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Prepare archive" })).toBeEnabled());
-    expect(archiveCreate).not.toHaveBeenCalled();
   });
 });

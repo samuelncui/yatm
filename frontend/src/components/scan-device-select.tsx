@@ -115,10 +115,7 @@ export const ScanDeviceSelect = ({
         value={key}
         disabled={disabled}
         error={!!error}
-        helperText={
-          error ||
-          (devices && options.length === 0 ? t`No drive or Hard disk is available.` : t`The Scan reads whatever medium the device holds when it starts.`)
-        }
+        helperText={error || (devices && options.length === 0 ? t`No drive or Hard disk is available.` : undefined)}
         onChange={(event) => {
           const device = parseDeviceKey(event.target.value);
           if (device) onChange(device);

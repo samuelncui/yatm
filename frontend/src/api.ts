@@ -130,10 +130,10 @@ function mediaCapabilityLabel(media: Media): string {
       : media.profile?.kind.oneofKind === "volume" && media.profile.kind.volume.sequentialWrite
         ? "HM-SMR"
         : "HDD";
-  const read = accessLabel(media.capabilities?.read);
-  const write = accessLabel(media.capabilities?.write);
-  const availability = mediaAvailabilityLabel();
-  return t`${kind} · ${read} read · ${write} write · ${availability}`;
+  // A burned Disc keeps the blank disc's capacity but is closed, so it has no free space to show.
+  if (media.kind === MediaKind.DISC || media.capacityBytes <= 0n) return kind;
+  const space = volumeSpaceLabel(media);
+  return t`${kind} · ${space}`;
 }
 
 /** A Volume's remaining capacity, as a Tape's. */
@@ -141,9 +141,6 @@ export const volumeSpaceLabel = (volume: Media): string => {
   const space = formatFilesize(volume.capacityBytes > volume.writtenBytes ? volume.capacityBytes - volume.writtenBytes : 0n);
   return t`${space} available`;
 };
-
-// Every Media is used through a drive or Hard disk, so reading it always needs a restore.
-export const mediaAvailabilityLabel = (): string => t`Restore required`;
 
 export function accessLabel(access?: MediaAccess): string {
   switch (access) {

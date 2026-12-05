@@ -173,11 +173,44 @@ export const DeviceSettingsBrowser = () => {
       >
         {editor.draft && (
           <>
+            {/* The chosen device scopes every section below, so its chooser and list refresh stand above them. */}
+            {names.length > 0 && (
+              <TextField
+                select
+                fullWidth
+                label={t`Device`}
+                value={device}
+                disabled={disabled}
+                helperText={summary && (summary.busy ? t`Busy · ${busyDetail}` : summary.detail || t`Available`)}
+                slotProps={{ formHelperText: { role: "status" } }}
+                onChange={(event) => selectDevice(event.target.value)}
+              >
+                {names.map((name) => (
+                  <MenuItem key={name} value={name}>
+                    {name}
+                    {devices?.some((value) => value.device === name) ? "" : ` · ${t`Inactive`}`}
+                  </MenuItem>
+                ))}
+              </TextField>
+            )}
+            {names.length > 0 && !summary && devices !== null && (
+              <Alert severity="info">{t`This saved entry is inactive. Its Device settings do not authorize device access.`}</Alert>
+            )}
+          </>
+        )}
+        {/* The device list loads apart from the saved settings, so its retry does not wait for them. */}
+        <ActionRow>
+          <Button type="button" disabled={listing || editor.saving} onClick={() => void loadDevices()}>
+            {t`Refresh devices`}
+          </Button>
+        </ActionRow>
+        {editor.draft && (
+          <>
             <SettingsSection
               title={t`Device defaults`}
               description={
                 <>
-                  {t`Write defaults apply to new FORMAT; APPEND and reads keep the Tape's storage profile.`}{" "}
+                  {!disc && <>{t`Write defaults apply to new FORMAT; APPEND and reads keep the Tape's storage profile.`} </>}
                   <a href="https://github.com/samuelncui/yatm/blob/v1/docs/operations/devices.md">{t`Device guide`}</a>
                 </>
               }
@@ -186,18 +219,6 @@ export const DeviceSettingsBrowser = () => {
                 devices !== null && <Alert severity="info">{t`No device is configured.`}</Alert>
               ) : (
                 <>
-                  <TextField select fullWidth label={t`Device`} value={device} disabled={disabled} onChange={(event) => selectDevice(event.target.value)}>
-                    {names.map((name) => (
-                      <MenuItem key={name} value={name}>
-                        {name}
-                        {devices?.some((value) => value.device === name) ? "" : ` · ${t`Inactive`}`}
-                      </MenuItem>
-                    ))}
-                  </TextField>
-                  {!summary && devices !== null && (
-                    <Alert severity="info">{t`This saved entry is inactive. Its Device settings do not authorize device access.`}</Alert>
-                  )}
-                  {summary && <p role="status">{summary.busy ? t`Busy · ${busyDetail}` : summary.detail || t`Available`}</p>}
                   {disc && (
                     <SettingsField
                       label={t`Read back after burning`}
@@ -221,17 +242,10 @@ export const DeviceSettingsBrowser = () => {
                         <MenuItem value="tar_pax_v1">{t`Tar`}</MenuItem>
                         {!isWritableTapeFormat(format) && <MenuItem value={format}>{unsupportedLabel(format)}</MenuItem>}
                       </TextField>
-                      {!isWritableTapeFormat(format) && (
+                      {(!isWritableTapeFormat(format) || (noLtfs && format === "ltfs_v1")) && (
                         <Alert severity="warning">{noLtfs ? t`Choose Tar before using this default.` : t`Choose LTFS or Tar before using this default.`}</Alert>
                       )}
-                      {noLtfs && format === "ltfs_v1" && <Alert severity="warning">{t`Choose Tar before using this default.`}</Alert>}
                       {format === "ltfs_v1" && <Alert severity="info">{t`Tar settings are inactive for LTFS.`}</Alert>}
-                      <Alert severity="info">
-                        {t`The configured Encrypt script handles encryption; FORMAT generates a key.`}
-                        {report?.report.oneofKind === "tape" &&
-                          report.report.tape.encryptionEnabled !== undefined &&
-                          " " + (report.report.tape.encryptionEnabled ? t`Last device details: encryption on.` : t`Last device details: encryption off.`)}
-                      </Alert>
                       <TextField
                         select
                         fullWidth
@@ -290,12 +304,7 @@ export const DeviceSettingsBrowser = () => {
               </SettingsSection>
             )}
             {device && !disc && (
-              <SettingsSection
-                title={t`Compression`}
-                description={t`A field you have not changed uses its built-in value.`}
-                collapsible
-                hasError={!!compressionError(tape.compression)}
-              >
+              <SettingsSection title={t`Compression`} collapsible hasError={!!compressionError(tape.compression)}>
                 <DeviceCompressionFields
                   value={tape.compression}
                   builtin={editor.draft.builtinCompression}
@@ -337,11 +346,7 @@ export const DeviceSettingsBrowser = () => {
             )}
           </>
         )}
-        <SettingsActions dirty={dirty} loading={editor.loading} saving={editor.saving} onCancel={editor.cancel}>
-          <Button type="button" disabled={listing || editor.saving} onClick={() => void loadDevices()}>
-            {t`Refresh devices`}
-          </Button>
-        </SettingsActions>
+        <SettingsActions dirty={dirty} loading={editor.loading} saving={editor.saving} onCancel={editor.cancel} />
       </Stack>
     </>
   );

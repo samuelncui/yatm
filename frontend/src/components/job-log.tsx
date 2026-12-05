@@ -87,8 +87,56 @@ const mergePage = (current: LogPage, reply: ListJobLogLinesResponse, direction: 
   return { lines, beforeCursor, afterCursor, hasOlder, hasNewer, firstItemIndex, loaded: true };
 };
 
+const fieldPattern = /([A-Za-z_][\w.-]*)=("(?:[^"\\]|\\.)*"|\S*)( *)/y;
+
+export type LogField = { key: string; value: string; gap: string };
+
+/** Splits a logrus text line into its raw key=value tokens; the concatenation of key, "=", value and gap is exactly the input. Null when the line is not entirely of that form. */
+export const parseLogFields = (text: string): LogField[] | null => {
+  const fields: LogField[] = [];
+  let at = 0;
+  while (at < text.length) {
+    fieldPattern.lastIndex = at;
+    const match = fieldPattern.exec(text);
+    if (!match) return null;
+    fields.push({ key: match[1], value: match[2], gap: match[3] });
+    at = fieldPattern.lastIndex;
+  }
+  return fields.some(({ key }) => key === "level") && fields.some(({ key }) => key === "msg") ? fields : null;
+};
+
+const levelTone = (value: string) => {
+  const level = value.replace(/^"|"$/g, "");
+  if (level === "error" || level === "fatal" || level === "panic") return "error";
+  if (level === "warning" || level === "warn") return "warning";
+  if (level === "info") return "info";
+  return "debug";
+};
+
+const valueClass = ({ key, value }: LogField) => {
+  if (key === "time") return "job-log-timestamp";
+  if (key === "level") return `job-log-level-value job-log-level-value--${levelTone(value)}`;
+  if (key === "msg") return "job-log-msg";
+  if (key === "error") return "job-log-error-value";
+  return undefined;
+};
+
+/** Colors the raw tokens in place so every character of the line stays in the DOM in order. */
+const LogFields = ({ fields }: { fields: LogField[] }) => (
+  <>
+    {fields.map((field, index) => (
+      <Fragment key={index}>
+        <span className="job-log-key">{field.key}=</span>
+        <span className={valueClass(field)}>{field.value}</span>
+        {field.gap}
+      </Fragment>
+    ))}
+  </>
+);
+
 export const ViewLogDialog = ({ jobID, active }: { jobID: bigint; active: boolean }) => {
   const [open, setOpen] = useState(false);
+  const jobNumber = String(jobID);
   return (
     <Fragment>
       <Button size="small" onClick={() => setOpen(true)}>
@@ -104,8 +152,8 @@ export const ViewLogDialog = ({ jobID, active }: { jobID: bigint; active: boolea
           className="job-view-dialog"
           slotProps={{ paper: { sx: { height: "calc(100% - 64px)" } } }}
         >
-          <DialogTitle>{t`View Log`}</DialogTitle>
-          <DialogContent dividers>
+          <DialogTitle>{t`Log · Job ${jobNumber}`}</DialogTitle>
+          <DialogContent dividers sx={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
             <LogConsole jobId={jobID} active={active} />
           </DialogContent>
           <DialogActions>
@@ -127,9 +175,11 @@ const LogConsole = ({ jobId, active }: { jobId: bigint; active: boolean }) => {
   const [failedRead, setFailedRead] = useState<LogRead | null>(null);
   const [stoppedRead, setStoppedRead] = useState<LogRead | null>(null);
   const [atBottom, setAtBottom] = useState(true);
+  const [atTop, setAtTop] = useState(false);
   const generation = useRef(0);
   const pending = useRef(false);
   const inFlight = useRef<LogRead | null>(null);
+  const olderSkipped = useRef(false);
 
   useEffect(() => {
     const timer = setTimeout(() => setQuery(queryInput), 300);
@@ -140,6 +190,7 @@ const LogConsole = ({ jobId, active }: { jobId: bigint; active: boolean }) => {
     async (direction: JobLogDirection, cursor?: bigint, initial = false) => {
       if (pending.current) return;
       pending.current = true;
+      if (direction === JobLogDirection.OLDER) olderSkipped.current = false;
       setStoppedRead(null);
       setLoading(true);
       setError("");
@@ -190,6 +241,7 @@ const LogConsole = ({ jobId, active }: { jobId: bigint; active: boolean }) => {
     pending.current = false;
     setPage(emptyPage());
     setAtBottom(true);
+    setAtTop(false);
     void load(JobLogDirection.OLDER, undefined, true);
     const requestGeneration = generation;
     return () => {
@@ -203,8 +255,20 @@ const LogConsole = ({ jobId, active }: { jobId: bigint; active: boolean }) => {
     return () => clearInterval(timer);
   }, [active, atBottom, load, page.afterCursor, page.lines.length, page.loaded, stoppedRead]);
 
+  // startReached fires once per top position, so an older load that was skipped while another read
+  // was pending or a search was stopped is retried here when that state settles at the top.
+  useEffect(() => {
+    if (atTop && olderSkipped.current && !loading && !error && !stoppedRead && page.loaded && page.hasOlder)
+      void load(JobLogDirection.OLDER, page.beforeCursor);
+  }, [atTop, error, load, loading, page.beforeCursor, page.hasOlder, page.loaded, stoppedRead]);
+
   const older = () => {
-    if (page.loaded && page.hasOlder && !stoppedRead) void load(JobLogDirection.OLDER, page.beforeCursor);
+    if (!page.loaded || !page.hasOlder) return;
+    if (stoppedRead || pending.current) {
+      olderSkipped.current = true;
+      return;
+    }
+    void load(JobLogDirection.OLDER, page.beforeCursor);
   };
   const newer = () => {
     if (page.loaded && page.hasNewer && !stoppedRead) void load(JobLogDirection.NEWER, page.afterCursor);
@@ -228,11 +292,13 @@ const LogConsole = ({ jobId, active }: { jobId: bigint; active: boolean }) => {
           ))}
         </TextField>
         <TextField size="small" label={t`Search log`} className="job-log-query" value={queryInput} onChange={(event) => setQueryInput(event.target.value)} />
-        {loading && <span role="status">{t`Searching log…`}</span>}
         {loading && (level || query) && (
-          <Button size="small" onClick={stopSearch}>
-            {t`Stop search`}
-          </Button>
+          <>
+            <span role="status">{t`Searching log…`}</span>
+            <Button size="small" onClick={stopSearch}>
+              {t`Stop search`}
+            </Button>
+          </>
         )}
         {stoppedRead && (
           <span role="status">
@@ -254,20 +320,16 @@ const LogConsole = ({ jobId, active }: { jobId: bigint; active: boolean }) => {
           {error}
         </Feedback>
       )}
-      {page.loaded && page.hasOlder && (
-        <Button size="small" onClick={older} disabled={loading || !!stoppedRead}>
-          {t`Load older`}
-        </Button>
-      )}
       {page.lines.length > 0 ? (
         <Virtuoso
-          style={{ height: "60vh" }}
+          style={{ flex: 1, minHeight: 0 }}
           className="job-log-lines"
           data={page.lines}
           firstItemIndex={page.firstItemIndex}
           initialTopMostItemIndex={page.firstItemIndex + page.lines.length - 1}
           followOutput={atBottom ? "auto" : false}
           atBottomStateChange={setAtBottom}
+          atTopStateChange={setAtTop}
           startReached={older}
           endReached={newer}
           itemContent={(_index, line) => <LogLine line={line} filtered={!!(level || query)} />}
@@ -275,21 +337,17 @@ const LogConsole = ({ jobId, active }: { jobId: bigint; active: boolean }) => {
       ) : page.loaded && !loading && !error && !stoppedRead ? (
         <p>{t`No matching log lines.`}</p>
       ) : null}
-      {page.loaded && page.hasNewer && (
-        <Button size="small" onClick={newer} disabled={loading || !!stoppedRead}>
-          {t`Load newer`}
-        </Button>
-      )}
     </div>
   );
 };
 
 const LogLine = ({ line, filtered }: { line: JobLogLine; filtered: boolean }) => {
   const timestamp = /^(time=(?:"[^"]+"|\S+)|\d{4}-\d\d-\d\d[T ][^ ]+)/.exec(line.text)?.[0] ?? "";
+  const fields = line.continuation ? null : parseLogFields(line.text);
   const severity = line.level === "error" || line.level === "fatal" || line.level === "panic" ? "error" : line.level;
   return (
     <div
-      className={`job-log-line job-log-line--${severity || "plain"}`}
+      className={fields ? "job-log-line" : `job-log-line job-log-line--${severity || "plain"}`}
       title={line.continuation ? (filtered ? t`Filter match unknown: continued line` : t`Continued line`) : undefined}
     >
       {line.continuation && (
@@ -298,8 +356,14 @@ const LogLine = ({ line, filtered }: { line: JobLogLine; filtered: boolean }) =>
         </span>
       )}
       {line.continuation && filtered && <span className="job-log-continuation">{t`Match unknown`} · </span>}
-      {timestamp && <span className="job-log-timestamp">{timestamp}</span>}
-      {line.text.slice(timestamp.length)}
+      {fields ? (
+        <LogFields fields={fields} />
+      ) : (
+        <>
+          {timestamp && <span className="job-log-timestamp">{timestamp}</span>}
+          {line.text.slice(timestamp.length)}
+        </>
+      )}
     </div>
   );
 };

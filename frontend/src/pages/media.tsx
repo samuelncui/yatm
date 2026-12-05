@@ -5,7 +5,6 @@ import { toast } from "react-toastify";
 import { useNavigate } from "react-router";
 
 import Box from "@mui/material/Box";
-import DialogContentText from "@mui/material/DialogContentText";
 import { useMediaQuery, useTheme } from "@mui/material";
 import StorageRoundedIcon from "@mui/icons-material/StorageRounded";
 import Grid from "@mui/material/Grid";
@@ -14,6 +13,7 @@ import { ChonkyActions, ChonkyFileActionData, FileArray, FileContextMenu, FileDa
 import { cli, mediaCli, convertMedia, convertPositions, isArchivePosition, isMediaFile, filesCli, type MediaFileData, type MediaPositionFileData } from "@/api";
 import {
   DeleteMediaAction,
+  RenameMediaAction,
   InspectMediaAction,
   ScanMediaAction,
   TrimLibraryAction,
@@ -178,6 +178,28 @@ export const useMediaBrowser = (
           selectFile(selected && (isMediaFile(selected) || isArchivePosition(selected)) ? selected : null);
           return;
         }
+        case RenameMediaAction.id: {
+          const selected = (data.state.selectedFilesForAction ?? data.state.selectedFiles).filter(isMediaFile);
+          if (selected.length !== 1) {
+            toast.info(t`Select one Media.`);
+            return;
+          }
+          const [target] = selected;
+          ask({
+            title: t`Rename Media`,
+            confirmLabel: t`Rename`,
+            input: { label: t`Name`, defaultValue: target.name },
+            onConfirm: async (name) => {
+              const reply = await mediaCli.rename({ id: BigInt(target.id), name }).response;
+              if (!reply.media) return;
+              // The renamed row replaces the listed one and the detail panel reads it again.
+              const [renamed] = convertMedia([reply.media]);
+              setFiles((current) => current.map((file) => (file?.id === renamed.id ? renamed : file)));
+              selectFile(renamed);
+            },
+          });
+          return;
+        }
         case DeleteMediaAction.id: {
           const media = data.state.selectedFilesForAction.filter(isMediaFile);
           if (media.length === 0) return;
@@ -288,6 +310,7 @@ export const useMediaBrowser = (
         AdmitMediaInventoryAction,
         ReviewMediaInventoryAction,
         ImportPositionsAction,
+        RenameMediaAction,
         DeleteMediaAction,
         TrimLibraryAction,
       ],
@@ -378,13 +401,6 @@ export const InspectMediaDialog = ({ media, onClose }: { media: MediaFileData; o
       <DetailSurface title={t`${mediaName} · Properties`} titleId={titleId} icon={<StorageRoundedIcon fontSize="small" />} onClose={onClose}>
         {(media.media.kind === MediaKind.TAPE || isDisc || isVolume) && (
           <>
-            <DialogContentText>
-              {isVolume
-                ? t`Choose a Hard disk to read its facts and identity without mounting it.`
-                : isDisc
-                  ? t`Load the disc into a Disc device to read its facts and identity.`
-                  : t`Load the Tape into a drive to verify its physical identity.`}
-            </DialogContentText>
             <TapeDeviceChoice
               devices={devices}
               loading={devicesLoading}
