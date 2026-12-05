@@ -27,13 +27,12 @@ func TestArchiveImportPreservesLiteralUTF8Names(t *testing.T) {
 			applied, err := lib.ImportArchivePositionSelection(ctx, []int64{position.ID}, nil, false)
 			require.NoError(t, err)
 			require.Equal(t, preview.Files, applied.Files)
-			require.Len(t, applied.FileIDs, 1)
+			require.EqualValues(t, 1, applied.Files)
 
 			// The admitted File keeps each spelling exactly, without synthetic escapes.
 			file, err := lib.GetByPath(ctx, 0, "Unforged/"+media.Identity+"/ parent /"+name)
 			require.NoError(t, err)
 			require.NotNil(t, file)
-			require.Equal(t, applied.FileIDs[0], file.ID)
 			require.Equal(t, name, file.Name)
 		})
 	}

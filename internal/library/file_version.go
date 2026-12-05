@@ -3,7 +3,6 @@ package library
 import (
 	"context"
 	"fmt"
-	"slices"
 
 	"github.com/samuelncui/yatm/entity"
 	"gorm.io/gorm"
@@ -60,57 +59,44 @@ func (v *FileVersion) HasRestoreIntegrity() bool {
 	return entity.ValidateFileSignature(v.Signature) == nil
 }
 
-// recordVersion belongs to the transaction publishing archive inventory or a covered original.
-func recordVersion(tx *gorm.DB, value *FileVersion) (*FileVersion, error) {
+// recordVersion belongs to the transaction publishing archive inventory or a covered original. It
+// returns the ID of the version holding the content.
+func recordVersion(tx *gorm.DB, value *FileVersion) (int64, error) {
 	// Content equality never supplies a different File's ownership or restore metadata.
 	var owner fileRow
 	if err := tx.Select("id", "kind").First(&owner, value.FileID).Error; err != nil {
-		return nil, fmt.Errorf("resolve archived File failed, %w", err)
+		return 0, fmt.Errorf("resolve archived File failed, %w", err)
 	}
 	if owner.Kind != entity.FileKind_FILE_KIND_REGULAR {
-		return nil, fmt.Errorf("directories cannot own FileVersions")
+		return 0, fmt.Errorf("directories cannot own FileVersions")
 	}
 	return recordRegularVersion(tx, value)
 }
 
-// recordRegularVersion records content for a File the caller has already resolved as regular.
-func recordRegularVersion(tx *gorm.DB, value *FileVersion) (*FileVersion, error) {
+// recordRegularVersion records content for a File the caller has already resolved as regular and
+// returns the ID of the version holding it.
+func recordRegularVersion(tx *gorm.DB, value *FileVersion) (int64, error) {
+	// Reuse the File's version of this content when it exists.
 	if err := value.BeforeSave(tx); err != nil {
-		return nil, err
+		return 0, err
 	}
 	var stored FileVersion
 	if err := tx.Where("file_id = ? AND signature = ?", value.FileID, value.Signature).Limit(1).Find(&stored).Error; err != nil {
-		return nil, fmt.Errorf("find archived content failed, %w", err)
+		return 0, fmt.Errorf("find archived content failed, %w", err)
 	}
 	if stored.ID == 0 {
 		if err := tx.Create(value).Error; err != nil {
-			return nil, fmt.Errorf("create FileVersion failed, %w", err)
+			return 0, fmt.Errorf("create FileVersion failed, %w", err)
 		}
-		return value, nil
+		return value.ID, nil
 	}
 
 	// A repeated copy adds only a save time, not saved content; retain each evidenced save, including
 	// intermediate returns to this content state.
 	if err := recordVersionArchives(tx, stored.ID, value.FirstArchivedAtNS, value.LastArchivedAtNS); err != nil {
-		return nil, err
+		return 0, err
 	}
-	if err := tx.Select(versionDatesSelect).First(&stored, stored.ID).Error; err != nil {
-		return nil, fmt.Errorf("read archived content failed, %w", err)
-	}
-	return &stored, nil
-}
-
-// CountFileVersions counts the saved versions of the given Files.
-func (l *Library) CountFileVersions(ctx context.Context, fileIDs []int64) (int64, error) {
-	var total int64
-	for batch := range slices.Chunk(uniqueFileIDs(fileIDs), batchSize) {
-		var count int64
-		if err := l.readDB().WithContext(ctx).Model(&FileVersion{}).Where("file_id IN ?", batch).Count(&count).Error; err != nil {
-			return 0, fmt.Errorf("count saved versions failed, %w", err)
-		}
-		total += count
-	}
-	return total, nil
+	return stored.ID, nil
 }
 
 func (l *Library) GetFileVersion(ctx context.Context, id int64) (*FileVersion, error) {

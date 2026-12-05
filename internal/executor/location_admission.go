@@ -13,8 +13,9 @@ import (
 )
 
 // AdmitLocationEntries admits a small explicit selection of live ordinary files through the same
-// observation, matching and publication rules as a Location selection, without a global scan.
-func (e *Executor) AdmitLocationEntries(ctx context.Context, refs []*entity.LocationEntryRef) ([]*library.FileLocation, error) {
+// observation, matching and publication rules as a Location selection, without a global scan. It
+// returns the File of each selected path, in request order.
+func (e *Executor) AdmitLocationEntries(ctx context.Context, refs []*entity.LocationEntryRef) ([]int64, error) {
 	// Reject invalid live batches before resolving any Location.
 	if len(refs) == 0 || len(refs) > 1000 || refs[0] == nil {
 		return nil, fmt.Errorf("admit between 1 and 1000 live files")
@@ -60,36 +61,28 @@ func (e *Executor) AdmitLocationEntries(ctx context.Context, refs []*entity.Loca
 		return nil, err
 	}
 
-	// Publication creates unmatched Files and releases relocated associations atomically.
+	// Publication creates unmatched Files and moves relocated originals in one batch transaction. It
+	// returns each allocated File ID through the entry it was given.
 	ordered := append([]*observation.Item(nil), items...)
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].Path < ordered[j].Path })
+	published := make(map[string]*library.ObservedEntry, len(ordered))
 	if _, err := e.lib.PublishSelectedObservations(ctx, location.ID, func(_ context.Context, yield func(*library.ObservedEntry) error) error {
 		for _, item := range ordered {
-			if err := yield(item.Position()); err != nil {
+			entry := item.Position()
+			published[item.Path] = entry
+			if err := yield(entry); err != nil {
 				return err
 			}
 		}
 		return nil
-	}); err != nil {
+	}, nil); err != nil {
 		return nil, err
 	}
-	paths := make([]string, 0, len(refs))
+	ids := make([]int64, 0, len(refs))
 	for _, ref := range refs {
-		paths = append(paths, ref.Path)
+		ids = append(ids, published[ref.Path].FileID)
 	}
-	originals, err := e.lib.ReadFileOriginalsAt(ctx, location.ID, paths)
-	if err != nil {
-		return nil, err
-	}
-	results := make([]*library.FileLocation, 0, len(refs))
-	for _, ref := range refs {
-		original := originals[ref.Path]
-		if original == nil {
-			return nil, library.ErrLocationConflict
-		}
-		results = append(results, original)
-	}
-	return results, nil
+	return ids, nil
 }
 
 func cachedObservedContent(name string, size, mtimeNS int64) ([]byte, error) {

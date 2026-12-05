@@ -9,146 +9,116 @@ import (
 )
 
 // PublishAnalyzed publishes successful observed ranges without replacing unobserved originals.
-// The caller validates the complete observed ranges; absent names the originals they no longer contain.
-func (l *Library) PublishAnalyzed(ctx context.Context, locationID int64, manifest, absent ObservationManifest) (*Location, error) {
-	return l.publishObservations(ctx, locationID, manifest, absent)
+// The caller validates the complete observed ranges; absent names the originals they no longer
+// contain. Leaving out of absent every File the manifest records at another path keeps that File's
+// original through an interrupted publication. published, when set, receives the originals of
+// each committed manifest batch in manifest order.
+func (l *Library) PublishAnalyzed(ctx context.Context, locationID int64, manifest, absent ObservationManifest, published func([]*FileLocation) error) (*Location, error) {
+	return l.publishObservations(ctx, locationID, manifest, absent, published)
 }
 
 // PublishSelectedObservations admits a complete live selection without recording a Location analysis.
 // The caller holds the Location gate and validates files and directory membership before publication.
-func (l *Library) PublishSelectedObservations(ctx context.Context, locationID int64, manifest ObservationManifest) (*Location, error) {
-	return l.publishObservations(ctx, locationID, manifest, nil)
+func (l *Library) PublishSelectedObservations(ctx context.Context, locationID int64, manifest ObservationManifest, published func([]*FileLocation) error) (*Location, error) {
+	return l.publishObservations(ctx, locationID, manifest, nil, published)
 }
 
-func (l *Library) publishObservations(ctx context.Context, locationID int64, manifest, absent ObservationManifest) (*Location, error) {
+// publishObservations commits bounded batches, each its own transaction: first the absent
+// originals, then the manifest. A matched File's original moves to its observed path in the
+// statement that records it there, so whichever batch fails, the File keeps an original at its old
+// or its new path; the committed batches stay, and publishing the same observations again
+// continues from them. Each committed manifest entry receives its File ID and Signature.
+func (l *Library) publishObservations(ctx context.Context, locationID int64, manifest, absent ObservationManifest, published func([]*FileLocation) error) (*Location, error) {
 	if manifest == nil {
 		return nil, fmt.Errorf("analysis manifest is missing")
 	}
-	var location Location
-	err := resource.WriteTransaction(l.db.WithContext(ctx), func(tx *gorm.DB) error {
-		if err := tx.First(&location, locationID).Error; err != nil {
-			return err
-		}
-
-		// Only a completely observed range can establish absence; organization and tracking survive.
-		if absent != nil {
-			if err := absent(ctx, func(p *ObservedEntry) error {
-				if p == nil || p.FileID <= 0 {
-					return fmt.Errorf("absent original identity is missing")
-				}
-				return tx.Where("file_id = ? AND location_id = ? AND path = ?", p.FileID, locationID, p.Path).
-					Delete(&FileLocation{}).Error
-			}); err != nil {
-				return err
-			}
-		}
-
-		// Release only resolved old associations, allowing atomic relocation without deleting absent records.
-		if err := eachObservationBatch(ctx, manifest, func(rows []*ObservedEntry) error {
-			ids := make([]int64, 0, len(rows))
-			for _, row := range rows {
-				if row.FileID > 0 {
-					ids = append(ids, row.FileID)
-				}
-			}
-			local := &Library{db: tx}
-			facts, err := local.ReadFileFacts(ctx, ids, false, false)
-			if err != nil {
-				return err
-			}
-			for _, row := range rows {
-				if row.FileID <= 0 {
-					continue
-				}
-				old := facts[row.FileID].Original
-				if old != nil && old.LocationID != locationID {
-					return fmt.Errorf("File %d is associated with another Location", row.FileID)
-				}
-				if old == nil || old.Path == row.Path {
-					continue
-				}
-				if err := tx.Where("file_id = ? AND location_id = ?", row.FileID, locationID).Delete(&FileLocation{}).Error; err != nil {
-					return err
-				}
-			}
-			return nil
-		}); err != nil {
-			return err
-		}
-
-		// The runner applies Location Ignore before publishing; authorization belongs to the observing Executor.
-		previous := ""
-		if err := eachObservationBatch(ctx, manifest, func(rows []*ObservedEntry) error {
-			facts, err := readObservationBatch(tx, locationID, rows)
-			if err != nil {
-				return err
-			}
-			ids := make([]int64, 0, len(rows))
-			for _, p := range rows {
-				// Admission owns the regular-file and path validation.
-				if p.IsDir {
-					return fmt.Errorf("invalid analysis file facts")
-				}
-				if p.Path <= previous {
-					return fmt.Errorf("analysis manifest is not ordered at %q", p.Path)
-				}
-				previous = p.Path
-				if _, err := facts.admit(tx, &location, p); err != nil {
-					return err
-				}
-				ids = append(ids, p.FileID)
-			}
-			// Only published originals can gain coverage from this observation batch.
-			return reconcileCoveredVersions(tx, tx.Where("file_id IN ?", ids))
-		}); err != nil {
-			return err
-		}
-
-		return tx.Save(&location).Error
-	})
-	if err != nil {
+	db := l.db.WithContext(ctx)
+	location := &Location{}
+	if err := db.First(location, locationID).Error; err != nil {
 		return nil, fmt.Errorf("publish analysis failed, %w", err)
 	}
-	return &location, nil
-}
 
-// eachObservationBatch keeps publication reads bounded while preserving manifest order.
-func eachObservationBatch(ctx context.Context, manifest ObservationManifest, use func([]*ObservedEntry) error) error {
-	rows := make([]*ObservedEntry, 0, batchSize)
-	inputs := make([]*ObservedEntry, 0, batchSize)
-	flush := func() error {
-		if len(rows) == 0 {
+	// Only a completely observed range can establish absence; organization and tracking survive.
+	if absent != nil {
+		if err := eachObservationBatch(ctx, absent, func(rows []*ObservedEntry) error {
+			pairs := make([][]any, 0, len(rows))
+			for _, p := range rows {
+				if p.FileID <= 0 {
+					return fmt.Errorf("absent original identity is missing")
+				}
+				pairs = append(pairs, []any{p.FileID, p.Path})
+			}
+			return resource.WriteTransaction(db, func(tx *gorm.DB) error {
+				var current Location
+				if err := tx.First(&current, locationID).Error; err != nil {
+					return err
+				}
+				deleted := tx.Where("location_id = ? AND (file_id, path) IN ?", locationID, pairs).Delete(&FileLocation{})
+				if deleted.Error != nil || deleted.RowsAffected == 0 {
+					return deleted.Error
+				}
+				if err := tx.Save(&current).Error; err != nil {
+					return err
+				}
+				location = &current
+				return nil
+			})
+		}); err != nil {
+			return nil, fmt.Errorf("publish analysis failed, %w", err)
+		}
+	}
+
+	// The runner applies Location Ignore before publishing; authorization belongs to the observing Executor.
+	previous := ""
+	if err := eachObservationBatch(ctx, manifest, func(rows []*ObservedEntry) error {
+		for _, p := range rows {
+			// Admission owns the regular-file and path validation.
+			if p.IsDir {
+				return fmt.Errorf("invalid analysis file facts")
+			}
+			if p.Path <= previous {
+				return fmt.Errorf("analysis manifest is not ordered at %q", p.Path)
+			}
+			previous = p.Path
+		}
+		current, results, err := l.publishObservationBatch(ctx, locationID, rows, true)
+		if err != nil {
+			return err
+		}
+		location = current
+		for i, p := range rows {
+			p.FileID, p.Signature = results[i].FileID, results[i].Signature
+		}
+		if published == nil {
 			return nil
 		}
-		err := use(rows)
-		// Publication has always returned allocated File IDs and derived content through its inputs.
-		for i, row := range rows {
-			*inputs[i] = *row
-		}
-		rows, inputs = rows[:0], inputs[:0]
-		return err
+		return published(results)
+	}); err != nil {
+		return nil, fmt.Errorf("publish analysis failed, %w", err)
 	}
+	return location, nil
+}
+
+// eachObservationBatch hands bounded batches of the manifest's entries to use in manifest order.
+// It keeps the yielded entries until their batch is used.
+func eachObservationBatch(ctx context.Context, manifest ObservationManifest, use func([]*ObservedEntry) error) error {
+	rows := make([]*ObservedEntry, 0, publicationBatch)
 	if err := manifest(ctx, func(row *ObservedEntry) error {
 		if row == nil {
 			return fmt.Errorf("invalid analysis file facts")
 		}
-		copy := *row
-		copy.Signature = append([]byte(nil), row.Signature...)
-		if row.TrackingKeys != nil {
-			copy.TrackingKeys = make([]*FileTrackingKey, 0, len(row.TrackingKeys))
-			for _, key := range row.TrackingKeys {
-				value := *key
-				value.KeyValue = append([]byte(nil), key.KeyValue...)
-				copy.TrackingKeys = append(copy.TrackingKeys, &value)
-			}
+		rows = append(rows, row)
+		if len(rows) < publicationBatch {
+			return nil
 		}
-		rows, inputs = append(rows, &copy), append(inputs, row)
-		if len(rows) == batchSize {
-			return flush()
-		}
-		return nil
+		err := use(rows)
+		rows = rows[:0]
+		return err
 	}); err != nil {
 		return err
 	}
-	return flush()
+	if len(rows) == 0 {
+		return nil
+	}
+	return use(rows)
 }

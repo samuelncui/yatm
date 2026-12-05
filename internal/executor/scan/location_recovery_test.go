@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -281,4 +282,86 @@ func TestAnalyzeBundlesSurviveStartupWithEmptyAndFailedManifests(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, entity.JobKind_JOB_KIND_SCAN, job.Kind)
 	require.Equal(t, entity.JobStatus_JOB_STATUS_FAILED, job.Status)
+}
+
+// TestAnalyzeInterruptedPublicationRepeatConverges stops a Location Scan inside its second Library
+// publication batch. The committed batches stay, every File keeps an original, and a new Scan
+// reaches the Catalog one uninterrupted Scan would. Relocated files are copies, so only their
+// signatures relate them to their Files.
+func TestAnalyzeInterruptedPublicationRepeatConverges(t *testing.T) {
+	want, _ := interruptedAnalysisCatalog(t, false)
+	got, kept := interruptedAnalysisCatalog(t, true)
+	require.Equal(t, want, got)
+	require.True(t, kept)
+}
+
+// interruptedAnalysisCatalog scans 1,500 files, spanning two publication batches, then changes,
+// removes, relocates and adds files and scans again. With interrupt set, that Scan fails at its first
+// relocated original and a new Scan follows. It reports the resulting Catalog and whether the
+// interrupted Scan kept an original for every File it did not remove.
+func interruptedAnalysisCatalog(t *testing.T, interrupt bool) ([]string, bool) {
+	exe, source, catalog := setupAnalyzeCatalog(t, nil)
+	ctx := context.Background()
+	for i := 0; i < 1500; i++ {
+		writeAnalyzeFile(t, source, fmt.Sprintf("d/%05d", i), fmt.Sprint("content ", i))
+	}
+	require.Equal(t, entity.JobPhase_JOB_PHASE_COMPLETED, runAnalyze(t, exe, source.ID, false).Phase())
+	for i := 0; i < 1500; i++ {
+		name := filepath.Join(source.RootPath, "d", fmt.Sprintf("%05d", i))
+		switch i % 100 {
+		case 3:
+			writeAnalyzeFile(t, source, fmt.Sprintf("z/%05d", i), fmt.Sprint("content ", i))
+			require.NoError(t, os.Remove(name))
+		case 7:
+			require.NoError(t, os.Remove(name))
+		case 11:
+			writeAnalyzeFile(t, source, fmt.Sprintf("d/%05d", i), fmt.Sprint("changed ", i))
+		}
+	}
+	for i := 0; i < 20; i++ {
+		writeAnalyzeFile(t, source, fmt.Sprintf("n/%05d", i), fmt.Sprint("new ", i))
+	}
+
+	kept := true
+	if interrupt {
+		var armed atomic.Bool
+		fail := func(tx *gorm.DB) {
+			original, ok := tx.Statement.Dest.(*library.FileLocation)
+			if armed.Load() && ok && strings.HasPrefix(original.Path, "z/") {
+				tx.AddError(errors.New("injected publication failure"))
+			}
+		}
+		require.NoError(t, catalog.Callback().Update().Before("gorm:update").Register("test:fail-update", fail))
+		require.NoError(t, catalog.Callback().Create().Before("gorm:create").Register("test:fail-create", fail))
+		armed.Store(true)
+		r := runAnalyze(t, exe, source.ID, false)
+		armed.Store(false)
+		failed, err := exe.GetJob(ctx, r.job.ID)
+		require.NoError(t, err)
+		require.Equal(t, entity.JobStatus_JOB_STATUS_FAILED, failed.Status)
+		require.Contains(t, failed.Error, "injected publication failure")
+		var files, held int64
+		require.NoError(t, catalog.Table("files").Where("kind = ?", entity.FileKind_FILE_KIND_REGULAR).Count(&files).Error)
+		require.NoError(t, catalog.Model(&library.FileLocation{}).Count(&held).Error)
+		kept = held == files-15
+	}
+	require.Equal(t, entity.JobPhase_JOB_PHASE_COMPLETED, runAnalyze(t, exe, source.ID, false).Phase())
+
+	var originals []*library.FileLocation
+	require.NoError(t, catalog.Order("path").Find(&originals).Error)
+	ids := make([]int64, 0, len(originals))
+	for _, original := range originals {
+		ids = append(ids, original.FileID)
+	}
+	rows, err := exe.Lib().ReadFileRows(ctx, ids)
+	require.NoError(t, err)
+	names, err := exe.Lib().ReadFilePaths(ctx, slices.Collect(maps.Values(rows)))
+	require.NoError(t, err)
+	var files int64
+	require.NoError(t, catalog.Table("files").Where("kind = ?", entity.FileKind_FILE_KIND_REGULAR).Count(&files).Error)
+	result := []string{fmt.Sprint("files ", files)}
+	for _, original := range originals {
+		result = append(result, fmt.Sprintf("%s %d %x %s", original.Path, original.Size, original.Signature, names[original.FileID]))
+	}
+	return result, kept
 }

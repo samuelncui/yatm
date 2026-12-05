@@ -21,6 +21,11 @@ func openSQLite(dsn string) gorm.Dialector {
 	return sqlite.New(sqlite.Config{DriverName: "sqlite", DSN: base + "?_time_format=sqlite&_pragma=busy_timeout(5000)&" + query})
 }
 
+// catalogCacheOptions sizes each Catalog connection's page cache (see catalogCacheKiB).
+func catalogCacheOptions() map[string][]string {
+	return map[string][]string{"_pragma": {"cache_size(" + catalogCacheSize + ")"}}
+}
+
 func sqliteConnectionOptions() map[string][]string {
 	return map[string][]string{"_pragma": {"busy_timeout(5000)", "synchronous(FULL)"}}
 }

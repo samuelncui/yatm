@@ -57,6 +57,36 @@ mode, mtime and hash equal their recorded Positions, so the inventory reads no c
 nothing; it measures enumeration and the manifest writes. Fixture creation and Job deletion are
 outside timing, and the case fails unless every file is reported unchanged.
 
+Publishing a new medium's inventory, as applying a Media Scan of an unrecorded medium does, uses
+`go test ./internal/library -run '^$' -bench '^BenchmarkCommitMediaNewMedia$' -benchtime=1x -benchmem
+-count=1`: 25,000 files, or the count in `YATM_COMMIT_MEDIA_PERF_COUNT` for a production-size run, in
+directories three levels deep, committed to a WAL Catalog that holds as many originals, half of them
+saved on another Media and one in a hundred sharing content with the new files. It reports the
+statement time of the `insert`, `directories` and `coverage` phases summed over the batches, and
+`other`: the commits, the Media totals and building the batches; fixture setup is outside the timer,
+and the case fails unless every file and every covered original is published. At 1,229,751 files on
+dev, batches of 200,000 took 49 s with a 320 MB peak RSS, against 48 s and 197 MB as one
+transaction; batches of 100,000 took 58–62 s and batches of 50,000 about 100 s, because every
+commit writes again the random signature-index pages its batch changed.
+
+Adding a recorded medium to the Library uses `go test ./internal/library -run '^$' -bench
+'^BenchmarkImportArchivePositionSelection$' -benchtime=1x -benchmem -count=1`: 25,000 files, or the count
+in `YATM_ARCHIVE_IMPORT_PERF_COUNT` for a production-size run, seventy to a directory three levels deep on a
+WAL Catalog. One file in ten has content the Library already saves elsewhere, one in a hundred repeats
+another file's content and one in a thousand is unsigned. `report-N` measures the read-only report of the
+whole Volume and `admission-N` the admission that follows it; fixture setup is outside the timer, and each
+case fails unless it reports the counts the fixture predicts.
+
+Permanently deleting a large directory from the Library Trash uses `go test ./internal/files -run '^$'
+-bench '^BenchmarkPermanentDeleteTrashSubtree$' -benchtime=1x -benchmem -count=1`: 10,000 Files, or the
+count in `YATM_PERMANENT_DELETE_PERF_COUNT` for a production-size run (990,000 makes one million entries),
+a hundred to a leaf directory and a hundred leaves to a middle directory, on a WAL Catalog. Every File has
+a saved version with one save observation, every second File an original with a tracking key and every
+tenth File a tag. `confirm` measures the dry run whose counts the confirmation shows and `delete` the
+confirmed Remove; fixture setup is outside the timer, and the case fails unless the counts match the
+fixture and the Remove deletes exactly the subtree. On dev one million entries took 1.6 s to confirm and
+107.2 s to delete.
+
 Result browsing uses `go test ./internal/executor/scan -run '^$' -bench '^BenchmarkScanListEntries$'
 -benchmem -count=1`: a retained 100,000-entry manifest, first-page counts, forward/reverse
 cursors and far offsets, with warm or reopened runners and Preview presence checks. Fixture

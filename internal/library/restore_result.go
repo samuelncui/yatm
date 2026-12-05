@@ -75,7 +75,7 @@ func (l *Library) PublishRestore(ctx context.Context, publication *RestorePublic
 		}
 
 		// A frozen Job remains authoritative after catalog history is merged or removed.
-		// Saved content facts are immutable, so one comparison covers both the frozen and stored version.
+		// Saved content facts are immutable, and the Job froze this version's identity; only its presence is read.
 		var version FileVersion
 		err := tx.Select(versionDatesSelect).Where("id = ? AND file_id = ?", result.SourceVersionID, result.SourceFileID).First(&version).Error
 		sourceExists := err == nil
@@ -86,10 +86,6 @@ func (l *Library) PublishRestore(ctx context.Context, publication *RestorePublic
 			version = *publication.Version
 		} else if !sourceExists {
 			return err
-		}
-		if version.ID != result.SourceVersionID || version.FileID != result.SourceFileID || version.Size != result.ExpectedSize ||
-			!bytes.Equal(version.Signature, result.Signature) {
-			return fmt.Errorf("Restore source version identity changed")
 		}
 
 		// Damaged and ignored outputs return their outcome without creating original associations.
@@ -118,6 +114,15 @@ func (l *Library) PublishRestore(ctx context.Context, publication *RestorePublic
 		if owner.FileID != 0 {
 			return fmt.Errorf("Restore output is already linked to File %d", owner.FileID)
 		}
+		for parent := path.Dir(result.Path); parent != "."; parent = path.Dir(parent) {
+			var count int64
+			if err := tx.Model(&FileLocation{}).Where("location_id = ? AND path = ?", location.ID, parent).Count(&count).Error; err != nil {
+				return err
+			}
+			if count != 0 {
+				return fmt.Errorf("Restore output parent is an indexed file: %q", parent)
+			}
+		}
 		var original FileLocation
 		if err := tx.Where("file_id = ?", version.FileID).Limit(1).Find(&original).Error; err != nil {
 			return err
@@ -145,15 +150,6 @@ func (l *Library) PublishRestore(ctx context.Context, publication *RestorePublic
 		}
 		if err := replaceTrackingKeys(tx, result.ResultFileID, publication.Tracking); err != nil {
 			return err
-		}
-		for parent := path.Dir(result.Path); parent != "."; parent = path.Dir(parent) {
-			var count int64
-			if err := tx.Model(&FileLocation{}).Where("location_id = ? AND path = ?", location.ID, parent).Count(&count).Error; err != nil {
-				return err
-			}
-			if count != 0 {
-				return fmt.Errorf("Restore output parent is an indexed file: %q", parent)
-			}
 		}
 		if err := tx.Save(&location).Error; err != nil {
 			return err

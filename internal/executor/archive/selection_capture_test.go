@@ -38,7 +38,7 @@ func TestArchiveSelectionDeduplicatesBeforeCaptureAcrossBatches(t *testing.T) {
 			}
 		}
 		return nil
-	}, nil)
+	}, nil, nil)
 	require.NoError(t, err)
 	job, err := exe.CreateJob(ctx, entity.JobKind_JOB_KIND_ARCHIVE, 0, func(db *gorm.DB) error {
 		if err := ensureSchema(ctx, db); err != nil {

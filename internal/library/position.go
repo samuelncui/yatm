@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/resource"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -205,16 +204,17 @@ func addPositionSummary(target, child *Position) {
 	}
 }
 
-func rebuildPositionIndex(ctx context.Context, db *gorm.DB) error {
-	// Rebuild one Media at a time so every derived tree changes atomically.
+// rebuildPositionIndex rebuilds every Media's derived directories inside the caller's import
+// transaction, which publishes the rebuilt trees together with the imported Positions.
+func rebuildPositionIndex(ctx context.Context, tx *gorm.DB) error {
+	// Rebuild one Media at a time, each from its own physical Positions.
+	tx = tx.WithContext(ctx)
 	var mediaIDs []int64
-	if err := db.WithContext(ctx).Model(&Position{}).Distinct("media_id").Order("media_id").Pluck("media_id", &mediaIDs).Error; err != nil {
+	if err := tx.Model(&Position{}).Distinct("media_id").Order("media_id").Pluck("media_id", &mediaIDs).Error; err != nil {
 		return fmt.Errorf("list Position Media failed, %w", err)
 	}
 	for _, mediaID := range mediaIDs {
-		if err := resource.WriteTransaction(db.WithContext(ctx), func(tx *gorm.DB) error {
-			return rebuildMediaPositionIndex(ctx, tx, mediaID)
-		}); err != nil {
+		if err := rebuildMediaPositionIndex(ctx, tx, mediaID); err != nil {
 			return err
 		}
 	}

@@ -33,7 +33,7 @@ func publishArchiveOriginal(t *testing.T, exe *executor.Executor, name string, c
 	source, err = exe.Lib().PublishAnalyzed(ctx, source.ID, func(_ context.Context, yield func(*library.ObservedEntry) error) error {
 		return yield(&library.ObservedEntry{Path: "original.txt", Size: info.Size(), Mode: uint32(info.Mode()), MtimeNS: info.ModTime().UnixNano(),
 			Signature: testSignature(hash[:], info.Size())})
-	}, nil)
+	}, nil, nil)
 	require.NoError(t, err)
 	rows, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, "", 10)
 	require.NoError(t, err)
@@ -54,7 +54,7 @@ func TestLibraryArchiveFreezesIdentityAndFollowsOnlyItsOriginal(t *testing.T) {
 	require.NoError(t, exe.Lib().SaveFile(ctx, file))
 	source, err := exe.Lib().PublishAnalyzed(ctx, source.ID, func(_ context.Context, yield func(*library.ObservedEntry) error) error {
 		return yield(&library.ObservedEntry{FileID: file.ID, Path: "original.txt", Size: file.Size, Mode: file.Mode, MtimeNS: file.ModTime.UnixNano(), Signature: file.Signature})
-	}, nil)
+	}, nil, nil)
 	require.NoError(t, err)
 	created, err := (&service{exe: exe}).Create(ctx, &entity.CreateArchiveJobRequest{Spec: &entity.ArchiveJobSpec{Selections: archiveSelections(file.ParentID, file.ID, file.ID)}})
 	require.NoError(t, err)
@@ -103,7 +103,7 @@ func TestLibraryArchiveFreezesIdentityAndFollowsOnlyItsOriginal(t *testing.T) {
 				}
 			}
 			return nil
-		})
+		}, nil)
 	require.NoError(t, err)
 	relocated := &library.Location{Name: "Relocated", RootPath: movedRoot, ExecutorID: "local"}
 	require.NoError(t, exe.Lib().CreateLocation(ctx, relocated))
@@ -111,7 +111,7 @@ func TestLibraryArchiveFreezesIdentityAndFollowsOnlyItsOriginal(t *testing.T) {
 	require.NoError(t, err)
 	_, err = exe.Lib().PublishAnalyzed(ctx, relocated.ID, func(_ context.Context, yield func(*library.ObservedEntry) error) error {
 		return yield(&library.ObservedEntry{FileID: file.ID, Path: "relocated.txt", Size: moved.Size(), Mode: uint32(moved.Mode()), MtimeNS: moved.ModTime().UnixNano(), Signature: file.Signature})
-	}, nil)
+	}, nil, nil)
 	require.NoError(t, err)
 	_, err = (&service{exe: exe}).WriteMedia(ctx, &entity.WriteArchiveMediaRequest{Id: created.Job.Id, Target: volumeTarget(exe, uuid)})
 	require.NoError(t, err)
@@ -203,7 +203,7 @@ func TestArchiveCapacityRefusalStillRecordsRelocatedLocation(t *testing.T) {
 				}
 			}
 			return nil
-		})
+		}, nil)
 	require.NoError(t, err)
 	relocated := &library.Location{Name: "Relocated", RootPath: movedRoot, ExecutorID: "local"}
 	require.NoError(t, exe.Lib().CreateLocation(ctx, relocated))
@@ -211,7 +211,7 @@ func TestArchiveCapacityRefusalStillRecordsRelocatedLocation(t *testing.T) {
 	require.NoError(t, err)
 	_, err = exe.Lib().PublishAnalyzed(ctx, relocated.ID, func(_ context.Context, yield func(*library.ObservedEntry) error) error {
 		return yield(&library.ObservedEntry{FileID: file.ID, Path: "relocated.txt", Size: moved.Size(), Mode: uint32(moved.Mode()), MtimeNS: moved.ModTime().UnixNano(), Signature: file.Signature})
-	}, nil)
+	}, nil, nil)
 	require.NoError(t, err)
 
 	value, err := exe.GetJobRunner(ctx, created.Job.Id)

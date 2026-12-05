@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/samuelncui/yatm/internal/resource"
 	"gorm.io/gorm"
 )
 
@@ -54,69 +53,9 @@ func (l *Library) SignatureCandidates(ctx context.Context, locationID int64, sig
 // AdmitObservations records fresh observations of known originals at their recorded paths in one
 // transaction, writing only those whose facts changed.
 func (l *Library) AdmitObservations(ctx context.Context, locationID int64, observations []*ObservedEntry) ([]*FileLocation, error) {
-	if len(observations) == 0 || len(observations) > 1000 {
-		return nil, fmt.Errorf("admit between 1 and 1000 observations")
+	if len(observations) == 0 || len(observations) > publicationBatch {
+		return nil, fmt.Errorf("admit between 1 and %d observations", publicationBatch)
 	}
-	results := make([]*FileLocation, 0, len(observations))
-	err := resource.WriteTransaction(l.db.WithContext(ctx), func(tx *gorm.DB) error {
-		results = results[:0]
-		var location Location
-		if err := tx.First(&location, locationID).Error; err != nil {
-			return err
-		}
-		// Unchanged observations need only their path associations and evidence; changed ones share
-		// the full transaction-local facts, read once.
-		paths := make([]string, 0, len(observations))
-		for _, p := range observations {
-			paths = append(paths, p.Path)
-		}
-		local := &Library{db: tx}
-		originals, err := local.ReadFileOriginalsAt(ctx, locationID, paths)
-		if err != nil {
-			return err
-		}
-		ids := make([]int64, 0, len(originals))
-		for _, original := range originals {
-			ids = append(ids, original.FileID)
-		}
-		tracking, err := local.ReadFileTrackingKeys(ctx, ids)
-		if err != nil {
-			return err
-		}
-		var facts *observationBatch
-		var admitted []int64
-		for _, p := range observations {
-			previous := originals[p.Path]
-			var keys []*FileTrackingKey
-			if previous != nil {
-				keys = tracking[previous.FileID]
-			}
-			if MatchesOriginalObservation(previous, p, keys) {
-				results = append(results, previous)
-				continue
-			}
-			if facts == nil {
-				if facts, err = readObservationBatch(tx, locationID, observations); err != nil {
-					return err
-				}
-			}
-			original, err := facts.admit(tx, &location, p)
-			if err != nil {
-				return err
-			}
-			results = append(results, original)
-			admitted = append(admitted, original.FileID)
-		}
-		if len(admitted) == 0 {
-			return nil
-		}
-		if err := reconcileCoveredVersions(tx, tx.Where("file_id IN ?", admitted)); err != nil {
-			return err
-		}
-		return tx.Save(&location).Error
-	})
-	if err != nil {
-		return nil, err
-	}
-	return results, nil
+	_, results, err := l.publishObservationBatch(ctx, locationID, observations, false)
+	return results, err
 }

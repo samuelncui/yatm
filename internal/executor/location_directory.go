@@ -166,6 +166,17 @@ func (e *Executor) locationChildAccess(location *library.Location, relative stri
 	}
 }
 
+// LocationRestricted reports whether administrator rules can exclude an entry of the Location: every
+// administrator range that contains it has rules.
+func (e *Executor) LocationRestricted(location *library.Location) bool {
+	for _, access := range e.locationAccessRanges(location.RootPath) {
+		if access.matcher.Empty() {
+			return false
+		}
+	}
+	return true
+}
+
 // LocationDirectoryReader owns one prepared parent's authorization and scoped rules.
 // ReadEntries exposes every physical child; each consumer chooses its exclusion policy.
 type LocationDirectoryReader struct {

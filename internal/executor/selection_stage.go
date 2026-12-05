@@ -77,32 +77,32 @@ func (e *Executor) stageLiveSelections(ctx context.Context, db *gorm.DB, locatio
 	if err := e.MatchLocationObservations(ctx, location, store, nil); err != nil {
 		return err
 	}
+	// Each committed batch hands back its originals; their File IDs are frozen into the staging manifest.
 	_, err = e.lib.PublishSelectedObservations(ctx, location.ID, func(ctx context.Context, yield func(*library.ObservedEntry) error) error {
 		return eachSelectionObservation(ctx, db, func(item *observation.Item) error { return yield(item.Position()) })
+	}, func(originals []*library.FileLocation) error {
+		return freezeSelectionFileIDs(ctx, db, originals)
 	})
-	if err != nil {
-		return err
-	}
+	return err
+}
 
-	// Freeze allocated identities with one catalog lookup and staging write per batch.
-	return eachSelectionObservationBatch(ctx, db, func(rows []*observation.Item) error {
-		paths := make([]string, 0, len(rows))
-		for _, item := range rows {
-			paths = append(paths, item.Path)
-		}
-		originals, err := e.lib.ReadFileOriginalsAt(ctx, location.ID, paths)
-		if err != nil {
-			return err
-		}
-		for _, item := range rows {
-			original := originals[item.Path]
-			if original == nil || item.FileID != 0 && item.FileID != original.FileID {
-				return library.ErrLocationConflict
-			}
-			item.FileID = original.FileID
-		}
-		return db.WithContext(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "path"}}, DoUpdates: clause.AssignmentColumns([]string{"matched_file_id"})}).Create(&rows).Error
-	})
+// freezeSelectionFileIDs records one committed batch's File IDs on its staging rows in one statement.
+func freezeSelectionFileIDs(ctx context.Context, db *gorm.DB, originals []*library.FileLocation) error {
+	if len(originals) == 0 {
+		return nil
+	}
+	paths := make([]string, 0, len(originals))
+	args := make([]any, 0, 2*len(originals))
+	var cases strings.Builder
+	cases.WriteString("CASE path")
+	for _, original := range originals {
+		cases.WriteString(" WHEN ? THEN ?")
+		args = append(args, original.Path, original.FileID)
+		paths = append(paths, original.Path)
+	}
+	cases.WriteString(" END")
+	return db.WithContext(ctx).Model(&observation.Item{}).Where("path IN ?", paths).
+		Update("matched_file_id", gorm.Expr(cases.String(), args...)).Error
 }
 
 func selectedFileObservation(tracker *Tracker, location *library.Location, ref *entity.LocationEntryRef, info os.FileInfo) (*observation.Item, error) {

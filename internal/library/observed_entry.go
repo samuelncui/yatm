@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/resource"
 	"gorm.io/gorm"
 )
 
@@ -46,49 +47,52 @@ func createImportedFile(tx *gorm.DB, logicalPath string) (*File, error) {
 		}
 		parentID = directory.ID
 	}
-	file, err := importedFileNode(tx, parentID, parts[len(parts)-1], false)
-	if err != nil {
-		return nil, err
-	}
-	if err := createFileRow(tx, file); err != nil {
-		return nil, err
-	}
-	return file, nil
+	return importedFileNode(tx, parentID, parts[len(parts)-1], false)
 }
 
+// importedFileNode creates a directory or leaf under parentID, or reuses a directory of that name.
+// Independent Jobs allocate names concurrently, so the unique parent/name index decides: when it
+// rejects a name, a directory joins the directory holding it and anything else tries the next
+// numbered name. A directory component usually exists already, so it is read before inserting.
 func importedFileNode(tx *gorm.DB, parentID int64, name string, directory bool) (*File, error) {
 	// Reject invalid names before resolving or creating any logical node.
 	if !utf8.ValidString(name) {
 		return nil, fmt.Errorf("imported original component is not valid UTF-8")
 	}
-
-	// Reuse a directory only; every colliding leaf receives the next numbered name.
+	file := &File{ParentID: parentID}
+	if directory {
+		file.Kind = entity.FileKind_FILE_KIND_DIRECTORY
+		file.Mode, file.ModTime = uint32(fs.ModeDir|0755), time.Now()
+	}
 	var reused *File
-	candidate, err := entity.ResolveName(name, func(candidate string) (bool, error) {
-		stored, err := storedChild(tx, parentID, candidate)
-		if err != nil || stored == nil {
+	join := func(held *fileRow, err error) (bool, error) {
+		if err != nil || held == nil || held.Kind != entity.FileKind_FILE_KIND_DIRECTORY {
+			return err == nil, err
+		}
+		reused = held.file()
+		return false, nil
+	}
+	_, err := entity.ResolveName(name, func(candidate string) (bool, error) {
+		if directory {
+			if held, err := storedChild(tx, parentID, candidate); err != nil || held != nil {
+				return join(held, err)
+			}
+		}
+		file.Name = candidate
+		err := createFileRow(tx, file)
+		if err == nil || !resource.UniqueViolation(err) {
 			return false, err
 		}
-		if directory && stored.Kind == entity.FileKind_FILE_KIND_DIRECTORY {
-			reused = stored.file()
-			return false, nil
+		if !directory {
+			return true, nil
 		}
-		return true, nil
+		return join(storedChild(tx, parentID, candidate))
 	})
 	if err != nil {
 		return nil, err
 	}
 	if reused != nil {
 		return reused, nil
-	}
-	file := &File{ParentID: parentID, Name: candidate}
-	if !directory {
-		return file, nil
-	}
-	file.Kind = entity.FileKind_FILE_KIND_DIRECTORY
-	file.Mode, file.ModTime = uint32(fs.ModeDir|0755), time.Now()
-	if err := createFileRow(tx, file); err != nil {
-		return nil, err
 	}
 	return file, nil
 }

@@ -89,7 +89,7 @@ func TestNativeRelocationRetainsTheFile(t *testing.T) {
 	observation := &library.ObservedEntry{Path: row.Path, FileID: row.FileID, Size: row.Size, Mode: row.Mode,
 		MtimeNS: row.MtimeNS, Signature: row.Signature, TrackingKeys: keys}
 	_, err = exe.Lib().PublishAnalyzed(ctx, source.ID,
-		func(_ context.Context, yield func(*library.ObservedEntry) error) error { return yield(observation) }, nil)
+		func(_ context.Context, yield func(*library.ObservedEntry) error) error { return yield(observation) }, nil, nil)
 	require.NoError(t, err)
 
 	// The path and producer-generated signature miss, so native matching retains the File.
@@ -141,7 +141,7 @@ func TestKnownOnlyHashReuseComparesNativeIdentityWithinOneScope(t *testing.T) {
 			observation := &library.ObservedEntry{Path: row.Path, FileID: row.FileID, Size: row.Size, Mode: row.Mode,
 				MtimeNS: row.MtimeNS, Signature: testSignature(hash[:], row.Size), TrackingKeys: keys}
 			_, err = exe.Lib().PublishAnalyzed(ctx, source.ID,
-				func(_ context.Context, yield func(*library.ObservedEntry) error) error { return yield(observation) }, nil)
+				func(_ context.Context, yield func(*library.ObservedEntry) error) error { return yield(observation) }, nil, nil)
 			require.NoError(t, err)
 
 			run()

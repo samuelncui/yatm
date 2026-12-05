@@ -52,14 +52,8 @@ type FileTag struct {
 }
 
 func (l *Library) MkdirAll(ctx context.Context, parentID int64, name string, perm fs.FileMode) (*File, error) {
-	// Allocate the complete requested path atomically, including validation of its starting parent.
-	var result *File
-	err := resource.WriteTransaction(l.db.WithContext(ctx), func(tx *gorm.DB) error {
-		var err error
-		result, err = l.mkdirAll(ctx, tx, parentID, name, perm)
-		return err
-	})
-	return result, err
+	// Each component is an independent row; a failure leaves valid, possibly empty, directories that a repeat reuses.
+	return l.mkdirAll(ctx, l.db.WithContext(ctx), parentID, name, perm)
 }
 
 func (l *Library) mkdirAll(ctx context.Context, tx *gorm.DB, parentID int64, name string, perm fs.FileMode) (*File, error) {
@@ -87,7 +81,7 @@ func (l *Library) mkdirAll(ctx context.Context, tx *gorm.DB, parentID int64, nam
 		return current, nil
 	}
 
-	// Reuse existing directories and create only missing components within the caller's transaction.
+	// Reuse existing directories and create only missing components.
 	for _, part := range strings.Split(name, "/") {
 		next, err := l.mkdir(ctx, tx, current.ID, part, perm)
 		if err != nil && !errors.Is(err, ErrMkdirDirExists) {
@@ -117,6 +111,9 @@ func (l *Library) mkdir(ctx context.Context, tx *gorm.DB, parentID int64, name s
 	createErr := createFileRow(tx, dir)
 	if createErr == nil {
 		return dir, nil
+	}
+	if !resource.UniqueViolation(createErr) {
+		return nil, fmt.Errorf("create fail, err= %w", createErr)
 	}
 
 	// The unique parent/name index rejects a name a concurrent writer committed after the read
@@ -181,6 +178,8 @@ func (l *Library) MoveFile(ctx context.Context, file *File) error {
 	return l.moveTree(ctx, file, file.Name)
 }
 
+// validateFileParent checks that parentID is a directory whose ancestry is bounded and does not pass
+// through movingID.
 func validateFileParent(tx *gorm.DB, parentID, movingID int64) error {
 	// Follow only the bounded destination ancestry; no whole-tree query or filesystem access is needed.
 	seen := make(map[int64]struct{})

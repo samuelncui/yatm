@@ -9,6 +9,11 @@ import (
 	"gorm.io/gorm"
 )
 
+// catalogCacheSize is the SQLite page cache of each Catalog connection, as a negative KiB count
+// (64 MiB). Bulk publication rewrites random index pages; the default 2 MiB cache made those writes
+// read pages back repeatedly, and 64 MiB measured 25-33% faster inserts while 256 MiB gained nothing.
+const catalogCacheSize = "-65536"
+
 const catalogReaders = 4
 
 // Catalog owns the configured database connections. Job and temporary databases
@@ -164,6 +169,9 @@ func catalogSQLiteDSN(dsn string) (string, error) {
 
 	// Connection-local settings must also apply when database/sql opens a replacement.
 	for key, values := range sqliteConnectionOptions() {
+		options[key] = append(options[key], values...)
+	}
+	for key, values := range catalogCacheOptions() {
 		options[key] = append(options[key], values...)
 	}
 	// Keep slash-absolute paths in the URI path and relative names directly after file:.

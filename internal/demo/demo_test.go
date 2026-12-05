@@ -825,18 +825,16 @@ func requireReviewTrash(t *testing.T, lib *library.Library) {
 	ctx := context.Background()
 	rows, err := lib.ListFileRows(ctx, library.TrashFileID, entity.FileScope_FILE_SCOPE_ALL, true, "", "", 100)
 	require.NoError(t, err)
-	retired := false
-	var fileIDs []int64
+	var retired int64
 	for _, row := range rows.Files {
-		retired = retired || row.Name == retiredDirectory
-		if row.Kind == entity.FileKind_FILE_KIND_REGULAR {
-			fileIDs = append(fileIDs, row.ID)
+		if row.Name == retiredDirectory {
+			retired = row.ID
 		}
 	}
-	require.True(t, retired)
-	require.Len(t, fileIDs, 3)
-	versions, err := lib.CountFileVersions(ctx, fileIDs)
+	require.NotZero(t, retired)
+	files, _, versions, err := lib.CountPermanentRemoval(ctx, []int64{retired})
 	require.NoError(t, err)
+	require.EqualValues(t, 3, files)
 	require.EqualValues(t, 4, versions)
 }
 

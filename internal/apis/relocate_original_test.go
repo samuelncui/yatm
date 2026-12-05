@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/library"
 	"github.com/stretchr/testify/require"
 )
 
@@ -34,6 +35,12 @@ func TestRelocateOriginalPreservesOrganizationAndRejectsOccupiedTargets(t *testi
 	chosen, err := service.Get(ctx, &entity.GetFileRequest{Reference: &entity.FileOperationRef{Target: &entity.FileOperationRef_Location{Location: &entity.LocationEntryRef{LocationId: created.Location.Id, Path: "chosen.txt"}}}})
 	require.NoError(t, err)
 	request := &entity.RelocateOriginalRequest{FileId: admittedID, Reference: chosen.Detail.Entry.Reference.GetLocation()}
+	dry, err := service.RelocateOriginal(ctx, &entity.RelocateOriginalRequest{FileId: admittedID, Reference: request.Reference, Dryrun: true})
+	require.NoError(t, err)
+	require.Equal(t, "before.txt", dry.Detail.Original.Path, "a dry run leaves the association unchanged")
+	unchanged, err := service.Get(ctx, &entity.GetFileRequest{Reference: &entity.FileOperationRef{Target: &entity.FileOperationRef_FileId{FileId: admittedID}}})
+	require.NoError(t, err)
+	require.Equal(t, "before.txt", unchanged.Detail.Original.Path)
 	state, err := service.RelocateOriginal(ctx, request)
 	require.NoError(t, err)
 	require.Equal(t, "chosen.txt", state.Detail.Original.Path)
@@ -55,8 +62,10 @@ func TestRelocateOriginalPreservesOrganizationAndRejectsOccupiedTargets(t *testi
 	occupied, err := service.Get(ctx, &entity.GetFileRequest{Reference: &entity.FileOperationRef{Target: &entity.FileOperationRef_Location{Location: &entity.LocationEntryRef{LocationId: created.Location.Id, Path: "occupied.txt"}}}})
 	require.NoError(t, err)
 	admitLocationEntry(t, api, occupied.Detail.Entry.Reference.GetLocation())
-	_, err = service.RelocateOriginal(ctx, &entity.RelocateOriginalRequest{FileId: admittedID, Reference: occupied.Detail.Entry.Reference.GetLocation()})
-	require.Error(t, err)
+	for _, dryRun := range []bool{true, false} {
+		_, err = service.RelocateOriginal(ctx, &entity.RelocateOriginalRequest{FileId: admittedID, Reference: occupied.Detail.Entry.Reference.GetLocation(), Dryrun: dryRun})
+		require.ErrorIs(t, err, library.ErrLocationConflict, "dry run %v", dryRun)
+	}
 	// Replacing the object behind the path changes what is recorded, not whether the caller may relink it.
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "chosen.txt"), []byte("replaced content"), 0644))
 	restored, err := service.RelocateOriginal(ctx, &entity.RelocateOriginalRequest{FileId: admittedID, Reference: chosen.Detail.Entry.Reference.GetLocation()})

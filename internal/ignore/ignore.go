@@ -166,7 +166,7 @@ func (m *Matcher) addBasename(reference ruleRef, pattern string) {
 // Match enforces parent pruning even when a caller requests a leaf directly.
 func (m *Matcher) Match(relative string, directory bool) bool {
 	// The root is always traversed/validated, even when every child is ignored.
-	if m == nil || relative == "" || m.empty() {
+	if relative == "" || m.Empty() {
 		return false
 	}
 	parts := strings.Split(strings.TrimSuffix(relative, "/"), "/")
@@ -196,7 +196,7 @@ type Scope struct {
 func (m *Matcher) Scope(relative string) *Scope {
 	directory := strings.TrimSuffix(relative, "/")
 	scope := &Scope{matcher: m}
-	if m == nil || m.empty() {
+	if m.Empty() {
 		// Without rules no directory or entry can be ignored; nothing needs resolving.
 		return scope
 	}
@@ -222,7 +222,7 @@ func (s *Scope) Ignores(name string, directory bool) bool {
 	if s.ignored {
 		return true
 	}
-	if s.matcher == nil || s.matcher.empty() {
+	if s.matcher.Empty() {
 		return false
 	}
 	// Evaluate the child level on a copy, so the scope stays valid for every entry.
@@ -230,9 +230,9 @@ func (s *Scope) Ignores(name string, directory bool) bool {
 	return s.matcher.level(name, directory, s.scratch, s.next)
 }
 
-// empty reports a rule set that can never ignore anything.
-func (m *Matcher) empty() bool {
-	return len(m.exact) == 0 && len(m.literals) == 0 && len(m.wildcards) == 0 && len(m.anchored) == 0
+// Empty reports a rule set that can never ignore anything.
+func (m *Matcher) Empty() bool {
+	return m == nil || len(m.exact) == 0 && len(m.literals) == 0 && len(m.wildcards) == 0 && len(m.anchored) == 0
 }
 
 // newState starts every anchored rule at the rule base.

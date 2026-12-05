@@ -9,7 +9,6 @@ import (
 	"strconv"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/resource"
 	"google.golang.org/protobuf/proto"
 	"gorm.io/gorm"
 	"gorm.io/plugin/soft_delete"
@@ -178,26 +177,18 @@ func (e *Executor) deleteJob(ctx context.Context, id int64) error {
 		return fmt.Errorf("remove job bundle failed, id=%d, %w", id, err)
 	}
 
-	// Publish the tombstone and its polling revision in one catalog transaction.
+	// Publish the tombstone and its polling revision in one statement.
 	if err := e.withNextJobRevision(func(revision int64) (bool, error) {
-		err := resource.WriteTransaction(e.db.WithContext(ctx), func(tx *gorm.DB) error {
-			updated := tx.Model(&jobRow{}).Where("id = ?", id).Update("revision", revision)
-			if updated.Error != nil {
-				return updated.Error
-			}
-			if updated.RowsAffected != 1 {
-				return ErrJobNotFound
-			}
-			deleted := tx.Delete(&jobRow{}, id)
-			if deleted.Error != nil {
-				return deleted.Error
-			}
-			if deleted.RowsAffected != 1 {
-				return ErrJobNotFound
-			}
-			return nil
-		})
-		return err == nil, err
+		now := e.db.NowFunc().UnixNano()
+		updated := e.db.WithContext(ctx).Model(&jobRow{}).Where("id = ?", id).
+			Updates(map[string]any{"revision": revision, "deleted_at_ns": now, "updated_at_ns": now})
+		if updated.Error != nil {
+			return false, updated.Error
+		}
+		if updated.RowsAffected != 1 {
+			return false, ErrJobNotFound
+		}
+		return true, nil
 	}); err != nil {
 		return fmt.Errorf("delete job catalog failed, id=%d, %w", id, err)
 	}

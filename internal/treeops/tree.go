@@ -56,12 +56,17 @@ type Receipt struct {
 
 // Store implements storage primitives, not organization policy. WalkChildren owns
 // its bounded enumeration resources until it returns and propagates visit errors.
-// It must not follow symbolic links or perform admission.
+// It must not follow symbolic links or perform admission. CheckTree validates the subtree of a
+// selected directory that a move to target, or a removal with no target, changes; the engine itself
+// enumerates only the entries a merge places. Purge deletes planned Purge entries in one write; the plan lists descendants before their
+// directories.
 type Store interface {
 	Stat(context.Context, string) (Node, error)
 	WalkChildren(context.Context, Node, func(Node) error) error
 	ResolveChild(context.Context, Node, string, bool) (Node, error)
+	CheckTree(ctx context.Context, source, target Node) error
 	ApplyPrimitive(context.Context, Primitive) (Receipt, error)
+	Purge(context.Context, []Node) error
 }
 
 // Options describe unavoidable storage semantics, not alternative algorithms.
@@ -70,10 +75,6 @@ type Options struct {
 	Purge bool
 }
 
-// Transaction is supplied only for a metadata store. Filesystem execution never
-// enters it and never promises rollback of an already completed primitive.
-type Transaction func(context.Context, func(Store) error) error
-
 type Request struct {
 	Kind        Kind
 	Sources     []string
@@ -81,7 +82,7 @@ type Request struct {
 	Name        string
 }
 
-// Root is one deduplicated selection; descendant observations remain in the manifest.
+// Root is one deduplicated selection; its planned primitives remain in the manifest.
 type Root struct {
 	ID     int64 `gorm:"primaryKey"`
 	Source Node  `gorm:"serializer:json;type:blob"`
@@ -95,7 +96,6 @@ type step struct {
 	Kind      Kind
 	Source    Node `gorm:"serializer:json;type:blob"`
 	Target    Node `gorm:"serializer:json;type:blob"`
-	CheckOnly bool
 	Size      int64
 	TargetRef string `gorm:"index"`
 	Outcome   string
@@ -118,19 +118,20 @@ const (
 	Unprocessed        = "unprocessed"
 )
 
-// Engine keeps the bounded temporary manifest outside either source namespace.
+// Engine keeps the bounded temporary manifest outside either source namespace. Each primitive,
+// or each batch of Purge entries, commits on its own: an interrupted run keeps what settled, and a
+// repeated request plans and continues from the current state.
 type Engine struct {
-	db          *gorm.DB
-	store       Store
-	options     Options
-	transaction Transaction
+	db      *gorm.DB
+	store   Store
+	options Options
 }
 
-func New(ctx context.Context, db *gorm.DB, store Store, options Options, transaction Transaction) (*Engine, error) {
+func New(ctx context.Context, db *gorm.DB, store Store, options Options) (*Engine, error) {
 	if err := db.WithContext(ctx).AutoMigrate(&Root{}, &step{}); err != nil {
 		return nil, fmt.Errorf("create organization manifest failed, %w", err)
 	}
-	return &Engine{db: db, store: store, options: options, transaction: transaction}, nil
+	return &Engine{db: db, store: store, options: options}, nil
 }
 
 // relativeNames parses the shared relative-path shortcut, never a provider key.

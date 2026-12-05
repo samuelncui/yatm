@@ -5,30 +5,17 @@ import (
 	"fmt"
 
 	"github.com/samuelncui/yatm/entity"
+	"gorm.io/gorm"
 )
 
 // Prepare freezes every selected root before changing either storage namespace.
 func (e *Engine) Prepare(ctx context.Context, request Request) error {
-	// Resolve source identity and overlapping ancestors without relying on path spelling.
-	selected := make(map[string]Node, len(request.Sources))
-	var sources []Node
-	for _, ref := range request.Sources {
-		node, err := e.store.Stat(ctx, ref)
-		if err != nil {
-			return err
-		}
-		if !node.Exists || node.Parent == "" || node.Protected {
-			return fmt.Errorf("source is missing or is a protected root")
-		}
-		if _, found := selected[node.Ref]; found {
-			continue
-		}
-		selected[node.Ref] = node
-		sources = append(sources, node)
+	sources, selected, err := e.sources(ctx, request)
+	if err != nil {
+		return err
 	}
 	var destination Node
 	if request.Kind != Delete {
-		var err error
 		destination, err = e.store.Stat(ctx, request.Destination)
 		if err != nil {
 			return err
@@ -43,33 +30,32 @@ func (e *Engine) Prepare(ctx context.Context, request Request) error {
 
 	// Each root owns its preflight outcome; failed plans are never executed.
 	for _, source := range sources {
-		covered, err := e.covered(ctx, source.Parent, selected)
+		root, err := e.root(ctx, source, selected)
 		if err != nil {
 			return err
 		}
-		if covered {
+		if root == nil {
 			continue
 		}
-		root := &Root{Source: source}
-		if err := e.db.WithContext(ctx).Create(root).Error; err != nil {
-			return err
-		}
-		err = e.planRoot(ctx, root, request, destination)
+		// The disposable manifest commits each root's plan once, not once per planned entry; a
+		// failed plan leaves none of its steps.
+		err = e.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			planner := *e
+			planner.db = tx
+			return planner.planRoot(ctx, root, request, destination)
+		})
 		if err != nil {
 			root.Error = err.Error()
-			if err := e.db.WithContext(ctx).Where("root_id = ?", root.ID).Delete(&step{}).Error; err != nil {
-				return err
-			}
 			if err := e.db.WithContext(ctx).Create(&step{RootID: root.ID, Source: root.Source, Target: root.Target, Outcome: Failed, Error: root.Error}).Error; err != nil {
 				return err
 			}
 		} else {
 			var count int64
-			if err := e.db.WithContext(ctx).Model(&step{}).Where("root_id = ? AND check_only = ?", root.ID, false).Count(&count).Error; err != nil {
+			if err := e.db.WithContext(ctx).Model(&step{}).Where("root_id = ?", root.ID).Count(&count).Error; err != nil {
 				return err
 			}
 			if count == 0 {
-				if err := e.add(ctx, root.ID, "", root.Source, root.Target, false); err != nil {
+				if err := e.add(ctx, root.ID, "", root.Source, root.Target); err != nil {
 					return err
 				}
 			}
@@ -79,6 +65,52 @@ func (e *Engine) Prepare(ctx context.Context, request Request) error {
 		}
 	}
 	return nil
+}
+
+// Select records the deduplicated selected roots without planning them, for a report that needs
+// only the roots. A selected-only manifest is never run.
+func (e *Engine) Select(ctx context.Context, request Request) error {
+	sources, selected, err := e.sources(ctx, request)
+	if err != nil {
+		return err
+	}
+	for _, source := range sources {
+		if _, err := e.root(ctx, source, selected); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sources resolves source identity without relying on path spelling.
+func (e *Engine) sources(ctx context.Context, request Request) ([]Node, map[string]Node, error) {
+	selected := make(map[string]Node, len(request.Sources))
+	var sources []Node
+	for _, ref := range request.Sources {
+		node, err := e.store.Stat(ctx, ref)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !node.Exists || node.Parent == "" || node.Protected {
+			return nil, nil, fmt.Errorf("source is missing or is a protected root")
+		}
+		if _, found := selected[node.Ref]; found {
+			continue
+		}
+		selected[node.Ref] = node
+		sources = append(sources, node)
+	}
+	return sources, selected, nil
+}
+
+// root records a source that no other selected source contains; a contained source has no root.
+func (e *Engine) root(ctx context.Context, source Node, selected map[string]Node) (*Root, error) {
+	covered, err := e.covered(ctx, source.Parent, selected)
+	if err != nil || covered {
+		return nil, err
+	}
+	root := &Root{Source: source}
+	return root, e.db.WithContext(ctx).Create(root).Error
 }
 
 func (e *Engine) covered(ctx context.Context, parent string, selected map[string]Node) (bool, error) {
@@ -155,7 +187,7 @@ func (e *Engine) planRoot(ctx context.Context, root *Root, request Request, dest
 		}
 		if !target.Exists {
 			target.Directory = true
-			if err := e.add(ctx, root.ID, Mkdir, Node{}, target, false); err != nil {
+			if err := e.add(ctx, root.ID, Mkdir, Node{}, target); err != nil {
 				return err
 			}
 		}
@@ -185,13 +217,18 @@ func (e *Engine) planMove(ctx context.Context, root *Root, source, parent, targe
 		}
 	}
 	if !source.Directory {
-		return e.add(ctx, rootID, Move, source, target, false)
+		return e.add(ctx, rootID, Move, source, target)
 	}
-	if !target.Exists {
-		if err := e.observeTree(ctx, rootID, source, depth); err != nil {
+
+	// The store checks the selected directory's subtree, which a whole move never enumerates and a
+	// merge enumerates only as far as it must place entries.
+	if depth == 0 {
+		if err := e.store.CheckTree(ctx, source, target); err != nil {
 			return err
 		}
-		return e.add(ctx, rootID, Move, source, target, false)
+	}
+	if !target.Exists {
+		return e.add(ctx, rootID, Move, source, target)
 	}
 
 	// An existing target directory is merged page by page.
@@ -204,7 +241,7 @@ func (e *Engine) planMove(ctx context.Context, root *Root, source, parent, targe
 	}); err != nil {
 		return err
 	}
-	return e.add(ctx, rootID, RemoveEmpty, source, target, false)
+	return e.add(ctx, rootID, RemoveEmpty, source, target)
 }
 
 // numbered resolves the first of name and its numbered forms that is free under parent and not the
@@ -235,17 +272,19 @@ func (e *Engine) numbered(ctx context.Context, parent Node, name string, directo
 // IDs start at 1, so except 0 matches every root.
 func (e *Engine) reserved(ctx context.Context, ref string, except int64) (bool, error) {
 	var count int64
-	err := e.db.WithContext(ctx).Model(&step{}).Where("root_id <> ? AND check_only = ? AND target_ref = ?", except, false, ref).Count(&count).Error
+	err := e.db.WithContext(ctx).Model(&step{}).Where("root_id <> ? AND target_ref = ?", except, ref).Count(&count).Error
 	return count != 0, err
 }
 
 func (e *Engine) planDelete(ctx context.Context, rootID int64, source Node, depth int) error {
-	// Recycle validates the complete physical scope but executes one native move.
+	// Recycle executes one native move of the selected entry as it is.
 	if source.Deletion == Recycle {
-		if err := e.observeTree(ctx, rootID, source, depth); err != nil {
-			return err
+		if source.Directory {
+			if err := e.store.CheckTree(ctx, source, Node{}); err != nil {
+				return err
+			}
 		}
-		return e.add(ctx, rootID, Delete, source, Node{}, false)
+		return e.add(ctx, rootID, Delete, source, Node{})
 	}
 
 	// Permanent removal is explicit and applies only to entries that may be purged.
@@ -258,24 +297,14 @@ func (e *Engine) planDelete(ctx context.Context, rootID int64, source Node, dept
 
 	// Logical deletion detaches one identity; anything else is removed children first.
 	if source.Deletion == Detach {
-		return e.add(ctx, rootID, Delete, source, Node{}, false)
+		return e.add(ctx, rootID, Delete, source, Node{})
 	}
 	if source.Directory {
 		if err := e.children(ctx, source, depth, func(child Node) error { return e.planDelete(ctx, rootID, child, depth+1) }); err != nil {
 			return err
 		}
 	}
-	return e.add(ctx, rootID, Delete, source, Node{}, false)
-}
-
-func (e *Engine) observeTree(ctx context.Context, rootID int64, source Node, depth int) error {
-	if err := e.add(ctx, rootID, "", source, Node{}, true); err != nil {
-		return err
-	}
-	if !source.Directory {
-		return nil
-	}
-	return e.children(ctx, source, depth, func(child Node) error { return e.observeTree(ctx, rootID, child, depth+1) })
+	return e.add(ctx, rootID, Delete, source, Node{})
 }
 
 func (e *Engine) children(ctx context.Context, source Node, depth int, use func(Node) error) error {
@@ -291,7 +320,7 @@ func (e *Engine) children(ctx context.Context, source Node, depth int, use func(
 	})
 }
 
-func (e *Engine) add(ctx context.Context, rootID int64, kind Kind, source, target Node, checkOnly bool) error {
+func (e *Engine) add(ctx context.Context, rootID int64, kind Kind, source, target Node) error {
 	// Reserve complete target slots across roots before any physical mutation begins.
 	if target.Ref != "" && kind != RemoveEmpty {
 		conflict, err := e.reserved(ctx, target.Ref, rootID)
@@ -302,5 +331,5 @@ func (e *Engine) add(ctx context.Context, rootID int64, kind Kind, source, targe
 			return fmt.Errorf("selected targets conflict: %q", target.Path)
 		}
 	}
-	return e.db.WithContext(ctx).Create(&step{RootID: rootID, Kind: kind, Source: source, Target: target, TargetRef: target.Ref, CheckOnly: checkOnly, Size: source.Size}).Error
+	return e.db.WithContext(ctx).Create(&step{RootID: rootID, Kind: kind, Source: source, Target: target, TargetRef: target.Ref, Size: source.Size}).Error
 }

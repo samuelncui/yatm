@@ -199,11 +199,8 @@ func (l *Library) OpenIdenticalSnapshot(
 		return nil, err
 	}
 
-	// A consistent read prevents a group from mixing identities and signatures from different revisions.
-	// Standalone reads release it before graph computation; failed staging is simply discarded.
-	if err := l.readDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return s.collect(tx, scope)
-	}); err != nil {
+	// Failed staging is simply discarded.
+	if err := s.collect(l.readDB().WithContext(ctx), scope); err != nil {
 		return nil, err
 	}
 	if err := s.connect(); err != nil {

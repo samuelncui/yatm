@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/resource"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -14,27 +13,31 @@ import (
 // RemoveFileVersion removes catalog history, leaving independent copies and Preview intact.
 // A dry run verifies the same record and reports it without deleting anything.
 func (l *Library) RemoveFileVersion(ctx context.Context, fileID, versionID int64, dryRun bool) (int64, error) {
-	var removed int64
-	err := resource.WriteTransaction(l.db.WithContext(ctx), func(tx *gorm.DB) error {
-		// Version and save observations must disappear atomically; a failed delete must preserve both.
-		// Verify ownership before deleting either part of the saved history.
+	owned := func(db *gorm.DB) *gorm.DB { return db.Where("id = ? AND file_id = ?", versionID, fileID) }
+	if dryRun {
 		var version FileVersion
-		if err := tx.Where("id = ? AND file_id = ?", versionID, fileID).First(&version).Error; err != nil {
-			return err
+		if err := owned(l.readDB().WithContext(ctx)).First(&version).Error; err != nil {
+			return 0, err
 		}
-		removed = 1
-		if dryRun {
-			return nil
-		}
-		return removeVersions(tx, tx.Model(&FileVersion{}).Where("id = ?", version.ID))
-	})
-	if err != nil {
+		return 1, nil
+	}
+
+	// Archive dates go first, bound to the owned version, so an interruption leaves a version that a repeat removes.
+	db := l.db.WithContext(ctx)
+	if err := db.Where("version_id IN (?)", owned(db.Model(&FileVersion{}).Select("id"))).Delete(&FileVersionArchive{}).Error; err != nil {
 		return 0, err
 	}
-	return removed, nil
+	result := owned(db).Delete(&FileVersion{})
+	if result.Error != nil {
+		return 0, result.Error
+	}
+	if result.RowsAffected == 0 {
+		return 0, gorm.ErrRecordNotFound
+	}
+	return 1, nil
 }
 
-// MergeFileMembers combines an ordered source stream in one metadata transaction.
+// MergeFileMembers combines an ordered source stream in one metadata transaction; the caller supplies regular group members.
 // visit yields unique ascending source IDs in bounded batches and propagates yield errors.
 func (l *Library) MergeFileMembers(ctx context.Context, targetID int64,
 	visit func(yield func([]int64) error) error, dryRun bool) (int64, error) {
@@ -42,15 +45,8 @@ func (l *Library) MergeFileMembers(ctx context.Context, targetID int64,
 		return 0, fmt.Errorf("merge requires a source visitor")
 	}
 
-	// A dry run validates the target and reports the sources this merge would retire.
+	// A dry run reports the sources this merge would retire; the caller built them from the authoritative group.
 	if dryRun {
-		var target fileRow
-		if err := l.readDB().WithContext(ctx).First(&target, targetID).Error; err != nil {
-			return 0, err
-		}
-		if target.Kind != entity.FileKind_FILE_KIND_REGULAR {
-			return 0, fmt.Errorf("merge target must be a regular File")
-		}
 		var merged int64
 		if err := visit(func(ids []int64) error {
 			merged += int64(len(ids))
@@ -70,9 +66,6 @@ func (l *Library) MergeFileMembers(ctx context.Context, targetID int64,
 			return err
 		}
 		target := row.file()
-		if target.Kind != entity.FileKind_FILE_KIND_REGULAR {
-			return fmt.Errorf("merge target must be a regular File")
-		}
 		trash, err := l.newTrash(ctx, tx)
 		if err != nil {
 			return err
@@ -90,9 +83,6 @@ func (l *Library) MergeFileMembers(ctx context.Context, targetID int64,
 					source := stored[id]
 					if source == nil {
 						return ErrFileNotFound
-					}
-					if source.ID == target.ID || source.Kind != entity.FileKind_FILE_KIND_REGULAR {
-						return fmt.Errorf("merge source must be a different regular File")
 					}
 					if err := l.mergeFileMetadata(ctx, tx, source, target); err != nil {
 						return err

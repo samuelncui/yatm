@@ -88,11 +88,8 @@ func (l *Library) importLegacyJSON(ctx context.Context, r io.Reader, dryRun bool
 	}
 
 	// Replace the selected catalog groups and validate their references atomically.
-	return resource.WriteTransaction(l.db.WithContext(ctx), func(tx *gorm.DB) error {
-		owners, err := retainedImportMedia(tx, included)
-		if err != nil {
-			return err
-		}
+	// A dry run replays the same work in a disposable Catalog instead of holding the writer.
+	return l.replaceCatalog(ctx, included, dryRun, resource.WriteTransaction, func(tx *gorm.DB, owners map[int64]*Media) error {
 		// Logical identities precede archived evidence so only confirmed content becomes history.
 		if err := clearImportedEntities(tx, included); err != nil {
 			return err
@@ -194,9 +191,6 @@ func (l *Library) importLegacyJSON(ctx context.Context, r io.Reader, dryRun bool
 		}
 		if err := validateCatalogImport(ctx, tx); err != nil {
 			return err
-		}
-		if dryRun {
-			return ErrImportDryRun
 		}
 		return nil
 	})

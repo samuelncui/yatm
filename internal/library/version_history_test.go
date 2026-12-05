@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -16,12 +17,14 @@ import (
 func saveVersionAt(t *testing.T, db *gorm.DB, fileID int64, content string, date int64) *FileVersion {
 	t.Helper()
 	// Use the archive publication boundary so history and immutable content share a transaction.
-	var version *FileVersion
+	version := new(FileVersion)
 	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
-		var err error
-		version, err = recordVersion(tx, &FileVersion{FileID: fileID, Signature: []byte("opaque:" + content),
+		id, err := recordVersion(tx, &FileVersion{FileID: fileID, Signature: []byte("opaque:" + content),
 			Size: int64(len(content)), Mode: 0644, FirstArchivedAtNS: &date, LastArchivedAtNS: &date})
-		return err
+		if err != nil {
+			return err
+		}
+		return tx.Select(versionDatesSelect).First(version, id).Error
 	}))
 	return version
 }
@@ -172,23 +175,39 @@ func TestVersionHistoryArchiveRetryRollsBackUnpublishedDates(t *testing.T) {
 	file := &File{Name: "content.txt"}
 	require.NoError(t, lib.SaveFile(ctx, file))
 	hash := sha256.Sum256([]byte("content"))
-	input := func(_ context.Context, yield func(*MediaFile) error) error {
-		return yield(&MediaFile{Path: "content.txt", Hash: hash[:], Size: 7,
-			Expected: &entity.ExpectedFile{FileId: file.ID, Signature: []byte("opaque"), SizeBytes: 7, Mode: 0644}})
+	input := func(path string) MediaFileSource {
+		return func(_ context.Context, yield func(*MediaFile) error) error {
+			return yield(&MediaFile{Path: path, Hash: hash[:], Size: 7,
+				Expected: &entity.ExpectedFile{FileId: file.ID, Signature: []byte("opaque"), SizeBytes: 7, Mode: 0644}})
+		}
 	}
 	media, err := lib.CommitMedia(ctx, &Media{Kind: entity.MediaKind_MEDIA_KIND_VOLUME,
-		Identity: "11111111-1111-1111-1111-111111111111", Profile: entity.NewVolumeProfile("", false)}, input)
+		Identity: "11111111-1111-1111-1111-111111111111", Profile: entity.NewVolumeProfile("", false)}, input("content.txt"))
 	require.NoError(t, err)
-	var before []*FileVersionArchive
-	require.NoError(t, db.Order("version_id, archived_at_ns").Find(&before).Error)
+	history := func() []*FileVersionArchive {
+		var rows []*FileVersionArchive
+		require.NoError(t, db.Order("version_id, archived_at_ns").Find(&rows).Error)
+		return rows
+	}
+	before := history()
 	require.Len(t, before, 1)
 
-	// The existing Position rejects a second publication; history rolls back with that transaction.
-	_, err = lib.CommitMedia(ctx, media, input)
-	require.Error(t, err)
-	var after []*FileVersionArchive
-	require.NoError(t, db.Order("version_id, archived_at_ns").Find(&after).Error)
-	require.Equal(t, before, after)
+	// A second copy whose batch fails at its last statement rolls its save time back with it.
+	callback := "test:fail-media-totals"
+	require.NoError(t, db.Callback().Update().Before("gorm:update").Register(callback, func(tx *gorm.DB) {
+		if tx.Statement.Schema != nil && tx.Statement.Schema.Name == "Media" {
+			tx.AddError(errors.New("injected totals failure"))
+		}
+	}))
+	_, err = lib.CommitMedia(ctx, media, input("again.txt"))
+	require.ErrorContains(t, err, "injected totals failure")
+	require.NoError(t, db.Callback().Update().Remove(callback))
+	require.Equal(t, before, history())
+
+	// Repeating the published copy adds nothing, not even a save time.
+	_, err = lib.CommitMedia(ctx, media, input("content.txt"))
+	require.NoError(t, err)
+	require.Equal(t, before, history())
 }
 
 func TestVersionHistoryRestoreKeepsSourceDates(t *testing.T) {

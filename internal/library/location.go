@@ -238,20 +238,18 @@ func (l *Library) UpdateLocation(ctx context.Context, s *Location) (*Location, e
 	// agree with it, so an entry whose root moved away simply stops confirming instead of being
 	// assumed. Dropping it instead made an Ignore edit silently unconfirm every File of the
 	// Location until an operator scanned the whole tree again.
-	err := resource.WriteTransaction(l.db.WithContext(ctx), func(tx *gorm.DB) error {
-		var stored Location
-		if err := tx.First(&stored, s.ID).Error; err != nil {
-			return err
-		}
-		stored.Name, stored.RootPath, stored.Config = s.Name, s.RootPath, s.Config
-		stored.RestoreTarget = s.RestoreTarget
-		if err := tx.Save(&stored).Error; err != nil {
-			return err
-		}
-		*s = stored
-		return nil
-	})
-	return s, err
+	db := l.db.WithContext(ctx)
+	var stored Location
+	if err := db.First(&stored, s.ID).Error; err != nil {
+		return s, err
+	}
+	stored.Name, stored.RootPath, stored.Config = s.Name, s.RootPath, s.Config
+	stored.RestoreTarget = s.RestoreTarget
+	if err := db.Save(&stored).Error; err != nil {
+		return s, err
+	}
+	*s = stored
+	return s, nil
 }
 
 // LocationDeleteResult reports what one unregistration removes, or would remove under a dry run.
@@ -264,30 +262,52 @@ type LocationDeleteResult struct {
 // A dry run counts the same rows without deleting them.
 func (l *Library) DeleteLocation(ctx context.Context, id int64, dryRun bool) (*LocationDeleteResult, error) {
 	result := new(LocationDeleteResult)
-	err := resource.WriteTransaction(l.db.WithContext(ctx), func(tx *gorm.DB) error {
-		*result = LocationDeleteResult{}
+	if dryRun {
+		// A report only reads, so it stays off the write connection.
+		db := l.readDB().WithContext(ctx)
 		var stored Location
-		if err := tx.First(&stored, id).Error; err != nil {
-			return err
+		if err := db.First(&stored, id).Error; err != nil {
+			return nil, err
 		}
 		result.Locations = 1
-		if err := tx.Model(&FileLocation{}).Where("location_id = ?", id).Count(&result.Originals).Error; err != nil {
-			return err
+		if err := db.Model(&FileLocation{}).Where("location_id = ?", id).Count(&result.Originals).Error; err != nil {
+			return nil, err
 		}
-		if dryRun {
-			return nil
-		}
-		if err := tx.Where("file_id IN (?)", tx.Model(&FileLocation{}).Select("file_id").Where("location_id = ?", id)).
-			Delete(&FileTrackingKey{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("location_id = ?", id).Delete(&FileLocation{}).Error; err != nil {
-			return err
-		}
-		return tx.Delete(&stored).Error
-	})
-	if err != nil {
+		return result, nil
+	}
+	// Tracking keys and originals go in bounded batches, each one write, then the Location; every
+	// batch leaves a valid state, so a repeat after a failure continues from it.
+	db := l.db.WithContext(ctx)
+	var stored Location
+	if err := db.First(&stored, id).Error; err != nil {
 		return nil, err
 	}
+	for {
+		var removed int64
+		if err := resource.WriteTransaction(db, func(tx *gorm.DB) error {
+			var fileIDs []int64
+			if err := tx.Model(&FileLocation{}).Where("location_id = ?", id).Limit(deleteBatch).Pluck("file_id", &fileIDs).Error; err != nil {
+				return err
+			}
+			removed = int64(len(fileIDs))
+			if removed == 0 {
+				return nil
+			}
+			if err := tx.Where("file_id IN ?", fileIDs).Delete(&FileTrackingKey{}).Error; err != nil {
+				return err
+			}
+			return tx.Where("location_id = ? AND file_id IN ?", id, fileIDs).Delete(&FileLocation{}).Error
+		}); err != nil {
+			return nil, err
+		}
+		if removed == 0 {
+			break
+		}
+		result.Originals += removed
+	}
+	if err := db.Delete(&stored).Error; err != nil {
+		return nil, err
+	}
+	result.Locations = 1
 	return result, nil
 }

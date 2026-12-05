@@ -2,7 +2,6 @@ package scan
 
 import (
 	"context"
-	"fmt"
 	"slices"
 
 	"github.com/samuelncui/yatm/entity"
@@ -19,12 +18,9 @@ func (s *locationStage) publish(ctx context.Context, scope *Scope) error {
 		return err
 	}
 
-	// Partial ranges still publish their observed and absent originals in the same transaction.
-	_, err := s.exe.Lib().PublishAnalyzed(ctx, s.source.ID, s.manifest(s.source.ID), s.absent(s.source.ID))
-	if err != nil {
-		return err
-	}
-	return s.recordPublished(ctx, s.source.ID)
+	// Partial ranges still publish their observed and absent originals, in bounded batches.
+	_, err := s.exe.Lib().PublishAnalyzed(ctx, s.source.ID, s.manifest(s.source.ID), s.absent(s.source.ID), s.recordPublished(ctx, s.source.ID))
+	return err
 }
 
 func (r *locationStage) absent(sourceID int64) library.ObservationManifest {
@@ -40,18 +36,20 @@ func (r *locationStage) absent(sourceID int64) library.ObservationManifest {
 			if len(rows) == 0 {
 				return nil
 			}
-			// A File relocated to a path this Scan could not read keeps its old original.
+			// A File matched to another observed path keeps its original: publication moves it to
+			// that path, or keeps the old one when this Scan could not read the new path. Detaching
+			// it here instead would leave it without an original if publication stopped between.
 			ids := make([]int64, 0, len(rows))
 			for _, row := range rows {
 				ids = append(ids, row.MatchedDetail.GetPrior().GetFileId())
 			}
-			var unread []int64
-			if err := r.db.WithContext(ctx).Model(&Entry{}).Where("location_id = ? AND matched_file_id IN ? AND matched_finding IN ?", sourceID, ids, unpublishedFindings).
-				Pluck("matched_file_id", &unread).Error; err != nil {
+			var matched []int64
+			if err := r.db.WithContext(ctx).Model(&Entry{}).Where("location_id = ? AND matched_file_id IN ?", sourceID, ids).
+				Pluck("matched_file_id", &matched).Error; err != nil {
 				return err
 			}
 			for _, row := range rows {
-				if slices.Contains(unread, row.MatchedDetail.GetPrior().GetFileId()) {
+				if slices.Contains(matched, row.MatchedDetail.GetPrior().GetFileId()) {
 					continue
 				}
 				if err := yield(&library.ObservedEntry{FileID: row.MatchedDetail.GetPrior().GetFileId(), Path: row.Path}); err != nil {
@@ -65,7 +63,7 @@ func (r *locationStage) absent(sourceID int64) library.ObservationManifest {
 
 func (r *locationStage) manifest(sourceID int64) library.ObservationManifest {
 	return func(ctx context.Context, yield func(*library.ObservedEntry) error) error {
-		// Page the observed Job manifest while the independent Library transaction publishes it.
+		// Page the observed Job manifest while the Library publishes it in its own batches.
 		var after string
 		for {
 			var items []*Item
@@ -86,37 +84,24 @@ func (r *locationStage) manifest(sourceID int64) library.ObservationManifest {
 	}
 }
 
-func (r *locationStage) recordPublished(ctx context.Context, sourceID int64) error {
-	// Resolve only this manifest's published paths from the committed Library in bounded batches.
-	var after string
-	for {
+// recordPublished marks the manifest entries of each committed publication batch with the File and
+// Signature the Library recorded for them.
+func (r *locationStage) recordPublished(ctx context.Context, sourceID int64) func([]*library.FileLocation) error {
+	return func(originals []*library.FileLocation) error {
+		paths := make([]string, 0, len(originals))
+		byPath := make(map[string]*library.FileLocation, len(originals))
+		for _, original := range originals {
+			paths = append(paths, original.Path)
+			byPath[original.Path] = original
+		}
 		var rows []*Entry
-		if err := r.db.WithContext(ctx).Where("location_id = ? AND path > ? AND matched_change != ? AND matched_finding NOT IN ?", sourceID, after, entity.ScanChange_SCAN_CHANGE_REMOVED, unpublishedFindings).
-			Order("path").Limit(batchSize).Find(&rows).Error; err != nil {
-			return err
-		}
-		if len(rows) == 0 {
-			return nil
-		}
-		paths := make([]string, 0, len(rows))
-		for _, row := range rows {
-			paths = append(paths, row.Path)
-		}
-		originals, err := r.exe.Lib().ReadFileOriginalsAt(ctx, sourceID, paths)
-		if err != nil {
+		if err := r.db.WithContext(ctx).Where("location_id = ? AND path IN ?", sourceID, paths).Find(&rows).Error; err != nil {
 			return err
 		}
 		for _, row := range rows {
-			old := originals[row.Path]
-			if old == nil {
-				return fmt.Errorf("published original is missing: Location %d path %q", sourceID, row.Path)
-			}
-			row.MatchedFileID, row.ObservedSignature = old.FileID, old.Signature
-			row.Published = true
+			original := byPath[row.Path]
+			row.MatchedFileID, row.ObservedSignature, row.Published = original.FileID, original.Signature, true
 		}
-		if err := r.saveEntries(ctx, rows); err != nil {
-			return err
-		}
-		after = rows[len(rows)-1].Path
+		return r.saveEntries(ctx, rows)
 	}
 }

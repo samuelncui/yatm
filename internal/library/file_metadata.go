@@ -8,7 +8,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/samuelncui/yatm/internal/resource"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -104,37 +103,36 @@ func (l *Library) EditFileMetadata(ctx context.Context, ids []int64, edit FileMe
 		}
 	}
 
-	// Validate every target before applying the patch atomically.
-	return resource.WriteTransaction(l.db.WithContext(ctx), func(tx *gorm.DB) error {
-		if err := validateFileIDs(ctx, tx, ids); err != nil {
+	// Validate every target before the patch; a repeat after a failure is idempotent.
+	db := l.db.WithContext(ctx)
+	if err := validateFileIDs(ctx, db, ids); err != nil {
+		return err
+	}
+
+	// Apply Tag removals before additions so the requested final set is explicit.
+	if len(edit.RemoveTags) > 0 {
+		if err := removeFileTags(ctx, db, ids, edit.RemoveTags); err != nil {
 			return err
 		}
+	}
+	if len(edit.AddTags) > 0 {
+		if err := insertFileTags(ctx, db, ids, edit.AddTags); err != nil {
+			return err
+		}
+	}
 
-		// Apply Tag removals before additions so the requested final set is explicit.
-		if len(edit.RemoveTags) > 0 {
-			if err := removeFileTags(ctx, tx, ids, edit.RemoveTags); err != nil {
-				return err
-			}
-		}
-		if len(edit.AddTags) > 0 {
-			if err := insertFileTags(ctx, tx, ids, edit.AddTags); err != nil {
-				return err
-			}
-		}
-
-		// Replace notes only when the optional field is present.
-		if edit.Note == nil {
-			return nil
-		}
-		for start := 0; start < len(ids); start += batchSize {
-			end := fileMetadataBatchEnd(start, len(ids))
-			result := tx.WithContext(ctx).Model(&fileRow{}).Where("id IN (?)", ids[start:end]).Update("note", *edit.Note)
-			if result.Error != nil {
-				return fmt.Errorf("update File notes failed, start=%d end=%d, %w", start, end, result.Error)
-			}
-		}
+	// Replace notes only when the optional field is present.
+	if edit.Note == nil {
 		return nil
-	})
+	}
+	for start := 0; start < len(ids); start += batchSize {
+		end := fileMetadataBatchEnd(start, len(ids))
+		result := db.Model(&fileRow{}).Where("id IN (?)", ids[start:end]).Update("note", *edit.Note)
+		if result.Error != nil {
+			return fmt.Errorf("update File notes failed, start=%d end=%d, %w", start, end, result.Error)
+		}
+	}
+	return nil
 }
 
 func normalizeFileEditIDs(ids []int64) ([]int64, error) {

@@ -2,12 +2,17 @@ package library
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/resource"
+	"github.com/samuelncui/yatm/internal/treeops"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestMoveFileRejectsInvalidParentWithoutLosingTree(t *testing.T) {
@@ -69,8 +74,8 @@ func TestListParentsRetainsDeepRootAndRejectsInvalidAncestry(t *testing.T) {
 	require.ErrorContains(t, err, "exceeds")
 }
 
-func TestMoveFileToNestedPathRollsBackNestedDirectories(t *testing.T) {
-	// A nested rename may allocate directories before discovering the final destination is a descendant.
+func TestMoveFileToNestedPathRefusesSelfBeforeCreatingDirectories(t *testing.T) {
+	// A nested rename into the moved directory itself names it before any new directory.
 	ctx := context.Background()
 	lib := newJSONLTestLibrary(t)
 	root, err := lib.MkdirAll(ctx, 0, "root", 0o755)
@@ -78,7 +83,7 @@ func TestMoveFileToNestedPathRollsBackNestedDirectories(t *testing.T) {
 	child, err := lib.MkdirAll(ctx, root.ID, "child", 0o755)
 	require.NoError(t, err)
 
-	// Keep the failed allocation, original root and child inside one rollback boundary.
+	// Planning refuses the move into itself before allocating the nested directories.
 	root.Name = "root/new/renamed"
 	require.Error(t, lib.MoveFile(ctx, root))
 	created, err := lib.GetByName(ctx, root.ID, "new")
@@ -197,4 +202,369 @@ func TestLogicalMutationRejectsExistingAncestorCycle(t *testing.T) {
 	stored, err := lib.GetFile(ctx, file.ID)
 	require.NoError(t, err)
 	require.Zero(t, stored.ParentID)
+}
+
+func TestDirectoryMergeKeepsASourceThatGainedAChildAfterPlanning(t *testing.T) {
+	// A Job can publish into a merged source directory between the plan and its removal; the source
+	// then stays with the newcomer, and repeating the merge places it.
+	ctx := context.Background()
+	db, lib := newTestLibrary(t)
+	target, err := lib.MkdirAll(ctx, 0, "merged", 0o755)
+	require.NoError(t, err)
+	source, err := lib.MkdirAll(ctx, 0, "container/merged", 0o755)
+	require.NoError(t, err)
+	createFileRows(t, db, &File{ParentID: source.ID, Name: "planned", Kind: entity.FileKind_FILE_KIND_REGULAR})
+
+	temporary, err := resource.OpenTemporaryDB(lib.work, "merge-test-")
+	require.NoError(t, err)
+	defer func() { require.NoError(t, temporary.Close()) }()
+	engine, err := treeops.New(ctx, temporary.DB, lib.FileTree(), treeops.Options{})
+	require.NoError(t, err)
+	request := treeops.Request{Kind: treeops.Move, Sources: []string{strconv.FormatInt(source.ID, 10)}, Destination: "0"}
+	require.NoError(t, engine.Prepare(ctx, request))
+	late := &File{ParentID: source.ID, Name: "late", Kind: entity.FileKind_FILE_KIND_REGULAR}
+	createFileRows(t, db, late)
+	outcomes := make(map[treeops.Kind]string)
+	require.NoError(t, engine.Run(ctx, func(result treeops.Result) error {
+		var step struct{ Kind treeops.Kind }
+		require.NoError(t, temporary.DB.Table("steps").Select("kind").Where("id = ?", result.ID).Take(&step).Error)
+		outcomes[step.Kind] = result.Outcome
+		return nil
+	}))
+	require.Equal(t, map[treeops.Kind]string{treeops.Move: treeops.Succeeded, treeops.RemoveEmpty: treeops.Failed}, outcomes)
+	stored, err := lib.GetFile(ctx, late.ID)
+	require.NoError(t, err)
+	require.Equal(t, source.ID, stored.ParentID)
+	_, err = lib.GetFile(ctx, source.ID)
+	require.NoError(t, err)
+
+	// The repeat merges the newcomer and removes the emptied source.
+	sourceID := source.ID
+	source.ParentID = 0
+	require.NoError(t, lib.MoveFile(ctx, source))
+	require.Equal(t, target.ID, source.ID)
+	stored, err = lib.GetFile(ctx, late.ID)
+	require.NoError(t, err)
+	require.Equal(t, target.ID, stored.ParentID)
+	var remaining int64
+	require.NoError(t, db.Model(ModelFile).Where("id = ?", sourceID).Count(&remaining).Error)
+	require.Zero(t, remaining)
+	require.Len(t, listTestChildren(t, lib, target.ID), 2)
+}
+
+// newPermanentTree builds a Library whose Trash holds directory "kept" with nested, empty and
+// populated directories, perDirectory Files in each populated one and directory "other" beside it.
+// File n has n%3 saved versions with one save observation each, a tag, and an original and a
+// tracking key when n is even. A File outside Trash and a Position share the first saved content.
+// It returns the Library, its database and the IDs of "kept", one of its Files and "other".
+func newPermanentTree(t *testing.T, perDirectory int) (*Library, *gorm.DB, []int64) {
+	t.Helper()
+	ctx := context.Background()
+	db, lib := newTestLibrary(t)
+	location := &Location{Name: "Originals", ExecutorID: "local", RootPath: "/originals"}
+	require.NoError(t, lib.CreateLocation(ctx, location))
+	kept, err := lib.MkdirAll(ctx, 0, "kept", 0o755)
+	require.NoError(t, err)
+	other, err := lib.MkdirAll(ctx, 0, "other", 0o755)
+	require.NoError(t, err)
+	directories := []*File{kept, other}
+	for _, name := range []string{"a", "a/b", "a/b/c", "d"} {
+		directory, err := lib.MkdirAll(ctx, kept.ID, name, 0o755)
+		require.NoError(t, err)
+		directories = append(directories, directory)
+	}
+	_, err = lib.MkdirAll(ctx, kept.ID, "a/empty", 0o755)
+	require.NoError(t, err)
+	var keptFile int64
+	index := 0
+	for _, directory := range directories {
+		for range perDirectory {
+			file := &File{ParentID: directory.ID, Name: fmt.Sprintf("f%05d", index), Kind: entity.FileKind_FILE_KIND_REGULAR}
+			createFileRows(t, db, file)
+			for saved := range index % 3 {
+				version := &FileVersion{FileID: file.ID, Signature: []byte(fmt.Sprintf("saved/%d/%d", index, saved)), Size: int64(index)}
+				require.NoError(t, db.Create(version).Error)
+				require.NoError(t, db.Create(&FileVersionArchive{VersionID: version.ID, ArchivedAtNS: int64(1000 + index)}).Error)
+			}
+			if index%2 == 0 {
+				require.NoError(t, db.Create(&FileLocation{FileID: file.ID, LocationID: location.ID, Path: fmt.Sprintf("o/%05d", index)}).Error)
+				require.NoError(t, db.Create(&FileTrackingKey{FileID: file.ID, Kind: TrackingNative, Scope: "s", KeyValue: []byte(strconv.Itoa(index))}).Error)
+			}
+			require.NoError(t, db.Create(&FileTag{FileID: file.ID, Tag: "kept"}).Error)
+			if directory.ID == directories[3].ID && keptFile == 0 {
+				keptFile = file.ID
+			}
+			index++
+		}
+	}
+	outside := &File{Name: "outside", Kind: entity.FileKind_FILE_KIND_REGULAR}
+	createFileRows(t, db, outside)
+	require.NoError(t, db.Create(&FileVersion{FileID: outside.ID, Signature: []byte("saved/1/0")}).Error)
+	require.NoError(t, db.Create(&Position{MediaID: 1, Signature: []byte("saved/1/0"), Path: "copy"}).Error)
+	require.NoError(t, trashFiles(ctx, lib, kept.ID, other.ID))
+	return lib, db, []int64{kept.ID, keptFile, other.ID}
+}
+
+// preparePermanent plans a permanent Remove of the given entries.
+func preparePermanent(t *testing.T, lib *Library, ids ...int64) (*treeops.Engine, *resource.TemporaryDB) {
+	t.Helper()
+	return preparePermanentWith(t, lib, lib.FileTree(), ids...)
+}
+
+// preparePermanentWith plans a permanent Remove of the given entries for store.
+func preparePermanentWith(t *testing.T, lib *Library, store treeops.Store, ids ...int64) (*treeops.Engine, *resource.TemporaryDB) {
+	t.Helper()
+	temporary, err := resource.OpenTemporaryDB(lib.work, "permanent-test-")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, temporary.Close()) })
+	engine, err := treeops.New(context.Background(), temporary.DB, store, treeops.Options{Purge: true})
+	require.NoError(t, err)
+	refs := make([]string, 0, len(ids))
+	for _, id := range ids {
+		refs = append(refs, strconv.FormatInt(id, 10))
+	}
+	require.NoError(t, engine.Prepare(context.Background(), treeops.Request{Kind: treeops.Delete, Sources: refs}))
+	return engine, temporary
+}
+
+// plannedDeletions lists the planned deletions in plan order.
+func plannedDeletions(t *testing.T, temporary *resource.TemporaryDB) []treeops.Node {
+	t.Helper()
+	var sources []string
+	require.NoError(t, temporary.DB.Table("steps").Where("kind = ?", treeops.Delete).Order("id").Pluck("source", &sources).Error)
+	nodes := make([]treeops.Node, 0, len(sources))
+	for _, source := range sources {
+		var node treeops.Node
+		require.NoError(t, json.Unmarshal([]byte(source), &node))
+		nodes = append(nodes, node)
+	}
+	return nodes
+}
+
+func TestCountPermanentRemovalMatchesThePlan(t *testing.T) {
+	// The confirmation counts what the plan deletes: its Files, its directories and their saved
+	// versions, counting an entry selected with its ancestor once.
+	lib, db, selected := newPermanentTree(t, 7)
+	ctx := context.Background()
+	for _, ids := range [][]int64{{selected[0]}, selected, {selected[1]}, {selected[2], selected[0]}} {
+		_, temporary := preparePermanent(t, lib, ids...)
+		var files, directories, versions int64
+		var regular []int64
+		for _, node := range plannedDeletions(t, temporary) {
+			if node.Directory {
+				directories++
+				continue
+			}
+			files++
+			regular = append(regular, node.FileID)
+		}
+		require.NoError(t, db.Model(&FileVersion{}).Where("file_id IN ?", regular).Count(&versions).Error)
+		require.NotZero(t, files)
+		countedFiles, countedDirectories, countedVersions, err := lib.CountPermanentRemoval(ctx, ids)
+		require.NoError(t, err)
+		require.Equal(t, []int64{files, directories, versions}, []int64{countedFiles, countedDirectories, countedVersions}, "%v", ids)
+	}
+}
+
+// libraryRows lists the identifying columns of every row the permanent removal can touch.
+func libraryRows(t *testing.T, db *gorm.DB) map[string][]string {
+	t.Helper()
+	result := make(map[string][]string)
+	for table, columns := range map[string]string{"files": "id, parent_id", "file_versions": "id, file_id",
+		"file_version_archives": "version_id, archived_at_ns", "file_tags": "file_id, tag", "file_locations": "file_id, path",
+		"file_tracking_keys": "file_id, kind", "positions": "id, media_id"} {
+		var rows []map[string]any
+		require.NoError(t, db.Table(table).Select(columns).Order(columns).Find(&rows).Error)
+		for _, row := range rows {
+			result[table] = append(result[table], fmt.Sprint(row))
+		}
+	}
+	return result
+}
+
+func TestPermanentPurgeBatchesDeleteTheSameRows(t *testing.T) {
+	// Batched deletion removes exactly the rows that deleting each planned entry alone removes, across
+	// several batches, and reports every entry as itself.
+	ctx := context.Background()
+	batched, batchedDB, selected := newPermanentTree(t, 2*treeops.PageSize/5)
+	single, singleDB, _ := newPermanentTree(t, 2*treeops.PageSize/5)
+	engine, temporary := preparePermanent(t, batched, selected[0])
+	planned := plannedDeletions(t, temporary)
+	require.Greater(t, len(planned), 2*treeops.PageSize)
+	var results []treeops.Result
+	require.NoError(t, engine.Run(ctx, func(result treeops.Result) error { results = append(results, result); return nil }))
+
+	// The reference deletes the same plan one entry at a time with the single-entry statements.
+	_, temporary = preparePermanent(t, single, selected[0])
+	reference := plannedDeletions(t, temporary)
+	require.Len(t, reference, len(planned))
+	require.NoError(t, singleDB.Transaction(func(tx *gorm.DB) error {
+		for _, node := range reference {
+			if err := deleteFileRows(ctx, tx, []int64{node.FileID}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	require.Equal(t, libraryRows(t, singleDB), libraryRows(t, batchedDB))
+	require.Len(t, results, len(planned))
+	for index, result := range results {
+		require.Equal(t, treeops.Succeeded, result.Outcome)
+		require.Equal(t, planned[index].FileID, result.FileID)
+		require.Equal(t, planned[index].Path, result.Target.Path)
+	}
+	var kept int64
+	require.NoError(t, batchedDB.Model(ModelFile).Where("id = ?", selected[0]).Count(&kept).Error)
+	require.Zero(t, kept)
+}
+
+func TestMoveDirectoryKeepsTheAncestryBound(t *testing.T) {
+	// A moved directory's deepest descendant keeps at most the bounded number of ancestors; a refused
+	// move leaves the tree and its created destination directories unchanged.
+	ctx := context.Background()
+	lib := newJSONLTestLibrary(t)
+	parent, err := lib.MkdirAll(ctx, 0, strings.Repeat("p/", maxFilePathDepth-8)+"p", 0o755)
+	require.NoError(t, err)
+	for height, allowed := range map[int]bool{6: true, 7: false} {
+		t.Run(fmt.Sprintf("height=%d", height), func(t *testing.T) {
+			name := fmt.Sprintf("moved-%d", height)
+			moved, err := lib.MkdirAll(ctx, 0, name, 0o755)
+			require.NoError(t, err)
+			_, err = lib.MkdirAll(ctx, moved.ID, strings.TrimSuffix(strings.Repeat("c/", height), "/"), 0o755)
+			require.NoError(t, err)
+
+			// The created directory and its ancestors are 250 directories, so the moved
+			// directory gets 250 ancestors and its deepest descendant 250 plus its height.
+			created := fmt.Sprintf("new-%d", height)
+			moved.ParentID, moved.Name = parent.ID, created+"/"+name
+			err = lib.MoveFile(ctx, moved)
+			if allowed {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, "would exceed 256 levels")
+			stored, err := lib.GetFile(ctx, moved.ID)
+			require.NoError(t, err)
+			require.Zero(t, stored.ParentID)
+			allocated, err := lib.GetByName(ctx, parent.ID, created)
+			require.NoError(t, err)
+			require.Nil(t, allocated)
+		})
+	}
+
+	// Renaming a deep directory in place needs no depth query and still succeeds.
+	deep, err := lib.GetByPath(ctx, 0, strings.Repeat("p/", maxFilePathDepth-8)+"p/new-6/moved-6")
+	require.NoError(t, err)
+	deep.Name = "renamed"
+	require.NoError(t, lib.MoveFile(ctx, deep))
+}
+
+// newWidePermanentTree seeds, in one transaction, a Trash directory holding files Files a hundred to
+// a directory, each with one saved version, its save observation and a tag, and returns the
+// Library, its database and the selected directory.
+func newWidePermanentTree(t *testing.T, files int) (*Library, *gorm.DB, int64) {
+	t.Helper()
+	db, lib := newTestLibrary(t)
+	root, err := lib.MkdirAll(context.Background(), 0, "wide", 0o755)
+	require.NoError(t, err)
+	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+		for start := 0; start < files; start += 100 {
+			directory := &fileRow{ParentID: root.ID, Name: fmt.Sprintf("d%05d", start/100), Kind: entity.FileKind_FILE_KIND_DIRECTORY}
+			if err := tx.Create(directory).Error; err != nil {
+				return err
+			}
+			rows := make([]*fileRow, 0, 100)
+			for index := start; index < min(start+100, files); index++ {
+				rows = append(rows, &fileRow{ParentID: directory.ID, Name: fmt.Sprintf("f%06d", index), Kind: entity.FileKind_FILE_KIND_REGULAR})
+			}
+			if err := tx.Create(&rows).Error; err != nil {
+				return err
+			}
+			versions := make([]*FileVersion, 0, len(rows))
+			tags := make([]*FileTag, 0, len(rows))
+			for _, row := range rows {
+				versions = append(versions, &FileVersion{FileID: row.ID, Signature: []byte(row.Name)})
+				tags = append(tags, &FileTag{FileID: row.ID, Tag: "kept"})
+			}
+			if err := tx.Create(&versions).Error; err != nil {
+				return err
+			}
+			archived := make([]*FileVersionArchive, 0, len(versions))
+			for _, version := range versions {
+				archived = append(archived, &FileVersionArchive{VersionID: version.ID, ArchivedAtNS: 1000 + version.ID})
+			}
+			if err := tx.Create(&archived).Error; err != nil {
+				return err
+			}
+			if err := tx.Create(&tags).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	require.NoError(t, trashFiles(context.Background(), lib, root.ID))
+	return lib, db, root.ID
+}
+
+// interruptedPurge fails one Purge batch inside its transaction, after the batch's dependent rows
+// were deleted and before its File rows are.
+type interruptedPurge struct {
+	treeops.Store
+	calls, failAt int
+	armed         bool
+}
+
+func (s *interruptedPurge) Purge(ctx context.Context, nodes []treeops.Node) error {
+	s.calls++
+	s.armed = s.calls == s.failAt
+	return s.Store.Purge(ctx, nodes)
+}
+
+func TestPermanentPurgeContinuesAfterAnInterruptedBatch(t *testing.T) {
+	// Each batch commits on its own: a failure in the third keeps the first two, rolls the third back
+	// whole and leaves a valid tree; repeating the permanent Remove ends with the same Catalog as
+	// one uninterrupted run.
+	ctx := context.Background()
+	files := 3*treeops.PurgeBatch + 300
+	interrupted, interruptedDB, selected := newWidePermanentTree(t, files)
+	reference, referenceDB, _ := newWidePermanentTree(t, files)
+	store := &interruptedPurge{Store: interrupted.FileTree(), failAt: 3}
+	require.NoError(t, interruptedDB.Callback().Delete().Before("gorm:delete").Register("interrupt-purge", func(tx *gorm.DB) {
+		if store.armed && tx.Statement.Table == "files" {
+			store.armed = false
+			tx.AddError(fmt.Errorf("injected purge failure"))
+		}
+	}))
+	engine, _ := preparePermanentWith(t, interrupted, store, selected)
+	outcomes := make(map[string]int)
+	require.NoError(t, engine.Run(ctx, func(result treeops.Result) error { outcomes[result.Outcome]++; return nil }))
+	entries := files + (files+99)/100 + 1
+	require.Equal(t, map[string]int{treeops.Succeeded: 2 * treeops.PurgeBatch, treeops.Failed: treeops.PurgeBatch,
+		treeops.Unprocessed: entries - 3*treeops.PurgeBatch}, outcomes)
+
+	// The remaining entries keep their parents, versions, save observations and tags; besides them
+	// only the Trash, its checkpoint and the container remain.
+	var rows, remaining, orphans, versions, archives, tags int64
+	require.NoError(t, interruptedDB.Model(ModelFile).Count(&rows).Error)
+	require.EqualValues(t, entries-2*treeops.PurgeBatch+3, rows)
+	require.NoError(t, interruptedDB.Model(ModelFile).Where("kind = ?", entity.FileKind_FILE_KIND_REGULAR).Count(&remaining).Error)
+	require.NoError(t, interruptedDB.Raw(`SELECT COUNT(*) FROM files f WHERE f.parent_id NOT IN (0, ?) AND NOT EXISTS (SELECT 1 FROM files p WHERE p.id = f.parent_id)`, TrashFileID).Scan(&orphans).Error)
+	require.Zero(t, orphans)
+	require.NoError(t, interruptedDB.Model(&FileVersion{}).Count(&versions).Error)
+	require.NoError(t, interruptedDB.Model(&FileVersionArchive{}).Count(&archives).Error)
+	require.NoError(t, interruptedDB.Model(ModelFileTag).Count(&tags).Error)
+	require.Equal(t, []int64{remaining, remaining, remaining}, []int64{versions, archives, tags})
+
+	// A repeated permanent Remove plans what remains and finishes like an uninterrupted one.
+	engine, _ = preparePermanent(t, interrupted, selected)
+	require.NoError(t, engine.Run(ctx, func(result treeops.Result) error {
+		require.Equal(t, treeops.Succeeded, result.Outcome, result.Error)
+		return nil
+	}))
+	engine, _ = preparePermanent(t, reference, selected)
+	require.NoError(t, engine.Run(ctx, func(result treeops.Result) error {
+		require.Equal(t, treeops.Succeeded, result.Outcome, result.Error)
+		return nil
+	}))
+	require.Equal(t, libraryRows(t, referenceDB), libraryRows(t, interruptedDB))
 }

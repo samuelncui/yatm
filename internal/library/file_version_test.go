@@ -21,7 +21,7 @@ func TestFileVersionOwnsArchivedFactsWithoutCopyOwnership(t *testing.T) {
 	require.NoError(t, lib.SaveFile(ctx, two))
 	signature := []byte{0, 255, 72}
 	first, later := int64(100), int64(200)
-	var version *FileVersion
+	var version int64
 	// Record first and repeated archival without changing the version's own restore metadata.
 	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
 		var err error
@@ -31,13 +31,15 @@ func TestFileVersionOwnsArchivedFactsWithoutCopyOwnership(t *testing.T) {
 	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
 		same, err := recordVersion(tx, &FileVersion{FileID: one.ID, Signature: signature, Size: 9, Mode: 0644, MtimeNS: 8, FirstArchivedAtNS: &later, LastArchivedAtNS: &later})
 		require.NoError(t, err)
-		require.Equal(t, version.ID, same.ID)
-		require.Equal(t, &first, same.FirstArchivedAtNS)
-		require.Equal(t, &later, same.LastArchivedAtNS)
-		require.EqualValues(t, 0600, same.Mode)
+		require.Equal(t, version, same)
 		_, err = recordVersion(tx, &FileVersion{FileID: two.ID, Signature: signature, Size: 9, Mode: 0640})
 		return err
 	}))
+	saved, err := lib.GetFileVersion(ctx, version)
+	require.NoError(t, err)
+	require.Equal(t, &first, saved.FirstArchivedAtNS)
+	require.Equal(t, &later, saved.LastArchivedAtNS)
+	require.EqualValues(t, 0600, saved.Mode)
 	// A shared copy serves both histories without either version owning it.
 	copy := &Position{MediaID: 1, Path: "physical", Signature: signature, Size: 9}
 	require.NoError(t, lib.db.Create(copy).Error)
@@ -50,7 +52,7 @@ func TestFileVersionOwnsArchivedFactsWithoutCopyOwnership(t *testing.T) {
 		require.Equal(t, copy.ID, copies[0].ID)
 	}
 	require.NoError(t, lib.db.Delete(&Position{}, copy.ID).Error)
-	kept, err := lib.GetFileVersion(ctx, version.ID)
+	kept, err := lib.GetFileVersion(ctx, version)
 	require.NoError(t, err)
 	require.Equal(t, signature, kept.Signature)
 	_, err = lib.Trim(ctx, true, true, false)
@@ -65,7 +67,7 @@ func TestOriginalIdentityIsExplicitAndNullable(t *testing.T) {
 	_, lib := newTestLibrary(t)
 	location := locationTestSource(t, lib)
 	location, err := lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(
-		&ObservedEntry{Path: "a", Mode: 0644}, &ObservedEntry{Path: "b", Mode: 0644}), nil)
+		&ObservedEntry{Path: "a", Mode: 0644}, &ObservedEntry{Path: "b", Mode: 0644}), nil, nil)
 	require.NoError(t, err)
 	rows, err := lib.LocationOriginalsPage(ctx, location.ID, "", 10)
 	require.NoError(t, err)
@@ -79,7 +81,7 @@ func TestOriginalIdentityIsExplicitAndNullable(t *testing.T) {
 	require.NoError(t, lib.SaveFile(ctx, file))
 	changed := observedTestEntry("a", "new content")
 	changed.FileID = file.ID
-	_, err = lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(changed), nil)
+	_, err = lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(changed), nil, nil)
 	require.NoError(t, err)
 	kept, err := lib.GetFile(ctx, file.ID)
 	require.NoError(t, err)
@@ -98,12 +100,12 @@ func TestReturningToSavedContentReusesItsVersion(t *testing.T) {
 	for index, signature := range []string{"C1", "C2", "C1"} {
 		when := int64(100 + index)
 		require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
-			version, err := recordVersion(tx, &FileVersion{FileID: file.ID, Signature: []byte(signature),
+			id, err := recordVersion(tx, &FileVersion{FileID: file.ID, Signature: []byte(signature),
 				Size: 2, Mode: 0600, FirstArchivedAtNS: &when, LastArchivedAtNS: &when})
 			if err != nil {
 				return err
 			}
-			ids = append(ids, version.ID)
+			ids = append(ids, id)
 			return nil
 		}))
 	}

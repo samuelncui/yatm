@@ -82,7 +82,7 @@ func TestMixedPhysicalAndLogicalSelectionsDeduplicateWithFrozenRevision(t *testi
 	db, lib := newTestLibrary(t)
 	location := locationTestSource(t, lib)
 	location, err := lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(
-		observedTestEntry("dir/a.txt", "same"), observedTestEntry("dir/b.txt", "same")), nil)
+		observedTestEntry("dir/a.txt", "same"), observedTestEntry("dir/b.txt", "same")), nil, nil)
 	require.NoError(t, err)
 	files, err := lib.LocationOriginalsPage(ctx, location.ID, "", 10)
 	require.NoError(t, err)
@@ -107,7 +107,7 @@ func TestMixedPhysicalAndLogicalSelectionsDeduplicateWithFrozenRevision(t *testi
 
 	// Republishing the physical tree leaves the frozen path selection usable.
 	_, err = lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(
-		observedTestEntry("dir/a.txt", "same"), observedTestEntry("dir/b.txt", "same")), nil)
+		observedTestEntry("dir/a.txt", "same"), observedTestEntry("dir/b.txt", "same")), nil, nil)
 	require.NoError(t, err)
 	republished := 0
 	require.NoError(t, lib.WalkFileSelections(ctx, selections[1:2], func(*File, string) error {
@@ -153,7 +153,7 @@ func TestPhysicalSelectionsKeepCaseDistinctDirectoryBoundaries(t *testing.T) {
 	_, lib := newTestLibrary(t)
 	location := locationTestSource(t, lib)
 	location, err := lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(
-		observedTestEntry("Photos/upper.txt", "upper"), observedTestEntry("photos/lower.txt", "lower")), nil)
+		observedTestEntry("Photos/upper.txt", "upper"), observedTestEntry("photos/lower.txt", "lower")), nil, nil)
 	require.NoError(t, err)
 	selection := &entity.FileSelection{Target: &entity.FileSelection_Location{Location: &entity.LocationSelection{
 		LocationId: location.ID, Path: "photos",

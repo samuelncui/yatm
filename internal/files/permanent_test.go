@@ -78,7 +78,16 @@ func TestPermanentDryRunCountsWithoutChanging(t *testing.T) {
 	require.EqualValues(t, 2, summary.FileCount)
 	require.EqualValues(t, 2, summary.DirectoryCount)
 	require.EqualValues(t, 3, summary.VersionCount)
+	require.EqualValues(t, 4, summary.TotalItemCount)
+	require.EqualValues(t, 4, summary.UnprocessedCount)
 	require.Zero(t, summary.SucceededCount)
+
+	// The report lists the selected root between the opening and the completed summary.
+	require.Len(t, stream.updates, 3)
+	require.Equal(t, entity.FileOperationOutcome_FILE_OPERATION_OUTCOME_UNPROCESSED, stream.updates[1].Entry.Outcome)
+	require.True(t, stream.updates[1].Entry.Directory)
+	require.Contains(t, stream.updates[1].Entry.SourcePath, "/docs")
+	require.Empty(t, stream.updates[1].Entry.Error)
 	require.EqualValues(t, 4, p.rows(t, &library.FileVersion{}, "1 = 1"))
 	require.EqualValues(t, 3, p.rows(t, &library.FileLocation{}, "1 = 1"))
 	require.EqualValues(t, 4, p.rows(t, library.ModelFile, "id IN ?", []int64{p.directory.ID, p.nested.ID, p.first.ID, p.second.ID}))
@@ -87,6 +96,8 @@ func TestPermanentDryRunCountsWithoutChanging(t *testing.T) {
 	stream = &operationStream{ctx: context.Background()}
 	require.NoError(t, p.remove([]int64{p.directory.ID, p.first.ID}, true, true, stream))
 	require.EqualValues(t, 2, stream.summary().FileCount)
+	require.EqualValues(t, 3, stream.summary().VersionCount)
+	require.Len(t, stream.updates, 3)
 
 	// A dry run without the option reports no counts.
 	stream = &operationStream{ctx: context.Background()}

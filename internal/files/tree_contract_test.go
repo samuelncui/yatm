@@ -238,8 +238,9 @@ func TestOrganizationCopyIsRejected(t *testing.T) {
 	require.NoFileExists(t, filepath.Join(f.root, "copy"))
 }
 
-func TestLibraryRollbackNeverReturnsCreatedFileIdentities(t *testing.T) {
-	// A later primitive failure rolls back the entire logical root, including created ancestors.
+func TestLibraryInterruptedMoveKeepsSettledPrimitivesAndContinues(t *testing.T) {
+	// Each primitive commits on its own: a later failure keeps the directory already created and
+	// reports it, and repeating the request reuses it and finishes the move.
 	f := organizationFixture{f: setup(t), logical: true}
 	source := f.file(t, "source.txt")
 	created := 0
@@ -252,16 +253,24 @@ func TestLibraryRollbackNeverReturnsCreatedFileIdentities(t *testing.T) {
 			tx.AddError(errors.New("injected directory failure"))
 		}
 	}))
-	stream := f.f.execute(t, &entity.FileOperationSpec{Kind: entity.FileOperationKind_FILE_OPERATION_KIND_MOVE,
-		Sources: []*entity.FileOperationRef{source}, Destination: libraryRef(0), Name: "new/deep/renamed.txt"}, nil)
-	require.Positive(t, stream.summary().FailedCount)
+	spec := &entity.FileOperationSpec{Kind: entity.FileOperationKind_FILE_OPERATION_KIND_MOVE,
+		Sources: []*entity.FileOperationRef{source}, Destination: libraryRef(0), Name: "new/deep/renamed.txt"}
+	stream := f.f.execute(t, spec, nil)
+	require.EqualValues(t, 1, stream.summary().SucceededCount)
+	require.EqualValues(t, 1, stream.summary().FailedCount)
+	require.EqualValues(t, 1, stream.summary().UnprocessedCount)
+	require.NotNil(t, stream.updates[1].Entry.FileId)
+	f.exists(t, "new", true)
+	f.exists(t, "new/deep", false)
 	f.exists(t, "source.txt", true)
-	f.exists(t, "new", false)
-	for _, update := range stream.updates {
-		if update.Entry != nil {
-			require.Nil(t, update.Entry.FileId)
-		}
-	}
+
+	stream = f.f.execute(t, spec, nil)
+	require.EqualValues(t, 2, stream.summary().SucceededCount)
+	require.Zero(t, stream.summary().FailedCount)
+	f.exists(t, "source.txt", false)
+	moved, err := f.f.exe.Lib().GetByPath(context.Background(), 0, "new/deep/renamed.txt")
+	require.NoError(t, err)
+	require.Equal(t, source.GetFileId(), moved.ID)
 }
 
 func TestPhysicalMergeStreamsEachPrimitiveBeforeContinuing(t *testing.T) {

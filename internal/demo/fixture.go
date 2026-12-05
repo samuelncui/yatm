@@ -423,9 +423,19 @@ func seedTape(ctx context.Context, lib *library.Library) error {
 	for _, position := range positions {
 		ids = append(ids, position.ID)
 	}
-	imported, err := lib.ImportArchivePositions(ctx, ids)
-	if err != nil {
+	if _, err := lib.ImportArchivePositions(ctx, ids); err != nil {
 		return fmt.Errorf("import Demo Tape inventory failed, %w", err)
+	}
+	imported := make([]int64, 0, len(positions))
+	for _, position := range positions {
+		file, err := lib.GetByPath(ctx, library.Root.ID, path.Join("Unforged", tape.Identity, position.Path))
+		if err != nil {
+			return fmt.Errorf("find imported Demo Tape File failed, path=%q, %w", position.Path, err)
+		}
+		if file == nil {
+			return fmt.Errorf("Demo Tape copy was not imported, path=%q", position.Path)
+		}
+		imported = append(imported, file.ID)
 	}
 	note := "Legacy archive inventory: the original archive date was not recorded. " +
 		"The mock Tape supports metadata inspection only."

@@ -87,7 +87,7 @@ write it is a logged warning and never fails the Job.
 | `identity`, `name` | The Media's identity and name: as established by the operation, else as requested; a Restore whose loaded medium matches no pending Media records the identity the medium reported |
 | `media_id` | The Library Media ID; omitted while the Media is not registered |
 | `mode` | `append` or `format`; writes only, so a Scan has none |
-| `file_count`, `bytes` | Files and bytes the operation completed: those an Archive published to the Library, including a publication whose Job database update then failed, those a Restore settled, and those a Scan's read processed, a file with its own failure included |
+| `file_count`, `bytes` | Files and bytes the operation completed: those an Archive published to the Library, including a publication whose Job database update then failed (a failed Library publication records none, even when it committed some batches to the Media its `media_id` names), those a Restore settled, and those a Scan's read processed, a file with its own failure included |
 | `skipped` | The entries a Scan's listing skipped; omitted when zero and for Archive and Restore |
 | `error` | The error that ended the operation; omitted on success |
 
@@ -109,7 +109,7 @@ the current group and keeps its own effective limits.
 
 [Selected input](../../internal/executor/location_selections.go) combines Library visibility with live Location roots and observed file facts. Location files need neither a File ID nor prior Analyze; the shared admission path creates or updates their associations. Bounded expansion applies Ignore, including an explicitly named path, and deduplicates overlapping selections during preparation; administrator authorization is never bypassed. Library selections use recorded associations and are independent of Location Ignore. Indexing records the File identity, its current content facts, and the Library-root-relative target path, including when selected through Location browsing. A selected directory may include Files without an original association; these are counted as missing originals during inspection and omitted from the prepared manifest. Preparation fails if no eligible regular Files remain. Later logical edits do not change a prepared target. [Content capture](../../internal/executor/content.go) reads original associations and validates Locations in bounded batches, observes each eligible original once without reading its content. Content facts that are not already recorded stay unknown until the copy reads the file; preparation never reads an original only to hash it. The existing Archive manifest rejects conflicting targets and removes repeated selections before capture, including overlaps across batches; completed batches are recorded before proceeding. Capture preserves selection order and shares the admission path used by individual original reads. Copying resolves the selected File's current original once; ACP's actual transfer result owns the archived bytes and publication facts. Failure to observe an associated original is an error, not an automatic Restore request. [Selection inspection](library.md#visibility-and-selection) reads bounded metadata without admission or hashing; it is a review, not the executable manifest.
 
-[Live preparation](../../internal/executor/selection_stage.go) uses a disposable selection database for bounded observations, directory references and matching evidence. The matcher completes path, signature and native-identity rounds in order. Its observed File IDs and content facts enter the Archive `items` manifest; the temporary database is closed and removed after preparation. Preparation does not repeat filesystem observations to prove that the selected source stayed unchanged.
+[Live preparation](../../internal/executor/selection_stage.go) uses a disposable selection database for bounded observations, directory references and matching evidence. The matcher completes path, signature and native-identity rounds in order. The selection then publishes in the same bounded Library batches as a [Location Scan](#scan); a failed preparation keeps the committed batches, and a new Archive's matching continues from them. Its observed File IDs and content facts enter the Archive `items` manifest; the temporary database is closed and removed after preparation. Preparation does not repeat filesystem observations to prove that the selected source stayed unchanged.
 
 An optional companion Scan with Preview enabled starts only after the Archive Job completes, from the item paths and the content facts its copies read; submission records those facts on each item because the copy result itself is dropped. While items remain pending for another Media, the companion waits. It never independently re-admits the same live roots. Progress exposes its Job ID or separate creation error; Preview failure does not undo the completed Archive. That companion is a Job of its own: its preparation is not retried in place, and a new Scan repeats the complete selection.
 
@@ -120,7 +120,7 @@ One [Media operation](../../internal/executor/archive/media.go) proceeds in this
    Each item uses the current original Location's read mode; Archive does not regroup files by Location because that would change Media order and the prefix that fits on a full target.
 3. Persist each successful ACP result as STAGED immediately, including the actual Media path, hash, size, stored size, mode, times and any target-provided provisional storage position. The Archive records the bytes ACP transferred instead of running a second source-stability policy.
 4. Call Write Finalize exactly once after ACP returns, passing the error that stopped the stream, plus a no-space outcome of a file, and using a cleanup context without the original deadline. A file's own failure joins the copy cause only after Finalize, so it never interrupts the stream. Combine any newly returned write stop with the copy cause; keep physical-finalization errors independently observable.
-5. Reconcile staged positions against the completed Media result in the existing path-update pass. On normal completion, a capacity/EW stop, cancellation or an independent failure, tar excludes members whose last byte lies beyond its accepted records; LTFS retains its captured Index reconciliation. Publish only backend-verified STAGED items with `CommitMedia`. Create or reuse the selected File's version from the actual transferred facts in that same transaction; when those facts match the earlier observation, preserve its opaque signature. Raw inputs already have per-Job File associations; no later signature-based File merge or binding occurs.
+5. Reconcile staged positions against the completed Media result in the existing path-update pass. On normal completion, a capacity/EW stop, cancellation or an independent failure, tar excludes members whose last byte lies beyond its accepted records; LTFS retains its captured Index reconciliation. Publish only backend-verified STAGED items with `CommitMedia`. `CommitMedia` commits in batches; create or reuse each selected File's version from the actual transferred facts in the same batch transaction as its Position (a failure keeps the committed batches, and the next Media attempt resets every STAGED item, including those already published, and copies them again; see the [recovery boundary](persistence.md#recovery-boundary)); when those facts match the earlier observation, preserve its opaque signature. Raw inputs already have per-Job File associations; no later signature-based File merge or binding occurs.
 6. Mark published items SUBMITTED with their Media ID; complete the Job when nothing remains pending. Return copy/finalization/publication errors after retaining eligible successes.
 
 The [result stream](../../internal/executor/archive/stream.go) validates completed copy facts and hands them to the shared [result writer](../../internal/executor/result_writer.go): the results callback only starts a write of the outcomes a durable row can express, which ACP hands over in batches of up to `write_batch_size` items, and the writer stages them outside the feed. A staging failure is the writer's terminal error and fails the phase; a result no durable row can express, such as a target that refused its file, is a per-item outcome the attempt reports while it keeps the item PENDING. STAGED is a candidate result, not durable archive success. Initialization resets leftover unsubmitted STAGED items to PENDING; resetting also clears Media path and result. Only submitted files count toward durable progress, historical speed, ETA, and [`media.jsonl`](#mediajsonl); verified zero-byte files count too.
@@ -220,7 +220,7 @@ independently visible.
 
 Read preparation selects exclusively from pending frozen candidates. A read names only its device:
 under the attempt lease the loaded medium reports its identity (a Tape's barcode from the configured
-`readinfo` adapter, for LTFS and tar alike, and a Disc's or Volume's filesystem UUID), and that identity
+`scripts.tape.info` adapter, for LTFS and tar alike, and a Disc's or Volume's filesystem UUID), and that identity
 alone must select one pending candidate of the target's kind; an empty identity, an unknown one and an
 ambiguous one fail identification. Expected identity/profile always come from
 the Job, which resolves that Media record once, requires its identity and profile to equal the
@@ -273,14 +273,17 @@ Default Restore candidates are healthy and are still validated during transfer; 
 2. Enumerate real entries in ordered, bounded pages into the existing `entries` manifest. Logical selections expand once across all Locations and skip Files without an original association, as Archive does; physical and logical overlaps share the `(location_id, path)` key. All selected sources finish preparation before content processing or Library publication begins. Location selections prune Ignore, including an explicitly named path; administrator authorization is never bypassed. Media inventory requires fresh physical enumeration, listing the mounted LTFS filesystem ([LTFS reads](tape.md#ltfs-reads)) or complete tar members as appropriate; old Positions cannot stand in for it. Enumeration reports discovered files and bytes but keeps the total explicitly unknown until its manifest is frozen.
 3. Acquire content facts under the signature policy below, compare the complete observation, and optionally generate Preview assets in this same pipeline. Preview reaches a row once this attempt has saved the content facts of that row and of every lower manifest row the read covers, so it overlaps reading; a sequential or planned read order releases rows only when the read ends. Preview never reaches the rows the comparison adds, such as the unread entries of an incomplete listing, so its skipped count does not depend on timing. The phase names reading while it runs and `GENERATING_PREVIEWS` once Preview is the only remaining work. A Preview error fails the scope only after reading finishes. A failed read stops Preview before the comparison; cancellation stops Preview before the scope returns.
 4. Finalize the physical Media session where applicable, forwarding the read/stop cause. A Tape Scan then loads the extents of the Index LTFS captured at unmount into its result ([LTFS reads](tape.md#ltfs-reads)) before it reaches `READY`. Location publication uses the observations already produced by enumeration and content reads; it does not run a second filesystem pass to prove that the source stayed unchanged.
-5. Publish a Location Scan's result policy through metadata-only Library transactions, then checkpoint the Job independently; a Media Scan instead waits in `READY` for the user to apply its result. Keep detailed results in the paged `entries` table; range descriptions come from the specification and current attempt.
+5. Publish a Location Scan's result policy in metadata-only Library batches of at most 1,000 observations, each its own transaction, and record each committed batch's Files and signatures in the Job independently; a Media Scan instead waits in `READY` for the user to apply its result. Keep detailed results in the paged `entries` table; range descriptions come from the specification and current attempt.
 
 A failed or cancelled Scan read is terminal at every stage; only a Media Scan's apply returns to `READY`.
 It keeps its observed manifest, processed counters and already published results for inspection;
 they never enable another run of that Job. The operator creates a new Scan. A failed Scan does
 not assert a frozen total without durable evidence that enumeration finished. Preparation failure
 publishes no Library observations. Once content processing begins, failure retains earlier completed
-Location publications.
+Location publications and the committed batches of the Location it stopped in. Publication moves a
+matched File's original in the statement that records its new path and never detaches a File the
+manifest keeps, so every File keeps an original at its old or its new path, and the new Scan's
+matching continues from what was committed.
 
 ### Media Scans
 
@@ -295,8 +298,8 @@ which reads sequentially, cannot generate Previews.
 
 Its Index holds the device, reporting `QUEUED` while it waits, and then identifies the medium the
 device holds, which may not be the one the user saw when creating the Scan: a Tape by the barcode
-the configured `readinfo` adapter reports, a Disc by the filesystem UUID the configured `disc_info` script reports, and a Volume
-by the filesystem UUID the configured `volume_info` script reports for its Hard disk. The identity alone selects the Library record, the only record the Scan reads
+the configured `scripts.tape.info` adapter reports, a Disc by the filesystem UUID the configured `scripts.disc.info` script reports, and a Volume
+by the filesystem UUID the configured `scripts.volume.info` script reports for its Hard disk. The identity alone selects the Library record, the only record the Scan reads
 before its read. A medium that reports no identity, such as a Disc without a filesystem UUID, cannot be identified; a disc whose label, or a
 Volume whose reported profile, differs from the record of its UUID is still that record's medium,
 which keeps its recorded profile. The Scan also records the capacity of the medium it read in the identified Media: a Volume's is the size of its mounted filesystem, a Tape's and a Disc's what identification reported; the record applying the Scan creates takes it. A Tape without a record is read with the values the user gives
@@ -340,8 +343,8 @@ in one Library transaction and the Job completes, even when every entry was set 
 inside the transaction, or a cancelled apply, rolls back and returns the Job to `READY` with its
 result. Apply does not check whether the medium or its record changed since the read: applying an
 older result after a newer one is an operator error the supported model does not handle.
-A medium without a record is created with every readable file as a healthy copy and is
-named after its identity; a Tape's record keeps the key it was read with. No choice applies. For a recorded medium its capabilities decide what
+A medium without a record is created with every readable file as a healthy copy; its publication commits in batches, a failure keeps the committed batches, and applying again continues after the copies the new record holds and is
+named after the medium's identification script's suggested name (`ScanMedia.name`, which the Job shows as its target name before the apply), else its kind's default (a Tape's barcode; a Disc's or Volume's identity); a Tape's record keeps the key it was read with. No choice applies. For a recorded medium its capabilities decide what
 applying does:
 
 | Class | Media that cannot change in place: Tape, Disc | Media that can: Volume, by the user's choice |
@@ -402,9 +405,9 @@ keeps its existing original, including the old path of a File whose tracking evi
 to the unreadable path; the Job completes with the count in its progress, and a later Scan
 observes the file again. A directory that cannot be listed still fails preparation, because its
 absent entries cannot be told from removed ones. Any other failure, such as a result write error
-or cancellation, stops later Locations, while earlier published Locations remain; the failed Scan
-is terminal, and a new Scan covers the full selection again, including the Locations that already
-published.
+or cancellation, stops later Locations, while earlier published Locations and the committed
+publication batches of the current one remain; the failed Scan is terminal, and a new Scan covers
+the full selection again, including the Locations that already published.
 
 On every Media kind (Volume and Tape, tar and LTFS alike) a file's read failure is that file's
 own, except a tar member failure that ends its Session (below): EIO, a Tape medium error, a missing file, a permission error, a short read or an unreadable
@@ -522,7 +525,7 @@ device.
    mounted and no Tape script runs.
    - Without `write_test_data`, consult neither the Library nor the cartridge's contents. For
      another partition than zero the Job first locates its beginning, where the sequence starts.
-   - With `write_test_data`, identify the cartridge through the configured `readinfo` script before
+   - With `write_test_data`, identify the cartridge through the configured `scripts.tape.info` script before
      the drive is opened, and refuse a cartridge whose identity is registered Media (FORMAT's check)
      or that cannot be identified; examine nothing else. FORMAT's preparation and initialization establish a
      single partition at the beginning of tape, then zero records with drive compression off and

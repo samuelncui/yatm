@@ -190,14 +190,17 @@ func TestScanPartialPreparationAndCheckpointUseBoundedPathReads(t *testing.T) {
 	require.LessOrEqual(t, readRows.Load(), int64(batchSize+2), "prefix seek may read one boundary page, never the whole Location")
 	t.Logf("partial preparation read %d original rows out of %d", readRows.Load(), batchSize*5+3)
 
-	// Publication backfill queries exactly the manifest paths and writes one bounded result batch.
+	// Publication backfill records what the committed batch returned in one bounded result write,
+	// without reading the Catalog again.
+	published, err := f.exe.Lib().ReadFileOriginalsAt(context.Background(), f.locations[0].ID, []string{"selected/file-00000000"})
+	require.NoError(t, err)
 	readRows.Store(0)
 	writes := recordStatements(t, r.db)
 	local := &locationStage{runner: r, source: f.locations[0]}
 	require.NoError(t, local.matchRelocations(context.Background()))
 	require.Zero(t, readRows.Load(), "settled exact paths never enumerate unrelated relocation candidates")
-	require.NoError(t, local.recordPublished(context.Background(), f.locations[0].ID))
-	require.EqualValues(t, 1, readRows.Load())
+	require.NoError(t, local.recordPublished(context.Background(), f.locations[0].ID)([]*library.FileLocation{published["selected/file-00000000"]}))
+	require.Zero(t, readRows.Load())
 	require.Equal(t, 1, writes.createCount())
 }
 

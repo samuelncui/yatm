@@ -31,11 +31,11 @@ func (s *filesService) RelocateOriginal(ctx context.Context, req *entity.Relocat
 	if err != nil {
 		return nil, err
 	}
-	if err := s.api.lib.RelocateOriginal(ctx, req.FileId, location.ID, observation); err != nil {
+	if err := s.api.lib.RelocateOriginal(ctx, req.FileId, location.ID, observation, req.GetDryrun()); err != nil {
 		return nil, err
 	}
 
-	// Return the refreshed File detail after the association changes.
+	// Return the File detail, refreshed unless this was a dry run.
 	detail, err := s.Get(ctx, &entity.GetFileRequest{Reference: &entity.FileOperationRef{Target: &entity.FileOperationRef_FileId{FileId: req.FileId}}})
 	if err != nil {
 		return nil, err

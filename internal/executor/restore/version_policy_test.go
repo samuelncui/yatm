@@ -194,7 +194,7 @@ func TestRestoreLocationSelectionUsesCatalogHistoryAndExplicitOverrides(t *testi
 	source, err := lib.PublishAnalyzed(ctx, source.ID,
 		func(_ context.Context, yield func(*library.ObservedEntry) error) error {
 			return yield(&library.ObservedEntry{Path: "report.txt", Size: 5, Mode: 0644, MtimeNS: 1})
-		}, nil)
+		}, nil, nil)
 	require.NoError(t, err)
 	original, err := lib.GetFileLocationAtPath(ctx, source.ID, "report.txt")
 	require.NoError(t, err)

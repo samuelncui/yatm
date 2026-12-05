@@ -214,7 +214,13 @@ func (a *jobArchiveRunner) commitStagedMedia(
 		return a.stagedMediaFiles(ctx, checked, yield)
 	})
 	if err != nil {
-		return nil, 0, 0, fmt.Errorf("commit Archive Media failed, identity=%q, %w", media.Identity, err)
+		err = fmt.Errorf("commit Archive Media failed, identity=%q, %w", media.Identity, err)
+		// Committed batches keep the Media they created or extended, so its record names it, without
+		// a count of the files they published.
+		if media.ID != 0 {
+			return media, 0, 0, err
+		}
+		return nil, 0, 0, err
 	}
 
 	// Advance submitted state only after successful Library publication.

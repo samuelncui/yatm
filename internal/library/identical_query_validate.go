@@ -44,29 +44,26 @@ func (l *Library) OpenIdenticalComponent(
 		return nil, fmt.Errorf("migrate identical component staging failed, %w", err)
 	}
 
-	// Hold one catalog read while expanding the component; staging remains independent of that transaction.
-	if err := l.readDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := s.stageComponentFile(tx, scope, seedFileID); err != nil {
-			return err
-		}
-		for {
-			var frontier identicalComponentSignature
-			if err := s.db.Where("visited = ?", false).Order("signature").Limit(1).Find(&frontier).Error; err != nil {
-				return fmt.Errorf("read identical component frontier failed, %w", err)
-			}
-			if len(frontier.Signature) == 0 {
-				return nil
-			}
-			if err := s.expandComponentSignature(tx, scope, frontier.Signature); err != nil {
-				return err
-			}
-			if err := s.db.Model(&identicalComponentSignature{}).Where("signature = ?", frontier.Signature).
-				Update("visited", true).Error; err != nil {
-				return fmt.Errorf("advance identical component frontier failed, %w", err)
-			}
-		}
-	}); err != nil {
+	// Expand the component from the live catalog; staging is independent of it.
+	db := l.readDB().WithContext(ctx)
+	if err := s.stageComponentFile(db, scope, seedFileID); err != nil {
 		return nil, err
+	}
+	for {
+		var frontier identicalComponentSignature
+		if err := s.db.Where("visited = ?", false).Order("signature").Limit(1).Find(&frontier).Error; err != nil {
+			return nil, fmt.Errorf("read identical component frontier failed, %w", err)
+		}
+		if len(frontier.Signature) == 0 {
+			break
+		}
+		if err := s.expandComponentSignature(db, scope, frontier.Signature); err != nil {
+			return nil, err
+		}
+		if err := s.db.Model(&identicalComponentSignature{}).Where("signature = ?", frontier.Signature).
+			Update("visited", true).Error; err != nil {
+			return nil, fmt.Errorf("advance identical component frontier failed, %w", err)
+		}
 	}
 
 	// Existing group APIs identify a component by its lowest File ID.

@@ -68,12 +68,11 @@ func (s *service) executeTree(spec *entity.FileOperationSpec, logical, dryRun bo
 	// Only construction differs; both namespaces run the same planner and executor.
 	ctx := stream.Context()
 	var store treeops.Store
-	var transaction treeops.Transaction
 	var location *library.Location
 	var err error
 	options := treeops.Options{Purge: s.permanent}
 	if logical {
-		store, transaction = s.exe.Lib().FileTree(), s.exe.Lib().FileTreeTransaction
+		store = s.exe.Lib().FileTree()
 	} else {
 		location, err = s.validateLocation(ctx, spec)
 	}
@@ -88,7 +87,7 @@ func (s *service) executeTree(spec *entity.FileOperationSpec, logical, dryRun bo
 	if !logical {
 		store = &locationTree{op: op, location: location, operationID: uuid.New()}
 	}
-	engine, err := treeops.New(ctx, op.DB, store, options, transaction)
+	engine, err := treeops.New(ctx, op.DB, store, options)
 	if err != nil {
 		return err
 	}
@@ -113,7 +112,13 @@ func (s *service) executeTree(spec *entity.FileOperationSpec, logical, dryRun bo
 	if spec.Destination != nil {
 		request.Destination = ref(spec.Destination)
 	}
-	if err := engine.Prepare(ctx, request); err != nil {
+	// The confirmation of a permanent Remove needs only the selected roots and their subtrees' counts.
+	counting := dryRun && s.permanent
+	prepare := engine.Prepare
+	if counting {
+		prepare = engine.Select
+	}
+	if err := prepare(ctx, request); err != nil {
 		return err
 	}
 	count, size, err := engine.Totals(ctx)
@@ -121,7 +126,7 @@ func (s *service) executeTree(spec *entity.FileOperationSpec, logical, dryRun bo
 		return err
 	}
 	summary := &entity.FileOperationSummary{TotalItemCount: count, UnprocessedCount: count, TotalBytes: size, Dryrun: dryRun}
-	if dryRun && s.permanent {
+	if counting {
 		if err := s.countPermanent(ctx, engine, summary); err != nil {
 			return err
 		}
@@ -167,29 +172,20 @@ func (s *service) executeTree(spec *entity.FileOperationSpec, logical, dryRun bo
 }
 
 // countPermanent states what a permanent Remove would delete: the Files and directories of the
-// plan, and the saved versions of those Files.
+// selected subtrees, each one entry of the Remove, and their saved versions.
 func (s *service) countPermanent(ctx context.Context, engine *treeops.Engine, summary *entity.FileOperationSummary) error {
-	var files []int64
-	countVersions := func() error {
-		count, err := s.exe.Lib().CountFileVersions(ctx, files)
-		summary.VersionCount += count
-		files = files[:0]
+	roots, err := engine.Roots(ctx)
+	if err != nil {
 		return err
 	}
-	if err := engine.Deletions(ctx, func(node treeops.Node) error {
-		if node.Directory {
-			summary.DirectoryCount++
-			return nil
-		}
-		summary.FileCount++
-		if files = append(files, node.FileID); len(files) == 500 {
-			return countVersions()
-		}
-		return nil
-	}); err != nil {
-		return err
+	ids := make([]int64, 0, len(roots))
+	for _, root := range roots {
+		ids = append(ids, root.Source.FileID)
 	}
-	return countVersions()
+	summary.FileCount, summary.DirectoryCount, summary.VersionCount, err = s.exe.Lib().CountPermanentRemoval(ctx, ids)
+	summary.TotalItemCount = summary.FileCount + summary.DirectoryCount
+	summary.UnprocessedCount = summary.TotalItemCount
+	return err
 }
 
 // reportPlan streams the planned roots as a report, never as completed work.

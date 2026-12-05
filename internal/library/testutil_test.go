@@ -2,9 +2,11 @@ package library
 
 import (
 	"context"
+	"reflect"
 	"strconv"
 	"testing"
 
+	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/resource/resourcetest"
 	settingspkg "github.com/samuelncui/yatm/internal/settings"
@@ -76,4 +78,38 @@ func trashFiles(ctx context.Context, lib *Library, ids ...int64) error {
 	}
 	_, err := lib.organizeTree(ctx, treeops.Request{Kind: treeops.Delete, Sources: refs})
 	return err
+}
+
+// deadlockOnce makes the first insert into table fail like a MySQL deadlock after it ran, so the
+// enclosing write transaction rolls back and runs again. It returns the IDs each insert's rows
+// carried before the statement, one slice per statement.
+func deadlockOnce(t *testing.T, db *gorm.DB, table string) *[][]int64 {
+	t.Helper()
+	var seen [][]int64
+	before, after := "test:deadlock-before-"+table, "test:deadlock-after-"+table
+	require.NoError(t, db.Callback().Create().Before("gorm:create").Register(before, func(tx *gorm.DB) {
+		if tx.Statement.Table != table {
+			return
+		}
+		var ids []int64
+		value := reflect.Indirect(tx.Statement.ReflectValue)
+		if value.Kind() == reflect.Slice {
+			for index := range value.Len() {
+				ids = append(ids, reflect.Indirect(value.Index(index)).FieldByName("ID").Int())
+			}
+		} else {
+			ids = append(ids, value.FieldByName("ID").Int())
+		}
+		seen = append(seen, ids)
+	}))
+	require.NoError(t, db.Callback().Create().After("gorm:create").Register(after, func(tx *gorm.DB) {
+		if tx.Statement.Table == table && len(seen) == 1 {
+			tx.AddError(&mysqldriver.MySQLError{Number: 1213, Message: "injected deadlock"})
+		}
+	}))
+	t.Cleanup(func() {
+		_ = db.Callback().Create().Remove(before)
+		_ = db.Callback().Create().Remove(after)
+	})
+	return &seen
 }

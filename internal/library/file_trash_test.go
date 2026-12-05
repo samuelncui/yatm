@@ -89,7 +89,7 @@ func TestTrashPlacementSuffixesOccupiedContainersAndBatchesLookups(t *testing.T)
 }
 
 func TestRetirementPrimitivesRollBackTheirDependentRows(t *testing.T) {
-	// A late delete failure must roll back both sides of either paired metadata retirement.
+	// A late delete failure rolls back paired original retirement; version removal deletes archive dates first, so its failure keeps the version for a repeat.
 	for _, model := range []string{"file_locations", "file_versions"} {
 		t.Run(model, func(t *testing.T) {
 			db, lib := newTestLibrary(t)
@@ -119,7 +119,9 @@ func TestRetirementPrimitivesRollBackTheirDependentRows(t *testing.T) {
 			require.NoError(t, db.First(new(FileLocation), "file_id = ?", file.ID).Error)
 			require.NoError(t, db.First(new(FileTrackingKey), "file_id = ?", file.ID).Error)
 			require.NoError(t, db.First(new(FileVersion), version.ID).Error)
-			require.NoError(t, db.First(new(FileVersionArchive), "version_id = ?", version.ID).Error)
+			if model == "file_locations" {
+				require.NoError(t, db.First(new(FileVersionArchive), "version_id = ?", version.ID).Error)
+			}
 		})
 	}
 }

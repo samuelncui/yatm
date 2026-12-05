@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"io/fs"
 	"path/filepath"
@@ -89,7 +88,7 @@ func publishComplete(t *testing.T, l *Library, locationID int64, rows ...*Observ
 				}
 			}
 			return nil
-		})
+		}, nil)
 	require.NoError(t, err)
 	return location
 }
@@ -155,39 +154,6 @@ func TestLocationPublicationPreservesIdentityAndTrimProtection(t *testing.T) {
 	require.ErrorIs(t, err, ErrFileNotFound)
 }
 
-func TestLocationPublicationRollsBackAcrossBatches(t *testing.T) {
-	// Establish an authoritative old index before attempting a large incomplete replacement.
-	ctx := context.Background()
-	db, l := newTestLibrary(t)
-	s := locationTestSource(t, l)
-	s, err := l.PublishAnalyzed(ctx, s.ID, observedTestManifest(observedTestEntry("kept", "old")), nil)
-	require.NoError(t, err)
-	var before int64
-	require.NoError(t, db.Model(ModelFile).Count(&before).Error)
-	failure := errors.New("incomplete manifest")
-
-	// Failure after multiple flushed batches rolls back new Files, folders, positions, and source facts.
-	_, err = l.PublishAnalyzed(ctx, s.ID, func(_ context.Context, yield func(*ObservedEntry) error) error {
-		for i := 0; i < 250; i++ {
-			if err := yield(observedTestEntry(fmt.Sprintf("deep/%04d", i), fmt.Sprint(i))); err != nil {
-				return err
-			}
-		}
-		return failure
-	}, nil)
-	require.ErrorIs(t, err, failure)
-	var after int64
-	require.NoError(t, db.Model(ModelFile).Count(&after).Error)
-	require.Equal(t, before, after)
-	rows, err := l.LocationOriginalsPage(ctx, s.ID, "", 100)
-	require.NoError(t, err)
-	require.Len(t, rows, 1)
-	require.Equal(t, "kept", rows[0].Path)
-	actual, err := l.GetLocation(ctx, s.ID)
-	require.NoError(t, err)
-	require.Equal(t, s.Revision, actual.Revision)
-}
-
 func TestLocationPublicationDoesNotBorrowHistoricalIdentity(t *testing.T) {
 	ctx := context.Background()
 	db, l := newTestLibrary(t)
@@ -198,7 +164,7 @@ func TestLocationPublicationDoesNotBorrowHistoricalIdentity(t *testing.T) {
 	existing := &File{Name: "organized.txt", Mode: 0644, Note: "preserve"}
 	require.NoError(t, l.SaveFile(ctx, existing))
 	require.NoError(t, db.Create(&FileVersion{FileID: existing.ID, Signature: signature, Size: position.Size}).Error)
-	_, err = l.PublishAnalyzed(ctx, source.ID, observedTestManifest(position), nil)
+	_, err = l.PublishAnalyzed(ctx, source.ID, observedTestManifest(position), nil, nil)
 	require.NoError(t, err)
 	rows, err := l.LocationOriginalsPage(ctx, source.ID, "", 100)
 	require.NoError(t, err)
@@ -227,7 +193,7 @@ func TestIgnoreRulesAndLifecycle(t *testing.T) {
 	ctx := context.Background()
 	_, l := newTestLibrary(t)
 	s := locationTestSource(t, l)
-	s, err = l.PublishAnalyzed(ctx, s.ID, observedTestManifest(observedTestEntry("x", "")), nil)
+	s, err = l.PublishAnalyzed(ctx, s.ID, observedTestManifest(observedTestEntry("x", "")), nil, nil)
 	require.NoError(t, err)
 	s.Name = "renamed"
 	s, err = l.UpdateLocation(ctx, s)
@@ -249,7 +215,7 @@ func TestLocationConfigurationKeepsTrackingEvidence(t *testing.T) {
 	s := locationTestSource(t, l)
 	position := observedTestEntry("x.txt", "content")
 	position.TrackingKeys = []*FileTrackingKey{{Kind: TrackingNative, Scope: "local/fs/1", KeyValue: []byte("42")}}
-	s, err := l.PublishAnalyzed(ctx, s.ID, observedTestManifest(position), nil)
+	s, err := l.PublishAnalyzed(ctx, s.ID, observedTestManifest(position), nil, nil)
 	require.NoError(t, err)
 	rows, err := l.LocationOriginalsPage(ctx, s.ID, "", 10)
 	require.NoError(t, err)
@@ -361,7 +327,7 @@ func TestLocationConfigRoundTripAndLegacyIDReplacement(t *testing.T) {
 	s.Config.Ignore = &entity.IgnoreRules{Format: "gitignore", Text: "private/\n"}
 	_, err := l.UpdateLocation(ctx, s)
 	require.NoError(t, err)
-	s, err = l.PublishAnalyzed(ctx, s.ID, observedTestManifest(observedTestEntry("folder/file", "abc")), nil)
+	s, err = l.PublishAnalyzed(ctx, s.ID, observedTestManifest(observedTestEntry("folder/file", "abc")), nil, nil)
 	require.NoError(t, err)
 	var backup bytes.Buffer
 	types := []entity.LibraryEntityType{entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_FILE, entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_LOCATION, entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_FILE_LOCATION}
@@ -400,7 +366,7 @@ func TestLocationConflictsDoNotMoveOrganizedNodes(t *testing.T) {
 	s := locationTestSource(t, l)
 
 	// Import uses a suffixed directory without changing or trashing the existing node.
-	_, err := l.PublishAnalyzed(ctx, s.ID, observedTestManifest(observedTestEntry("x", "content")), nil)
+	_, err := l.PublishAnalyzed(ctx, s.ID, observedTestManifest(observedTestEntry("x", "content")), nil, nil)
 	require.NoError(t, err)
 	actual, err := l.GetFile(ctx, old.ID)
 	require.NoError(t, err)
@@ -424,14 +390,14 @@ func TestLocationV5InvalidReferencesRollbackAcrossBatches(t *testing.T) {
 			}
 		}
 		return nil
-	}, nil)
+	}, nil, nil)
 	require.NoError(t, err)
 	types := []entity.LibraryEntityType{entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_FILE, entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_LOCATION, entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_FILE_LOCATION}
 	var backup bytes.Buffer
 	require.NoError(t, original.Export(ctx, &backup, types))
 	_, target := newTestLibrary(t)
 	kept := locationTestSource(t, target)
-	_, err = target.PublishAnalyzed(ctx, kept.ID, observedTestManifest(observedTestEntry("keep", "organized old content")), nil)
+	_, err = target.PublishAnalyzed(ctx, kept.ID, observedTestManifest(observedTestEntry("keep", "organized old content")), nil, nil)
 	require.NoError(t, err)
 	var before bytes.Buffer
 	require.NoError(t, target.Export(ctx, &before, types))
@@ -452,7 +418,7 @@ func TestLocationFileSearchUsesPublishedLocations(t *testing.T) {
 	ctx := context.Background()
 	_, lib := newTestLibrary(t)
 	source := locationTestSource(t, lib)
-	source, err := lib.PublishAnalyzed(ctx, source.ID, observedTestManifest(observedTestEntry("one", "first"), observedTestEntry("two", "second")), nil)
+	source, err := lib.PublishAnalyzed(ctx, source.ID, observedTestManifest(observedTestEntry("one", "first"), observedTestEntry("two", "second")), nil, nil)
 	require.NoError(t, err)
 	for _, query := range []string{fmt.Sprintf("location:%d", source.ID), "has:original", "has:original AND NOT has:archive"} {
 		page, err := lib.ListFileRows(ctx, 0, entity.FileScope_FILE_SCOPE_ALL, true, query, "", 100)

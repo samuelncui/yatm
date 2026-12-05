@@ -181,6 +181,10 @@ func TestCatalogConnectionPolicyOverridesDSNTimeout(t *testing.T) {
 		require.Equal(t, 5000, busy)
 		require.NoError(t, db.Raw("PRAGMA synchronous").Scan(&synchronous).Error)
 		require.Equal(t, 2, synchronous)
+		// Every Catalog connection, writer and readers alike, takes the larger page cache.
+		var cache int
+		require.NoError(t, db.Raw("PRAGMA cache_size").Scan(&cache).Error)
+		require.Equal(t, -65536, cache)
 	}
 }
 

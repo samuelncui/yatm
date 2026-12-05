@@ -29,7 +29,7 @@ func TestOriginalPublicationRetainsExistingCoverageAsOwnVersion(t *testing.T) {
 	location := locationTestSource(t, lib)
 
 	// Original publication creates one saved version, using this original's metadata without copying annotations.
-	location, err := lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(observation), nil)
+	location, err := lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(observation), nil, nil)
 	require.NoError(t, err)
 	versions, more, err := lib.ListFileVersions(ctx, observation.FileID, 0, 10)
 	require.NoError(t, err)
@@ -49,7 +49,7 @@ func TestOriginalPublicationRetainsExistingCoverageAsOwnVersion(t *testing.T) {
 	// Additional physical copies and repeated original publication never duplicate versions or invent later dates.
 	require.NoError(t, lib.db.Create(&Position{MediaID: 2, Path: "second", Signature: signature,
 		Size: observation.Size, WrittenAtNS: time.Now().UnixNano()}).Error)
-	location, err = lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(observation), nil)
+	location, err = lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(observation), nil, nil)
 	require.NoError(t, err)
 	versions, _, err = lib.ListFileVersions(ctx, file.ID, 0, 10)
 	require.NoError(t, err)
@@ -62,7 +62,7 @@ func TestOriginalPublicationRetainsExistingCoverageAsOwnVersion(t *testing.T) {
 	// Editing and later unlinking the original retain the saved state and its restore metadata.
 	changed := observedTestEntry("handbook.md", "new unsaved content")
 	changed.FileID = file.ID
-	location, err = lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(changed), nil)
+	location, err = lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(changed), nil, nil)
 	require.NoError(t, err)
 	_, err = lib.DeleteLocation(ctx, location.ID, false)
 	require.NoError(t, err)
@@ -80,7 +80,7 @@ func TestInventoryPublicationRetainsAlreadyIndexedContent(t *testing.T) {
 			_, lib := newTestLibrary(t)
 			location := locationTestSource(t, lib)
 			one, two := observedTestEntry("one", "same"), observedTestEntry("two", "same")
-			_, err := lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(one, two), nil)
+			_, err := lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(one, two), nil, nil)
 			require.NoError(t, err)
 			media, err := lib.CreateMedia(ctx, &Media{Kind: entity.MediaKind_MEDIA_KIND_VOLUME,
 				Identity: "11111111-1111-1111-1111-111111111111", Name: "Archive",
@@ -125,7 +125,7 @@ func TestCoveredVersionsImportReconcilesCatalog(t *testing.T) {
 	db, lib := newTestLibrary(t)
 	location := locationTestSource(t, lib)
 	one := observedTestEntry("one", "same")
-	_, err := lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(one), nil)
+	_, err := lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(one), nil, nil)
 	require.NoError(t, err)
 	media, err := lib.CreateMedia(ctx, &Media{Kind: entity.MediaKind_MEDIA_KIND_VOLUME,
 		Identity: "11111111-1111-1111-1111-111111111111",
@@ -160,11 +160,59 @@ func TestCoveredVersionsBoundedPublication(t *testing.T) {
 	for index := range rows {
 		rows[index] = &ObservedEntry{Path: fmt.Sprintf("%04d", index), Signature: signature, Size: 9, Mode: 0600}
 	}
-	_, err := lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(rows...), nil)
+	_, err := lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(rows...), nil, nil)
 	require.NoError(t, err)
 	var count int64
 	require.NoError(t, db.Model(&FileVersion{}).Count(&count).Error)
 	require.EqualValues(t, len(rows), count)
+}
+
+func TestCoveredVersionsNewMediaCoversEveryOriginalOnce(t *testing.T) {
+	// Publish more unsaved originals than one batch, each with its own content and mtime.
+	ctx := context.Background()
+	db, lib := newTestLibrary(t)
+	location := locationTestSource(t, lib)
+	rows := make([]*ObservedEntry, batchSize*2+3)
+	for index := range rows {
+		rows[index] = observedTestEntry(fmt.Sprintf("%04d", index), fmt.Sprintf("content %d", index))
+		rows[index].MtimeNS = int64(index + 1)
+	}
+	_, err := lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(rows...), nil, nil)
+	require.NoError(t, err)
+	saved := rows[0]
+	require.NoError(t, db.Create(&FileVersion{FileID: saved.FileID, Signature: saved.Signature, Size: saved.Size, Mode: 0o600, MtimeNS: 7}).Error)
+
+	// A new Media holds two copies of every content in nested directories.
+	_, err = lib.CommitMedia(ctx, &Media{Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: "11111111-1111-1111-1111-111111111111",
+		Profile: entity.NewVolumeProfile("", false)}, func(_ context.Context, yield func(*MediaFile) error) error {
+		for _, copy := range []string{"a", "b"} {
+			for index, row := range rows {
+				if err := yield(&MediaFile{Path: fmt.Sprintf("%s/%02d/%04d", copy, index/50, index), Size: row.Size,
+					Hash: contentHash(row.Signature), Mode: 0o644}); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	require.NoError(t, err)
+
+	// Every unsaved original gains one undated version with its own facts; the saved one keeps its version.
+	var count int64
+	require.NoError(t, db.Model(&FileVersion{}).Count(&count).Error)
+	require.EqualValues(t, len(rows), count)
+	for index, row := range rows {
+		versions, _, err := lib.ListFileVersions(ctx, row.FileID, 0, 10)
+		require.NoError(t, err)
+		require.Len(t, versions, 1)
+		require.Equal(t, row.Signature, versions[0].Signature)
+		if index == 0 {
+			require.EqualValues(t, 7, versions[0].MtimeNS)
+			continue
+		}
+		require.Equal(t, row.MtimeNS, versions[0].MtimeNS)
+		require.Nil(t, versions[0].FirstArchivedAtNS)
+	}
 }
 
 func TestCoveredVersionsRequireKnownConsistentContent(t *testing.T) {
@@ -186,7 +234,7 @@ func TestCoveredVersionsRequireKnownConsistentContent(t *testing.T) {
 			require.NoError(t, lib.db.Create(copy).Error)
 
 			// Invalid or absent evidence cannot create even a transient saved-version record.
-			_, err := lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(original), nil)
+			_, err := lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(original), nil, nil)
 			require.NoError(t, err)
 			var count int64
 			require.NoError(t, db.Model(&FileVersion{}).Count(&count).Error)
@@ -208,7 +256,7 @@ func TestCoveredVersionReadsAllCopyPages(t *testing.T) {
 	}
 
 	// Every page of copies is covered without rereading physical files or mutating the observation.
-	_, err := lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(observation), nil)
+	_, err := lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(observation), nil, nil)
 	require.NoError(t, err)
 	versions, _, err := lib.ListFileVersions(ctx, observation.FileID, 0, 10)
 	require.NoError(t, err)

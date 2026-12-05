@@ -45,7 +45,7 @@ func admitLocationEntry(t *testing.T, api *API, ref *entity.LocationEntryRef) in
 	admitted, err := api.exe.AdmitLocationEntries(context.Background(), []*entity.LocationEntryRef{ref})
 	require.NoError(t, err)
 	require.Len(t, admitted, 1)
-	return admitted[0].FileID
+	return admitted[0]
 }
 
 func TestLocationRegistrationBoundariesAndConfiguration(t *testing.T) {

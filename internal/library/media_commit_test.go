@@ -172,6 +172,199 @@ func TestCommitMediaAppendMatchesFullPositionIndexRebuild(t *testing.T) {
 	require.Equal(t, int64(7), directories)
 }
 
+func TestCommitMediaContinuesAfterAnInterruptedBatch(t *testing.T) {
+	// Directory a/b spans both batches and a/c opens in the second. Each batch archives one selected
+	// File and holds the content of one unsaved original.
+	ctx := context.Background()
+	const batch = 3 * positionBatchSize
+	const count = batch + 100
+	marked := [2]int{10, batch + 10}
+	content := func(index int) ([]byte, int64) {
+		hash := sha256.Sum256(fmt.Appendf(nil, "copy/%d", index))
+		return hash[:], int64(index%7 + 1)
+	}
+	type fixture struct {
+		db                *gorm.DB
+		lib               *Library
+		selected, covered [2]int64
+	}
+	prepare := func(t *testing.T) fixture {
+		db, lib := newTestLibrary(t)
+		location := &Location{Name: "Originals", ExecutorID: "local", RootPath: t.TempDir()}
+		require.NoError(t, lib.CreateLocation(ctx, location))
+		value := fixture{db: db, lib: lib}
+		for batch, index := range marked {
+			selected := &fileRow{Name: fmt.Sprintf("selected-%d", batch), Kind: entity.FileKind_FILE_KIND_REGULAR}
+			covered := &fileRow{Name: fmt.Sprintf("covered-%d", batch), Kind: entity.FileKind_FILE_KIND_REGULAR}
+			require.NoError(t, db.Create(selected).Error)
+			require.NoError(t, db.Create(covered).Error)
+			hash, size := content(index + 1)
+			signature, err := entity.NewFileSignature(hash, size)
+			require.NoError(t, err)
+			require.NoError(t, db.Create(&FileLocation{FileID: covered.ID, LocationID: location.ID, Path: covered.Name,
+				Size: size, Mode: 0o600, MtimeNS: 3, Signature: signature}).Error)
+			value.selected[batch], value.covered[batch] = selected.ID, covered.ID
+		}
+		return value
+	}
+	requested := func() *Media {
+		media := testTapeMedia("ABC001")
+		media.CreatedAtNS = 100
+		return media
+	}
+	source := func(value fixture) MediaFileSource {
+		return func(_ context.Context, yield func(*MediaFile) error) error {
+			for index := 0; index < count; index++ {
+				directory := "a/b"
+				if index >= count-50 {
+					directory = "a/c"
+				}
+				hash, size := content(index)
+				file := &MediaFile{Path: fmt.Sprintf("%s/%06d", directory, index), Size: size, Mode: 0o644,
+					ModTime: time.Unix(int64(index), 0), WriteTime: time.Unix(int64(index), 7), Hash: hash, CheckedAtNS: 1}
+				for batch, selected := range marked {
+					if index == selected {
+						file.Expected = &entity.ExpectedFile{FileId: value.selected[batch]}
+					}
+				}
+				if err := yield(file); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+	type catalog struct {
+		media     []Media
+		positions []Position
+		versions  []FileVersion
+		archives  int64
+	}
+	snapshot := func(t *testing.T, value fixture) catalog {
+		var result catalog
+		require.NoError(t, value.db.Order("id").Find(&result.media).Error)
+		require.NoError(t, value.db.Order("media_id, path").Find(&result.positions).Error)
+		require.NoError(t, value.db.Order("file_id, signature").Find(&result.versions).Error)
+		require.NoError(t, value.db.Model(&FileVersionArchive{}).Count(&result.archives).Error)
+		for index := range result.positions {
+			result.positions[index].ID = 0
+		}
+		for index := range result.versions {
+			result.versions[index].ID = 0
+		}
+		return result
+	}
+	// Derived directories must equal a rebuild from the physical Positions alone.
+	requireRebuiltDirectories := func(t *testing.T, value fixture) {
+		before := snapshot(t, value)
+		require.NoError(t, value.db.Transaction(func(tx *gorm.DB) error {
+			return rebuildMediaPositionIndex(ctx, tx, before.media[0].ID)
+		}))
+		require.Equal(t, before.positions, snapshot(t, value).positions)
+	}
+	versionFiles := func(t *testing.T, value fixture) map[int64]bool {
+		var ids []int64
+		require.NoError(t, value.db.Model(&FileVersion{}).Pluck("file_id", &ids).Error)
+		found := make(map[int64]bool, len(ids))
+		for _, id := range ids {
+			found[id] = true
+		}
+		return found
+	}
+
+	// One uninterrupted commit.
+	whole := prepare(t)
+	_, err := whole.lib.commitMedia(ctx, requested(), source(whole), batch)
+	require.NoError(t, err)
+	want := snapshot(t, whole)
+	requireRebuiltDirectories(t, whole)
+	require.Len(t, want.versions, 4)
+
+	// Fail the second batch at its last statement, the Media totals, after the first batch committed.
+	interrupted := prepare(t)
+	callback, updates := "test:commit-media-interrupted", 0
+	require.NoError(t, interrupted.db.Callback().Update().Before("gorm:update").Register(callback, func(tx *gorm.DB) {
+		if tx.Statement.Schema != nil && tx.Statement.Schema.Name == "Media" {
+			if updates++; updates == 2 {
+				tx.AddError(errors.New("injected commit interruption"))
+			}
+		}
+	}))
+	_, err = interrupted.lib.commitMedia(ctx, requested(), source(interrupted), batch)
+	require.ErrorContains(t, err, "injected commit interruption")
+	require.NoError(t, interrupted.db.Callback().Update().Remove(callback))
+
+	// The first batch is a valid Library: its files with their summaries, totals and versions.
+	partial := snapshot(t, interrupted)
+	require.Len(t, partial.media, 1)
+	var files, written int64
+	for _, position := range partial.positions {
+		if !position.IsDir {
+			files, written = files+1, written+position.Size
+		}
+	}
+	require.EqualValues(t, batch, files)
+	require.Equal(t, written, partial.media[0].WrittenBytes)
+	requireRebuiltDirectories(t, interrupted)
+	saved := versionFiles(t, interrupted)
+	require.Equal(t, map[int64]bool{interrupted.selected[0]: true, interrupted.covered[0]: true}, saved)
+
+	// Repeating the commit continues after the published copies, here within one larger batch, and
+	// ends where one commit does.
+	_, err = interrupted.lib.commitMedia(ctx, requested(), source(interrupted), 2*batch)
+	require.NoError(t, err)
+	require.Equal(t, want, snapshot(t, interrupted))
+}
+
+func TestCommitMediaRejectsASelectedFileThatIsGone(t *testing.T) {
+	// Trim can remove the raw input of a running Archive; publishing its copy then fails the batch
+	// instead of recording a version for a File that no longer exists.
+	ctx := context.Background()
+	db, lib := newTestLibrary(t)
+	kept, err := lib.CreateArchiveFile(ctx, "kept.txt")
+	require.NoError(t, err)
+	trimmed, err := lib.CreateArchiveFile(ctx, "trimmed.txt")
+	require.NoError(t, err)
+	directory, err := lib.MkdirAll(ctx, 0, "directory", 0o755)
+	require.NoError(t, err)
+	require.NoError(t, db.Delete(ModelFile, trimmed.ID).Error)
+	hash := sha256.Sum256([]byte("content"))
+	for _, selected := range []int64{trimmed.ID, directory.ID} {
+		_, err = lib.CommitMedia(ctx, testTapeMedia("ABC001"), mediaFileSource(
+			&MediaFile{Path: "a.txt", Size: 7, Mode: 0o644, Hash: hash[:], Expected: &entity.ExpectedFile{FileId: kept.ID}},
+			&MediaFile{Path: "b.txt", Size: 7, Mode: 0o644, Hash: hash[:], Expected: &entity.ExpectedFile{FileId: selected}},
+		))
+		require.ErrorContains(t, err, fmt.Sprintf("selected Archive File is missing or not regular, file_id=%d", selected))
+	}
+	var media, versions int64
+	require.NoError(t, db.Model(ModelMedia).Count(&media).Error)
+	require.NoError(t, db.Model(&FileVersion{}).Count(&versions).Error)
+	require.Zero(t, media+versions)
+}
+
+func TestCommitMediaRepeatsADeadlockedBatchWithFreshVersions(t *testing.T) {
+	// A MySQL deadlock rolls the batch back and runs it again; the repeat inserts its versions
+	// without the IDs the rolled-back attempt assigned, and ends like one undisturbed commit.
+	ctx := context.Background()
+	db, lib := newTestLibrary(t)
+	selected, err := lib.CreateArchiveFile(ctx, "selected.txt")
+	require.NoError(t, err)
+	inserts := deadlockOnce(t, db, "file_versions")
+	hash := sha256.Sum256([]byte("content"))
+	media, err := lib.CommitMedia(ctx, testTapeMedia("ABC001"), mediaFileSource(&MediaFile{Path: "a.txt", Size: 7, Mode: 0o644,
+		Hash: hash[:], Expected: &entity.ExpectedFile{FileId: selected.ID}}))
+	require.NoError(t, err)
+	require.Equal(t, [][]int64{{0}, {0}}, *inserts)
+	var versions []FileVersion
+	require.NoError(t, db.Find(&versions).Error)
+	require.Len(t, versions, 1)
+	require.Equal(t, selected.ID, versions[0].FileID)
+	var archives, positions int64
+	require.NoError(t, db.Model(&FileVersionArchive{}).Where("version_id = ?", versions[0].ID).Count(&archives).Error)
+	require.NoError(t, db.Model(&Position{}).Where("media_id = ? AND is_dir = ?", media.ID, false).Count(&positions).Error)
+	require.Equal(t, []int64{1, 1}, []int64{archives, positions})
+}
+
 func TestCommitMediaRejectsDuplicateLTFSPathAtomically(t *testing.T) {
 	ctx := context.Background()
 	db, lib := newTestLibrary(t)

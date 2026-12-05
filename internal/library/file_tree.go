@@ -14,13 +14,9 @@ import (
 	"gorm.io/gorm"
 )
 
-// FileTree exposes logical storage primitives to the shared organization engine.
+// FileTree exposes logical storage primitives to the shared organization engine. Planning reads use
+// the reader pool; each primitive commits on its own through the Library's writer.
 func (l *Library) FileTree() treeops.Store { return &fileTree{lib: l, db: l.readDB()} }
-
-// FileTreeTransaction retains metadata-only rollback for a selected Library root.
-func (l *Library) FileTreeTransaction(ctx context.Context, use func(treeops.Store) error) error {
-	return l.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return use(&fileTree{lib: &Library{db: tx, work: l.work}, db: tx}) })
-}
 
 // moveTree keeps direct Library callers on the same organization engine as Files.
 func (l *Library) moveTree(ctx context.Context, file *File, name string) error {
@@ -43,7 +39,7 @@ func (l *Library) moveTree(ctx context.Context, file *File, name string) error {
 	return nil
 }
 
-// organizeTree freezes the plan outside metadata transactions and runs shared tree rules.
+// organizeTree freezes the plan before any change and runs shared tree rules.
 func (l *Library) organizeTree(ctx context.Context, request treeops.Request) (resultID int64, returnErr error) {
 	// The request owns its temporary plan until execution and result delivery finish.
 	temporary, err := resource.OpenTemporaryDB(l.work, "yatm-logical-operation-")
@@ -52,8 +48,8 @@ func (l *Library) organizeTree(ctx context.Context, request treeops.Request) (re
 	}
 	defer func() { returnErr = errors.Join(returnErr, temporary.Close()) }()
 
-	// Keep the plan schema and logical transaction policy with the existing organization engine.
-	engine, err := treeops.New(ctx, temporary.DB, l.FileTree(), treeops.Options{}, l.FileTreeTransaction)
+	// Keep the plan schema with the existing organization engine.
+	engine, err := treeops.New(ctx, temporary.DB, l.FileTree(), treeops.Options{})
 	if err != nil {
 		return 0, err
 	}
@@ -61,7 +57,7 @@ func (l *Library) organizeTree(ctx context.Context, request treeops.Request) (re
 		return 0, err
 	}
 
-	// Only expose the surviving identity after its complete logical transaction committed.
+	// The surviving identity is the File of the last settled primitive.
 	if err := engine.Run(ctx, func(result treeops.Result) error {
 		if result.Outcome != treeops.Succeeded {
 			return fmt.Errorf("logical operation failed: %s", result.Error)
@@ -212,52 +208,61 @@ func (s *fileTree) ResolveChild(ctx context.Context, parent treeops.Node, name s
 	return logicalNode(row.file(), childPath), nil
 }
 
+// CheckTree refuses moving a directory deeper when a descendant would then exceed the File ancestry
+// bound; a directory moved no deeper keeps its subtree within the bound it met. Display paths name
+// every ancestor, so their separators count the ancestors.
+func (s *fileTree) CheckTree(ctx context.Context, source, target treeops.Node) error {
+	ancestors := strings.Count(target.Path, "/")
+	if ancestors <= strings.Count(source.Path, "/") {
+		return nil
+	}
+	return checkSubtreeDepth(ctx, s.db, source.FileID, ancestors)
+}
+
 func (s *fileTree) ApplyPrimitive(ctx context.Context, p treeops.Primitive) (treeops.Receipt, error) {
 	source := p.Source
 	if p.Kind == treeops.Delete {
-		if source.Deletion == treeops.Purge {
-			return s.purge(ctx, source)
-		}
 		return s.detach(ctx, source)
 	}
 	if p.Kind == treeops.RemoveEmpty {
 		return s.removeEmpty(ctx, source, p.Target)
 	}
-	parent, err := s.Stat(ctx, p.Target.Parent)
+
+	// A planned parent was created by an earlier primitive of this root; resolve it by path.
+	parentRef := p.Target.Parent
+	if strings.HasPrefix(parentRef, "path:") {
+		parent, err := s.Stat(ctx, parentRef)
+		if err != nil {
+			return treeops.Receipt{}, err
+		}
+		parentRef = parent.Ref
+	}
+	parentID, err := strconv.ParseInt(parentRef, 10, 64)
 	if err != nil {
-		return treeops.Receipt{}, err
+		return treeops.Receipt{}, fmt.Errorf("target parent is missing: %q", p.Target.Path)
 	}
-	if !parent.Exists || !parent.Directory {
-		return treeops.Receipt{}, fmt.Errorf("target parent disappeared")
-	}
-	target, err := s.ResolveChild(ctx, parent, p.Target.Name, p.Target.Directory)
-	if err != nil {
-		return treeops.Receipt{}, err
-	}
-	if target.Exists {
-		return treeops.Receipt{}, fmt.Errorf("target appeared: %q", target.Path)
-	}
-	parentID, _ := strconv.ParseInt(parent.Ref, 10, 64)
-	if err := validateFileParent(s.db, parentID, source.FileID); err != nil {
+	db := s.lib.db.WithContext(ctx)
+	if err := validateFileParent(db, parentID, source.FileID); err != nil {
 		return treeops.Receipt{}, err
 	}
 
-	// Unique parent/name constraints provide the no-replace check at the actual write boundary.
+	// Each is one row written by one statement; unique parent/name constraints provide the
+	// no-replace check at the actual write boundary.
 	var file File
 	switch p.Kind {
 	case treeops.Mkdir:
 		file = File{ParentID: parentID, Name: p.Target.Name, Kind: entity.FileKind_FILE_KIND_DIRECTORY}
-		if err := createFileRow(s.db.WithContext(ctx), &file); err != nil {
+		if err := createFileRow(db, &file); err != nil {
 			return treeops.Receipt{}, err
 		}
 	case treeops.Move:
 		var row fileRow
-		if err := s.db.WithContext(ctx).First(&row, source.FileID).Error; err != nil {
+		if err := db.First(&row, source.FileID).Error; err != nil {
 			return treeops.Receipt{}, err
 		}
 		file = *row.file()
 		file.ParentID, file.Name = parentID, p.Target.Name
-		if err := saveFileRow(s.db.WithContext(ctx), &file); err != nil {
+		if err := saveFileRow(db, &file); err != nil {
 			return treeops.Receipt{}, err
 		}
 	default:
@@ -266,66 +271,89 @@ func (s *fileTree) ApplyPrimitive(ctx context.Context, p treeops.Primitive) (tre
 	return treeops.Receipt{Node: logicalNode(&file, p.Target.Path), Changed: true}, nil
 }
 
-func (s *fileTree) removeEmpty(ctx context.Context, source, target treeops.Node) (treeops.Receipt, error) {
-	// Merge metadata only after the shared engine moved all children into the surviving directory.
-	var count int64
-	if err := s.db.WithContext(ctx).Model(ModelFile).Where("parent_id = ?", source.FileID).Count(&count).Error; err != nil {
-		return treeops.Receipt{}, err
+// checkSubtreeDepth refuses giving directory id that many ancestors when a descendant would then
+// exceed the File ancestry bound. One recursive query reads the subtree's height, never deeper
+// than the bound allows.
+func checkSubtreeDepth(ctx context.Context, tx *gorm.DB, id int64, ancestors int) error {
+	limit := maxFilePathDepth - ancestors
+	var height int
+	if err := tx.WithContext(ctx).Raw(`WITH RECURSIVE tree(id, depth) AS (
+	SELECT id, 1 FROM files WHERE parent_id = ?
+	UNION ALL SELECT files.id, tree.depth + 1 FROM files JOIN tree ON files.parent_id = tree.id WHERE tree.depth <= ?
+) SELECT COALESCE(MAX(depth), 0) FROM tree`, id, limit).Scan(&height).Error; err != nil {
+		return fmt.Errorf("read moved directory depth failed, %w", err)
 	}
-	if count != 0 {
-		return treeops.Receipt{}, fmt.Errorf("source directory is not empty")
+	if height > limit {
+		return fmt.Errorf("File ancestry would exceed %d levels", maxFilePathDepth)
 	}
-	current, err := s.Stat(ctx, target.Ref)
-	if err != nil {
-		return treeops.Receipt{}, err
-	}
-	if !current.Exists || !current.Directory {
-		return treeops.Receipt{}, fmt.Errorf("merge destination disappeared")
-	}
-	var fromRow, toRow fileRow
-	if err := s.db.WithContext(ctx).First(&fromRow, source.FileID).Error; err != nil {
-		return treeops.Receipt{}, err
-	}
-	if err := s.db.WithContext(ctx).First(&toRow, current.FileID).Error; err != nil {
-		return treeops.Receipt{}, err
-	}
-	from, to := fromRow.file(), toRow.file()
-	if err := s.lib.mergeFileMetadata(ctx, s.db, from, to); err != nil {
-		return treeops.Receipt{}, err
-	}
-	if err := saveFileRow(s.db.WithContext(ctx), to); err != nil {
-		return treeops.Receipt{}, err
-	}
-	if err := deleteFileRows(ctx, s.db, []int64{from.ID}); err != nil {
-		return treeops.Receipt{}, err
-	}
-	return treeops.Receipt{Node: current, Changed: true}, nil
+	return nil
 }
 
-// purge permanently removes one entry inside Trash with its saved versions and save observations,
-// tags, Note and original associations. The plan removes descendants first, so a directory must
-// be empty here. Media inventory, Preview and the original files on disk are not touched.
-func (s *fileTree) purge(ctx context.Context, source treeops.Node) (treeops.Receipt, error) {
-	current, err := s.Stat(ctx, source.Ref)
+func (s *fileTree) removeEmpty(ctx context.Context, source, target treeops.Node) (treeops.Receipt, error) {
+	// Merge metadata only after the shared engine moved all children into the surviving directory.
+	// Merging the source's tags and Note into the target and removing the source is one fact: a
+	// repeat after only the merge would append the Note again.
+	err := resource.WriteTransaction(s.lib.db.WithContext(ctx), func(tx *gorm.DB) error {
+		// A Job can add a child after the plan, such as a Scan publishing into Unforged; removing
+		// the source would orphan it, so the directory stays and a repeat merges the newcomer.
+		var child []int64
+		if err := tx.Model(ModelFile).Where("parent_id = ?", source.FileID).Limit(1).Pluck("id", &child).Error; err != nil {
+			return err
+		}
+		if len(child) != 0 {
+			return fmt.Errorf("source directory is not empty")
+		}
+		var fromRow, toRow fileRow
+		if err := tx.First(&fromRow, source.FileID).Error; err != nil {
+			return err
+		}
+		if err := tx.First(&toRow, target.FileID).Error; err != nil {
+			return err
+		}
+		from, to := fromRow.file(), toRow.file()
+		if err := s.lib.mergeFileMetadata(ctx, tx, from, to); err != nil {
+			return err
+		}
+		if err := saveFileRow(tx, to); err != nil {
+			return err
+		}
+		return deleteFileRows(ctx, tx, []int64{from.ID})
+	})
 	if err != nil {
 		return treeops.Receipt{}, err
 	}
-	if !current.Exists || current.Protected || current.Deletion != treeops.Purge {
-		return treeops.Receipt{}, fmt.Errorf("entry is no longer inside Trash")
+	return treeops.Receipt{Node: target, Changed: true}, nil
+}
+
+// Purge permanently removes planned entries inside Trash with their saved versions and save
+// observations, tags, Notes and original associations. One transaction commits the batch, so each
+// entry goes with its dependent rows; the plan lists descendants before their directories, so a
+// committed batch never leaves a File without its parent. Media inventory, Preview and the
+// original files on disk are not touched.
+func (s *fileTree) Purge(ctx context.Context, nodes []treeops.Node) error {
+	ids := make([]int64, 0, len(nodes))
+	for _, node := range nodes {
+		ids = append(ids, node.FileID)
 	}
-	if current.Directory {
-		var count int64
-		if err := s.db.WithContext(ctx).Model(ModelFile).Where("parent_id = ?", current.FileID).Count(&count).Error; err != nil {
-			return treeops.Receipt{}, err
-		}
-		if count != 0 {
-			return treeops.Receipt{}, fmt.Errorf("directory is not empty")
-		}
+	return resource.WriteTransaction(s.lib.db.WithContext(ctx), func(tx *gorm.DB) error { return deleteFileRows(ctx, tx, ids) })
+}
+
+// CountPermanentRemoval counts what a permanent Remove of the given entries deletes, with one
+// read-only recursive query: the Files and directories of their subtrees and those entries' saved
+// versions.
+func (l *Library) CountPermanentRemoval(ctx context.Context, ids []int64) (files, directories, versions int64, err error) {
+	var counts struct{ Files, Directories, Versions int64 }
+	directory := entity.FileKind_FILE_KIND_DIRECTORY
+	if err := l.readDB().WithContext(ctx).Raw(`WITH RECURSIVE tree(id, kind) AS (
+	SELECT id, kind FROM files WHERE id IN ?
+	UNION SELECT files.id, files.kind FROM files JOIN tree ON files.parent_id = tree.id
+) SELECT COUNT(CASE WHEN kind <> ? THEN 1 END) AS files, COUNT(CASE WHEN kind = ? THEN 1 END) AS directories,
+	COALESCE(SUM(versions), 0) AS versions
+FROM (SELECT tree.kind, (SELECT COUNT(*) FROM file_versions WHERE file_versions.file_id = tree.id) AS versions FROM tree) counted`,
+		ids, directory, directory).Scan(&counts).Error; err != nil {
+		return 0, 0, 0, fmt.Errorf("count permanent removal failed, %w", err)
 	}
-	if err := deleteFileRows(ctx, s.db, []int64{current.FileID}); err != nil {
-		return treeops.Receipt{}, err
-	}
-	return treeops.Receipt{Node: source, Changed: true}, nil
+	return counts.Files, counts.Directories, counts.Versions, nil
 }
 
 func (s *fileTree) detach(ctx context.Context, source treeops.Node) (treeops.Receipt, error) {
@@ -333,16 +361,19 @@ func (s *fileTree) detach(ctx context.Context, source treeops.Node) (treeops.Rec
 	if source.FileID <= 0 {
 		return treeops.Receipt{}, fmt.Errorf("Library root is protected")
 	}
-	trash, err := s.lib.newTrash(ctx, s.db)
+	// The Trash container's name is checked, then inserted, together with the move into it.
+	err := resource.WriteTransaction(s.lib.db.WithContext(ctx), func(tx *gorm.DB) error {
+		trash, err := s.lib.newTrash(ctx, tx)
+		if err != nil {
+			return err
+		}
+		var row fileRow
+		if err := tx.First(&row, source.FileID).Error; err != nil {
+			return err
+		}
+		return placeInTrash(ctx, tx, trash.ID, []*File{row.file()})
+	})
 	if err != nil {
-		return treeops.Receipt{}, err
-	}
-	var row fileRow
-	if err := s.db.WithContext(ctx).First(&row, source.FileID).Error; err != nil {
-		return treeops.Receipt{}, err
-	}
-	file := row.file()
-	if err := placeInTrash(ctx, s.db, trash.ID, []*File{file}); err != nil {
 		return treeops.Receipt{}, err
 	}
 	return treeops.Receipt{Node: source, Changed: true}, nil

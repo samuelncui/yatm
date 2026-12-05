@@ -3,6 +3,8 @@ package library
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"log"
 	"slices"
 	"strings"
@@ -102,4 +104,62 @@ func TestVolumeMediaIdentityIsAFilesystemIDAsReported(t *testing.T) {
 		Profile: entity.NewVolumeProfile("", false), CreatedAtNS: 1,
 	})
 	require.ErrorContains(t, err, "Volume Media identity is invalid")
+}
+
+func TestDeleteMediaContinuesAfterAnInterruptedWrite(t *testing.T) {
+	// Two Volumes each hold more Positions than one write deletes; the second must survive.
+	ctx := context.Background()
+	db, lib := newTestLibrary(t)
+	const count = positionBatchSize + 7
+	var media [2]*Media
+	for index := range media {
+		var err error
+		media[index], err = lib.CommitMedia(ctx, &Media{Kind: entity.MediaKind_MEDIA_KIND_VOLUME,
+			Identity: fmt.Sprintf("11111111-1111-1111-1111-11111111111%d", index), Profile: entity.NewVolumeProfile("", false)},
+			func(_ context.Context, yield func(*MediaFile) error) error {
+				for file := 0; file < count; file++ {
+					if err := yield(&MediaFile{Path: fmt.Sprintf("d/%05d", file), Size: 1, Mode: 0o644}); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+		require.NoError(t, err)
+	}
+	positions := func(mediaID int64) int64 {
+		var total int64
+		require.NoError(t, db.Model(ModelPosition).Where("media_id = ?", mediaID).Count(&total).Error)
+		return total
+	}
+
+	// Fail the second Position write: the first one stays deleted and the Media keeps the rest, every
+	// remaining file under its directory.
+	callback, deletes := "test:delete-media-interrupted", 0
+	require.NoError(t, db.Callback().Delete().Before("gorm:delete").Register(callback, func(tx *gorm.DB) {
+		if tx.Statement.Schema != nil && tx.Statement.Schema.Name == "Position" {
+			if deletes++; deletes == 2 {
+				tx.AddError(errors.New("injected deletion interruption"))
+			}
+		}
+	}))
+	_, err := lib.DeleteMedia(ctx, false, media[0].ID)
+	require.ErrorContains(t, err, "injected deletion interruption")
+	require.NoError(t, db.Callback().Delete().Remove(callback))
+	require.EqualValues(t, count+1-positionBatchSize, positions(media[0].ID))
+	require.NoError(t, db.First(new(Media), media[0].ID).Error)
+	var orphans, directories int64
+	parent := db.Table("positions AS parents").Select("1").Where("parents.media_id = positions.media_id AND parents.path = positions.parent_path")
+	require.NoError(t, db.Model(ModelPosition).Where("media_id = ? AND parent_path <> ?", media[0].ID, "").
+		Where("NOT EXISTS (?)", parent).Count(&orphans).Error)
+	require.Zero(t, orphans)
+	require.NoError(t, db.Model(ModelPosition).Where("media_id = ? AND is_dir = ?", media[0].ID, true).Count(&directories).Error)
+	require.EqualValues(t, 1, directories, "the directory stays while its files remain")
+
+	// Deleting it again removes the rest and the Media row, and leaves the other Volume whole.
+	result, err := lib.DeleteMedia(ctx, false, media[0].ID)
+	require.NoError(t, err)
+	require.Equal(t, &MediaDeleteResult{Media: 1, Positions: count + 1 - positionBatchSize}, result)
+	require.Zero(t, positions(media[0].ID))
+	require.Error(t, db.First(new(Media), media[0].ID).Error)
+	require.EqualValues(t, count+1, positions(media[1].ID))
 }

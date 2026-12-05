@@ -10,10 +10,7 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/resource"
 	"google.golang.org/protobuf/encoding/protojson"
-	"google.golang.org/protobuf/proto"
-	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -226,98 +223,74 @@ func (l *Library) CreateMedia(ctx context.Context, value *Media) (*Media, error)
 	return value, nil
 }
 
-// CommitMedia atomically stores one ordered set of new physical files.
-func (l *Library) CommitMedia(
-	ctx context.Context,
-	requested *Media,
-	source MediaFileSource,
-) (*Media, error) {
-	// Reject incomplete publication inputs before starting the metadata transaction.
-	if err := validateMedia(requested); err != nil {
-		return nil, err
-	}
-	if source == nil {
-		return nil, fmt.Errorf("commit Media failed, file source is nil")
-	}
-
-	// Publish inventory, selected versions and covered originals as one fact change.
-	var committed *Media
-	if err := resource.WriteTransaction(l.db.WithContext(ctx), func(tx *gorm.DB) error {
-		// Resolve the immutable Media identity before inserting any Position.
-		stored, err := resolveCommittedMedia(tx, requested)
-		if err != nil {
-			return err
-		}
-
-		// Insert the bounded file stream and update only the derived directories above it.
-		written, err := insertMediaFiles(ctx, tx, stored, source)
-		if err != nil {
-			return err
-		}
-		if err := reconcileCoveredVersions(tx, tx.Where("file_locations.signature IN (?)",
-			tx.Model(ModelPosition).Select("signature").Where("media_id = ? AND is_dir = ?", stored.ID, false))); err != nil {
-			return err
-		}
-		stored.WrittenBytes += written
-		if requested.CapacityBytes > 0 {
-			stored.CapacityBytes = requested.CapacityBytes
-		}
-		if stored.Kind == entity.MediaKind_MEDIA_KIND_TAPE && stored.CapacityBytes < stored.WrittenBytes {
-			stored.CapacityBytes = stored.WrittenBytes
-		}
-		if err := tx.Model(stored).Updates(map[string]any{
-			"written_bytes": stored.WrittenBytes, "capacity_bytes": stored.CapacityBytes,
-		}).Error; err != nil {
-			return fmt.Errorf("update Media totals failed, media_id=%d, %w", stored.ID, err)
-		}
-		committed = stored
-		return nil
-	}); err != nil {
-		return nil, err
-	}
-	return committed, nil
-}
-
 // MediaDeleteResult reports what one Media deletion removes, or would remove under a dry run.
 type MediaDeleteResult struct {
 	Media     int64
 	Positions int64
 }
 
-// DeleteMedia atomically removes Library metadata without changing physical Media files.
-// A dry run counts the same rows without deleting them.
+// DeleteMedia removes Library metadata without changing physical Media files. Each Media loses its
+// file Positions and then its directory Positions in bounded writes before its own row, so an
+// interruption leaves that Media with the rest of its Positions under their directories and deleting
+// it again continues. A dry run counts the same rows without deleting them.
 func (l *Library) DeleteMedia(ctx context.Context, dryRun bool, ids ...int64) (*MediaDeleteResult, error) {
 	result := new(MediaDeleteResult)
 	if len(ids) == 0 {
 		return result, nil
 	}
-	err := resource.WriteTransaction(l.db.WithContext(ctx), func(tx *gorm.DB) error {
-		// Resolve the retained selection first; an absent Media removes nothing.
-		*result = MediaDeleteResult{}
-		var found []int64
-		if err := tx.Model(ModelMedia).Where("id IN ?", ids).Pluck("id", &found).Error; err != nil {
-			return fmt.Errorf("resolve Media deletion failed, %w", err)
+
+	// Resolve the retained selection on the reader pool; an absent Media removes nothing.
+	read := l.readDB().WithContext(ctx)
+	if dryRun {
+		if err := read.Model(ModelMedia).Where("id IN ?", ids).Count(&result.Media).Error; err != nil {
+			return nil, fmt.Errorf("resolve Media deletion failed, %w", err)
 		}
-		if len(found) == 0 {
-			return nil
+		if result.Media == 0 {
+			return result, nil
 		}
-		result.Media = int64(len(found))
-		if err := tx.Model(ModelPosition).Where("media_id IN ?", found).Count(&result.Positions).Error; err != nil {
-			return fmt.Errorf("count Media positions failed, %w", err)
+		found := read.Model(ModelMedia).Select("id").Where("id IN ?", ids)
+		if err := read.Model(ModelPosition).Where("media_id IN (?)", found).Count(&result.Positions).Error; err != nil {
+			return nil, fmt.Errorf("count Media positions failed, %w", err)
 		}
-		if dryRun {
-			return nil
+		return result, nil
+	}
+	var found []int64
+	if err := read.Model(ModelMedia).Where("id IN ?", ids).Order("id").Pluck("id", &found).Error; err != nil {
+		return nil, fmt.Errorf("resolve Media deletion failed, %w", err)
+	}
+
+	// Page each Media's file Positions and then its directories in path order, deleting every page by
+	// ID, then the Media row; an interruption never leaves a file without its directories.
+	write := l.db.WithContext(ctx)
+	for _, mediaID := range found {
+		for _, directories := range []bool{false, true} {
+			var after string
+			for {
+				var page []*Position
+				if err := read.Select("id", "path").Where("media_id = ? AND is_dir = ? AND path > ?", mediaID, directories, after).
+					Order("path").Limit(positionBatchSize).Find(&page).Error; err != nil {
+					return nil, fmt.Errorf("list Media positions failed, media_id=%d after=%q, %w", mediaID, after, err)
+				}
+				if len(page) == 0 {
+					break
+				}
+				positions := make([]int64, 0, len(page))
+				for _, position := range page {
+					positions = append(positions, position.ID)
+				}
+				deleted := write.Where("id IN ?", positions).Delete(ModelPosition)
+				if deleted.Error != nil {
+					return nil, fmt.Errorf("delete Media positions failed, media_id=%d, %w", mediaID, deleted.Error)
+				}
+				result.Positions += deleted.RowsAffected
+				after = page[len(page)-1].Path
+			}
 		}
-		if err := tx.Where("media_id IN ?", found).Delete(ModelPosition).Error; err != nil {
-			return fmt.Errorf("delete Media positions failed, %w", err)
+		deleted := write.Where("id = ?", mediaID).Delete(ModelMedia)
+		if deleted.Error != nil {
+			return nil, fmt.Errorf("delete Media failed, media_id=%d, %w", mediaID, deleted.Error)
 		}
-		if err := tx.Where("id IN ?", found).Delete(ModelMedia).Error; err != nil {
-			return fmt.Errorf("delete Media failed, %w", err)
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
+		result.Media += deleted.RowsAffected
 	}
 	return result, nil
 }
@@ -331,193 +304,6 @@ func (l *Library) GetMediaStats(ctx context.Context, mediaID int64) (*MediaStats
 		return nil, fmt.Errorf("read Media stats failed, media_id=%d, %w", mediaID, err)
 	}
 	return result, nil
-}
-
-func resolveCommittedMedia(tx *gorm.DB, requested *Media) (*Media, error) {
-	// First publication can establish a new Media identity and its creation instant.
-	if requested.ID == 0 {
-		if requested.CreatedAtNS == 0 {
-			requested.CreatedAtNS = time.Now().UnixNano()
-		}
-		if err := tx.Create(requested).Error; err != nil {
-			return nil, fmt.Errorf("create Media for commit failed, identity=%q, %w", requested.Identity, err)
-		}
-		return requested, nil
-	}
-
-	// An existing identity must retain its immutable profile before accepting more Positions.
-	stored := new(Media)
-	if err := tx.First(stored, requested.ID).Error; err != nil {
-		return nil, fmt.Errorf("read Media for commit failed, media_id=%d, %w", requested.ID, err)
-	}
-	if stored.Kind != requested.Kind || stored.Identity != requested.Identity || stored.Name != requested.Name ||
-		!proto.Equal(stored.Profile, requested.Profile) {
-		return nil, fmt.Errorf("Media identity changed, media_id=%d", requested.ID)
-	}
-	return stored, nil
-}
-
-func insertMediaFiles(
-	ctx context.Context,
-	tx *gorm.DB,
-	media *Media,
-	source MediaFileSource,
-) (int64, error) {
-	// Keep physical inserts and directory summary merges bounded inside the caller's publication transaction.
-	positions := make([]*Position, 0, batchSize)
-	directories := make([]*Position, 0, batchSize)
-	flush := func() error {
-		if len(positions) == 0 {
-			return nil
-		}
-		if err := tx.CreateInBatches(positions, batchSize).Error; err != nil {
-			return fmt.Errorf("create Media positions failed, media_id=%d, %w", media.ID, err)
-		}
-		positions = positions[:0]
-		return nil
-	}
-	flushDirectories := func() error {
-		if len(directories) == 0 {
-			return nil
-		}
-		if err := mergeMediaDirectories(tx, media.ID, directories); err != nil {
-			return err
-		}
-		directories = directories[:0]
-		return nil
-	}
-	yield := func(position *Position) error {
-		if position.IsDir {
-			directories = append(directories, position)
-			if len(directories) == batchSize {
-				return flushDirectories()
-			}
-			return nil
-		}
-		positions = append(positions, position)
-		if len(positions) == batchSize {
-			return flush()
-		}
-		return nil
-	}
-
-	// Validate the ordered stream and publish selected content with its physical evidence.
-	var previous string
-	var written int64
-	files := func(ctx context.Context, emit func(*Position) error) error {
-		return source(ctx, func(file *MediaFile) error {
-			// Each file is validated against the previous path before it advances the order cursor.
-			position, err := publishMediaFile(tx, media, file, previous)
-			if err != nil {
-				return err
-			}
-			previous = file.Path
-
-			// A compressed copy adds its stored size to the Media total; a copy stored as is adds its size.
-			occupied := file.Size
-			if file.StoredSize != nil {
-				occupied = *file.StoredSize
-			}
-			written += occupied
-			return emit(position)
-		})
-	}
-
-	// New paths are unique on the Media, so only their ancestors' summaries change.
-	if err := BuildPositionTree(ctx, files, yield); err != nil {
-		return 0, fmt.Errorf("read Media files failed, media_id=%d, %w", media.ID, err)
-	}
-	if err := flush(); err != nil {
-		return 0, err
-	}
-	if err := flushDirectories(); err != nil {
-		return 0, err
-	}
-	return written, nil
-}
-
-// publishMediaFile validates one streamed file, records its selected version and returns its Position.
-func publishMediaFile(tx *gorm.DB, media *Media, file *MediaFile, previous string) (*Position, error) {
-	// Validate physical facts before resolving any explicitly selected logical identity.
-	if err := validateMediaFile(media, file, previous); err != nil {
-		return nil, err
-	}
-	mtimeNS, err := entity.Nanoseconds(file.ModTime)
-	if err != nil {
-		return nil, fmt.Errorf("convert Media file mtime, path=%q: %w", file.Path, err)
-	}
-	writtenAtNS, err := entity.Nanoseconds(file.WriteTime)
-	if err != nil {
-		return nil, fmt.Errorf("convert Media file write time, path=%q: %w", file.Path, err)
-	}
-	var signature []byte
-	if len(file.Hash) > 0 {
-		signature, err = entity.NewFileSignature(file.Hash, file.Size)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if expected := file.Expected; expected != nil {
-		var stored fileRow
-		if expected.FileId <= 0 {
-			return nil, fmt.Errorf("selected Archive File identity is missing")
-		}
-		if err := tx.Select("id", "kind").First(&stored, expected.FileId).Error; err != nil {
-			return nil, err
-		}
-		if stored.Kind != entity.FileKind_FILE_KIND_REGULAR {
-			return nil, fmt.Errorf("Archive target File is not regular, file_id=%d", expected.FileId)
-		}
-		mode, versionMtimeNS := uint32(file.Mode), mtimeNS
-		// A recorded identity survives unless the copy read other content; unknown content takes the copy's facts.
-		if KeepsSignature(expected, signature) {
-			signature = expected.Signature
-			mode, versionMtimeNS = expected.Mode, expected.MtimeNs
-		}
-		now := time.Now().UnixNano()
-		if _, err := recordRegularVersion(tx, &FileVersion{FileID: stored.ID, Signature: signature, Size: file.Size,
-			Mode: mode, MtimeNS: versionMtimeNS, FirstArchivedAtNS: &now, LastArchivedAtNS: &now}); err != nil {
-			return nil, err
-		}
-	}
-
-	// Physical inventory has no File owner; verified versions resolve it by content. A copy just
-	// written has nothing to compare with and is healthy.
-	checkedAtNS := file.CheckedAtNS
-	if checkedAtNS == 0 {
-		checkedAtNS = writtenAtNS
-	}
-	return &Position{
-		Signature: signature,
-		MediaID:   media.ID, Path: file.Path, WrittenAtNS: writtenAtNS, Size: file.Size, StoredSize: file.StoredSize,
-		FileDetail:      &entity.PositionFile{Mode: uint32(file.Mode), MtimeNs: mtimeNS},
-		StorageMetadata: file.StorageMetadata,
-		HealthStatus:    entity.PositionHealth_POSITION_HEALTH_HEALTHY,
-		HealthDetail:    &entity.PositionHealthDetail{CheckedAtNs: checkedAtNS, JobId: file.HealthJobID},
-	}, nil
-}
-
-func validateMediaFile(media *Media, file *MediaFile, previous string) error {
-	// Validate portable file facts before checking format-specific placement.
-	if file == nil {
-		return fmt.Errorf("Media file is nil")
-	}
-	if err := entity.ValidateRelativePath(file.Path); err != nil {
-		return err
-	}
-	if file.Size < 0 {
-		return fmt.Errorf("Media file size is invalid, path=%q size=%d", file.Path, file.Size)
-	}
-	if previous != "" && file.Path <= previous {
-		return fmt.Errorf("Media files are not strictly ordered, previous=%q path=%q", previous, file.Path)
-	}
-
-	// Immutable cartridge facts select the required physical placement representation.
-	tape := media.Profile.GetTape()
-	if err := validateStorageMetadata(tape, file.StorageMetadata, file.StoredSize, false); err != nil {
-		return fmt.Errorf("Media storage position is invalid, path=%q, %w", file.Path, err)
-	}
-	return nil
 }
 
 func validateMedia(value *Media) error {

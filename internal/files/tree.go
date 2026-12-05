@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 
 	"github.com/google/uuid"
@@ -66,7 +67,8 @@ func (s *locationTree) WalkChildren(ctx context.Context, parent treeops.Node, vi
 		return err
 	}
 
-	// Physical traversal includes ignored children; mandatory access and operation guards still apply.
+	// Physical traversal includes ignored children; administrator rules still apply. The selected
+	// root's checks cover registered Locations and mounts below it.
 	return reader.ReadEntries(ctx, func(children []os.DirEntry) error {
 		rows, infos, err := reader.Observe(ctx, children)
 		if err != nil {
@@ -80,15 +82,59 @@ func (s *locationTree) WalkChildren(ctx context.Context, parent treeops.Node, vi
 			if !reader.Allowed(info.Name(), info.IsDir()) {
 				return executor.ErrAccessExcluded
 			}
-			if err := s.op.protected(ctx, s.location, row.Path, info); err != nil {
-				return err
-			}
 			if err := visit(physicalNode(row.Path, info)); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+// CheckTree refuses changing a directory as a whole when a filesystem is mounted inside it or, where
+// administrator rules can exclude entries, when it holds an excluded entry. Its Stat already refused
+// a registered Location inside it, and the target stays on the same mount.
+func (s *locationTree) CheckTree(ctx context.Context, node, _ treeops.Node) error {
+	mounted, err := executor.MountedBelow(filepath.Join(s.location.RootPath, filepath.FromSlash(node.Path)))
+	if err != nil {
+		return fmt.Errorf("check operation mount boundary failed, %w", err)
+	}
+	if mounted {
+		return fmt.Errorf("operation cannot cross a filesystem boundary: %q", node.Path)
+	}
+	if !s.op.exe.LocationRestricted(s.location) {
+		return nil
+	}
+	return s.checkAccess(ctx, node.Path, 0)
+}
+
+// checkAccess applies administrator rules to every entry below a directory by name and type alone.
+func (s *locationTree) checkAccess(ctx context.Context, relative string, depth int) error {
+	if depth >= entity.MaxPathDepth {
+		return fmt.Errorf("operation exceeds %d directory levels", entity.MaxPathDepth)
+	}
+	reader, err := s.op.exe.PrepareLocationDirectory(s.location, relative)
+	if err != nil {
+		return err
+	}
+	return reader.ReadEntries(ctx, func(children []os.DirEntry) error {
+		for _, child := range children {
+			if !reader.Allowed(child.Name(), child.IsDir()) {
+				return executor.ErrAccessExcluded
+			}
+			if !child.IsDir() {
+				continue
+			}
+			if err := s.checkAccess(ctx, path.Join(relative, child.Name()), depth+1); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// Purge is not a physical primitive: Location Trash content is deleted by hand.
+func (s *locationTree) Purge(context.Context, []treeops.Node) error {
+	return fmt.Errorf("Location entries cannot be deleted permanently")
 }
 
 func (s *locationTree) ResolveChild(ctx context.Context, parent treeops.Node, name string, _ bool) (treeops.Node, error) {

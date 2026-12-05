@@ -180,7 +180,7 @@ func (l *Library) exportOriginalRelations(ctx context.Context, encoder *json.Enc
 var ErrImportDryRun = errors.New("library import dry run")
 
 // Import replaces the selected catalog groups from one snapshot.
-// A dry run validates the complete snapshot and then rolls its transaction back.
+// A dry run validates the complete snapshot in a disposable staging Catalog without the Catalog writer.
 func (l *Library) Import(ctx context.Context, input io.Reader, dryRun bool) error {
 	format, reader, err := detectLibraryImport(input)
 	if err != nil {
@@ -217,11 +217,8 @@ func (l *Library) importJSONL(ctx context.Context, input io.Reader, dryRun bool)
 	}
 
 	// Retain all-or-nothing import, including relationships derived from imported coverage.
-	return l.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		owners, err := retainedImportMedia(tx, included)
-		if err != nil {
-			return err
-		}
+	// A dry run replays the same work in a disposable Catalog instead of holding the writer.
+	return l.replaceCatalog(ctx, included, dryRun, transactionOnce, func(tx *gorm.DB, owners map[int64]*Media) error {
 		if err := clearImportedEntities(tx, included); err != nil {
 			return err
 		}
@@ -253,9 +250,6 @@ func (l *Library) importJSONL(ctx context.Context, input io.Reader, dryRun bool)
 				}
 				if err := reconcileCoveredVersions(tx, tx); err != nil {
 					return err
-				}
-				if dryRun {
-					return ErrImportDryRun
 				}
 				return nil
 			}

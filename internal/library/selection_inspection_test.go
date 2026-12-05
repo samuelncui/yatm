@@ -21,7 +21,7 @@ func TestSelectionInspectionCountsWholeTreeWithoutContentReads(t *testing.T) {
 			}
 		}
 		return nil
-	}, nil)
+	}, nil, nil)
 	require.NoError(t, err)
 	archived := &File{Name: "archived-only.txt", Kind: entity.FileKind_FILE_KIND_REGULAR}
 	require.NoError(t, lib.SaveFile(ctx, archived))

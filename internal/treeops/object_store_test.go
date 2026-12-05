@@ -82,6 +82,15 @@ func (s *objectStore) ResolveChild(_ context.Context, parent Node, name string, 
 	return Node{Ref: ref, Parent: parent.Ref, Name: name, Path: key, Directory: directory}, nil
 }
 
+func (s *objectStore) CheckTree(context.Context, Node, Node) error { return nil }
+
+func (s *objectStore) Purge(_ context.Context, nodes []Node) error {
+	for _, node := range nodes {
+		delete(s.nodes, node.Ref)
+	}
+	return nil
+}
+
 func (s *objectStore) ApplyPrimitive(_ context.Context, p Primitive) (Receipt, error) {
 	// A fake conditional write fails if a concurrent object appears; it never overwrites.
 	if p.Kind == Move || p.Kind == Mkdir {
@@ -120,7 +129,7 @@ func objectEngine(t *testing.T, store *objectStore) *Engine {
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
-	engine, err := New(context.Background(), db, store, Options{}, nil)
+	engine, err := New(context.Background(), db, store, Options{})
 	require.NoError(t, err)
 	return engine
 }

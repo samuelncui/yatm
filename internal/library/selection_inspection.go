@@ -34,12 +34,12 @@ func (l *Library) InspectSelection(ctx context.Context, request *entity.Selectio
 	// Freezing selections rewrites them; inspect a copy instead of the caller's request.
 	request = proto.Clone(request).(*entity.SelectionInspection)
 
-	// Compute every total against the same metadata view.
+	// Totals read the live catalog; the service has one operator.
 	reply := &entity.SelectionInspectionResult{Selections: request.Selections}
 	if request.TargetMediaCount != nil {
 		reply.SkippedTargetReachedCount = new(int64)
 	}
-	err := l.readDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := func(tx *gorm.DB) error {
 		// Restore estimates include outputs excluded by the selected destination's Ignore rules.
 		view := l.transactionView(tx)
 		var destination *Location
@@ -165,6 +165,6 @@ func (l *Library) InspectSelection(ctx context.Context, request *entity.Selectio
 			*reply.SkippedTargetReachedCount += skipped
 			return err
 		})
-	})
+	}(l.readDB().WithContext(ctx))
 	return reply, err
 }

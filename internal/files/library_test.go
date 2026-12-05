@@ -47,7 +47,7 @@ func TestLibraryOperationsPreserveOrganizationBoundaries(t *testing.T) {
 	require.NoError(t, f.libDB.First(new(library.FileVersion), version.ID).Error)
 }
 
-func TestLibraryMoveNestedNameAndDescendantRollback(t *testing.T) {
+func TestLibraryMoveNestedNameAndDescendantRefusal(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
 	file := &library.File{Name: "old.txt", Kind: entity.FileKind_FILE_KIND_REGULAR}
@@ -58,7 +58,7 @@ func TestLibraryMoveNestedNameAndDescendantRollback(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, file.ID, stored.ID)
 
-	// A failed nested self-move rolls back intermediate directories and reports the affected item.
+	// A nested self-move is refused while planning, before any intermediate directory exists.
 	dir, err := f.exe.Lib().MkdirAll(ctx, 0, "parent", fs.ModePerm)
 	require.NoError(t, err)
 	stream = f.execute(t, &entity.FileOperationSpec{Kind: entity.FileOperationKind_FILE_OPERATION_KIND_MOVE, Sources: []*entity.FileOperationRef{libraryRef(dir.ID)}, Destination: libraryRef(0), Name: "parent/new/renamed"}, nil)

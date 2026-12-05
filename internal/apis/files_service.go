@@ -249,13 +249,11 @@ func (s *filesService) UpdateMetadata(ctx context.Context, req *entity.UpdateFil
 
 	// Admit selected originals in bounded Location groups before the shared metadata mutation.
 	for _, refs := range groups {
-		originals, err := s.api.exe.AdmitLocationEntries(ctx, refs)
+		admitted, err := s.api.exe.AdmitLocationEntries(ctx, refs)
 		if err != nil {
 			return nil, err
 		}
-		for _, original := range originals {
-			ids = append(ids, original.FileID)
-		}
+		ids = append(ids, admitted...)
 	}
 	if err := s.api.lib.EditFileMetadata(ctx, ids, library.FileMetadataEdit{Note: req.Note, AddTags: req.AddTags, RemoveTags: req.RemoveTags}); err != nil {
 		return nil, err

@@ -715,6 +715,45 @@ func TestStageCopyResultRecordsPathOnlyAfterSuccess(t *testing.T) {
 	require.Equal(t, item.TargetPath, item.MediaPath)
 }
 
+func TestCommitStagedMediaNamesTheMediaOfAFailedPublication(t *testing.T) {
+	// Trim removes the raw input File of a staged copy, so the publication fails; the result still
+	// names the Media the publication extends, without counting files as published.
+	ctx := context.Background()
+	exe := setupTestExecutor(t, executor.Scripts{})
+	content := []byte("fixture")
+	require.NoError(t, os.WriteFile(filepath.Join(exe.Paths().Source, "file.txt"), content, 0o644))
+	job := createArchiveJob(t, exe, &archiveTestSource{Base: exe.Paths().Source, Path: []string{"file.txt"}})
+	waitIndexed(t, exe, job.ID)
+	value, err := exe.GetJobRunner(ctx, job.ID)
+	require.NoError(t, err)
+	runner := value.(*jobArchiveRunner)
+	item := new(Item)
+	require.NoError(t, runner.db.First(item).Error)
+	hash := sha256.Sum256(content)
+	reporter := startTestReporter(t, runner)
+	require.NoError(t, reporter.onResults([]acp.Result{{
+		Job:  &copyItem{runner: runner, item: item, mediaTarget: mediapkg.TargetRef{Path: "target", MediaPath: item.TargetPath}},
+		Size: int64(len(content)), Mode: 0o644, WriteTime: time.Unix(0, 1), SHA256: hash[:],
+		Targets: []acp.TargetResult{{Path: "target"}},
+	}}))
+	require.NoError(t, reporter.Close())
+
+	media, err := exe.Lib().CreateMedia(ctx, &library.Media{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: "ABC001",
+		Profile: entity.NewTapeProfile(nil, ""), CreatedAtNS: 1})
+	require.NoError(t, err)
+	trimmed, err := exe.Lib().Trim(ctx, false, true, false)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, trimmed.Files)
+	stored, bytes, files, err := runner.commitStagedMedia(ctx, &mediapkg.Descriptor{ID: media.ID, Kind: media.Kind,
+		Identity: media.Identity, Profile: media.Profile, CreateTime: time.Unix(0, 1)}, time.Time{})
+	require.ErrorContains(t, err, "selected Archive File is missing or not regular")
+	require.NotNil(t, stored)
+	require.Equal(t, media.ID, stored.ID)
+	require.Zero(t, bytes+files)
+	require.NoError(t, runner.db.First(item, item.ID).Error)
+	require.Equal(t, entity.CopyStatus_COPY_STATUS_STAGED, item.Status)
+}
+
 // startTestReporter builds the result path of a runner whose copy attempt is not running. The
 // writer is drained and closed when the test ends.
 func startTestReporter(t *testing.T, runner *jobArchiveRunner) *reporter {

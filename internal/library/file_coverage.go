@@ -2,6 +2,7 @@ package library
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/samuelncui/yatm/entity"
 	"gorm.io/gorm"
@@ -15,21 +16,22 @@ func reconcileCoveredVersions(tx, originals *gorm.DB) error {
 		Where("positions.signature = file_locations.signature AND positions.is_dir = ?", false)
 	versions := tx.Model(&FileVersion{}).Select("1").
 		Where("file_versions.file_id = file_locations.file_id AND file_versions.signature = file_locations.signature")
-	query := originals.Model(&FileLocation{}).Select("file_locations.*").
+	// Evaluate the scope once: a recorded version changes only its own File's candidacy, so the
+	// candidates found first are exactly the Files that each need one.
+	var ids []int64
+	if err := originals.Model(&FileLocation{}).
 		Joins("JOIN files ON files.id = file_locations.file_id").
 		Where("files.kind = ? AND file_locations.signature IS NOT NULL", entity.FileKind_FILE_KIND_REGULAR).
-		Where("EXISTS (?) AND NOT EXISTS (?)", copies, versions)
+		Where("EXISTS (?) AND NOT EXISTS (?)", copies, versions).
+		Order("file_locations.file_id").Pluck("file_locations.file_id", &ids).Error; err != nil {
+		return fmt.Errorf("find covered originals failed, %w", err)
+	}
 
-	// Page by immutable File identity; new versions remove candidates without offset skipping.
-	var after int64
-	for {
+	// Record them in File order, reading their original facts in bounded batches.
+	for batch := range slices.Chunk(ids, batchSize) {
 		var values []*FileLocation
-		if err := query.Session(&gorm.Session{}).Where("file_locations.file_id > ?", after).
-			Order("file_locations.file_id").Limit(batchSize).Find(&values).Error; err != nil {
-			return fmt.Errorf("find covered originals after File %d failed, %w", after, err)
-		}
-		if len(values) == 0 {
-			return nil
+		if err := tx.Where("file_id IN ?", batch).Order("file_id").Find(&values).Error; err != nil {
+			return fmt.Errorf("read covered originals failed, %w", err)
 		}
 		for _, original := range values {
 			version, err := versionFromCoverage(tx, original)
@@ -39,9 +41,9 @@ func reconcileCoveredVersions(tx, originals *gorm.DB) error {
 			if _, err := recordRegularVersion(tx, version); err != nil {
 				return fmt.Errorf("retain covered original failed, file_id=%d, %w", original.FileID, err)
 			}
-			after = original.FileID
 		}
 	}
+	return nil
 }
 
 func versionFromCoverage(tx *gorm.DB, original *FileLocation) (*FileVersion, error) {

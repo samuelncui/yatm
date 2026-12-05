@@ -55,82 +55,91 @@ func (l *Library) PublishFileOperation(ctx context.Context, result *FileOperatio
 		}
 	}
 
-	// Reference edits and the Location revision publish in one metadata-only transaction.
-	return resource.WriteTransaction(l.db.WithContext(ctx), func(tx *gorm.DB) error {
+	switch result.Kind {
+	case entity.FileOperationKind_FILE_OPERATION_KIND_MOVE:
+		// Only the primitive's successfully moved source is remapped. In particular,
+		// a directory merge never discards pre-existing target associations.
+		return l.publishOperationOriginals(ctx, result, func(tx *gorm.DB, originals []*FileLocation) error {
+			return moveOperationOriginals(tx, result, originals)
+		})
+	case entity.FileOperationKind_FILE_OPERATION_KIND_REMOVE:
+		// Whole-directory recycling relinquishes every known descendant, retaining logical identities and history.
+		return l.publishOperationOriginals(ctx, result, func(tx *gorm.DB, originals []*FileLocation) error {
+			ids := make([]int64, 0, len(originals))
+			for _, original := range originals {
+				ids = append(ids, original.FileID)
+			}
+			return retireOriginals(tx, ids)
+		})
+	default:
+		// A created directory alters no original; a copied object never inherits organization.
+		db := l.db.WithContext(ctx)
 		var location Location
-		if err := tx.First(&location, result.LocationID).Error; err != nil {
+		if err := db.First(&location, result.LocationID).Error; err != nil {
 			return err
 		}
-		// Only move and delete alter existing originals. A copied object never inherits organization.
-		switch result.Kind {
-		case entity.FileOperationKind_FILE_OPERATION_KIND_MOVE:
-			// Only the primitive's successfully moved source is remapped. In particular,
-			// a directory merge never discards pre-existing target associations.
-			if err := moveOperationOriginals(tx, result); err != nil {
-				return err
-			}
-		case entity.FileOperationKind_FILE_OPERATION_KIND_REMOVE:
-			if err := removeOperationOriginals(tx, result); err != nil {
-				return err
-			}
-		case entity.FileOperationKind_FILE_OPERATION_KIND_MKDIR:
-		default:
-			return fmt.Errorf("unsupported file operation publication")
-		}
-		return tx.Save(&location).Error
-	})
+		return db.Save(&location).Error
+	}
 }
 
-func removeOperationOriginals(tx *gorm.DB, result *FileOperation) error {
-	// Whole-directory recycling relinquishes every known descendant, retaining logical identities and history.
-	var after int64
-	for {
-		var originals []*FileLocation
-		if err := tx.Where("location_id = ? AND file_id > ?", result.LocationID, after).
-			Where("path = ? OR (path >= ? AND path < ?)", result.SourcePath, result.SourcePath+"/", result.SourcePath+"0").
-			Order("file_id").Limit(batchSize).Find(&originals).Error; err != nil {
-			return err
-		}
-		if len(originals) == 0 {
-			return nil
-		}
-		ids := make([]int64, 0, len(originals))
-		for _, original := range originals {
-			ids = append(ids, original.FileID)
-			after = original.FileID
-		}
-		if err := retireOriginals(tx, ids); err != nil {
+// publishOperationOriginals applies one primitive to the originals below its source in bounded
+// batches, each with the Location revision in its own transaction. Each batch takes the first
+// originals still below the source; published ones leave it, so the path range needs no cursor. A
+// failed batch leaves the earlier ones published and the request reports publication pending;
+// publishing the same operation again continues with the originals still below the source.
+func (l *Library) publishOperationOriginals(ctx context.Context, result *FileOperation, apply func(*gorm.DB, []*FileLocation) error) error {
+	// One index range holds the source and its subtree; SQL LIKE escaping cannot broaden it.
+	for first := true; ; first = false {
+		var count int
+		err := resource.WriteTransaction(l.db.WithContext(ctx), func(tx *gorm.DB) error {
+			var location Location
+			if err := tx.First(&location, result.LocationID).Error; err != nil {
+				return err
+			}
+			var originals []*FileLocation
+			if err := tx.Where("location_id = ? AND path >= ? AND path < ?", result.LocationID, result.SourcePath, result.SourcePath+"0").
+				Where("path = ? OR path >= ?", result.SourcePath, result.SourcePath+"/").
+				Order("path").Limit(publicationBatch).Find(&originals).Error; err != nil {
+				return err
+			}
+			count = len(originals)
+			// The first batch publishes the revision even when no original lies below the source.
+			if count == 0 && !first {
+				return nil
+			}
+			if err := apply(tx, originals); err != nil {
+				return err
+			}
+			return tx.Save(&location).Error
+		})
+		if err != nil || count < publicationBatch {
 			return err
 		}
 	}
 }
 
-func moveOperationOriginals(tx *gorm.DB, result *FileOperation) error {
-	// Page by File identity while paths change; SQL LIKE escaping cannot broaden the selected subtree.
-	var after int64
-	for {
-		var originals []*FileLocation
-		if err := tx.Where("location_id = ? AND file_id > ?", result.LocationID, after).
-			Where("path = ? OR (path >= ? AND path < ?)", result.SourcePath, result.SourcePath+"/", result.SourcePath+"0").
-			Order("file_id").Limit(batchSize).Find(&originals).Error; err != nil {
-			return err
-		}
-		if len(originals) == 0 {
-			return nil
-		}
-		for _, original := range originals {
-			after = original.FileID
-			original.Path = result.TargetPath + strings.TrimPrefix(original.Path, result.SourcePath)
-			// Retire only the observed destination slot actually replaced by this moved
-			// entry; neighboring entries in a merged directory keep their associations.
-			if err := tx.Where("location_id = ? AND path = ? AND file_id <> ?", result.LocationID, original.Path, original.FileID).Delete(&FileLocation{}).Error; err != nil {
-				return err
-			}
-			if err := tx.Save(original).Error; err != nil {
-				return fmt.Errorf("move original reference failed, %w", err)
-			}
+func moveOperationOriginals(tx *gorm.DB, result *FileOperation, originals []*FileLocation) error {
+	if len(originals) == 0 {
+		return nil
+	}
+	paths := make([]string, 0, len(originals))
+	ids := make([]int64, 0, len(originals))
+	for _, original := range originals {
+		original.Path = result.TargetPath + strings.TrimPrefix(original.Path, result.SourcePath)
+		paths, ids = append(paths, original.Path), append(ids, original.FileID)
+	}
+	// Retire only the observed destination slots actually replaced by these moved entries;
+	// neighboring entries in a merged directory keep their associations.
+	if err := tx.Where("location_id = ? AND path IN ? AND file_id NOT IN ?", result.LocationID, paths, ids).Delete(&FileLocation{}).Error; err != nil {
+		return err
+	}
+	// Only the path changes; the other index entries of a moved original stay as they are.
+	for _, original := range originals {
+		if err := tx.Model(original).Select("path", "parent_path").Updates(original).Error; err != nil {
+			return fmt.Errorf("move original reference failed, %w", err)
 		}
 	}
+	return nil
 }
 
 // retireOriginals relinquishes both executable associations and their continuity evidence.

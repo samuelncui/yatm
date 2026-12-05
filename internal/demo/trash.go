@@ -98,7 +98,7 @@ func trashFile(ctx context.Context, lib *library.Library, work string, id int64)
 			returnErr = fmt.Errorf("close Demo Remove state failed, %w", err)
 		}
 	}()
-	engine, err := treeops.New(ctx, temporary.DB, lib.FileTree(), treeops.Options{}, lib.FileTreeTransaction)
+	engine, err := treeops.New(ctx, temporary.DB, lib.FileTree(), treeops.Options{})
 	if err != nil {
 		return fmt.Errorf("create Demo Remove failed, %w", err)
 	}

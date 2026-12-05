@@ -224,7 +224,7 @@ func (l *Library) CheckScan(ctx context.Context, mediaID int64, source ScanAppli
 	if source == nil {
 		return nil, nil, fmt.Errorf("check Scan failed, source is nil")
 	}
-	db := l.db.WithContext(ctx)
+	db := l.readDB().WithContext(ctx)
 	media := new(Media)
 	if err := db.First(media, mediaID).Error; err != nil {
 		return nil, nil, fmt.Errorf("read scanned Media failed, media_id=%d, %w", mediaID, err)

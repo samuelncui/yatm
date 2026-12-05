@@ -141,7 +141,7 @@ func TestPhysicalWalkOwnsOneDirectoryAcrossBoundedPages(t *testing.T) {
 	}
 }
 
-func TestPhysicalWalkKeepsMandatoryBoundaries(t *testing.T) {
+func TestPhysicalOperationsKeepMandatoryBoundaries(t *testing.T) {
 	for _, boundary := range []string{"administrator", "registered Location"} {
 		t.Run(boundary, func(t *testing.T) {
 			// These are operation failures even though browsing may omit the same child.
@@ -154,16 +154,55 @@ func TestPhysicalWalkKeepsMandatoryBoundaries(t *testing.T) {
 				require.NoError(t, f.exe.Lib().CreateLocation(context.Background(), &library.Location{Name: "Nested", ExecutorID: "local",
 					RootPath: filepath.Join(f.root, "parent/blocked")}))
 			}
-			store := &locationTree{op: &operation{exe: f.exe}, location: f.location}
-			err := store.WalkChildren(context.Background(), treeops.Node{Ref: "path:parent", Path: "parent", Directory: true, Exists: true},
-				func(treeops.Node) error { t.Fatal("protected child reached the visitor"); return nil })
-			require.Error(t, err)
-			if boundary == "administrator" {
-				require.ErrorIs(t, err, executor.ErrAccessExcluded)
-			} else {
-				require.ErrorContains(t, err, "overlaps registered Location")
+
+			// Neither a whole move nor a removal changes the directory that holds the protected child.
+			for _, spec := range []*entity.FileOperationSpec{
+				{Kind: opRemove, Sources: []*entity.FileOperationRef{f.ref(t, "parent")}},
+				{Kind: entity.FileOperationKind_FILE_OPERATION_KIND_MOVE, Sources: []*entity.FileOperationRef{f.ref(t, "parent")}, Destination: f.ref(t, ""), Name: "renamed"},
+			} {
+				stream := &operationStream{ctx: context.Background()}
+				err := (&service{exe: f.exe}).execute(spec, false, stream)
+				if boundary == "administrator" {
+					require.NoError(t, err)
+					require.EqualValues(t, 1, stream.summary().FailedCount)
+					require.Contains(t, stream.updates[1].Entry.Error, executor.ErrAccessExcluded.Error())
+				} else {
+					require.ErrorContains(t, err, "overlaps registered Location")
+				}
+				require.FileExists(t, filepath.Join(f.root, "parent/blocked/file"))
 			}
-			require.FileExists(t, filepath.Join(f.root, "parent/blocked/file"))
+		})
+	}
+}
+
+func TestLocationWholeMovePlansOnePrimitive(t *testing.T) {
+	for _, rules := range []string{"", "unrelated/\n"} {
+		t.Run(fmt.Sprintf("rules=%q", rules), func(t *testing.T) {
+			// Removing or renaming a directory plans its one native move and records nothing for the
+			// entries below it, whether or not administrator rules make the store examine them.
+			f := setup(t)
+			f.exe = executor.New(f.executorDB, f.exe.Lib(), f.exe.Settings(), nil, executor.Paths{Work: f.work,
+				Access: []executor.AccessRange{{Root: f.root, Ignore: rules}}}, executor.Scripts{}, nil)
+			for index := 0; index < 2*treeops.PageSize; index++ {
+				f.write(t, fmt.Sprintf("folder/nested/%03d", index), "")
+			}
+			for _, request := range []treeops.Request{
+				{Kind: treeops.Delete, Sources: []string{"path:folder"}},
+				{Kind: treeops.Move, Sources: []string{"path:folder"}, Destination: "path:", Name: "renamed"},
+			} {
+				op, err := newOperation(context.Background(), f.exe)
+				require.NoError(t, err)
+				engine, err := treeops.New(context.Background(), op.DB, &locationTree{op: op, location: f.location}, treeops.Options{})
+				require.NoError(t, err)
+				require.NoError(t, engine.Prepare(context.Background(), request))
+				var rows int64
+				require.NoError(t, op.DB.Table("steps").Count(&rows).Error)
+				require.EqualValues(t, 1, rows)
+				count, _, err := engine.Totals(context.Background())
+				require.NoError(t, err)
+				require.EqualValues(t, 1, count)
+				require.NoError(t, op.Close())
+			}
 		})
 	}
 }

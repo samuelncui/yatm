@@ -109,7 +109,7 @@ func (api *API) Uploader() *gin.Engine {
 		}
 	})
 	r.POST("/library/_import", func(ctx *gin.Context) {
-		// A dry run validates the snapshot and rolls the replacement back.
+		// A dry run validates the snapshot in a disposable staging Catalog without the writer.
 		dryRun := ctx.Query("dryrun") == "true"
 		defer ctx.Request.Body.Close()
 		if err := api.lib.Import(ctx, ctx.Request.Body, dryRun); err != nil && !errors.Is(err, library.ErrImportDryRun) {

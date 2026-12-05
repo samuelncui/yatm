@@ -36,7 +36,7 @@ func admitObservation(tx *gorm.DB, location *Location, p *ObservedEntry) (*FileL
 	if err != nil {
 		return nil, err
 	}
-	if err := reconcileCoveredVersions(tx, tx.Where("file_id = ?", p.FileID)); err != nil {
+	if err := reconcileCoveredVersions(tx, tx.Where("file_id = ?", original.FileID)); err != nil {
 		return nil, err
 	}
 	return original, nil
