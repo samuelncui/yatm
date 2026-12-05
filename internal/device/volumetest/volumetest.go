@@ -16,11 +16,13 @@ import (
 
 // DiskFacts is what the info stand-in reports for a device: the volume_info keys.
 type DiskFacts struct {
-	Identity        string `json:"identity"`
-	Format          string `json:"format"`
-	Label           string `json:"label"`
-	Type            string `json:"type"`
-	SerialNumber    string `json:"serial_number"`
+	Identity     string `json:"identity"`
+	Format       string `json:"format"`
+	Label        string `json:"label"`
+	Type         string `json:"type"`
+	SerialNumber string `json:"serial_number"`
+	// Name is the suggested Volume name; omitted when empty, as a script that does not report it.
+	Name            string `json:"name,omitempty"`
 	SequentialWrite bool   `json:"sequential_write"`
 	CapacityBytes   int64  `json:"capacity_bytes"`
 }
@@ -40,15 +42,15 @@ echo "$(basename "$DEVICE")" >> "%ROOT%/info-calls"
 cp "%ROOT%/$(basename "$DEVICE").json" "$OUT"
 `
 
-// mount refuses what the bundled script refuses: a disk without a filesystem, a VOLUME_FS that is not
+// mount refuses what the bundled script refuses: a disk without a filesystem, a MEDIA_FORMAT that is not
 // the disk's format, a disk whose data directory is missing and a mount point that is mounted already.
 const mount = `#!/bin/sh
 set -eu
 root='%ROOT%'
 name=$(basename "$DEVICE")
 format=$(sed -n 's/.*"format":"\([^"]*\)".*/\1/p' "$root/$name.json")
-if [ -z "${VOLUME_FS:-}" ] || [ "$VOLUME_FS" != "$format" ]; then
-	echo "no $VOLUME_FS filesystem on $name" >&2
+if [ -z "${MEDIA_FORMAT:-}" ] || [ "$MEDIA_FORMAT" != "$format" ]; then
+	echo "no $MEDIA_FORMAT filesystem on $name" >&2
 	exit 1
 fi
 if [ ! -d "$root/$name/data" ]; then
@@ -83,7 +85,7 @@ mkdir -p "$root/$name/data"
 find "$root/$name/data" -mindepth 1 -delete
 hex=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 uuid=$(printf '%s' "$hex" | sed 's/^\(........\)\(....\)\(....\)\(....\)\(............\)$/\1-\2-\3-\4-\5/')
-label=$(printf '%s' "${VOLUME_LABEL:-}" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g')
+label=$(printf '%s' "${MEDIA_NAME:-}" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g')
 rest=$(sed -E -e 's/"identity":"(\\.|[^"\\])*",*//' -e 's/"format":"(\\.|[^"\\])*",*//' -e 's/"label":"(\\.|[^"\\])*",*//' -e 's/^\{//' -e 's/,*\}$//' "$root/$name.json")
 if [ -n "$rest" ]; then rest=",$rest"; fi
 printf '{"identity":"%s","format":"ext4","label":"%s"%s}\n' "$uuid" "$label" "$rest" > "$root/$name.json.new"

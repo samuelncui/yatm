@@ -130,7 +130,7 @@ message ArchiveMediaTarget {
     // Tape FORMAT: the barcode to write when the cartridge has none (it must equal the cartridge's when it has one).
     // Empty for Volume FORMAT and Disc.
     string identity = 4;
-    // A new record's name; blank takes the identity. A Disc's name is its label.
+    // A new record's name; blank takes the identification script's valid suggested name, else the kind's default (a Tape's barcode; a Disc's or Volume's identity). A Disc's name is its label.
     string name = 5;
     // Tape FORMAT: the format (ltfs, or tar with both record fields); encryption_key must be empty.
     // Tape APPEND: absent, or equal to the stored format. Volume and Disc: absent.

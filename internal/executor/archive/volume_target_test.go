@@ -71,6 +71,31 @@ func TestArchiveToAnUnrecordedVolumeNamesItAfterItsIdentity(t *testing.T) {
 	require.Equal(t, identity, media.Name)
 }
 
+func TestArchiveToAnUnrecordedVolumeNamesItAfterTheSuggestedName(t *testing.T) {
+	// The user's name wins over the script's suggested name, which wins over the identity.
+	ctx := context.Background()
+	exe := setupTestExecutor(t, executor.Scripts{})
+	volumes := volumesOf(exe)
+	for _, test := range []struct{ name, given, want string }{
+		{name: "suggested", want: "HSH721414ALN6M0 SN0A1B2C"},
+		{name: "given", given: "Chosen", want: "Chosen"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, original, _ := publishArchiveOriginal(t, exe, "original-"+test.name, []byte("content"))
+			_, identity, _ := volumes.Add(t, "suggest-"+test.name, false)
+			volumes.Suggest(t, "suggest-"+test.name, "HSH721414ALN6M0 SN0A1B2C")
+			job := createTargetJob(t, exe, nil, original)
+			target := volumeTarget(exe, identity)
+			target.Name = test.given
+			written := writeVolumeTarget(t, exe, job.ID, target)
+			require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, written.Status, written.Error)
+			media, err := exe.Lib().GetMediaByIdentity(ctx, entity.MediaKind_MEDIA_KIND_VOLUME, identity)
+			require.NoError(t, err)
+			require.Equal(t, test.want, media.Name)
+		})
+	}
+}
+
 func TestArchiveRefusesVolumeTargetsThatTheKindDoesNotTake(t *testing.T) {
 	// Each refusal is a request error: no attempt starts and the Job stays READY.
 	ctx := context.Background()

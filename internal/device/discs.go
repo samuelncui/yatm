@@ -117,7 +117,7 @@ func (d *Discs) Identify(ctx context.Context, _ *Leases, device string, logger *
 
 func (d *Discs) identify(ctx context.Context, device string, logger *logrus.Logger) (*Identification, error) {
 	if d.scripts.Info == "" {
-		return nil, fmt.Errorf("the Disc information script is not configured (scripts.disc_info); it identifies every Disc")
+		return nil, fmt.Errorf("the Disc information script is not configured (scripts.disc.info); it identifies every Disc")
 	}
 	report, err := runIdentification(ctx, logger, d.work, d.scripts.Info, "Disc", device)
 	if err != nil {

@@ -166,7 +166,7 @@ func (v *volumeBackend) OpenWrite(
 	if media == nil {
 		name := target.Name
 		if name == "" {
-			name = identified.Identity
+			name = identified.DefaultName()
 		}
 		media = &Descriptor{
 			Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: identified.Identity, Name: name,

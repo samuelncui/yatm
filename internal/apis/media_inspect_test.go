@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -193,5 +194,21 @@ func TestMediaInspectEmptyDeviceIsInvalidArgumentForEveryKind(t *testing.T) {
 		_, err := client.Inspect(context.Background(), &entity.InspectMediaRequest{Kind: kind, Device: " "})
 		require.Equal(t, codes.InvalidArgument, status.Code(err), kind.String())
 		require.ErrorContains(t, err, "device is empty", kind.String())
+	}
+}
+
+func TestMediaInspectDiscDefaultNameNeedsAValidLabel(t *testing.T) {
+	// A burn uses a suggested name only when it is a valid volume label, so Inspect reports the same default.
+	for _, test := range []struct{ name, suggested, want string }{
+		{"valid label", "Family Photos", "Family Photos"},
+		{"label over 32 bytes", strings.Repeat("a", 33), "2024-03-04-05-06-07-08"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			image := disctest.WriteDiscSuggesting(t, "2024-03-04-05-06-07-08", "PHOTOS", test.suggested)
+			_, client, _ := discInspectAPI(t, image)
+			reply, err := client.Inspect(context.Background(), &entity.InspectMediaRequest{Kind: entity.MediaKind_MEDIA_KIND_DISC, Device: image})
+			require.NoError(t, err)
+			require.Equal(t, test.want, reply.DefaultName)
+		})
 	}
 }

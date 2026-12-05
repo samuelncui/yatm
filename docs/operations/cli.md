@@ -204,7 +204,7 @@ skipped.
   `--format ltfs_v1|tar_pax_v1`, `--record-mode` and `--record-bytes` override them as
   [Tar Format](devices.md#tar-format) describe; tar always writes with drive
   compression off; LTFS rejects tar options. `--barcode` is normalized to six uppercase letters or digits
-  and requires an exact `--confirm-format`; `--name` is optional, and an empty name uses the barcode. Registered Media and identity conflicts stop before
+  and requires an exact `--confirm-format`; `--name` is optional: a new Tape is named by the given name, else the valid `name` that `scripts.tape.info` suggests, else the barcode. Registered Media and identity conflicts stop before
   writing, and FORMAT erases the cartridge even when its cartridge memory barcode is empty.
 - `archive write tape append` uses the registered profile and rejects conflicting explicit options.
 - `archive write tape format`, `archive write tape append`, `archive write volume append`,
@@ -219,18 +219,18 @@ skipped.
   appends to the Volume on a Hard disk named by its `/dev/disk/by-id` path from `device list`. The server identifies
   the disk, mounts it with the Script group (omitted, the group recommended for the disk's type, else the only
   configured group) and unmounts it afterwards. A disk without a Library record gets one when the first publication
-  adds files, named by `--name` or by its filesystem identity; `--expect-identity` fails the write unless the disk
+  adds files, named by the given `--name`, else the valid `name` that `scripts.volume.info` suggests, else its filesystem identity; `--expect-identity` fails the write unless the disk
   reports that filesystem UUID.
-- `archive write volume format JOB_ID --device DISK --confirm-format DISK [--script-group GROUP] [--name NAME]` erases the whole Hard disk and gives it a new filesystem with the Script group's `format` script (the group must list the disk's type and have a format script). `--confirm-format` must equal `--device` exactly, or the command stops with the safety code before any request; run `media inspect volume --device DISK` first to see the existing data it would erase. The server refuses a disk that is a storage-pool, RAID or LVM member, holds LUKS data, or whose filesystem is a registered Volume (delete its Media metadata first). The new filesystem UUID is the Volume's identity, and `--name` names its record (the identity when empty); a FORMAT that publishes no file registers no Media. `media inspect volume` prints the disk's existing data as `signatures`.
+- `archive write volume format JOB_ID --device DISK --confirm-format DISK [--script-group GROUP] [--name NAME]` erases the whole Hard disk and gives it a new filesystem with the Script group's `format` script (the group must list the disk's type and have a format script). `--confirm-format` must equal `--device` exactly, or the command stops with the safety code before any request; run `media inspect volume --device DISK` first to see the existing data it would erase. The server refuses a disk that is a storage-pool, RAID or LVM member, holds LUKS data, or whose filesystem is a registered Volume (delete its Media metadata first). The new filesystem UUID is the Volume's identity, and `--name` names its record (the given name, else the valid `name` that `scripts.volume.info` suggests, else the identity); a FORMAT that publishes no file registers no Media. `media inspect volume` prints the disk's existing data as `signatures`.
 - `restore run volume JOB_ID --device DISK
   [--script-group GROUP]` restores from the Volume on a disk that holds a pending Volume of the Job.
 - For tar, both commands first send the write as the passive device inspection's
   [write target](../architecture/api.md#device-discovery) and submit only when the server answers
   it as writable; otherwise they exit with the safety code and the server's `write_detail`.
 - `archive write disc JOB_ID --device DEVICE [--name NAME]` burns a new Disc in a configured Disc
-  device; its name is its volume label (an ISO 9660 label of at most 32 bytes without control characters), and without `--name` it is named after its identity, the filesystem UUID the burn writes. The loaded disc must be blank, as reported by `scripts.disc_info`; YATM reads the pending
-  files from their originals (only compressed copies are staged in its work directory), burns them in one closed session with `scripts.disc_burn` and identifies
-  the burned disc with `scripts.disc_info`, which gives the Disc its identity, before it creates the Disc. A disc that is not blank stops before
+  device; its name is its volume label (an ISO 9660 label of at most 32 bytes without control characters), and without `--name` it is named by the valid volume label that `scripts.disc.info` suggests as `name`, else by its identity, the filesystem UUID the burn writes. The loaded disc must be blank, as reported by `scripts.disc.info`; YATM reads the pending
+  files from their originals (only compressed copies are staged in its work directory), burns them in one closed session with `scripts.disc.burn` and identifies
+  the burned disc with `scripts.disc.info`, which gives the Disc its identity, before it creates the Disc. A disc that is not blank stops before
   anything is copied; a failed burn creates no Disc and leaves every file pending. Without `--read-back` or
   `--no-read-back` the command sends the device's **Read back after burning** setting (on when
   none is saved); either flag chooses for this burn; with
@@ -241,7 +241,7 @@ skipped.
   [work directory](devices.md#disc-devices) and stops with a message naming it when they are missing.
 - `restore run disc JOB_ID --device DEVICE` and `restore run tape JOB_ID --device DEVICE` name only the
   drive; the loaded medium selects the pending Disc or Tape, and the server identifies a Tape with the
-  configured `readinfo` adapter, LTFS and tar alike.
+  configured `scripts.tape.info` script, LTFS and tar alike.
 - `scan media --device DEVICE` reads the medium in a configured Tape or Disc drive, or the Volume on a
   Hard disk named by its `/dev/disk/by-id` path (the kind comes from `device list`), with `--script-group
   GROUP` to choose the group that mounts it; `--signature`, `--force-rehash` and `--script-group` apply only to a Hard
@@ -276,6 +276,6 @@ positions or modifies the cartridge. `media inspect tape` is the separate cartri
 configured LTFS adapter and can load the cartridge. `media inspect disc --device DEVICE` reads the
 loaded disc's facts and identity without mounting it and reports the matching Disc, if any. `media inspect volume
 --device DISK` does the same for a usable Hard disk, named by its `/dev/disk/by-id` path from `device list`, and
-also reports the `recommended_script_group` for the disk's type; a blank disk has an empty identity. The profile
+also reports the `recommended_script_group` for the disk's type; a blank disk has an empty identity. Every `media inspect` reply's `default_name` is the name a new record takes when you give none. The profile
 (type, serial number, label) of each reply is under `profile`. [Inspect a Device](devices.md#inspect-a-device)
 explains the reported fields.

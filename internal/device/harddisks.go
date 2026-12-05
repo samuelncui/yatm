@@ -191,7 +191,7 @@ func (h *HardDisks) Identify(ctx context.Context, leases *Leases, device string,
 // filesystem to mount.
 func (h *HardDisks) identify(ctx context.Context, device string, logger *logrus.Logger) (*Identification, error) {
 	if h.scripts.Info == "" {
-		return nil, fmt.Errorf("the Volume information script is not configured (scripts.volume_info); it identifies every Volume disk")
+		return nil, fmt.Errorf("the Volume information script is not configured (scripts.volume.info); it identifies every Volume disk")
 	}
 	report, err := runIdentification(ctx, logger, h.work, h.scripts.Info, "Volume", device)
 	if err != nil {

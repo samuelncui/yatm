@@ -49,3 +49,29 @@ func TestMediaListRejectsInvalidSearchCursors(t *testing.T) {
 	}
 	require.Zero(t, recorder.count(entity.MediaService_List_FullMethodName))
 }
+
+func TestMediaRenameSendsTheNameAndPrintsTheMedia(t *testing.T) {
+	var renamed *entity.RenameMediaRequest
+	server, recorder := newGRPCWebTestServer(t, func(server *grpc.Server) {
+		registerTestServices(server, &stubService{mediaRename: func(
+			_ context.Context, request *entity.RenameMediaRequest,
+		) (*entity.RenameMediaResponse, error) {
+			renamed = proto.Clone(request).(*entity.RenameMediaRequest)
+			return &entity.RenameMediaResponse{Media: &entity.Media{Id: request.Id, Name: "HSH721414ALN6M0 SN0A1B2C"}}, nil
+		}})
+	}, nil, nil)
+
+	exit, stdout, stderr := executeTestCLI(server.URL, "", "media", "rename", "7", " HSH721414ALN6M0 SN0A1B2C ")
+	require.Equal(t, exitSuccess, exit, stderr)
+	require.Equal(t, 1, recorder.count(entity.MediaService_Rename_FullMethodName))
+	require.EqualValues(t, 7, renamed.Id)
+	require.Equal(t, "HSH721414ALN6M0 SN0A1B2C", renamed.Name)
+	require.Contains(t, stdout, `"name":"HSH721414ALN6M0 SN0A1B2C"`)
+
+	// An empty name or ID is a usage error that sends no RPC.
+	for _, args := range [][]string{{"media", "rename", "7", "  "}, {"media", "rename", "0", "x"}} {
+		exit, _, stderr := executeTestCLI(server.URL, "", args...)
+		require.Equal(t, exitUsage, exit, stderr)
+	}
+	require.Equal(t, 1, recorder.count(entity.MediaService_Rename_FullMethodName))
+}

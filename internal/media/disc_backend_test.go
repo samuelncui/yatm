@@ -8,10 +8,22 @@ import (
 	"testing"
 
 	"github.com/samuelncui/yatm/internal/compression"
+	"github.com/samuelncui/yatm/internal/device"
 	"github.com/samuelncui/yatm/internal/resource"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 )
+
+func TestNewDiscNamePrefersTheGivenNameThenDiscInfosSuggestionThenTheUUID(t *testing.T) {
+	// disc_info's suggested name wins over the burn UUID.
+	require.Equal(t, "PHOTOS 2024", newDiscName("", &device.Identification{Name: "PHOTOS 2024"}, "uuid-1"))
+	// A given name wins over the suggestion.
+	require.Equal(t, "Chosen", newDiscName("Chosen", &device.Identification{Name: "PHOTOS 2024"}, "uuid-1"))
+	// No suggestion and no given name falls back to the UUID.
+	require.Equal(t, "uuid-1", newDiscName("", &device.Identification{}, "uuid-1"))
+	// A suggestion too long for a volume label is no suggestion.
+	require.Equal(t, "uuid-1", newDiscName("", &device.Identification{Name: strings.Repeat("a", 33)}, "uuid-1"))
+}
 
 func newTestDiscWriteSession(t *testing.T, discAvailable, stagingAvailable int64) *discWriteSession {
 	t.Helper()

@@ -8,6 +8,7 @@ import "media.proto";
 service MediaService {
   rpc List(ListMediaRequest) returns (ListMediaResponse) {}
   rpc Inspect(InspectMediaRequest) returns (InspectMediaResponse) {}
+  rpc Rename(RenameMediaRequest) returns (RenameMediaResponse) {}
   rpc Delete(DeleteMediaRequest) returns (DeleteMediaResponse) {}
   rpc ListPositions(ListMediaPositionsRequest) returns (ListMediaPositionsResponse) {}
   rpc ListDevices(ListDevicesRequest) returns (ListDevicesResponse) {}
@@ -48,6 +49,9 @@ message InspectMediaResponse {
   // Volume: every signature on the Hard disk and its partitions, listed without changing anything; what a
   // FORMAT would erase.
   repeated DiskSignature signatures = 7;
+  // The name a new record takes when the user gives none: the identification's suggested name, else the
+  // identity.
+  string default_name = 8;
 }
 
 message DiskSignature {
@@ -56,6 +60,17 @@ message DiskSignature {
   string uuid = 2;
   string label = 3;
   string offset = 4;
+}
+
+message RenameMediaRequest {
+  int64 id = 1;
+  // The Library name; surrounding whitespace is trimmed and an empty name is refused. Nothing is written to
+  // the medium.
+  string name = 2;
+}
+
+message RenameMediaResponse {
+  Media media = 1;
 }
 
 message DeleteMediaRequest {

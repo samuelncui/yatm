@@ -47,6 +47,14 @@ type mediaInspectVolumeCommand struct {
 	Device  string `long:"device" required:"yes" description:"Hard disk, as its /dev/disk/by-id path from device list"`
 }
 
+type mediaRenameCommand struct {
+	runtime *runtime
+	Args    struct {
+		ID   int64  `positional-arg-name:"ID" required:"yes"`
+		Name string `positional-arg-name:"NAME" required:"yes"`
+	} `positional-args:"yes"`
+}
+
 type mediaDeleteCommand struct {
 	runtime *runtime
 	DryRun  bool        `long:"dryrun" description:"Report the resolved Media and its recorded Positions without deleting them"`
@@ -72,6 +80,7 @@ func registerMediaCommands(root *flags.Command, commandRuntime *runtime) error {
 		commandSpec{name: "list", description: "List one page of Media", handler: &mediaListCommand{runtime: commandRuntime}},
 		commandSpec{name: "get", description: "Get Media by ID", handler: &mediaGetCommand{runtime: commandRuntime}},
 		commandSpec{name: "positions", description: "List physical Positions", handler: &mediaPositionsCommand{runtime: commandRuntime}},
+		commandSpec{name: "rename", description: "Rename a Media in the Library", handler: &mediaRenameCommand{runtime: commandRuntime}},
 		commandSpec{name: "delete", description: "Delete Media and Position metadata", handler: &mediaDeleteCommand{runtime: commandRuntime}},
 	); err != nil {
 		return err
@@ -245,6 +254,30 @@ func (c *mediaInspectVolumeCommand) Execute(_ []string) error {
 	ctx, cancel := c.runtime.context()
 	defer cancel()
 	reply, err := inspectMedia(ctx, c.runtime, &entity.InspectMediaRequest{Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Device: device})
+	if err != nil {
+		return err
+	}
+	return writeProto(c.runtime.stdout, reply)
+}
+
+func (c *mediaRenameCommand) Execute(_ []string) error {
+	if err := positiveID("Media ID", c.Args.ID); err != nil {
+		return err
+	}
+	name := strings.TrimSpace(c.Args.Name)
+	if name == "" {
+		return usageError(fmt.Errorf("Media name is empty"))
+	}
+	ctx, cancel := c.runtime.context()
+	defer cancel()
+
+	// Rename changes only the Library record, so it needs no dry run.
+	reply, err := callRPC[entity.RenameMediaRequest, entity.RenameMediaResponse](
+		ctx,
+		c.runtime,
+		entity.MediaService_Rename_FullMethodName,
+		&entity.RenameMediaRequest{Id: c.Args.ID, Name: name},
+	)
 	if err != nil {
 		return err
 	}

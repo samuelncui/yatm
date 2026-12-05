@@ -216,6 +216,13 @@ export interface ScanMedia {
      * @generated from protobuf field: int64 capacity_bytes = 4
      */
     capacityBytes: bigint;
+    /**
+     * The name a record the Scan creates takes: the identification's suggested name, else the identity.
+     * Empty for a medium that has a record.
+     *
+     * @generated from protobuf field: string name = 5
+     */
+    name: string;
 }
 /**
  * Applies a READY Media Scan's result to the Library. The changed, likely_damaged and vanished
@@ -1042,7 +1049,8 @@ class ScanMedia$Type extends MessageType<ScanMedia> {
             { no: 1, name: "media_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 2, name: "identity", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
             { no: 3, name: "profile", kind: "message", T: () => MediaProfile },
-            { no: 4, name: "capacity_bytes", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
+            { no: 4, name: "capacity_bytes", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 5, name: "name", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
         ]);
     }
     create(value?: PartialMessage<ScanMedia>): ScanMedia {
@@ -1050,6 +1058,7 @@ class ScanMedia$Type extends MessageType<ScanMedia> {
         message.mediaId = 0n;
         message.identity = "";
         message.capacityBytes = 0n;
+        message.name = "";
         if (value !== undefined)
             reflectionMergePartial<ScanMedia>(this, message, value);
         return message;
@@ -1070,6 +1079,9 @@ class ScanMedia$Type extends MessageType<ScanMedia> {
                     break;
                 case /* int64 capacity_bytes */ 4:
                     message.capacityBytes = reader.int64().toBigInt();
+                    break;
+                case /* string name */ 5:
+                    message.name = reader.string();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -1095,6 +1107,9 @@ class ScanMedia$Type extends MessageType<ScanMedia> {
         /* int64 capacity_bytes = 4; */
         if (message.capacityBytes !== 0n)
             writer.tag(4, WireType.Varint).int64(message.capacityBytes);
+        /* string name = 5; */
+        if (message.name !== "")
+            writer.tag(5, WireType.LengthDelimited).string(message.name);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);

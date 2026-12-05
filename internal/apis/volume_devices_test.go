@@ -41,7 +41,7 @@ func newVolumeDevicesFixture(t *testing.T, groups []device.ScriptGroup) *volumeD
 	t.Helper()
 	scripts := volumetest.New(t)
 	scripts.AddDisk(t, filepath.Base(usableDisk), volumetest.DiskFacts{Identity: diskUUID, Format: "ext4", Label: "ARCHIVE", Type: "HDD", SerialNumber: "SN1"})
-	scripts.AddDisk(t, filepath.Base(blankDisk), volumetest.DiskFacts{Type: "HDD", SerialNumber: "SN2"})
+	scripts.AddDisk(t, filepath.Base(blankDisk), volumetest.DiskFacts{Type: "HDD", SerialNumber: "SN2", Name: "Model SN2"})
 	scripts.AddDisk(t, filepath.Base(mountedDisk), volumetest.DiskFacts{Identity: "other", Format: "ext4", Type: "HDD"})
 	scripts.AddDisk(t, filepath.Base(claimedDisk), volumetest.DiskFacts{Type: "HDD"})
 
@@ -132,6 +132,7 @@ func TestInspectVolumeIdentifiesTheDiskOnceAndRecommendsAGroup(t *testing.T) {
 	require.Equal(t, "HDD", reply.Profile.GetType())
 	require.Equal(t, "SN1", reply.Profile.GetSerialNumber())
 	require.Equal(t, "ARCHIVE", reply.Profile.GetLabel())
+	require.Equal(t, diskUUID, reply.DefaultName, "without a suggested name the identity names the record")
 	require.Equal(t, "ext4", reply.RecommendedScriptGroup)
 	data, err := os.ReadFile(filepath.Join(f.root, "info-calls"))
 	require.NoError(t, err)
@@ -153,6 +154,7 @@ func TestInspectVolumeIdentifiesTheDiskOnceAndRecommendsAGroup(t *testing.T) {
 	require.Empty(t, reply.Identity)
 	require.Nil(t, reply.Media)
 	require.Equal(t, "SN2", reply.Profile.GetSerialNumber())
+	require.Equal(t, "Model SN2", reply.DefaultName)
 }
 
 func TestInspectVolumeRecommendsNothingForAnUnlistedType(t *testing.T) {

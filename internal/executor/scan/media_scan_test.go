@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -636,6 +637,50 @@ func TestMediaScanRecordsTheFilesystemSizeAsANewRecordsCapacity(t *testing.T) {
 	require.NotNil(t, stored)
 	require.Equal(t, total, stored.CapacityBytes)
 	require.NotEqual(t, int64(8<<40), stored.CapacityBytes)
+}
+
+func TestMediaScanNamesANewRecordAfterTheSuggestedNameOrTheIdentity(t *testing.T) {
+	// The record a Scan creates takes the name the Volume script suggested, else the identity; the Job
+	// card shows the same name before the result is applied.
+	ctx := context.Background()
+	for _, test := range []struct {
+		name      string
+		suggested string
+		wantName  func(identity string) string
+	}{
+		{name: "a suggested name", suggested: "HSH721414ALN6M0 SN0A1B2C", wantName: func(string) string { return "HSH721414ALN6M0 SN0A1B2C" }},
+		{name: "no suggested name", wantName: func(identity string) string { return identity }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			exe, volume, media := setupVerifyExecutor(t)
+			_, err := exe.Lib().DeleteMedia(ctx, false, media.ID)
+			require.NoError(t, err)
+			facts := filepath.Join(filepath.Dir(filepath.Dir(volume.Root)), filepath.Base(filepath.Dir(volume.Root))+".json")
+			data, err := os.ReadFile(facts)
+			require.NoError(t, err)
+			var fields map[string]any
+			require.NoError(t, json.Unmarshal(data, &fields))
+			fields["name"] = test.suggested
+			data, err = json.Marshal(fields)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(facts, data, 0o644))
+			writeScanFile(t, volume.Root, "a.txt", []byte("a"), 0o644, time.Unix(10, 0))
+
+			reply, err := (&service{exe: exe}).Create(ctx, &entity.CreateScanJobRequest{
+				Spec: volumeScanSpec(volume.Identity, entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FILL_MISSING),
+			})
+			require.NoError(t, err)
+			ready := waitScanStatus(t, exe, reply.Job.Id, entity.JobStatus_JOB_STATUS_READY)
+			require.Equal(t, test.wantName(volume.Identity), ready.TargetName, "the Job shows the name before the apply")
+			applied := applyScanJob(t, exe, reply.Job.Id, &entity.ApplyScanJobRequest{})
+			require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, applied.Status, applied.Error)
+
+			stored, err := exe.Lib().GetMediaByIdentity(ctx, entity.MediaKind_MEDIA_KIND_VOLUME, volume.Identity)
+			require.NoError(t, err)
+			require.NotNil(t, stored)
+			require.Equal(t, test.wantName(volume.Identity), stored.Name)
+		})
+	}
 }
 
 func TestMediaScanRecordsTheCapacityTheSessionReports(t *testing.T) {

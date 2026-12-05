@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"strings"
 
+	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/tools"
 	"github.com/sirupsen/logrus"
 )
@@ -13,15 +15,18 @@ import (
 // Report is the common JSON every identification script writes to OUT. Unknown keys are ignored. The
 // pointer fields tell an absent key from an empty value.
 type Report struct {
-	Identity        *string `json:"identity"`
-	Barcode         *string `json:"barcode"`
-	Type            string  `json:"type"`
-	SerialNumber    string  `json:"serial_number"`
-	Label           string  `json:"label"`
-	Format          string  `json:"format"`
-	SequentialWrite bool    `json:"sequential_write"`
-	CapacityBytes   int64   `json:"capacity_bytes"`
-	Blank           bool    `json:"blank"`
+	Identity     *string `json:"identity"`
+	Barcode      *string `json:"barcode"`
+	Type         string  `json:"type"`
+	SerialNumber string  `json:"serial_number"`
+	// Name is optional: the name a new Media record takes when the user gives none. Absent or empty
+	// keeps the kind's current default (a Tape's barcode; a Disc's or a Volume's identity).
+	Name            string `json:"name"`
+	Label           string `json:"label"`
+	Format          string `json:"format"`
+	SequentialWrite bool   `json:"sequential_write"`
+	CapacityBytes   int64  `json:"capacity_bytes"`
+	Blank           bool   `json:"blank"`
 }
 
 // runIdentification runs one configured identification script with DEVICE and OUT and decodes its JSON.
@@ -46,10 +51,16 @@ func runIdentification(ctx context.Context, logger *logrus.Logger, work, script,
 	return report, nil
 }
 
-// Identification is what the report says about a medium whose identity the caller settled.
+// Identification is what the report says about a medium whose identity the caller settled. A
+// suggested name the Library would refuse as a Media name is no suggestion, so the caller's
+// DefaultName falls back to the kind's own default.
 func (r *Report) Identification(identity string) *Identification {
+	name := strings.TrimSpace(r.Name)
+	if name != "" && entity.ValidatePathComponent(name) != nil {
+		name = ""
+	}
 	return &Identification{
-		Identity: identity, Type: r.Type, SerialNumber: r.SerialNumber, Label: r.Label, Format: r.Format,
+		Identity: identity, Type: r.Type, SerialNumber: r.SerialNumber, Name: name, Label: r.Label, Format: r.Format,
 		SequentialWrite: r.SequentialWrite, CapacityBytes: r.CapacityBytes, Blank: r.Blank,
 	}
 }

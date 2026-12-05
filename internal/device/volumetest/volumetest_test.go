@@ -41,7 +41,7 @@ func TestMountLinksAndUmountRestoresTheDirectory(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(data, "f"), []byte("x"), 0o644))
 	point := filepath.Join(t.TempDir(), "point")
 	require.NoError(t, os.Mkdir(point, 0o755))
-	env := []string{"DEVICE=/dev/disk/by-id/d1", "MOUNT_POINT=" + point, "VOLUME_FS=ext4"}
+	env := []string{"DEVICE=/dev/disk/by-id/d1", "MOUNT_POINT=" + point, "MEDIA_FORMAT=ext4"}
 
 	require.NoError(t, run(t, s.Mount, env...))
 	content, err := os.ReadFile(filepath.Join(point, "f"))
@@ -68,8 +68,8 @@ func TestMountRefusesAPointThatIsMountedAlready(t *testing.T) {
 	point := filepath.Join(t.TempDir(), "point")
 	require.NoError(t, os.Mkdir(point, 0o755))
 
-	require.NoError(t, run(t, s.Mount, "DEVICE=/dev/disk/by-id/d1", "MOUNT_POINT="+point, "VOLUME_FS=ext4"))
-	require.Error(t, run(t, s.Mount, "DEVICE=/dev/disk/by-id/d2", "MOUNT_POINT="+point, "VOLUME_FS=ext4"))
+	require.NoError(t, run(t, s.Mount, "DEVICE=/dev/disk/by-id/d1", "MOUNT_POINT="+point, "MEDIA_FORMAT=ext4"))
+	require.Error(t, run(t, s.Mount, "DEVICE=/dev/disk/by-id/d2", "MOUNT_POINT="+point, "MEDIA_FORMAT=ext4"))
 	content, err := os.ReadFile(filepath.Join(point, "f"))
 	require.NoError(t, err)
 	require.Equal(t, "x", string(content), "the first mount is untouched")
@@ -91,7 +91,7 @@ func TestMountRefusesWhatTheBundledScriptRefuses(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			point := filepath.Join(t.TempDir(), "point")
 			require.NoError(t, os.Mkdir(point, 0o755))
-			require.Error(t, run(t, s.Mount, "DEVICE=/dev/disk/by-id/"+test.device, "MOUNT_POINT="+point, "VOLUME_FS="+test.fs))
+			require.Error(t, run(t, s.Mount, "DEVICE=/dev/disk/by-id/"+test.device, "MOUNT_POINT="+point, "MEDIA_FORMAT="+test.fs))
 			info, err := os.Lstat(point)
 			require.NoError(t, err)
 			require.True(t, info.IsDir(), "nothing is mounted")
@@ -105,8 +105,8 @@ func TestFormatEmptiesTheDiskAndGivesItAFreshIdentity(t *testing.T) {
 	blank := s.AddDisk(t, "d2", DiskFacts{})
 	require.NoError(t, os.WriteFile(filepath.Join(data, "f"), []byte("x"), 0o644))
 
-	require.NoError(t, run(t, s.Format, "DEVICE=/dev/disk/by-id/d1", "VOLUME_LABEL=New"))
-	require.NoError(t, run(t, s.Format, "DEVICE=/dev/disk/by-id/d2", "VOLUME_LABEL="))
+	require.NoError(t, run(t, s.Format, "DEVICE=/dev/disk/by-id/d1", "MEDIA_NAME=New"))
+	require.NoError(t, run(t, s.Format, "DEVICE=/dev/disk/by-id/d2", "MEDIA_NAME="))
 	entries, err := os.ReadDir(data)
 	require.NoError(t, err)
 	require.Empty(t, entries)
@@ -123,7 +123,7 @@ func TestFormatEmptiesTheDiskAndGivesItAFreshIdentity(t *testing.T) {
 
 	// A label with a quote and a disk whose old label holds an escaped quote stay valid JSON.
 	s.AddDisk(t, "d3", DiskFacts{Identity: "old", Format: "ext4", Label: `a"b`, Type: "SSD"})
-	require.NoError(t, run(t, s.Format, "DEVICE=/dev/disk/by-id/d3", "VOLUME_LABEL=say \"hi\""))
+	require.NoError(t, run(t, s.Format, "DEVICE=/dev/disk/by-id/d3", "MEDIA_NAME=say \"hi\""))
 	var quoted DiskFacts
 	raw3, err := os.ReadFile(filepath.Join(s.Root, "d3.json"))
 	require.NoError(t, err)
@@ -134,7 +134,7 @@ func TestFormatEmptiesTheDiskAndGivesItAFreshIdentity(t *testing.T) {
 	// A failing format still counts as a call and changes nothing.
 	before := s.Identity(t, "d1")
 	s.FailFormat(t)
-	require.Error(t, run(t, s.Format, "DEVICE=/dev/disk/by-id/d1", "VOLUME_LABEL="))
+	require.Error(t, run(t, s.Format, "DEVICE=/dev/disk/by-id/d1", "MEDIA_NAME="))
 	require.Equal(t, 4, s.FormatCalls(t))
 	require.Equal(t, before, s.Identity(t, "d1"))
 }

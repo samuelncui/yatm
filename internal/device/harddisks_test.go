@@ -119,6 +119,20 @@ func TestHardDisksIdentifyReportsTheDiskUnderItsLease(t *testing.T) {
 		Disk: &disk.Disk{Device: testDisk, CapacityBytes: 8 << 40, State: disk.Usable}, DiskKey: hardDiskKey(testDisk),
 	}, identified)
 
+	// A suggested name is the identification's, trimmed; the identity names a record when there is none,
+	// and a name the Library would refuse is no suggestion.
+	require.Equal(t, testIdentity, identified.DefaultName())
+	for suggested, want := range map[string]string{" Model SN1 ": "Model SN1", "a/b": "", "": ""} {
+		f.scripts.AddDisk(t, testDiskName, volumetest.DiskFacts{Identity: testIdentity, Format: "ext4", Type: "HDD", Name: suggested})
+		named, err := f.disks.Identify(ctx, f.leases, testDisk, nil)
+		require.NoError(t, err, suggested)
+		require.Equal(t, want, named.Name, suggested)
+		if want == "" {
+			want = testIdentity
+		}
+		require.Equal(t, want, named.DefaultName(), suggested)
+	}
+
 	// A blank disk reports an empty identity, which is not an error.
 	f.scripts.AddDisk(t, testDiskName, volumetest.DiskFacts{Type: "HDD"})
 	identified, err = f.disks.Identify(ctx, f.leases, testDisk, nil)
@@ -141,7 +155,7 @@ func TestHardDisksIdentifyReportsTheDiskUnderItsLease(t *testing.T) {
 	noInfo := NewHardDisks(f.queue, HardDiskScripts{Groups: []ScriptGroup{{Name: "ext4"}}}, t.TempDir())
 	noInfo.UseProvider(f.listed)
 	_, err = noInfo.Identify(ctx, f.leases, testDisk, nil)
-	require.ErrorContains(t, err, "scripts.volume_info")
+	require.ErrorContains(t, err, "scripts.volume.info")
 }
 
 func TestHardDisksLeaseTheCanonicalDisk(t *testing.T) {

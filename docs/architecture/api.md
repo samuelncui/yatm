@@ -10,7 +10,7 @@ methods, and [Interface contracts](contracts.md) owns the rules shared across su
 | Service | Responsibility |
 | --- | --- |
 | [LibraryService](../../entity/library_service.proto) | Tags and Library maintenance |
-| [MediaService](../../entity/media_service.proto) | Media, inventory and device discovery |
+| [MediaService](../../entity/media_service.proto) | Media, rename, inventory and device discovery |
 | [PreviewService](../../entity/preview.proto) | Existing current-content or saved-version Preview metadata and role-bound resource URLs; independent optional-helper capabilities |
 | [JobService](../../entity/job.proto) | Common catalog, get/list, delete/cancel and logs |
 | [ArchiveJobService](../../entity/job_archive.proto) | Estimate, Create, GetCreation, WriteMedia, progress, manifest pages |
@@ -139,7 +139,7 @@ the device's non-waiting lease (a busy device is an error) and identifies the lo
 kind's identification script, never mounting, ejecting or writing, and never creating Media. The reply's
 `identity` is the Tape barcode, or the Disc's or Volume's filesystem UUID; an optional request `identity`
 is a Tape's fallback when the script reports none. `profile` holds what identification reported (type,
-serial number, label), and when a record with that identity exists, `media` with its file count and
+serial number, label), `default_name` the name a new record takes when the user gives none: the identification script's suggested `name`, else the identity (for a Tape, the barcode), and when a record with that identity exists, `media` with its file count and
 last-written time. A medium with no identity, such as a disc without a filesystem UUID or a blank Hard
 disk, returns its profile with an empty identity and no Media. For a Hard disk, Inspect refuses a disk that
 is not usable, with its detail, checks it under the lease, and names in `recommended_script_group` the
@@ -154,6 +154,7 @@ write protection, or a device reason other than an optional diagnostic (unsuppor
 unimplemented) or an unloaded cartridge (no medium, not ready), which the attempt loads. The answer is
 advisory; the attempt repeats its checks under the device lease. An LTFS target is not writable
 through this answer.
+MediaService.Rename takes a Media `id` and a `name` and returns the updated Media. It trims the name, refuses an empty name or one that is not a valid path component (`InvalidArgument`), reports an unknown id as `NotFound`, and changes only the Library record's name: identity, profile and the medium stay as they are. Job target names are read from the stored name, so they follow a rename.
 Settings Get/Update stores typed Device settings without issuing hardware commands or granting
 access to an unconfigured device. Media List exposes tar profiles without the saved key; Media responses
 report its presence only through `encryption_key_saved`; existing ScanEntry storage and

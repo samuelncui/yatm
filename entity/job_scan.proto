@@ -123,6 +123,9 @@ message ScanMedia {
     // The capacity of the medium read: a Volume's from the size of its mounted filesystem, a Tape's and
     // a Disc's from identification. A record the Scan creates takes it; zero when unknown.
     int64 capacity_bytes = 4;
+    // The name a record the Scan creates takes: the identification's suggested name, else the identity.
+    // Empty for a medium that has a record.
+    string name = 5;
 }
 
 // Applies a READY Media Scan's result to the Library. The changed, likely_damaged and vanished

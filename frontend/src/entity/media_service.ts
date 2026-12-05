@@ -122,6 +122,13 @@ export interface InspectMediaResponse {
      * @generated from protobuf field: repeated yatm.v1.DiskSignature signatures = 7
      */
     signatures: DiskSignature[];
+    /**
+     * The name a new record takes when the user gives none: the identification's suggested name, else the
+     * identity.
+     *
+     * @generated from protobuf field: string default_name = 8
+     */
+    defaultName: string;
 }
 /**
  * @generated from protobuf message yatm.v1.DiskSignature
@@ -145,6 +152,31 @@ export interface DiskSignature {
      * @generated from protobuf field: string offset = 4
      */
     offset: string;
+}
+/**
+ * @generated from protobuf message yatm.v1.RenameMediaRequest
+ */
+export interface RenameMediaRequest {
+    /**
+     * @generated from protobuf field: int64 id = 1
+     */
+    id: bigint;
+    /**
+     * The Library name; surrounding whitespace is trimmed and an empty name is refused. Nothing is written to
+     * the medium.
+     *
+     * @generated from protobuf field: string name = 2
+     */
+    name: string;
+}
+/**
+ * @generated from protobuf message yatm.v1.RenameMediaResponse
+ */
+export interface RenameMediaResponse {
+    /**
+     * @generated from protobuf field: yatm.v1.Media media = 1
+     */
+    media?: Media;
 }
 /**
  * @generated from protobuf message yatm.v1.DeleteMediaRequest
@@ -1181,7 +1213,8 @@ class InspectMediaResponse$Type extends MessageType<InspectMediaResponse> {
             { no: 4, name: "last_written_at_ns", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 5, name: "profile", kind: "message", T: () => MediaProfile },
             { no: 6, name: "recommended_script_group", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 7, name: "signatures", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => DiskSignature }
+            { no: 7, name: "signatures", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => DiskSignature },
+            { no: 8, name: "default_name", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
         ]);
     }
     create(value?: PartialMessage<InspectMediaResponse>): InspectMediaResponse {
@@ -1190,6 +1223,7 @@ class InspectMediaResponse$Type extends MessageType<InspectMediaResponse> {
         message.fileCount = 0n;
         message.recommendedScriptGroup = "";
         message.signatures = [];
+        message.defaultName = "";
         if (value !== undefined)
             reflectionMergePartial<InspectMediaResponse>(this, message, value);
         return message;
@@ -1219,6 +1253,9 @@ class InspectMediaResponse$Type extends MessageType<InspectMediaResponse> {
                     break;
                 case /* repeated yatm.v1.DiskSignature signatures */ 7:
                     message.signatures.push(DiskSignature.internalBinaryRead(reader, reader.uint32(), options));
+                    break;
+                case /* string default_name */ 8:
+                    message.defaultName = reader.string();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -1253,6 +1290,9 @@ class InspectMediaResponse$Type extends MessageType<InspectMediaResponse> {
         /* repeated yatm.v1.DiskSignature signatures = 7; */
         for (let i = 0; i < message.signatures.length; i++)
             DiskSignature.internalBinaryWrite(message.signatures[i], writer.tag(7, WireType.LengthDelimited).fork(), options).join();
+        /* string default_name = 8; */
+        if (message.defaultName !== "")
+            writer.tag(8, WireType.LengthDelimited).string(message.defaultName);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -1334,6 +1374,107 @@ class DiskSignature$Type extends MessageType<DiskSignature> {
  * @generated MessageType for protobuf message yatm.v1.DiskSignature
  */
 export const DiskSignature = new DiskSignature$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class RenameMediaRequest$Type extends MessageType<RenameMediaRequest> {
+    constructor() {
+        super("yatm.v1.RenameMediaRequest", [
+            { no: 1, name: "id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 2, name: "name", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
+        ]);
+    }
+    create(value?: PartialMessage<RenameMediaRequest>): RenameMediaRequest {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.id = 0n;
+        message.name = "";
+        if (value !== undefined)
+            reflectionMergePartial<RenameMediaRequest>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: RenameMediaRequest): RenameMediaRequest {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* int64 id */ 1:
+                    message.id = reader.int64().toBigInt();
+                    break;
+                case /* string name */ 2:
+                    message.name = reader.string();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: RenameMediaRequest, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* int64 id = 1; */
+        if (message.id !== 0n)
+            writer.tag(1, WireType.Varint).int64(message.id);
+        /* string name = 2; */
+        if (message.name !== "")
+            writer.tag(2, WireType.LengthDelimited).string(message.name);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.RenameMediaRequest
+ */
+export const RenameMediaRequest = new RenameMediaRequest$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class RenameMediaResponse$Type extends MessageType<RenameMediaResponse> {
+    constructor() {
+        super("yatm.v1.RenameMediaResponse", [
+            { no: 1, name: "media", kind: "message", T: () => Media }
+        ]);
+    }
+    create(value?: PartialMessage<RenameMediaResponse>): RenameMediaResponse {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        if (value !== undefined)
+            reflectionMergePartial<RenameMediaResponse>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: RenameMediaResponse): RenameMediaResponse {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* yatm.v1.Media media */ 1:
+                    message.media = Media.internalBinaryRead(reader, reader.uint32(), options, message.media);
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: RenameMediaResponse, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* yatm.v1.Media media = 1; */
+        if (message.media)
+            Media.internalBinaryWrite(message.media, writer.tag(1, WireType.LengthDelimited).fork(), options).join();
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.RenameMediaResponse
+ */
+export const RenameMediaResponse = new RenameMediaResponse$Type();
 // @generated message type with reflection information, may provide speed optimized methods
 class DeleteMediaRequest$Type extends MessageType<DeleteMediaRequest> {
     constructor() {
@@ -2910,6 +3051,7 @@ export const TapeDeviceReport = new TapeDeviceReport$Type();
 export const MediaService = new ServiceType("yatm.v1.MediaService", [
     { name: "List", options: {}, I: ListMediaRequest, O: ListMediaResponse },
     { name: "Inspect", options: {}, I: InspectMediaRequest, O: InspectMediaResponse },
+    { name: "Rename", options: {}, I: RenameMediaRequest, O: RenameMediaResponse },
     { name: "Delete", options: {}, I: DeleteMediaRequest, O: DeleteMediaResponse },
     { name: "ListPositions", options: {}, I: ListMediaPositionsRequest, O: ListMediaPositionsResponse },
     { name: "ListDevices", options: {}, I: ListDevicesRequest, O: ListDevicesResponse },

@@ -12,6 +12,8 @@ import type { ListMediaPositionsResponse } from "./media_service";
 import type { ListMediaPositionsRequest } from "./media_service";
 import type { DeleteMediaResponse } from "./media_service";
 import type { DeleteMediaRequest } from "./media_service";
+import type { RenameMediaResponse } from "./media_service";
+import type { RenameMediaRequest } from "./media_service";
 import type { InspectMediaResponse } from "./media_service";
 import type { InspectMediaRequest } from "./media_service";
 import { stackIntercept } from "@protobuf-ts/runtime-rpc";
@@ -31,6 +33,10 @@ export interface IMediaServiceClient {
      * @generated from protobuf rpc: Inspect
      */
     inspect(input: InspectMediaRequest, options?: RpcOptions): UnaryCall<InspectMediaRequest, InspectMediaResponse>;
+    /**
+     * @generated from protobuf rpc: Rename
+     */
+    rename(input: RenameMediaRequest, options?: RpcOptions): UnaryCall<RenameMediaRequest, RenameMediaResponse>;
     /**
      * @generated from protobuf rpc: Delete
      */
@@ -72,31 +78,38 @@ export class MediaServiceClient implements IMediaServiceClient, ServiceInfo {
         return stackIntercept<InspectMediaRequest, InspectMediaResponse>("unary", this._transport, method, opt, input);
     }
     /**
+     * @generated from protobuf rpc: Rename
+     */
+    rename(input: RenameMediaRequest, options?: RpcOptions): UnaryCall<RenameMediaRequest, RenameMediaResponse> {
+        const method = this.methods[2], opt = this._transport.mergeOptions(options);
+        return stackIntercept<RenameMediaRequest, RenameMediaResponse>("unary", this._transport, method, opt, input);
+    }
+    /**
      * @generated from protobuf rpc: Delete
      */
     delete(input: DeleteMediaRequest, options?: RpcOptions): UnaryCall<DeleteMediaRequest, DeleteMediaResponse> {
-        const method = this.methods[2], opt = this._transport.mergeOptions(options);
+        const method = this.methods[3], opt = this._transport.mergeOptions(options);
         return stackIntercept<DeleteMediaRequest, DeleteMediaResponse>("unary", this._transport, method, opt, input);
     }
     /**
      * @generated from protobuf rpc: ListPositions
      */
     listPositions(input: ListMediaPositionsRequest, options?: RpcOptions): UnaryCall<ListMediaPositionsRequest, ListMediaPositionsResponse> {
-        const method = this.methods[3], opt = this._transport.mergeOptions(options);
+        const method = this.methods[4], opt = this._transport.mergeOptions(options);
         return stackIntercept<ListMediaPositionsRequest, ListMediaPositionsResponse>("unary", this._transport, method, opt, input);
     }
     /**
      * @generated from protobuf rpc: ListDevices
      */
     listDevices(input: ListDevicesRequest, options?: RpcOptions): UnaryCall<ListDevicesRequest, ListDevicesResponse> {
-        const method = this.methods[4], opt = this._transport.mergeOptions(options);
+        const method = this.methods[5], opt = this._transport.mergeOptions(options);
         return stackIntercept<ListDevicesRequest, ListDevicesResponse>("unary", this._transport, method, opt, input);
     }
     /**
      * @generated from protobuf rpc: InspectDevice
      */
     inspectDevice(input: InspectDeviceRequest, options?: RpcOptions): UnaryCall<InspectDeviceRequest, InspectDeviceResponse> {
-        const method = this.methods[5], opt = this._transport.mergeOptions(options);
+        const method = this.methods[6], opt = this._transport.mergeOptions(options);
         return stackIntercept<InspectDeviceRequest, InspectDeviceResponse>("unary", this._transport, method, opt, input);
     }
 }

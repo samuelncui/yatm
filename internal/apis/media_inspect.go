@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/samuelncui/yatm/entity"
+	discmedia "github.com/samuelncui/yatm/internal/device/disc"
 	"github.com/samuelncui/yatm/internal/executor"
 )
 
@@ -46,8 +47,18 @@ func (s *mediaService) Inspect(ctx context.Context, req *entity.InspectMediaRequ
 	}
 	kind := req.Kind
 
-	// Return physical identity even when the Media has not been registered in the Library.
-	reply := &entity.InspectMediaResponse{Identity: identity, Profile: profile, RecommendedScriptGroup: recommended, Signatures: listed}
+	// Return physical identity even when the Media has not been registered in the Library. default_name
+	// is the identification script's suggested name, else the resolved identity (a Tape's identity
+	// falls back to the barcode given to check it, above).
+	// A Disc's name is also its burned volume label, so a suggestion that is no valid label is none.
+	defaultName := identified.Name
+	if kind == entity.MediaKind_MEDIA_KIND_DISC && discmedia.ValidateLabel(defaultName) != nil {
+		defaultName = ""
+	}
+	if defaultName == "" {
+		defaultName = identity
+	}
+	reply := &entity.InspectMediaResponse{Identity: identity, Profile: profile, RecommendedScriptGroup: recommended, Signatures: listed, DefaultName: defaultName}
 	if identity == "" {
 		return reply, nil
 	}

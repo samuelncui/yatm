@@ -280,7 +280,7 @@ export interface ArchiveMediaTarget {
      */
     identity: string;
     /**
-     * A new record's name; blank takes the identity. A Disc's name is its label.
+     * A new record's name; blank takes the identification script's valid suggested name, else the kind's default (a Tape's barcode; a Disc's or Volume's identity). A Disc's name is its label.
      *
      * @generated from protobuf field: string name = 5
      */

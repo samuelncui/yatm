@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -110,6 +111,57 @@ func TestDiscScanReadsItsDeviceAndAppliesTheResult(t *testing.T) {
 	applied := applyScanJob(t, exe, id, &entity.ApplyScanJobRequest{})
 	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, applied.Status, applied.Error)
 	require.ElementsMatch(t, []string{"a.txt", "sub/b.txt"}, discPositionPaths(t, exe, media.ID))
+}
+
+// setupDiscScanSuggesting is setupDiscScan for an unrecorded Disc whose disc_info stand-in suggests name.
+func setupDiscScanSuggesting(t *testing.T, name string) (*executor.Executor, string) {
+	t.Helper()
+	root := t.TempDir()
+	db, err := resource.OpenSQLite(filepath.Join(root, "executor.db"))
+	require.NoError(t, err)
+	libraryDB, err := resource.OpenSQLite(filepath.Join(root, "library.db"))
+	require.NoError(t, err)
+	settings := testSettings(t, libraryDB)
+	lib := library.NewWithSettings(libraryDB, settings.LibraryReader)
+	require.NoError(t, lib.AutoMigrate())
+	require.NoError(t, settings.AutoMigrate())
+
+	t.Setenv("TMPDIR", t.TempDir())
+	device := disctest.WriteDiscSuggesting(t, discIdentity, "PHOTOS", name)
+	mount := filepath.Join(root, "disc_mount")
+	require.NoError(t, os.WriteFile(mount, []byte("#!/bin/sh\nset -eu\nmkdir -p \"$MOUNT_POINT/sub\"\nprintf one > \"$MOUNT_POINT/a.txt\"\nprintf two > \"$MOUNT_POINT/sub/b.txt\"\n"), 0o755))
+	umount := filepath.Join(root, "disc_umount")
+	require.NoError(t, os.WriteFile(umount, []byte("#!/bin/sh\nset -eu\nrm -rf \"$MOUNT_POINT\"/*\n"), 0o755))
+	exe := executor.NewWithCatalog(db, db, lib, settings, nil, []string{device}, executor.Paths{Work: filepath.Join(root, "work")},
+		executor.Scripts{Discs: devicepkg.DiscScripts{Info: disctest.DiscInfo(t), Mount: mount, Umount: umount}}, nil)
+	require.NoError(t, exe.AutoMigrate())
+	return exe, device
+}
+
+func TestDiscScanNamesANewRecordAfterTheSuggestedNameOrTheIdentity(t *testing.T) {
+	// The record a Scan creates takes the name disc_info suggested, else the identity.
+	ctx := context.Background()
+	for _, test := range []struct {
+		name      string
+		suggested string
+		wantName  func(identity string) string
+	}{
+		{name: "a suggested name", suggested: "Family Photos 2024", wantName: func(string) string { return "Family Photos 2024" }},
+		{name: "a suggested name that is no valid label", suggested: strings.Repeat("x", 33), wantName: func(identity string) string { return identity }},
+		{name: "no suggested name", wantName: func(identity string) string { return identity }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			exe, device := setupDiscScanSuggesting(t, test.suggested)
+			id := createDiscScan(t, exe, device)
+			waitScanStatus(t, exe, id, entity.JobStatus_JOB_STATUS_READY)
+			applied := applyScanJob(t, exe, id, &entity.ApplyScanJobRequest{})
+			require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, applied.Status, applied.Error)
+			stored, err := exe.Lib().GetMediaByIdentity(ctx, entity.MediaKind_MEDIA_KIND_DISC, discIdentity)
+			require.NoError(t, err)
+			require.NotNil(t, stored)
+			require.Equal(t, test.wantName(discIdentity), stored.Name)
+		})
+	}
 }
 
 func TestDiscScanAddsADiscWithoutALibraryRecord(t *testing.T) {

@@ -131,13 +131,18 @@ func AdmitTapeWrite(target *entity.ArchiveMediaTarget, stored *Descriptor) (*ent
 	return resolved, nil
 }
 
-// newTapeName is the name a FORMAT gives its new Tape: the requested name, or the barcode when it
-// is empty.
-func newTapeName(name, barcode string) string {
-	if name != "" {
+// newTapeName is the name a FORMAT gives its new Tape: the requested name, else the readinfo script's
+// suggested name, else the barcode. identified's own identity does not stand in for the barcode: a
+// FORMAT accepts a cartridge whose readinfo reports no identity.
+func newTapeName(name string, identified *device.Identification, barcode string) string {
+	switch {
+	case name != "":
 		return name
+	case identified.Name != "":
+		return identified.Name
+	default:
+		return barcode
 	}
-	return barcode
 }
 
 // newTapeDescriptor is the Media a FORMAT creates for its resolved target: the format's profile with
@@ -145,7 +150,7 @@ func newTapeName(name, barcode string) string {
 // the retained key when it already exists.
 func newTapeDescriptor(target *entity.ArchiveMediaTarget, identified *device.Identification, format *entity.TarFormat, encryption string) *Descriptor {
 	return &Descriptor{
-		Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: target.GetIdentity(), Name: newTapeName(target.GetName(), target.GetIdentity()),
+		Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: target.GetIdentity(), Name: newTapeName(target.GetName(), identified, target.GetIdentity()),
 		Profile:    identified.Describe(entity.NewTapeProfile(format, encryption)),
 		CreateTime: time.Now(), CapacityBytes: identified.Capacity(),
 	}

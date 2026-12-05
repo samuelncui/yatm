@@ -3,6 +3,8 @@ package executortest
 
 import (
 	"context"
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -71,6 +73,22 @@ func (v *Volumes) Add(t testing.TB, name string, sequentialWrite bool) (device, 
 	v.byID[identity] = [2]string{device, dir}
 	v.disks = append(v.disks, disk.Disk{Device: device, CapacityBytes: 8 << 40, State: disk.Usable})
 	return device, identity, dir
+}
+
+// Suggest makes the info stand-in of the disk name report name as the Volume name it suggests.
+func (v *Volumes) Suggest(t testing.TB, name, suggested string) {
+	t.Helper()
+	path := filepath.Join(v.Scripts.Root, name+".json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var facts volumetest.DiskFacts
+	if err := json.Unmarshal(data, &facts); err != nil {
+		t.Fatal(err)
+	}
+	facts.Name = suggested
+	v.Scripts.AddDisk(t, name, facts)
 }
 
 // AddBlank attaches a usable disk with no filesystem, which a FORMAT may erase. It returns the device.

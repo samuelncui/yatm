@@ -69,6 +69,25 @@ func TestNewTapeDescriptorNamesTheTapeAfterItsBarcodeWithoutAName(t *testing.T) 
 	require.Equal(t, entity.TapeFormatTarPAXV1, created.Profile.GetTape().FormatName())
 }
 
+func TestNewTapeDescriptorPrefersTheGivenNameThenReadinfosSuggestionThenTheBarcode(t *testing.T) {
+	target := &entity.ArchiveMediaTarget{Identity: "ABC001"}
+
+	// readinfo suggested a name: it wins over the barcode.
+	suggested := &device.Identification{Name: "LTO-8 SN 12345"}
+	created := newTapeDescriptor(target, suggested, nil, "")
+	require.Equal(t, "LTO-8 SN 12345", created.Name)
+
+	// A given name wins over readinfo's suggestion.
+	target.Name = "Chosen"
+	created = newTapeDescriptor(target, suggested, nil, "")
+	require.Equal(t, "Chosen", created.Name)
+
+	// No suggestion and no given name falls back to the barcode.
+	target.Name = ""
+	created = newTapeDescriptor(target, &device.Identification{}, nil, "")
+	require.Equal(t, "ABC001", created.Name)
+}
+
 func TestPreparedReadSettlesThePublishedRecord(t *testing.T) {
 	var published *entity.TapePreparedRead
 	var settledAt int64

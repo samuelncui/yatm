@@ -29,6 +29,7 @@ var statusCodes = []struct {
 	{library.ErrFileNotFound, codes.NotFound},
 	{library.ErrInvalidDirectory, codes.InvalidArgument},
 	{library.ErrNotDirectory, codes.InvalidArgument},
+	{library.ErrInvalidMediaName, codes.InvalidArgument},
 	{executor.ErrJobNotFound, codes.NotFound},
 	{executor.ErrInvalidRequest, codes.InvalidArgument},
 	{devicepkg.ErrInvalidInput, codes.InvalidArgument},

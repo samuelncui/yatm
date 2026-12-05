@@ -82,7 +82,7 @@ A Tape FORMAT target carries concrete values: `ArchiveMediaTarget.profile` names
 or `tar`), and a tar FORMAT requires both `record_mode` and `record_bytes` in `profile.tape.tar` (the saved Device
 setting `tar_format` is the same `TarFormat`). `profile.tape.encryption_key` stays empty: FORMAT generates the key.
 The server fills in nothing and reads no Device settings to resolve the values; a missing value is a field error.
-A blank `name` is the one value a FORMAT may leave out: the new Tape is named after its barcode.
+A blank `name` is the one value a FORMAT may leave out: the new Tape is named by the given name, else the identification script's valid suggested name, else its barcode.
 The submitter chooses the values: the web form and the CLI copy the selected device's saved
 format and tar record policy, or the built-in tar format with variable records of 512 KiB
 (524288 bytes) when none is saved, and the user may change them. Native record and transport limits remain mandatory: an incompatible
@@ -91,7 +91,7 @@ LTFS FORMAT requires a drive not known to
 lack LTO-5 or later densities ([Tape](tape.md#tape)). Unsupported record
 choices and controls are field errors. Tar writes always turn
 [drive compression off](tape.md#drive-compression); APPEND enforces the immutable record policy after
-validating its physical tail. Read preparation leaves compression controls untouched. The existing `Scripts.Encrypt` adapter owns encryption setup
+validating its physical tail. Read preparation leaves compression controls untouched. The configured `scripts.tape.encrypt` adapter owns encryption setup
 for tar and LTFS. FORMAT generates the existing key representation; APPEND/read uses the saved
 Media key through a temporary 0600 file. Native encryption modes are diagnostics, not new write options or key-presence evidence. No extra persistent key copy is made.
 
@@ -130,8 +130,7 @@ medium and `device` is a Tape or Disc device, or a Hard disk's `/dev/disk/by-id`
 | Volume | FORMAT, APPEND | APPEND: optional filesystem UUID the disk must report; FORMAT: empty | `profile`, `read_back` |
 | Disc | FORMAT (always a new burn) | empty | `profile`, `script_group`; `read_back` is required |
 
-A Volume FORMAT erases the whole Hard disk and gives it a new filesystem; its `name` is the new record's name (the identity when blank) and the device-name confirmation is client-side only. An APPEND to a Volume without a Library record creates the record when the write publishes, named by `name`
-or by the filesystem identity. `script_group` names the Script group that mounts a Hard disk; empty takes the group
+A Volume FORMAT erases the whole Hard disk and gives it a new filesystem; its `name` is the new record's name (the given name, else the identification script's valid suggested name, else the identity) and the device-name confirmation is client-side only. An APPEND to a Volume without a Library record creates the record when the write publishes, named by the given `name`, else the identification script's valid suggested name, else the filesystem identity. `script_group` names the Script group that mounts a Hard disk; empty takes the group
 recommended for the disk's type, else the only configured group. A Media Scan of a Hard disk stores its `ReadMediaTarget` in
 `ScanJobSpec.target`. Shape errors are request errors that start no attempt: a refused field or mode, an invalid Tape barcode, format, tar record field or key, a non-Tape profile, an invalid name or label and an incomplete compression choice. Whatever depends on the device or a stored record, such as an APPEND profile equal to the stored one or a disk that differs from the expected identity, fails the attempt and returns the Job for another Media choice.
 

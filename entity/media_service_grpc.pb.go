@@ -21,6 +21,7 @@ const _ = grpc.SupportPackageIsVersion7
 const (
 	MediaService_List_FullMethodName          = "/yatm.v1.MediaService/List"
 	MediaService_Inspect_FullMethodName       = "/yatm.v1.MediaService/Inspect"
+	MediaService_Rename_FullMethodName        = "/yatm.v1.MediaService/Rename"
 	MediaService_Delete_FullMethodName        = "/yatm.v1.MediaService/Delete"
 	MediaService_ListPositions_FullMethodName = "/yatm.v1.MediaService/ListPositions"
 	MediaService_ListDevices_FullMethodName   = "/yatm.v1.MediaService/ListDevices"
@@ -33,6 +34,7 @@ const (
 type MediaServiceClient interface {
 	List(ctx context.Context, in *ListMediaRequest, opts ...grpc.CallOption) (*ListMediaResponse, error)
 	Inspect(ctx context.Context, in *InspectMediaRequest, opts ...grpc.CallOption) (*InspectMediaResponse, error)
+	Rename(ctx context.Context, in *RenameMediaRequest, opts ...grpc.CallOption) (*RenameMediaResponse, error)
 	Delete(ctx context.Context, in *DeleteMediaRequest, opts ...grpc.CallOption) (*DeleteMediaResponse, error)
 	ListPositions(ctx context.Context, in *ListMediaPositionsRequest, opts ...grpc.CallOption) (*ListMediaPositionsResponse, error)
 	ListDevices(ctx context.Context, in *ListDevicesRequest, opts ...grpc.CallOption) (*ListDevicesResponse, error)
@@ -59,6 +61,15 @@ func (c *mediaServiceClient) List(ctx context.Context, in *ListMediaRequest, opt
 func (c *mediaServiceClient) Inspect(ctx context.Context, in *InspectMediaRequest, opts ...grpc.CallOption) (*InspectMediaResponse, error) {
 	out := new(InspectMediaResponse)
 	err := c.cc.Invoke(ctx, MediaService_Inspect_FullMethodName, in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *mediaServiceClient) Rename(ctx context.Context, in *RenameMediaRequest, opts ...grpc.CallOption) (*RenameMediaResponse, error) {
+	out := new(RenameMediaResponse)
+	err := c.cc.Invoke(ctx, MediaService_Rename_FullMethodName, in, out, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -107,6 +118,7 @@ func (c *mediaServiceClient) InspectDevice(ctx context.Context, in *InspectDevic
 type MediaServiceServer interface {
 	List(context.Context, *ListMediaRequest) (*ListMediaResponse, error)
 	Inspect(context.Context, *InspectMediaRequest) (*InspectMediaResponse, error)
+	Rename(context.Context, *RenameMediaRequest) (*RenameMediaResponse, error)
 	Delete(context.Context, *DeleteMediaRequest) (*DeleteMediaResponse, error)
 	ListPositions(context.Context, *ListMediaPositionsRequest) (*ListMediaPositionsResponse, error)
 	ListDevices(context.Context, *ListDevicesRequest) (*ListDevicesResponse, error)
@@ -123,6 +135,9 @@ func (UnimplementedMediaServiceServer) List(context.Context, *ListMediaRequest) 
 }
 func (UnimplementedMediaServiceServer) Inspect(context.Context, *InspectMediaRequest) (*InspectMediaResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Inspect not implemented")
+}
+func (UnimplementedMediaServiceServer) Rename(context.Context, *RenameMediaRequest) (*RenameMediaResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method Rename not implemented")
 }
 func (UnimplementedMediaServiceServer) Delete(context.Context, *DeleteMediaRequest) (*DeleteMediaResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Delete not implemented")
@@ -181,6 +196,24 @@ func _MediaService_Inspect_Handler(srv interface{}, ctx context.Context, dec fun
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(MediaServiceServer).Inspect(ctx, req.(*InspectMediaRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MediaService_Rename_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RenameMediaRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MediaServiceServer).Rename(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MediaService_Rename_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MediaServiceServer).Rename(ctx, req.(*RenameMediaRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -271,6 +304,10 @@ var MediaService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Inspect",
 			Handler:    _MediaService_Inspect_Handler,
+		},
+		{
+			MethodName: "Rename",
+			Handler:    _MediaService_Rename_Handler,
 		},
 		{
 			MethodName: "Delete",

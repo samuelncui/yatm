@@ -215,7 +215,7 @@ func (t *Tapes) Identify(ctx context.Context, _ *Leases, device string, logger *
 
 func (t *Tapes) identify(ctx context.Context, device string, logger *logrus.Logger) (*Identification, error) {
 	if t.scripts.ReadInfo == "" {
-		return nil, fmt.Errorf("the Tape device-information script is not configured (scripts.read_info); it identifies every LTFS and tar Tape")
+		return nil, fmt.Errorf("the Tape device-information script is not configured (scripts.tape.info); it identifies every LTFS and tar Tape")
 	}
 	report, err := runIdentification(ctx, logger, t.work, t.scripts.ReadInfo, "tape", device)
 	if err != nil {

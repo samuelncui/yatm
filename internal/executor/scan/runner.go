@@ -24,6 +24,9 @@ func targetName(ctx context.Context, exe *executor.Executor, bundle *gorm.DB) st
 		if stored, err := exe.Lib().GetMedia(ctx, media.MediaId); media.MediaId > 0 && err == nil {
 			return stored.Name
 		}
+		if media.Name != "" {
+			return media.Name
+		}
 		return media.Identity
 	}
 	if device := deviceName(config.Spec); device != "" {

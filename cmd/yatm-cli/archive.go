@@ -30,7 +30,7 @@ type archiveFilesCommand struct {
 type volumeWriteOptions struct {
 	Device      string `long:"device" required:"yes" value-name:"DISK" description:"Hard disk, as its /dev/disk/by-id path in the device listing"`
 	ScriptGroup string `long:"script-group" description:"Script group that mounts the disk; omitted, the group recommended for the disk's type or the only configured group. FORMAT needs a group that can format"`
-	Name        string `long:"name" description:"Name of the Volume's new Library record; empty uses its identity"`
+	Name        string `long:"name" description:"Name of the Volume's new Library record; empty uses the identification script's valid suggested name, else its identity"`
 }
 
 type archiveWriteVolumeAppendCommand struct {
@@ -53,7 +53,7 @@ type archiveWriteDiscCommand struct {
 	runtime *runtime
 	compressionWriteOptions
 	Device     string     `long:"device" required:"yes" description:"Server-side Disc device holding a blank disc"`
-	Name       string     `long:"name" description:"Name of the new Disc; empty names it after its identity"`
+	Name       string     `long:"name" description:"Name of the new Disc; empty uses the identification script's valid suggested label, else its identity"`
 	ReadBack   bool       `long:"read-back" description:"Read every burned file back before the Disc is created; with neither flag, the device's setting or on"`
 	NoReadBack bool       `long:"no-read-back" description:"Create the Disc without reading the burned files back; with neither flag, the device's setting or on"`
 	Args       fileIDArgs `positional-args:"yes"`
@@ -74,7 +74,7 @@ type archiveWriteTapeFormatCommand struct {
 	compressionWriteOptions
 	Device        string     `long:"device" required:"yes" description:"Server-side Tape device"`
 	Barcode       string     `long:"barcode" required:"yes" description:"Tape barcode; supplied when the cartridge memory barcode is empty"`
-	Name          string     `long:"name" description:"Library display name; empty uses the barcode"`
+	Name          string     `long:"name" description:"Library display name; empty uses the identification script's valid suggested name, else the barcode"`
 	ConfirmFormat string     `long:"confirm-format" required:"yes" value-name:"BARCODE" description:"Exact Tape barcode confirmation"`
 	Args          fileIDArgs `positional-args:"yes"`
 }

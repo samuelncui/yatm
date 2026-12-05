@@ -9,6 +9,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	devicepkg "github.com/samuelncui/yatm/internal/device"
+	discmedia "github.com/samuelncui/yatm/internal/device/disc"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
@@ -34,9 +35,13 @@ func (r *runner) recordMediaScan(ctx context.Context, config *Config, scope *Sco
 	// The line is built from what the Scan established, and a Scan that failed early has less.
 	ctx = context.WithoutCancel(ctx)
 	target := config.Spec.GetTarget()
+	name := config.Media.GetName()
+	if name == "" {
+		name = config.Media.GetIdentity()
+	}
 	record := executor.MediaRecord{
 		Operation: "scan", Kind: target.GetKind(), Device: target.GetDevice(),
-		Identity: config.Media.GetIdentity(), Name: config.Media.GetIdentity(), MediaID: config.Media.GetMediaId(),
+		Identity: config.Media.GetIdentity(), Name: name, MediaID: config.Media.GetMediaId(),
 		Skipped: int64(len(scope.Skipped)), Err: *returnErr,
 	}
 	if record.MediaID > 0 {
@@ -86,6 +91,13 @@ func (r *runner) identify(ctx context.Context, config *Config) (*entity.ReadMedi
 		}
 	} else if media.Profile, err = r.exe.DescribeUnrecordedMedia(kind, identified, target.GetProfile()); err != nil {
 		return nil, "", nil, fmt.Errorf("Media %q has no Library record; %w", identity, err)
+	} else {
+		media.Name = identified.DefaultName()
+		// A Disc's name is its volume label, so a suggestion that is no valid label is none.
+		if kind == entity.MediaKind_MEDIA_KIND_DISC && discmedia.ValidateLabel(media.Name) != nil {
+			media.Name = identified.Identity
+		}
+		name = media.Name
 	}
 	if err := r.db.WithContext(ctx).Model(config).Update("media", media).Error; err != nil {
 		return nil, "", nil, err

@@ -29,6 +29,7 @@ type stubService struct {
 	entity.UnimplementedLibraryServiceServer
 	mediaList     func(context.Context, *entity.ListMediaRequest) (*entity.ListMediaResponse, error)
 	mediaInspect  func(context.Context, *entity.InspectMediaRequest) (*entity.InspectMediaResponse, error)
+	mediaRename   func(context.Context, *entity.RenameMediaRequest) (*entity.RenameMediaResponse, error)
 	mediaDelete   func(context.Context, *entity.DeleteMediaRequest) (*entity.DeleteMediaResponse, error)
 	deviceList    func(context.Context, *entity.ListDevicesRequest) (*entity.ListDevicesResponse, error)
 	deviceInspect func(context.Context, *entity.InspectDeviceRequest) (*entity.InspectDeviceResponse, error)
@@ -53,6 +54,16 @@ func (s *stubService) Inspect(
 		return s.mediaInspect(ctx, request)
 	}
 	return &entity.InspectMediaResponse{}, nil
+}
+
+func (s *stubService) Rename(
+	ctx context.Context,
+	request *entity.RenameMediaRequest,
+) (*entity.RenameMediaResponse, error) {
+	if s.mediaRename != nil {
+		return s.mediaRename(ctx, request)
+	}
+	return &entity.RenameMediaResponse{}, nil
 }
 
 func (s *stubService) Delete(

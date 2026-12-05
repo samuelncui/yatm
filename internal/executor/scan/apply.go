@@ -123,9 +123,9 @@ func (r *runner) apply(ctx context.Context, req *entity.ApplyScanJobRequest) (re
 	media := config.Media
 	setAside := 0
 	if media.MediaId == 0 {
-		// The new record is named after its identity and keeps the key a Tape was read with.
+		// The new record takes the name the Scan settled and keeps the key a Tape was read with.
 		stored, err := r.exe.Lib().CommitMedia(context.WithoutCancel(ctx), &library.Media{
-			Kind: media.Profile.MediaKind(), Identity: media.Identity, Name: media.Identity, Profile: media.Profile,
+			Kind: media.Profile.MediaKind(), Identity: media.Identity, Name: media.Name, Profile: media.Profile,
 			CapacityBytes: media.CapacityBytes,
 		}, r.newMediaFiles)
 		if err != nil {
