@@ -3,13 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-// These linked operator attachments are installed under the template directory.
-const attachments = {
-  "config.example.yaml": "templates/config.example.yaml",
-  "scripts/mount": "templates/scripts/mount",
-  "scripts/readinfo": "templates/scripts/readinfo",
-  "scripts/umount": "templates/scripts/umount",
-};
+// The configuration example and the bundled scripts linked from guides are installed under the template
+// directory, the scripts with the layout of scripts/.
+function attachment(relative) {
+  if (relative === "config.example.yaml") return "templates/config.example.yaml";
+  return relative.startsWith("scripts/") ? `templates/${relative}` : undefined;
+}
 
 export function packageDocument(text, document, sourceRoot, packageRoot, version) {
   return text.replace(/\]\(([^\s)]+)([^)]*)\)/g, (match, href, suffix) => {
@@ -17,9 +16,9 @@ export function packageDocument(text, document, sourceRoot, packageRoot, version
     const [filename, fragment] = href.split("#", 2);
     const relative = path.normalize(path.join(path.dirname(document), decodeURIComponent(filename)));
     if (fs.existsSync(path.join(packageRoot, relative))) return match;
-    const attachment = attachments[relative.split(path.sep).join("/")];
-    if (attachment && fs.existsSync(path.join(packageRoot, attachment))) {
-      const href = path.relative(path.dirname(document), attachment).split(path.sep).join("/");
+    const installed = attachment(relative.split(path.sep).join("/"));
+    if (installed && fs.existsSync(path.join(packageRoot, installed))) {
+      const href = path.relative(path.dirname(document), installed).split(path.sep).join("/");
       return `](${href}${fragment ? `#${fragment}` : ""}${suffix})`;
     }
     const source = path.join(sourceRoot, relative);

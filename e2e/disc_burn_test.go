@@ -47,8 +47,7 @@ disc_info)
 disc_burn)
 	[ ! -s "$DEVICE" ]
 	[ ! -e "$work/fail-burn" ]
-	uuid=$(printf '%%s' "$VOLUME_UUID" | sed 's/^\(....\)\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)$/\1-\2-\3-\4-\5-\6-\7/')
-	printf 'TYPE=iso9660\nUUID=%%s\nLABEL=%%s\n' "$uuid" "$VOLUME_ID" > "$DEVICE"
+	printf 'TYPE=iso9660\nUUID=%%s\nLABEL=%%s\n' "$MEDIA_IDENTITY" "$MEDIA_NAME" > "$DEVICE"
 	tree="$(readlink -f "$DEVICE").tree"
 	rm -rf "$tree"
 	mkdir "$tree"
@@ -95,8 +94,7 @@ func TestDiscBurningWithStubScripts(t *testing.T) {
 
 	conn, root := startBinaryInstallationWith(t, func(conf *config.Config) {
 		conf.DiscDevices = []string{device}
-		conf.Scripts.DiscInfo, conf.Scripts.DiscBurn = scripts["disc_info"], scripts["disc_burn"]
-		conf.Scripts.DiscMount, conf.Scripts.DiscUmount = scripts["disc_mount"], scripts["disc_umount"]
+		conf.Scripts.Disc = config.DiscScripts{Info: scripts["disc_info"], Burn: scripts["disc_burn"], Mount: scripts["disc_mount"], Umount: scripts["disc_umount"]}
 	})
 	contents := map[string][]byte{}
 	for _, name := range []string{"one.bin", "two.bin", "three.bin"} {
@@ -224,15 +222,14 @@ func TestDiscBurningWithXorriso(t *testing.T) {
 	withLoop := os.Getenv("YATM_E2E_DISC_LOOP") == "1" && runtime.GOOS == "linux" && os.Geteuid() == 0
 	scripts := map[string]string{}
 	for _, name := range []string{"disc_info", "disc_burn", "disc_mount", "disc_umount"} {
-		content, err := os.ReadFile(filepath.Join("..", "scripts", name))
+		content, err := os.ReadFile(filepath.Join("..", "scripts", "disc", strings.TrimPrefix(name, "disc_")))
 		require.NoError(t, err)
 		scripts[name] = filepath.Join(work, name)
 		require.NoError(t, os.WriteFile(scripts[name], content, 0o755))
 	}
 	conn, root := startBinaryInstallationWith(t, func(conf *config.Config) {
 		conf.DiscDevices = devices
-		conf.Scripts.DiscInfo, conf.Scripts.DiscBurn = scripts["disc_info"], scripts["disc_burn"]
-		conf.Scripts.DiscMount, conf.Scripts.DiscUmount = scripts["disc_mount"], scripts["disc_umount"]
+		conf.Scripts.Disc = config.DiscScripts{Info: scripts["disc_info"], Burn: scripts["disc_burn"], Mount: scripts["disc_mount"], Umount: scripts["disc_umount"]}
 	})
 
 	// Rock Ridge keeps names that plain ISO 9660 and Joliet cannot hold.

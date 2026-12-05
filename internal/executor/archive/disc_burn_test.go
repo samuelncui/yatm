@@ -70,8 +70,7 @@ if [ -e "$work/flip-byte" ]; then
 	file=$(find "$tree" -name '*.yatm.zst' | head -n 1)
 	printf '\377' | dd of="$file" bs=1 seek=40 count=1 conv=notrunc 2>/dev/null
 fi
-uuid=$(printf '%%s' "$VOLUME_UUID" | sed 's/^\(....\)\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)$/\1-\2-\3-\4-\5-\6-\7/')
-printf 'TYPE=iso9660\nUUID=%%s\nLABEL=%%s\n' "$uuid" "$VOLUME_ID" > "$DEVICE"`, work)),
+printf 'TYPE=iso9660\nUUID=%%s\nLABEL=%%s\n' "$MEDIA_IDENTITY" "$MEDIA_NAME" > "$DEVICE"`, work)),
 		Mount:  writeTestScript(t, "disc_mount", `cp -Rp "$DEVICE.tree"/. "$MOUNT_POINT"/`),
 		Umount: writeTestScript(t, "disc_umount", `rm -rf "$MOUNT_POINT"/*`),
 	}}

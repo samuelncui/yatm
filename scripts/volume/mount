@@ -1,10 +1,10 @@
 #!/bin/sh
-# Mount a hard disk read-write for YATM. YATM passes DEVICE (the whole disk), MOUNT_POINT and VOLUME_FS
-# and trusts the exit code. The filesystem is on the disk, or on its only partition, as volume_info reads it.
+# Mount a hard disk read-write for YATM. YATM passes DEVICE (the whole disk), MOUNT_POINT and MEDIA_FORMAT
+# and trusts the exit code. The filesystem is on the disk, or on its only partition, as the Volume info script reads it.
 set -eu
 
 # The device holding the filesystem: the disk, or its only partition when the disk has no filesystem
-# signature or carries a partition table, as volume_info reads it.
+# signature or carries a partition table, as the Volume info script reads it.
 source=$(readlink -f -- "${DEVICE}")
 facts=$(blkid -p -o export "${source}" 2>/dev/null || true)
 if printf '%s\n' "${facts}" | grep -q '^PTTYPE=' || ! printf '%s\n' "${facts}" | grep -q '^TYPE='; then
@@ -28,7 +28,7 @@ fi
 
 # The source device's number, taken before mounting so a wrong DEVICE leaves nothing mounted.
 expected=$(mountpoint -x "${source}")
-mount -t "${VOLUME_FS}" -o rw,nodev,nosuid,noexec "${source}" "${MOUNT_POINT}"
+mount -t "${MEDIA_FORMAT}" -o rw,nodev,nosuid,noexec "${source}" "${MOUNT_POINT}"
 
 # Verify the mount itself: the expected device (by device number, since findmnt and the configured path
 # may name one device differently; btrfs reports an anonymous number in MAJ:MIN, so the number comes from
@@ -38,7 +38,7 @@ device=$(mountpoint -x "${mounted%%\[*}" 2>/dev/null | tr -d ' ' || true)
 fstype=$(findmnt -n -o FSTYPE --mountpoint "${MOUNT_POINT}" || true)
 options=$(findmnt -n -o OPTIONS --mountpoint "${MOUNT_POINT}" || true)
 case ",${options}," in *,rw,*) writable=yes ;; *) writable=no ;; esac
-if [ "${device}" != "${expected}" ] || [ "${fstype}" != "${VOLUME_FS}" ] || [ "${writable}" != yes ]; then
+if [ "${device}" != "${expected}" ] || [ "${fstype}" != "${MEDIA_FORMAT}" ] || [ "${writable}" != yes ]; then
     echo "unexpected mount at ${MOUNT_POINT}: device=${device} expected=${expected} fstype=${fstype} options=${options}" >&2
     umount "${MOUNT_POINT}" || true
     exit 1

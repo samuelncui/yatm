@@ -61,7 +61,7 @@ func (h *volumeScriptHost) sysfs(file, value string) {
 
 func (h *volumeScriptHost) run(script string, env ...string) (string, error) {
 	h.t.Helper()
-	path, err := filepath.Abs(filepath.Join("..", "..", "scripts", script))
+	path, err := filepath.Abs(filepath.Join("..", "..", "scripts", "volume", script))
 	require.NoError(h.t, err)
 	cmd := exec.Command(path)
 	cmd.Env = append([]string{"PATH=" + h.bin + ":/usr/bin:/bin", "SYSFS=" + filepath.Join(h.root, "sys"), "DEVICE=" + h.device}, env...)
@@ -99,6 +99,7 @@ func TestBundledVolumeInfoScriptReportsTheDisk(t *testing.T) {
 		Label           string `json:"label"`
 		Type            string `json:"type"`
 		SerialNumber    string `json:"serial_number"`
+		Name            string `json:"name"`
 		SequentialWrite bool   `json:"sequential_write"`
 		CapacityBytes   int64  `json:"capacity_bytes"`
 	}
@@ -112,14 +113,23 @@ func TestBundledVolumeInfoScriptReportsTheDisk(t *testing.T) {
 		zoned      string
 		rotational string
 		serial     string
+		model      string
 		size       string
 		unreadable bool // the disk is a directory, so reading it fails
 		want       report
 		wantErr    bool
 	}{
 		{
-			name: "a whole-disk filesystem on a hard disk", diskFacts: ext4Facts, layout: "/dev/sda disk\n", rotational: "1", zoned: "none", serial: "  WD-SER1 ", size: "4000787030016",
-			want: report{Identity: "7c3b1a52-0c7e-4a43-9b5e-1f0d2e8a9c11", Format: "ext4", Label: "Archive 01", Type: "HDD", SerialNumber: "WD-SER1", CapacityBytes: 4000787030016},
+			name: "a whole-disk filesystem on a hard disk", diskFacts: ext4Facts, layout: "/dev/sda disk\n", rotational: "1", zoned: "none", serial: "  WD-SER1 ", model: "WDC WD40EFRX   ", size: "4000787030016",
+			want: report{Identity: "7c3b1a52-0c7e-4a43-9b5e-1f0d2e8a9c11", Format: "ext4", Label: "Archive 01", Type: "HDD", SerialNumber: "WD-SER1", Name: "WDC WD40EFRX WD-SER1", CapacityBytes: 4000787030016},
+		},
+		{
+			name: "a model without a serial number suggests no name", diskFacts: "UUID=u1\nTYPE=ext4\nUSAGE=filesystem\n", layout: "/dev/sda disk\n", rotational: "1", model: "WDC WD40EFRX", size: "100",
+			want: report{Identity: "u1", Format: "ext4", Type: "HDD", CapacityBytes: 100},
+		},
+		{
+			name: "a serial number without a model suggests no name", diskFacts: "UUID=u1\nTYPE=ext4\nUSAGE=filesystem\n", layout: "/dev/sda disk\n", rotational: "1", serial: "S1", size: "100",
+			want: report{Identity: "u1", Format: "ext4", Type: "HDD", SerialNumber: "S1", CapacityBytes: 100},
 		},
 		{
 			name: "a host-managed SMR disk", diskFacts: "UUID=u1\nTYPE=ext4\nUSAGE=filesystem\n", layout: "/dev/sda disk\n", rotational: "1", zoned: "host-managed", size: "100",
@@ -228,8 +238,14 @@ func TestBundledVolumeInfoScriptReportsTheDisk(t *testing.T) {
 				h.sysfs("rotational", test.rotational)
 			}
 
+			if test.model != "" {
+				modelFile := filepath.Join(h.root, "sys", "block", "sda", "device", "model")
+				require.NoError(t, os.MkdirAll(filepath.Dir(modelFile), 0o755))
+				require.NoError(t, os.WriteFile(modelFile, []byte(test.model+"\n"), 0o644))
+			}
+
 			out := filepath.Join(h.root, "out.json")
-			output, err := h.run("volume_info", "OUT="+out)
+			output, err := h.run("info", "OUT="+out)
 			if test.wantErr {
 				require.Error(t, err, output)
 				return
@@ -304,7 +320,7 @@ func TestBundledVolumeMountScriptMountsAndVerifies(t *testing.T) {
 			mountedSource := strings.NewReplacer("/dev/sda1", part, "/dev/sda", disk, "/dev/sdb", filepath.Join(h.root, "dev", "sdb")).Replace(test.mountedDev)
 			h.stub("findmnt", fmt.Sprintf("case \"$*\" in\n*SOURCE*) echo '%s' ;;\n*FSTYPE*) echo %s ;;\n*OPTIONS*) echo %s ;;\nesac", mountedSource, test.mountedFS, test.options))
 
-			output, err := h.run("volume_mount", "MOUNT_POINT="+point, "VOLUME_FS=ext4")
+			output, err := h.run("mount", "MOUNT_POINT="+point, "MEDIA_FORMAT=ext4")
 			if test.wantErr {
 				require.Error(t, err, output)
 			} else {
@@ -353,7 +369,7 @@ func TestBundledVolumeUmountScriptUnmountsOnlyAMountedPoint(t *testing.T) {
 			}
 			h.stub("umount", umount)
 
-			output, err := h.run("volume_umount", "MOUNT_POINT="+point)
+			output, err := h.run("umount", "MOUNT_POINT="+point)
 			if test.wantErr {
 				require.Error(t, err, output)
 			} else {
@@ -424,7 +440,7 @@ func TestBundledVolumeFormatScriptWipesAndMakesOneFilesystem(t *testing.T) {
 			h.stub("mkfs.ext4", mkfs)
 			h.stub("mount", "exit 1")
 
-			output, err := h.run("volume_format", "VOLUME_LABEL="+test.label)
+			output, err := h.run("format", "MEDIA_NAME="+test.label)
 			if test.wantErr {
 				require.Error(t, err, output)
 			} else {
@@ -465,7 +481,7 @@ func TestBundledVolumeFormatScriptRefusesWhatIsNotAWholeDisk(t *testing.T) {
 			h.stub("wipefs", "exit 0")
 			h.stub("mkfs.ext4", "exit 0")
 
-			output, err := h.run("volume_format", "VOLUME_LABEL=x")
+			output, err := h.run("format", "MEDIA_NAME=x")
 			require.Error(t, err, output)
 			require.Empty(t, h.lines(), "nothing is wiped or made")
 		})
@@ -505,7 +521,7 @@ func TestBundledZonedVolumeFormatScriptWipesAndMakesOneFilesystem(t *testing.T) 
 			h.stub("mkfs.ext4", "exit 0")
 			h.stub("mount", "exit 1")
 
-			output, err := h.run("volume_format.btrfs-zoned", "VOLUME_LABEL="+test.label)
+			output, err := h.run("format.btrfs-zoned", "MEDIA_NAME="+test.label)
 			if test.wantErr {
 				require.Error(t, err, output)
 			} else {
@@ -554,7 +570,7 @@ func TestBundledZonedVolumeFormatScriptRefusesWhatIsNotAZonedWholeDisk(t *testin
 			h.stub("wipefs", "exit 0")
 			h.stub("mkfs.btrfs", "exit 0")
 
-			output, err := h.run("volume_format.btrfs-zoned", "VOLUME_LABEL=x")
+			output, err := h.run("format.btrfs-zoned", "MEDIA_NAME=x")
 			require.Error(t, err, output)
 			require.Empty(t, h.lines(), "nothing is wiped or made")
 		})

@@ -34,7 +34,7 @@ repository-relative layout under `CONTROLLER_ROOT`:
 Include the operational dependencies of every selected check, beyond its entrypoint. For the
 Linux virtual-unmount regression, transfer `e2e/test_package_tape_scripts.py` and
 `e2e/ltfs-file-backend/umount` plus `get_device`. Broader Tape-script unit selections additionally
-need `scripts/mkfs` and `scripts/get_device`. Source-based LTFS E2E uses `e2e/testdata` adapters;
+need `scripts/tape/format` and `scripts/tape/get_device`. Source-based LTFS E2E uses `e2e/testdata` adapters;
 its `umount-file-failures.sh` calls `umount-file.sh`, which delegates to the same
 `e2e/ltfs-file-backend/umount` and `get_device`. Keep those relative paths and executable modes.
 Source-based Go E2E remains a local/CI check under the [E2E guide](../development/e2e-test.md), separate from
@@ -89,7 +89,7 @@ test -x "$LTFS_BIN"
 `MKLTFS_COMMAND` and `LTFS_COMMAND` are the reviewed executable names or absolute paths from
 the stage record. Choose the mount template for that LTFS distribution as the
 [Tape scripts guide](../operations/tape-scripts.md#mount-and-unmount) describes. Normal unmount must
-finish the LTFS process and leave the final current-cartridge `TAPE_DIR/<barcode>.schema`.
+finish the LTFS process and leave the final current-cartridge `WORK_DIR/<barcode>.schema`.
 
 The physical controller below selects the openltfs template. Supply the corresponding official
 LTFS build; an HPE run requires reviewed controller adapter selection matching the HPE template.
@@ -291,7 +291,7 @@ the other bundle artifacts. The [CLI output contract](../operations/cli.md) expo
 inspection, not a byte-preserving log archive. Preparation exercises the real packaged Job and
 collector together; parser unit tests alone do not verify that boundary.
 
-The configured `readinfo` script starts every physical operation with `mt -f DEVICE load`. It then spends at most about one minute polling the explicit MAM Barcode field. The script removes an attached media-generation suffix such as `L5`. A successful, explicitly empty field allows FORMAT with the assigned scratch barcode; formatting writes that identity. APPEND and Restore require the existing device identity. A failed probe or unreadable field stops the operation. The [Tape contract](../architecture/tape.md#tape) owns these identity rules.
+The configured `scripts.tape.info` script starts every physical operation with `mt -f DEVICE load`. It then spends at most about one minute polling the explicit MAM Barcode field. The script removes an attached media-generation suffix such as `L5`. A successful, explicitly empty field allows FORMAT with the assigned scratch barcode; formatting writes that identity. APPEND and Restore require the existing device identity. A failed probe or unreadable field stops the operation. The [Tape contract](../architecture/tape.md#tape) owns these identity rules.
 
 Normal unmount keeps the Job attempt and device lease until the mount is gone, no process holds the resolved SG device, and `mt -f DEVICE status` reports `DR_OPEN`. This post-unmount wait shares a ten-minute deadline. A successful Job therefore exposes the drive only after eject completion; timeout follows the unmount-failure rules below.
 

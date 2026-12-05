@@ -11,10 +11,12 @@ import (
 
 func TestExecutorScriptsCopiesEveryScript(t *testing.T) {
 	scripts := config.Scripts{
-		Encrypt: "e", Mkfs: "k", Mount: "m", Umount: "u", ReadInfo: "r",
-		DiscMount: "dm", DiscUmount: "du", DiscInfo: "di", DiscBurn: "db",
-		VolumeInfo:   "vi",
-		VolumeGroups: []config.VolumeGroup{{Name: "ext4", Types: []string{"HDD"}, Mount: "vm", Umount: "vu", Format: "vf"}},
+		Tape: config.TapeScripts{Encrypt: "e", Format: "k", Mount: "m", Umount: "u", Info: "r"},
+		Disc: config.DiscScripts{Mount: "dm", Umount: "du", Info: "di", Burn: "db"},
+		Volume: config.VolumeScripts{
+			Info:   "vi",
+			Groups: []config.VolumeGroup{{Name: "ext4", Types: []string{"HDD"}, Mount: "vm", Umount: "vu", Format: "vf"}},
+		},
 	}
 	require.Equal(t, executor.Scripts{
 		Tapes:     device.TapeScripts{Encrypt: "e", Mkfs: "k", Mount: "m", Umount: "u", ReadInfo: "r"},

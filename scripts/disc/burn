@@ -1,8 +1,8 @@
 #!/bin/sh
 # Burn the files listed in FILE_LIST to the blank disc in DEVICE as one closed ISO 9660 session with
-# Rock Ridge and Joliet names. YATM passes DEVICE, FILE_LIST, VOLUME_ID (the label) and VOLUME_UUID
-# (16 digits that become the filesystem UUID) and trusts the exit code; it identifies the burned disc
-# afterwards.
+# Rock Ridge and Joliet names. YATM passes DEVICE, FILE_LIST, MEDIA_NAME (the volume label) and
+# MEDIA_IDENTITY (the filesystem UUID the burned disc is to report, such as 2024-03-04-05-06-07-08) and
+# trusts the exit code; it identifies the burned disc afterwards.
 #
 # FILE_LIST is a text file with one line per file: the path the file takes on the disc, a tab, and the
 # path of the file on disk to read it from. In both paths a backslash is written \\, a newline \n, a
@@ -11,6 +11,8 @@
 # reads the same escapes inside double quotes, with a double quote written as \x22.
 set -eu
 
+# xorriso takes the UUID as its 16 digits.
+uuid=$(printf '%s' "${MEDIA_IDENTITY}" | tr -d -)
 commands=$(mktemp)
 trap 'rm -f "${commands}"' EXIT
 LC_ALL=C awk -F '\t' '{
@@ -22,7 +24,7 @@ LC_ALL=C awk -F '\t' '{
 xorriso -report_about SORRY -abort_on FAILURE -return_with FAILURE 32 \
     -backslash_codes in_double_quotes \
     -outdev "${DEVICE}" \
-    -volid "${VOLUME_ID}" -volume_date uuid "${VOLUME_UUID}" \
+    -volid "${MEDIA_NAME}" -volume_date uuid "${uuid}" \
     -joliet on \
     -options_from_file "${commands}" \
     -close on -commit

@@ -231,7 +231,7 @@ func TestDiscReadingWithStubScripts(t *testing.T) {
 	require.NoError(t, os.Symlink(image, device))
 	conn, root := startBinaryInstallationWith(t, func(conf *config.Config) {
 		conf.DiscDevices = []string{device}
-		conf.Scripts.DiscInfo, conf.Scripts.DiscMount, conf.Scripts.DiscUmount = discInfo, mount, umount
+		conf.Scripts.Disc = config.DiscScripts{Info: discInfo, Mount: mount, Umount: umount}
 	})
 
 	devices := new(entity.ListDevicesResponse)
@@ -348,14 +348,14 @@ func TestDiscReadingFromLoopDevice(t *testing.T) {
 	// loop device and the /dev/mapper path go through them.
 	scripts := map[string]string{}
 	for _, script := range []string{"disc_info", "disc_mount", "disc_umount"} {
-		content, err := os.ReadFile(filepath.Join("..", "scripts", script))
+		content, err := os.ReadFile(filepath.Join("..", "scripts", "disc", strings.TrimPrefix(script, "disc_")))
 		require.NoError(t, err)
 		scripts[script] = filepath.Join(work, script)
 		require.NoError(t, os.WriteFile(scripts[script], content, 0o755))
 	}
 	conn, root := startBinaryInstallationWith(t, func(conf *config.Config) {
 		conf.DiscDevices = []string{loop, damaged}
-		conf.Scripts.DiscInfo, conf.Scripts.DiscMount, conf.Scripts.DiscUmount = scripts["disc_info"], scripts["disc_mount"], scripts["disc_umount"]
+		conf.Scripts.Disc = config.DiscScripts{Info: scripts["disc_info"], Mount: scripts["disc_mount"], Umount: scripts["disc_umount"]}
 	})
 	facts := readDiscFacts(t, ctx, scripts["disc_info"], loop)
 	require.Equal(t, "iso9660", facts.Format)

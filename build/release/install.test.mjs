@@ -93,7 +93,7 @@ echo fixture-before-consent
         assert.doesNotMatch(result.stdout, /Tape adapter check required|Keep legacy captures/);
         continue;
       }
-      assert.match(result.stdout, /completed final Index at TAPE_DIR\/<barcode>\.schema/);
+      assert.match(result.stdout, /completed final Index at WORK_DIR\/<barcode>\.schema \(WORK_DIR is also passed as TAPE_DIR\)/);
       assert.match(result.stdout, /Custom scripts are retained/);
       assert.match(result.stdout, /Keep legacy captures through migration/);
       assert.match(result.stdout, /adapt mount output.*device release in unmount/);

@@ -9,7 +9,7 @@ The examples install `v1.0.0-alpha.5` into `/opt/yatm` as the `yatm-httpd.servic
 - LTFS Tape workflows require an LTFS-capable LTO drive (LTO-5 or later), its SCSI generic mapping, compatible LTFS software and the configured adapters. Raw tar Tape uses the Linux protocol requirements below and does not require LTFS. Volume-only workflows do not require a Tape drive.
 - Linux amd64 is the primary deployment target; the existing deployment scripts have been exercised on Debian 11/12. Other release architectures are experimental, and Windows is unsupported by the Unix-oriented mount workflow.
 - Historical CPUs such as Pentium III are outside the maintained runtime targets. Source ports to these systems are user-maintained; a Linux 386 experimental archive does not establish support for every 32-bit x86 CPU.
-- Place the required tools in PATH or adapt the configured scripts: LTFS formatting/mounting, `mt`, `fuser` from psmisc and device inspection where applicable. Both tar and LTFS use `scripts.encrypt` for encryption setup; the bundled adapter uses [Stenc](https://github.com/scsitape/stenc). The bundled unmount adapter uses `fuser` to verify device release. The repository's Tape scripts target HPE LTFS conventions; other LTFS implementations may require script changes.
+- Place the required tools in PATH or adapt the configured scripts: LTFS formatting/mounting, `mt`, `fuser` from psmisc and device inspection where applicable. Both tar and LTFS use `scripts.tape.encrypt` for encryption setup; the bundled adapter uses [Stenc](https://github.com/scsitape/stenc). The bundled unmount adapter uses `fuser` to verify device release. The repository's Tape scripts target HPE LTFS conventions; other LTFS implementations may require script changes.
 - The optional Image/Video Preview helper ships its own private native libraries; a system ffmpeg/ffprobe installation is not required. The main service and existing Preview reads work without this helper. See [native build targets](../../previewworker/build/README.md) for the helper's separate platform requirements.
 
 Tape device access, raw tar protocol requirements and device diagnostics are described in
@@ -51,7 +51,7 @@ hardware qualification, and public-tool recovery needs its own
        another computer, or keep it local behind a [reverse proxy](#reverse-proxy). Leave
        `domain: ""`; it follows the page's own address.
      - `paths.access`: the directories YATM may read and restore into, such as `/srv/files`.
-     - `scripts.volume_info` and `scripts.volume_groups`: the [Script groups](devices.md#hard-disks-and-script-groups)
+     - `scripts.volume.info` and `scripts.volume.groups`: the [Script groups](devices.md#hard-disks-and-script-groups)
        for Hard disks. A Volume is a Hard disk's filesystem, so no directory is configured for it.
      - `tape_devices`: your drive's non-rewinding device such as `/dev/nst0`, or `[]` without Tape.
      - `disc_devices`: optical drives such as `/dev/sr0`, or `[]` without Disc.

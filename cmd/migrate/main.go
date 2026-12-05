@@ -44,7 +44,13 @@ func main() {
 	if *phase == "commit" || *phase == "abort" || *phase == "cleanup" || *phase == "quiesce" || *phase == "config-apply" {
 		requireConfirmation()
 	}
-	conf, err := config.Load(*configPath)
+	// A new installation starts from the current layout; an upgrade reads the installed one as config-apply
+	// will write it.
+	load := loadConfiguration
+	if *freshInstall {
+		load = config.Load
+	}
+	conf, err := load(*configPath)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -127,7 +133,7 @@ func main() {
 			}
 		}
 	case "prepare":
-		indexRoot := legacy.LegacyLTFSIndexRoot(conf.Scripts.Mount, ".")
+		indexRoot := legacy.LegacyLTFSIndexRoot(conf.Scripts.Tape.Mount, ".")
 		report, err := legacy.PrepareWithLTFSIndex(context.Background(), db, conf.Paths.Work, indexRoot, conf.Paths.Target)
 		if writeErr := writePhaseReport(report, *reportFile); writeErr != nil {
 			log.Fatal(writeErr)

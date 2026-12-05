@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
@@ -38,7 +37,7 @@ func TestDiscWriteIdentifiesTheBlankDiscOnceAndNamesItsLabel(t *testing.T) {
 			exe.useDiscs(devicepkg.DiscScripts{
 				Info: writeExecutorTestScript(t, "disc_info", fmt.Sprintf(
 					"echo run >> %s\nprintf '{\"identity\":\"\",\"blank\":true,\"capacity_bytes\":%d}' > \"$OUT\"", strconv.Quote(calls), 8<<20)),
-				Burn: writeExecutorTestScript(t, "disc_burn", fmt.Sprintf("printf '%%s %%s' \"$VOLUME_ID\" \"$VOLUME_UUID\" > %s", strconv.Quote(labels))),
+				Burn: writeExecutorTestScript(t, "disc_burn", fmt.Sprintf("printf '%%s %%s' \"$MEDIA_NAME\" \"$MEDIA_IDENTITY\" > %s", strconv.Quote(labels))),
 			}, "/dev/sr0")
 			require.NoError(t, exe.beginAttempt(1, func(error) {}))
 			t.Cleanup(func() { exe.endAttempt(1) })
@@ -61,7 +60,7 @@ func TestDiscWriteIdentifiesTheBlankDiscOnceAndNamesItsLabel(t *testing.T) {
 			require.ErrorContains(t, err, "the burned disc reports no identity")
 			burned, err := os.ReadFile(labels)
 			require.NoError(t, err)
-			require.Equal(t, planned.Name+" "+strings.ReplaceAll(planned.Identity, "-", ""), string(burned))
+			require.Equal(t, planned.Name+" "+planned.Identity, string(burned))
 			runs, err := os.ReadFile(calls)
 			require.NoError(t, err)
 			require.Equal(t, "run\nrun\n", string(runs))

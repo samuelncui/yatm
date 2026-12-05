@@ -1,9 +1,12 @@
 package config
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 
 	"github.com/sirupsen/logrus"
 	"gopkg.in/yaml.v2"
@@ -40,25 +43,39 @@ type AccessRange struct {
 	Ignore string `yaml:"ignore"`
 }
 
-// Scripts names the configured Tape, Disc and Volume adapter scripts.
+// Scripts names the configured adapter scripts, grouped by the Media kind they serve.
 type Scripts struct {
-	Encrypt  string `yaml:"encrypt"`
-	Mkfs     string `yaml:"mkfs"`
-	Mount    string `yaml:"mount"`
-	Umount   string `yaml:"umount"`
-	ReadInfo string `yaml:"read_info"`
+	Tape   TapeScripts   `yaml:"tape"`
+	Disc   DiscScripts   `yaml:"disc"`
+	Volume VolumeScripts `yaml:"volume"`
+}
 
-	DiscMount  string `yaml:"disc_mount"`
-	DiscUmount string `yaml:"disc_umount"`
-	DiscInfo   string `yaml:"disc_info"`
-	DiscBurn   string `yaml:"disc_burn"`
+// TapeScripts are the Tape scripts. Info identifies every LTFS and tar Tape, tar runs Encrypt, and LTFS
+// runs them all.
+type TapeScripts struct {
+	Info    string `yaml:"info"`
+	Mount   string `yaml:"mount"`
+	Umount  string `yaml:"umount"`
+	Format  string `yaml:"format"`
+	Encrypt string `yaml:"encrypt"`
+}
 
-	VolumeInfo   string        `yaml:"volume_info"`
-	VolumeGroups []VolumeGroup `yaml:"volume_groups"`
+// DiscScripts are the Disc scripts, used only with Disc devices.
+type DiscScripts struct {
+	Info   string `yaml:"info"`
+	Mount  string `yaml:"mount"`
+	Umount string `yaml:"umount"`
+	Burn   string `yaml:"burn"`
+}
+
+// VolumeScripts are the Volume scripts: Info identifies every Hard disk and a Script group mounts it.
+type VolumeScripts struct {
+	Info   string        `yaml:"info"`
+	Groups []VolumeGroup `yaml:"groups"`
 }
 
 // VolumeGroup is a named set of user-owned scripts for a kind of hard disk. Types lists the
-// volume_info types it is recommended for; without Format the group cannot format a disk.
+// Volume info types it is recommended for; without Format the group cannot format a disk.
 type VolumeGroup struct {
 	Name   string   `yaml:"name"`
 	Types  []string `yaml:"types"`
@@ -67,30 +84,50 @@ type VolumeGroup struct {
 	Format string   `yaml:"format"`
 }
 
+// FlatScriptKeys maps each key of the earlier flat scripts layout (v0.1.x and pre-stable v1) to its
+// grouped key under scripts. The upgrade rewrites them; the service refuses them.
+var FlatScriptKeys = map[string][2]string{
+	"encrypt":       {"tape", "encrypt"},
+	"mkfs":          {"tape", "format"},
+	"mount":         {"tape", "mount"},
+	"umount":        {"tape", "umount"},
+	"read_info":     {"tape", "info"},
+	"disc_info":     {"disc", "info"},
+	"disc_mount":    {"disc", "mount"},
+	"disc_umount":   {"disc", "umount"},
+	"disc_burn":     {"disc", "burn"},
+	"volume_info":   {"volume", "info"},
+	"volume_groups": {"volume", "groups"},
+}
+
+// ErrFlatScripts reports a configuration that still uses the flat scripts layout.
+var ErrFlatScripts = errors.New("the scripts are not grouped by Media kind")
+
 var volumeGroupName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 // Validate checks the Volume Script groups: unique valid names, mount and umount scripts, one
-// recommended group per type, and the volume_info script they depend on.
+// recommended group per type, and the Volume info script they depend on.
 func (s Scripts) Validate() error {
-	if len(s.VolumeGroups) > 0 && s.VolumeInfo == "" {
-		return fmt.Errorf("scripts.volume_info is required when scripts.volume_groups is configured")
+	groups := s.Volume.Groups
+	if len(groups) > 0 && s.Volume.Info == "" {
+		return fmt.Errorf("scripts.volume.info is required when scripts.volume.groups is configured")
 	}
-	names := make(map[string]struct{}, len(s.VolumeGroups))
+	names := make(map[string]struct{}, len(groups))
 	recommended := make(map[string]string)
-	for index, group := range s.VolumeGroups {
+	for index, group := range groups {
 		if !volumeGroupName.MatchString(group.Name) {
-			return fmt.Errorf("scripts.volume_groups[%d].name %q must match [A-Za-z0-9._-]+", index, group.Name)
+			return fmt.Errorf("scripts.volume.groups[%d].name %q must match [A-Za-z0-9._-]+", index, group.Name)
 		}
 		if _, ok := names[group.Name]; ok {
-			return fmt.Errorf("scripts.volume_groups name %q is used twice", group.Name)
+			return fmt.Errorf("scripts.volume.groups name %q is used twice", group.Name)
 		}
 		names[group.Name] = struct{}{}
 		if group.Mount == "" || group.Umount == "" {
-			return fmt.Errorf("scripts.volume_groups %q requires mount and umount", group.Name)
+			return fmt.Errorf("scripts.volume.groups %q requires mount and umount", group.Name)
 		}
 		for _, kind := range group.Types {
 			if other, ok := recommended[kind]; ok && other != group.Name {
-				return fmt.Errorf("scripts.volume_groups %q and %q are both recommended for type %q", other, group.Name, kind)
+				return fmt.Errorf("scripts.volume.groups %q and %q are both recommended for type %q", other, group.Name, kind)
 			}
 			recommended[kind] = group.Name
 		}
@@ -123,16 +160,38 @@ func GetConfig(path string) *Config {
 // Load reads configuration without opening databases, contacting the server or logging secrets.
 func Load(path string) (*Config, error) {
 	// Keep read-only preflight independent of service resources and admission state.
-	cf, err := os.Open(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("open config file failed, %w", err)
 	}
-	defer cf.Close()
+	return Parse(data)
+}
 
-	// Decode with the same rules used by the service, leaving ownership with the caller.
+// Parse decodes configuration with the rules the service uses, leaving ownership with the caller. A
+// key of the flat scripts layout is refused with ErrFlatScripts, so a configuration the upgrade has not
+// regrouped never runs without its scripts.
+func Parse(data []byte) (*Config, error) {
 	conf := new(Config)
-	if err := yaml.NewDecoder(cf).Decode(conf); err != nil {
+	if err := yaml.NewDecoder(bytes.NewReader(data)).Decode(conf); err != nil {
 		return nil, fmt.Errorf("decode config file failed, %w", err)
+	}
+	var flat struct {
+		Scripts map[string]any `yaml:"scripts"`
+	}
+	if err := yaml.Unmarshal(data, &flat); err != nil {
+		return nil, fmt.Errorf("decode config file failed, %w", err)
+	}
+	keys := make([]string, 0, len(flat.Scripts))
+	for key := range flat.Scripts {
+		if _, ok := FlatScriptKeys[key]; ok {
+			keys = append(keys, key)
+		}
+	}
+	if len(keys) > 0 {
+		slices.Sort(keys)
+		grouped := FlatScriptKeys[keys[0]]
+		return nil, fmt.Errorf("invalid config file, %w: scripts.%s belongs at scripts.%s.%s; an upgrade regroups every flat key (yatm-migrate -phase config-plan, then config-apply), or move them as templates/config.example.yaml shows",
+			ErrFlatScripts, keys[0], grouped[0], grouped[1])
 	}
 	if err := conf.Scripts.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid config file, %w", err)

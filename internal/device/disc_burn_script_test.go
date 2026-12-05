@@ -38,11 +38,11 @@ func writeBurnSources(t *testing.T) (list string, entries []disc.PathListEntry) 
 
 func runBundledBurn(t *testing.T, path, list, device string) []byte {
 	t.Helper()
-	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "disc_burn"))
+	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "disc", "burn"))
 	require.NoError(t, err)
 	cmd := exec.Command(script)
 	cmd.Env = []string{
-		"PATH=" + path, "DEVICE=" + device, "FILE_LIST=" + list, "VOLUME_ID=Family 2024", "VOLUME_UUID=2024030405060708",
+		"PATH=" + path, "DEVICE=" + device, "FILE_LIST=" + list, "MEDIA_NAME=Family 2024", "MEDIA_IDENTITY=2024-03-04-05-06-07-08",
 		"TMPDIR=" + t.TempDir(),
 	}
 	output, err := cmd.CombinedOutput()
@@ -92,10 +92,10 @@ func TestBundledDiscBurnScriptFailsWithXorriso(t *testing.T) {
 	require.NoError(t, os.Mkdir(bin, 0o755))
 	writeTestScriptAt(t, filepath.Join(bin, "xorriso"), "exit 32")
 	list, _ := writeBurnSources(t)
-	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "disc_burn"))
+	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "disc", "burn"))
 	require.NoError(t, err)
 	cmd := exec.Command(script)
-	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "DEVICE=/dev/sr0", "FILE_LIST=" + list, "VOLUME_ID=x", "VOLUME_UUID=2024030405060708", "TMPDIR=" + t.TempDir()}
+	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "DEVICE=/dev/sr0", "FILE_LIST=" + list, "MEDIA_NAME=x", "MEDIA_IDENTITY=2024-03-04-05-06-07-08", "TMPDIR=" + t.TempDir()}
 	require.Error(t, cmd.Run())
 }
 

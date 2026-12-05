@@ -1,10 +1,10 @@
 #!/bin/sh
-# Mount a disc read-only for YATM. YATM passes DEVICE, MOUNT_POINT and DISC_FS and trusts the exit code.
+# Mount a disc read-only for YATM. YATM passes DEVICE, MOUNT_POINT and MEDIA_FORMAT and trusts the exit code.
 set -eu
 
 # The configured device's number, taken before mounting so a wrong DEVICE leaves nothing mounted.
 expected=$(mountpoint -x "${DEVICE}")
-mount -t "${DISC_FS}" -o ro,nodev,nosuid,noexec,utf8 "${DEVICE}" "${MOUNT_POINT}"
+mount -t "${MEDIA_FORMAT}" -o ro,nodev,nosuid,noexec,utf8 "${DEVICE}" "${MOUNT_POINT}"
 
 # Verify the mount itself: the expected device (by device number, since findmnt and the
 # configured path may name one device differently), filesystem type and read-only option.
@@ -12,7 +12,7 @@ device=$(findmnt -n -o MAJ:MIN --mountpoint "${MOUNT_POINT}" | tr -d ' ' || true
 fstype=$(findmnt -n -o FSTYPE --mountpoint "${MOUNT_POINT}" || true)
 options=$(findmnt -n -o OPTIONS --mountpoint "${MOUNT_POINT}" || true)
 case ",${options}," in *,ro,*) readonly_ok=yes ;; *) readonly_ok=no ;; esac
-if [ "${device}" != "${expected}" ] || [ "${fstype}" != "${DISC_FS}" ] || [ "${readonly_ok}" != yes ]; then
+if [ "${device}" != "${expected}" ] || [ "${fstype}" != "${MEDIA_FORMAT}" ] || [ "${readonly_ok}" != yes ]; then
     echo "unexpected mount at ${MOUNT_POINT}: device=${device} expected=${expected} fstype=${fstype} options=${options}" >&2
     umount "${MOUNT_POINT}" || true
     exit 1

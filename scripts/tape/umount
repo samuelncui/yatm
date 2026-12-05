@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-mkdir -p "${TAPE_DIR}"
+mkdir -p "${WORK_DIR}"
 
 main() {
     command -v fuser >/dev/null
@@ -34,4 +34,4 @@ main() {
     done
 }
 
-main 2>&1 | tee -a "${TAPE_DIR}/ltfs.log"
+main 2>&1 | tee -a "${WORK_DIR}/ltfs.log"

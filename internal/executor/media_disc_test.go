@@ -69,7 +69,7 @@ func newDiscFixture(t *testing.T, mountBody, umountBody string) *discFixture {
 	root := t.TempDir()
 	f := &discFixture{device: device, media: media, mounts: filepath.Join(root, "mounts.log"), unmount: filepath.Join(root, "umounts.log")}
 	mount := writeExecutorTestScript(t, "disc_mount", fmt.Sprintf(
-		`echo "$DEVICE $DISC_FS" >> %s
+		`echo "$DEVICE $MEDIA_FORMAT" >> %s
 %s`, strconv.Quote(f.mounts), mountBody))
 	umount := writeExecutorTestScript(t, "disc_umount", fmt.Sprintf(
 		`echo "$DEVICE" >> %s

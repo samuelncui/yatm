@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/config"
 	"github.com/samuelncui/yatm/internal/dataformat"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/resource"
@@ -247,4 +248,154 @@ func TestConfigurationPlanPreservesRegisteredRootAndAccessMeaning(t *testing.T) 
 	require.NoError(t, err)
 	require.Contains(t, nullPlan.YAML, "root: "+source)
 	require.Contains(t, nullPlan.YAML, "root: "+target)
+}
+
+// v01Configuration is the v0.1.21 configuration template, with its flat Tape scripts and legacy paths.
+const v01Configuration = `# domain used by user interface
+domain: http://127.0.0.1:8080
+# http service binding
+listen: 127.0.0.1:8080
+database:
+  dialect: sqlite
+  dsn: ./tapes.db
+tape_devices:
+  - /dev/tape/by-id/scsi-HUJ0000000
+paths:
+  work: ./
+  source: ./source
+  target: ./restore
+# those scripts interact with external software, you may need to change them for your use cases.
+scripts:
+  # enable hardware encryption on tape driver
+  encrypt: ./scripts/encrypt
+  # format ltfs on lto tape, may need to be changed for different ltfs software.
+  mkfs: ./scripts/mkfs
+  # mount ltfs to specified path, may need to be changed for different ltfs software.
+  mount: ./scripts/mount
+  # umount ltfs path
+  umount: ./scripts/umount
+  # read tape barcode for restore jobs
+  read_info: ./scripts/readinfo
+`
+
+// flatV1Configuration is a pre-stable v1 configuration with the flat Disc and Volume keys and no access
+// list, which must stay absent.
+const flatV1Configuration = `listen: 127.0.0.1:8080
+disc_devices: [/dev/sr0]
+paths:
+  work: ./
+scripts:
+  encrypt: ./scripts/encrypt
+  mkfs: ./scripts/mkfs
+  mount: ./scripts/mount.openltfs.local
+  umount: ./scripts/umount
+  read_info: ./scripts/readinfo
+  # optical discs
+  disc_mount: ./scripts/disc_mount
+  disc_umount: ./scripts/disc_umount
+  disc_info: ./scripts/disc_info
+  disc_burn: /usr/local/lib/yatm/burn
+  volume_info: ./scripts/volume_info
+  volume_groups:
+    - name: ext4
+      types: [HDD, SSD]
+      mount: ./scripts/volume_mount
+      umount: ./scripts/volume_umount
+      format: ./scripts/volume_format
+    - name: btrfs-zoned
+      types: [HM-SMR]
+      mount: ./scripts/volume_mount
+      umount: ./scripts/volume_umount
+      format: ./scripts/volume_format.btrfs-zoned
+`
+
+func TestConfigurationPlanGroupsTheFlatScriptsKeys(t *testing.T) {
+	v01 := config.Scripts{Tape: config.TapeScripts{
+		Encrypt: "./scripts/encrypt", Format: "./scripts/mkfs", Mount: "./scripts/mount", Umount: "./scripts/umount", Info: "./scripts/readinfo",
+	}}
+	v1 := config.Scripts{
+		Tape: config.TapeScripts{
+			Encrypt: "./scripts/encrypt", Format: "./scripts/mkfs", Mount: "./scripts/mount.openltfs.local", Umount: "./scripts/umount", Info: "./scripts/readinfo",
+		},
+		Disc: config.DiscScripts{Info: "./scripts/disc_info", Mount: "./scripts/disc_mount", Umount: "./scripts/disc_umount", Burn: "/usr/local/lib/yatm/burn"},
+		Volume: config.VolumeScripts{Info: "./scripts/volume_info", Groups: []config.VolumeGroup{
+			{Name: "ext4", Types: []string{"HDD", "SSD"}, Mount: "./scripts/volume_mount", Umount: "./scripts/volume_umount", Format: "./scripts/volume_format"},
+			{Name: "btrfs-zoned", Types: []string{"HM-SMR"}, Mount: "./scripts/volume_mount", Umount: "./scripts/volume_umount", Format: "./scripts/volume_format.btrfs-zoned"},
+		}},
+	}
+	for _, test := range []struct {
+		name, original, comment string
+		want                    config.Scripts
+		access                  int // access roots after the conversion; -1 keeps the absent list
+	}{
+		// v0.1.x source and target become the access list, as before.
+		{name: "v0.1.x", original: v01Configuration, comment: "    # read tape barcode for restore jobs\n    info: ./scripts/readinfo\n", want: v01, access: 2},
+		{name: "pre-stable v1", original: flatV1Configuration, comment: "  disc:\n    # optical discs\n    mount: ./scripts/disc_mount\n", want: v1, access: -1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, root := context.Background(), t.TempDir()
+			t.Chdir(root)
+			require.NoError(t, os.MkdirAll("source", 0o755))
+			require.NoError(t, os.MkdirAll("restore", 0o755))
+			db, err := resource.OpenSQLite(filepath.Join(root, "catalog.db"))
+			require.NoError(t, err)
+			sqlDB, err := db.DB()
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+			filename := filepath.Join(root, "config.yaml")
+			require.NoError(t, os.WriteFile(filename, []byte(test.original), 0o640))
+
+			// The service refuses the flat keys; the upgrade reads each at its grouped place.
+			_, err = config.Load(filename)
+			require.ErrorIs(t, err, config.ErrFlatScripts)
+			conf, err := loadConfiguration(filename)
+			require.NoError(t, err)
+			require.Equal(t, test.want, conf.Scripts)
+
+			// The read-only plan shows the rewrite: every path as configured, with its comments.
+			plan, err := planConfiguration(ctx, db, filename)
+			require.NoError(t, err)
+			require.True(t, plan.Changed)
+			require.Contains(t, plan.Diff, "+  tape:\n")
+			require.Contains(t, plan.YAML, test.comment)
+			grouped, err := config.Parse([]byte(plan.YAML))
+			require.NoError(t, err)
+			require.Equal(t, test.want, grouped.Scripts)
+			if test.access < 0 {
+				require.Nil(t, grouped.Paths.Access)
+			} else {
+				require.Len(t, grouped.Paths.Access, test.access)
+			}
+			unchanged, err := os.ReadFile(filename)
+			require.NoError(t, err)
+			require.Equal(t, test.original, string(unchanged), "planning is read-only")
+
+			// config-apply writes the reviewed YAML in place, which the service then loads.
+			require.NoError(t, dataformat.InitializeCatalog(db))
+			require.NoError(t, applyConfigurationPlan(ctx, db, filename, plan))
+			applied, err := config.Load(filename)
+			require.NoError(t, err)
+			require.Equal(t, test.want, applied.Scripts)
+			info, err := os.Stat(filename)
+			require.NoError(t, err)
+			require.Equal(t, os.FileMode(0o640), info.Mode().Perm())
+			next, err := planConfiguration(ctx, db, filename)
+			require.NoError(t, err)
+			require.False(t, next.Changed)
+		})
+	}
+}
+
+func TestConfigurationRefusesAFlatKeyBesideItsGroupedKey(t *testing.T) {
+	// Keeping one of two different paths would be a guess; the operator chooses.
+	filename := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(filename, []byte("scripts:\n  mkfs: ./a\n  tape:\n    format: ./b\n"), 0o600))
+	_, err := loadConfiguration(filename)
+	require.ErrorContains(t, err, "configuration has both scripts.mkfs and scripts.tape.format; keep one")
+
+	// A flat key joins the kind's mapping when its grouped key is not there yet.
+	require.NoError(t, os.WriteFile(filename, []byte("scripts:\n  tape:\n    format: ./b\n  read_info: ./i\n  volume:\n"), 0o600))
+	conf, err := loadConfiguration(filename)
+	require.NoError(t, err)
+	require.Equal(t, config.TapeScripts{Format: "./b", Info: "./i"}, conf.Scripts.Tape)
 }

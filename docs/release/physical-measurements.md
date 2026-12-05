@@ -159,8 +159,8 @@ media establish that configuration's boundary behavior, not a full-length capaci
 
 Pass `--capacity-observe` during `performance-prepare` and repeat it for each later stage.
 The controller installs `physical_capacity_boundary.py` in the isolated adapters after successful
-mount and before returning to YATM. Pass `--work-directory "$TAPE_DIR" --mount "$MOUNT_POINT"`,
-`--phase before-copy` and `--output "$TAPE_DIR/capacity-before-copy.json"`, using the reviewed
+mount and before returning to YATM. Pass `--work-directory "$WORK_DIR" --mount "$MOUNT_POINT"`,
+`--phase before-copy` and `--output "$WORK_DIR/capacity-before-copy.json"`, using the reviewed
 absolute helper path. It verifies required probes before copying. At the start of normal unmount,
 capture `--phase before-unmount` into `capacity-before-unmount.json`; retain a failed observation
 and proceed with normal finalization. These passive hooks do not synchronize or pause an active

@@ -9,7 +9,16 @@ from types import SimpleNamespace
 import unittest
 
 from package_acceptance import check_arguments
-from package_legacy_cases import check_legacy_package, prepare_metadata, snapshot_records
+from package_legacy_cases import (GROUPED_TAPE_SCRIPTS, LEGACY_FLAT_SCRIPTS, check_legacy_package, prepare_metadata,
+                                  scripts_block, snapshot_records)
+
+
+class LegacyScriptsTests(unittest.TestCase):
+    def test_flat_block_reads_as_flat_keys_and_regrouped_block_as_tape_group(self):
+        flat = "domain: x\nscripts:\n" + "".join(f"  {k}: {v}\n" for k, v in LEGACY_FLAT_SCRIPTS.items()) + "paths:\n  work: .\n"
+        self.assertEqual(scripts_block(flat), LEGACY_FLAT_SCRIPTS)
+        grouped = "scripts:\n  tape:  # Tape\n" + "".join(f"    {k}: {v}\n" for k, v in GROUPED_TAPE_SCRIPTS.items()) + "  disc:\npaths:\n  work: .\n"
+        self.assertEqual(scripts_block(grouped), {"tape": GROUPED_TAPE_SCRIPTS, "disc": {}})
 
 
 class LegacyFixtureTests(unittest.TestCase):

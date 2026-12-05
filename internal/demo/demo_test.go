@@ -45,9 +45,9 @@ func TestPrepareCreatesOperableReviewFixture(t *testing.T) {
 	// The served configuration names the same stand-in scripts, and the review server offers the disks.
 	conf, err := config.Load(filepath.Join(root, "config.yaml"))
 	require.NoError(t, err)
-	require.FileExists(t, conf.Scripts.VolumeInfo)
-	require.Len(t, conf.Scripts.VolumeGroups, 1)
-	require.FileExists(t, conf.Scripts.VolumeGroups[0].Mount)
+	require.FileExists(t, conf.Scripts.Volume.Info)
+	require.Len(t, conf.Scripts.Volume.Groups, 1)
+	require.FileExists(t, conf.Scripts.Volume.Groups[0].Mount)
 	listed, err := Disks().List(context.Background())
 	require.NoError(t, err)
 	require.Len(t, listed, 4)

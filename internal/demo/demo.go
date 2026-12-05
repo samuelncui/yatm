@@ -141,7 +141,7 @@ func Prepare(ctx context.Context, options Options) (returnErr error) {
 	scripts := volumeScripts(stand.Root)
 
 	// Own active Job attempts until they settle, including failed preparation.
-	exe := executor.New(db, lib, appSettings, []string{"/dev/" + TapeBarcode}, paths, executor.Scripts{HardDisks: device.HardDiskScripts{Info: scripts.VolumeInfo, Groups: []device.ScriptGroup{device.ScriptGroup(scripts.VolumeGroups[0])}}}, previews)
+	exe := executor.New(db, lib, appSettings, []string{"/dev/" + TapeBarcode}, paths, executor.Scripts{HardDisks: device.HardDiskScripts{Info: scripts.Info, Groups: []device.ScriptGroup{device.ScriptGroup(scripts.Groups[0])}}}, previews)
 	defer func() {
 		// Job attempts outlive caller cancellation; settle them before the catalog pool closes.
 		for _, id := range exe.RunningJobIDs() {
@@ -296,10 +296,10 @@ func createLayout(root string) (executor.Paths, error) {
 }
 
 // volumeScripts names the stand-in Volume scripts laid out in dir, as the server's configuration does.
-func volumeScripts(dir string) config.Scripts {
-	return config.Scripts{
-		VolumeInfo: filepath.Join(dir, "volume_info"),
-		VolumeGroups: []config.VolumeGroup{{
+func volumeScripts(dir string) config.VolumeScripts {
+	return config.VolumeScripts{
+		Info: filepath.Join(dir, "volume_info"),
+		Groups: []config.VolumeGroup{{
 			Name: "ext4", Types: []string{entity.VolumeTypeHDD, entity.VolumeTypeHMSMR},
 			Mount: filepath.Join(dir, "mount"), Umount: filepath.Join(dir, "umount"), Format: filepath.Join(dir, "format"),
 		}},
@@ -318,9 +318,8 @@ func writeRuntimeFiles(root, listen string) error {
 		Access: []config.AccessRange{{Root: filepath.Join(root, "source")}, {Root: filepath.Join(root, "target")}},
 	}
 	conf.TapeDevices = []string{"/dev/" + TapeBarcode}
-	conf.Scripts.ReadInfo = filepath.Join(root, "read-info.sh")
-	conf.Scripts.VolumeInfo = volumeScripts(filepath.Join(root, "disks")).VolumeInfo
-	conf.Scripts.VolumeGroups = volumeScripts(filepath.Join(root, "disks")).VolumeGroups
+	conf.Scripts.Tape.Info = filepath.Join(root, "read-info.sh")
+	conf.Scripts.Volume = volumeScripts(filepath.Join(root, "disks"))
 	conf.Preview.Root = filepath.Join(root, "previews")
 	data, err := yaml.Marshal(conf)
 	if err != nil {

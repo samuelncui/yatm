@@ -1,7 +1,7 @@
 #!/bin/sh
 # Erase a hard disk and create one zoned btrfs filesystem on the whole host-managed SMR disk, for YATM's FORMAT. YATM passes
-# DEVICE (the whole disk) and VOLUME_LABEL (the name the user gave, possibly empty) and trusts the exit
-# code; it reads the result with volume_info. The disk is never mounted here. The label is cut to the
+# DEVICE (the whole disk) and MEDIA_NAME (the name the user gave, possibly empty) and trusts the exit
+# code; it reads the result with the Volume info script. The disk is never mounted here. The label is cut to the
 # 255 bytes btrfs keeps, at a character boundary. SYSFS names the sysfs root and exists for tests.
 set -eu
 
@@ -39,7 +39,7 @@ fi
 # rereads the partition table itself.
 wipefs --all "${disk}"
 
-label=$(cut_label "${VOLUME_LABEL:-}" 255)
+label=$(cut_label "${MEDIA_NAME:-}" 255)
 if [ -n "${label}" ]; then
     mkfs.btrfs -f -O zoned -L "${label}" "${disk}"
 else

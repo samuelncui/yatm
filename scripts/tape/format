@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -ex;
+
+mkdir -p "${WORK_DIR}"
+exec > >(tee -a "${WORK_DIR}/ltfs.log") 2>&1
+
+CURDIR=$(cd -- "$(dirname -- "$0")" && pwd)
+SG_DEVICE=$("${CURDIR}/get_device")
+
+mkltfs -f --no-compression -d "${SG_DEVICE}" -s "${MEDIA_IDENTITY}" -n "${MEDIA_NAME}"
+sleep 3

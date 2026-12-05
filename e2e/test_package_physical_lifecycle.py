@@ -252,9 +252,9 @@ class PhysicalControllerTests(unittest.TestCase):
         return {"tape_devices": ["/dev/nst0"], "domain": controller.url,
                 "database": {"dialect": "sqlite", "dsn": "./catalog.db"},
                 "paths": {"work": controller.install + "/work", "access": [{"root": controller.root + "/fixtures"}]},
-                "scripts": {key: controller.root + "/tape-scripts/" + name for key, name in
-                            (("read_info", "readinfo"), ("encrypt", "encrypt"), ("mkfs", "mkfs"),
-                             ("mount", "mount.openltfs"), ("umount", "umount"))}}
+                "scripts": {"tape": {key: controller.root + "/tape-scripts/" + name for key, name in
+                                     (("info", "info"), ("encrypt", "encrypt"), ("format", "format"),
+                                      ("mount", "mount.openltfs"), ("umount", "umount"))}}}
 
     def verify_observed_owner(self, controller, config, fragment):
         # Only read-only host observations are stubbed; no physical stage runs.
@@ -280,10 +280,10 @@ class PhysicalControllerTests(unittest.TestCase):
     def test_observed_config_rejects_production_database_and_scripts(self):
         controller = self.controller()
         for section, key, value in (("database", "dsn", "/opt/yatm/catalog.db"),
-                                    ("scripts", "mkfs", "/opt/yatm/scripts/mkfs"),
-                                    ("scripts", "mount", "/opt/yatm/scripts/mount.openltfs")):
+                                    ("scripts", "format", "/opt/yatm/scripts/tape/format"),
+                                    ("scripts", "mount", "/opt/yatm/scripts/tape/mount.openltfs")):
             config = self.owned_config(controller)
-            config[section][key] = value
+            (config["scripts"]["tape"] if section == "scripts" else config[section])[key] = value
             with self.subTest(section=section, key=key), self.assertRaises(RuntimeError):
                 self.verify_observed_owner(controller, config, controller.install + "/" + controller.service)
 
@@ -525,7 +525,7 @@ class PhysicalControllerTests(unittest.TestCase):
         controller.args.capacity_observe = observe
         controller.root = str(self.directory / "isolated")
         controller.state = {}
-        sources = Path(__file__).resolve().parents[1] / "scripts"
+        sources = Path(__file__).resolve().parents[1] / "scripts" / "tape"
         written = {}
         def read(argv):
             if argv == ["cat", controller.root + "/config.yaml"]:
@@ -541,8 +541,8 @@ class PhysicalControllerTests(unittest.TestCase):
 
     def test_capacity_hooks_are_opt_in_and_installed_during_preparation(self):
         controller, written = self.configured_scripts(False)
-        sources = Path(__file__).resolve().parents[1] / "scripts"
-        for name in ("mount.openltfs", "umount", "mkfs"):
+        sources = Path(__file__).resolve().parents[1] / "scripts" / "tape"
+        for name in ("mount.openltfs", "umount", "format"):
             self.assertEqual(written[controller.root + "/tape-scripts/" + name], (sources / name).read_bytes())
         self.assertNotIn("capacity_helper", controller.state)
 
@@ -629,7 +629,7 @@ source "$0"
                 ("umount", 7, 0, 0, 0, ["before-unmount", "unmount"]),
                 ("umount", 7, 0, 9, 9, ["before-unmount", "unmount"])):
             events.write_text("")
-            env = {**os.environ, "TAPE_DIR": str(tape), "MOUNT_POINT": str(self.directory / "mount"),
+            env = {**os.environ, "WORK_DIR": str(tape), "TAPE_DIR": str(tape), "MOUNT_POINT": str(self.directory / "mount"),
                    "DEVICE": "/unused-test-device", "EVENTS": str(events), "OBSERVATION_EXIT": str(observation),
                    "MOUNT_EXIT": str(mount_exit), "UNMOUNT_EXIT": str(unmount_exit)}
             with self.subTest(name=name, observation=observation, mount_exit=mount_exit, unmount_exit=unmount_exit):

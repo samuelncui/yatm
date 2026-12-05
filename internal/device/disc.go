@@ -54,7 +54,7 @@ func (d *Disc) Mount(ctx context.Context, fsType string) (result string, returnE
 	cmd := exec.CommandContext(ctx, d.discs.scripts.Mount)
 	cmd.Env = append(cmd.Env,
 		fmt.Sprintf("DEVICE=%s", d.device), fmt.Sprintf("MOUNT_POINT=%s", mountPoint),
-		fmt.Sprintf("DISC_FS=%s", fsType),
+		fmt.Sprintf("MEDIA_FORMAT=%s", fsType),
 	)
 	if err := tools.RunCmd(d.logger, cmd); err != nil {
 		return "", fmt.Errorf("mount Disc failed, %w", err)
@@ -89,7 +89,7 @@ func (d *Disc) Release(ctx context.Context) error {
 }
 
 // Burn writes the path list of entries, in disc path order, into dir and runs the burn script with it,
-// label as the volume ID and the digits of the UUID the burn at asks for.
+// label as the volume label (MEDIA_NAME) and the filesystem UUID the burn at asks for (MEDIA_IDENTITY).
 func (d *Disc) Burn(ctx context.Context, dir string, entries []disc.PathListEntry, label string, at time.Time) error {
 	// The burn script reads the path list from the staging directory.
 	list, err := writePathList(dir, entries)
@@ -97,12 +97,12 @@ func (d *Disc) Burn(ctx context.Context, dir string, entries []disc.PathListEntr
 		return err
 	}
 
-	// Run the burn script with the label and the UUID digits the burn is to carry.
-	digits, _ := disc.BurnUUID(at)
+	// Run the burn script with the label and the UUID the burned disc is to report.
+	_, uuid := disc.BurnUUID(at)
 	cmd := exec.CommandContext(ctx, d.discs.scripts.Burn)
 	cmd.Env = append(cmd.Env,
 		fmt.Sprintf("DEVICE=%s", d.device), fmt.Sprintf("FILE_LIST=%s", list),
-		fmt.Sprintf("VOLUME_ID=%s", label), fmt.Sprintf("VOLUME_UUID=%s", digits),
+		fmt.Sprintf("MEDIA_NAME=%s", label), fmt.Sprintf("MEDIA_IDENTITY=%s", uuid),
 	)
 	if err := tools.RunCmd(d.logger, cmd); err != nil {
 		return fmt.Errorf("burn Disc failed, device=%q, %w", d.device, err)

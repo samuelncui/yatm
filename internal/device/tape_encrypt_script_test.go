@@ -19,7 +19,7 @@ import (
 
 func TestTapeEncryptScriptContract(t *testing.T) {
 	// Execute the shipped adapter with an exclusive tool directory, never host device tools.
-	bundled, err := filepath.Abs("../../scripts/encrypt")
+	bundled, err := filepath.Abs("../../scripts/tape/encrypt")
 	require.NoError(t, err)
 	cases := []struct {
 		name       string
@@ -47,10 +47,10 @@ func TestTapeEncryptScriptContract(t *testing.T) {
 			require.NoError(t, os.Mkdir(tapeDir, 0700))
 			require.NoError(t, os.Symlink("/bin/bash", filepath.Join(toolDir, "bash")))
 			writeEncryptContractScript(t, filepath.Join(toolDir, "mkdir"), `
-[ "$#" -eq 2 ] && [ "$1" = -p ] && [ "$2" = "$TAPE_DIR" ] && [ -d "$2" ] || exit 91
+[ "$#" -eq 2 ] && [ "$1" = -p ] && [ "$2" = "$WORK_DIR" ] && [ -d "$2" ] || exit 91
 `)
 			writeEncryptContractScript(t, filepath.Join(toolDir, "tee"), `
-[ "$#" -eq 2 ] && [ "$1" = -a ] && [ "$2" = "$TAPE_DIR/ltfs.log" ] || exit 92
+[ "$#" -eq 2 ] && [ "$1" = -a ] && [ "$2" = "$WORK_DIR/ltfs.log" ] || exit 92
 while IFS= read -r line; do printf '%s\n' "$line" >> "$2"; done
 `)
 			writeEncryptContractScript(t, filepath.Join(toolDir, "mt"), fmt.Sprintf(`
@@ -69,7 +69,7 @@ printf '%%s\n' "$@" > "$CONTRACT_STATE/stenc-$count"
 [ "$count" -gt %d ]
 `, test.failures))
 			helper := `
-printf '%s\n' "$DEVICE" "$KEY_FILE" "$TAPE_BARCODE" "$TAPE_NAME" "$TAPE_DIR" "$PWD" "$PATH" > "$CONTRACT_STATE/environment"
+printf '%s\n' "$DEVICE" "$KEY_FILE" "$MEDIA_IDENTITY" "$MEDIA_NAME" "$WORK_DIR" "$TAPE_BARCODE" "$TAPE_NAME" "$TAPE_DIR" "$PWD" "$PATH" > "$CONTRACT_STATE/environment"
 key=''
 IFS= read -r key < "$KEY_FILE" || [ -n "$key" ]
 printf '%s' "$key" > "$CONTRACT_STATE/key"
@@ -133,7 +133,8 @@ exec /bin/bash %s
 			require.NoError(t, err)
 			cwd, err = filepath.EvalSymlinks(cwd)
 			require.NoError(t, err)
-			require.Equal(t, []string{device, keyPath, barcode, name, tapeDir, cwd, toolDir}, encryptContractLines(t, filepath.Join(state, "environment")))
+			// The v0.1.x Tape names carry the same values as the common names the adapter reads.
+			require.Equal(t, []string{device, keyPath, barcode, name, tapeDir, barcode, name, tapeDir, cwd, toolDir}, encryptContractLines(t, filepath.Join(state, "environment")))
 			require.Equal(t, []string{"-f", device, "load"}, encryptContractLines(t, filepath.Join(state, "mt")))
 			require.Equal(t, test.wantSleeps, encryptContractLines(t, filepath.Join(state, "sleep")))
 			for attempt := 1; attempt <= test.wantTries; attempt++ {

@@ -310,8 +310,9 @@ class PublicReader:
         key = key_file.read_bytes()
         require(re.fullmatch(rb"[0-9a-fA-F]{64}", key), "Temporary Tape key must contain 256-bit hexadecimal data")
         environment = {**os.environ, "DEVICE": self.device, "KEY_FILE": str(key_file),
-                       "TAPE_BARCODE": options["barcode"], "TAPE_NAME": options["tape_name"],
-                       "TAPE_DIR": str(self.output.resolve())}
+                       "MEDIA_IDENTITY": options["barcode"], "TAPE_BARCODE": options["barcode"],
+                       "MEDIA_NAME": options["tape_name"], "TAPE_NAME": options["tape_name"],
+                       "WORK_DIR": str(self.output.resolve()), "TAPE_DIR": str(self.output.resolve())}
         command = ["/bin/sh", "-c", 'cd "$1" && shift && exec "$@"', "yatm-public-encryption",
                    options["script_directory"], options["encrypt_script"]]
         configured = self.capture("configure-encryption", command, env=environment, redact=(key, b"v1:" + key))

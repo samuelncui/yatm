@@ -462,7 +462,7 @@ class TarCases(PhysicalEvidence):
         self.save(baseline_complete=True)
 
     def restore_selection(self, key, names, items=None, timeout=7200):
-        # Every Restore names only the drive; the server identifies the Tape with the readinfo adapter.
+        # Every Restore names only the drive; the server identifies the Tape with the info script.
         fixture = items is None
         items = items or {**self.state["format_items"], **self.state["append_items"]}
         args = ["restore", "create", "--target-location", self.restored, "--directory", key]

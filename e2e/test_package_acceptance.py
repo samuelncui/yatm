@@ -198,7 +198,7 @@ class ControllerTests(unittest.TestCase):
         def prepare(test, value):
             self.assertTrue(installed)
             self.assertEqual(value, config)
-            value["scripts"] = {"encrypt": test.install + "/scripts/virtual-tape/encrypt"}
+            value["scripts"] = {"tape": {"encrypt": test.install + "/scripts/virtual-tape/encrypt"}}
 
         def write(path, data):
             nonlocal configured
@@ -239,10 +239,10 @@ class ControllerTests(unittest.TestCase):
                 mock.patch.object(controller, "write", side_effect=lambda path, data: Path(path).write_bytes(data)):
             config = {}
             prepare_virtual_tapes(controller, config)
-        for path in config["scripts"].values():
+        for path in config["scripts"]["tape"].values():
             self.assertTrue(Path(path).is_file())
             self.assertEqual(Path(path).parent, scripts / "virtual-tape")
-        self.assertIn("\nexport YATM_E2E_LTFS_CAPTURE_INDEX=bare\n", Path(config["scripts"]["mount"]).read_text())
+        self.assertIn("\nexport YATM_E2E_LTFS_CAPTURE_INDEX=bare\n", Path(config["scripts"]["tape"]["mount"]).read_text())
         for device in config["tape_devices"]:
             self.assertEqual(Path(device).parent, Path(controller.root) / "virtual-tapes")
             self.assertFalse(Path(device).is_relative_to(controller.install))

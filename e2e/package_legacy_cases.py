@@ -71,6 +71,39 @@ def check_legacy_package(path):
     return version
 
 
+# The flat `scripts:` block of the v0.1.21 configuration template.
+LEGACY_FLAT_SCRIPTS = {"encrypt": "./scripts/encrypt", "mkfs": "./scripts/mkfs", "mount": "./scripts/mount",
+                       "umount": "./scripts/umount", "read_info": "./scripts/readinfo"}
+# Where the installer's rewrite puts them: mkfs becomes format and read_info becomes info.
+GROUPED_TAPE_SCRIPTS = {"encrypt": "./scripts/encrypt", "format": "./scripts/mkfs", "mount": "./scripts/mount",
+                        "umount": "./scripts/umount", "info": "./scripts/readinfo"}
+
+
+def scripts_block(text):
+    """Return the nested `scripts:` mapping of a two-space indented config.yaml as dicts of strings."""
+    block = {}
+    stack, in_scripts = [(-1, block)], False
+    for line in text.splitlines():
+        content = line.split(" #", 1)[0].rstrip()
+        if not content.strip() or content.lstrip().startswith("#"):
+            continue
+        indent = len(content) - len(content.lstrip())
+        if indent == 0:
+            in_scripts = content == "scripts:"
+            continue
+        if not in_scripts:
+            continue
+        while stack[-1][0] >= indent:
+            stack.pop()
+        key, _, value = content.strip().partition(":")
+        if value.strip():
+            stack[-1][1][key] = value.strip()
+        else:
+            stack[-1][1][key] = {}
+            stack.append((indent, stack[-1][1][key]))
+    return block
+
+
 def run_legacy(test):
     args = test.args
     source_hash = sha256(args.legacy_fixture)
@@ -96,7 +129,7 @@ def run_legacy(test):
     config = {"domain": test.url, "listen": test.url.removeprefix("http://"),
               "database": {"dialect": "sqlite", "dsn": "./tapes.db"},
               "paths": {"work": ".", "source": "./originals", "target": "./restored", "access": [], "volumes": []},
-              "tape_devices": [], "scripts": {}}
+              "tape_devices": [], "scripts": LEGACY_FLAT_SCRIPTS}
     test.write(test.install + "/config.yaml", json.dumps(config, indent=2).encode() + b"\n")
     test.remote(["mkdir", "-p", test.install + "/originals", test.install + "/restored"])
     unit = ("[Unit]\nDescription=YATM isolated legacy acceptance\n[Service]\nType=simple\nWorkingDirectory="
@@ -128,6 +161,10 @@ def run_legacy(test):
         require(backup.startswith(test.install + "/.backup/") and ".." not in PurePosixPath(backup).parts,
                 "Legacy backup escaped the owned installation.")
         test.report["legacy_backup"] = backup
+        # The installer's configuration step regroups the flat v0.1.21 keys, keeping every path.
+        installed = test.remote(["cat", test.install + "/config.yaml"]).stdout.decode()
+        require(scripts_block(installed) == {"tape": GROUPED_TAPE_SCRIPTS},
+                "Installed configuration did not regroup the flat Tape scripts with their paths.")
 
     # The stopped copy exercises Prepare/Abort through the real installer without running old software.
     test.case("legacy-readonly-installer-review", lambda: test.installer(check=True))

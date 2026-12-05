@@ -21,7 +21,7 @@ TAR_STAGES = {"prepare": None, "tar-clear-barcode": "prepare", "baseline": "prep
               "tar-fill": "restore", "tar-ew": "tar-fill", "tar-read-order": "tar-ew", "cleanup": None}
 PERFORMANCE_STAGES = ("performance-prepare", "performance-format", "performance-run")
 CAPACITY_STAGES = ("capacity-write", "capacity-verify")
-TAPE_SCRIPTS = {"read_info": "readinfo", "encrypt": "encrypt", "mkfs": "mkfs",
+TAPE_SCRIPTS = {"info": "info", "encrypt": "encrypt", "format": "format",
                 "mount": "mount.openltfs", "umount": "umount"}
 
 
@@ -335,30 +335,30 @@ class PhysicalAcceptance(Acceptance):
             helper = CapacityCases(self, self.state, self.save_state).install_helper()
             boundary = str(PurePosixPath(helper).with_name("physical_capacity_boundary.py"))
             observation = ("python3 -B " + shlex.quote(boundary)
-                           + ' --work-directory "${TAPE_DIR}" --mount "${MOUNT_POINT}"')
-        # A tar Tape is identified with readinfo and opened with encrypt; LTFS also formats and mounts.
-        names = (("readinfo", "encrypt") if self.args.physical_format == "tar_pax_v1" else
-                 ("get_device", "readinfo", "encrypt", "umount", "mkfs", "mount.openltfs"))
-        source = self.root + "/package/templates/scripts/"
+                           + ' --work-directory "${WORK_DIR}" --mount "${MOUNT_POINT}"')
+        # A tar Tape is identified with the info script and opened with encrypt; LTFS also formats and mounts.
+        names = (("info", "encrypt") if self.args.physical_format == "tar_pax_v1" else
+                 ("get_device", "info", "encrypt", "umount", "format", "mount.openltfs"))
+        source = self.root + "/package/templates/scripts/tape/"
         for name in names:
             data = self.remote(["cat", source + name]).stdout.decode()
-            if name == "mkfs":
+            if name == "format":
                 data = adapt_script(data, "mkltfs", self.args.mkltfs,
                                     "" if self.args.physical_stage in PERFORMANCE_STAGES else " -r 'size=1M'")
             elif name == "mount.openltfs":
                 data = adapt_script(data, "ltfs", self.args.ltfs_binary)
             if self.args.capacity_observe and name == "mount.openltfs":
-                data += ('\n' + observation + ' --phase before-copy --output "${TAPE_DIR}/capacity-before-copy.json"\n')
+                data += ('\n' + observation + ' --phase before-copy --output "${WORK_DIR}/capacity-before-copy.json"\n')
             if self.args.capacity_observe and name == "umount":
                 marker = "\nmain() {\n"
                 require(data.count(marker) == 1, "Packaged unmount script changed; review its capacity hook.")
-                hook = ("    " + observation + ' --phase before-unmount --output "${TAPE_DIR}/capacity-before-unmount.json"'
+                hook = ("    " + observation + ' --phase before-unmount --output "${WORK_DIR}/capacity-before-unmount.json"'
                         + ' || echo "Capacity final observation failed; continuing normal unmount." >&2\n')
                 data = data.replace(marker, marker + hook, 1)
             self.write(adapters + "/" + name, data.encode())
         self.remote(["chmod", "700", *[adapters + "/" + name for name in names]])
         config["tape_devices"] = [self.args.physical_device]
-        config["scripts"] = {key: adapters + "/" + name for key, name in TAPE_SCRIPTS.items() if name in names}
+        config["scripts"] = {"tape": {key: adapters + "/" + name for key, name in TAPE_SCRIPTS.items() if name in names}}
         self.write(self.root + "/config.yaml", json.dumps(config, indent=2).encode() + b"\n")
 
     def verify_owner(self):
@@ -372,10 +372,10 @@ class PhysicalAcceptance(Acceptance):
         require(resolved == self.install + "/" + self.service, "Refusing a service outside the owned installation.")
         value = json.loads(config.stdout)
         scripts = {key: self.root + "/tape-scripts/" + name for key, name in TAPE_SCRIPTS.items()
-                   if self.args.physical_format != "tar_pax_v1" or key in ("read_info", "encrypt")}
+                   if self.args.physical_format != "tar_pax_v1" or key in ("info", "encrypt")}
         require(value["tape_devices"] == [self.args.physical_device]
                 and value["database"] == {"dialect": "sqlite", "dsn": "./catalog.db"}
-                and value["scripts"] == scripts
+                and value["scripts"] == {"tape": scripts}
                 and value["paths"]["work"] == self.install + "/work"
                 and value["paths"]["access"] == [{"root": self.root + "/fixtures"}]
                 and value["domain"] == self.url, "Owned physical configuration changed.")

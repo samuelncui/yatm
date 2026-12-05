@@ -195,12 +195,13 @@ func executorPaths(paths config.Paths) executor.Paths {
 // executorScripts maps the configured scripts onto the Executor's script settings.
 func executorScripts(scripts config.Scripts) executor.Scripts {
 	var groups []device.ScriptGroup
-	for _, group := range scripts.VolumeGroups {
+	for _, group := range scripts.Volume.Groups {
 		groups = append(groups, device.ScriptGroup(group))
 	}
+	tape := scripts.Tape
 	return executor.Scripts{
-		Tapes:     device.TapeScripts{Encrypt: scripts.Encrypt, Mkfs: scripts.Mkfs, Mount: scripts.Mount, Umount: scripts.Umount, ReadInfo: scripts.ReadInfo},
-		Discs:     device.DiscScripts{Info: scripts.DiscInfo, Mount: scripts.DiscMount, Umount: scripts.DiscUmount, Burn: scripts.DiscBurn},
-		HardDisks: device.HardDiskScripts{Info: scripts.VolumeInfo, Groups: groups},
+		Tapes:     device.TapeScripts{Encrypt: tape.Encrypt, Mkfs: tape.Format, Mount: tape.Mount, Umount: tape.Umount, ReadInfo: tape.Info},
+		Discs:     device.DiscScripts(scripts.Disc),
+		HardDisks: device.HardDiskScripts{Info: scripts.Volume.Info, Groups: groups},
 	}
 }

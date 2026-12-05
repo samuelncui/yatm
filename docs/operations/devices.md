@@ -14,22 +14,37 @@ devices; their only Device setting is **Read back after burning**, and they have
 path, so list each drive once (for example only `/dev/sr0`, not also `/dev/cdrom`). Tape work never
 offers or uses a Disc device.
 
-YATM identifies a disc with `scripts.disc_info`, once for each attempt that reads it, and for a burn
+YATM identifies a disc with `scripts.disc.info`, once for each attempt that reads it, and for a burn
 once before it and once after. The
-filesystem UUID it reports is the Disc's identity. The bundled script uses `blkid` from util-linux,
+filesystem UUID it reports is the Disc's identity. The info script also takes the optional `name` output
+common to every identification script: the name a new Disc record takes (and burns as its volume
+label) when the user gives none, ignored when it is not a valid volume label; absent or empty means
+the burn's new UUID. The bundled script does not print `name`. The bundled script uses `blkid` from util-linux,
 and `xorriso` for a blank or unformatted disc; both must be installed on the server.
 
-Disc devices use four scripts configured beside the Tape script keys: `scripts.disc_info` to identify
-a disc, `scripts.disc_mount` and `scripts.disc_umount` for reading, and `scripts.disc_burn` for
-[burning](#burn-a-disc). The bundled templates are [`disc_mount`](../../scripts/disc_mount),
-[`disc_umount`](../../scripts/disc_umount), [`disc_info`](../../scripts/disc_info) and
-[`disc_burn`](../../scripts/disc_burn); the burning templates need `xorriso`. Like Tape scripts they
+Disc devices use four scripts configured under `scripts.disc`: `info` to identify a disc, `mount` and
+`umount` for reading, and `burn` for [burning](#burn-a-disc):
+
+```yaml
+scripts:
+  disc:
+    info: ./scripts/disc/info
+    mount: ./scripts/disc/mount
+    umount: ./scripts/disc/umount
+    burn: ./scripts/disc/burn
+```
+
+The bundled templates are [`disc/info`](../../scripts/disc/info), [`disc/mount`](../../scripts/disc/mount),
+[`disc/umount`](../../scripts/disc/umount) and [`disc/burn`](../../scripts/disc/burn); the burning
+templates need `xorriso`. Disc scripts use the input names every Media kind shares
+([Tape scripts](tape-scripts.md#inputs-and-outputs) use the same ones), and an input only Disc
+scripts have, `FILE_LIST`, keeps its own name. `MEDIA_NAME` is the resolved name for a Tape format or encrypt and a Disc burn, but only the name you gave (possibly empty) for a Volume format. Like Tape scripts they
 are user-owned adapters: YATM trusts only their exit codes and an upgrade never replaces them.
 Installation never runs them. An upgrade does not install them either; [copy them from the release](upgrade.md#new-disc-and-volume-scripts).
 
 - Both receive absolute paths in `DEVICE` and `MOUNT_POINT`; the mount script also receives
-  `DISC_FS`, `iso9660` or `udf`.
-- The mount script mounts `DEVICE` read-only at `MOUNT_POINT` with filesystem type `DISC_FS`, UTF-8
+  `MEDIA_FORMAT`, `iso9660` or `udf`.
+- The mount script mounts `DEVICE` read-only at `MOUNT_POINT` with filesystem type `MEDIA_FORMAT`, UTF-8
   names and the kernel's default name tree, and exits nonzero unless that mount took effect. The
   bundled template verifies the device, filesystem type and read-only option itself and unmounts a
   mismatch.
@@ -42,14 +57,16 @@ Installation never runs them. An upgrade does not install them either; [copy the
   for a written disc and `{"identity": "", "type": "BD-R", "blank": true, "capacity_bytes": 25025314816}`
   for a blank one. `identity` is the filesystem UUID, empty when the disc has none or is blank, and
   `format`, `iso9660` or `udf`, is required with an identity: it is passed to the mount script as
-  `DISC_FS`. `label` is the filesystem label and `type` the medium type, which are shown and never
+  `MEDIA_FORMAT`. `label` is the filesystem label and `type` the medium type, which are shown and never
   matched. `blank` says whether the disc has never been written and `capacity_bytes` is the space a
   new session can take (a burn requires both). The key `identity` must be present; unknown keys are
   ignored and a nonzero exit is a failed probe.
-- The burn script receives `DEVICE`, `FILE_LIST`, `VOLUME_ID` (the Disc's name, which is its label)
-  and `VOLUME_UUID` (16 digits, `YYYYMMDDhhmmsscc` in UTC) and writes the listed files to the blank
-  disc as one ISO 9660 session with Rock Ridge and Joliet names, the given label and the UUID those
-  digits form, then closes the disc. `FILE_LIST` is the absolute path of a text file with one line
+- The burn script receives `DEVICE`, `FILE_LIST`, `MEDIA_NAME` (the Disc's name, which is its label)
+  and `MEDIA_IDENTITY` (the filesystem UUID the disc is to report, the UTC time to the hundredth of a
+  second as Linux reports it, such as `2024-03-04-05-06-07-08`) and writes the listed files to the blank
+  disc as one ISO 9660 session with Rock Ridge and Joliet names, the given label and that UUID, then
+  closes the disc. The bundled script passes the UUID's 16 digits, without the dashes, to
+  `xorriso -volume_date uuid`. `FILE_LIST` is the absolute path of a text file with one line
   per file: the path the file takes on the disc, a tab and the absolute path of the file to read its
   bytes from. In both paths a backslash is written `\\`, a newline `\n`, a carriage return `\r` and a
   tab `\t`; every other byte stands for itself, so a record never spans lines. The directories on the disc
@@ -65,41 +82,42 @@ Installation never runs them. An upgrade does not install them either; [copy the
 ## Hard disks and Script groups
 
 A Hard disk is a whole disk named by its `/dev/disk/by-id` path. The scripts that identify, mount,
-unmount and format one are configured as `scripts.volume_info` and a list of Script groups,
-`scripts.volume_groups`. The contract below is what the scripts follow. With at least one Script group
+unmount and format one are configured under `scripts.volume`: the info script `scripts.volume.info`
+and a list of Script groups, `scripts.volume.groups`. The contract below is what the scripts follow. With at least one Script group
 configured, `yatm-cli device list` and the web interface list every Hard disk with its capacity and
 whether it is usable, mounted elsewhere (the detail says where) or claimed by something else (the detail
 says why); without one, no Hard disk is listed. Listing sends no I/O to a disk. Inspecting a usable Hard
 disk (`yatm-cli media inspect volume --device DISK`, or **Properties** on a Volume in Media) identifies it
-with `scripts.volume_info` without mounting it, shows its type, serial number and label, and names the
+with `scripts.volume.info` without mounting it, shows its type, serial number and label, and names the
 Script group recommended for its type. Archive, Restore and Media Scan take a Hard disk as their device: `archive write volume append|format JOB_ID --device DISK`, `restore run volume JOB_ID --device DISK` and `scan media --device DISK`, each with an optional `--script-group`; a Job mounts the disk with the group for the attempt and unmounts it afterwards. Inspecting a Hard disk also lists the existing filesystems, partition tables and member data that `wipefs --no-act` reports on it and its partitions, which is what a FORMAT would erase. `archive write volume format JOB_ID --device DISK --confirm-format DISK` erases the whole disk with the Script group's `format` script (a group without one cannot format, and the group must list the disk's type), after the user repeats the exact device name; it refuses a disk that is a storage-pool, RAID or LVM member, holds LUKS data, or whose filesystem is a registered Volume, and gives the disk a new filesystem whose UUID names the Volume.
 
 ```yaml
 scripts:
-  volume_info: ./scripts/volume_info
-  volume_groups:
-    - name: ext4                         # unique; letters, digits, dot, dash and underscore
-      types: [HDD, SSD]                  # volume_info types this group is recommended for
-      mount: ./scripts/volume_mount
-      umount: ./scripts/volume_umount
-      format: ./scripts/volume_format    # optional: without it the group cannot format a disk
-    - name: btrfs-zoned
-      types: [HM-SMR]
-      mount: ./scripts/volume_mount
-      umount: ./scripts/volume_umount
-      format: ./scripts/volume_format.btrfs-zoned
+  volume:
+    info: ./scripts/volume/info
+    groups:
+      - name: ext4                         # unique; letters, digits, dot, dash and underscore
+        types: [HDD, SSD]                  # info types this group is recommended for
+        mount: ./scripts/volume/mount
+        umount: ./scripts/volume/umount
+        format: ./scripts/volume/format    # optional: without it the group cannot format a disk
+      - name: btrfs-zoned
+        types: [HM-SMR]
+        mount: ./scripts/volume/mount
+        umount: ./scripts/volume/umount
+        format: ./scripts/volume/format.btrfs-zoned
 ```
 
 Several groups can be configured because disks of different types may need different scripts, for
 example one for host-managed SMR disks. The bundled groups are `ext4` for `HDD` and `SSD`, and
 `btrfs-zoned` for `HM-SMR`. Starting with a configuration that repeats a name, omits
 `mount` or `umount`, recommends one type for two different groups, or has groups without
-`volume_info` fails with a message naming the entry. The bundled templates are
-[`volume_info`](../../scripts/volume_info), [`volume_mount`](../../scripts/volume_mount),
-[`volume_umount`](../../scripts/volume_umount), [`volume_format`](../../scripts/volume_format) and
-[`volume_format.btrfs-zoned`](../../scripts/volume_format.btrfs-zoned), for one filesystem on a whole
+`scripts.volume.info` fails with a message naming the entry. The bundled templates are
+[`volume/info`](../../scripts/volume/info), [`volume/mount`](../../scripts/volume/mount),
+[`volume/umount`](../../scripts/volume/umount), [`volume/format`](../../scripts/volume/format) and
+[`volume/format.btrfs-zoned`](../../scripts/volume/format.btrfs-zoned), for one filesystem on a whole
 disk: ext4 in the `ext4` group, zoned btrfs in the `btrfs-zoned` group. Both groups use the same mount
-and unmount scripts, which follow the filesystem `volume_info` reports. They need `blkid`, `lsblk`,
+and unmount scripts, which follow the filesystem the info script reports. They need `blkid`, `lsblk`,
 `blockdev`, `findmnt`, `mountpoint`, `mount`, `umount` and `wipefs` from util-linux, plus `mkfs.ext4` from
 e2fsprogs or `mkfs.btrfs` from btrfs-progs. The `btrfs-zoned` group needs a kernel whose btrfs supports
 zoned mode with the DUP metadata profile that `mkfs.btrfs` chooses by default (Linux 5.18 or later; earlier
@@ -107,15 +125,21 @@ kernels cannot mount the result), btrfs-progs built with zoned support, and util
 `blkid` and `wipefs` find and erase a zoned btrfs superblock. A group for another filesystem, such as
 f2fs on a host-managed SMR disk, is user-owned and not bundled.
 Like Tape and Disc scripts they are user-owned adapters: YATM trusts only their exit codes and the info
-JSON, an upgrade never replaces them, and installation never runs them. They run from the service working directory.
+JSON, an upgrade never replaces them, and installation never runs them. They run from the service working directory
+and use the input names every Media kind shares.
 
-- `scripts.volume_info` receives `DEVICE`, the whole disk by its by-id path, and `OUT`, and writes
+- `scripts.volume.info` receives `DEVICE`, the whole disk by its by-id path, and `OUT`, and writes
   one JSON object to `OUT`, for example `{"identity": "7c3b1a52-0c7e-4a43-9b5e-1f0d2e8a9c11",
   "format": "ext4", "label": "Archive 01", "type": "HDD", "serial_number": "WD-SER1",
-  "sequential_write": false, "capacity_bytes": 4000787030016}`. `identity` is the filesystem UUID,
+  "name": "WDC WD40EFRX WD-SER1", "sequential_write": false, "capacity_bytes": 4000787030016}`. `identity` is the filesystem UUID,
   empty when the disk holds no filesystem YATM can mount, and its key must be present. `format`, the
-  filesystem type, is required with an identity and is passed to the mount script as `VOLUME_FS`.
+  filesystem type, is required with an identity and is passed to the mount script as `MEDIA_FORMAT`.
   `label`, `type` (`HDD`, `SSD` or `HM-SMR`) and `serial_number` are shown and never matched.
+  `name` is optional: it is the name a new Volume record takes when you give none, and an absent or
+  empty `name` means the identity. The bundled script reports the disk's model and serial number
+  (`<model> <serial>`, read from sysfs) and leaves it empty when either is missing. An info script
+  you installed earlier keeps working without `name`; to get readable default names, print a `name`
+  key from your own script.
   `sequential_write` says the disk accepts only sequential writes, and `capacity_bytes` is the size of
   the whole disk, which listing and inspection show; a Volume's record takes the size of its mounted
   filesystem instead. Unknown keys are ignored and a nonzero exit is a failed probe. The bundled script
@@ -126,7 +150,7 @@ JSON, an upgrade never replaces them, and installation never runs them. They run
   probe instead of looking blank. `HM-SMR` comes from `queue/zoned` being host-managed, otherwise
   `queue/rotational` gives `HDD` or `SSD`. Partitions are the script's business: YATM sees only the disk.
 - A group's `mount` receives `DEVICE`, `MOUNT_POINT`, an empty directory YATM creates, and
-  `VOLUME_FS`. It mounts the filesystem read-write at `MOUNT_POINT` and exits nonzero unless the
+  `MEDIA_FORMAT`. It mounts the filesystem read-write at `MOUNT_POINT` and exits nonzero unless the
   mount took effect. The bundled script mounts with `nodev,nosuid,noexec` and verifies the source
   device, filesystem type and read-write option itself, unmounting a mismatch.
 - A group's `umount` receives `DEVICE` and `MOUNT_POINT`. It flushes and unmounts, and returns only
@@ -134,13 +158,13 @@ JSON, an upgrade never replaces them, and installation never runs them. They run
   is not mounted counts as unmounted rather than as a failure. Spinning the disk down is optional and
   the script's choice. The bundled script flushes only that filesystem and unmounts every mount stacked
   at the point.
-- A group's `format` receives `DEVICE` and `VOLUME_LABEL`, the name the user gave, possibly empty. It
+- A group's `format` receives `DEVICE` and `MEDIA_NAME`, the name the user gave, possibly empty. It
   erases the old signatures and creates one filesystem that the same group's `mount` can mount, and
-  must not mount it. A nonzero exit fails the format. YATM reads the result with `volume_info`. The
+  must not mount it. A nonzero exit fails the format. YATM reads the result with the info script. The
   bundled script resolves `DEVICE` once and refuses anything but a whole physical disk, and a
   host-managed zoned disk, before it wipes the signatures with `wipefs` (which leaves a mounted or held
   disk alone), creates one ext4 filesystem with no reserved blocks over the whole disk, and cuts the
-  label to the 16 bytes ext4 keeps at a character boundary. `volume_format.btrfs-zoned` is the same
+  label to the 16 bytes ext4 keeps at a character boundary. `volume/format.btrfs-zoned` is the same
   but accepts only a host-managed zoned disk (conventional disks belong to the `ext4` group), creates
   the filesystem with `mkfs.btrfs -f -O zoned`, and cuts the label to the 255 bytes btrfs keeps.
 
@@ -181,12 +205,14 @@ yatm-cli device inspect --device /dev/nst0
 
 Raw Tape access requires Linux, the configured device's SCSI generic mapping, suitable permissions,
 and `fuser`. A busy or unknown ownership result must be resolved before
-raw access. `media inspect tape` is a separate Tape action that runs the configured `readinfo` adapter, which can
+raw access. `media inspect tape` is a separate Tape action that runs the configured `scripts.tape.info` adapter, which can
 load the cartridge; passive diagnostics do not replace it.
 
 ## Save Device Settings
 
-In **Settings → Devices**, choose **Default Tape format** and **Read order**. Expand **Advanced**
+In **Settings → Devices**, choose the device in **Device** at the top; every section below applies to
+that device, and **Refresh devices** below it updates device availability without changing the saved Device
+settings or draft. Choose **Default Tape format** and **Read order**. Expand **Advanced**
 for tar records, capacity polling and the planning budget.
 **Default Tape format** offers LTFS and Tar, and **Record mode** offers Fixed and Variable; an unset
 value shows as the one used when unset (Tar, Variable), and choosing an entry stores it. After
@@ -203,9 +229,7 @@ its collapsed **Compression** section, and a Volume's section starts from the bu
 switch off; change them in place for that write. Each write stores its concrete choice, for Tape
 FORMAT and APPEND alike, and an edit stays when you select another device.
 **Read parameters** has its own collapsed section: a table with one set per density code, plus the
-built-in values for the reported densities without a set, edited in a form, and, for a device in service, **Calibrate…**, which starts a [Calibration](read-order.md#calibration). Save, Cancel and **Refresh devices**
-are below the fields; Refresh devices updates device availability without changing the saved
-Device settings or draft. **Device details** follows in a separate collapsed section. Saving changes
+built-in values for the reported densities without a set, edited in a form, and, for a device in service, **Calibrate…**, which starts a [Calibration](read-order.md#calibration). **Device details** follows in a separate collapsed section. Saving changes
 only persisted Device settings; it performs no hardware operation. Entries removed from service configuration remain editable as inactive Device settings and do not authorize
 access to those devices. Validation errors retain the edited values and reveal the affected fields.
 
@@ -260,7 +284,7 @@ setting. Reads leave the drive's compression controls untouched.
 
 ## Encryption
 
-Encryption for tar and LTFS follows the configured `scripts.encrypt` adapter. There is no separate
+Encryption for tar and LTFS follows the configured `scripts.tape.encrypt` adapter. There is no separate
 FORMAT encryption switch or algorithm selector. FORMAT generates the existing key representation;
 APPEND/read uses the key saved in the Media profile. A temporary 0600 file passes it to the adapter
 and is removed during cleanup. Changing formats does not replace a customized encryption script.
@@ -302,12 +326,12 @@ passive recommendations can supply other remaining choices. Review the reported 
 admission error.
 
 FORMAT is destructive even when the cartridge memory barcode is empty. Enter the six-character
-alphanumeric barcode and, optionally, a Tape name; an empty name uses the barcode. Then confirm the
+alphanumeric barcode and, optionally, a Tape name; an empty name uses the valid `name` that `scripts.tape.info` suggests, else the barcode. Then confirm the
 exact barcode before submission. A reported
 different barcode or an existing Library registration stops FORMAT. To reinitialize registered
 Media, explicitly delete its metadata first; metadata deletion alone never erases Tape contents.
-Tar FORMAT identifies the cartridge through the `readinfo` script, as LTFS does, and does not use the
-LTFS format or mount scripts. Like `mkltfs`, when `readinfo` reports no barcode it writes the confirmed
+Tar FORMAT identifies the cartridge through the `scripts.tape.info` script, as LTFS does, and does not use the
+LTFS format or mount scripts. Like `mkltfs`, when `scripts.tape.info` reports no barcode it writes the confirmed
 barcode into cartridge memory and verifies it before writing data. A failed write or readback stops FORMAT; it is not retried. A FORMAT that
 ends without publishing any file, for example when it is canceled or reaches early warning before
 the first file completes, registers no Media for tar or LTFS; FORMAT the cartridge again, with the
@@ -363,7 +387,7 @@ an incomplete final member. That member stays pending for another explicitly sel
 
 Load a disc and inspect it to see its filesystem label, its filesystem UUID, which is the Disc
 identity, and the matching Disc in the Library, if any. Inspection takes the Disc device's lease
-without waiting, identifies the disc with `scripts.disc_info` without mounting or ejecting it, and creates nothing.
+without waiting, identifies the disc with `scripts.disc.info` without mounting or ejecting it, and creates nothing.
 A disc without a filesystem UUID shows its label but no identity. In the web interface, open
 **Properties** on a Disc in Media and choose its Disc device.
 
@@ -400,16 +424,17 @@ yatm-cli archive write disc JOB_ID --device /dev/sr0 [--name NAME] [--read-back 
 A Disc's name is its volume label, the name other computers show, so it is the name to write on the
 sleeve. It must be a valid ISO 9660 label, at most 32 bytes without control characters, and a longer
 or invalid name is rejected as an invalid request before any attempt starts. A Disc is identified by the filesystem UUID the burned
-disc reports, not by its name, and a Disc you give no name is named after the UUID the burn will use.
+disc reports, not by its name, and a Disc you give no name takes the info script's suggested `name` when
+it identified the blank disc with one, else the UUID the burn will use.
 
-YATM checks with `scripts.disc_info` that the disc is blank and copies pending files until the disc is
+YATM checks with `scripts.disc.info` that the disc is blank and copies pending files until the disc is
 full (or, for compressed copies, the work filesystem). A file stored as is is read from its original
 twice, once to hash it and once by the burn, and is not staged; only a compressed copy is written to a
 temporary directory in the work directory first, because the burner needs every file's size before it
-writes the directory. YATM then burns the listed files with `scripts.disc_burn` and
-identifies the burned disc with `scripts.disc_info` again, without mounting; the Disc takes the
+writes the directory. YATM then burns the listed files with `scripts.disc.burn` and
+identifies the burned disc with `scripts.disc.info` again, without mounting; the Disc takes the
 identity it reports. With read-back on, it then mounts the disc
-with `scripts.disc_mount`, reads every burned file and keeps only files whose size and SHA-256 match
+with `scripts.disc.mount`, reads every burned file and keeps only files whose size and SHA-256 match
 what was copied; those get a healthy check. Files that do not match or cannot be read return to
 pending for the next blank disc, and ten consecutive I/O errors stop the read-back with the unread
 files pending too. The Disc is created with the kept files; with read-back off it is
@@ -438,7 +463,7 @@ Burning has been checked with disc images, not yet with a physical burner.
 
 ## Load Tape for Restore or Scan
 
-Restore and Media Scan name only the drive. The server runs the configured `readinfo` adapter for an
+Restore and Media Scan name only the drive. The server runs the configured `scripts.tape.info` adapter for an
 LTFS and a tar Tape alike, so a cartridge an earlier step ejected but left in the drive is loaded
 and identified without reinserting it. For a Restore the barcode it reports selects the Job's
 pending Tape; for a Scan it selects the Tape's Library record. A barcode that names no pending
@@ -451,7 +476,7 @@ format, and for tar its record mode, record size and key; an LTFS key is optiona
 profile in the export holds `ltfs`: give `ltfs_v1`. The Scan form
 asks for them when its inspection of the loaded Tape finds no record. Missing values stop the Scan
 before it reads the Tape's filesystem, and a tar Tape written with another record policy fails when its
-records are read. Applying the result creates the record, named after the barcode, with the key and the given record policy.
+records are read. Applying the result creates the record, named by the valid `name` that `scripts.tape.info` suggests, else the barcode, with the key and the given record policy.
 Values given for a Tape that has a record are not used.
 
 ```shell

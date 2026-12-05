@@ -136,31 +136,43 @@ func (t *Tape) SupportsLTFS(ctx context.Context) error {
 	return nil
 }
 
-// encryptCmd builds the Encrypt invocation without its TAPE_DIR; the Encrypt script contract test checks its
-// executable, arguments and working directory directly.
+// identityEnv names the Tape for a script as MEDIA_IDENTITY and MEDIA_NAME, and as the TAPE_BARCODE and
+// TAPE_NAME that v0.1.x scripts read. Only format and encrypt receive them.
+func identityEnv(barcode, name string) []string {
+	return []string{"MEDIA_IDENTITY=" + barcode, "MEDIA_NAME=" + name, "TAPE_BARCODE=" + barcode, "TAPE_NAME=" + name}
+}
+
+// workDirEnv gives a script the Tape's artifact directory as WORK_DIR, and as the TAPE_DIR that earlier
+// v1 builds passed (v0.1.x never did).
+func workDirEnv(tapeDir string) []string {
+	return []string{"WORK_DIR=" + tapeDir, "TAPE_DIR=" + tapeDir}
+}
+
+// encryptCmd builds the Encrypt invocation without its work directory; the Encrypt script contract test
+// checks its executable, arguments and working directory directly.
 func (t *Tape) encryptCmd(ctx context.Context, keyPath, barcode, name string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, t.tapes.scripts.Encrypt)
-	cmd.Env = append(cmd.Env, fmt.Sprintf("DEVICE=%s", t.device), fmt.Sprintf("KEY_FILE=%s", keyPath), fmt.Sprintf("TAPE_BARCODE=%s", barcode), fmt.Sprintf("TAPE_NAME=%s", name))
+	cmd.Env = append(cmd.Env, fmt.Sprintf("DEVICE=%s", t.device), fmt.Sprintf("KEY_FILE=%s", keyPath))
+	cmd.Env = append(cmd.Env, identityEnv(barcode, name)...)
 	return cmd
 }
 
 // Encrypt runs the Encrypt script, which loads the key file into the drive.
 func (t *Tape) Encrypt(ctx context.Context, keyPath, barcode, name, tapeDir string) error {
 	cmd := t.encryptCmd(ctx, keyPath, barcode, name)
-	cmd.Env = append(cmd.Env, fmt.Sprintf("TAPE_DIR=%s", tapeDir))
+	cmd.Env = append(cmd.Env, workDirEnv(tapeDir)...)
 	if err := tools.RunCmd(t.logger, cmd); err != nil {
 		return fmt.Errorf("configure Tape encryption failed, %w", err)
 	}
 	return nil
 }
 
-// Format runs the Mkfs script, which makes an LTFS file system on the cartridge.
+// Format runs the format script, which makes an LTFS file system on the cartridge.
 func (t *Tape) Format(ctx context.Context, barcode, name, tapeDir string) error {
 	cmd := exec.CommandContext(ctx, t.tapes.scripts.Mkfs)
-	cmd.Env = append(cmd.Env,
-		fmt.Sprintf("DEVICE=%s", t.device), fmt.Sprintf("TAPE_BARCODE=%s", barcode),
-		fmt.Sprintf("TAPE_NAME=%s", name), fmt.Sprintf("TAPE_DIR=%s", tapeDir),
-	)
+	cmd.Env = append(cmd.Env, fmt.Sprintf("DEVICE=%s", t.device))
+	cmd.Env = append(cmd.Env, identityEnv(barcode, name)...)
+	cmd.Env = append(cmd.Env, workDirEnv(tapeDir)...)
 	if err := tools.RunCmd(t.logger, cmd); err != nil {
 		return fmt.Errorf("format Tape failed, %w", err)
 	}
@@ -183,10 +195,8 @@ func (t *Tape) Mount(ctx context.Context, tapeDir string) (result string, return
 
 	// A successful mount transfers its directory and unmount obligation to the Session builder.
 	cmd := exec.CommandContext(ctx, t.tapes.scripts.Mount)
-	cmd.Env = append(cmd.Env,
-		fmt.Sprintf("DEVICE=%s", t.device), fmt.Sprintf("MOUNT_POINT=%s", mountPoint),
-		fmt.Sprintf("TAPE_DIR=%s", tapeDir),
-	)
+	cmd.Env = append(cmd.Env, fmt.Sprintf("DEVICE=%s", t.device), fmt.Sprintf("MOUNT_POINT=%s", mountPoint))
+	cmd.Env = append(cmd.Env, workDirEnv(tapeDir)...)
 	if err := tools.RunCmd(t.logger, cmd); err != nil {
 		return "", fmt.Errorf("mount Tape failed, %w", err)
 	}
@@ -197,10 +207,8 @@ func (t *Tape) Mount(ctx context.Context, tapeDir string) (result string, return
 // removes the mount point. A failure retains the drive as unavailable until it is investigated.
 func (t *Tape) Unmount(ctx context.Context, mountPoint, tapeDir string) error {
 	cmd := exec.CommandContext(ctx, t.tapes.scripts.Umount)
-	cmd.Env = append(cmd.Env,
-		fmt.Sprintf("DEVICE=%s", t.device), fmt.Sprintf("MOUNT_POINT=%s", mountPoint),
-		fmt.Sprintf("TAPE_DIR=%s", tapeDir),
-	)
+	cmd.Env = append(cmd.Env, fmt.Sprintf("DEVICE=%s", t.device), fmt.Sprintf("MOUNT_POINT=%s", mountPoint))
+	cmd.Env = append(cmd.Env, workDirEnv(tapeDir)...)
 	if err := tools.RunCmd(t.logger, cmd); err != nil {
 		t.keepUnavailable()
 		return fmt.Errorf("unmount Tape failed, mount_point=%q, %w", mountPoint, err)

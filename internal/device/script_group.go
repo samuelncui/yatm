@@ -21,7 +21,7 @@ type ScriptGroup struct {
 	Format string
 }
 
-var errNoScriptGroup = fmt.Errorf("Volume disks are not usable, no Script group is configured (scripts.volume_groups)")
+var errNoScriptGroup = fmt.Errorf("Volume disks are not usable, no Script group is configured (scripts.volume.groups)")
 
 // recommendedGroup is the index of the first group that lists volumeType, or -1.
 func recommendedGroup(groups []ScriptGroup, volumeType string) int {

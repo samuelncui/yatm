@@ -431,34 +431,48 @@ inspect_installation() {
 }
 
 report_script_templates() {
-  # Preserved scripts are compared, never replaced; a local name may append .local to its template's.
+  # Preserved scripts are compared, never replaced. Each is compared with the template of its Media kind
+  # that has its name, without a .local suffix or a kind_ prefix, else with the template of its role, so
+  # v0.1.x mkfs and readinfo compare with tape/format and tape/info.
   [[ "$CURRENT_VERSION" != none ]] || return 0
-  local templates="$RELEASE_DIRECTORY/templates/scripts" script path name
+  local templates="$RELEASE_DIRECTORY/templates/scripts" kind role script path name template
   local -A configured=() directories=()
   [[ -d "$templates" ]] || return 0
-  while IFS= read -r script; do
+  while IFS=$'\t' read -r kind role script; do
     path="$script"
     [[ "$path" == /* ]] || path="$INSTALL_DIRECTORY/${path#./}"
     configured[$path]=1
-    directories[${path%/*}]=1
+    directories[${path%/*}]+=" $kind "
     name="${path##*/}"
     name="${name%.local}"
-    if [[ ! -f "$templates/$name" ]]; then
-      echo "Manual check: configured script $script has no bundled template to compare."
-    elif ! diff -q -- "$templates/$name" "$path" > /dev/null 2>&1; then
-      echo "Manual check: configured script $script differs from bundled template templates/scripts/$name:"
-      diff -u --label "templates/scripts/$name" --label "$script" -- "$templates/$name" "$path" || true
+    name="${name#"${kind}_"}"
+    template="$kind/$name"
+    [[ -f "$templates/$template" ]] || template="$kind/$role"
+    if ! diff -q -- "$templates/$template" "$path" > /dev/null 2>&1; then
+      # A script that differs only by the earlier input names, which this release still passes, needs no change.
+      if sed 's/TAPE_BARCODE/MEDIA_IDENTITY/g; s/TAPE_NAME/MEDIA_NAME/g; s/TAPE_DIR/WORK_DIR/g' "$path" 2> /dev/null | diff -q -- "$templates/$template" - > /dev/null 2>&1; then
+        echo "Configured script $script differs from templates/scripts/$template only by the earlier input names (TAPE_BARCODE, TAPE_NAME, TAPE_DIR); no change is needed."
+        continue
+      fi
+      echo "Manual check: configured script $script differs from bundled template templates/scripts/$template:"
+      diff -u --label "templates/scripts/$template" --label "$script" -- "$templates/$template" "$path" || true
     fi
-  done < <(jq -r '.scripts[]?' "$TMP_DIRECTORY/preflight.json")
+  done < <(jq -r '.scripts[]? | [.kind, .role, .path] | @tsv' "$TMP_DIRECTORY/preflight.json")
 
-  # Helpers beside the configured scripts, such as get_device, are compared by their template name.
-  local directory template
+  # Other files beside the configured scripts that have a template name of their kind, such as
+  # get_device, are compared with that template, once.
+  local directory
+  local -A compared=()
   for directory in "${!directories[@]}"; do
-    for template in "$templates"/*; do
-      path="$directory/${template##*/}"
-      [[ -f "$path" && -z "${configured[$path]:-}" ]] || continue
-      diff -q -- "$template" "$path" > /dev/null 2>&1 ||
-        echo "Manual check: unconfigured file ${path#"$INSTALL_DIRECTORY"/} differs from bundled template templates/scripts/${template##*/}; it is a helper or an unused copy."
+    for kind in tape disc volume; do
+      [[ "${directories[$directory]}" == *" $kind "* ]] || continue
+      for template in "$templates/$kind"/*; do
+        path="$directory/${template##*/}"
+        [[ -f "$path" && -z "${configured[$path]:-}" && -z "${compared[$path]:-}" ]] || continue
+        compared[$path]=1
+        diff -q -- "$template" "$path" > /dev/null 2>&1 ||
+          echo "Manual check: unconfigured file ${path#"$INSTALL_DIRECTORY"/} differs from bundled template templates/scripts/$kind/${template##*/}; it is a helper or an unused copy."
+      done
     done
   done
 }
@@ -468,7 +482,7 @@ show_migration_guide() {
   [[ "$CURRENT_VERSION" != none ]] || return 0
   # Only the v0.1.x import changes the Tape adapter contract; v1-to-v1 upgrades keep it.
   if [[ "$CURRENT_VERSION" == v0.* && "$RELEASE_VERSION" == v1.* ]]; then
-    echo 'Tape adapter check required before the first Tape Job: v1 needs the completed final Index at TAPE_DIR/<barcode>.schema.'
+    echo 'Tape adapter check required before the first Tape Job: v1 needs the completed final Index at WORK_DIR/<barcode>.schema (WORK_DIR is also passed as TAPE_DIR).'
     echo 'Custom scripts are retained. Keep legacy captures through migration, then adapt mount output and wait for final Index output and device release in unmount.'
     echo 'Read the verified release guide: docs/operations/migration.md, Tape Script Adaptation.'
   fi

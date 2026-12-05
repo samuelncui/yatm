@@ -85,7 +85,7 @@ func TestBundledDiscInfoScriptReportsTheLoadedDisc(t *testing.T) {
 			} else {
 				stub("blockdev", test.blockdev+"\n", 0)
 			}
-			script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "disc_info"))
+			script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "disc", "info"))
 			require.NoError(t, err)
 			wrapper := writeTestScript(t, "disc-info", fmt.Sprintf("export PATH=%q:/usr/bin:/bin\nexec %q", bin, script))
 			discs := NewDiscs(NewQueue(), nil, DiscScripts{Info: wrapper}, t.TempDir())

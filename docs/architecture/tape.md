@@ -99,6 +99,18 @@ upgrade and regression checks of the changed boundary. Installation preserves cu
 and their execution context instead of replacing them automatically. This contract applies
 independently of the pre-stable API/data policy and preserves the [Tape lifecycle](#tape-lifecycle).
 
+Tape scripts read the input names every Media kind shares ([Media I/O](media-io.md#session-boundary)):
+`MEDIA_IDENTITY` (the barcode), `MEDIA_NAME` and `WORK_DIR` (the Tape artifact directory), beside
+`DEVICE`, `OUT`, `MOUNT_POINT` and `KEY_FILE`. A Tape script that receives
+one of these inputs also receives it under its earlier name with the same value: `TAPE_BARCODE` and
+`TAPE_NAME` (v0.1.x) for `format` and `encrypt`, and `TAPE_DIR` (earlier v1 builds, never v0.1.x) for
+`format`, `encrypt`, `mount` and `umount`; `info` receives none of them. A v0.1.x script still needs the
+[Tape Script Adaptation](../operations/migration.md#tape-script-adaptation). The bundled templates read the common names. `config.yaml` names the Tape scripts under `scripts.tape`
+(`info`, `mount`, `umount`, `format`, `encrypt`), and the bundled templates live in `scripts/tape/`. The
+upgrade rewrites the flat v0.1.x keys into that group after its backup, keeping every configured path
+as it is ([configuration review](../operations/migration.md#configuration-review)); it never moves or
+edits a script.
+
 Script changes require automated checks of the published interface and representative unchanged
 historical adapters. Physical acceptance checks the selected host adapter separately; it does not
 replace the historical compatibility checks.
@@ -139,14 +151,14 @@ arguments to `mkltfs`; spaces and shell pattern characters in the name do not sp
 Regression checks execute the shipped script with a stub LTFS command, while physical acceptance
 uses the packaged script with only the host executable path and test placement rule adapted.
 
-The Linux `get_device` adapter resolves the Tape node through the kernel's sysfs mapping to its
+The Linux `get_device` adapter, which the bundled Tape templates call from their own directory, resolves the Tape node through the kernel's sysfs mapping to its
 SCSI generic node. This lookup does not open the drive, so it still works while LTFS owns the
 device and during unmount; an absent or ambiguous mapping fails explicitly.
 
 The [Tape scripts guide](../operations/tape-scripts.md#bundled-templates) describes the bundled templates and
 the file-backend test adapters.
 
-An attempt identifies its Tape once, through the configured `readinfo` script ([Tape scripts](../operations/tape-scripts.md#inputs-and-outputs)), under the device lease and before any raw descriptor or Session exists: an Archive write's Backend does it when it opens the write, after it decides FORMAT or APPEND eligibility from the barcode's record; Restore and Scan do it to select the Media. The Session receives the result, checks it against the requested identity and never identifies again; the tar Session does not read the cartridge memory barcode, which only FORMAT writes when the result reported none. The result also carries the facts the script reports (type, serial number, label and capacity). FORMAT, a Disc burn and applying a Media Scan that creates a record store the reported type, serial number and label in the new record's profile; APPEND keeps the stored profile; the reported capacity is not stored yet.
+An attempt identifies its Tape once, through the configured `scripts.tape.info` script ([Tape scripts](../operations/tape-scripts.md#inputs-and-outputs)), under the device lease and before any raw descriptor or Session exists: an Archive write's Backend does it when it opens the write, after it decides FORMAT or APPEND eligibility from the barcode's record; Restore and Scan do it to select the Media. The Session receives the result, checks it against the requested identity and never identifies again; the tar Session does not read the cartridge memory barcode, which only FORMAT writes when the result reported none. The result also carries the facts the script reports (type, serial number, label and capacity). FORMAT, a Disc burn and applying a Media Scan that creates a record store the reported type, serial number and label in the new record's profile; APPEND keeps the stored profile; the reported capacity is not stored yet.
 
 The [LTFS Backend](../../internal/media/ltfs_backend.go) holds the drive, decides FORMAT or APPEND eligibility from the record of the barcode, checks the density of a FORMAT before the identification script, and its Sessions use that identification and the [leased Tape drive](../../internal/device/tape.go), which runs the Encrypt, format, mount and unmount scripts, and compose configuring encryption, formatting when requested, mounting LTFS, and unmounting/finalizing. FORMAT accepts a successful probe reporting an empty cartridge memory barcode and uses the explicit user-supplied six-character barcode; the format script passes that identity to `mkltfs` to write it during initialization. A non-empty device barcode must match the requested identity, and probe failures stop the Session before encryption or formatting. An empty barcode does not establish that the cartridge contains no data: FORMAT remains an explicit destructive operation. Archive admission rejects a FORMAT barcode already in the Library while holding the drive; explicit metadata deletion is required before creating a new Media identity.
 
@@ -185,7 +197,7 @@ recovery tools whose write result must be discarded. Ordinary LTFS files stay re
 YATM-specific segmented format.
 
 LTFS Read Sessions validate the expected Tape before mounting and keep the attempt's device lease
-through normal unmount. Finalize does not run `readinfo` again: that script loads the cartridge,
+through normal unmount. Finalize does not run `scripts.tape.info` again: that script loads the cartridge,
 which must not occur while LTFS owns it. Successful reads become publishable only after normal
 unmount succeeds; a failed unmount still withholds publication and keeps the device unavailable.
 
@@ -515,13 +527,13 @@ extent and stored size are recorded. After its end blocks only padding frames ma
 and a read that passes over earlier members of a Tape file skips one as an ordinary zero-size member. Actual I/O faults or an unterminated
 recorded tail fail enumeration; complete inventory and successful read Finalize are both required
 before replacement publication. Reads emit no filemark.
-Restore identifies a tar Tape as it does an LTFS one: the configured `readinfo` adapter, with its
+Restore identifies a tar Tape as it does an LTFS one: the configured `scripts.tape.info` adapter, with its
 `mt load`, reports the loaded Tape's barcode under the lease, and the barcode selects the frozen
 candidate. The read Session receives that identification and checks the barcode against the Media.
 
 Every tar Archive, Restore, Scan and Calibration Media step first issues one synchronous LOAD
 (LOAD UNLOAD with LOAD set and IMMED clear) on its first descriptor under the attempt lease, before
-passive inspection, as the LTFS `readinfo` adapter's `mt load` does; the identity check precedes it, on the attempt's identification. It
+passive inspection, as the bundled Tape info adapter's `mt load` does; the identity check precedes it, on the attempt's identification. It
 threads a cartridge an earlier step ejected and positions a loaded one at the beginning of
 partition zero, which every step reaches anyway. A current unit attention reports that LOAD was not
 performed, so it is reissued; TEST UNIT READY then consumes any remaining unit attention and polls
@@ -569,8 +581,9 @@ drive compression savings.
 
 ### Encryption
 
-The configured `Scripts.Encrypt` adapter owns encryption setup for both LTFS and tar, using the
-existing `DEVICE`, `KEY_FILE`, `TAPE_BARCODE` and `TAPE_NAME` inputs and the service working directory.
+The configured `scripts.tape.encrypt` adapter owns encryption setup for both LTFS and tar, using the
+`DEVICE`, `KEY_FILE`, `MEDIA_IDENTITY` and `MEDIA_NAME` inputs (also passed as `TAPE_BARCODE` and
+`TAPE_NAME`), `WORK_DIR` and the service working directory.
 FORMAT generates the existing `v1:` plus 64-hex-digit key; successful publication retains it in
 Media and the normal Job profile. APPEND and reads restore that saved key for the adapter. The
 Executor supplies an owner-only (0600) temporary key file and removes it through ordinary cleanup.

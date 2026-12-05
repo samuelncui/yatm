@@ -285,20 +285,32 @@ main --check
 }
 
 func TestInstallerReportsScriptsDifferingFromTemplates(t *testing.T) {
-	// Preserved scripts are compared with the candidate templates; matching ones stay silent.
+	// Preserved scripts are compared with the candidate templates of their kind; matching ones stay silent.
 	root := t.TempDir()
 	templates := filepath.Join(root, "release/templates/scripts")
 	scripts := filepath.Join(root, "yatm/scripts")
-	require.NoError(t, os.MkdirAll(templates, 0700))
+	for _, kind := range []string{"tape", "disc", "volume"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(templates, kind), 0700))
+	}
 	require.NoError(t, os.MkdirAll(scripts, 0700))
-	for name, content := range map[string]string{"encrypt": "encrypt\n", "mount.openltfs": "mount new\n", "get_device": "sysfs\n", "mount": "bare\n"} {
+	for name, content := range map[string]string{
+		"tape/encrypt": "encrypt\n", "tape/mount.openltfs": "mount new\n", "tape/get_device": "sysfs\n", "tape/mount": "bare\n",
+		"tape/info": "lto-info --json\n", "tape/format": "mkltfs\n", "disc/info": "blkid\n", "disc/mount": "disc mount\n",
+		"volume/format": "ext4\n", "volume/format.btrfs-zoned": "btrfs\n", "volume/mount": "volume mount\n",
+	} {
 		require.NoError(t, os.WriteFile(filepath.Join(templates, name), []byte(content), 0700))
 	}
-	for name, content := range map[string]string{"encrypt": "encrypt\n", "mount.openltfs.local": "mount old\n", "custom": "custom\n", "get_device": "sg_map\n", "mount": "bare\n"} {
+	for name, content := range map[string]string{
+		"encrypt": "encrypt\n", "mount.openltfs.local": "mount old\n", "custom": "custom\n", "get_device": "sg_map\n", "mount": "bare\n",
+		"readinfo": "lto-info --barcode\n", "mkfs": "mkltfs\n", "disc_info": "blkid\n", "volume_format.btrfs-zoned": "btrfs old\n",
+	} {
 		require.NoError(t, os.WriteFile(filepath.Join(scripts, name), []byte(content), 0700))
 	}
-	require.NoError(t, os.WriteFile(filepath.Join(root, "preflight.json"),
-		[]byte(`{"scripts":["./scripts/encrypt","./scripts/mount.openltfs.local","./scripts/custom"]}`), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "preflight.json"), []byte(`{"scripts":[
+{"kind":"tape","role":"encrypt","path":"./scripts/encrypt"},{"kind":"tape","role":"mount","path":"./scripts/mount.openltfs.local"},
+{"kind":"tape","role":"umount","path":"./scripts/custom"},{"kind":"tape","role":"info","path":"./scripts/readinfo"},
+{"kind":"tape","role":"format","path":"./scripts/mkfs"},{"kind":"disc","role":"info","path":"./scripts/disc_info"},
+{"kind":"volume","role":"format","path":"./scripts/volume_format.btrfs-zoned"}]}`), 0600))
 	output, err := installerShell(t, `
 TMP_DIRECTORY="$1"
 INSTALL_DIRECTORY="$1/yatm"
@@ -307,12 +319,20 @@ CURRENT_VERSION=v1.0.0-alpha.2
 report_script_templates
 `, "", root)
 	require.NoError(t, err, output)
-	require.Contains(t, output, "Manual check: configured script ./scripts/mount.openltfs.local differs from bundled template templates/scripts/mount.openltfs:")
+	// A local copy compares with the template it is named after, and a kind_ prefix names the kind's template.
+	require.Contains(t, output, "Manual check: configured script ./scripts/mount.openltfs.local differs from bundled template templates/scripts/tape/mount.openltfs:")
 	require.Contains(t, output, "-mount new\n+mount old\n")
-	require.Contains(t, output, "Manual check: configured script ./scripts/custom has no bundled template to compare.")
-	require.Contains(t, output, "Manual check: unconfigured file scripts/get_device differs from bundled template templates/scripts/get_device;")
-	require.NotContains(t, output, "scripts/encrypt")
-	require.NotContains(t, output, "file scripts/mount ")
+	require.Contains(t, output, "Manual check: configured script ./scripts/volume_format.btrfs-zoned differs from bundled template templates/scripts/volume/format.btrfs-zoned:")
+	// A name without a template, such as v0.1.x readinfo, compares with the template of its role.
+	require.Contains(t, output, "Manual check: configured script ./scripts/readinfo differs from bundled template templates/scripts/tape/info:")
+	require.Contains(t, output, "-lto-info --json\n+lto-info --barcode\n")
+	require.Contains(t, output, "Manual check: configured script ./scripts/custom differs from bundled template templates/scripts/tape/umount:")
+	// Helpers beside the scripts compare with their kind's template of the same name, once.
+	require.Contains(t, output, "Manual check: unconfigured file scripts/get_device differs from bundled template templates/scripts/tape/get_device;")
+	require.Equal(t, 1, strings.Count(output, "unconfigured file"), output)
+	for _, silent := range []string{"scripts/encrypt", "scripts/mkfs", "scripts/disc_info", "file scripts/mount "} {
+		require.NotContains(t, output, silent)
+	}
 
 	// A fresh installation copies the templates and has nothing to compare.
 	output, err = installerShell(t, `

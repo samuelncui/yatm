@@ -3,10 +3,12 @@
 # and trusts the exit code; it runs this once to identify a disk and once more after a format. OUT
 # receives one JSON object:
 #   identity            the filesystem UUID, empty when the disk has no filesystem YATM can mount
-#   format              the filesystem type, required with an identity (YATM passes it to the mount script)
+#   format              the filesystem type, required with an identity (the mount script receives it as MEDIA_FORMAT)
 #   label               the filesystem label, shown only
 #   type                HM-SMR, HDD or SSD, shown only
 #   serial_number       the disk's serial number, shown only
+#   name                optional: the name a new Volume record takes when the user gives none, the disk's
+#                       model and serial number; empty or absent means the identity
 #   sequential_write    whether the disk accepts only sequential writes (host-managed SMR)
 #   capacity_bytes      the size of the whole disk
 # The filesystem is read from the disk, or from its only partition. A disk with another partition layout,
@@ -121,6 +123,12 @@ elif [ "${rotational}" = 0 ]; then
     disk_type=SSD
 fi
 serial=$(lsblk -dno SERIAL "${disk}" 2>/dev/null | head -n 1 | tr -d '\n' | sed 's/^ *//; s/ *$//' || true)
+# The suggested Volume name, empty unless both the model and the serial number are known.
+model=$(head -n 1 "${block}/device/model" 2>/dev/null | sed 's/^ *//; s/ *$//' || true)
+suggested=
+if [ -n "${model}" ] && [ -n "${serial}" ]; then
+    suggested="${model} ${serial}"
+fi
 
 if [ -n "${identity}" ]; then
     filesystem=$(printf '"identity":"%s","format":"%s","label":"%s",' \
@@ -128,5 +136,5 @@ if [ -n "${identity}" ]; then
 else
     filesystem='"identity":"",'
 fi
-printf '{%s"type":"%s","serial_number":"%s","sequential_write":%s,"capacity_bytes":%s}\n' \
-    "${filesystem}" "$(json_string "${disk_type}")" "$(json_string "${serial}")" "${sequential}" "${size}" > "${OUT}"
+printf '{%s"type":"%s","serial_number":"%s","name":"%s","sequential_write":%s,"capacity_bytes":%s}\n' \
+    "${filesystem}" "$(json_string "${disk_type}")" "$(json_string "${serial}")" "$(json_string "${suggested}")" "${sequential}" "${size}" > "${OUT}"

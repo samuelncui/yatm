@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/samuelncui/yatm/internal/config"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/migrate/legacy"
 )
@@ -58,7 +57,7 @@ func migrationBackup(root, backupRoot, configPath string) (legacy.Backup, error)
 	if err != nil {
 		return legacy.Backup{}, err
 	}
-	conf, err := config.Load(storedConfig)
+	conf, err := loadConfiguration(storedConfig)
 	if err != nil {
 		return legacy.Backup{}, fmt.Errorf("load backup configuration failed, %w", err)
 	}
@@ -80,8 +79,8 @@ func migrationBackup(root, backupRoot, configPath string) (legacy.Backup, error)
 		return legacy.Backup{}, err
 	}
 	mount := ""
-	if conf.Scripts.Mount != "" {
-		mount, err = mapPath(conf.Scripts.Mount)
+	if conf.Scripts.Tape.Mount != "" {
+		mount, err = mapPath(conf.Scripts.Tape.Mount)
 		if err != nil {
 			return legacy.Backup{}, err
 		}

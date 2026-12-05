@@ -50,8 +50,9 @@ default `/opt/yatm` installation and the `yatm-httpd.service` unit; add `--insta
      They are handled after the upgrade, in step 7.
    - `Requested installation: v0.1.x → v1.0.0-alpha.5`.
    - The configuration diff and `Settings:` lines: `paths.source` and `paths.target` become
-     Locations (the target as the preferred Restore destination) and Preview preferences move into
-     Settings. Read [What Changes](#what-changes) for the rest.
+     Locations (the target as the preferred Restore destination), the `scripts:` keys move under
+     `scripts.tape` with the same paths, and Preview preferences move into Settings. Read
+     [What Changes](#what-changes) for the rest.
 
 4. **Upgrade.** Run the same command without `--check`:
 
@@ -80,12 +81,12 @@ default `/opt/yatm` installation and the `yatm-httpd.service` unit; add `--insta
 
 7. **Adapt the Tape scripts before the first Tape Job.** Follow
    [Tape Script Adaptation](#tape-script-adaptation): `mount`, `umount` and `readinfo` need the
-   changes listed there. The installer never changes your scripts.
+   changes listed there. The installer never moves or changes your scripts.
 
 8. **Remove what v1 no longer uses**, once you are satisfied; the backup still holds them:
    - `library.json`, `tapes.db.bak*`, `bak/`, `db_backups/`, `write-reports/` and old unit files
      such as `tape-writer.service`;
-   - `captured_indices/`, after the mount script writes to `TAPE_DIR` (its Indexes are already in
+   - `captured_indices/`, after the mount script writes to `WORK_DIR` (its Indexes are already in
      the v1 Catalog);
    - scripts that `config.yaml` does not name and no configured script calls.
 
@@ -132,22 +133,30 @@ Creating empty Settings tables during migration preserves the approved configura
 - Tape barcodes are stored trimmed and upper-case, as by the legacy JSON import and Media registration. Captured indexes are still located by the barcode as legacy scripts recorded it.
 - Captured legacy LTFS indexes supply validated order/extents for exact path/size matches. Missing or mismatched inventory is reported. A migrated Tape's profile is LTFS with its encryption key, so it can be appended to; Positions without a captured Index keep no extents.
 - The reviewed conversion moves legacy `paths.source` and `paths.target` to Locations and removes them from YAML; the old target becomes a preferred Restore destination. Existing registrations and user removals take precedence. This registration does not scan contents or move Library organization. [Location configuration](locations.md) owns authorization and subsequent editing.
+- The flat `scripts:` keys move under `scripts.tape` with their configured paths: `encrypt`, `mount` and `umount` keep their names, `mkfs` becomes `format` and `read_info` becomes `info`. The scripts stay where they are, unchanged; v1 reads only the grouped keys. [Configuration Review](#configuration-review) describes the rewrite.
 - Preview generator preferences move to Settings when absent; saved preferences take precedence. Deployment paths, scripts, helpers, permissions, service working directory and unrelated configuration remain in place. Release-owned programs, frontend, documentation, licenses, Skill and templates are replaced completely. Default script templates are deployed only for a fresh installation.
 
 ## Tape Script Adaptation
 
-**Action required before the first Tape Job.** Upgrades keep your scripts. The unmodified
+**Action required before the first Tape Job.** Upgrades keep your scripts. v1 passes the v0.1.x input
+names too, with the same value, to the scripts that had them (`TAPE_BARCODE` beside `MEDIA_IDENTITY` and
+`TAPE_NAME` beside `MEDIA_NAME` for `format` and `encrypt`), so those scripts keep reading them. v0.1.x
+never passed `TAPE_DIR`: `mount`, `umount` and `readinfo` need the adaptation below. A script that reads
+only `TAPE_BARCODE`, `TAPE_NAME` or `TAPE_DIR` needs no rename. The v1
+templates read the new names ([Tape scripts](tape-scripts.md#inputs-and-outputs)). The unmodified
 v0.1.x templates hide failures or write the captured Index to the wrong place:
 
 | Script | v0.1.x template problem | Fix |
 | --- | --- | --- |
 | `encrypt` | Exits successfully when every `stenc` attempt fails, so a Job writes without encryption. | **Before upgrading.** When Tape devices are configured, the installer refuses an unmodified v0.1.x `encrypt`. Use the script below, keeping your local `stenc` options. |
-| `mount` | Captures the Index into a fixed `captured_indices` directory. | **After migration.** Write to `TAPE_DIR` as described below and in the [bundled mount template](../../scripts/mount). |
-| `umount` | Returns before the final Index is written and the device is released. | **After upgrading.** Use the [bundled umount template](../../scripts/umount)'s bounded wait. |
-| `readinfo` | Reports an empty barcode when the probe fails. | **After upgrading.** Replace it with the [bundled readinfo template](../../scripts/readinfo); it needs v1 `yatm-lto-info --json`. The installer lists an unmodified copy as a manual check. |
+| `mount` | Captures the Index into a fixed `captured_indices` directory. | **After migration.** Write to `WORK_DIR` as described below and in the [bundled mount template](../../scripts/tape/mount). |
+| `umount` | Returns before the final Index is written and the device is released. | **After upgrading.** Use the [bundled umount template](../../scripts/tape/umount)'s bounded wait. |
+| `readinfo` | Reports an empty barcode when the probe fails. | **After upgrading.** Replace it with the [bundled info template](../../scripts/tape/info); it needs v1 `yatm-lto-info --json`. The installer lists an unmodified copy as a manual check. |
 
 The installer recognizes only byte-identical v0.1.x templates. An edited copy can carry the same
-problems; compare it with the diff that `--check` prints for each configured script.
+problems; compare it with the diff that `--check` prints for each configured script against the v1
+template of its role (`readinfo` against `templates/scripts/tape/info`, `mkfs` against
+`templates/scripts/tape/format`).
 
 This `encrypt` works with both v0.1.x and v1:
 
@@ -171,7 +180,7 @@ exit 1
 Complete data migration **before changing the legacy mount script's captured-index output directory**. Prepare reads the old script/configuration to locate existing index evidence. Keep that directory and its contents if any retained script still uses it.
 
 Update the mount output destination while retaining vendor-specific commands: replace the fixed
-`-o work_directory=/opt/yatm/captured_indices` with `-o work_directory="${TAPE_DIR}"` and use the
+`-o work_directory=/opt/yatm/captured_indices` with `-o work_directory="${WORK_DIR}"` and use the
 index capture arguments for the installed LTFS distribution from the
 [mount template table](tape-scripts.md#mount-and-unmount).
 
@@ -182,5 +191,16 @@ not certify customized scripts or physical hardware.
 ## Configuration Review
 
 `yatm-migrate -phase config-plan -plan-file <private-file>` generates a review without changing the installation. It contains a unified YAML diff, proposed Location imports, preserved Settings and resolved Preview preferences. The installer displays these before consent. `config-check -service-stopped -plan-file <private-file>` rechecks the exact file, all three Settings groups and relevant Locations after stop; any presence or value change invalidates the review. `config-apply -service-stopped -plan-file <private-file> --confirm` publishes the reviewed preferences and rewrites YAML after the backup and required legacy migration. All phases use the same `-config` and service working directory.
+
+The same review moves the flat `scripts:` keys under their Media kind, keeping each value as it is and its
+comments: `encrypt`, `mkfs`, `mount`, `umount` and `read_info` become `scripts.tape.encrypt`,
+`scripts.tape.format`, `scripts.tape.mount`, `scripts.tape.umount` and `scripts.tape.info`; `disc_info`,
+`disc_mount`, `disc_umount` and `disc_burn` become `scripts.disc.info`, `.mount`, `.umount` and `.burn`;
+`volume_info` and `volume_groups` become `scripts.volume.info` and `scripts.volume.groups`. It covers a
+v0.1.x configuration and one of an earlier v1 build alike. `--check` shows the rewrite in the
+configuration diff and changes nothing; `config-apply` writes it after the installation backup, which
+holds the original `config.yaml`. No script is moved or edited. A configuration that sets both a flat
+key and its grouped key, such as `mkfs` and `scripts.tape.format`, is refused before stop: keep one.
+The service refuses a configuration that still has a flat key, naming where it belongs.
 
 Missing or null `paths.access` is replaced with explicit roots equivalent to the legacy source/target authorization. Explicit access rules, including `[]`, are unchanged. Relative paths retain their original service-working-directory meaning. Equal source/target roots share one registration. Successful conversion removes the legacy YAML fields; subsequent startup does not import them or recreate deleted registrations. No persistent import checkpoint is stored. Each saved Settings group is detected independently; a saved Preview group wins, while an absent Preview group receives the resolved legacy generator preferences. Location identity/name/Ignore/restore preference, unrelated YAML fields/comments and file permissions are retained. Unsupported ambiguous YAML blocks conversion before stop. An already converted configuration has no legacy fields to import; new installations use current configuration and default Settings.

@@ -12,13 +12,13 @@ import unittest
 
 class FormatScriptTests(unittest.TestCase):
     def test_format_preserves_arguments_and_reports_failure(self):
-        script = Path(__file__).resolve().parents[1] / "scripts" / "mkfs"
+        script = Path(__file__).resolve().parents[1] / "scripts" / "tape" / "format"
         for exit_code in (0, 16):
             with self.subTest(exit_code=exit_code), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 adapters = root / "Tape adapters"
                 adapters.mkdir()
-                shutil.copy2(script, adapters / "mkfs")
+                shutil.copy2(script, adapters / "format")
                 commands = {
                     "get_device": '#!/bin/sh\nprintf "%s\\n" /dev/sg7\n',
                     "mkltfs": '#!/bin/sh\nprintf "%s\\0" "$@" > "$ARGUMENTS"\nexit "$FORMAT_EXIT"\n',
@@ -31,9 +31,10 @@ class FormatScriptTests(unittest.TestCase):
                 arguments = root / "arguments"
                 tape_name = "Acceptance TST001 [*] 中文"
                 env = {**os.environ, "PATH": str(adapters) + os.pathsep + os.environ["PATH"],
-                       "TAPE_DIR": str(root / "Tape artifacts"), "TAPE_BARCODE": "TST001",
+                       "WORK_DIR": str(root / "Tape artifacts"), "MEDIA_IDENTITY": "TST001",
+                       "MEDIA_NAME": tape_name, "TAPE_DIR": str(root / "Tape artifacts"), "TAPE_BARCODE": "TST001",
                        "TAPE_NAME": tape_name, "ARGUMENTS": str(arguments), "FORMAT_EXIT": str(exit_code)}
-                result = subprocess.run(["bash", str(adapters / "mkfs")], env=env,
+                result = subprocess.run(["bash", str(adapters / "format")], env=env,
                                         capture_output=True, timeout=10)
                 self.assertEqual(result.returncode, exit_code, result.stderr.decode())
                 self.assertEqual(arguments.read_bytes().split(b"\0")[:-1],
@@ -42,7 +43,7 @@ class FormatScriptTests(unittest.TestCase):
 
 class DeviceScriptTests(unittest.TestCase):
     def test_kernel_mapping_does_not_probe_the_busy_drive(self):
-        script = Path(__file__).resolve().parents[1] / "scripts" / "get_device"
+        script = Path(__file__).resolve().parents[1] / "scripts" / "tape" / "get_device"
         cases = (("/dev/nst7", 1, 0), ("/dev/st7", 1, 0), ("/dev/nst7m", 1, 0),
                  ("/dev/tape/by-id/scratch", 1, 0), ("/dev/sda", 1, 1),
                  ("/dev/nst7", 0, 1), ("/dev/nst7", 2, 1))

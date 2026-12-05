@@ -280,27 +280,27 @@ func TestInspectionFlagsUnmodifiedLegacyTapeScripts(t *testing.T) {
 	conf.Database.Dialect = "sqlite"
 	conf.Database.DSN = filepath.Join(root, "catalog.db")
 	conf.Paths.Work = root
-	conf.Scripts.Encrypt = filepath.Join(root, "encrypt")
-	conf.Scripts.ReadInfo = filepath.Join(root, "readinfo")
+	conf.Scripts.Tape.Encrypt = filepath.Join(root, "encrypt")
+	conf.Scripts.Tape.Info = filepath.Join(root, "readinfo")
 	legacyEncrypt := "#!/usr/bin/env bash\nset -ex;\n\nmt -f ${DEVICE} load\nsleep 5\n\nfor i in {1..60}; do\n" +
 		"    stenc -f ${DEVICE} -e on -k ${KEY_FILE} -kd ${TAPE_BARCODE} -a 1 --ckod && break || sleep 5;\ndone\n\nsleep 3\n"
 	legacyReadInfo := "#!/usr/bin/env bash\nset -ex;\n\nmt -f ${DEVICE} load\n" +
 		"BARCODE=`./yatm-lto-info -f ${DEVICE} | grep 'Barcode' | awk '{print $3}'`\n" +
 		"echo \"{\\\"barcode\\\": \\\"$BARCODE\\\"}\" > $OUT\nsleep 3\n"
-	require.NoError(t, os.WriteFile(conf.Scripts.Encrypt, []byte(legacyEncrypt), 0o700))
-	require.NoError(t, os.WriteFile(conf.Scripts.ReadInfo, []byte(legacyReadInfo), 0o700))
+	require.NoError(t, os.WriteFile(conf.Scripts.Tape.Encrypt, []byte(legacyEncrypt), 0o700))
+	require.NoError(t, os.WriteFile(conf.Scripts.Tape.Info, []byte(legacyReadInfo), 0o700))
 	_, err := inspectInstallation(context.Background(), nil, conf, filepath.Join(root, "config.yaml"), root, true, 0)
 	require.ErrorContains(t, err, "unmodified v0.1.x template")
 
 	// A fixed encrypt script passes; the legacy readinfo is reported for replacement after upgrade.
-	require.NoError(t, os.WriteFile(conf.Scripts.Encrypt, []byte(legacyEncrypt+"exit 1\n"), 0o700))
+	require.NoError(t, os.WriteFile(conf.Scripts.Tape.Encrypt, []byte(legacyEncrypt+"exit 1\n"), 0o700))
 	report, err := inspectInstallation(context.Background(), nil, conf, filepath.Join(root, "config.yaml"), root, true, 0)
 	require.NoError(t, err)
-	require.Contains(t, strings.Join(report.Warnings, "\n"), "readinfo script")
+	require.Contains(t, strings.Join(report.Warnings, "\n"), "replace the configured readinfo script "+conf.Scripts.Tape.Info+" with templates/scripts/tape/info")
 
 	// Volume-only installations never run Tape scripts.
 	conf.TapeDevices = nil
-	require.NoError(t, os.WriteFile(conf.Scripts.Encrypt, []byte(legacyEncrypt), 0o700))
+	require.NoError(t, os.WriteFile(conf.Scripts.Tape.Encrypt, []byte(legacyEncrypt), 0o700))
 	_, err = inspectInstallation(context.Background(), nil, conf, filepath.Join(root, "config.yaml"), root, true, 0)
 	require.NoError(t, err)
 }
@@ -327,34 +327,56 @@ func TestWithinRootIsLexicallyLocal(t *testing.T) {
 	}
 }
 
-func TestInspectionReportsDiscScriptsOnlyWithDiscDevices(t *testing.T) {
+func TestInspectionRequiresDiscScriptsOnlyWithDiscDevices(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)
 	conf := &config.Config{Listen: ":8080"}
 	conf.Database.Dialect = "sqlite"
 	conf.Database.DSN = filepath.Join(root, "catalog.db")
 	conf.Paths.Work = root
-	conf.Scripts.DiscMount = filepath.Join(root, "disc_mount")
-	conf.Scripts.DiscUmount = filepath.Join(root, "disc_umount")
-	conf.Scripts.DiscInfo = filepath.Join(root, "disc_info")
-	conf.Scripts.DiscBurn = filepath.Join(root, "disc_burn")
+	disc := &conf.Scripts.Disc
+	disc.Mount = filepath.Join(root, "disc_mount")
+	disc.Umount = filepath.Join(root, "disc_umount")
+	disc.Info = filepath.Join(root, "disc_info")
+	disc.Burn = filepath.Join(root, "disc_burn")
 
-	// Without Disc devices the scripts are neither reported nor required.
+	// Without Disc devices the scripts are reported but need not exist.
 	report, err := inspectInstallation(context.Background(), nil, conf, filepath.Join(root, "config.yaml"), root, true, 0)
 	require.NoError(t, err)
-	require.NotContains(t, report.Scripts, conf.Scripts.DiscMount)
+	require.Len(t, report.Scripts, 4)
 
 	conf.DiscDevices = []string{"/dev/sr0"}
 	_, err = inspectInstallation(context.Background(), nil, conf, filepath.Join(root, "config.yaml"), root, true, 0)
 	require.ErrorContains(t, err, "configured script must be an executable file")
 
-	require.NoError(t, os.WriteFile(conf.Scripts.DiscMount, []byte("#!/bin/sh\n"), 0o700))
-	require.NoError(t, os.WriteFile(conf.Scripts.DiscUmount, []byte("#!/bin/sh\n"), 0o700))
-	require.NoError(t, os.WriteFile(conf.Scripts.DiscInfo, []byte("#!/bin/sh\n"), 0o700))
-	require.NoError(t, os.WriteFile(conf.Scripts.DiscBurn, []byte("#!/bin/sh\n"), 0o700))
+	require.NoError(t, os.WriteFile(disc.Mount, []byte("#!/bin/sh\n"), 0o700))
+	require.NoError(t, os.WriteFile(disc.Umount, []byte("#!/bin/sh\n"), 0o700))
+	require.NoError(t, os.WriteFile(disc.Info, []byte("#!/bin/sh\n"), 0o700))
+	require.NoError(t, os.WriteFile(disc.Burn, []byte("#!/bin/sh\n"), 0o700))
 	report, err = inspectInstallation(context.Background(), nil, conf, filepath.Join(root, "config.yaml"), root, true, 0)
 	require.NoError(t, err)
-	require.Equal(t, []string{conf.Scripts.DiscMount, conf.Scripts.DiscUmount, conf.Scripts.DiscInfo, conf.Scripts.DiscBurn}, report.Scripts[len(report.Scripts)-4:])
+	require.Equal(t, []configuredScript{{"disc", "mount", disc.Mount}, {"disc", "umount", disc.Umount}, {"disc", "info", disc.Info}, {"disc", "burn", disc.Burn}}, report.Scripts)
+	require.Empty(t, report.Warnings)
+
+	// A Disc script that still reads a pre-stable input name is named with the variable to rename.
+	require.NoError(t, os.WriteFile(disc.Mount, []byte("#!/bin/sh\nmount -t \"${DISC_FS}\" \"$DEVICE\" \"$MOUNT_POINT\"\n"), 0o700))
+	require.NoError(t, os.WriteFile(disc.Burn, []byte("#!/bin/sh\nxorriso -volid \"$VOLUME_ID\" -volume_date uuid \"$VOLUME_UUID\" # VOLUME_IDENTITY\n"), 0o700))
+	report, err = inspectInstallation(context.Background(), nil, conf, filepath.Join(root, "config.yaml"), root, true, 0)
+	require.NoError(t, err)
+	require.Len(t, report.Warnings, 2)
+	require.Contains(t, report.Warnings[0], "configured Disc script "+disc.Mount+" reads input names this release no longer passes; before its first use, rename DISC_FS to MEDIA_FORMAT (")
+	require.Contains(t, report.Warnings[1], "configured Disc script "+disc.Burn+" reads input names this release no longer passes; before its first use, rename VOLUME_ID to MEDIA_NAME, VOLUME_UUID to MEDIA_IDENTITY (the UUID with its dashes")
+	require.Contains(t, report.Warnings[1], "docs/operations/upgrade.md#disc-and-volume-script-inputs")
+
+	// The old-name notice does not depend on Disc devices, and a path shared with a Tape script is
+	// still checked as a Disc script.
+	conf.DiscDevices = nil
+	conf.Scripts.Tape.Info = disc.Mount
+	report, err = inspectInstallation(context.Background(), nil, conf, filepath.Join(root, "config.yaml"), root, true, 0)
+	require.NoError(t, err)
+	require.Len(t, report.Warnings, 2)
+	require.Contains(t, report.Scripts, configuredScript{"tape", "info", disc.Mount})
+	require.Contains(t, report.Scripts, configuredScript{"disc", "mount", disc.Mount})
 }
 
 func TestInspectionRequiresVolumeScriptsOnlyWithGroups(t *testing.T) {
@@ -364,7 +386,8 @@ func TestInspectionRequiresVolumeScriptsOnlyWithGroups(t *testing.T) {
 	conf.Database.Dialect = "sqlite"
 	conf.Database.DSN = filepath.Join(root, "catalog.db")
 	conf.Paths.Work = root
-	conf.Scripts.VolumeInfo = filepath.Join(root, "volume_info")
+	volume := &conf.Scripts.Volume
+	volume.Info = filepath.Join(root, "volume_info")
 	inspect := func() (*installationReport, error) {
 		return inspectInstallation(context.Background(), nil, conf, filepath.Join(root, "config.yaml"), root, true, 0)
 	}
@@ -372,10 +395,10 @@ func TestInspectionRequiresVolumeScriptsOnlyWithGroups(t *testing.T) {
 	// Without a group the scripts are neither reported nor required.
 	report, err := inspect()
 	require.NoError(t, err)
-	require.NotContains(t, report.Scripts, conf.Scripts.VolumeInfo)
+	require.Empty(t, report.Scripts)
 
-	// With a group, volume_info and the group's scripts must be executable; an unset format is skipped.
-	conf.Scripts.VolumeGroups = []config.VolumeGroup{{Name: "ext4", Mount: filepath.Join(root, "volume_mount"), Umount: filepath.Join(root, "volume_umount")}}
+	// With a group, the info script and the group's scripts must be executable; an unset format is skipped.
+	volume.Groups = []config.VolumeGroup{{Name: "ext4", Mount: filepath.Join(root, "volume_mount"), Umount: filepath.Join(root, "volume_umount")}}
 	_, err = inspect()
 	require.ErrorContains(t, err, "configured script must be an executable file")
 	for _, name := range []string{"volume_info", "volume_mount"} {
@@ -386,10 +409,21 @@ func TestInspectionRequiresVolumeScriptsOnlyWithGroups(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, "volume_umount"), []byte("#!/bin/sh\n"), 0o700))
 	report, err = inspect()
 	require.NoError(t, err)
-	require.Equal(t, []string{conf.Scripts.VolumeInfo, conf.Scripts.VolumeGroups[0].Mount, conf.Scripts.VolumeGroups[0].Umount}, report.Scripts[len(report.Scripts)-3:])
+	require.Equal(t, []configuredScript{{"volume", "info", volume.Info}, {"volume", "mount", volume.Groups[0].Mount}, {"volume", "umount", volume.Groups[0].Umount}}, report.Scripts)
 
 	// A format script is required once named.
-	conf.Scripts.VolumeGroups[0].Format = filepath.Join(root, "volume_format")
+	volume.Groups[0].Format = filepath.Join(root, "volume_format")
 	_, err = inspect()
 	require.ErrorContains(t, err, "volume_format")
+
+	// A script two groups share is reported once, and its removed input names are named.
+	require.NoError(t, os.WriteFile(volume.Groups[0].Format, []byte("#!/bin/sh\nmkfs.ext4 -L \"$VOLUME_LABEL\" \"$DEVICE\"\n"), 0o700))
+	require.NoError(t, os.WriteFile(volume.Groups[0].Mount, []byte("#!/bin/sh\nmount -t \"$VOLUME_FS\" \"$DEVICE\" \"$MOUNT_POINT\"\n"), 0o700))
+	volume.Groups = append(volume.Groups, config.VolumeGroup{Name: "other", Mount: volume.Groups[0].Mount, Umount: volume.Groups[0].Umount})
+	report, err = inspect()
+	require.NoError(t, err)
+	require.Len(t, report.Scripts, 4)
+	require.Len(t, report.Warnings, 2)
+	require.Contains(t, report.Warnings[0], "configured Volume script "+volume.Groups[0].Mount+" reads input names this release no longer passes; before its first use, rename VOLUME_FS to MEDIA_FORMAT (")
+	require.Contains(t, report.Warnings[1], "configured Volume script "+volume.Groups[0].Format+" reads input names this release no longer passes; before its first use, rename VOLUME_LABEL to MEDIA_NAME (")
 }

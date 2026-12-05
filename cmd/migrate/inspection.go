@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/samuelncui/yatm/internal/buildinfo"
@@ -23,13 +24,21 @@ import (
 )
 
 type installationReport struct {
-	Schema          legacy.Schema `json:"schema"`
-	ServerURL       string        `json:"server_url"`
-	BackupPaths     []string      `json:"backup_paths"`
-	PreviewRoot     string        `json:"preview_root,omitempty"`
-	Scripts         []string      `json:"scripts"`
-	Warnings        []string      `json:"warnings"`
-	MigrationReport string        `json:"migration_report"`
+	Schema          legacy.Schema      `json:"schema"`
+	ServerURL       string             `json:"server_url"`
+	BackupPaths     []string           `json:"backup_paths"`
+	PreviewRoot     string             `json:"preview_root,omitempty"`
+	Scripts         []configuredScript `json:"scripts"`
+	Warnings        []string           `json:"warnings"`
+	MigrationReport string             `json:"migration_report"`
+}
+
+// configuredScript is one configured adapter script: the Media kind and role it serves (the installer
+// compares it with the bundled template of that kind) and its configured path.
+type configuredScript struct {
+	Kind string `json:"kind"`
+	Role string `json:"role"`
+	Path string `json:"path"`
 }
 
 func installedSchema(db *gorm.DB) (legacy.Schema, error) {
@@ -41,7 +50,7 @@ func installedSchema(db *gorm.DB) (legacy.Schema, error) {
 
 func inspectFreshInstallation(conf *config.Config, root string) (*installationReport, error) {
 	// Resolve the future installation paths without opening or creating service resources.
-	report := &installationReport{Schema: legacy.SchemaEmpty, BackupPaths: []string{}, Scripts: []string{}, Warnings: []string{}}
+	report := &installationReport{Schema: legacy.SchemaEmpty, BackupPaths: []string{}, Scripts: []configuredScript{}, Warnings: []string{}}
 	root, err := filepath.Abs(root)
 	if err != nil {
 		return report, err
@@ -156,7 +165,7 @@ func inspectInstallation(
 	servicePID int,
 ) (*installationReport, error) {
 	// Report version and access information without changing service admission.
-	report := &installationReport{BackupPaths: []string{}, Scripts: []string{}, Warnings: []string{}}
+	report := &installationReport{BackupPaths: []string{}, Scripts: []configuredScript{}, Warnings: []string{}}
 	report.MigrationReport, _ = filepath.Abs(filepath.Join(conf.Paths.Work, "migration-report.json"))
 	var err error
 	report.Schema, err = installedSchema(db)
@@ -206,7 +215,7 @@ func inspectInstallation(
 	}
 	if len(conf.TapeDevices) > 0 {
 		report.Warnings = append(report.Warnings,
-			"Tape scripts must store current and final LTFS indexes under TAPE_DIR; unmount must finish device release before returning. No Tape script was executed by this check.")
+			"Tape scripts must store current and final LTFS indexes under WORK_DIR (also passed as TAPE_DIR); unmount must finish device release before returning. No Tape script was executed by this check.")
 	}
 	return report, nil
 }
@@ -217,38 +226,48 @@ func inspectBackupScope(conf *config.Config, configPath, root string, report *in
 	if err != nil {
 		return err
 	}
-	paths := []string{configPath, dbPath, conf.Paths.Work, legacy.LegacyLTFSIndexRoot(conf.Scripts.Mount, ".")}
-	// Tape scripts are always kept; Disc scripts matter only with Disc devices and Volume scripts with
-	// a Script group. A script must be executable once a device of its kind is configured.
-	tape := []string{conf.Scripts.Encrypt, conf.Scripts.Mkfs, conf.Scripts.Mount, conf.Scripts.Umount, conf.Scripts.ReadInfo}
-	var optional []string
-	if len(conf.DiscDevices) > 0 {
-		optional = []string{conf.Scripts.DiscMount, conf.Scripts.DiscUmount, conf.Scripts.DiscInfo, conf.Scripts.DiscBurn}
+	tape, disc, volume := conf.Scripts.Tape, conf.Scripts.Disc, conf.Scripts.Volume
+	paths := []string{configPath, dbPath, conf.Paths.Work, legacy.LegacyLTFSIndexRoot(tape.Mount, ".")}
+	// Tape and Disc scripts are always kept and read for earlier input names; Volume scripts matter only
+	// with a Script group. A script must be executable once a device of its kind is configured.
+	scripts := []configuredScript{
+		{"tape", "encrypt", tape.Encrypt}, {"tape", "format", tape.Format}, {"tape", "mount", tape.Mount},
+		{"tape", "umount", tape.Umount}, {"tape", "info", tape.Info},
 	}
-	if len(conf.Scripts.VolumeGroups) > 0 {
-		optional = append(optional, conf.Scripts.VolumeInfo)
-		for _, group := range conf.Scripts.VolumeGroups {
-			optional = append(optional, group.Mount, group.Umount, group.Format)
+	scripts = append(scripts, configuredScript{"disc", "mount", disc.Mount}, configuredScript{"disc", "umount", disc.Umount},
+		configuredScript{"disc", "info", disc.Info}, configuredScript{"disc", "burn", disc.Burn})
+	if len(volume.Groups) > 0 {
+		scripts = append(scripts, configuredScript{"volume", "info", volume.Info})
+		for _, group := range volume.Groups {
+			scripts = append(scripts, configuredScript{"volume", "mount", group.Mount}, configuredScript{"volume", "umount", group.Umount},
+				configuredScript{"volume", "format", group.Format})
 		}
 	}
-	for index, script := range append(tape, optional...) {
-		if script == "" {
+	// A path shared by roles of different kinds is checked and reported once per kind.
+	type reportedScript struct{ kind, path string }
+	reported := make(map[reportedScript]bool)
+	for _, script := range scripts {
+		if script.Path == "" || reported[reportedScript{script.Kind, script.Path}] {
 			continue
 		}
+		reported[reportedScript{script.Kind, script.Path}] = true
 		report.Scripts = append(report.Scripts, script)
-		paths = append(paths, script)
-		if index < len(tape) && len(conf.TapeDevices) == 0 {
+		paths = append(paths, script.Path)
+		if script.Kind == "tape" && len(conf.TapeDevices) == 0 || script.Kind == "disc" && len(conf.DiscDevices) == 0 {
 			continue
 		}
-		info, err := os.Stat(script)
+		info, err := os.Stat(script.Path)
 		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
-			return fmt.Errorf("configured script must be an executable file: %s", script)
+			return fmt.Errorf("configured script must be an executable file: %s", script.Path)
 		}
 	}
 	if len(conf.TapeDevices) > 0 {
 		if err := inspectLegacyScripts(conf, report); err != nil {
 			return err
 		}
+	}
+	if err := inspectRemovedScriptInputs(report); err != nil {
+		return err
 	}
 
 	// Resolve existing ancestors as well as missing future directories without creating them.
@@ -348,37 +367,89 @@ var (
 
 func inspectLegacyScripts(conf *config.Config, report *installationReport) error {
 	// Encryption must be fixed before upgrade; the readinfo template needs v1 lto-info, so it follows the upgrade.
-	if conf.Scripts.Encrypt != "" {
-		sum, err := fileSHA256(conf.Scripts.Encrypt)
+	tape := conf.Scripts.Tape
+	if tape.Encrypt != "" {
+		sum, err := fileSHA256(tape.Encrypt)
 		if err != nil {
 			return err
 		}
 		if legacyEncryptTemplates[sum] {
 			return fmt.Errorf("configured encrypt script %s is the unmodified v0.1.x template, which exits successfully when every stenc attempt fails; "+
-				"make it exit nonzero as shown in %s, then rerun", conf.Scripts.Encrypt, migrationGuide("tape-script-adaptation"))
+				"make it exit nonzero as shown in %s, then rerun", tape.Encrypt, migrationGuide("tape-script-adaptation"))
 		}
 	}
-	if conf.Scripts.ReadInfo == "" {
+	if tape.Info == "" {
 		return nil
 	}
-	sum, err := fileSHA256(conf.Scripts.ReadInfo)
+	sum, err := fileSHA256(tape.Info)
 	if err != nil {
 		return err
 	}
 	if legacyReadInfoTemplates[sum] {
-		report.Warnings = append(report.Warnings, fmt.Sprintf("after upgrading, replace the configured readinfo script %s with templates/scripts/readinfo before the first Tape Job; "+
-			"it is the unmodified v0.1.x template, which reports an empty barcode when the probe fails (%s)", conf.Scripts.ReadInfo, migrationGuide("tape-script-adaptation")))
+		report.Warnings = append(report.Warnings, fmt.Sprintf("after upgrading, replace the configured readinfo script %s with templates/scripts/tape/info before the first Tape Job; "+
+			"it is the unmodified v0.1.x template, which reports an empty barcode when the probe fails (%s)", tape.Info, migrationGuide("tape-script-adaptation")))
 	}
 	return nil
 }
 
-// migrationGuide links the upgrade guide of this build's commit, which also covers unreleased candidates;
-// the installed copy does not exist yet during preflight.
-func migrationGuide(anchor string) string {
-	if buildinfo.Commit == "unknown" {
-		return "docs/operations/migration.md#" + anchor
+// removedScriptInputs are the pre-stable Disc and Volume input names no script receives any more, each
+// with the name that replaced it.
+var removedScriptInputs = []struct {
+	name, replacement, note string
+}{
+	{"DISC_FS", "MEDIA_FORMAT", ""},
+	{"VOLUME_FS", "MEDIA_FORMAT", ""},
+	{"VOLUME_LABEL", "MEDIA_NAME", ""},
+	{"VOLUME_ID", "MEDIA_NAME", ""},
+	{"VOLUME_UUID", "MEDIA_IDENTITY", " (the UUID with its dashes, such as 2024-03-04-05-06-07-08; remove them where xorriso takes 16 digits, as templates/scripts/disc/burn does)"},
+}
+
+var removedScriptInput = regexp.MustCompile(`\b(?:DISC_FS|VOLUME_FS|VOLUME_LABEL|VOLUME_ID|VOLUME_UUID)\b`)
+
+// inspectRemovedScriptInputs names each configured Disc or Volume script that still reads a removed input
+// and the variable to rename; Tape scripts keep their v0.1.x names.
+func inspectRemovedScriptInputs(report *installationReport) error {
+	for _, script := range report.Scripts {
+		if script.Kind == "tape" {
+			continue
+		}
+		data, err := os.ReadFile(script.Path)
+		if errors.Is(err, fs.ErrNotExist) {
+			// A script of a kind without devices need not exist; one with devices failed its check already.
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		found := make(map[string]bool)
+		for _, name := range removedScriptInput.FindAllString(string(data), -1) {
+			found[name] = true
+		}
+		var renames []string
+		for _, input := range removedScriptInputs {
+			if found[input.name] {
+				renames = append(renames, fmt.Sprintf("%s to %s%s", input.name, input.replacement, input.note))
+			}
+		}
+		if len(renames) > 0 {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("configured %s script %s reads input names this release no longer passes; before its first use, rename %s (%s)",
+				strings.ToUpper(script.Kind[:1])+script.Kind[1:], script.Path, strings.Join(renames, ", "), operationsGuide("upgrade", "disc-and-volume-script-inputs")))
+		}
 	}
-	return "https://github.com/samuelncui/yatm/blob/" + buildinfo.Commit + "/docs/operations/migration.md#" + anchor
+	return nil
+}
+
+// migrationGuide links the v0.1.x upgrade guide of this build's commit.
+func migrationGuide(anchor string) string { return operationsGuide("migration", anchor) }
+
+// operationsGuide links an operations guide of this build's commit, which also covers unreleased
+// candidates; the installed copy does not exist yet during preflight.
+func operationsGuide(name, anchor string) string {
+	path := "docs/operations/" + name + ".md#" + anchor
+	if buildinfo.Commit == "unknown" {
+		return path
+	}
+	return "https://github.com/samuelncui/yatm/blob/" + buildinfo.Commit + "/" + path
 }
 
 func fileSHA256(path string) (string, error) {

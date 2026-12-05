@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -47,6 +48,24 @@ type configurationState struct {
 type configurationSetting[T proto.Message] struct {
 	Present bool `json:"present"`
 	Value   T    `json:"value,omitempty"`
+}
+
+// loadConfiguration reads an installed configuration as the upgraded service will read it: the keys of
+// the flat scripts layout are read at their grouped place, where config-apply writes them.
+func loadConfiguration(filename string) (*config.Config, error) {
+	data, err := os.ReadFile(filename)
+	if err != nil {
+		return nil, fmt.Errorf("open config file failed, %w", err)
+	}
+	conf, err := config.Parse(data)
+	if !errors.Is(err, config.ErrFlatScripts) {
+		return conf, err
+	}
+	grouped, err := groupedConfiguration(data)
+	if err != nil {
+		return nil, err
+	}
+	return config.Parse(grouped)
 }
 
 func readConfigurationFile(filename string) ([]byte, error) {
@@ -134,7 +153,7 @@ func planConfiguration(ctx context.Context, db *gorm.DB, filename string) (*conf
 	if err != nil {
 		return nil, err
 	}
-	conf, err := config.Load(filename)
+	conf, err := loadConfiguration(filename)
 	if err != nil {
 		return nil, err
 	}

@@ -7,8 +7,8 @@ import test from 'node:test';
 
 const repository = path.resolve(import.meta.dirname, '../..');
 const adapters = [
-  ['scripts/mount', 'bare'],
-  ['scripts/mount.openltfs', 'directory'],
+  ['scripts/tape/mount', 'bare'],
+  ['scripts/tape/mount.openltfs', 'directory'],
   ['e2e/ltfs-file-backend/mount', 'directory'],
   ['e2e/ltfs-file-backend/mount', 'bare'],
 ];
@@ -63,6 +63,9 @@ fs.writeFileSync(path.join(work, 'TEST01.schema'), '<ltfsindex/>');
           ...process.env,
           PATH: `${binaries}:${process.env.PATH}`,
           MOUNT_POINT: mountPoint,
+          // YATM passes the work directory under both names; the bundled templates read WORK_DIR and the
+          // file-backend adapter TAPE_DIR.
+          WORK_DIR: relative ? path.relative(caller, tapeDirectory) : tapeDirectory,
           TAPE_DIR: relative ? path.relative(caller, tapeDirectory) : tapeDirectory,
           YATM_TEST_TAPE_DIRECTORY: tapeDirectory,
           YATM_TEST_DEVICE: device,

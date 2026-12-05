@@ -106,7 +106,7 @@ func TestIdentifyTapeNamesAMissingScript(t *testing.T) {
 	// Restore identifies tar Tapes with readinfo too, so a configuration without it says what is missing.
 	tapes := NewTapes(NewQueue(), nil, TapeScripts{}, t.TempDir())
 	_, err := tapes.Identify(context.Background(), nil, "/dev/nst0", nil)
-	require.ErrorContains(t, err, "scripts.read_info")
+	require.ErrorContains(t, err, "scripts.tape.info")
 }
 
 func TestHistoricalReadInfoScriptsWorkUnchanged(t *testing.T) {
@@ -220,7 +220,7 @@ fi
 `)
 
 			// Execute the maintained adapter without waiting for its real readiness deadline.
-			script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "readinfo"))
+			script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "tape", "info"))
 			require.NoError(t, err)
 			cmd := exec.Command(script)
 			cmd.Dir = root
@@ -337,7 +337,7 @@ esac
 `)
 
 	// Exercise the shipped unmount adapter against the simulated release and eject commands.
-	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "umount"))
+	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "tape", "umount"))
 	require.NoError(t, err)
 	cmd := exec.Command(script)
 	cmd.Env = append([]string{
@@ -345,7 +345,7 @@ esac
 		"DEVICE=/dev/nst0",
 		"KERNEL_DEVICE=" + kernelDevice,
 		"MOUNT_POINT=" + filepath.Join(root, "mount"),
-		"TAPE_DIR=" + filepath.Join(root, "tape"),
+		"WORK_DIR=" + filepath.Join(root, "tape"),
 	}, environment...)
 	output, runErr := cmd.CombinedOutput()
 	return string(output), runErr

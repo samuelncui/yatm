@@ -30,9 +30,9 @@ test("packaged user entry and Tape procedures stay local while developer referen
   }
   for (const [original, installed] of [
     ["config.example.yaml", "templates/config.example.yaml"],
-    ["scripts/mount", "templates/scripts/mount"],
-    ["scripts/readinfo", "templates/scripts/readinfo"],
-    ["scripts/umount", "templates/scripts/umount"],
+    ["scripts/tape/mount", "templates/scripts/tape/mount"],
+    ["scripts/tape/info", "templates/scripts/tape/info"],
+    ["scripts/tape/umount", "templates/scripts/tape/umount"],
   ]) {
     fs.mkdirSync(path.dirname(path.join(target, installed)), { recursive: true });
     fs.copyFileSync(path.join(source, original), path.join(target, installed));
@@ -44,9 +44,9 @@ test("packaged user entry and Tape procedures stay local while developer referen
   assert.match(documents.get("index"), /\]\(devices\.md\)/);
   assert.match(documents.get("index"), /\]\(tar-tape-recovery\.md\)/);
   assert.match(documents.get("library"), /\]\(\.\.\/\.\.\/templates\/config\.example\.yaml\)/);
-  assert.match(documents.get("migration"), /\]\(\.\.\/\.\.\/templates\/scripts\/mount\)/);
-  assert.match(documents.get("tape-scripts"), /\]\(\.\.\/\.\.\/templates\/scripts\/readinfo\)/);
-  assert.match(documents.get("tape-scripts"), /\]\(\.\.\/\.\.\/templates\/scripts\/umount\)/);
+  assert.match(documents.get("migration"), /\]\(\.\.\/\.\.\/templates\/scripts\/tape\/mount\)/);
+  assert.match(documents.get("tape-scripts"), /\]\(\.\.\/\.\.\/templates\/scripts\/tape\/info\)/);
+  assert.match(documents.get("tape-scripts"), /\]\(\.\.\/\.\.\/templates\/scripts\/tape\/umount\)/);
   assert.match(documents.get("devices"), /\]\(tar-tape-recovery\.md\)/);
   assert.match(documents.get("tar-tape-recovery"), /\]\(devices\.md\)/);
   assert.match(documents.get("index"), /\]\(https:\/\/github\.com\/samuelncui\/yatm\/blob\/v1\.0\.0-alpha\.1\/docs\/README\.md\)/);

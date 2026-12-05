@@ -71,7 +71,7 @@ in the order of the start LTFS reports for it on the mounted filesystem, not pla
 
 Current **Auto** ordering requires a Tape written without hardware compression. Tar always writes
 with drive compression off; files already compressed before Archive are not excluded.
-For LTFS, the formatting script decides: the bundled [`mkfs`](../../scripts/mkfs) formats with
+For LTFS, the formatting script decides: the bundled [`format`](../../scripts/tape/format) formats with
 `mkltfs --no-compression`. A customized script without that option writes compressed LTFS volumes,
 so Auto keeps Logical on them; reformatting is the only way to change an existing volume.
 

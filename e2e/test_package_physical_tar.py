@@ -109,14 +109,14 @@ class TarArgumentsTests(unittest.TestCase):
                 remote.assert_not_called()
                 start.assert_not_called()
 
-    def test_tar_configuration_installs_readinfo_and_encrypt_and_owner_check_requires_them(self):
+    def test_tar_configuration_installs_info_and_encrypt_and_owner_check_requires_them(self):
         controller = PhysicalAcceptance(self.arguments())
         state = self.state(controller.args)
         controller.root, controller.install = state["remote_root"], state["install"]
         controller.service, controller.url = state["service"], state["url"]
         config = {"database": {"dialect": "sqlite", "dsn": "./catalog.db"},
                   "paths": {"work": controller.install + "/work", "access": [{"root": controller.root + "/fixtures"}]},
-                  "domain": controller.url, "tape_devices": [], "scripts": {"mount": "production-script"}}
+                  "domain": controller.url, "tape_devices": [], "scripts": {"tape": {"mount": "production-script"}}}
         adapter = b"#!/bin/sh\nexit 0\n"
         def remote(argv, **kwargs):
             return SimpleNamespace(stdout=json.dumps(config).encode() if argv == ["cat", controller.root + "/config.yaml"]
@@ -125,16 +125,16 @@ class TarArgumentsTests(unittest.TestCase):
             controller.configure_tape()
         self.assertEqual([call.args[0] for call in invoke.call_args_list if call.args[0][0] == "cat"],
                          [["cat", controller.root + "/config.yaml"],
-                          ["cat", controller.root + "/package/templates/scripts/readinfo"],
-                          ["cat", controller.root + "/package/templates/scripts/encrypt"]])
-        self.assertEqual(write.call_args_list[0].args, (controller.root + "/tape-scripts/readinfo", adapter))
+                          ["cat", controller.root + "/package/templates/scripts/tape/info"],
+                          ["cat", controller.root + "/package/templates/scripts/tape/encrypt"]])
+        self.assertEqual(write.call_args_list[0].args, (controller.root + "/tape-scripts/info", adapter))
         self.assertEqual(write.call_args_list[1].args, (controller.root + "/tape-scripts/encrypt", adapter))
         configured = json.loads(write.call_args.args[1])
-        expected_scripts = {"read_info": controller.root + "/tape-scripts/readinfo", "encrypt": controller.root + "/tape-scripts/encrypt"}
-        self.assertEqual(configured["scripts"], expected_scripts)
+        expected_scripts = {"info": controller.root + "/tape-scripts/info", "encrypt": controller.root + "/tape-scripts/encrypt"}
+        self.assertEqual(configured["scripts"], {"tape": expected_scripts})
         self.assertEqual(configured["tape_devices"], ["/dev/nst0"])
         for scripts in (expected_scripts, {}, {"encrypt": expected_scripts["encrypt"]}, {**expected_scripts, "mount": "production-script"}):
-            configured["scripts"] = scripts
+            configured["scripts"] = {"tape": scripts}
             with mock.patch.object(controller, "remote_batch", return_value=[
                     SimpleNamespace(stdout=(controller.install + "/" + controller.service).encode()),
                     SimpleNamespace(stdout=json.dumps(configured).encode())]), \
@@ -555,9 +555,11 @@ class PublicBoundaryTests(unittest.TestCase):
                 self.assertEqual(start.call_args.args[0][-2:], ["/service cwd", "/configured/encrypt"])
                 environment = start.call_args.kwargs["env"]
                 self.assertEqual({name: environment[name] for name in
-                                  ("DEVICE", "KEY_FILE", "TAPE_BARCODE", "TAPE_NAME", "TAPE_DIR")},
-                                 {"DEVICE": "/dev/stub", "KEY_FILE": str(key_file), "TAPE_BARCODE": "TST001",
-                                  "TAPE_NAME": "Tape * name", "TAPE_DIR": str(root.resolve())})
+                                  ("DEVICE", "KEY_FILE", "MEDIA_IDENTITY", "MEDIA_NAME", "WORK_DIR",
+                                   "TAPE_BARCODE", "TAPE_NAME", "TAPE_DIR")},
+                                 {"DEVICE": "/dev/stub", "KEY_FILE": str(key_file), "MEDIA_IDENTITY": "TST001",
+                                  "MEDIA_NAME": "Tape * name", "WORK_DIR": str(root.resolve()),
+                                  "TAPE_BARCODE": "TST001", "TAPE_NAME": "Tape * name", "TAPE_DIR": str(root.resolve())})
                 for name in ("commands.json", "configure-encryption.out", "configure-encryption.err"):
                     self.assertNotIn(key, (root / name).read_bytes())
                 self.assertFalse(reader.unsettled)

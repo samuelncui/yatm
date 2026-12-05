@@ -32,12 +32,22 @@ nothing detects or converts that data. Install the new Alpha fresh instead; see
    ```
 
    - An `error:` line is a blocker; nothing was changed. Fix it and rerun.
-   - `Settings:` lines and the YAML diff are the configuration changes the upgrade will apply.
-   - `Manual check:` lines show how each configured script differs from this release's template:
-     the Tape scripts, and the Disc scripts when `disc_devices` is set. Your scripts are never
-     replaced; compare the differences with [Tape scripts](tape-scripts.md) or
-     [Disc Devices](devices.md#disc-devices) before the next Job that uses them. Installations
-     without Disc devices need no action, and the Disc script keys are optional.
+   - `Settings:` lines and the YAML diff are the configuration changes the upgrade will apply. A
+     configuration that still names its scripts with flat keys (`mkfs`, `read_info`, `disc_info`,
+     `volume_groups` and the like) has them moved under `scripts.tape`, `scripts.disc` and
+     `scripts.volume` with the same paths, as the
+     [configuration review](migration.md#configuration-review) describes.
+   - `Manual check:` lines show how each configured script differs from this release's template of
+     its kind: the Tape scripts, the Disc scripts when `disc_devices` is set and the Volume scripts
+     when Script groups are configured. Your scripts are never replaced; compare the differences with
+     [Tape scripts](tape-scripts.md), [Disc Devices](devices.md#disc-devices) or
+     [Hard disks and Script groups](devices.md#hard-disks-and-script-groups) before the next Job that
+     uses them. A Disc or Volume script that still reads an input name this release no longer passes
+     is named with the variable to rename; see
+     [Disc and Volume Script Inputs](#disc-and-volume-script-inputs). A script that differs from the template only by
+     the earlier input names `TAPE_BARCODE`, `TAPE_NAME` or `TAPE_DIR` needs no change; the report says
+     so instead of showing a diff. Installations without Disc devices need no action, and the Disc script
+     keys are optional.
 
 5. **Upgrade.** Run the command again without `--check` and confirm. The installer stops the
    service, writes a [backup](#installation-backups) under `.backup/<datetime>.XXXXXX/`, replaces
@@ -62,12 +72,32 @@ the service stopped leaves it running unchanged; after that, the service stays s
 ## New Disc and Volume Scripts
 
 An upgrade replaces the programs but installs no new script: `/opt/yatm/templates/scripts/` is copied
-into the installation only on a fresh install, and the configuration update adds no `disc_*` or
-`volume_*` key. Before configuring Disc devices or Volume Script groups on an upgraded installation,
-copy the scripts you need from `/opt/yatm/templates/scripts/` into the installation's scripts directory
-and add their `scripts.disc_*` or `scripts.volume_*` keys from `/opt/yatm/templates/config.example.yaml`
-to `config.yaml`. Then follow [Disc Devices](devices.md#disc-devices) or
+into the installation only on a fresh install, and the configuration update adds no `scripts.disc` or
+`scripts.volume` entry. Before configuring Disc devices or Volume Script groups on an upgraded
+installation, copy the scripts you need from `/opt/yatm/templates/scripts/disc/` or
+`/opt/yatm/templates/scripts/volume/` into the installation's scripts directory and add their
+`scripts.disc` or `scripts.volume` entries from `/opt/yatm/templates/config.example.yaml` to
+`config.yaml`. Then follow [Disc Devices](devices.md#disc-devices) or
 [Hard disks and Script groups](devices.md#hard-disks-and-script-groups).
+
+## Disc and Volume Script Inputs
+
+Disc and Volume scripts receive the input names every Media kind shares, and no longer the earlier
+Disc and Volume names. A Disc or Volume script you installed from an earlier v1 build must read the new
+name before its next use; the `Manual check:` line names each such script and variable:
+
+| Earlier name | Script | New name |
+| --- | --- | --- |
+| `DISC_FS` | Disc `mount` | `MEDIA_FORMAT` |
+| `VOLUME_FS` | Volume group `mount` | `MEDIA_FORMAT` |
+| `VOLUME_LABEL` | Volume group `format` | `MEDIA_NAME` |
+| `VOLUME_ID` | Disc `burn` | `MEDIA_NAME` |
+| `VOLUME_UUID` | Disc `burn` | `MEDIA_IDENTITY` |
+
+`MEDIA_IDENTITY` carries the UUID as Linux reports it, with dashes (`2024-03-04-05-06-07-08`), where
+`VOLUME_UUID` carried its 16 digits; remove the dashes where a tool needs the digits, as the bundled
+[burn template](../../scripts/disc/burn) does for `xorriso -volume_date uuid`. Tape scripts keep receiving
+their earlier names ([Tape scripts](tape-scripts.md#inputs-and-outputs)).
 
 ## Restore a Backup
 

@@ -8,8 +8,9 @@ import (
 	"time"
 )
 
-// BurnUUID returns the 16 digits a burn passes to xorriso's -volume_date uuid and the filesystem UUID
-// Linux reports for them. The digits are the UTC time to the hundredth of a second.
+// BurnUUID returns the 16 digits xorriso's -volume_date uuid takes and the filesystem UUID Linux reports
+// for them, which the burn script receives as MEDIA_IDENTITY. The digits are the UTC time to the
+// hundredth of a second.
 func BurnUUID(t time.Time) (digits, uuid string) {
 	t = t.UTC()
 	centiseconds := t.Nanosecond() / int(10*time.Millisecond)
@@ -25,7 +26,7 @@ type PathListEntry struct {
 	Source   string
 }
 
-// WritePathList writes the file list `scripts.disc_burn` reads. A line is one entry: the path on the
+// WritePathList writes the file list `scripts.disc.burn` reads. A line is one entry: the path on the
 // disc, a tab and the path of the source file. In both paths a backslash is written `\\`, a newline
 // `\n`, a carriage return `\r` and a tab `\t`; every other byte stands for itself, so a name with
 // spaces or non-ASCII characters needs no escaping and a record never spans lines.

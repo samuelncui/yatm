@@ -83,7 +83,7 @@ func (d *HardDisk) Format(ctx context.Context, label string) (*Identification, e
 		return nil, err
 	}
 	cmd := exec.CommandContext(ctx, d.group.Format)
-	cmd.Env = append(cmd.Env, fmt.Sprintf("DEVICE=%s", d.device), fmt.Sprintf("VOLUME_LABEL=%s", label))
+	cmd.Env = append(cmd.Env, fmt.Sprintf("DEVICE=%s", d.device), fmt.Sprintf("MEDIA_NAME=%s", label))
 	if err := tools.RunCmd(d.logger, cmd); err != nil {
 		return nil, fmt.Errorf("format Volume disk failed, device=%q, %w", d.device, err)
 	}
@@ -164,7 +164,7 @@ func (d *HardDisk) Mount(ctx context.Context) (_ string, returnErr error) {
 	}
 	cmd := exec.CommandContext(ctx, d.group.Mount)
 	cmd.Env = append(cmd.Env,
-		fmt.Sprintf("DEVICE=%s", d.device), fmt.Sprintf("MOUNT_POINT=%s", mountPoint), fmt.Sprintf("VOLUME_FS=%s", d.identified.Format),
+		fmt.Sprintf("DEVICE=%s", d.device), fmt.Sprintf("MOUNT_POINT=%s", mountPoint), fmt.Sprintf("MEDIA_FORMAT=%s", d.identified.Format),
 	)
 	if err := tools.RunCmd(d.logger, cmd); err != nil {
 		return "", errors.Join(fmt.Errorf("mount Volume failed, device=%q, %w", d.device, err), d.unmount(context.WithoutCancel(ctx), mountPoint))
