@@ -75,7 +75,8 @@ in `YATM_ARCHIVE_IMPORT_PERF_COUNT` for a production-size run, seventy to a dire
 WAL Catalog. One file in ten has content the Library already saves elsewhere, one in a hundred repeats
 another file's content and one in a thousand is unsigned; since a File is found by path only, none of
 these change what is created. `admission-N` measures the admission of the whole Volume; fixture setup is
-outside the timer, and the case fails unless it reports the counts the fixture predicts.
+outside the timer, and the case fails unless it reports the counts the fixture predicts. On dev two
+million files took 82 s in one admission, with 5.5 GB allocated.
 
 Permanently deleting a large directory from the Library Trash uses `go test ./internal/files -run '^$'
 -bench '^BenchmarkPermanentDeleteTrashSubtree$' -benchtime=1x -benchmem -count=1`: 10,000 Files, or the
