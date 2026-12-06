@@ -128,7 +128,6 @@ it("creates a real folder only on explicit confirmation and leaves it in place i
       name: "Review",
       destination: { target: { oneofKind: "location", location: expect.objectContaining({ locationId: 3n, path: "" }) } },
     }),
-    expect.anything(),
   );
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "New folder" })).not.toBeInTheDocument());
   await userEvent.click(screen.getByRole("button", { name: "Cancel" }));

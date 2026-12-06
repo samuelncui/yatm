@@ -791,15 +791,12 @@ describe("Library action dialogs", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "renamed.txt" } });
     expect(execute).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: "Rename" }));
-    expect(execute).toHaveBeenCalledExactlyOnceWith(
-      {
-        sources: [{ target: { oneofKind: "fileId", fileId: 8n } }],
-        destination: { target: { oneofKind: "fileId", fileId: 0n } },
-        name: "renamed.txt",
-        dryrun: false,
-      },
-      { abort: expect.any(AbortSignal) },
-    );
+    expect(execute).toHaveBeenCalledExactlyOnceWith({
+      sources: [{ target: { oneofKind: "fileId", fileId: 8n } }],
+      destination: { target: { oneofKind: "fileId", fileId: 0n } },
+      name: "renamed.txt",
+      dryrun: false,
+    });
   });
   it("does not create a folder on cancel or offer resubmission after a successful mutation with a failed refresh", async () => {
     mount(CreateFolder.id, vi.fn().mockRejectedValue(new Error("Refresh unavailable")));
@@ -810,14 +807,11 @@ describe("Library action dialogs", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Drafts" } });
     await userEvent.click(screen.getByRole("button", { name: "Create" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(execute).toHaveBeenCalledExactlyOnceWith(
-      {
-        destination: { target: { oneofKind: "fileId", fileId: 0n } },
-        name: "Drafts",
-        dryrun: false,
-      },
-      { abort: expect.any(AbortSignal) },
-    );
+    expect(execute).toHaveBeenCalledExactlyOnceWith({
+      destination: { target: { oneofKind: "fileId", fileId: 0n } },
+      name: "Drafts",
+      dryrun: false,
+    });
     expect(toastError).toHaveBeenCalledWith("Operation succeeded, but refresh failed: Refresh unavailable");
   });
   it("confirms logical deletion while preserving its physical-data warning", async () => {
@@ -827,10 +821,7 @@ describe("Library action dialogs", () => {
     expect(dialog).toHaveTextContent("Original files and archive copies are kept.");
     expect(execute).not.toHaveBeenCalled();
     await userEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
-    expect(execute).toHaveBeenCalledExactlyOnceWith(
-      { sources: [{ target: { oneofKind: "fileId", fileId: 8n } }], dryrun: false, permanent: false },
-      { abort: expect.any(AbortSignal) },
-    );
+    expect(execute).toHaveBeenCalledExactlyOnceWith({ sources: [{ target: { oneofKind: "fileId", fileId: 8n } }], dryrun: false, permanent: false });
   });
 });
 
@@ -901,7 +892,7 @@ describe.each(["library", "location"])("shared %s organization", (scope) => {
     expect(refresh).toHaveBeenCalledOnce();
     expect(toastError).not.toHaveBeenCalled();
     const expected = scope === "library" ? { oneofKind: "fileId", fileId: 8n } : { oneofKind: "location", location: reference };
-    expect(execute).toHaveBeenCalledWith(expect.objectContaining({ sources: [{ target: expected }], name: "target.txt" }), expect.anything());
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({ sources: [{ target: expected }], name: "target.txt" }));
   });
 });
 
@@ -1961,15 +1952,12 @@ describe("Library file browser search", () => {
     });
 
     await waitFor(() => expect(refreshAll).toHaveBeenCalledTimes(1));
-    expect(execute).toHaveBeenCalledExactlyOnceWith(
-      {
-        sources: [{ target: { oneofKind: "fileId", fileId: 7n } }, { target: { oneofKind: "fileId", fileId: 8n } }],
-        destination: { target: { oneofKind: "fileId", fileId: 9n } },
-        name: "",
-        dryrun: false,
-      },
-      { abort: expect.any(AbortSignal) },
-    );
+    expect(execute).toHaveBeenCalledExactlyOnceWith({
+      sources: [{ target: { oneofKind: "fileId", fileId: 7n } }, { target: { oneofKind: "fileId", fileId: 8n } }],
+      destination: { target: { oneofKind: "fileId", fileId: 9n } },
+      name: "",
+      dryrun: false,
+    });
     await waitFor(() => expect(toastError).toHaveBeenCalledWith("1 failed: two: move denied"));
   });
 
