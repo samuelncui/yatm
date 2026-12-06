@@ -36,23 +36,17 @@ func (r *operation) protected(ctx context.Context, location *library.Location, r
 
 func (r *operation) protectedRange(ctx context.Context, location *library.Location, relative string, directory bool) error {
 	full := filepath.Join(location.RootPath, filepath.FromSlash(relative))
-	var after int64
-	for {
-		locations, more, err := r.exe.Lib().ListLocations(ctx, library.LocationListFilter{AfterID: after, Limit: batchSize})
-		if err != nil {
-			return err
+	locations, err := r.registeredLocations(ctx)
+	if err != nil {
+		return err
+	}
+	for _, other := range locations {
+		if other.ID == location.ID || other.ExecutorID != location.ExecutorID {
+			continue
 		}
-		for _, other := range locations {
-			after = other.ID
-			if other.ID == location.ID || other.ExecutorID != location.ExecutorID {
-				continue
-			}
-			if within(filepath.ToSlash(full), filepath.ToSlash(other.RootPath)) || directory && within(filepath.ToSlash(other.RootPath), filepath.ToSlash(full)) {
-				return fmt.Errorf("operation overlaps registered Location %q", other.Name)
-			}
-		}
-		if !more {
-			return nil
+		if within(filepath.ToSlash(full), filepath.ToSlash(other.RootPath)) || directory && within(filepath.ToSlash(other.RootPath), filepath.ToSlash(full)) {
+			return fmt.Errorf("operation overlaps registered Location %q", other.Name)
 		}
 	}
+	return nil
 }

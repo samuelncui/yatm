@@ -279,3 +279,30 @@ These measurements cover query staging and retained SQL reads, not API member ob
 browser rendering. Go allocation measurements exclude fixture construction and native SQLite
 memory; use an external process measurement when peak memory matters. The ordinary unit suite
 skips this fixture, and the default Demo remains small enough for interactive review.
+
+## Identical Keep and Merge
+
+Keep and Merge act on one group per request, so these benchmarks keep or merge every group of a
+result one request at a time and report `ns/group`:
+
+```shell
+go test ./internal/library -run '^$' -bench '^BenchmarkMergeIdenticalGroups$' -benchtime=1x -benchmem -count=1
+go test ./internal/files -run '^$' -bench '^BenchmarkKeepIdenticalGroups$' -benchtime=1x -benchmem -count=1
+```
+
+Each uses 1,000 groups on a WAL Catalog, or the count in `YATM_IDENTICAL_MERGE_PERF_GROUPS` or
+`YATM_IDENTICAL_KEEP_PERF_GROUPS`. A Merge group has three Files: the target with an original and its
+saved version, a File with an original, the same saved content and an older version, and a File known
+only by the saved content; every File has a tag and a Note, and every version one save observation.
+A Keep group has three recorded copies four directories deep, two in one Location and one in another,
+and keeping the first removes one copy from each Location. Fingerprints come from one Find outside the
+timer, and a case fails unless every group was merged or kept. Run with `-benchtime=1x`: the requests
+consume their groups.
+
+On an Apple M3 Pro Mac a Merge took 4.4 ms per group and a Keep 8.4 ms at 1,000 groups, and 4.6
+and 8.5 ms at 10,000, against 21–25 ms and 41–43 ms before each component was staged in one
+transaction, a batch of sources had its versions, Notes and Tags merged together and Keep's copies
+moved in Location batches with one Trash container and one publication each. Creating, first
+writing, closing and removing a request's own temporary SQLite costs about 1.4 ms even with a
+one-table schema, and the Merge's Catalog transaction about 1 ms, so a Merge under 2 ms needs
+staging that outlives its request or a request that covers several groups.

@@ -40,62 +40,79 @@ func (l *Library) OpenIdenticalComponent(
 			returnErr = errors.Join(returnErr, s.Close())
 		}
 	}()
+
+	// The disposable database commits its schema and the whole component once.
+	staging := s.db
+	err = staging.Transaction(func(tx *gorm.DB) error {
+		s.db = tx
+		return s.stageComponent(l.readDB().WithContext(ctx), scope, seedFileID)
+	})
+	s.db = staging
+	if err != nil {
+		return nil, err
+	}
+
+	// The returned owner remains usable after its construction request finishes.
+	s.db = s.db.WithContext(context.Background())
+	return s, nil
+}
+
+// stageComponent copies the component reachable from seedFileID into the snapshot's staging,
+// labels it and fingerprints it.
+func (s *IdenticalSnapshot) stageComponent(db *gorm.DB, scope IdenticalScope, seedFileID int64) error {
 	if err := s.db.AutoMigrate(&identicalNode{}, &identicalEdge{}, &identicalComponentSignature{}); err != nil {
-		return nil, fmt.Errorf("migrate identical component staging failed, %w", err)
+		return fmt.Errorf("migrate identical component staging failed, %w", err)
 	}
 
 	// Expand the component from the live catalog; staging is independent of it.
-	db := l.readDB().WithContext(ctx)
 	if err := s.stageComponentFile(db, scope, seedFileID); err != nil {
-		return nil, err
+		return err
 	}
 	for {
 		var frontier identicalComponentSignature
 		if err := s.db.Where("visited = ?", false).Order("signature").Limit(1).Find(&frontier).Error; err != nil {
-			return nil, fmt.Errorf("read identical component frontier failed, %w", err)
+			return fmt.Errorf("read identical component frontier failed, %w", err)
 		}
 		if len(frontier.Signature) == 0 {
 			break
 		}
 		if err := s.expandComponentSignature(db, scope, frontier.Signature); err != nil {
-			return nil, err
+			return err
 		}
 		if err := s.db.Model(&identicalComponentSignature{}).Where("signature = ?", frontier.Signature).
 			Update("visited", true).Error; err != nil {
-			return nil, fmt.Errorf("advance identical component frontier failed, %w", err)
+			return fmt.Errorf("advance identical component frontier failed, %w", err)
 		}
 	}
 
 	// Existing group APIs identify a component by its lowest File ID.
 	var minimum struct{ ID int64 }
 	if err := s.db.Model(&identicalNode{}).Select("COALESCE(MIN(file_id),0) AS id").Scan(&minimum).Error; err != nil {
-		return nil, fmt.Errorf("identify identical component failed, %w", err)
+		return fmt.Errorf("identify identical component failed, %w", err)
 	}
 	if minimum.ID != 0 {
 		if err := s.db.Model(&identicalNode{}).Where("1 = 1").Update("component", minimum.ID).Error; err != nil {
-			return nil, fmt.Errorf("label identical component failed, %w", err)
+			return fmt.Errorf("label identical component failed, %w", err)
 		}
 	}
+	var err error
 	s.Revision, err = s.fingerprint(0)
 	if err != nil {
-		return nil, fmt.Errorf("fingerprint identical component failed, %w", err)
+		return fmt.Errorf("fingerprint identical component failed, %w", err)
 	}
 	var group struct {
 		Name  string
 		Count int64
 	}
 	if err := s.db.Model(&identicalNode{}).Select("MIN(name) AS name, COUNT(*) AS count").Scan(&group).Error; err != nil {
-		return nil, fmt.Errorf("summarize identical component failed, %w", err)
+		return fmt.Errorf("summarize identical component failed, %w", err)
 	}
 	s.componentOnly = true
 	if group.Count > 1 {
 		s.componentGroup = &IdenticalGroup{ID: fmt.Sprint(minimum.ID), Name: group.Name,
 			Count: group.Count, Fingerprint: s.Revision}
 	}
-
-	// The returned owner remains usable after its construction request finishes.
-	s.db = s.db.WithContext(context.Background())
-	return s, nil
+	return nil
 }
 
 func (s *IdenticalSnapshot) expandComponentSignature(tx *gorm.DB, scope IdenticalScope, signature []byte) error {

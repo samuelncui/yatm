@@ -82,6 +82,43 @@ func (l *Library) PublishFileOperation(ctx context.Context, result *FileOperatio
 	}
 }
 
+// PublishRemovals publishes several completed removals in one Location together: one transaction
+// relinquishes the originals at and below every source, retaining logical identities and history,
+// and saves the Location revision once. The caller holds the Location gate, has completed every
+// removal and bounds the batch; a failure publishes none of it.
+func (l *Library) PublishRemovals(ctx context.Context, locationID int64, sources []string) error {
+	if locationID <= 0 || len(sources) == 0 {
+		return fmt.Errorf("removal publication is incomplete")
+	}
+	for _, source := range sources {
+		if source == "" {
+			return fmt.Errorf("removal requires a non-root source")
+		}
+		if err := entity.ValidateRelativePath(source); err != nil {
+			return err
+		}
+	}
+	return resource.WriteTransaction(l.db.WithContext(ctx), func(tx *gorm.DB) error {
+		var location Location
+		if err := tx.First(&location, locationID).Error; err != nil {
+			return err
+		}
+		var ids []int64
+		for _, source := range sources {
+			var below []int64
+			if err := tx.Model(&FileLocation{}).Where("location_id = ? AND path >= ? AND path < ?", locationID, source, source+"0").
+				Where("path = ? OR path >= ?", source, source+"/").Pluck("file_id", &below).Error; err != nil {
+				return err
+			}
+			ids = append(ids, below...)
+		}
+		if err := retireOriginals(tx, ids); err != nil {
+			return err
+		}
+		return tx.Save(&location).Error
+	})
+}
+
 // publishOperationOriginals applies one primitive to the originals below its source in bounded
 // batches, each with the Location revision in its own transaction. Each batch takes the first
 // originals still below the source; published ones leave it, so the path range needs no cursor. A

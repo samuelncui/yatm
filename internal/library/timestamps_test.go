@@ -218,7 +218,7 @@ func TestLibraryNanosecondArchiveCutoffAndMerge(t *testing.T) {
 		require.Len(t, selected, 1)
 		require.Equal(t, old.ID, selected[0].Version.ID)
 	}
-	require.NoError(t, db.Transaction(func(tx *gorm.DB) error { return mergeVersion(tx, old, a) }))
+	require.NoError(t, db.Transaction(func(tx *gorm.DB) error { return mergeVersionArchives(tx, map[int64]int64{old.ID: a.ID}) }))
 	var dates []int64
 	require.NoError(t, db.Model(&FileVersionArchive{}).Where("version_id = ?", a.ID).Order("archived_at_ns").Pluck("archived_at_ns", &dates).Error)
 	require.Equal(t, []int64{math.MinInt64, -1, base + 1, base + 3}, dates)

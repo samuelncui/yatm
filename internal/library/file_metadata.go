@@ -284,31 +284,7 @@ func (l *Library) mergeFileMetadata(
 	source *File,
 	target *File,
 ) error {
-	// Merge distinct notes without silently discarding either directory's metadata.
-	mergedNote := target.Note
-	if mergedNote == "" {
-		mergedNote = source.Note
-	} else if source.Note != "" && source.Note != mergedNote {
-		mergedNote += "\n\n" + source.Note
-	}
-	if utf8.RuneCountInString(mergedNote) > maxNoteRunes {
-		return fmt.Errorf("merged note exceeds %d characters", maxNoteRunes)
-	}
-
-	// Replace the target relations with the deterministic union of both Tag sets.
-	tagsByID, err := l.mGetFileTags(ctx, tx, source.ID, target.ID)
-	if err != nil {
-		return err
-	}
-	mergedTags, err := normalizeTags(append(tagsByID[target.ID], tagsByID[source.ID]...))
-	if err != nil {
-		return err
-	}
-	if err := replaceFileTags(ctx, tx, []int64{target.ID}, mergedTags); err != nil {
-		return err
-	}
-	target.Note = mergedNote
-	return nil
+	return l.mergeSourceMetadata(ctx, tx, []*File{source}, target)
 }
 
 func deleteFileRows(ctx context.Context, tx *gorm.DB, ids []int64) error {

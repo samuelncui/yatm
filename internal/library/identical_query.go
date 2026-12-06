@@ -111,6 +111,15 @@ func (s *IdenticalSnapshot) Close() error {
 	return nil
 }
 
+// Stage adds a caller's table to the snapshot's disposable database and returns that database, so
+// work staged from the snapshot shares its lifetime instead of opening another database.
+func (s *IdenticalSnapshot) Stage(model any) (*gorm.DB, error) {
+	if err := s.db.Transaction(func(tx *gorm.DB) error { return tx.AutoMigrate(model) }); err != nil {
+		return nil, fmt.Errorf("create identical stage failed, %w", err)
+	}
+	return s.db, nil
+}
+
 func (l *Library) newIdenticalSnapshot(
 	ctx context.Context, scope IdenticalScope, prefix string,
 ) (result *IdenticalSnapshot, returnErr error) {

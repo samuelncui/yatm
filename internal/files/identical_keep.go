@@ -8,7 +8,6 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
-	"github.com/samuelncui/yatm/internal/resource"
 	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 )
@@ -23,8 +22,8 @@ type keepMember struct {
 	Reference  *entity.LocationEntryRef `gorm:"serializer:json"`
 }
 
-// KeepIdentical keeps one Location copy of an Identical group and removes the others
-// through ordinary Remove batches scoped to the group's Locations.
+// KeepIdentical keeps one Location copy of an Identical group and moves the others to their
+// Locations' Trash in bounded batches scoped to the group's Locations.
 func KeepIdentical(exe *executor.Executor, scope library.IdenticalScope, seed int64, req *entity.KeepIdenticalRequest, stream ResultStream) error {
 	ids := make([]int64, 0, len(scope.Roots))
 	for _, root := range scope.Roots {
@@ -35,7 +34,7 @@ func KeepIdentical(exe *executor.Executor, scope library.IdenticalScope, seed in
 	})
 }
 
-func keepAdmitted(exe *executor.Executor, req *entity.KeepIdenticalRequest, scope library.IdenticalScope, seed int64, removals *LocationRemovals, stream ResultStream) (rerr error) {
+func keepAdmitted(exe *executor.Executor, req *entity.KeepIdenticalRequest, scope library.IdenticalScope, seed int64, removals *LocationRemovals, stream ResultStream) error {
 	// Validate the complete authoritative snapshot before any physical work starts.
 	ctx := stream.Context()
 	snapshot, err := exe.Lib().OpenIdenticalComponent(ctx, scope, seed)
@@ -52,11 +51,13 @@ func keepAdmitted(exe *executor.Executor, req *entity.KeepIdenticalRequest, scop
 	if err != nil {
 		return err
 	}
-	stage, closeStage, err := openKeepStage(ctx, exe)
+
+	// The observed copies share the snapshot's disposable database, never Library backup or Job recovery.
+	stage, err := snapshot.Stage(&keepMember{})
 	if err != nil {
 		return err
 	}
-	defer func() { rerr = errors.Join(rerr, closeStage()) }()
+	stage = stage.WithContext(ctx)
 	summary := &entity.FileOperationSummary{TotalItemCount: group.Count - 1, UnprocessedCount: group.Count - 1, Dryrun: req.GetDryrun()}
 	found := false
 	err = snapshot.WalkMembers(group.ID, func(members []library.IdenticalMember) error {
@@ -106,8 +107,7 @@ func keepAdmitted(exe *executor.Executor, req *entity.KeepIdenticalRequest, scop
 		return reportKeepPlan(ctx, stage, summary, stream)
 	}
 
-	// Run ordinary bounded Remove requests under the same source gates and aggregate their outcomes.
-	aggregate := &keepResults{ResultStream: stream, summary: summary}
+	// Remove each Location's copies in bounded batches under the same source gates and aggregate their outcomes.
 	var afterLocation, afterFile int64
 	for {
 		rows, err := keepPage(stage, afterLocation, afterFile)
@@ -122,23 +122,25 @@ func keepAdmitted(exe *executor.Executor, req *entity.KeepIdenticalRequest, scop
 			end++
 		}
 		rows = rows[:end]
-		request := &entity.RemoveFilesRequest{}
-		aggregate.fileIDs = make(map[string]int64, len(rows))
+		refs := make([]*entity.LocationEntryRef, 0, len(rows))
 		for _, row := range rows {
-			request.Sources = append(request.Sources, &entity.FileOperationRef{Target: &entity.FileOperationRef_Location{Location: row.Reference}})
-			aggregate.fileIDs[row.Reference.Path] = row.FileID
+			refs = append(refs, row.Reference)
 		}
-		aggregate.emitted = 0
-		if err := removals.Remove(request, aggregate); err != nil {
+		emitted := 0
+		if err := removals.RemoveFiles(ctx, refs, func(index int, entry *entity.FileOperationEntry) error {
+			emitted++
+			entry.FileId = &rows[index].FileID
+			return sendKeepEntry(stream, summary, entry)
+		}); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
 			// A preflight failure has no outcomes; after emitted outcomes never replay any mutation.
-			if aggregate.emitted != 0 {
+			if emitted != 0 {
 				return err
 			}
 			for _, row := range rows {
-				if sendErr := aggregate.Send(&entity.FileOperationResult{Entry: &entity.FileOperationEntry{FileId: &row.FileID, SourcePath: row.Reference.Path, SizeBytes: row.Reference.Facts.SizeBytes, Outcome: entity.FileOperationOutcome_FILE_OPERATION_OUTCOME_FAILED, Error: err.Error()}}); sendErr != nil {
+				if sendErr := sendKeepEntry(stream, summary, &entity.FileOperationEntry{FileId: &row.FileID, SourcePath: row.Reference.Path, SizeBytes: row.Reference.Facts.SizeBytes, Outcome: entity.FileOperationOutcome_FILE_OPERATION_OUTCOME_FAILED, Error: err.Error()}); sendErr != nil {
 					return sendErr
 				}
 			}
@@ -183,45 +185,18 @@ func keepPage(stage *gorm.DB, afterLocation, afterFile int64) ([]keepMember, err
 	return rows, err
 }
 
-func openKeepStage(ctx context.Context, exe *executor.Executor) (*gorm.DB, func() error, error) {
-	// Request-owned staging is disposable and never part of Library backup or Job recovery.
-	stage, err := resource.OpenTemporaryDB(exe.Paths().Work, "yatm-keep-")
-	if err != nil {
-		return nil, nil, err
-	}
-	db := stage.DB.WithContext(ctx)
-	if err := db.AutoMigrate(&keepMember{}); err != nil {
-		return nil, nil, errors.Join(err, stage.Close())
-	}
-	return db, stage.Close, nil
-}
-
-type keepResults struct {
-	ResultStream
-	summary *entity.FileOperationSummary
-	emitted int
-	fileIDs map[string]int64
-}
-
-func (s *keepResults) Send(update *entity.FileOperationResult) error {
-	// Per-Location summary resets must not appear as completed multi-Location operations.
-	if update.Entry == nil {
-		return nil
-	}
-	if id, ok := s.fileIDs[update.Entry.SourcePath]; ok {
-		update.Entry.FileId = &id
-	}
-	s.emitted++
-	switch update.Entry.Outcome {
+// sendKeepEntry counts one copy's outcome in the multi-Location summary and reports both.
+func sendKeepEntry(stream ResultStream, summary *entity.FileOperationSummary, entry *entity.FileOperationEntry) error {
+	switch entry.Outcome {
 	case entity.FileOperationOutcome_FILE_OPERATION_OUTCOME_SUCCEEDED:
-		s.summary.SucceededCount++
-		s.summary.UnprocessedCount--
+		summary.SucceededCount++
+		summary.UnprocessedCount--
 	case entity.FileOperationOutcome_FILE_OPERATION_OUTCOME_FAILED:
-		s.summary.FailedCount++
-		s.summary.UnprocessedCount--
+		summary.FailedCount++
+		summary.UnprocessedCount--
 	case entity.FileOperationOutcome_FILE_OPERATION_OUTCOME_PUBLICATION_PENDING:
-		s.summary.PublicationPendingCount++
-		s.summary.UnprocessedCount--
+		summary.PublicationPendingCount++
+		summary.UnprocessedCount--
 	}
-	return s.ResultStream.Send(&entity.FileOperationResult{Entry: update.Entry, Summary: s.summary})
+	return stream.Send(&entity.FileOperationResult{Entry: entry, Summary: summary})
 }

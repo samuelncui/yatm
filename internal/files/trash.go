@@ -26,6 +26,16 @@ func validateTrash(root string) error {
 }
 
 func (s *locationTree) trashTarget(ctx context.Context, item *Item) (string, error) {
+	// Operation and item identities reserve an exclusive, collision-free output container.
+	container, err := s.trashContainer(ctx, uuid.NewSHA1(s.operationID, []byte(strconv.FormatInt(item.ID, 10))))
+	if err != nil {
+		return "", err
+	}
+	return path.Join(container, path.Base(item.SourcePath)), nil
+}
+
+// trashContainer reserves the new, empty Trash container named batch and returns its path.
+func (s *locationTree) trashContainer(ctx context.Context, batch uuid.UUID) (string, error) {
 	// Validate boundaries before creating any managed directories.
 	if err := s.op.protectedRange(ctx, s.location, library.LocationTrashDirectory, true); err != nil {
 		return "", err
@@ -45,13 +55,11 @@ func (s *locationTree) trashTarget(ctx context.Context, item *Item) (string, err
 		return "", fmt.Errorf("Trash must be on the Location filesystem")
 	}
 
-	// Operation and item identities reserve an exclusive, collision-free output container.
-	batch := uuid.NewSHA1(s.operationID, []byte(strconv.FormatInt(item.ID, 10))).String()
-	container := path.Join(library.LocationTrashDirectory, batch)
+	container := path.Join(library.LocationTrashDirectory, batch.String())
 	if err := os.Mkdir(filepath.Join(s.location.RootPath, filepath.FromSlash(container)), 0700); err != nil {
 		return "", fmt.Errorf("reserve Trash container failed, %w", err)
 	}
-	return path.Join(container, path.Base(item.SourcePath)), nil
+	return container, nil
 }
 
 // ensureTrash creates the Trash directory on first use. Mkdir is atomic, so concurrent first uses

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"unicode/utf8"
 
 	"github.com/samuelncui/yatm/internal/resource"
 	"gorm.io/gorm"
@@ -85,13 +87,13 @@ func (l *Library) MergeFileMembers(ctx context.Context, targetID int64,
 					if source == nil {
 						return ErrFileNotFound
 					}
-					if err := l.mergeFileMetadata(ctx, tx, source, target); err != nil {
-						return err
-					}
-					if err := mergeVersions(tx, source.ID, target.ID); err != nil {
-						return err
-					}
 					files = append(files, source)
+				}
+				if err := l.mergeSourceMetadata(ctx, tx, files, target); err != nil {
+					return err
+				}
+				if err := mergeSourceVersions(tx, batch, target.ID); err != nil {
+					return err
 				}
 				if err := placeInTrash(ctx, tx, trash.ID, files); err != nil {
 					return err
@@ -155,63 +157,135 @@ func moveOriginal(tx *gorm.DB, original *FileLocation, fileID int64) error {
 	return tx.Save(&location).Error
 }
 
+// mergeVersions combines the saved versions of one source into target; see mergeSourceVersions.
 func mergeVersions(tx *gorm.DB, sourceID, targetID int64) error {
-	// Stream source history in stable order; source ordering chooses metadata deterministically.
-	var after int64
+	return mergeSourceVersions(tx, []int64{sourceID}, targetID)
+}
+
+// mergeSourceMetadata unions the Notes and Tags of sources, in order, into target: distinct Notes
+// append, and the target's Tags become the union, written once.
+func (l *Library) mergeSourceMetadata(ctx context.Context, tx *gorm.DB, sources []*File, target *File) error {
+	ids := make([]int64, 0, len(sources)+1)
+	ids = append(ids, target.ID)
+	for _, source := range sources {
+		ids = append(ids, source.ID)
+	}
+	tagsByID, err := l.mGetFileTags(ctx, tx, ids...)
+	if err != nil {
+		return err
+	}
+
+	// Merge distinct notes without silently discarding either File's metadata.
+	note, tags := target.Note, slices.Clone(tagsByID[target.ID])
+	for _, source := range sources {
+		if note == "" {
+			note = source.Note
+		} else if source.Note != "" && source.Note != note {
+			note += "\n\n" + source.Note
+		}
+		if utf8.RuneCountInString(note) > maxNoteRunes {
+			return fmt.Errorf("merged note exceeds %d characters", maxNoteRunes)
+		}
+		tags = append(tags, tagsByID[source.ID]...)
+	}
+	merged, err := normalizeTags(tags)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(merged, tagsByID[target.ID]) {
+		if err := replaceFileTags(ctx, tx, []int64{target.ID}, merged); err != nil {
+			return err
+		}
+	}
+	target.Note = note
+	return nil
+}
+
+// mergeSourceVersions combines the saved versions of sources, given in ascending File ID order,
+// into target by signature. Source order, then version order, chooses deterministically: a
+// signature the target already holds merges the source's save observations into the target's
+// version and removes the source's, and any other version moves to the target, where later equal
+// versions merge into it. Each page of source versions costs a fixed number of statements.
+func mergeSourceVersions(tx *gorm.DB, sourceIDs []int64, targetID int64) error {
+	var afterFile, afterID int64
 	for {
 		var versions []FileVersion
-		if err := tx.Where("file_id = ? AND id > ?", sourceID, after).Order("id").Limit(batchSize).Find(&versions).Error; err != nil {
+		if err := tx.Select("id", "file_id", "signature").
+			Where("file_id IN ? AND (file_id > ? OR (file_id = ? AND id > ?))", sourceIDs, afterFile, afterFile, afterID).
+			Order("file_id, id").Limit(batchSize).Find(&versions).Error; err != nil {
 			return err
 		}
 		if len(versions) == 0 {
 			return nil
 		}
-		for _, source := range versions {
-			var target FileVersion
-			if err := tx.Where("file_id = ? AND signature = ?", targetID, source.Signature).Limit(1).Find(&target).Error; err != nil {
-				return err
+		last := versions[len(versions)-1]
+		afterFile, afterID = last.FileID, last.ID
+
+		// The target's versions with these signatures include ones that earlier pages moved there.
+		signatures := make([][]byte, 0, len(versions))
+		for _, version := range versions {
+			signatures = append(signatures, version.Signature)
+		}
+		var held []FileVersion
+		if err := tx.Select("id", "signature").Where("file_id = ? AND signature IN ?", targetID, signatures).
+			Find(&held).Error; err != nil {
+			return err
+		}
+		preferred := make(map[string]int64, len(held)+len(versions))
+		for _, version := range held {
+			preferred[string(version.Signature)] = version.ID
+		}
+		merged := make(map[int64]int64)
+		var moved []int64
+		for _, version := range versions {
+			if id, found := preferred[string(version.Signature)]; found {
+				merged[version.ID] = id
+				continue
 			}
-			if target.ID == 0 {
-				source.FileID = targetID
-				if err := tx.Save(&source).Error; err != nil {
-					return err
-				}
-			} else if err := mergeVersion(tx, &source, &target); err != nil {
-				return err
-			}
-			after = source.ID
+			preferred[string(version.Signature)] = version.ID
+			moved = append(moved, version.ID)
+		}
+		if err := mergeVersionArchives(tx, merged); err != nil {
+			return err
+		}
+		if len(moved) == 0 {
+			continue
+		}
+		if err := tx.Model(&FileVersion{}).Where("id IN ?", moved).UpdateColumn("file_id", targetID).Error; err != nil {
+			return err
 		}
 	}
 }
 
-func mergeVersion(tx *gorm.DB, source, target *FileVersion) error {
-	// Signature is the merge identity; preserve the preferred version's content metadata unchanged.
-	// Copy real save observations in bounded pages; never record the merge time as a save.
-	var after int64
-	hasAfter := false
+// mergeVersionArchives copies the real save observations of merged source versions to the versions
+// they merge into, in bounded pages and never recording the merge time as a save, then removes the
+// source versions. The preferred version keeps its content metadata unchanged.
+func mergeVersionArchives(tx *gorm.DB, merged map[int64]int64) error {
+	if len(merged) == 0 {
+		return nil
+	}
+	sources := slices.Sorted(maps.Keys(merged))
+	var afterVersion, afterTime int64
 	for {
 		var observations []FileVersionArchive
-		query := tx.Where("version_id = ?", source.ID)
-		if hasAfter {
-			query = query.Where("archived_at_ns > ?", after)
-		}
-		if err := query.Order("archived_at_ns").Limit(batchSize).Find(&observations).Error; err != nil {
+		if err := tx.Where("version_id IN ? AND (version_id > ? OR (version_id = ? AND archived_at_ns > ?))",
+			sources, afterVersion, afterVersion, afterTime).
+			Order("version_id, archived_at_ns").Limit(batchSize).Find(&observations).Error; err != nil {
 			return err
 		}
 		if len(observations) == 0 {
 			break
 		}
-		for i := range observations {
-			observations[i].VersionID = target.ID
+		last := observations[len(observations)-1]
+		afterVersion, afterTime = last.VersionID, last.ArchivedAtNS
+		for index := range observations {
+			observations[index].VersionID = merged[observations[index].VersionID]
 		}
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&observations).Error; err != nil {
 			return err
 		}
-		after = observations[len(observations)-1].ArchivedAtNS
-		hasAfter = true
 	}
-
-	return removeVersions(tx, tx.Model(&FileVersion{}).Where("id = ?", source.ID))
+	return removeVersions(tx, tx.Model(&FileVersion{}).Where("id IN ?", sources))
 }
 
 // removeVersions deletes saved observations and their selected versions in the caller's transaction.
