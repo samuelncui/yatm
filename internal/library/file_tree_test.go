@@ -2,7 +2,7 @@ package library
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -374,30 +374,103 @@ func preparePermanentWith(t *testing.T, lib *Library, store treeops.Store, ids .
 	return engine, temporary
 }
 
-// plannedDeletions lists the planned deletions in plan order.
-func plannedDeletions(t *testing.T, temporary *resource.TemporaryDB) []treeops.Node {
-	t.Helper()
-	var sources []string
-	require.NoError(t, temporary.DB.Table("steps").Where("kind = ?", treeops.Delete).Order("id").Pluck("source", &sources).Error)
-	nodes := make([]treeops.Node, 0, len(sources))
-	for _, source := range sources {
-		var node treeops.Node
-		require.NoError(t, json.Unmarshal([]byte(source), &node))
-		nodes = append(nodes, node)
-	}
-	return nodes
+// failingWalk fails the walk of children once it has listed calls directories.
+type failingWalk struct {
+	treeops.Store
+	calls int
 }
 
-func TestCountPermanentRemovalMatchesThePlan(t *testing.T) {
-	// The confirmation counts what the plan deletes: its Files, its directories and their saved
+func (s *failingWalk) WalkChildren(ctx context.Context, node treeops.Node, use func(treeops.Node) error) error {
+	s.calls--
+	if s.calls == -1 {
+		return errors.New("injected walk failure")
+	}
+	return s.Store.WalkChildren(ctx, node, use)
+}
+
+func TestPermanentRemovalDeletesAWideDirectoryAcrossBatchesAndPages(t *testing.T) {
+	// One directory holds more children than a batch and a page together, so batches commit
+	// between pages of its children; every child goes, before the directory, each reported once.
+	ctx := context.Background()
+	db, lib := newTestLibrary(t)
+	wide, err := lib.MkdirAll(ctx, 0, "wide", 0o755)
+	require.NoError(t, err)
+	count := treeops.PurgeBatch + treeops.PageSize + 1
+	for index := range count {
+		createFileRows(t, db, &File{ParentID: wide.ID, Name: fmt.Sprintf("f%05d", index), Kind: entity.FileKind_FILE_KIND_REGULAR})
+	}
+	require.NoError(t, trashFiles(ctx, lib, wide.ID))
+	engine, _ := preparePermanent(t, lib, wide.ID)
+	var results []treeops.Result
+	require.NoError(t, engine.Run(ctx, func(result treeops.Result) error { results = append(results, result); return nil }))
+	require.Len(t, results, count+1)
+	seen := map[int64]bool{}
+	for index, result := range results {
+		require.Equal(t, treeops.Succeeded, result.Outcome)
+		require.EqualValues(t, index+1, result.ID)
+		require.False(t, seen[result.FileID])
+		seen[result.FileID] = true
+	}
+	require.Equal(t, wide.ID, results[len(results)-1].FileID, "the directory goes last")
+	var left int64
+	require.NoError(t, db.Model(ModelFile).Where("id = ? OR parent_id = ?", wide.ID, wide.ID).Count(&left).Error)
+	require.Zero(t, left)
+}
+
+func TestPermanentRemovalReportsAFailedWalkAndRunsLaterRoots(t *testing.T) {
+	// A walk that cannot read further reports what it walked as not executed and its root as
+	// failed; the next root still runs and the request completes.
+	ctx := context.Background()
+	lib, db, selected := newPermanentTree(t, 3)
+	engine, _ := preparePermanentWith(t, lib, &failingWalk{Store: lib.FileTree(), calls: 2}, selected[0], selected[2])
+	var results []treeops.Result
+	require.NoError(t, engine.Run(ctx, func(result treeops.Result) error { results = append(results, result); return nil }))
+	var failedRoot bool
+	for _, result := range results {
+		if result.Outcome == treeops.Failed && result.Source.FileID == selected[0] {
+			failedRoot = true
+			require.Contains(t, result.Error, "injected walk failure")
+		}
+	}
+	require.True(t, failedRoot, "the first root is reported as failed")
+	var other int64
+	require.NoError(t, db.Model(ModelFile).Where("id = ?", selected[2]).Count(&other).Error)
+	require.Zero(t, other, "the later root is still deleted")
+	var kept int64
+	require.NoError(t, db.Model(ModelFile).Where("id = ?", selected[0]).Count(&kept).Error)
+	require.EqualValues(t, 1, kept, "the failed root keeps what it did not delete")
+}
+
+// recordedPurge records the entries a permanent Remove passes to Purge and deletes nothing.
+type recordedPurge struct {
+	treeops.Store
+	nodes []treeops.Node
+}
+
+func (s *recordedPurge) Purge(_ context.Context, nodes []treeops.Node) error {
+	s.nodes = append(s.nodes, nodes...)
+	return nil
+}
+
+// removedEntries lists, in deletion order, the entries a permanent Remove of ids deletes, without
+// deleting them.
+func removedEntries(t *testing.T, lib *Library, ids ...int64) []treeops.Node {
+	t.Helper()
+	store := &recordedPurge{Store: lib.FileTree()}
+	engine, _ := preparePermanentWith(t, lib, store, ids...)
+	require.NoError(t, engine.Run(context.Background(), func(treeops.Result) error { return nil }))
+	return store.nodes
+}
+
+func TestCountPermanentRemovalMatchesTheRemoval(t *testing.T) {
+	// The confirmation counts what the Remove deletes: its Files, its directories and their saved
 	// versions, counting an entry selected with its ancestor once.
 	lib, db, selected := newPermanentTree(t, 7)
 	ctx := context.Background()
 	for _, ids := range [][]int64{{selected[0]}, selected, {selected[1]}, {selected[2], selected[0]}} {
-		_, temporary := preparePermanent(t, lib, ids...)
 		var files, directories, versions int64
 		var regular []int64
-		for _, node := range plannedDeletions(t, temporary) {
+		for _, node := range removedEntries(t, lib, ids...) {
 			if node.Directory {
 				directories++
 				continue
@@ -430,20 +503,19 @@ func libraryRows(t *testing.T, db *gorm.DB) map[string][]string {
 }
 
 func TestPermanentPurgeBatchesDeleteTheSameRows(t *testing.T) {
-	// Batched deletion removes exactly the rows that deleting each planned entry alone removes, across
-	// several batches, and reports every entry as itself.
+	// Batched deletion removes exactly the rows that deleting each removed entry alone removes, and
+	// reports every entry as itself.
 	ctx := context.Background()
 	batched, batchedDB, selected := newPermanentTree(t, 2*treeops.PageSize/5)
 	single, singleDB, _ := newPermanentTree(t, 2*treeops.PageSize/5)
-	engine, temporary := preparePermanent(t, batched, selected[0])
-	planned := plannedDeletions(t, temporary)
-	require.Greater(t, len(planned), 2*treeops.PageSize)
+	planned := removedEntries(t, batched, selected[0])
+	require.NotEmpty(t, planned)
+	engine, _ := preparePermanent(t, batched, selected[0])
 	var results []treeops.Result
 	require.NoError(t, engine.Run(ctx, func(result treeops.Result) error { results = append(results, result); return nil }))
 
-	// The reference deletes the same plan one entry at a time with the single-entry statements.
-	_, temporary = preparePermanent(t, single, selected[0])
-	reference := plannedDeletions(t, temporary)
+	// The reference deletes the same entries one at a time with the single-entry statements.
+	reference := removedEntries(t, single, selected[0])
 	require.Len(t, reference, len(planned))
 	require.NoError(t, singleDB.Transaction(func(tx *gorm.DB) error {
 		for _, node := range reference {

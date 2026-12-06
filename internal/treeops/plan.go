@@ -45,11 +45,12 @@ func (e *Engine) Prepare(ctx context.Context, request Request) error {
 			return planner.planRoot(ctx, root, request, destination)
 		})
 		if err != nil {
-			root.Error = err.Error()
+			// A failed plan is reported as its root's failed entry, never purged.
+			root.Error, root.Purge = err.Error(), false
 			if err := e.db.WithContext(ctx).Create(&step{RootID: root.ID, Source: root.Source, Target: root.Target, Outcome: Failed, Error: root.Error}).Error; err != nil {
 				return err
 			}
-		} else {
+		} else if !root.Purge {
 			var count int64
 			if err := e.db.WithContext(ctx).Model(&step{}).Where("root_id = ?", root.ID).Count(&count).Error; err != nil {
 				return err
@@ -138,7 +139,7 @@ func (e *Engine) covered(ctx context.Context, parent string, selected map[string
 func (e *Engine) planRoot(ctx context.Context, root *Root, request Request, destination Node) error {
 	// Reject moving into a selected source before allocating intermediate directories.
 	if request.Kind == Delete {
-		return e.planDelete(ctx, root.ID, root.Source, 0)
+		return e.planDelete(ctx, root)
 	}
 	if request.Kind == Move {
 		inside, err := e.covered(ctx, destination.Ref, map[string]Node{root.Source.Ref: root.Source})
@@ -297,15 +298,16 @@ func (e *Engine) reserved(ctx context.Context, ref string, except int64) (bool, 
 	return count != 0, err
 }
 
-func (e *Engine) planDelete(ctx context.Context, rootID int64, source Node, depth int) error {
+func (e *Engine) planDelete(ctx context.Context, root *Root) error {
 	// Recycle executes one native move of the selected entry as it is.
+	source := root.Source
 	if source.Deletion == Recycle {
 		if source.Directory {
 			if err := e.store.CheckTree(ctx, source, Node{}); err != nil {
 				return err
 			}
 		}
-		return e.add(ctx, rootID, Delete, source, Node{})
+		return e.add(ctx, root.ID, Delete, source, Node{})
 	}
 
 	// Permanent removal is explicit and applies only to entries that may be purged.
@@ -316,16 +318,23 @@ func (e *Engine) planDelete(ctx context.Context, rootID int64, source Node, dept
 		return fmt.Errorf("deleting from Trash is permanent; use the permanent option to delete these entries")
 	}
 
-	// Logical deletion detaches one identity; anything else is removed children first.
-	if source.Deletion == Detach {
-		return e.add(ctx, rootID, Delete, source, Node{})
+	// Logical deletion detaches one identity. A Purge root is removed children first as the run
+	// walks it, so a large subtree costs no planned entry.
+	if source.Deletion != Purge {
+		return e.add(ctx, root.ID, Delete, source, Node{})
 	}
+	root.Purge = true
+	return nil
+}
+
+// purgeTree visits source and its subtree, descendants before their directory.
+func (e *Engine) purgeTree(ctx context.Context, source Node, depth int, visit func(Node) error) error {
 	if source.Directory {
-		if err := e.children(ctx, source, depth, func(child Node) error { return e.planDelete(ctx, rootID, child, depth+1) }); err != nil {
+		if err := e.children(ctx, source, depth, func(child Node) error { return e.purgeTree(ctx, child, depth+1, visit) }); err != nil {
 			return err
 		}
 	}
-	return e.add(ctx, rootID, Delete, source, Node{})
+	return visit(source)
 }
 
 func (e *Engine) children(ctx context.Context, source Node, depth int, use func(Node) error) error {

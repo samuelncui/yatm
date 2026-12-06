@@ -113,6 +113,21 @@ func TestPermanentDeleteRemovesExactlyTheSelectedRecords(t *testing.T) {
 	require.EqualValues(t, 4, summary.SucceededCount)
 	require.Zero(t, summary.FailedCount)
 
+	// The opening summary counts the subtree it then reports entry by entry, children first, each
+	// entry as itself; the dry run's counts stay absent.
+	require.EqualValues(t, 4, stream.updates[0].Summary.TotalItemCount)
+	require.EqualValues(t, 4, stream.updates[0].Summary.UnprocessedCount)
+	require.Len(t, stream.updates, 6)
+	for index, update := range stream.updates[1:5] {
+		require.EqualValues(t, index+1, update.Entry.Id)
+		require.Equal(t, update.Entry.SourcePath, update.Entry.TargetPath)
+		require.NotNil(t, update.Entry.FileId)
+	}
+	require.EqualValues(t, p.directory.ID, stream.updates[4].Entry.GetFileId())
+	require.True(t, summary.Completed)
+	require.Zero(t, summary.UnprocessedCount)
+	require.Zero(t, summary.FileCount+summary.DirectoryCount+summary.VersionCount)
+
 	// The entries, their history, tags, Notes and associations are gone.
 	removed := []int64{p.directory.ID, p.nested.ID, p.first.ID, p.second.ID}
 	require.Zero(t, p.rows(t, library.ModelFile, "id IN ?", removed))

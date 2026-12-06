@@ -135,7 +135,7 @@ func (s *service) executeTree(spec *entity.FileOperationSpec, logical, dryRun bo
 		return err
 	}
 	summary := &entity.FileOperationSummary{TotalItemCount: count, UnprocessedCount: count, TotalBytes: size, Dryrun: dryRun}
-	if counting {
+	if s.permanent {
 		if err := s.countPermanent(ctx, engine, summary); err != nil {
 			return err
 		}
@@ -176,12 +176,19 @@ func (s *service) executeTree(spec *entity.FileOperationSpec, logical, dryRun bo
 	}); err != nil {
 		return err
 	}
+	// A permanent Remove counts its total before it walks; entries added to a selected subtree in
+	// the meantime raise the total rather than leave a negative remainder.
+	if summary.UnprocessedCount < 0 {
+		summary.TotalItemCount -= summary.UnprocessedCount
+		summary.UnprocessedCount = 0
+	}
 	summary.Completed = true
 	return stream.Send(&entity.FileOperationResult{Summary: summary})
 }
 
-// countPermanent states what a permanent Remove would delete: the Files and directories of the
-// selected subtrees, each one entry of the Remove, and their saved versions.
+// countPermanent counts the Files and directories of the selected subtrees, each one entry of a
+// permanent Remove, which plans none of them. Its dry run also states those counts and the saved
+// versions of the Files.
 func (s *service) countPermanent(ctx context.Context, engine *treeops.Engine, summary *entity.FileOperationSummary) error {
 	roots, err := engine.Roots(ctx)
 	if err != nil {
@@ -189,12 +196,20 @@ func (s *service) countPermanent(ctx context.Context, engine *treeops.Engine, su
 	}
 	ids := make([]int64, 0, len(roots))
 	for _, root := range roots {
-		ids = append(ids, root.Source.FileID)
+		if root.Error == "" {
+			ids = append(ids, root.Source.FileID)
+		}
 	}
-	summary.FileCount, summary.DirectoryCount, summary.VersionCount, err = s.exe.Lib().CountPermanentRemoval(ctx, ids)
-	summary.TotalItemCount = summary.FileCount + summary.DirectoryCount
+	files, directories, versions, err := s.exe.Lib().CountPermanentRemoval(ctx, ids)
+	if err != nil {
+		return err
+	}
+	summary.TotalItemCount += files + directories
 	summary.UnprocessedCount = summary.TotalItemCount
-	return err
+	if summary.Dryrun {
+		summary.FileCount, summary.DirectoryCount, summary.VersionCount = files, directories, versions
+	}
+	return nil
 }
 
 // reportPlan streams the planned roots as a report, never as completed work.

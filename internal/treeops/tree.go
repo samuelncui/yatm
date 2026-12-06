@@ -60,9 +60,10 @@ type Receipt struct {
 // its bounded enumeration resources until it returns and propagates visit errors.
 // It must not follow symbolic links or perform admission. CheckTree validates the subtree of a
 // selected directory that a move to target, or a removal with no target, changes; the engine itself
-// enumerates only the entries a merge places. Purge deletes planned Purge entries in one write; the plan lists descendants before their
-// directories. Mergeable reports whether a file may merge into the existing file holding its target;
-// its Merge primitive applies the same rule again and fails when the pair no longer qualifies.
+// enumerates only the entries a merge places. Purge deletes Purge entries in one write; the engine
+// passes descendants before their directories. Mergeable reports whether a file may merge into the
+// existing file holding its target; its Merge primitive applies the same rule again and fails when
+// the pair no longer qualifies.
 type Store interface {
 	Stat(context.Context, string) (Node, error)
 	WalkChildren(context.Context, Node, func(Node) error) error
@@ -89,12 +90,14 @@ type Request struct {
 	Name        string
 }
 
-// Root is one deduplicated selection; its planned primitives remain in the manifest.
+// Root is one deduplicated selection; its planned primitives remain in the manifest. A Purge root
+// plans none: the run deletes its subtree as it walks it.
 type Root struct {
 	ID     int64 `gorm:"primaryKey"`
 	Source Node  `gorm:"serializer:json;type:blob"`
 	Target Node  `gorm:"serializer:json;type:blob"`
 	Error  string
+	Purge  bool
 }
 
 type step struct {

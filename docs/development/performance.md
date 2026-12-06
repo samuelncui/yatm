@@ -85,8 +85,8 @@ a hundred to a leaf directory and a hundred leaves to a middle directory, on a W
 a saved version with one save observation, every second File an original with a tracking key and every
 tenth File a tag. `confirm` measures the dry run whose counts the confirmation shows and `delete` the
 confirmed Remove; fixture setup is outside the timer, and the case fails unless the counts match the
-fixture and the Remove deletes exactly the subtree. On dev one million entries took 1.6 s to confirm and
-107.2 s to delete.
+fixture and the Remove deletes exactly the subtree. On dev a million Files took 1.4 s to confirm and
+16.8 s to delete.
 
 Result browsing uses `go test ./internal/executor/scan -run '^$' -bench '^BenchmarkScanListEntries$'
 -benchmem -count=1`: a retained 100,000-entry manifest, first-page counts, forward/reverse

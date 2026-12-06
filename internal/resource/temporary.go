@@ -32,6 +32,15 @@ func OpenTemporaryDB(work, prefix string) (_ *TemporaryDB, rerr error) {
 	if err != nil {
 		return nil, err
 	}
+
+	// The database goes with its request and is never reopened after a crash, so no commit waits
+	// for the disk. The rollback journal stays on disk, bounding memory for a statement that rewrites
+	// a whole table; truncating it instead of deleting it spares a file creation per commit.
+	for _, statement := range []string{"PRAGMA synchronous = OFF", "PRAGMA journal_mode = TRUNCATE"} {
+		if err := stage.DB.Exec(statement).Error; err != nil {
+			return nil, err
+		}
+	}
 	return stage, nil
 }
 

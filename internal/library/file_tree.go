@@ -381,11 +381,11 @@ func (s *fileTree) merge(ctx context.Context, source, target treeops.Node) (tree
 	return treeops.Receipt{Node: target, Changed: true}, nil
 }
 
-// Purge permanently removes planned entries inside Trash with their saved versions and save
-// observations, tags, Notes and original associations. One transaction commits the batch, so each
-// entry goes with its dependent rows; the plan lists descendants before their directories, so a
-// committed batch never leaves a File without its parent. Media inventory, Preview and the
-// original files on disk are not touched.
+// Purge permanently removes entries inside Trash with their saved versions and save observations,
+// tags, Notes and original associations. One transaction commits the batch, so each entry goes with
+// its dependent rows; the engine passes descendants before their directories, so a committed batch
+// never leaves a File without its parent. Media inventory, Preview and the original files on disk
+// are not touched.
 func (s *fileTree) Purge(ctx context.Context, nodes []treeops.Node) error {
 	ids := make([]int64, 0, len(nodes))
 	for _, node := range nodes {

@@ -3,8 +3,6 @@ package treeops
 import (
 	"context"
 	"fmt"
-
-	"gorm.io/gorm"
 )
 
 func (e *Engine) Roots(ctx context.Context) ([]Root, error) {
@@ -14,7 +12,7 @@ func (e *Engine) Roots(ctx context.Context) ([]Root, error) {
 	return roots, err
 }
 
-// Totals counts planned results.
+// Totals counts planned results; a Purge root plans none, so the caller counts its subtree.
 func (e *Engine) Totals(ctx context.Context) (int64, int64, error) {
 	var summary struct{ Count, Size int64 }
 	err := e.db.WithContext(ctx).Model(&step{}).Select("COUNT(*) AS count, COALESCE(SUM(size), 0) AS size").Scan(&summary).Error
@@ -32,9 +30,21 @@ func (e *Engine) Run(ctx context.Context, emit func(Result) error) error {
 	if err != nil {
 		return err
 	}
+
+	// A Purge root's entries are numbered after the planned ones, in the order they are walked.
+	var last int64
+	if err := e.db.WithContext(ctx).Model(&step{}).Select("COALESCE(MAX(id), 0)").Scan(&last).Error; err != nil {
+		return err
+	}
 	for _, root := range roots {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if root.Purge {
+			if err := e.purgeRoot(ctx, root, &last, emit); err != nil {
+				return err
+			}
+			continue
 		}
 		var emittedThrough int64
 		if root.Error == "" {
@@ -45,9 +55,12 @@ func (e *Engine) Run(ctx context.Context, emit func(Result) error) error {
 				emittedThrough = item.ID
 				return nil
 			}
-			if err := e.runRoot(ctx, &root, settled); err != nil {
-				root.Error = err.Error()
+			// A root that ran through has reported every entry.
+			err := e.runRoot(ctx, &root, settled)
+			if err == nil {
+				continue
 			}
+			root.Error = err.Error()
 		}
 
 		// Entries left after a failure or cancellation are reported as not processed.
@@ -84,24 +97,8 @@ func stepResult(item step, rootError string) Result {
 }
 
 func (e *Engine) runRoot(ctx context.Context, root *Root, settled func(step) error) error {
-	// Ordered primitives preserve their actual per-entry result before proceeding; consecutive
-	// Purge entries settle together.
-	var purge []step
-	if err := e.each(ctx, root.ID, func(item step) error {
-		if item.Kind == Delete && item.Source.Deletion == Purge {
-			if purge = append(purge, item); len(purge) < PurgeBatch {
-				return nil
-			}
-			return e.purge(ctx, &purge, settled)
-		}
-		if err := e.purge(ctx, &purge, settled); err != nil {
-			return err
-		}
-		return e.apply(ctx, item, settled)
-	}); err != nil {
-		return err
-	}
-	return e.purge(ctx, &purge, settled)
+	// Ordered primitives preserve their actual per-entry result before proceeding.
+	return e.each(ctx, root.ID, func(item step) error { return e.apply(ctx, item, settled) })
 }
 
 func (e *Engine) apply(ctx context.Context, item step, settled func(step) error) error {
@@ -133,42 +130,64 @@ func (e *Engine) apply(ctx context.Context, item step, settled func(step) error)
 	return applyErr
 }
 
-// purge deletes the pending Purge entries in one store commit and records their outcome together.
-// Like any deleted entry, a purged entry reports itself as its result.
-func (e *Engine) purge(ctx context.Context, pending *[]step, settled func(step) error) error {
-	items := *pending
-	if len(items) == 0 {
+// purgeRoot deletes a Purge root's subtree as it walks it, descendants first, one store commit per
+// batch, so every committed batch leaves a valid tree. Like any deleted entry, a purged entry reports
+// itself as its result once its batch settles; after a failed batch the rest of the walk is reported
+// as not executed. A walk that cannot read further reports what it walked as not executed and the
+// root as failed, so later roots still run; only shutdown stops the request.
+func (e *Engine) purgeRoot(ctx context.Context, root Root, last *int64, emit func(Result) error) error {
+	var pending []Node
+	var failed string
+	report := func(node Node, result Result) error {
+		*last++
+		result.ID, result.Source = *last, node
+		return emit(result)
+	}
+	purge := func() error {
+		if len(pending) == 0 {
+			return nil
+		}
+
+		// Once admitted, a batch settles its commit and receipts before stopping.
+		result := Result{Outcome: Succeeded}
+		if err := e.store.Purge(context.WithoutCancel(ctx), pending); err != nil {
+			failed = fmt.Errorf("%s %q and %d more entries failed: %w", Delete, pending[0].Path, len(pending)-1, err).Error()
+			result = Result{Outcome: Failed, Error: failed}
+		}
+		for _, node := range pending {
+			if result.Outcome == Succeeded {
+				result.Target, result.FileID = node, node.FileID
+			}
+			if err := report(node, result); err != nil {
+				return err
+			}
+		}
+		pending = pending[:0]
 		return nil
 	}
-	*pending = nil
-	nodes := make([]Node, 0, len(items))
-	for _, item := range items {
-		nodes = append(nodes, item.Source)
-	}
-
-	// Once admitted, a batch settles its commit and receipts before stopping.
-	ctx = context.WithoutCancel(ctx)
-	outcome := map[string]any{"outcome": Succeeded, "result": gorm.Expr("source")}
-	purgeErr := e.store.Purge(ctx, nodes)
-	if purgeErr != nil {
-		purgeErr = fmt.Errorf("%s %q and %d more entries failed: %w", Delete, items[0].Source.Path, len(items)-1, purgeErr)
-		outcome = map[string]any{"outcome": Failed, "error": purgeErr.Error()}
-	}
-	first, last := items[0], items[len(items)-1]
-	if err := e.db.WithContext(ctx).Model(&step{}).Where("root_id = ? AND id BETWEEN ? AND ?", first.RootID, first.ID, last.ID).
-		Updates(outcome).Error; err != nil {
-		return err
-	}
-	for _, item := range items {
-		item.Outcome, item.Result = Succeeded, item.Source
-		if purgeErr != nil {
-			item.Outcome, item.Result, item.Error = Failed, Node{}, purgeErr.Error()
+	walkErr := e.purgeTree(ctx, root.Source, 0, func(node Node) error {
+		if failed != "" {
+			return report(node, Result{Outcome: Unprocessed, Error: "not executed: " + failed})
 		}
-		if err := settled(item); err != nil {
+		if pending = append(pending, node); len(pending) < PurgeBatch {
+			return nil
+		}
+		return purge()
+	})
+	if walkErr == nil {
+		return purge()
+	}
+	if ctx.Err() != nil {
+		return walkErr
+	}
+	// The root is visited last, so a walk that failed has not reported it yet.
+	for _, node := range pending {
+		if err := report(node, Result{Outcome: Unprocessed, Error: "not executed: " + walkErr.Error()}); err != nil {
 			return err
 		}
 	}
-	return purgeErr
+	pending = pending[:0]
+	return report(root.Source, Result{Outcome: Failed, Error: walkErr.Error()})
 }
 
 func (e *Engine) each(ctx context.Context, rootID int64, use func(step) error) error {
