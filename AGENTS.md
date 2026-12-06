@@ -6,8 +6,10 @@
 - Before changing code, investigate existing capabilities and business semantics. Add functionality only for a demonstrated gap. A narrower architecture document, test or current implementation may explain a mechanism, but its existence cannot justify that mechanism or override a broader project constraint.
 - Preserve existing user-visible capabilities unless the developer explicitly authorizes their removal or reduction. Permission to refactor, optimize, replace an API or change an implementation does not authorize dropping its capabilities. Distinguish removing implicit work from removing the corresponding explicit user action.
 - Keep branches shallow, prefer early returns, and evaluate a decision once per flow. Add a helper or package only when it gives a current invariant one owner or materially reduces present complexity or duplication. Multiple callers are evidence, not a sufficient reason by themselves; a hypothetical future caller or a document-defined boundary is not sufficient.
+- Add a Job kind with caution: only for work that needs a Job's durable lifecycle, and only with explicit developer authorization. Prefer extending an existing request or operation.
 - Recreating Job work opens the normal creation form with the original selections and options. It requires review and explicit submission through the existing pre-submit checks; opening the form never submits work. Only submission creates a new Job; never reset or retry the old Job's state machine. Only Archive/Restore Media failures return to their pre-Media state for another explicit Media choice, and a failed or canceled apply of a Media Scan's result returns to `READY` with that result for another explicit apply. The [Job lifecycle](docs/architecture/jobs.md#shared-lifecycle) owns this boundary.
 - Do not invent domain concepts, terms or domain-bearing UI labels. [CONTEXT](CONTEXT.md) owns the vocabulary and it is closed: each entry names the words to avoid, and adding a concept, renaming one, or coining a parallel word in code, UI copy or documentation needs explicit developer authorization. Prefer the existing word; when nothing fits, say so instead of naming something new.
+- Prototype a design in the real frontend with a mocked backend, not in separate mockups. When the developer compares alternatives, give each the same scenarios, data, fidelity and criteria, show only the screens that change beside a current-product baseline, and keep the recommendation apart from the comparison.
 - Follow the supported operating model in the [architecture overview](docs/architecture/overview.md#supported-operating-model). Defensive behavior for an unsupported situation is not a user-visible capability: remove its code, tests and lower-level documentation when the supporting requirement is absent.
 - Write source, comments, documentation, changelogs, commit messages, and release notes in English.
 - Keep this public repository self-contained; do not reference or depend on private source repositories.
@@ -57,6 +59,8 @@ Follow the document that owns each area. The [architecture overview](docs/archit
 | File operations and Location behavior | [Library](docs/architecture/library.md), [APIs and services](docs/architecture/api.md) |
 | Media, Tape and physical I/O safety | [Media backends and file I/O](docs/architecture/media-io.md), [Tape](docs/architecture/tape.md), [Tape read planning](docs/architecture/read-planning.md) |
 | Frontend and UI design | [User interface](docs/architecture/ui.md), [frontend conventions](frontend/README.md) |
+
+- A write the server has accepted runs to completion even when its caller disconnects. Run it on a context detached from the request so a dropped connection never interrupts it halfway; a multi-step write stops early only on server shutdown or an explicit stop it offers, and only between its atomic steps.
 
 ## Verification
 

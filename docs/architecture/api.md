@@ -75,6 +75,18 @@ validates the request shape and maps the result onto the response.
 
 Files.Get supplies organization, original navigation and applicable content references for explicit workflows without opening file bytes in the browser. User Ignore hides an entry from browsing, measurement and Location selection but does not prevent explicit admission. Physical mutations accept typed relative references, never shell commands or unrestricted absolute paths.
 
+## Paged reads
+
+A paged read takes a `limit` and a cursor and returns where the next page starts; it pages by
+cursor, never by offset, with the one jump described below. The cursor is a keyset position, such as `after_id` or `after_path`, or an opaque string the
+server returns as `next_cursor`, so a page stays correct while rows before it are added or removed.
+A dense position in a frozen result, such as an identical-file Find result, is such a key. A list
+that spans its whole height and lets the user drag to any row, such as the Job result dialog, may
+also send an offset, but only to jump to a distant row; the pages around it still come by cursor
+([Manifest paging](jobs.md#manifest-paging)).
+Every new or changed paged read follows this rule. `MediaFilter` still pages by offset, and the
+identical-file row read calls its position an offset; [TODO](../../TODO.md) tracks both.
+
 ## Status codes
 
 One [server interceptor](../../internal/apis/errors.go), chained after panic recovery, maps
