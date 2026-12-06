@@ -48,8 +48,8 @@ func capturedIndexOf(files map[string]*entity.LtfsMetadata) mediapkg.FinalInvent
 }
 
 // scanTape runs a Media Scan of a Tape without a Library record over a session with the given
-// captured Index (nil for none), and applies its result as Apply does for such a Tape: it commits
-// the Media with every file the read found.
+// captured Index (nil for none), which applies its result: it commits the Media with every file the
+// read found.
 func scanTape(t *testing.T, index mediapkg.FinalInventory, indexError error) (*runner, *library.Media) {
 	t.Helper()
 	ctx := context.Background()
@@ -69,7 +69,7 @@ func scanTape(t *testing.T, index mediapkg.FinalInventory, indexError error) (*r
 	require.NoError(t, r.db.First(&config, 1).Error)
 	tape := &library.Media{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: "LTF001", Name: "LTF001",
 		Profile: entity.NewTapeProfile(nil, "")}
-	config.Media = &entity.ScanMedia{Identity: tape.Identity, Profile: tape.Profile}
+	config.Media = &entity.ScanMedia{Identity: tape.Identity, Name: tape.Name, Profile: tape.Profile}
 	require.NoError(t, r.db.Model(&config).Update("media", config.Media).Error)
 	session := &capturedFixture{inventoryFixture: inventoryFixture{checkSession: checkSession{root: volume.Root, media: tape},
 		paths: []string{"plain.txt", "unlisted.txt", "packed.txt.yatm.zst"}, storage: &entity.StoragePosition{Order: []byte{1}}},
@@ -77,7 +77,7 @@ func scanTape(t *testing.T, index mediapkg.FinalInventory, indexError error) (*r
 	require.NoError(t, r.readMediaScope(testAttemptContext(ctx), &config, &Scope{}, session))
 	require.True(t, session.finalized)
 
-	stored, err := exe.Lib().CommitMedia(ctx, tape, r.newMediaFiles)
+	stored, err := exe.Lib().GetMedia(ctx, config.Media.MediaId)
 	require.NoError(t, err)
 	return r, stored
 }

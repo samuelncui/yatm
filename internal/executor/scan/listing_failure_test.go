@@ -157,14 +157,28 @@ func (l *listingRun) run(events []listingEvent) error {
 	return err
 }
 
-// runScope is run that also returns the scope the Scan read.
+// runScope is run that also returns the scope the Scan read. Each run starts from an empty manifest
+// and the checkpoint before the result is applied.
 func (l *listingRun) runScope(events []listingEvent) (*Scope, error) {
 	require.NoError(l.t, l.r.db.Where("1 = 1").Delete(&Entry{}).Error)
+	require.NoError(l.t, l.r.db.Model(&executor.JobRecord{}).Where("id = 1").Update("checkpoint", entity.JobStatus_JOB_STATUS_PREPARING).Error)
 	l.r.resetCounts()
 	session := &eventListing{checkSession: checkSession{root: l.root, media: l.media,
 		finalize: func(context.Context) error { return nil }}, events: events}
 	scope := &Scope{}
 	return scope, l.r.readMediaScope(testAttemptContext(context.Background()), l.config, scope, session)
+}
+
+// runStopped runs events whose listing stops early, and requires the Scan to fail with the stop
+// after it applied what it read.
+func (l *listingRun) runStopped(events []listingEvent) {
+	l.t.Helper()
+	err := l.run(events)
+	require.Error(l.t, err)
+	require.True(l.t, keepsIncompleteRead(context.Background(), err), "%v", err)
+	var record executor.JobRecord
+	require.NoError(l.t, l.r.db.First(&record, 1).Error)
+	require.Equal(l.t, entity.JobStatus_JOB_STATUS_COMPLETED, record.Checkpoint, "the applied result is recorded")
 }
 
 // results counts the Scan's result as progress reports it.
@@ -239,7 +253,7 @@ func TestMediaScanListingStopsAfterTheReadFailureLimit(t *testing.T) {
 
 	// The failure that makes the run reach the limit stops the listing: the files after it are not
 	// listed, the content read does not run, and the recorded copies it did not report stay unread.
-	require.NoError(t, l.run(append(append(eventFiles("a.txt"), eventDirectories(executor.ReadFailureLimit)...), eventFiles("b.txt", "c.txt")...)))
+	l.runStopped(append(append(eventFiles("a.txt"), eventDirectories(executor.ReadFailureLimit)...), eventFiles("b.txt", "c.txt")...))
 	rows = l.rows()
 	require.Len(t, rows, 3+executor.ReadFailureLimit, "every skipped directory is an entry of the result, the one that stopped the listing included")
 	for _, name := range []string{"b.txt", "c.txt"} {
@@ -267,7 +281,7 @@ func TestMediaScanListingCountsSignatureEntryFailures(t *testing.T) {
 		events = append(events, signatureFailure(name))
 	}
 	events = append(events, eventFiles(names[5:]...)...)
-	require.NoError(t, l.run(events))
+	l.runStopped(events)
 	rows := l.rows()
 	require.Len(t, rows, len(names)+6, "the five skipped directories and the listing root that carries the stop are entries of the result")
 	for _, name := range names[:5] {
@@ -320,7 +334,7 @@ func TestMediaScanListingCountsFileStartFailures(t *testing.T) {
 		events = append(events, startFailure(name))
 	}
 	events = append(events, eventFiles(names[executor.ReadFailureLimit])...)
-	require.NoError(t, l.run(events))
+	l.runStopped(events)
 	rows = l.rows()
 	for _, name := range names[:executor.ReadFailureLimit] {
 		require.Equal(t, entity.ScanFinding_SCAN_FINDING_UNREADABLE, rows[name].MatchedFinding, name)
@@ -365,7 +379,7 @@ func TestMediaScanListingStopsWhenADirectoryIsUnavailable(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			l := newListingRun(t, "a.txt", "b.txt")
 			scope, err := l.runScope(append(eventFiles("a.txt"), listingEvent{path: "sub", dirErr: cause}))
-			require.NoError(t, err, "the Scan keeps what it read")
+			require.ErrorIs(t, err, syscall.ENODEV, "the Scan applies what it read and fails")
 			require.Len(t, scope.Skipped, 1)
 			require.Equal(t, "sub", scope.Skipped[0].Path)
 			require.True(t, scope.Unlisted)
@@ -395,7 +409,7 @@ func TestMediaScanListingCountsSourceFailures(t *testing.T) {
 		events = append(events, sourceFailure(name))
 	}
 	events = append(events, eventFiles(names[executor.ReadFailureLimit])...)
-	require.NoError(t, l.run(events))
+	l.runStopped(events)
 	rows := l.rows()
 	for _, name := range names[:executor.ReadFailureLimit] {
 		require.Equal(t, entity.ScanFinding_SCAN_FINDING_UNREADABLE, rows[name].MatchedFinding, name)
@@ -418,7 +432,7 @@ func TestMediaScanSkippedDirectoryMakesTheResultIncomplete(t *testing.T) {
 	skipped := listingEvent{path: "dir-00", dirErr: &os.PathError{Op: "readdir", Path: "dir-00", Err: syscall.EIO}}
 
 	// A skipped directory leaves an unread entry even when every recorded copy was listed and the
-	// only other file is new, and applying needs no choice.
+	// only other file is new, which the applied result adds.
 	l := newListingRun(t, "a.txt")
 	writeScanFile(t, l.root, "new.txt", []byte("new"), 0o644, time.Unix(10, 0))
 	require.NoError(t, l.run(append(append(eventFiles("a.txt"), skipped), eventFiles("new.txt")...)))
@@ -427,20 +441,22 @@ func TestMediaScanSkippedDirectoryMakesTheResultIncomplete(t *testing.T) {
 	counts := l.results()
 	require.EqualValues(t, 1, counts.unreached, "the skipped directory makes the result incomplete")
 	require.Zero(t, counts.unread, "no recorded copy was left unread")
-	_, _, err := l.r.applyPlan(context.Background(), &entity.ApplyScanJobRequest{})
+	positions, err := l.exe.Lib().ListMediaFilePositions(context.Background(), l.media.ID, "", 10)
 	require.NoError(t, err)
+	require.Len(t, positions, 2)
 
 	// A medium without a record is incomplete the same way, and applying creates its record from the
 	// files read without the skipped entry.
 	l = newListingRun(t, "a.txt")
-	l.config.Media = &entity.ScanMedia{Identity: l.media.Identity, Profile: l.media.Profile}
-	require.NoError(t, l.r.db.Model(l.config).Update("media", l.config.Media).Error)
+	l.withoutRecord()
 	require.NoError(t, l.run(append(eventFiles("a.txt"), skipped)))
 	counts = l.results()
 	require.EqualValues(t, 1, counts.unreached)
 	require.Zero(t, counts.unread)
-	_, _, err = l.r.applyPlan(context.Background(), &entity.ApplyScanJobRequest{})
+	require.Positive(t, l.config.Media.MediaId)
+	positions, err = l.exe.Lib().ListMediaFilePositions(context.Background(), l.config.Media.MediaId, "", 10)
 	require.NoError(t, err)
+	require.Len(t, positions, 1)
 
 	// A listing that skipped nothing is complete.
 	l = newListingRun(t, "a.txt")
@@ -451,6 +467,8 @@ func TestMediaScanSkippedDirectoryMakesTheResultIncomplete(t *testing.T) {
 // withoutRecord makes the Scan's medium one the Library has no record of.
 func (l *listingRun) withoutRecord() {
 	l.t.Helper()
+	_, err := l.exe.Lib().DeleteMedia(context.Background(), false, l.media.ID)
+	require.NoError(l.t, err)
 	l.config.Media = &entity.ScanMedia{Identity: l.media.Identity, Profile: l.media.Profile}
 	require.NoError(l.t, l.r.db.Model(l.config).Update("media", l.config.Media).Error)
 }
@@ -491,7 +509,7 @@ func TestMediaScanStoppedListingIsIncompleteWithoutARecord(t *testing.T) {
 			if name == "not an I/O error" {
 				require.ErrorIs(t, l.run(test.events), os.ErrPermission)
 			} else {
-				require.NoError(t, l.run(test.events))
+				l.runStopped(test.events)
 			}
 			stopped := l.rows()[test.stop]
 			require.NotNil(t, stopped, "the entry that stopped the listing is a row")
@@ -521,7 +539,7 @@ func TestMediaScanStopWithoutASkippedEntryIsCarriedByTheRoot(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			l := newListingRun(t, names...)
 			l.withoutRecord()
-			require.NoError(t, l.run(events))
+			l.runStopped(events)
 			root := l.rows()["."]
 			require.NotNil(t, root)
 			require.True(t, unreadResult(root.MatchedChange, root.MatchedFinding))
@@ -534,7 +552,7 @@ func TestMediaScanStopWithoutASkippedEntryIsCarriedByTheRoot(t *testing.T) {
 	// A stop that left a skipped row of its own adds no root row.
 	l := newListingRun(t, "a.txt")
 	l.withoutRecord()
-	require.NoError(t, l.run(append(eventFiles("a.txt"), listingEvent{path: "sub", dirErr: &os.PathError{Op: "readdir", Path: "sub", Err: syscall.ENODEV}})))
+	l.runStopped(append(eventFiles("a.txt"), listingEvent{path: "sub", dirErr: &os.PathError{Op: "readdir", Path: "sub", Err: syscall.ENODEV}}))
 	require.NotContains(t, l.rows(), ".")
 }
 

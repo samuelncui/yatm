@@ -16,17 +16,11 @@ import (
 type scanCommandServer struct {
 	entity.UnimplementedScanJobServiceServer
 	create atomic.Pointer[entity.CreateScanJobRequest]
-	apply  atomic.Pointer[entity.ApplyScanJobRequest]
 }
 
 func (s *scanCommandServer) Create(_ context.Context, request *entity.CreateScanJobRequest) (*entity.CreateScanJobResponse, error) {
 	s.create.Store(request)
 	return &entity.CreateScanJobResponse{Job: &entity.Job{Id: 3, Kind: entity.JobKind_JOB_KIND_SCAN}}, nil
-}
-
-func (s *scanCommandServer) Apply(_ context.Context, request *entity.ApplyScanJobRequest) (*entity.ApplyScanJobResponse, error) {
-	s.apply.Store(request)
-	return &entity.ApplyScanJobResponse{}, nil
 }
 
 // scanDevices configures one Tape and one Disc drive for the CLI's device lookup.
@@ -92,34 +86,61 @@ func TestScanMediaNamesTheDeviceByItsConfiguredKind(t *testing.T) {
 	require.Contains(t, stderr, "/dev/nst0, /dev/sr0, /dev/disk/by-id/ata-A")
 }
 
-func TestScanApplyMapsEachChoice(t *testing.T) {
-	scan := &scanCommandServer{}
-	server, _ := newGRPCWebTestServer(t, func(server *grpc.Server) {
-		entity.RegisterScanJobServiceServer(server, scan)
-	}, nil, nil)
-	exit, _, stderr := executeTestCLI(server.URL, "", "scan", "apply", "3")
-	require.Equal(t, exitSuccess, exit, stderr)
-	require.True(t, proto3Empty(scan.apply.Load()), "no choice is sent unless given")
-	exit, _, stderr = executeTestCLI(server.URL, "", "scan", "apply", "3", "--changed", "take", "--likely-damaged", "damaged", "--vanished", "missing")
-	require.Equal(t, exitSuccess, exit, stderr)
-	request := scan.apply.Load()
-	require.EqualValues(t, 3, request.Id)
-	require.Equal(t, entity.ScanContentChoice_SCAN_CONTENT_CHOICE_TAKE_CURRENT, request.Changed)
-	require.Equal(t, entity.ScanContentChoice_SCAN_CONTENT_CHOICE_MARK_DAMAGED, request.LikelyDamaged)
-	require.Equal(t, entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_MARK_MISSING, request.Vanished)
-	exit, _, stderr = executeTestCLI(server.URL, "", "scan", "apply", "3", "--vanished", "remove", "--changed", "damaged", "--unread", "unreadable")
-	require.Equal(t, exitSuccess, exit, stderr)
-	require.Equal(t, entity.ScanUnreadChoice_SCAN_UNREAD_CHOICE_MARK_UNREADABLE, scan.apply.Load().Unread)
-	require.Equal(t, entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_REMOVE, scan.apply.Load().Vanished)
-	require.Equal(t, entity.ScanContentChoice_SCAN_CONTENT_CHOICE_MARK_DAMAGED, scan.apply.Load().Changed)
-	exit, _, stderr = executeTestCLI(server.URL, "", "scan", "apply", "3", "--unread", "keep")
-	require.Equal(t, exitSuccess, exit, stderr)
-	require.Equal(t, entity.ScanUnreadChoice_SCAN_UNREAD_CHOICE_KEEP, scan.apply.Load().Unread)
+// differencesServer records the Media requests the differences commands send.
+type differencesServer struct {
+	entity.UnimplementedMediaServiceServer
+	resolve   atomic.Pointer[entity.ResolveDifferencesRequest]
+	positions atomic.Pointer[entity.ListMediaPositionsRequest]
 }
 
-// proto3Empty reports a request that carries only its Job ID.
-func proto3Empty(request *entity.ApplyScanJobRequest) bool {
-	return request.Changed == 0 && request.LikelyDamaged == 0 && request.Vanished == 0 && request.Unread == 0
+func (s *differencesServer) ResolveDifferences(_ context.Context, request *entity.ResolveDifferencesRequest) (*entity.ResolveDifferencesResponse, error) {
+	s.resolve.Store(request)
+	return &entity.ResolveDifferencesResponse{PositionCount: 2}, nil
+}
+
+func (s *differencesServer) ListPositions(_ context.Context, request *entity.ListMediaPositionsRequest) (*entity.ListMediaPositionsResponse, error) {
+	s.positions.Store(request)
+	return &entity.ListMediaPositionsResponse{}, nil
+}
+
+func TestMediaResolveDifferencesMapsEachChoice(t *testing.T) {
+	media := &differencesServer{}
+	server, _ := newGRPCWebTestServer(t, func(server *grpc.Server) {
+		entity.RegisterMediaServiceServer(server, media)
+	}, nil, nil)
+
+	// A kind without a choice stays unspecified, so the server leaves it pending.
+	exit, stdout, stderr := executeTestCLI(server.URL, "", "media", "resolve-differences", "3", "--vanished", "mark-missing")
+	require.Equal(t, exitSuccess, exit, stderr)
+	require.JSONEq(t, `{"position_count":"2"}`, stdout)
+	request := media.resolve.Load()
+	require.EqualValues(t, 3, request.Id)
+	require.Equal(t, entity.ScanContentChoice_SCAN_CONTENT_CHOICE_UNSPECIFIED, request.Changed)
+	require.Equal(t, entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_MARK_MISSING, request.Vanished)
+	exit, _, stderr = executeTestCLI(server.URL, "", "media", "resolve-differences", "3", "--changed", "take-current", "--vanished", "remove")
+	require.Equal(t, exitSuccess, exit, stderr)
+	request = media.resolve.Load()
+	require.Equal(t, entity.ScanContentChoice_SCAN_CONTENT_CHOICE_TAKE_CURRENT, request.Changed)
+	require.Equal(t, entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_REMOVE, request.Vanished)
+	exit, _, stderr = executeTestCLI(server.URL, "", "media", "resolve-differences", "3", "--changed", "mark-damaged")
+	require.Equal(t, exitSuccess, exit, stderr)
+	require.Equal(t, entity.ScanContentChoice_SCAN_CONTENT_CHOICE_MARK_DAMAGED, media.resolve.Load().Changed)
+}
+
+func TestMediaPositionsHealthMapsEachChoice(t *testing.T) {
+	media := &differencesServer{}
+	server, _ := newGRPCWebTestServer(t, func(server *grpc.Server) {
+		entity.RegisterMediaServiceServer(server, media)
+	}, nil, nil)
+	exit, _, stderr := executeTestCLI(server.URL, "", "media", "positions", "3", "--health", "pending-changed", "--health", "pending-vanished", "--health", "damaged")
+	require.Equal(t, exitSuccess, exit, stderr)
+	request := media.positions.Load()
+	require.Equal(t, []entity.PositionHealth{
+		entity.PositionHealth_POSITION_HEALTH_PENDING_CHANGED,
+		entity.PositionHealth_POSITION_HEALTH_PENDING_VANISHED,
+		entity.PositionHealth_POSITION_HEALTH_DAMAGED,
+	}, request.Health)
+	require.Empty(t, request.Directory)
 }
 
 func TestScanMediaSendsTheValuesOfATapeWithoutARecord(t *testing.T) {
@@ -159,7 +180,7 @@ func TestScanMediaSendsTheValuesOfATapeWithoutARecord(t *testing.T) {
 	require.Contains(t, stderr, "only to a Tape drive")
 }
 
-func TestScanMediaAndApplyRejectInvalidArgumentsBeforeTransport(t *testing.T) {
+func TestScanMediaAndDifferencesRejectInvalidArgumentsBeforeTransport(t *testing.T) {
 	for _, args := range [][]string{
 		{"scan", "media", "--device", "/dev/nst0", "--key-file", "-"},
 		{"scan", "media", "--device", "/dev/nst0", "--record-mode", "fixed"},
@@ -172,8 +193,12 @@ func TestScanMediaAndApplyRejectInvalidArgumentsBeforeTransport(t *testing.T) {
 		{"scan", "create", "--media-id", "7"},
 		{"scan", "create", "--location-id", "4", "--result", "verify"},
 		{"scan", "run", "3", "--device", "/dev/nst0"},
-		{"scan", "apply", "0"},
-		{"scan", "apply", "3", "--changed", "keep"},
+		{"scan", "apply", "3"},
+		{"media", "resolve-differences", "0", "--changed", "take-current"},
+		{"media", "resolve-differences", "3"},
+		{"media", "resolve-differences", "3", "--changed", "take"},
+		{"media", "positions", "3", "--health", "pending-changed", "--directory", "a"},
+		{"media", "positions", "3", "--health", "unknown"},
 		{"verify", "create", "7"},
 	} {
 		exit, _, _ := executeTestCLI("http://127.0.0.1:1", "", args...)

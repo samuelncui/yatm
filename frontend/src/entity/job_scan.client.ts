@@ -8,8 +8,6 @@ import type { ListScanJobEntriesResponse } from "./job_scan";
 import type { ListScanJobEntriesRequest } from "./job_scan";
 import type { GetScanJobProgressResponse } from "./job_scan";
 import type { GetScanJobProgressRequest } from "./job_scan";
-import type { ApplyScanJobResponse } from "./job_scan";
-import type { ApplyScanJobRequest } from "./job_scan";
 import type { GetScanJobCreationResponse } from "./job_scan";
 import type { GetScanJobCreationRequest } from "./job_scan";
 import { stackIntercept } from "@protobuf-ts/runtime-rpc";
@@ -29,10 +27,6 @@ export interface IScanJobServiceClient {
      * @generated from protobuf rpc: GetCreation
      */
     getCreation(input: GetScanJobCreationRequest, options?: RpcOptions): UnaryCall<GetScanJobCreationRequest, GetScanJobCreationResponse>;
-    /**
-     * @generated from protobuf rpc: Apply
-     */
-    apply(input: ApplyScanJobRequest, options?: RpcOptions): UnaryCall<ApplyScanJobRequest, ApplyScanJobResponse>;
     /**
      * @generated from protobuf rpc: GetProgress
      */
@@ -66,24 +60,17 @@ export class ScanJobServiceClient implements IScanJobServiceClient, ServiceInfo 
         return stackIntercept<GetScanJobCreationRequest, GetScanJobCreationResponse>("unary", this._transport, method, opt, input);
     }
     /**
-     * @generated from protobuf rpc: Apply
-     */
-    apply(input: ApplyScanJobRequest, options?: RpcOptions): UnaryCall<ApplyScanJobRequest, ApplyScanJobResponse> {
-        const method = this.methods[2], opt = this._transport.mergeOptions(options);
-        return stackIntercept<ApplyScanJobRequest, ApplyScanJobResponse>("unary", this._transport, method, opt, input);
-    }
-    /**
      * @generated from protobuf rpc: GetProgress
      */
     getProgress(input: GetScanJobProgressRequest, options?: RpcOptions): UnaryCall<GetScanJobProgressRequest, GetScanJobProgressResponse> {
-        const method = this.methods[3], opt = this._transport.mergeOptions(options);
+        const method = this.methods[2], opt = this._transport.mergeOptions(options);
         return stackIntercept<GetScanJobProgressRequest, GetScanJobProgressResponse>("unary", this._transport, method, opt, input);
     }
     /**
      * @generated from protobuf rpc: ListEntries
      */
     listEntries(input: ListScanJobEntriesRequest, options?: RpcOptions): UnaryCall<ListScanJobEntriesRequest, ListScanJobEntriesResponse> {
-        const method = this.methods[4], opt = this._transport.mergeOptions(options);
+        const method = this.methods[3], opt = this._transport.mergeOptions(options);
         return stackIntercept<ListScanJobEntriesRequest, ListScanJobEntriesResponse>("unary", this._transport, method, opt, input);
     }
 }

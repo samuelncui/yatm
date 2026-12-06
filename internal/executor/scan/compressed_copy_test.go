@@ -74,8 +74,8 @@ func compressedPlain(name string) []byte {
 }
 
 func TestMediaScanDecodesCompressedVolumeCopies(t *testing.T) {
-	// A Volume holding a compressed copy records its plaintext size, hash and stored size once the
-	// result is applied; an original that merely carries the suffix is stored as is.
+	// A Volume holding a compressed copy records its plaintext size, hash and stored size when the
+	// Scan applies its result; an original that merely carries the suffix is stored as is.
 	ctx := context.Background()
 	exe, volume, media := setupScanExecutor(t)
 	plain := compressedPlain("notes")
@@ -86,7 +86,7 @@ func TestMediaScanDecodesCompressedVolumeCopies(t *testing.T) {
 	numberedPlain := compressedPlain("numbered")
 	numberedStored := writeCompressedCopy(t, filepath.Join(volume.Root, "docs", "notes.txt.yatm.1.zst"), numberedPlain, compression.Zstd)
 
-	scanAndApply(t, exe, volume, true, &entity.ApplyScanJobRequest{})
+	scanToCompletion(t, exe, volume, true)
 	positions, err := exe.Lib().ListMediaFilePositions(ctx, media.ID, "", 10)
 	require.NoError(t, err)
 	require.Len(t, positions, 3)
@@ -162,14 +162,12 @@ func TestMediaScanComparesCompressedVolumeCopiesByPlaintext(t *testing.T) {
 
 	id, run := createVerifyJob(t, exe, volume)
 	run()
-	waitVerifyIdle(t, exe, id, entity.JobStatus_JOB_STATUS_READY)
+	waitVerifyIdle(t, exe, id, entity.JobStatus_JOB_STATUS_COMPLETED)
 	progress, err := (&service{exe: exe}).GetProgress(ctx, &entity.GetScanJobProgressRequest{Id: id})
 	require.NoError(t, err)
 	require.Equal(t, int64(2), progress.MatchedCount)
 	require.Equal(t, int64(1), progress.DamagedCount)
 	require.Equal(t, int64(1), progress.UnreadableCount)
-	applied := applyScanJob(t, exe, id, &entity.ApplyScanJobRequest{LikelyDamaged: entity.ScanContentChoice_SCAN_CONTENT_CHOICE_MARK_DAMAGED})
-	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, applied.Status, applied.Error)
 	for _, position := range []*library.Position{good, lz} {
 		require.Equal(t, entity.PositionHealth_POSITION_HEALTH_HEALTHY, readVerifyPosition(t, exe, position).HealthStatus, position.Path)
 	}
@@ -214,7 +212,7 @@ func TestMediaScanAnswerFromACacheEntryIsNoCheck(t *testing.T) {
 	require.NoError(t, exe.Lib().PublishPositionHealth(ctx, &library.PositionHealthObservation{PositionID: positions[0].ID,
 		Health: entity.PositionHealth_POSITION_HEALTH_DAMAGED, CheckedAtNS: 1}))
 
-	job := scanAndApply(t, exe, volume, false, &entity.ApplyScanJobRequest{})
+	job := scanToCompletion(t, exe, volume, false)
 	reply, err := (&service{exe: exe}).ListEntries(ctx, &entity.ListScanJobEntriesRequest{Id: job.ID, Limit: 10})
 	require.NoError(t, err)
 	entries := reply.Entries
@@ -233,7 +231,7 @@ func TestMediaScanComparesACopyReadAsIsWithItsStoredSignature(t *testing.T) {
 	// A compressed copy whose marker is unreadable is read as stored bytes. Bytes equal to the recorded
 	// stored signature are the record's own content, so the copy is unchanged and keeps its record;
 	// other bytes behind the same size and mtime are likely damage, and a copy recorded without a
-	// stored signature has nothing to equal and counts as changed.
+	// stored signature has nothing to equal and counts as changed, a pending difference on a Volume.
 	ctx := context.Background()
 	exe, volume, media := setupScanExecutor(t)
 	var recorded []*library.MediaFile
@@ -272,8 +270,7 @@ func TestMediaScanComparesACopyReadAsIsWithItsStoredSignature(t *testing.T) {
 		damageMarker(t, filename)
 	}
 
-	job := scanAndApply(t, exe, volume, true, &entity.ApplyScanJobRequest{
-		Changed: entity.ScanContentChoice_SCAN_CONTENT_CHOICE_MARK_DAMAGED, LikelyDamaged: entity.ScanContentChoice_SCAN_CONTENT_CHOICE_MARK_DAMAGED})
+	job := scanToCompletion(t, exe, volume, true)
 	type verdict struct {
 		change  entity.ScanChange
 		finding entity.ScanFinding
@@ -290,7 +287,7 @@ func TestMediaScanComparesACopyReadAsIsWithItsStoredSignature(t *testing.T) {
 		"unsigned.txt.yatm.zst": {entity.ScanChange_SCAN_CHANGE_CHANGED, entity.ScanFinding_SCAN_FINDING_NOT_CHECKED},
 	}, got)
 
-	// Applying keeps every record's content and compression; only the damaged ones lose their health.
+	// Applying keeps every record's content and compression; only the changed ones lose their health.
 	after, err := exe.Lib().ListMediaFilePositions(ctx, media.ID, "", 10)
 	require.NoError(t, err)
 	require.Len(t, after, 3)
@@ -299,18 +296,17 @@ func TestMediaScanComparesACopyReadAsIsWithItsStoredSignature(t *testing.T) {
 		require.Equal(t, before[i].Size, position.Size, position.Path)
 		require.Equal(t, before[i].StoredSize, position.StoredSize, position.Path)
 		require.True(t, proto.Equal(before[i].StorageMetadata, position.StorageMetadata), position.Path)
-		health := entity.PositionHealth_POSITION_HEALTH_DAMAGED
-		if position.Path == "intact.txt.yatm.zst" {
-			health = entity.PositionHealth_POSITION_HEALTH_HEALTHY
-		}
-		require.Equal(t, health, position.HealthStatus, position.Path)
+		health := map[string]entity.PositionHealth{"damaged.txt.yatm.zst": entity.PositionHealth_POSITION_HEALTH_DAMAGED,
+			"intact.txt.yatm.zst": entity.PositionHealth_POSITION_HEALTH_HEALTHY, "unsigned.txt.yatm.zst": entity.PositionHealth_POSITION_HEALTH_PENDING_CHANGED}
+		require.Equal(t, health[position.Path], position.HealthStatus, position.Path)
 	}
 }
 
 func TestMediaScanNeverRewritesARecordedCopyWhoseMarkerIsDamaged(t *testing.T) {
 	// A Volume copy whose marker cannot be read is observed as stored bytes, since the Scan reads the
-	// medium before it looks at the Library. Such a copy, intact or replaced, is a changed one, and
-	// marking it damaged keeps the record's content: the Library never takes the stored bytes as plain content.
+	// medium before it looks at the Library. Such a copy, intact or replaced, is a changed one, a pending
+	// difference that keeps the record's content, as marking it damaged does: the Library never takes
+	// the stored bytes as plain content unless the user takes them.
 	ctx := context.Background()
 	exe, volume, media := setupScanExecutor(t)
 	record := func(name string, plain []byte) (string, *library.MediaFile) {
@@ -334,7 +330,7 @@ func TestMediaScanNeverRewritesARecordedCopyWhoseMarkerIsDamaged(t *testing.T) {
 	damageMarker(t, replacedName)
 
 	for _, force := range []bool{false, true} {
-		job := scanAndApply(t, exe, volume, force, &entity.ApplyScanJobRequest{Changed: entity.ScanContentChoice_SCAN_CONTENT_CHOICE_MARK_DAMAGED})
+		job := scanToCompletion(t, exe, volume, force)
 		changes := make(map[string]entity.ScanChange)
 		for _, entry := range listScanEntries(t, exe, job.ID) {
 			changes[entry.Path] = entry.Change
@@ -346,10 +342,18 @@ func TestMediaScanNeverRewritesARecordedCopyWhoseMarkerIsDamaged(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, after, 2)
 		for i, position := range after {
-			require.Equal(t, entity.PositionHealth_POSITION_HEALTH_DAMAGED, position.HealthStatus, position.Path)
+			require.Equal(t, entity.PositionHealth_POSITION_HEALTH_PENDING_CHANGED, position.HealthStatus, position.Path)
 			require.Equal(t, before[i].Signature, position.Signature, "force=%t: %s keeps its content", force, position.Path)
 			require.Equal(t, before[i].Size, position.Size, position.Path)
 		}
+	}
+	_, err = exe.Lib().ResolveDifferences(ctx, media.ID, entity.ScanContentChoice_SCAN_CONTENT_CHOICE_MARK_DAMAGED, entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_UNSPECIFIED)
+	require.NoError(t, err)
+	after, err := exe.Lib().ListMediaFilePositions(ctx, media.ID, "", 10)
+	require.NoError(t, err)
+	for i, position := range after {
+		require.Equal(t, entity.PositionHealth_POSITION_HEALTH_DAMAGED, position.HealthStatus, position.Path)
+		require.Equal(t, before[i].Signature, position.Signature, position.Path)
 	}
 }
 
@@ -368,12 +372,13 @@ func recordCompressedCopy(t *testing.T, exe *executor.Executor, volume *diskVolu
 	return filename
 }
 
-// scanVolume runs a Media Scan of the Volume under a policy to READY and returns it with its entries by path.
+// scanVolume runs a Media Scan of the Volume under a policy, which applies its result, and returns it
+// with its entries by path once it is COMPLETED.
 func scanVolume(t *testing.T, exe *executor.Executor, volume *diskVolume, policy entity.ScanSignaturePolicy) (*executor.Job, map[string]*entity.ScanEntry) {
 	t.Helper()
 	reply, err := (&service{exe: exe}).Create(context.Background(), &entity.CreateScanJobRequest{Spec: volumeScanSpec(volume.Identity, policy)})
 	require.NoError(t, err)
-	job := waitScanStatus(t, exe, reply.Job.Id, entity.JobStatus_JOB_STATUS_READY)
+	job := waitScanStatus(t, exe, reply.Job.Id, entity.JobStatus_JOB_STATUS_COMPLETED)
 	entries := make(map[string]*entity.ScanEntry)
 	page, err := (&service{exe: exe}).ListEntries(context.Background(), &entity.ListScanJobEntriesRequest{Id: job.ID, Limit: 100})
 	require.NoError(t, err)
@@ -402,11 +407,9 @@ func TestMediaScanReadAsIsAnsweredFromACacheEntryIsUnchangedNotChecked(t *testin
 		t.Skipf("fixture filesystem does not support signature entries: %v", err)
 	}
 
-	job, entries := scanVolume(t, exe, volume, entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FILL_MISSING)
+	_, entries := scanVolume(t, exe, volume, entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FILL_MISSING)
 	require.Equal(t, entity.ScanChange_SCAN_CHANGE_UNCHANGED, entries[name].Change)
 	require.Equal(t, entity.ScanFinding_SCAN_FINDING_NOT_CHECKED, entries[name].Finding)
-	applied := applyScanJob(t, exe, job.ID, &entity.ApplyScanJobRequest{})
-	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, applied.Status, applied.Error)
 	after, err := exe.Lib().ListMediaFilePositions(ctx, media.ID, "", 10)
 	require.NoError(t, err)
 	require.Len(t, after, 1)
@@ -446,7 +449,7 @@ func TestMediaScanComparesAStoredSignatureWithAnotherSizeOrMtime(t *testing.T) {
 func TestMediaScanKnownOnlyKeepsACompressedCopyItDidNotRead(t *testing.T) {
 	// Under KNOWN_ONLY a copy without a marker is not read, so only its size and mtime are compared
 	// with the recorded stored size and mtime: equal is unchanged but unverifiable and keeps the record,
-	// any other size is a change that could not be verified.
+	// any other size is a change that could not be verified, a pending difference on a Volume.
 	ctx := context.Background()
 	exe, volume, media := setupScanExecutor(t)
 	intact := recordCompressedCopy(t, exe, volume, media, "intact.txt.yatm.zst", compressedPlain("intact"))
@@ -464,13 +467,11 @@ func TestMediaScanKnownOnlyKeepsACompressedCopyItDidNotRead(t *testing.T) {
 	before, err := exe.Lib().ListMediaFilePositions(ctx, media.ID, "", 10)
 	require.NoError(t, err)
 
-	job, entries := scanVolume(t, exe, volume, entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY)
+	_, entries := scanVolume(t, exe, volume, entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY)
 	require.Equal(t, entity.ScanChange_SCAN_CHANGE_UNCHANGED, entries["intact.txt.yatm.zst"].Change)
 	require.Equal(t, entity.ScanFinding_SCAN_FINDING_UNVERIFIABLE, entries["intact.txt.yatm.zst"].Finding)
 	require.Equal(t, entity.ScanChange_SCAN_CHANGE_CHANGED, entries["grown.txt.yatm.zst"].Change)
 	require.Equal(t, entity.ScanFinding_SCAN_FINDING_UNVERIFIABLE, entries["grown.txt.yatm.zst"].Finding)
-	applied := applyScanJob(t, exe, job.ID, &entity.ApplyScanJobRequest{Changed: entity.ScanContentChoice_SCAN_CONTENT_CHOICE_MARK_DAMAGED})
-	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, applied.Status, applied.Error)
 	after, err := exe.Lib().ListMediaFilePositions(ctx, media.ID, "", 10)
 	require.NoError(t, err)
 	require.Len(t, after, 2)
@@ -480,7 +481,7 @@ func TestMediaScanKnownOnlyKeepsACompressedCopyItDidNotRead(t *testing.T) {
 		require.Equal(t, before[i].StoredSize, position.StoredSize, position.Path)
 		require.True(t, proto.Equal(before[i].StorageMetadata, position.StorageMetadata), position.Path)
 	}
-	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_DAMAGED, after[0].HealthStatus, "the grown copy")
+	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_PENDING_CHANGED, after[0].HealthStatus, "the grown copy")
 	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_HEALTHY, after[1].HealthStatus, "the intact copy keeps its health")
 }
 
@@ -512,11 +513,9 @@ func TestMediaScanMovedCompressedCopyKeepsItsRecordedStoredSignature(t *testing.
 			require.NoError(t, os.MkdirAll(filepath.Join(volume.Root, "dir"), 0o755))
 			require.NoError(t, os.Rename(filename, filepath.Join(volume.Root, "dir", "new.txt.yatm.zst")))
 
-			job, entries := scanVolume(t, exe, volume, entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FILL_MISSING)
+			_, entries := scanVolume(t, exe, volume, entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FILL_MISSING)
 			require.Len(t, entries, 1)
 			require.Equal(t, entity.ScanChange_SCAN_CHANGE_MOVED, entries["dir/new.txt.yatm.zst"].Change)
-			applied := applyScanJob(t, exe, job.ID, &entity.ApplyScanJobRequest{})
-			require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, applied.Status, applied.Error)
 			after, err := exe.Lib().ListMediaFilePositions(ctx, media.ID, "", 10)
 			require.NoError(t, err)
 			require.Len(t, after, 1)
@@ -538,7 +537,7 @@ func TestMediaScanRecordsTheStoredSignatureOfACopyACacheEntryAnswered(t *testing
 	plain := compressedPlain("added")
 	stored := writeCompressedCopy(t, filename, plain, compression.Zstd)
 
-	scanAndApply(t, exe, volume, false, &entity.ApplyScanJobRequest{})
+	scanToCompletion(t, exe, volume, false)
 	positions, err := exe.Lib().ListMediaFilePositions(ctx, media.ID, "", 10)
 	require.NoError(t, err)
 	require.Len(t, positions, 1)
@@ -556,9 +555,7 @@ func TestMediaScanKnownOnlyRecordsNoStoredSignatureForAnAddedCompressedCopy(t *t
 	filename := filepath.Join(volume.Root, "added.txt.yatm.zst")
 	writeCompressedCopy(t, filename, compressedPlain("added"), compression.Zstd)
 
-	job, _ := scanVolume(t, exe, volume, entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY)
-	applied := applyScanJob(t, exe, job.ID, &entity.ApplyScanJobRequest{})
-	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, applied.Status, applied.Error)
+	scanVolume(t, exe, volume, entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY)
 	positions, err := exe.Lib().ListMediaFilePositions(ctx, media.ID, "", 10)
 	require.NoError(t, err)
 	require.Len(t, positions, 1)

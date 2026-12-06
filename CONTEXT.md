@@ -34,7 +34,7 @@ _Avoid_: File ID, pathname, tracking UUID, ACP cache entry
 _Chinese_: 签名
 
 **Position**:
-A physical archive path and recorded content on Media, with its health: healthy unless a read of it differed from the recorded content, found it missing or unreadable, or the user marked it unreadable when applying an incomplete Media Scan. It is independent inventory, queried by signature rather than owned by a File or FileVersion. Derived directory rows support physical browsing.
+A physical archive path and recorded content on Media, with its health: healthy unless a read of it differed from the recorded content, found it missing or unreadable, or left a pending difference. It is independent inventory, queried by signature rather than owned by a File or FileVersion. Derived directory rows support physical browsing.
 _Avoid_: logical File, deletion unit
 _Chinese_: 介质位置
 
@@ -123,6 +123,11 @@ A Scan configured to observe Location ranges and optionally publish original ass
 _Avoid_: archive copying, filesystem snapshot
 _Chinese_: 分析
 
+**Pending difference**:
+A Volume copy whose content a Media Scan found changed along with its size or modification time, or found gone, kept with its record until the user resolves it per Media: a changed copy takes the content the read found or is marked damaged, a gone copy loses its record or is marked missing. Until then it is neither a Restore candidate nor counted toward a Target Media count.
+_Avoid_: diff, conflict, unresolved change
+_Chinese_: 待处理的差异
+
 **File operation**:
 An organization operation that runs within its request, using shared planning and guarded Library/filesystem primitives; once accepted, it runs to completion even if its caller disconnects. Physical moves update original associations without changing Library organization. Same-name directories merge; files never overwrite.
 _Avoid_: Job, cross-Location transfer, filesystem transaction
@@ -154,7 +159,7 @@ _Avoid_: inventory Scan, automatic repair, replacement checksum
 _Chinese_: 校验
 
 **Scan**:
-A configurable background pipeline over Location/Library selections or a device, with shared enumeration, signature policy, optional comparison/Preview and selected result publication. A Media Scan reads first and changes the Library only when the user applies its result; it is not a separate Job kind.
+A configurable background pipeline over Location/Library selections or a device, with shared enumeration, signature policy, optional comparison/Preview and selected result publication. A Media Scan reads first and, when the read ends, applies its result to the Media's copies itself, never creating Library Files; it is not a separate Job kind.
 _Avoid_: backup copying, automatic Library identity creation, filesystem repair
 _Chinese_: 扫描
 
@@ -169,7 +174,7 @@ _Avoid_: backup, background task
 _Chinese_: 任务
 
 **Job state**:
-The one durable lifecycle word a Job reports. `PREPARING` means its manifest is still being built, `READY` means the manifest is complete and the remaining work waits for the operator to choose Media, or for the user to apply a Media Scan's result, `COMPLETED` means every workflow item settled, and `FAILED` means preparation, a Scan's read or Calibration execution ended with an error or an operator cancellation. These failures are terminal; create a new Job. A Media Scan whose read stopped early, on a device error, the read failure limit or a tar member its Session cannot read past, still reaches `READY` with what it read. Archive and Restore Media failures return to the state before that Media operation, retaining its reason and published results so the operator can select Media again, and a failed apply of a Media Scan's result returns to `READY` with that result. Execution is not a state: an active operation reports a live phase, including `QUEUED` while waiting for its Media resource. An idle Job reports no phase even when its runner is cached.
+The one durable lifecycle word a Job reports. `PREPARING` means its manifest is still being built, `READY` means the manifest is complete and the remaining work waits for the operator to choose Media, `COMPLETED` means every workflow item settled, and `FAILED` means preparation, a Scan's read or Calibration execution ended with an error or an operator cancellation. These failures are terminal; create a new Job. A Media Scan whose read stopped early, on a device error, the read failure limit, a tar member its Session cannot read past or a cancellation, still applies what it read and then fails. Archive and Restore Media failures return to the state before that Media operation, retaining its reason and published results so the operator can select Media again. Execution is not a state: an active operation reports a live phase, including `QUEUED` while waiting for its Media resource. An idle Job reports no phase even when its runner is cached.
 _Avoid_: running state, outcome, status plus result, retry
 _Chinese_: 任务状态
 

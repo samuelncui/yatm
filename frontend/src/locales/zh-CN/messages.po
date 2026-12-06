@@ -24,9 +24,6 @@ msgstr "{0} 项/秒"
 msgid "{0}/s"
 msgstr "{0}/秒"
 
-msgid "{added, plural, one {Applying creates Media {identity} and records # file as its copy. It adds no Library files; use Add existing inventory to Library on the Media page for that.} other {Applying creates Media {identity} and records # files as its copies. It adds no Library files; use Add existing inventory to Library on the Media page for that.}}"
-msgstr "{added, plural, other {应用将创建介质 {identity}，并把 # 个文件记为其副本。这不会添加资料库文件；如需添加，请在介质页面使用“将现有清单添加到资料库”。}}"
-
 msgid "{alreadyOnMedia} already on this Media"
 msgstr "{alreadyOnMedia} 个已在此介质上"
 
@@ -41,6 +38,9 @@ msgstr "{count, plural, other {已将 # 个项目添加到归档列表。}}"
 
 msgid "{count, plural, one {# item added to the Restore list.} other {# items added to the Restore list.}}"
 msgstr "{count, plural, other {已将 # 个项目添加到恢复列表。}}"
+
+msgid "{count, plural, one {Resolved # pending difference} other {Resolved # pending differences}}"
+msgstr "{count, plural, other {已处理 # 项差异}}"
 
 msgid "{counter} Bytes"
 msgstr "{counter}字节"
@@ -133,6 +133,9 @@ msgstr "{mediaName} · {mediaKind}"
 msgid "{mediaName} · Properties"
 msgstr "{mediaName} · 属性"
 
+msgid "{mediaName} · Resolve differences"
+msgstr "{mediaName} · 处理差异"
+
 msgid "{megabytes} MB"
 msgstr "{megabytes} MB"
 
@@ -160,6 +163,9 @@ msgstr "{name}：已移至回收站；资料库更新未完成"
 
 msgid "{noteLength}/{maxNoteLength} · Leave empty to clear every note."
 msgstr "{noteLength}/{maxNoteLength} · 留空以清除所有备注。"
+
+msgid "{pending, plural, one {# copy differs from its record and is pending a decision. Choose Resolve differences… for this Media on the Media page.} other {# copies differ from their records and are pending a decision. Choose Resolve differences… for this Media on the Media page.}}"
+msgstr "{pending, plural, other {有 # 个副本与记录不一致，待处理。请在介质页面选择该介质，再选「处理差异…」。}}"
 
 msgid "{pending} pending"
 msgstr "{pending} 个待处理"
@@ -226,6 +232,9 @@ msgstr "{unlinked} 个未关联"
 
 msgid "{unprocessedCount} not processed"
 msgstr "{unprocessedCount} 个未处理"
+
+msgid "{unread, plural, one {The read did not reach every file; # recorded copy keeps its record.} other {The read did not reach every file; # recorded copies keep their records.}}"
+msgstr "{unread, plural, other {读取没有到达所有文件；有 # 个已记录的副本保持其记录不变。}}"
 
 msgid "{updated} files updated"
 msgstr "已更新 {updated} 个文件"
@@ -473,26 +482,11 @@ msgstr "适用性：{applicability}"
 msgid "Applies to this browser only."
 msgstr "仅对此浏览器生效。"
 
-msgid "Apply"
-msgstr "应用"
-
 msgid "Apply current policy to all"
 msgstr "将当前策略应用于全部"
 
 msgid "Apply filters"
 msgstr "应用筛选"
-
-msgid "Apply result"
-msgstr "应用结果"
-
-msgid "Apply the Scan result"
-msgstr "应用扫描结果"
-
-msgid "Applying adds the files this Scan found."
-msgstr "应用后会加入此次扫描找到的文件。"
-
-msgid "Applying…"
-msgstr "正在应用…"
 
 msgid "Approximate time for the current work stage. Later stages are excluded."
 msgstr "当前工作阶段的预计耗时，不含后续阶段。"
@@ -676,8 +670,11 @@ msgstr "已变更"
 msgid "Changed"
 msgstr "已变更"
 
-msgid "Changed content ({changedCount})"
-msgstr "内容已变化（{changedCount}）"
+msgid "Changed content"
+msgstr "内容已变化"
+
+msgid "Changed, pending"
+msgstr "内容已变化，待处理"
 
 msgid "Changes not archived"
 msgstr "更改尚未归档"
@@ -928,9 +925,6 @@ msgstr "无法将此项目添加到归档列表"
 msgid "Could not add this item to the Restore list"
 msgstr "无法将此项目添加到恢复列表"
 
-msgid "Could not apply the result"
-msgstr "无法应用结果"
-
 msgid "Could not browse directory"
 msgstr "无法浏览目录"
 
@@ -1067,8 +1061,8 @@ msgstr "无法加载完整的存储位置目录"
 msgid "Could not load the last restore target. Choose a target."
 msgstr "无法加载上次的恢复目标。请选择目标。"
 
-msgid "Could not load the scanned Media"
-msgstr "无法加载扫描的介质"
+msgid "Could not load the pending differences"
+msgstr "无法加载待处理的差异"
 
 msgid "Could not load this job"
 msgstr "无法加载此任务"
@@ -1112,8 +1106,14 @@ msgstr "无法读取此目录"
 msgid "Could not refresh devices"
 msgstr "无法刷新设备"
 
+msgid "Could not refresh Media"
+msgstr "无法刷新介质"
+
 msgid "Could not resolve saved versions"
 msgstr "无法解析已保存版本"
+
+msgid "Could not resolve the differences"
+msgstr "无法处理差异"
 
 msgid "Could not resolve this selection"
 msgstr "无法解析此选择"
@@ -1731,8 +1731,11 @@ msgctxt "file action"
 msgid "Go up a directory"
 msgstr "返回上级目录"
 
-msgid "Gone from the Media ({vanishedCount})"
-msgstr "已不在介质上（{vanishedCount}）"
+msgid "Gone from the Media"
+msgstr "已不在介质上"
+
+msgid "Gone, pending"
+msgstr "已不在介质上，待处理"
 
 msgid "Group changed. Find again before Keep or Merge."
 msgstr "分组已变化。请先重新查找，再执行保留或合并。"
@@ -1898,9 +1901,6 @@ msgstr "保留失败"
 msgid "Keep failed: {keepDetail}"
 msgstr "保留失败：{keepDetail}"
 
-msgid "Keep their records as they are"
-msgstr "保持它们的记录不变"
-
 msgctxt "file action"
 msgid "Keep this"
 msgstr "保留此项"
@@ -1982,9 +1982,6 @@ msgstr "已导入资料库、存储位置和原文件链接，全局偏好设置
 msgid "Likely damage"
 msgstr "可能损坏"
 
-msgid "Likely damage: content changed while size and modification time did not ({likelyCount})"
-msgstr "可能损坏：内容变了，大小和修改时间都没变（{likelyCount}）"
-
 msgid "Limit for planning one Tape's read order."
 msgstr "规划单盘磁带读取顺序的时间上限。"
 
@@ -1993,6 +1990,9 @@ msgstr "将 <0>{fileName}</0> 关联到 <1>{targetName}</1>？这会替换其原
 
 msgid "Link original"
 msgstr "关联原件"
+
+msgid "Load more"
+msgstr "加载更多"
 
 msgctxt "file action"
 msgid "Load More"
@@ -2070,6 +2070,9 @@ msgstr "正在加载介质…"
 
 msgid "Loading more Media…"
 msgstr "正在加载更多介质…"
+
+msgid "Loading pending differences…"
+msgstr "正在加载待处理的差异…"
 
 msgid "Loading required Media…"
 msgstr "正在加载所需介质…"
@@ -2164,9 +2167,6 @@ msgstr "响应格式错误"
 
 msgid "Manifest batch (items)"
 msgstr "清单批量（项）"
-
-msgid "Mark them unreadable"
-msgstr "将它们标记为无法读取"
 
 msgid "Match unknown"
 msgstr "匹配情况未知"
@@ -2456,6 +2456,9 @@ msgstr "不会添加新文件。"
 msgid "No other matching files on this page."
 msgstr "此页没有其他匹配的文件。"
 
+msgid "No pending differences"
+msgstr "没有待处理的差异"
+
 msgid "No preferred Locations. <0>Set a restore destination in Settings</0>."
 msgstr "没有首选存储位置。<0>在设置中设定恢复目标</0>。"
 
@@ -2522,9 +2525,6 @@ msgstr "未处理"
 
 msgid "Not read"
 msgstr "未读取"
-
-msgid "Not read: the read did not reach them ({unreadCount})"
-msgstr "未读取：读取没有到达它们（{unreadCount}）"
 
 msgctxt "Device report"
 msgid "not ready"
@@ -2684,6 +2684,9 @@ msgstr "已复制路径"
 msgctxt "Copy status"
 msgid "pending"
 msgstr "待处理"
+
+msgid "Pending differences"
+msgstr "待处理的差异"
 
 msgctxt "Device report"
 msgid "permission"
@@ -3121,6 +3124,12 @@ msgstr "将 {label} 重置为内置值"
 
 msgid "Reset to built-in"
 msgstr "重置为内置值"
+
+msgid "Resolve"
+msgstr "处理"
+
+msgid "Resolve differences…"
+msgstr "处理差异…"
 
 msgid "Restore"
 msgstr "恢复"
@@ -3689,8 +3698,8 @@ msgstr "原始选择没有可用的引用。"
 msgid "The read did not reach every file."
 msgstr "读取没有到达所有文件。"
 
-msgid "The read did not reach every file. The result keeps what it read and can still be applied. The results list each entry it did not reach as Not read."
-msgstr "读取没有到达所有文件。结果保留了已读取的内容，仍可应用。结果中把每个未到达的条目列为“未读取”。"
+msgid "The read stopped before reaching every file. What it read was recorded to the Media {mediaName}."
+msgstr "读取在到达所有文件之前停止了。已读到的内容已记录到介质 {mediaName}。"
 
 msgid "The recorded density of the cartridges a new set applies to."
 msgstr "新参数集所适用磁带的记录密度。"
@@ -3698,14 +3707,11 @@ msgstr "新参数集所适用磁带的记录密度。"
 msgid "The result changed. Find again."
 msgstr "结果已变化。请重新查找。"
 
-msgid "The result is being applied, but the Job list could not refresh"
-msgstr "结果正在应用，但任务列表无法刷新"
+msgid "The result was recorded to the Media {mediaName}."
+msgstr "结果已记录到介质 {mediaName}。"
 
 msgid "The saved version record is removed. Archive copies and other versions are kept. A later Scan or Archive may establish this version again."
 msgstr "该已保存版本记录将被移除。归档副本和其他版本会保留。之后的扫描或归档可能会重新建立此版本。"
-
-msgid "The scanned Media is missing from the Library."
-msgstr "资料库中没有扫描的介质。"
 
 msgid "The selected files are invalid. Return to Files and select them again."
 msgstr "所选文件无效。请返回文件页面重新选择。"
@@ -3823,9 +3829,6 @@ msgstr "此存储位置不可用。"
 
 msgid "This Location no longer exists."
 msgstr "此存储位置已不存在。"
-
-msgid "This Media cannot change in place: changed copies, likely damage included, are marked damaged and vanished copies missing, both keeping their records."
-msgstr "此介质不能原地修改：内容变化的副本（包括可能损坏的）会标记为已损坏，消失的副本会标记为缺失，两者都保留记录。"
 
 msgid "This Media is not registered in the Library."
 msgstr "此介质尚未登记到资料库中。"

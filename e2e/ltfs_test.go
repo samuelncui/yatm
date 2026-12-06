@@ -555,7 +555,7 @@ func TestLTFSArchiveRestore(t *testing.T) {
 	verified := new(entity.CreateScanJobResponse)
 	cliResult(t, ctx, conn, verified, "scan", "media", "--device", device)
 	verifyID := verified.Job.Id
-	waitCLIJob(t, ctx, conn, verifyID, true)
+	waitCLIJob(t, ctx, conn, verifyID, false)
 	verifyProgress := new(entity.GetScanJobProgressResponse)
 	cliResult(t, ctx, conn, verifyProgress, "job", "progress", decimal(verifyID))
 	require.EqualValues(t, len(fixtures)+1, verifyProgress.MatchedCount)
@@ -567,8 +567,7 @@ func TestLTFSArchiveRestore(t *testing.T) {
 	require.Equal(t, entity.MediaKind_MEDIA_KIND_TAPE, verifyProgress.MediaKind)
 	require.Equal(t, originalTape.ID, verifyProgress.MediaId)
 	require.EqualValues(t, len(fixtures)+1, verifyProgress.UnchangedCount)
-	// The read changes nothing until it is applied; the apply then records every copy as healthy.
-	applyScan(t, ctx, conn, verifyID)
+	// The Scan applied its result: every copy is recorded healthy.
 	var verifiedCount int
 	var afterEntry string
 	for {

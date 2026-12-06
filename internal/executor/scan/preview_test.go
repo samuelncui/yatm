@@ -202,7 +202,7 @@ func TestMediaScanPreviewsFollowTheContentRead(t *testing.T) {
 	spec.PreviewPolicy = entity.PreviewPolicy_PREVIEW_POLICY_MISSING_ONLY
 	reply, err := Create(ctx, exe, &entity.CreateScanJobRequest{Spec: spec})
 	require.NoError(t, err)
-	waitScanStatus(t, exe, reply.Job.Id, entity.JobStatus_JOB_STATUS_READY)
+	waitScanStatus(t, exe, reply.Job.Id, entity.JobStatus_JOB_STATUS_COMPLETED)
 	progress, err := (&service{exe: exe}).GetProgress(ctx, &entity.GetScanJobProgressRequest{Id: reply.Job.Id})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, progress.MatchedCount)

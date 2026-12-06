@@ -110,10 +110,9 @@ export const jobStatusLabel = (job: Job) => {
   if (job.status === JobStatus.COMPLETED) return t`Completed`;
   if (job.status === JobStatus.FAILED) return t`Failed`;
   if (job.status === JobStatus.READY) {
-    // A ready Scan has read its device and waits for its operator to apply the result; other ready
-    // Jobs wait for their operator to choose the Media of the next step.
-    if (job.kind === JobKind.SCAN) return t`Apply result`;
-    return job.kind === JobKind.RESTORE ? t`Choose archive storage to read` : t`Choose archive storage`;
+    // A ready Archive or Restore Job waits for its operator to choose the Media of the next step.
+    if (job.kind === JobKind.ARCHIVE) return t`Choose archive storage`;
+    if (job.kind === JobKind.RESTORE) return t`Choose archive storage to read`;
   }
   return t`Preparing`;
 };

@@ -10,13 +10,13 @@ methods, and [Interface contracts](contracts.md) owns the rules shared across su
 | Service | Responsibility |
 | --- | --- |
 | [LibraryService](../../entity/library_service.proto) | Tags and Library maintenance |
-| [MediaService](../../entity/media_service.proto) | Media, rename, inventory and device discovery |
+| [MediaService](../../entity/media_service.proto) | Media, rename, inventory listed by directory or health, resolving pending differences, and device discovery |
 | [PreviewService](../../entity/preview.proto) | Existing current-content or saved-version Preview metadata and role-bound resource URLs; independent optional-helper capabilities |
 | [JobService](../../entity/job.proto) | Common catalog, get/list, delete/cancel and logs |
 | [ArchiveJobService](../../entity/job_archive.proto) | Estimate, Create, GetCreation, WriteMedia, progress, manifest pages |
 | [RestoreJobService](../../entity/job_restore.proto) | Estimate, Create, GetCreation, RestoreMedia, progress, Media/candidate pages |
 | [FilesService](../../entity/files.proto) | Projected List, explicit Measure, basic Get, annotations, Mkdir/Move/Remove, versions, copies, single-signature duplicates, retained identical Find results with bounded rows, [Library-defined sorting](library.md#identical-file-tools), Keep/Merge, inventory admission and original relocation |
-| [ScanJobService](../../entity/job_scan.proto) | Location/Library selections or one device as the source, content/result policies, GetCreation, Apply of a Media Scan's result, progress and paged entries |
+| [ScanJobService](../../entity/job_scan.proto) | Location/Library selections or one device as the source, content/result policies, GetCreation, progress and paged entries |
 | [CalibrationJobService](../../entity/job_calibration.proto) | Create and run a Calibration on the cartridge loaded in the device: the data it holds, or test data written over it, progress with measured moves and fitted parameters |
 | [LocationService](../../entity/location.proto) | Register/list/get/update/delete, access summary and administrator discovery of unregistered paths |
 | [SettingsService](../../entity/settings.proto) | Typed Get/Update for General (removal confirmation and skipped advisory confirmations), Compression extension lists, Library visibility, Preview generation, Job pipeline limits and Device settings, served from the Settings module the process composition passes to the API |
@@ -25,8 +25,8 @@ Archive/Restore use typed Tape/Disc/Volume operation targets. Archive Tape FORMA
 format/write choices; APPEND uses the registered immutable profile. Read Tape targets name only the
 drive; Restore selects the pending Tape by the loaded Tape's barcode, and a Scan names its
 device in its specification. The WriteMedia and RestoreMedia envelopes remain the Media operation
-boundary, with no separate Media-selection RPC; a Media Scan reads its device in Index and its
-Apply changes the Library. [Interface contracts](contracts.md#tape-options-and-selection)
+boundary, with no separate Media-selection RPC; a Media Scan reads its device in Index and
+applies its result there. [Interface contracts](contracts.md#tape-options-and-selection)
 owns option resolution and [Jobs](jobs.md) owns attempt admission/publication.
 
 Restore's file and progress replies read the [Restore bundle](persistence.md#job-bundle) and add no stored field, and its Media reply
@@ -178,6 +178,12 @@ unimplemented) or an unloaded cartridge (no medium, not ready), which the attemp
 advisory; the attempt repeats its checks under the device lease. An LTFS target is not writable
 through this answer.
 MediaService.Rename takes a Media `id` and a `name` and returns the updated Media. It trims the name, refuses an empty name or one that is not a valid path component (`InvalidArgument`), reports an unknown id as `NotFound`, and changes only the Library record's name: identity, profile and the medium stay as they are. Job target names are read from the stored name, so they follow a rename.
+
+MediaService.ListPositions with `health` lists a Media's file copies of those health values in path
+order with the `after_path` cursor, and refuses a `directory` beside it. MediaService.ResolveDifferences
+takes a Media `id` and one choice per kind of [pending difference](jobs.md#media-scans); an
+unspecified choice leaves that kind pending, a request with neither or with an unknown value is
+`InvalidArgument`, and the reply counts the copies it resolved.
 Settings Get/Update stores typed Device settings without issuing hardware commands or granting
 access to an unconfigured device. Media List exposes tar profiles without the saved key; Media responses
 report its presence only through `encryption_key_saved`; existing ScanEntry storage and

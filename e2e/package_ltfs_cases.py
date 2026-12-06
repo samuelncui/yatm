@@ -149,10 +149,10 @@ class TapeWorkflows:
             require(actual == expected_hashes[path.name], "Restored Tape bytes differ from their source.")
 
     def verify(self, barcode, items):
-        # A Tape Media Scan reads every file; it stops READY and records the copies' health only when applied.
+        # A Tape Media Scan reads every file; the same Job applies its result and completes.
         test, media = self.test, self.media(barcode)
         job = test.one("scan", "media", "--device", self.device(barcode))["job"]
-        test.wait_job(job, "JOB_STATUS_READY", timeout=900)
+        test.wait_job(job, timeout=900)
         progress = test.one("job", "progress", job["id"])
         require(str(progress.get("media_id")) == str(media["id"])
                 and int(progress.get("matched_count", 0)) == len(items)
@@ -163,8 +163,6 @@ class TapeWorkflows:
                 "Virtual Tape integrity findings do not match its finalized manifest.")
         page = test.one("scan", "results", job["id"], "--limit", "100")
         entries = page.get("entries", [])
-        test.cli("scan", "apply", job["id"])
-        test.wait_job(job, timeout=900)
         positions = self.positions(barcode, items)
         require(not page.get("has_more") and len(entries) == len(positions)
                 and {entry["path"] for entry in entries} == set(positions),

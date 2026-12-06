@@ -10,6 +10,7 @@ import { UnknownFieldHandler } from "@protobuf-ts/runtime";
 import type { PartialMessage } from "@protobuf-ts/runtime";
 import { reflectionMergePartial } from "@protobuf-ts/runtime";
 import { MessageType } from "@protobuf-ts/runtime";
+import { StorageMetadata } from "./storage";
 /**
  * @generated from protobuf message yatm.v1.Position
  */
@@ -103,6 +104,45 @@ export interface PositionHealthDetail {
      * @generated from protobuf field: int64 job_id = 2
      */
     jobId: bigint;
+    /**
+     * What the read found for a pending changed copy; absent otherwise.
+     *
+     * @generated from protobuf field: yatm.v1.PositionObservation observed = 3
+     */
+    observed?: PositionObservation;
+}
+/**
+ * The facts a read found for a copy, kept until its pending difference is resolved.
+ *
+ * @generated from protobuf message yatm.v1.PositionObservation
+ */
+export interface PositionObservation {
+    /**
+     * @generated from protobuf field: bytes signature = 1
+     */
+    signature: Uint8Array;
+    /**
+     * @generated from protobuf field: int64 size_bytes = 2
+     */
+    sizeBytes: bigint;
+    /**
+     * @generated from protobuf field: uint32 mode = 3
+     */
+    mode: number;
+    /**
+     * @generated from protobuf field: int64 mtime_ns = 4
+     */
+    mtimeNs: bigint;
+    /**
+     * Bytes the copy occupies on Media when YATM compressed it; absent when it is stored as is.
+     *
+     * @generated from protobuf field: optional int64 stored_size_bytes = 5
+     */
+    storedSizeBytes?: bigint;
+    /**
+     * @generated from protobuf field: yatm.v1.StorageMetadata storage = 6
+     */
+    storage?: StorageMetadata;
 }
 /**
  * @generated from protobuf enum yatm.v1.PositionHealth
@@ -127,7 +167,61 @@ export enum PositionHealth {
     /**
      * @generated from protobuf enum value: POSITION_HEALTH_UNREADABLE = 5;
      */
-    UNREADABLE = 5
+    UNREADABLE = 5,
+    /**
+     * A pending difference on Media that can change in place: a read found other content. The copy
+     * keeps its record, and its health detail holds what the read found.
+     *
+     * @generated from protobuf enum value: POSITION_HEALTH_PENDING_CHANGED = 6;
+     */
+    PENDING_CHANGED = 6,
+    /**
+     * A pending difference on Media that can change in place: a read found the file gone. The copy
+     * keeps its record.
+     *
+     * @generated from protobuf enum value: POSITION_HEALTH_PENDING_VANISHED = 7;
+     */
+    PENDING_VANISHED = 7
+}
+/**
+ * How resolving a pending changed copy treats it.
+ *
+ * @generated from protobuf enum yatm.v1.ScanContentChoice
+ */
+export enum ScanContentChoice {
+    /**
+     * @generated from protobuf enum value: SCAN_CONTENT_CHOICE_UNSPECIFIED = 0;
+     */
+    UNSPECIFIED = 0,
+    /**
+     * The copy's record takes the content the read found.
+     *
+     * @generated from protobuf enum value: SCAN_CONTENT_CHOICE_TAKE_CURRENT = 1;
+     */
+    TAKE_CURRENT = 1,
+    /**
+     * @generated from protobuf enum value: SCAN_CONTENT_CHOICE_MARK_DAMAGED = 2;
+     */
+    MARK_DAMAGED = 2
+}
+/**
+ * How resolving a pending vanished copy treats it.
+ *
+ * @generated from protobuf enum yatm.v1.ScanVanishedChoice
+ */
+export enum ScanVanishedChoice {
+    /**
+     * @generated from protobuf enum value: SCAN_VANISHED_CHOICE_UNSPECIFIED = 0;
+     */
+    UNSPECIFIED = 0,
+    /**
+     * @generated from protobuf enum value: SCAN_VANISHED_CHOICE_REMOVE = 1;
+     */
+    REMOVE = 1,
+    /**
+     * @generated from protobuf enum value: SCAN_VANISHED_CHOICE_MARK_MISSING = 2;
+     */
+    MARK_MISSING = 2
 }
 // @generated message type with reflection information, may provide speed optimized methods
 class Position$Type extends MessageType<Position> {
@@ -331,7 +425,8 @@ class PositionHealthDetail$Type extends MessageType<PositionHealthDetail> {
     constructor() {
         super("yatm.v1.PositionHealthDetail", [
             { no: 1, name: "checked_at_ns", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 2, name: "job_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
+            { no: 2, name: "job_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 3, name: "observed", kind: "message", T: () => PositionObservation }
         ]);
     }
     create(value?: PartialMessage<PositionHealthDetail>): PositionHealthDetail {
@@ -353,6 +448,9 @@ class PositionHealthDetail$Type extends MessageType<PositionHealthDetail> {
                 case /* int64 job_id */ 2:
                     message.jobId = reader.int64().toBigInt();
                     break;
+                case /* yatm.v1.PositionObservation observed */ 3:
+                    message.observed = PositionObservation.internalBinaryRead(reader, reader.uint32(), options, message.observed);
+                    break;
                 default:
                     let u = options.readUnknownField;
                     if (u === "throw")
@@ -371,6 +469,9 @@ class PositionHealthDetail$Type extends MessageType<PositionHealthDetail> {
         /* int64 job_id = 2; */
         if (message.jobId !== 0n)
             writer.tag(2, WireType.Varint).int64(message.jobId);
+        /* yatm.v1.PositionObservation observed = 3; */
+        if (message.observed)
+            PositionObservation.internalBinaryWrite(message.observed, writer.tag(3, WireType.LengthDelimited).fork(), options).join();
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -381,3 +482,88 @@ class PositionHealthDetail$Type extends MessageType<PositionHealthDetail> {
  * @generated MessageType for protobuf message yatm.v1.PositionHealthDetail
  */
 export const PositionHealthDetail = new PositionHealthDetail$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class PositionObservation$Type extends MessageType<PositionObservation> {
+    constructor() {
+        super("yatm.v1.PositionObservation", [
+            { no: 1, name: "signature", kind: "scalar", T: 12 /*ScalarType.BYTES*/ },
+            { no: 2, name: "size_bytes", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 3, name: "mode", kind: "scalar", T: 13 /*ScalarType.UINT32*/ },
+            { no: 4, name: "mtime_ns", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 5, name: "stored_size_bytes", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 6, name: "storage", kind: "message", T: () => StorageMetadata }
+        ]);
+    }
+    create(value?: PartialMessage<PositionObservation>): PositionObservation {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.signature = new Uint8Array(0);
+        message.sizeBytes = 0n;
+        message.mode = 0;
+        message.mtimeNs = 0n;
+        if (value !== undefined)
+            reflectionMergePartial<PositionObservation>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: PositionObservation): PositionObservation {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* bytes signature */ 1:
+                    message.signature = reader.bytes();
+                    break;
+                case /* int64 size_bytes */ 2:
+                    message.sizeBytes = reader.int64().toBigInt();
+                    break;
+                case /* uint32 mode */ 3:
+                    message.mode = reader.uint32();
+                    break;
+                case /* int64 mtime_ns */ 4:
+                    message.mtimeNs = reader.int64().toBigInt();
+                    break;
+                case /* optional int64 stored_size_bytes */ 5:
+                    message.storedSizeBytes = reader.int64().toBigInt();
+                    break;
+                case /* yatm.v1.StorageMetadata storage */ 6:
+                    message.storage = StorageMetadata.internalBinaryRead(reader, reader.uint32(), options, message.storage);
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: PositionObservation, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* bytes signature = 1; */
+        if (message.signature.length)
+            writer.tag(1, WireType.LengthDelimited).bytes(message.signature);
+        /* int64 size_bytes = 2; */
+        if (message.sizeBytes !== 0n)
+            writer.tag(2, WireType.Varint).int64(message.sizeBytes);
+        /* uint32 mode = 3; */
+        if (message.mode !== 0)
+            writer.tag(3, WireType.Varint).uint32(message.mode);
+        /* int64 mtime_ns = 4; */
+        if (message.mtimeNs !== 0n)
+            writer.tag(4, WireType.Varint).int64(message.mtimeNs);
+        /* optional int64 stored_size_bytes = 5; */
+        if (message.storedSizeBytes !== undefined)
+            writer.tag(5, WireType.Varint).int64(message.storedSizeBytes);
+        /* yatm.v1.StorageMetadata storage = 6; */
+        if (message.storage)
+            StorageMetadata.internalBinaryWrite(message.storage, writer.tag(6, WireType.LengthDelimited).fork(), options).join();
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.PositionObservation
+ */
+export const PositionObservation = new PositionObservation$Type();

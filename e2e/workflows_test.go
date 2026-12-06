@@ -325,8 +325,6 @@ func TestCLIRegisteredLocationWorkflows(t *testing.T) {
 	// A Media Scan of the Volume and the ordinary Job catalog retain completed work independently of Files reads.
 	mediaScan := new(entity.CreateScanJobResponse)
 	cliResult(t, ctx, connection, mediaScan, "scan", "media", "--device", volumeDeviceOf(connection, volume.Identity))
-	waitCLIJob(t, ctx, connection, mediaScan.Job.Id, true)
-	cliResult(t, ctx, connection, new(entity.ApplyScanJobResponse), "scan", "apply", decimal(mediaScan.Job.Id))
 	waitCLIJob(t, ctx, connection, mediaScan.Job.Id, false)
 	results := new(entity.ListScanJobEntriesResponse)
 	cliResult(t, ctx, connection, results, "scan", "results", decimal(mediaScan.Job.Id))

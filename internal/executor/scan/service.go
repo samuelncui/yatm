@@ -32,12 +32,6 @@ func Create(ctx context.Context, exe *executor.Executor, req *entity.CreateScanJ
 	return (&service{exe: exe}).Create(ctx, req)
 }
 
-// Apply uses the public Scan contract to apply a READY Media Scan's result.
-func Apply(ctx context.Context, exe *executor.Executor, req *entity.ApplyScanJobRequest) error {
-	_, err := (&service{exe: exe}).Apply(ctx, req)
-	return err
-}
-
 func validateSpec(spec *entity.ScanJobSpec) error {
 	// Reject unknown policy values before source-specific validation or Job creation.
 	if _, ok := entity.ScanSignaturePolicy_name[int32(spec.SignaturePolicy)]; !ok {
@@ -63,7 +57,7 @@ func validateSpec(spec *entity.ScanJobSpec) error {
 	}
 	spec.Target = target
 
-	// A Media Scan's result is applied by the user, and what it reads follows its device's Media.
+	// A Media Scan applies its result after the read, and what it reads follows its device's Media.
 	if spec.ResultPolicy != entity.ScanResultPolicy_SCAN_RESULT_POLICY_UNSPECIFIED {
 		return fmt.Errorf("a Media Scan takes no result policy; its result is applied after the read")
 	}
@@ -226,20 +220,20 @@ func (s *service) GetProgress(ctx context.Context, req *entity.GetScanJobProgres
 		reply.PreviewsReadyCount, reply.PreviewsSkippedCount, reply.PreviewsFailedCount = r.previewOutcomes.ready, r.previewOutcomes.skipped, results.previewFailures
 		r.lock.Unlock()
 
-		// A Media Scan reports the medium it identified, so a client knows what applying does.
+		// A Media Scan reports the medium it identified, the record its result was applied to.
 		var config Config
 		if err := r.db.WithContext(ctx).Select("id", "media").First(&config, 1).Error; err != nil {
 			return err
 		}
 		if media := config.Media; media != nil {
 			reply.MediaKind, reply.MediaId, reply.MediaIdentity = media.Profile.MediaKind(), media.MediaId, media.Identity
-			// Before the comparison every entry is still without a change; once the Scan reached its
+			// Before the comparison every entry is still without a change; once the Scan applied its
 			// result, those left are what its read did not reach.
 			var record executor.JobRecord
 			if err := r.db.WithContext(ctx).Select("id", "checkpoint").First(&record, 1).Error; err != nil {
 				return err
 			}
-			if record.Checkpoint == entity.JobStatus_JOB_STATUS_READY || record.Checkpoint == entity.JobStatus_JOB_STATUS_COMPLETED {
+			if record.Checkpoint == entity.JobStatus_JOB_STATUS_COMPLETED {
 				reply.UnreadCount, reply.Incomplete = unread, unreached > 0
 			}
 		}

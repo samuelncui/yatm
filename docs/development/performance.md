@@ -57,7 +57,7 @@ mode, mtime and hash equal their recorded Positions, so the inventory reads no c
 nothing; it measures enumeration and the manifest writes. Fixture creation and Job deletion are
 outside timing, and the case fails unless every file is reported unchanged.
 
-Publishing a new medium's inventory, as applying a Media Scan of an unrecorded medium does, uses
+Publishing a new medium's inventory, as a Media Scan of an unrecorded medium does, uses
 `go test ./internal/library -run '^$' -bench '^BenchmarkCommitMediaNewMedia$' -benchtime=1x -benchmem
 -count=1`: 25,000 files, or the count in `YATM_COMMIT_MEDIA_PERF_COUNT` for a production-size run, in
 directories three levels deep, committed to a WAL Catalog that holds as many originals, half of them

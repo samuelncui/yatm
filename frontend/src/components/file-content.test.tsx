@@ -19,7 +19,7 @@ import {
   MediaKind,
   MediaAccess,
 } from "@/entity";
-import { ContentCopies, FileContent } from "./file-content";
+import { ContentCopies, FileContent, copyHealthLabel } from "./file-content";
 import { contentTime } from "./content-status";
 import { loadSelectionEntries, selectionStorageKey } from "./selection-waitlist-state";
 import { selectionCodec } from "@/state/selections";
@@ -585,4 +585,9 @@ it("cancels an obsolete history refresh before reading its next page", async () 
   await act(async () => complete({ versions: [saved], hasMore: true }));
   expect(versions).toHaveBeenCalledTimes(4);
   expect(screen.getAllByRole("button", { name: /Archive date not recorded/ })).toHaveLength(1);
+});
+
+it("names the two pending-difference health states", () => {
+  expect(copyHealthLabel(PositionHealth.PENDING_CHANGED)).toBe("Changed, pending");
+  expect(copyHealthLabel(PositionHealth.PENDING_VANISHED)).toBe("Gone, pending");
 });

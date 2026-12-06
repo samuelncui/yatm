@@ -345,6 +345,20 @@ func (e *Executor) startAttempt(
 func (e *Executor) UpdateJobStatus(
 	ctx context.Context, jobID int64, from, to entity.JobStatus,
 ) error {
+	return e.advanceJob(ctx, jobID, from, map[string]any{"checkpoint": to, "status": to})
+}
+
+// UpdateJobCheckpoint records that a runner reached the durable checkpoint `to` while leaving the
+// Job's state to the attempt's result: a Media Scan whose read stopped early applies what it read
+// and still fails.
+func (e *Executor) UpdateJobCheckpoint(
+	ctx context.Context, jobID int64, from, to entity.JobStatus,
+) error {
+	return e.advanceJob(ctx, jobID, from, map[string]any{"checkpoint": to})
+}
+
+// advanceJob writes updates to the Job record when its checkpoint is still `from`.
+func (e *Executor) advanceJob(ctx context.Context, jobID int64, from entity.JobStatus, updates map[string]any) error {
 	db, closeDB, err := e.openStateDB(jobID)
 	if err != nil {
 		return err
@@ -354,7 +368,7 @@ func (e *Executor) UpdateJobStatus(
 	// A runner advances the manifest checkpoint and durable state; its active attempt supplies the live phase.
 	result := db.WithContext(ctx).Model(&JobRecord{}).
 		Where("id = ? AND checkpoint = ?", singletonJobID, from).
-		Updates(map[string]any{"checkpoint": to, "status": to})
+		Updates(updates)
 	if result.Error != nil {
 		return fmt.Errorf("update Job status failed, id=%d, %w", jobID, result.Error)
 	}
@@ -428,8 +442,7 @@ func (e *Executor) StartJob(
 	if err != nil {
 		return err
 	}
-	// Archive and Restore return to Media selection, and a Media Scan to its kept result, when an
-	// operation started from READY fails.
+	// Archive and Restore return to Media selection when an operation started from READY fails.
 	failureState := entity.JobStatus_JOB_STATUS_FAILED
 	if facts, _ := jobFactsOf(kind); facts.ReadyOperations {
 		failureState = entity.JobStatus_JOB_STATUS_READY

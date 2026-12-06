@@ -2,18 +2,25 @@ import { MediaInspectResult } from "./media-inspect";
 import { InspectMediaResponse } from "@/entity";
 import { contentTime } from "./content-status";
 import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { beforeEach, expect, it, vi } from "vitest";
-import { Media, MediaAccess, MediaKind, Position, PositionHealth, PreviewAvailability } from "@/entity";
+import { Media, MediaAccess, MediaKind, Position, PositionHealth, PreviewAvailability, ScanContentChoice, ScanVanishedChoice } from "@/entity";
 import { formatFilesize } from "@/tools";
 import { MediaInspector } from "./media-inspector";
 import { tapeProfile } from "@/test/media-profile";
 
-const { copies, mediaList, preview } = vi.hoisted(() => ({ copies: vi.fn(), mediaList: vi.fn(), preview: vi.fn() }));
+const { copies, mediaList, listPositions, resolveDifferences, preview } = vi.hoisted(() => ({
+  copies: vi.fn(),
+  mediaList: vi.fn(),
+  listPositions: vi.fn(),
+  resolveDifferences: vi.fn(),
+  preview: vi.fn(),
+}));
 vi.mock("@/api", async (original) => ({
   ...(await original<typeof import("@/api")>()),
   filesCli: { listCopies: copies },
-  mediaCli: { list: mediaList },
+  mediaCli: { list: mediaList, listPositions, resolveDifferences },
   previewCli: { get: preview },
 }));
 const call = (value: unknown) => ({ response: Promise.resolve(value) });
@@ -52,6 +59,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   copies.mockReturnValue(call({ positions: [], hasMore: false }));
   mediaList.mockReturnValue(call({ media: [] }));
+  listPositions.mockReturnValue(call({ positions: [], hasMore: false }));
   preview.mockReturnValue(call({ availability: PreviewAvailability.NOT_GENERATED, assets: [] }));
 });
 
@@ -195,4 +203,63 @@ it.each([
     "https://github.com/samuelncui/yatm/blob/v1/docs/operations/tar-tape-recovery.md",
   );
   expect(mediaList).not.toHaveBeenCalled();
+});
+
+const pendingPositions = [
+  Position.create({ id: 21n, mediaId: 3n, path: "a/edited.txt", health: PositionHealth.PENDING_CHANGED }),
+  Position.create({ id: 22n, mediaId: 3n, path: "b/gone.txt", health: PositionHealth.PENDING_VANISHED }),
+];
+
+it("offers no Resolve differences action while the Volume has no pending copy", async () => {
+  render(<MediaInspector selection={mediaRow} />, { wrapper: MemoryRouter });
+  await waitFor(() =>
+    expect(listPositions).toHaveBeenCalledWith({ id: 3n, directory: "", health: [PositionHealth.PENDING_CHANGED, PositionHealth.PENDING_VANISHED], limit: 1n }),
+  );
+  expect(screen.queryByRole("button", { name: "Resolve differences…" })).not.toBeInTheDocument();
+});
+
+it("resolves pending differences by the kinds the user chose and refreshes afterwards", async () => {
+  listPositions.mockReturnValue(call({ positions: pendingPositions, hasMore: false }));
+  resolveDifferences.mockReturnValue(call({ positionCount: 1n }));
+  const onResolved = vi.fn();
+  render(<MediaInspector selection={mediaRow} onResolved={onResolved} />, { wrapper: MemoryRouter });
+
+  await userEvent.click(await screen.findByRole("button", { name: "Resolve differences…" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(await within(dialog).findByText("a/edited.txt")).toBeInTheDocument();
+  expect(within(dialog).getByText("b/gone.txt")).toBeInTheDocument();
+  expect(within(dialog).getByText("Changed, pending")).toBeInTheDocument();
+  expect(within(dialog).getByText("Gone, pending")).toBeInTheDocument();
+  expect(listPositions).toHaveBeenLastCalledWith({
+    id: 3n,
+    directory: "",
+    health: [PositionHealth.PENDING_CHANGED, PositionHealth.PENDING_VANISHED],
+    limit: 100n,
+    afterPath: undefined,
+  });
+
+  // Nothing is chosen in advance, so nothing can be submitted.
+  const submit = within(dialog).getByRole("button", { name: "Resolve" });
+  expect(submit).toBeDisabled();
+  await userEvent.click(within(dialog).getByRole("radio", { name: "These are problems: mark them missing and keep their records" }));
+  expect(submit).toBeEnabled();
+  await userEvent.click(submit);
+
+  // The unchosen kind stays pending.
+  expect(resolveDifferences).toHaveBeenCalledWith({ id: 3n, changed: ScanContentChoice.UNSPECIFIED, vanished: ScanVanishedChoice.MARK_MISSING });
+  await waitFor(() => expect(onResolved).toHaveBeenCalledOnce());
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+it("keeps the dialog open and says why when resolving fails", async () => {
+  listPositions.mockReturnValue(call({ positions: pendingPositions, hasMore: false }));
+  resolveDifferences.mockImplementation(() => ({ response: Promise.reject(new Error("Media is busy")) }));
+  const onResolved = vi.fn();
+  render(<MediaInspector selection={mediaRow} onResolved={onResolved} />, { wrapper: MemoryRouter });
+  await userEvent.click(await screen.findByRole("button", { name: "Resolve differences…" }));
+  const dialog = await screen.findByRole("dialog");
+  await userEvent.click(within(dialog).getByRole("radio", { name: "These are my own edits: take the current content" }));
+  await userEvent.click(within(dialog).getByRole("button", { name: "Resolve" }));
+  expect(await within(dialog).findByText("Media is busy")).toBeInTheDocument();
+  expect(onResolved).not.toHaveBeenCalled();
 });

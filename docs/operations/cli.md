@@ -258,11 +258,10 @@ skipped.
   disk, since a Tape or Disc is read completely. A Tape the Library has no record of takes `--format`, and for
   tar `--record-mode`, `--record-bytes` and `--key-file FILE` (or `-` for stdin), from its Media
   profile in a retained Library export; an LTFS key is optional, and an LTFS Tape (`profile.tape.ltfs`) takes
-  `--format ltfs_v1`. The Scan waits in READY; `scan apply JOB_ID` applies its result,
-  with `--changed take|damaged`, `--likely-damaged take|damaged` and `--vanished remove|missing`
-  for each kind of change a recorded Volume's result holds, and `--unread keep|unreadable` for
-  the copies an incomplete read of any recorded medium did not reach. `scan create` scans Locations and
-  Library selections.
+  `--format ltfs_v1`. The Scan records its result in the Media's copies when its read ends;
+  `media resolve-differences ID` resolves the pending differences it leaves on a Volume, with
+  `--changed take-current|mark-damaged` and `--vanished remove|mark-missing`. `scan create` scans
+  Locations and Library selections.
   [Load Tape for Restore or Scan](devices.md#load-tape-for-restore-or-scan) describes the checks.
 - `calibration create --device DEVICE` creates and immediately runs a
   [Calibration](read-order.md#calibration) on the loaded cartridge, which needs its first two wraps written,

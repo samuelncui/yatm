@@ -599,6 +599,8 @@ export const copyHealthLabel = (health: PositionHealth) =>
     [PositionHealth.DAMAGED]: t`Damaged`,
     [PositionHealth.MISSING]: t`Missing`,
     [PositionHealth.UNREADABLE]: t`Unreadable`,
+    [PositionHealth.PENDING_CHANGED]: t`Changed, pending`,
+    [PositionHealth.PENDING_VANISHED]: t`Gone, pending`,
   })[health];
 
 const ContentDuplicates = ({ signature, fileID }: { signature: Uint8Array; fileID?: bigint }) => {

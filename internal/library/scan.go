@@ -40,6 +40,10 @@ type ScanApplication struct {
 	PositionID int64
 	Entry      *entity.ScanEntry
 	Health     entity.PositionHealth
+	// Detail is the health detail the change records, when it is not the check the apply makes: a
+	// pending changed copy's carries what the read found, and resolving a pending difference keeps
+	// the check that found it.
+	Detail *entity.PositionHealthDetail
 }
 
 // ScanApplications yields a Scan's decided changes. ApplyScan reads it twice: first without
@@ -51,7 +55,13 @@ func (l *Library) ApplyScan(ctx context.Context, mediaID, jobID int64, source Sc
 	if source == nil {
 		return nil, fmt.Errorf("apply Scan failed, source is nil")
 	}
+	return l.applyScan(ctx, mediaID, jobID, true, func(*gorm.DB) ScanApplications { return source })
+}
 
+// applyScan applies the changes source decides on the transaction it is given, which a source that
+// reads the Library reads through. Changes that only set health leave paths, sizes and content as
+// they are, so without structural changes the derived index, version coverage and written bytes stay.
+func (l *Library) applyScan(ctx context.Context, mediaID, jobID int64, structural bool, source func(tx *gorm.DB) ScanApplications) (*Media, error) {
 	// Keep the record changes, their health and the derived index atomic without touching the Media.
 	checked := &entity.PositionHealthDetail{CheckedAtNs: time.Now().UnixNano(), JobId: jobID}
 	var applied *Media
@@ -60,11 +70,14 @@ func (l *Library) ApplyScan(ctx context.Context, mediaID, jobID int64, source Sc
 		if err := tx.First(stored, mediaID).Error; err != nil {
 			return fmt.Errorf("read scanned Media failed, media_id=%d, %w", mediaID, err)
 		}
-		if err := tx.Where("media_id = ? AND is_dir = ?", mediaID, true).Delete(ModelPosition).Error; err != nil {
-			return fmt.Errorf("clear scanned Media directories failed, media_id=%d, %w", mediaID, err)
+		if structural {
+			if err := tx.Where("media_id = ? AND is_dir = ?", mediaID, true).Delete(ModelPosition).Error; err != nil {
+				return fmt.Errorf("clear scanned Media directories failed, media_id=%d, %w", mediaID, err)
+			}
 		}
+		changes := source(tx)
 		for _, additions := range []bool{false, true} {
-			if err := source(ctx, additions, func(application *ScanApplication) error {
+			if err := changes(ctx, additions, func(application *ScanApplication) error {
 				if (application.Action == ScanAdd) != additions {
 					return fmt.Errorf("Scan application is out of its pass, action=%d", application.Action)
 				}
@@ -72,6 +85,11 @@ func (l *Library) ApplyScan(ctx context.Context, mediaID, jobID int64, source Sc
 			}); err != nil {
 				return fmt.Errorf("apply Scan entries failed, media_id=%d, %w", mediaID, err)
 			}
+		}
+
+		applied = stored
+		if !structural {
+			return nil
 		}
 
 		// Rebuild the physical browsing index and derive capacity from the same committed Positions;
@@ -90,7 +108,6 @@ func (l *Library) ApplyScan(ctx context.Context, mediaID, jobID int64, source Sc
 		if err := tx.Model(stored).Update("written_bytes", stored.WrittenBytes).Error; err != nil {
 			return fmt.Errorf("update scanned Media bytes failed, media_id=%d, %w", mediaID, err)
 		}
-		applied = stored
 		return nil
 	}); err != nil {
 		return nil, err
@@ -99,6 +116,9 @@ func (l *Library) ApplyScan(ctx context.Context, mediaID, jobID int64, source Sc
 }
 
 func applyScanAction(tx *gorm.DB, media *Media, checked *entity.PositionHealthDetail, application *ScanApplication) error {
+	if application.Detail != nil {
+		checked = application.Detail
+	}
 	if application.Action == ScanAdd {
 		entry := application.Entry
 		if err := validateScanEntry(media, entry); err != nil {
@@ -125,6 +145,12 @@ func applyScanAction(tx *gorm.DB, media *Media, checked *entity.PositionHealthDe
 	}
 	if err := validateScanApplication(media, stored, application); err != nil {
 		return err
+	}
+	// A changed copy whose observation the Library refuses, such as one that is no longer a regular
+	// file, has no content to take later: it is damaged instead of pending.
+	if observed := application.Detail.GetObserved(); observed != nil && validateScanEntry(media, observedEntry(stored.Path, observed)) != nil {
+		application.Health = entity.PositionHealth_POSITION_HEALTH_DAMAGED
+		checked = &entity.PositionHealthDetail{CheckedAtNs: checked.GetCheckedAtNs(), JobId: checked.GetJobId()}
 	}
 	updates := map[string]any{}
 	switch application.Action {
@@ -169,6 +195,13 @@ func applyScanAction(tx *gorm.DB, media *Media, checked *entity.PositionHealthDe
 	if application.Health != entity.PositionHealth_POSITION_HEALTH_UNSPECIFIED {
 		updates["health_status"], updates["health_detail"] = application.Health, checked
 	}
+	if application.Health == entity.PositionHealth_POSITION_HEALTH_UNSPECIFIED && (application.Action == ScanUpdate || application.Action == ScanMove) &&
+		PendingDifference(stored.HealthStatus) {
+		// An unchanged or moved copy has no difference left, whether or not the read returned its
+		// content, so a pending one is healthy again.
+		updates["health_status"] = entity.PositionHealth_POSITION_HEALTH_HEALTHY
+		updates["health_detail"] = &entity.PositionHealthDetail{CheckedAtNs: checked.GetCheckedAtNs(), JobId: checked.GetJobId()}
+	}
 	if len(updates) == 0 {
 		return nil
 	}
@@ -194,7 +227,8 @@ func loadScanPosition(tx *gorm.DB, mediaID, positionID int64) (*Position, error)
 	return stored, nil
 }
 
-// validateScanApplication checks the observed facts a change to a recorded copy would write.
+// validateScanApplication checks the observed facts a change to a recorded copy would write,
+// including what a pending changed copy keeps until it is resolved.
 func validateScanApplication(media *Media, stored *Position, application *ScanApplication) error {
 	switch application.Action {
 	case ScanReplace, ScanMove:
@@ -359,6 +393,16 @@ func validateScanEntry(media *Media, entry *entity.ScanEntry) error {
 		return fmt.Errorf("Scan entry is not a regular file, path=%q mode=%#o", entry.Path, entry.Mode)
 	}
 	return validateStorageMetadata(media.Profile.GetTape(), entry.Storage.GetMetadata(), entry.StoredSizeBytes, false)
+}
+
+// observedEntry is the Scan entry a pending changed copy's observation states at the copy's path.
+func observedEntry(path string, observed *entity.PositionObservation) *entity.ScanEntry {
+	entry := &entity.ScanEntry{Path: path, Signature: observed.GetSignature(), SizeBytes: observed.GetSizeBytes(), Mode: observed.GetMode(),
+		MtimeNs: observed.GetMtimeNs(), Storage: &entity.StoragePosition{Metadata: observed.GetStorage()}}
+	if observed != nil {
+		entry.StoredSizeBytes = observed.StoredSizeBytes
+	}
+	return entry
 }
 
 func positionFromScan(mediaID int64, checked *entity.PositionHealthDetail, entry *entity.ScanEntry) *Position {

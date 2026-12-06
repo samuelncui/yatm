@@ -51,9 +51,9 @@ func targetName(ctx context.Context, exe *executor.Executor, bundle *gorm.DB) st
 }
 
 func init() {
-	// A Media Scan's only operation from READY applies its result, and a failed apply keeps it.
+	// Every Scan, a Media Scan included, publishes or applies its result in its own attempt.
 	executor.RegisterJobType(entity.JobKind_JOB_KIND_SCAN, executor.JobFacts{
-		ReadyOperations: true, ManifestTable: "entries", ConfigRequired: true,
+		ManifestTable: "entries", ConfigRequired: true,
 		TargetName: targetName,
 	}, newRunner, registerService)
 }
@@ -106,13 +106,14 @@ func newRunner(ctx context.Context, exe *executor.Executor, job *executor.Job) (
 		return nil, err
 	}
 
-	// A new runner has no live stage of its own; an attached attempt observes one.
+	// A new runner has no live stage of its own; an attached attempt observes one. A Media Scan that
+	// applied what its early-stopped read found reports its result as its failed attempt left it.
 	phase := entity.JobPhase_JOB_PHASE_INDEXING
-	if job.CheckpointState() == entity.JobStatus_JOB_STATUS_READY {
-		phase = entity.JobPhase_JOB_PHASE_UNSPECIFIED
-	}
-	if job.Status == entity.JobStatus_JOB_STATUS_COMPLETED {
+	switch {
+	case job.Status == entity.JobStatus_JOB_STATUS_COMPLETED:
 		phase = entity.JobPhase_JOB_PHASE_COMPLETED
+	case job.CheckpointState() == entity.JobStatus_JOB_STATUS_COMPLETED:
+		phase = entity.JobPhase_JOB_PHASE_UNSPECIFIED
 	}
 	return &runner{
 		tracker: executor.NewTracker(),
@@ -148,16 +149,9 @@ func (r *runner) Index(ctx context.Context) (returnErr error) {
 		}
 	}
 
-	// A Media Scan waits for the user to apply its result; every other Scan has published it.
-	if config.Spec.GetTarget() != nil {
-		if err := r.exe.UpdateJobStatus(ctx, r.job.ID, entity.JobStatus_JOB_STATUS_PREPARING, entity.JobStatus_JOB_STATUS_READY); err != nil {
-			return err
-		}
-		r.setPhase(entity.JobPhase_JOB_PHASE_UNSPECIFIED)
-		return nil
-	}
-	// Metadata commits remain authoritative if the separate Job checkpoint fails.
-	if err := r.exe.UpdateJobStatus(ctx, r.job.ID, entity.JobStatus_JOB_STATUS_PREPARING, entity.JobStatus_JOB_STATUS_COMPLETED); err != nil {
+	// Metadata commits, and a Media Scan's applied result, remain authoritative if the separate Job
+	// checkpoint fails, and a cancellation that arrives after them no longer stops the Scan.
+	if err := r.exe.UpdateJobStatus(context.WithoutCancel(ctx), r.job.ID, entity.JobStatus_JOB_STATUS_PREPARING, entity.JobStatus_JOB_STATUS_COMPLETED); err != nil {
 		return err
 	}
 	r.setPhase(entity.JobPhase_JOB_PHASE_COMPLETED)

@@ -45,7 +45,7 @@ func BenchmarkScanVolumeInventoryRescan(b *testing.B) {
 				}
 				job := waitInputJob(b, exe, created.Job.Id)
 				completeTime += time.Since(started)
-				if job.Status != entity.JobStatus_JOB_STATUS_READY {
+				if job.Status != entity.JobStatus_JOB_STATUS_COMPLETED {
 					b.Fatalf("Scan failed: status=%s error=%s", job.Status, job.Error)
 				}
 

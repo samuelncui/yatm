@@ -90,20 +90,13 @@ func importDisc(t *testing.T, ctx context.Context, conn *cliConnection, root str
 	return listed.Media[0]
 }
 
-// scanMedium reads the medium in the device through the CLI and returns the Scan's id once its result is READY.
+// scanMedium reads the medium in the device through the CLI and returns the Scan's id once the Job has applied its result and completed.
 func scanMedium(t *testing.T, ctx context.Context, conn *cliConnection, device string) int64 {
 	t.Helper()
 	job := new(entity.CreateScanJobResponse)
 	cliResult(t, ctx, conn, job, "scan", "media", "--device", device)
-	waitCLIJob(t, ctx, conn, job.Job.Id, true)
+	waitCLIJob(t, ctx, conn, job.Job.Id, false)
 	return job.Job.Id
-}
-
-// applyScan applies a READY Media Scan's result with the given choice flags and waits for the Job to complete.
-func applyScan(t *testing.T, ctx context.Context, conn *cliConnection, id int64, choices ...string) {
-	t.Helper()
-	cliResult(t, ctx, conn, new(entity.ApplyScanJobResponse), append([]string{"scan", "apply", decimal(id)}, choices...)...)
-	waitCLIJob(t, ctx, conn, id, false)
 }
 
 func scanEntries(t *testing.T, ctx context.Context, conn *cliConnection, jobID int64) map[string]*entity.ScanEntry {
@@ -118,7 +111,7 @@ func scanEntries(t *testing.T, ctx context.Context, conn *cliConnection, jobID i
 	return entries
 }
 
-// requireDiscCopies checks the READY read of a Disc whose copies are all recorded and unchanged.
+// requireDiscCopies checks the read of a Disc whose copies are all recorded and unchanged.
 func requireDiscCopies(t *testing.T, ctx context.Context, conn *cliConnection, jobID int64, media *entity.Media, count int) {
 	t.Helper()
 	progress := new(entity.GetScanJobProgressResponse)
@@ -144,7 +137,7 @@ func requireDiscCopies(t *testing.T, ctx context.Context, conn *cliConnection, j
 func acceptDiscReading(t *testing.T, ctx context.Context, conn *cliConnection, root, device string, media *entity.Media, files map[string][]byte) {
 	t.Helper()
 
-	// The first read finds every file new to the Disc's record; applying publishes them as Positions.
+	// The first read finds every file new to the Disc's record; the Job publishes them as Positions when it applies its result.
 	scanID := scanMedium(t, ctx, conn, device)
 	inventory := scanEntries(t, ctx, conn, scanID)
 	require.Len(t, inventory, len(files))
@@ -160,13 +153,11 @@ func acceptDiscReading(t *testing.T, ctx context.Context, conn *cliConnection, r
 	require.EqualValues(t, len(files), first.AddedCount)
 	listed := new(entity.ListMediaPositionsResponse)
 	cliResult(t, ctx, conn, listed, "media", "positions", decimal(media.Id))
-	require.Empty(t, listed.Positions, "nothing reaches the Library before the apply")
-	applyScan(t, ctx, conn, scanID)
+	require.NotEmpty(t, listed.Positions, "the completed Scan applied its result")
 
-	// A second read reads every file again and reports the copies healthy once applied.
+	// A second read reads every file again and reports the copies healthy.
 	verifyID := scanMedium(t, ctx, conn, device)
 	requireDiscCopies(t, ctx, conn, verifyID, media, len(files))
-	applyScan(t, ctx, conn, verifyID)
 	for name, entry := range scanEntries(t, ctx, conn, verifyID) {
 		copies := new(entity.ListContentCopiesResponse)
 		cliResult(t, ctx, conn, copies, "files", "copies", "--signature", hex.EncodeToString(entry.Signature))
@@ -253,7 +244,7 @@ func TestDiscReadingWithStubScripts(t *testing.T) {
 	acceptDiscReading(t, ctx, conn, root, device, media, files)
 	require.Equal(t, "mount\numount\nmount\numount\nmount\numount\n", ran())
 
-	// A disc without a Library record is read like any other; applying adds it as a new Disc named after its identity.
+	// A disc without a Library record is read like any other; the Scan adds it as a new Disc named after its identity.
 	require.NoError(t, os.Remove(device))
 	require.NoError(t, os.Symlink(other, device))
 	otherID := scanMedium(t, ctx, conn, device)
@@ -263,10 +254,6 @@ func TestDiscReadingWithStubScripts(t *testing.T) {
 	require.Zero(t, progress.MediaId, "the disc has no Library record yet")
 	require.Equal(t, "2024-03-04-05-06-07-09", progress.MediaIdentity)
 	require.EqualValues(t, len(files), progress.AddedCount)
-	// A medium without a record offers no choice.
-	_, err = conn.run(ctx, "scan", "apply", decimal(otherID), "--changed", "take")
-	require.Error(t, err)
-	applyScan(t, ctx, conn, otherID)
 	added := new(entity.ListMediaResponse)
 	cliResult(t, ctx, conn, added, "media", "list", "--kind", "disc")
 	require.Len(t, added.Media, 2)

@@ -129,7 +129,7 @@ func TestScanMaintainedResultsMatchManifestAggregation(t *testing.T) {
 		require.NoError(t, os.Remove(filepath.Join(volume.Root, missing.Path)))
 		id, run := createVerifyJob(t, exe, volume)
 		run()
-		waitVerifyIdle(t, exe, id, entity.JobStatus_JOB_STATUS_READY)
+		waitVerifyIdle(t, exe, id, entity.JobStatus_JOB_STATUS_COMPLETED)
 		value, err := exe.GetJobRunner(ctx, id)
 		require.NoError(t, err)
 		r := value.(*runner)

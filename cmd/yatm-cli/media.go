@@ -26,9 +26,17 @@ type mediaGetCommand struct {
 type mediaPositionsCommand struct {
 	runtime   *runtime
 	Directory string     `long:"directory" description:"Immediate-child directory path"`
+	Health    []string   `long:"health" choice:"healthy" choice:"damaged" choice:"missing" choice:"unreadable" choice:"pending-changed" choice:"pending-vanished" description:"List only file copies with this health, in path order; repeatable; exclusive with --directory"`
 	Limit     *int64     `long:"limit" description:"Maximum results in this page"`
 	AfterPath *string    `long:"after-path" description:"Stable physical path cursor"`
 	Args      fileIDArgs `positional-args:"yes"`
+}
+
+type mediaResolveDifferencesCommand struct {
+	runtime  *runtime
+	Changed  string     `long:"changed" choice:"take-current" choice:"mark-damaged" description:"Pending changed copies: take the content the read found, or mark them damaged"`
+	Vanished string     `long:"vanished" choice:"remove" choice:"mark-missing" description:"Pending vanished copies: remove their records, or mark them missing"`
+	Args     fileIDArgs `positional-args:"yes"`
 }
 
 type mediaInspectTapeCommand struct {
@@ -80,6 +88,7 @@ func registerMediaCommands(root *flags.Command, commandRuntime *runtime) error {
 		commandSpec{name: "list", description: "List one page of Media", handler: &mediaListCommand{runtime: commandRuntime}},
 		commandSpec{name: "get", description: "Get Media by ID", handler: &mediaGetCommand{runtime: commandRuntime}},
 		commandSpec{name: "positions", description: "List physical Positions", handler: &mediaPositionsCommand{runtime: commandRuntime}},
+		commandSpec{name: "resolve-differences", description: "Resolve a Media's pending differences, one choice per kind", handler: &mediaResolveDifferencesCommand{runtime: commandRuntime}},
 		commandSpec{name: "rename", description: "Rename a Media in the Library", handler: &mediaRenameCommand{runtime: commandRuntime}},
 		commandSpec{name: "delete", description: "Delete Media and Position metadata", handler: &mediaDeleteCommand{runtime: commandRuntime}},
 	); err != nil {
@@ -177,6 +186,10 @@ func (c *mediaPositionsCommand) Execute(_ []string) error {
 	if err := validateLimit("Media Position limit", c.Limit); err != nil {
 		return err
 	}
+	health := positionHealths(c.Health)
+	if len(health) > 0 && c.Directory != "" {
+		return usageError(fmt.Errorf("--health lists file copies across the Media; it cannot be combined with --directory"))
+	}
 	ctx, cancel := c.runtime.context()
 	defer cancel()
 	reply, err := callRPC[entity.ListMediaPositionsRequest, entity.ListMediaPositionsResponse](
@@ -184,9 +197,53 @@ func (c *mediaPositionsCommand) Execute(_ []string) error {
 		c.runtime,
 		entity.MediaService_ListPositions_FullMethodName,
 		&entity.ListMediaPositionsRequest{
-			Id: c.Args.ID, Directory: c.Directory, Limit: c.Limit, AfterPath: c.AfterPath,
+			Id: c.Args.ID, Directory: c.Directory, Health: health, Limit: c.Limit, AfterPath: c.AfterPath,
 		},
 	)
+	if err != nil {
+		return err
+	}
+	return writeProto(c.runtime.stdout, reply)
+}
+
+// positionHealths maps --health values, which the flag parser restricts to its choices.
+func positionHealths(values []string) []entity.PositionHealth {
+	choices := map[string]entity.PositionHealth{
+		"healthy":          entity.PositionHealth_POSITION_HEALTH_HEALTHY,
+		"damaged":          entity.PositionHealth_POSITION_HEALTH_DAMAGED,
+		"missing":          entity.PositionHealth_POSITION_HEALTH_MISSING,
+		"unreadable":       entity.PositionHealth_POSITION_HEALTH_UNREADABLE,
+		"pending-changed":  entity.PositionHealth_POSITION_HEALTH_PENDING_CHANGED,
+		"pending-vanished": entity.PositionHealth_POSITION_HEALTH_PENDING_VANISHED,
+	}
+	result := make([]entity.PositionHealth, 0, len(values))
+	for _, value := range values {
+		result = append(result, choices[value])
+	}
+	return result
+}
+
+func (c *mediaResolveDifferencesCommand) Execute(_ []string) error {
+	if err := positiveID("Media ID", c.Args.ID); err != nil {
+		return err
+	}
+	if c.Changed == "" && c.Vanished == "" {
+		return usageError(fmt.Errorf("give --changed, --vanished or both; a kind without a choice stays pending"))
+	}
+	changed := map[string]entity.ScanContentChoice{
+		"take-current": entity.ScanContentChoice_SCAN_CONTENT_CHOICE_TAKE_CURRENT,
+		"mark-damaged": entity.ScanContentChoice_SCAN_CONTENT_CHOICE_MARK_DAMAGED,
+	}
+	vanished := map[string]entity.ScanVanishedChoice{
+		"remove":       entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_REMOVE,
+		"mark-missing": entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_MARK_MISSING,
+	}
+
+	// Each choice applies to every pending copy of its kind on this Media.
+	ctx, cancel := c.runtime.context()
+	defer cancel()
+	reply, err := callRPC[entity.ResolveDifferencesRequest, entity.ResolveDifferencesResponse](ctx, c.runtime, entity.MediaService_ResolveDifferences_FullMethodName,
+		&entity.ResolveDifferencesRequest{Id: c.Args.ID, Changed: changed[c.Changed], Vanished: vanished[c.Vanished]})
 	if err != nil {
 		return err
 	}

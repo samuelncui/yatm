@@ -520,11 +520,11 @@ class TarCases(PhysicalEvidence):
         self.capture_job(job)
 
     def scan(self, key="scan", items=None, timeout=7200):
-        # A Tape Media Scan always reads every file; it stops READY and changes the Library only when applied.
+        # A Tape Media Scan always reads every file; the same Job applies its result and completes.
         self.ensure_ready()
         job = self.created(key + "_job_id", "scan", "media", "--device", self.test.args.physical_device,
                            "--preview-policy", "none")
-        self.settled(job, "JOB_STATUS_READY", timeout=timeout)
+        self.settled(job, timeout=timeout)
         self.check_device_released()
         rows = self.page("scan", job)
         items = items or {**self.state["format_items"], **self.state["append_items"]}
@@ -534,8 +534,6 @@ class TarCases(PhysicalEvidence):
                     and int(row.get("checked_at_ns", 0)) > 0 for row in rows), "Scan has changed or unread findings")
         progress = self.test.one("job", "progress", job["id"])
         require(str(progress.get("media_id")) == self.state["media_id"], "Scan identified another Media")
-        self.test.cli("scan", "apply", job["id"])
-        self.settled(job, timeout=timeout)
         self.check_positions(self.export("library-" + key + ".jsonl"), items)
         self.capture_job(job)
 

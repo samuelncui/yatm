@@ -399,14 +399,13 @@ yatm-cli media inspect disc --device /dev/sr0
 
 Scan and Restore read a Disc through a configured Disc device. Load the disc and name only the
 device; the loaded disc's filesystem UUID selects the Disc. A Scan reads the disc as soon as it
-gets the device and waits in READY for you to apply its result; a disc without a Library record is
-added when you apply it. The UUID alone identifies a disc, so a relabeled disc is still its Disc. A
+gets the device and records its result when the read ends; a disc without a Library record is
+added then. The UUID alone identifies a disc, so a relabeled disc is still its Disc. A
 Restore fails before the mount script runs when the loaded disc is not one of its pending Discs or
 the drive is empty.
 
 ```shell
 yatm-cli scan media --device /dev/sr0
-yatm-cli scan apply JOB_ID
 yatm-cli restore run disc JOB_ID --device /dev/sr0
 ```
 

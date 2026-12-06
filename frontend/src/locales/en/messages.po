@@ -24,9 +24,6 @@ msgstr "{0} items/s"
 msgid "{0}/s"
 msgstr "{0}/s"
 
-msgid "{added, plural, one {Applying creates Media {identity} and records # file as its copy. It adds no Library files; use Add existing inventory to Library on the Media page for that.} other {Applying creates Media {identity} and records # files as its copies. It adds no Library files; use Add existing inventory to Library on the Media page for that.}}"
-msgstr "{added, plural, one {Applying creates Media {identity} and records # file as its copy. It adds no Library files; use Add existing inventory to Library on the Media page for that.} other {Applying creates Media {identity} and records # files as its copies. It adds no Library files; use Add existing inventory to Library on the Media page for that.}}"
-
 msgid "{alreadyOnMedia} already on this Media"
 msgstr "{alreadyOnMedia} already on this Media"
 
@@ -41,6 +38,9 @@ msgstr "{count, plural, one {# item added to the Archive list.} other {# items a
 
 msgid "{count, plural, one {# item added to the Restore list.} other {# items added to the Restore list.}}"
 msgstr "{count, plural, one {# item added to the Restore list.} other {# items added to the Restore list.}}"
+
+msgid "{count, plural, one {Resolved # pending difference} other {Resolved # pending differences}}"
+msgstr "{count, plural, one {Resolved # pending difference} other {Resolved # pending differences}}"
 
 msgid "{counter} Bytes"
 msgstr "{counter} Bytes"
@@ -133,6 +133,9 @@ msgstr "{mediaName} · {mediaKind}"
 msgid "{mediaName} · Properties"
 msgstr "{mediaName} · Properties"
 
+msgid "{mediaName} · Resolve differences"
+msgstr "{mediaName} · Resolve differences"
+
 msgid "{megabytes} MB"
 msgstr "{megabytes} MB"
 
@@ -160,6 +163,9 @@ msgstr "{name}: moved to Trash; Library update incomplete"
 
 msgid "{noteLength}/{maxNoteLength} · Leave empty to clear every note."
 msgstr "{noteLength}/{maxNoteLength} · Leave empty to clear every note."
+
+msgid "{pending, plural, one {# copy differs from its record and is pending a decision. Choose Resolve differences… for this Media on the Media page.} other {# copies differ from their records and are pending a decision. Choose Resolve differences… for this Media on the Media page.}}"
+msgstr "{pending, plural, one {# copy differs from its record and is pending a decision. Choose Resolve differences… for this Media on the Media page.} other {# copies differ from their records and are pending a decision. Choose Resolve differences… for this Media on the Media page.}}"
 
 msgid "{pending} pending"
 msgstr "{pending} pending"
@@ -226,6 +232,9 @@ msgstr "{unlinked} not linked"
 
 msgid "{unprocessedCount} not processed"
 msgstr "{unprocessedCount} not processed"
+
+msgid "{unread, plural, one {The read did not reach every file; # recorded copy keeps its record.} other {The read did not reach every file; # recorded copies keep their records.}}"
+msgstr "{unread, plural, one {The read did not reach every file; # recorded copy keeps its record.} other {The read did not reach every file; # recorded copies keep their records.}}"
 
 msgid "{updated} files updated"
 msgstr "{updated} files updated"
@@ -473,26 +482,11 @@ msgstr "Applicability: {applicability}"
 msgid "Applies to this browser only."
 msgstr "Applies to this browser only."
 
-msgid "Apply"
-msgstr "Apply"
-
 msgid "Apply current policy to all"
 msgstr "Apply current policy to all"
 
 msgid "Apply filters"
 msgstr "Apply filters"
-
-msgid "Apply result"
-msgstr "Apply result"
-
-msgid "Apply the Scan result"
-msgstr "Apply the Scan result"
-
-msgid "Applying adds the files this Scan found."
-msgstr "Applying adds the files this Scan found."
-
-msgid "Applying…"
-msgstr "Applying…"
 
 msgid "Approximate time for the current work stage. Later stages are excluded."
 msgstr "Approximate time for the current work stage. Later stages are excluded."
@@ -676,8 +670,11 @@ msgstr "changed"
 msgid "Changed"
 msgstr "Changed"
 
-msgid "Changed content ({changedCount})"
-msgstr "Changed content ({changedCount})"
+msgid "Changed content"
+msgstr "Changed content"
+
+msgid "Changed, pending"
+msgstr "Changed, pending"
 
 msgid "Changes not archived"
 msgstr "Changes not archived"
@@ -928,9 +925,6 @@ msgstr "Could not add this item to the Archive list"
 msgid "Could not add this item to the Restore list"
 msgstr "Could not add this item to the Restore list"
 
-msgid "Could not apply the result"
-msgstr "Could not apply the result"
-
 msgid "Could not browse directory"
 msgstr "Could not browse directory"
 
@@ -1067,8 +1061,8 @@ msgstr "Could not load the complete Location catalog"
 msgid "Could not load the last restore target. Choose a target."
 msgstr "Could not load the last restore target. Choose a target."
 
-msgid "Could not load the scanned Media"
-msgstr "Could not load the scanned Media"
+msgid "Could not load the pending differences"
+msgstr "Could not load the pending differences"
 
 msgid "Could not load this job"
 msgstr "Could not load this job"
@@ -1112,8 +1106,14 @@ msgstr "Could not read this directory"
 msgid "Could not refresh devices"
 msgstr "Could not refresh devices"
 
+msgid "Could not refresh Media"
+msgstr "Could not refresh Media"
+
 msgid "Could not resolve saved versions"
 msgstr "Could not resolve saved versions"
+
+msgid "Could not resolve the differences"
+msgstr "Could not resolve the differences"
 
 msgid "Could not resolve this selection"
 msgstr "Could not resolve this selection"
@@ -1731,8 +1731,11 @@ msgctxt "file action"
 msgid "Go up a directory"
 msgstr "Go up a directory"
 
-msgid "Gone from the Media ({vanishedCount})"
-msgstr "Gone from the Media ({vanishedCount})"
+msgid "Gone from the Media"
+msgstr "Gone from the Media"
+
+msgid "Gone, pending"
+msgstr "Gone, pending"
 
 msgid "Group changed. Find again before Keep or Merge."
 msgstr "Group changed. Find again before Keep or Merge."
@@ -1898,9 +1901,6 @@ msgstr "Keep failed"
 msgid "Keep failed: {keepDetail}"
 msgstr "Keep failed: {keepDetail}"
 
-msgid "Keep their records as they are"
-msgstr "Keep their records as they are"
-
 msgctxt "file action"
 msgid "Keep this"
 msgstr "Keep this"
@@ -1982,9 +1982,6 @@ msgstr "Library, Locations and original links imported. Global preferences were 
 msgid "Likely damage"
 msgstr "Likely damage"
 
-msgid "Likely damage: content changed while size and modification time did not ({likelyCount})"
-msgstr "Likely damage: content changed while size and modification time did not ({likelyCount})"
-
 msgid "Limit for planning one Tape's read order."
 msgstr "Limit for planning one Tape's read order."
 
@@ -1993,6 +1990,9 @@ msgstr "Link <0>{fileName}</0> to <1>{targetName}</1>? This replaces its origina
 
 msgid "Link original"
 msgstr "Link original"
+
+msgid "Load more"
+msgstr "Load more"
 
 msgctxt "file action"
 msgid "Load More"
@@ -2070,6 +2070,9 @@ msgstr "Loading Media…"
 
 msgid "Loading more Media…"
 msgstr "Loading more Media…"
+
+msgid "Loading pending differences…"
+msgstr "Loading pending differences…"
 
 msgid "Loading required Media…"
 msgstr "Loading required Media…"
@@ -2164,9 +2167,6 @@ msgstr "malformed response"
 
 msgid "Manifest batch (items)"
 msgstr "Manifest batch (items)"
-
-msgid "Mark them unreadable"
-msgstr "Mark them unreadable"
 
 msgid "Match unknown"
 msgstr "Match unknown"
@@ -2456,6 +2456,9 @@ msgstr "No new Files will be added."
 msgid "No other matching files on this page."
 msgstr "No other matching files on this page."
 
+msgid "No pending differences"
+msgstr "No pending differences"
+
 msgid "No preferred Locations. <0>Set a restore destination in Settings</0>."
 msgstr "No preferred Locations. <0>Set a restore destination in Settings</0>."
 
@@ -2522,9 +2525,6 @@ msgstr "Not processed"
 
 msgid "Not read"
 msgstr "Not read"
-
-msgid "Not read: the read did not reach them ({unreadCount})"
-msgstr "Not read: the read did not reach them ({unreadCount})"
 
 msgctxt "Device report"
 msgid "not ready"
@@ -2684,6 +2684,9 @@ msgstr "Path copied"
 msgctxt "Copy status"
 msgid "pending"
 msgstr "pending"
+
+msgid "Pending differences"
+msgstr "Pending differences"
 
 msgctxt "Device report"
 msgid "permission"
@@ -3121,6 +3124,12 @@ msgstr "Reset {label} to built-in"
 
 msgid "Reset to built-in"
 msgstr "Reset to built-in"
+
+msgid "Resolve"
+msgstr "Resolve"
+
+msgid "Resolve differences…"
+msgstr "Resolve differences…"
 
 msgid "Restore"
 msgstr "Restore"
@@ -3689,8 +3698,8 @@ msgstr "The original selection has no available reference."
 msgid "The read did not reach every file."
 msgstr "The read did not reach every file."
 
-msgid "The read did not reach every file. The result keeps what it read and can still be applied. The results list each entry it did not reach as Not read."
-msgstr "The read did not reach every file. The result keeps what it read and can still be applied. The results list each entry it did not reach as Not read."
+msgid "The read stopped before reaching every file. What it read was recorded to the Media {mediaName}."
+msgstr "The read stopped before reaching every file. What it read was recorded to the Media {mediaName}."
 
 msgid "The recorded density of the cartridges a new set applies to."
 msgstr "The recorded density of the cartridges a new set applies to."
@@ -3698,14 +3707,11 @@ msgstr "The recorded density of the cartridges a new set applies to."
 msgid "The result changed. Find again."
 msgstr "The result changed. Find again."
 
-msgid "The result is being applied, but the Job list could not refresh"
-msgstr "The result is being applied, but the Job list could not refresh"
+msgid "The result was recorded to the Media {mediaName}."
+msgstr "The result was recorded to the Media {mediaName}."
 
 msgid "The saved version record is removed. Archive copies and other versions are kept. A later Scan or Archive may establish this version again."
 msgstr "The saved version record is removed. Archive copies and other versions are kept. A later Scan or Archive may establish this version again."
-
-msgid "The scanned Media is missing from the Library."
-msgstr "The scanned Media is missing from the Library."
 
 msgid "The selected files are invalid. Return to Files and select them again."
 msgstr "The selected files are invalid. Return to Files and select them again."
@@ -3823,9 +3829,6 @@ msgstr "This Location is unavailable."
 
 msgid "This Location no longer exists."
 msgstr "This Location no longer exists."
-
-msgid "This Media cannot change in place: changed copies, likely damage included, are marked damaged and vanished copies missing, both keeping their records."
-msgstr "This Media cannot change in place: changed copies, likely damage included, are marked damaged and vanished copies missing, both keeping their records."
 
 msgid "This Media is not registered in the Library."
 msgstr "This Media is not registered in the Library."

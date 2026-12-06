@@ -2,12 +2,35 @@ syntax = "proto3";
 package yatm.v1;
 option go_package = "github.com/samuelncui/yatm/entity;entity";
 
+import "storage.proto";
+
 enum PositionHealth {
     POSITION_HEALTH_UNSPECIFIED = 0;
     POSITION_HEALTH_HEALTHY = 2;
     POSITION_HEALTH_DAMAGED = 3;
     POSITION_HEALTH_MISSING = 4;
     POSITION_HEALTH_UNREADABLE = 5;
+    // A pending difference on Media that can change in place: a read found other content. The copy
+    // keeps its record, and its health detail holds what the read found.
+    POSITION_HEALTH_PENDING_CHANGED = 6;
+    // A pending difference on Media that can change in place: a read found the file gone. The copy
+    // keeps its record.
+    POSITION_HEALTH_PENDING_VANISHED = 7;
+}
+
+// How resolving a pending changed copy treats it.
+enum ScanContentChoice {
+    SCAN_CONTENT_CHOICE_UNSPECIFIED = 0;
+    // The copy's record takes the content the read found.
+    SCAN_CONTENT_CHOICE_TAKE_CURRENT = 1;
+    SCAN_CONTENT_CHOICE_MARK_DAMAGED = 2;
+}
+
+// How resolving a pending vanished copy treats it.
+enum ScanVanishedChoice {
+    SCAN_VANISHED_CHOICE_UNSPECIFIED = 0;
+    SCAN_VANISHED_CHOICE_REMOVE = 1;
+    SCAN_VANISHED_CHOICE_MARK_MISSING = 2;
 }
 
 message Position {
@@ -41,4 +64,17 @@ message PositionHealthDetail {
     int64 checked_at_ns = 1;
     // The Job that did it.
     int64 job_id = 2;
+    // What the read found for a pending changed copy; absent otherwise.
+    PositionObservation observed = 3;
+}
+
+// The facts a read found for a copy, kept until its pending difference is resolved.
+message PositionObservation {
+    bytes signature = 1;
+    int64 size_bytes = 2;
+    uint32 mode = 3;
+    int64 mtime_ns = 4;
+    // Bytes the copy occupies on Media when YATM compressed it; absent when it is stored as is.
+    optional int64 stored_size_bytes = 5;
+    StorageMetadata storage = 6;
 }

@@ -12,16 +12,16 @@ out from under a concurrent reader or reruns runner initialization.
 
 The [public Job contract](../../entity/job.proto) exposes kind, priority, durable status, current phase, catalog revision, timestamps and an optional target name. The name comes from the Job's own parameters and the Library (a Scan's single Location, the Media it identified or else its device, a Calibration's device); Jobs are not searchable by Location or Media. The kind filter runs before snapshot paging; changefeed responses include departures so clients remove rows that no longer match. [Persistence](persistence.md) defines projection publication and recovery.
 
-Each Job kind registers its runner, public service and [facts](../../internal/executor/job_type.go) with the Executor, which asks the registered kind instead of switching on it: whether an operation started from `READY` returns there when it fails (its manifest completes at `READY`: Archive and Restore Media operations and a Media Scan's apply), its manifest table, whether its bundle always carries a config row, and how it names its target in listings. Archive and Restore select Media; Scan and Calibration always carry config and name a target (a Scan its single Location or Media, a Calibration its device). An unregistered kind has no facts, so a bundle of that kind is reported as invalid and no Job of it is created.
+Each Job kind registers its runner, public service and [facts](../../internal/executor/job_type.go) with the Executor, which asks the registered kind instead of switching on it: whether an operation started from `READY` returns there when it fails (its manifest completes at `READY`: Archive and Restore Media operations), its manifest table, whether its bundle always carries a config row, and how it names its target in listings. Archive and Restore select Media; Scan and Calibration always carry config and name a target (a Scan its single Location or Media, a Calibration its device). An unregistered kind has no facts, so a bundle of that kind is reported as invalid and no Job of it is created.
 
 **A state is the one durable lifecycle word a Job reports**, and it is the whole answer for a Job nobody is running:
 
 | State | Meaning | Allowed operations and retained facts |
 | --- | --- | --- |
 | PREPARING | The manifest is still being built | Background manifest construction or analysis; progress, logs, cancel |
-| READY | The manifest is complete and the remaining work waits for the operator to choose Media and start it, or a Media Scan's result, complete or incomplete, waits for the user to apply it | Choose Media and run the Media step, or apply a Media Scan's result; inspect results, cancel an active attempt |
+| READY | The manifest is complete and the remaining work waits for the operator to choose Media and start it | Choose Media and run the Media step; inspect results, cancel an active attempt |
 | COMPLETED | Every workflow item settled | Read results/logs or delete retained Job metadata |
-| FAILED | An admitted Scan read, Calibration or manifest-preparation attempt ended with an error or operator cancellation; the reason is the Job's error field, and an operator cancellation reads as `Cancelled by the operator` rather than as the internal context error | Read the reason and logs or delete retained Job metadata; create a new Job to perform the work again |
+| FAILED | An admitted Scan read, Calibration or manifest-preparation attempt ended with an error or operator cancellation, including a Media Scan whose early-stopped read was applied; the reason is the Job's error field, and an operator cancellation reads as `Cancelled by the operator` rather than as the internal context error | Read the reason and logs or delete retained Job metadata; create a new Job to perform the work again |
 
 **A phase is a live observation, not a second state.** Only an active attempt reports one; an idle Job reports `JOB_PHASE_UNSPECIFIED` even when its runner remains cached, and a restart never resumes a former phase. A running Job therefore reports its durable state plus a working phase, which is how a surface distinguishes "READY and executing its Media step" from "READY and waiting for the operator".
 
@@ -33,10 +33,10 @@ does not submit work. The operator explicitly submits it through the existing in
 estimation, validation and confirmation steps, which read current inputs rather than reusing an
 old estimate or approval. Only that submission creates a new Job ID, manifest, progress, error
 and log. Keep the old Job and its results intact; never reset its state machine or copy its
-completed-item checkpoints into the new Job. Archive and Restore Media failure handling, and a
-failed Media Scan apply, remain local to that operation; they do not recreate or restart the Job.
+completed-item checkpoints into the new Job. Archive and Restore Media failure handling remains
+local to that operation; it does not recreate or restart the Job.
 
-Failures before attempt admission leave the existing Job state unchanged. Admitted Scan reads, Calibration or Index errors and operator cancellation settle as `FAILED`. Only an admitted Archive or Restore Media operation or a Media Scan's apply ending in an error or operator cancellation, including while `QUEUED`, returns the Job to its pre-operation `READY` state. It retains the prepared manifest, failure reason and latest attempt timing. Successful per-file and Media checkpoints remain processed; the operator may load Media again for the remaining work, and a Media Scan's result, which its rolled-back apply left unchanged, can be applied again. A retained manifest alone never enables a `FAILED` Job's Media action.
+Failures before attempt admission leave the existing Job state unchanged. Admitted Scan reads, Calibration or Index errors and operator cancellation settle as `FAILED`. Only an admitted Archive or Restore Media operation ending in an error or operator cancellation, including while `QUEUED`, returns the Job to its pre-operation `READY` state. It retains the prepared manifest, failure reason and latest attempt timing. Successful per-file and Media checkpoints remain processed; the operator may load Media again for the remaining work. A retained manifest alone never enables a `FAILED` Job's Media action.
 
 Process restart never retries or restarts a Job, revives terminal `FAILED` work, resumes a former live phase, or recreates a queued attempt. An Archive/Restore Job returned to `READY` after a Media error or cancellation still requires an explicit Media operation.
 
@@ -272,10 +272,10 @@ Default Restore candidates are healthy and are still validated during transfer; 
 1. Freeze source bindings into the Job bundle. Location selections keep the registered root and bounded selected scopes; a Media Scan keeps its device and, once it identifies the medium, what it identified.
 2. Enumerate real entries in ordered, bounded pages into the existing `entries` manifest. Logical selections expand once across all Locations and skip Files without an original association, as Archive does; physical and logical overlaps share the `(location_id, path)` key. All selected sources finish preparation before content processing or Library publication begins. Location selections prune Ignore, including an explicitly named path; administrator authorization is never bypassed. Media inventory requires fresh physical enumeration, listing the mounted LTFS filesystem ([LTFS reads](tape.md#ltfs-reads)) or complete tar members as appropriate; old Positions cannot stand in for it. Enumeration reports discovered files and bytes but keeps the total explicitly unknown until its manifest is frozen.
 3. Acquire content facts under the signature policy below, compare the complete observation, and optionally generate Preview assets in this same pipeline. Preview reaches a row once this attempt has saved the content facts of that row and of every lower manifest row the read covers, so it overlaps reading; a sequential or planned read order releases rows only when the read ends. Preview never reaches the rows the comparison adds, such as the unread entries of an incomplete listing, so its skipped count does not depend on timing. The phase names reading while it runs and `GENERATING_PREVIEWS` once Preview is the only remaining work. A Preview error fails the scope only after reading finishes. A failed read stops Preview before the comparison; cancellation stops Preview before the scope returns.
-4. Finalize the physical Media session where applicable, forwarding the read/stop cause. A Tape Scan then loads the extents of the Index LTFS captured at unmount into its result ([LTFS reads](tape.md#ltfs-reads)) before it reaches `READY`. Location publication uses the observations already produced by enumeration and content reads; it does not run a second filesystem pass to prove that the source stayed unchanged.
-5. Publish a Location Scan's result policy in metadata-only Library batches of at most 1,000 observations, each its own transaction, and record each committed batch's Files and signatures in the Job independently; a Media Scan instead waits in `READY` for the user to apply its result. Keep detailed results in the paged `entries` table; range descriptions come from the specification and current attempt.
+4. Finalize the physical Media session where applicable, forwarding the read/stop cause. A Tape Scan then loads the extents of the Index LTFS captured at unmount into its result ([LTFS reads](tape.md#ltfs-reads)) before it applies it. Location publication uses the observations already produced by enumeration and content reads; it does not run a second filesystem pass to prove that the source stayed unchanged.
+5. Publish a Location Scan's result policy in metadata-only Library batches of at most 1,000 observations, each its own transaction, and record each committed batch's Files and signatures in the Job independently; a Media Scan instead applies its result to the Media's copies ([Media Scans](#media-scans)). Keep detailed results in the paged `entries` table; range descriptions come from the specification and current attempt.
 
-A failed or cancelled Scan read is terminal at every stage; only a Media Scan's apply returns to `READY`.
+A failed or cancelled Scan read is terminal at every stage; a Media Scan applies what it read before it fails ([below](#media-scans)).
 It keeps its observed manifest, processed counters and already published results for inspection;
 they never enable another run of that Job. The operator creates a new Scan. A failed Scan does
 not assert a frozen total without durable evidence that enumeration finished. Preparation failure
@@ -329,42 +329,61 @@ mtime alone never make a change:
 
 Moves pair vanished copies in path order with the first added entry of their signature in path
 order, so each copy moves at most once and the rest stay added or vanished. Preview and a Volume's
-signature cache are written during the read; the Library is not. The Job then waits in `READY` with
-its result, which survives a restart: leaving it unapplied discards nothing, and deleting the Job
-removes it.
+signature cache are written during the read.
 
-`Apply` is the only operation a Media Scan starts from `READY`. For a recorded medium it first checks
-each entry against the Library, replaying the transaction's two passes (changes to recorded copies,
-then additions) in order: the copy it concerns exists, its observed facts are valid, and a moved or
-added path is not held by another copy once the earlier moves and removals have taken effect. An
-entry that fails is set aside, so a path another copy holds does not fail the apply; each is
-listed in the Job log with its path and reason, and the final log line counts them. The rest apply
-in one Library transaction and the Job completes, even when every entry was set aside. A failure
-inside the transaction, or a cancelled apply, rolls back and returns the Job to `READY` with its
-result. Apply does not check whether the medium or its record changed since the read: applying an
-older result after a newer one is an operator error the supported model does not handle.
-A medium without a record is created with every readable file as a healthy copy; its publication commits in batches, a failure keeps the committed batches, and applying again continues after the copies the new record holds and is
-named after the medium's identification script's suggested name (`ScanMedia.name`, which the Job shows as its target name before the apply), else its kind's default (a Tape's barcode; a Disc's or Volume's identity); a Tape's record keeps the key it was read with. No choice applies. For a recorded medium its capabilities decide what
-applying does:
+When the read ends and Session Finalize confirms the medium, the same attempt, still holding the
+device, [applies](../../internal/executor/scan/apply.go) the result to the Media's copies; it never
+creates Library Files. There is no apply step and no `READY` state. For a recorded medium it first
+checks each entry against the Library, replaying the transaction's two passes (changes to recorded
+copies, then additions) in order: the copy it concerns exists, its observed facts are valid, and a
+moved or added path is not held by another copy once the earlier moves and removals have taken
+effect. An entry that fails is set aside; each is listed in the Job log with its path and reason,
+and the final log line counts them. The rest apply in one Library transaction, on a context the
+operator's cancellation does not interrupt. A medium without a record is created with every
+readable file as a healthy copy, unless a read that stopped early found no new file; its publication commits in batches, and a failure keeps the
+committed batches, so a later Scan of the same medium compares with the copies the new record
+holds. The record is named after the medium's identification script's suggested name
+(`ScanMedia.name`, which the Job shows as its target name), else its kind's default (a Tape's
+barcode; a Disc's or Volume's identity); a Tape's record keeps the key it was read with. For a
+recorded medium its capabilities decide what applying does:
 
-| Class | Media that cannot change in place: Tape, Disc | Media that can: Volume, by the user's choice |
+| Class | Media that cannot change in place: Tape, Disc | Media that can: Volume |
 | --- | --- | --- |
 | Added | A new healthy copy | A new healthy copy |
 | Unchanged | Records the observed mode and mtime, healthy when read; a copy recorded without content records what the read found | The same |
-| Changed, and likely damage chosen separately | Damaged, keeping its record | Take the current content as a new healthy copy, or mark it damaged and keep the record |
+| Changed: likely damage | Damaged, keeping its record | Damaged, keeping its record |
+| Changed: another size or mtime | Damaged, keeping its record | A pending difference that keeps its record and placement, with what the read found in its health detail |
 | Unreadable | Unreadable, keeping its record | The same |
-| Gone | Missing, keeping its record | Remove the record, or mark it missing and keep it |
+| Gone | Missing, keeping its record | A pending difference that keeps its record |
 | Moved | Takes its new path and placement, healthy when read | The same |
-| Unread, after an incomplete read | Kept as it was, or marked unreadable, by the user's choice | The same |
+| Unread, after an incomplete read | Kept as it was | The same |
 
-`ApplyScanJobRequest` carries one choice per kind: `changed`, `likely_damaged`, `vanished` and
-`unread`. Each of the first three kinds the result holds on a recorded Media that can change in
-place requires its choice; unread copies require theirs on every recorded medium. Every other
-choice is refused. A copy whose content came from a cache entry, or that
-the read could not compare, keeps its health. A copy marked damaged, missing or unreadable keeps its
-whole record, placement included; an unchanged copy takes the placement the read observed, except
-that an LTFS Scan without a captured Index observes no extents, so the copy keeps the extents its record holds. The Job
-log records the choices.
+A copy whose content came from a cache entry, or that the read could not compare, keeps its
+health, except that a pending difference found unchanged or moved is cleared. A changed copy whose
+observation the Library refuses, such as one that is no longer a regular file, has no content to
+take and is marked damaged instead of pending. A copy marked damaged, missing or unreadable, and a pending difference, keeps its whole
+record, placement included; an unchanged copy takes the placement the read observed, except that
+an LTFS Scan without a captured Index observes no extents, so the copy keeps the extents its record
+holds. A recorded signature is never replaced by bytes a read found until the user takes a pending
+difference's current content.
+
+A pending difference waits on its copy: `POSITION_HEALTH_PENDING_CHANGED` with a
+`PositionObservation` of the read's signature, size, mode, mtime, stored size and storage in its
+health detail, or `POSITION_HEALTH_PENDING_VANISHED`. It is neither a Restore candidate nor counted
+toward a [Target Media count](#target-media-count). A later Scan classifies every Volume copy by
+what it finds, whatever its health: a copy found unchanged or moved clears a pending difference, read or answered from a signature cache entry, a still-changed one
+refreshes what was found, and a copy resolved as damaged or missing that is still changed in size or
+modification time, or still gone, becomes a pending difference again, which is how a user takes an
+edit an earlier Scan marked damaged.
+`MediaService.ListPositions` with `health` lists a Media's copies by health in path order, and
+`MediaService.ResolveDifferences` resolves a Media's pending differences with one choice per kind:
+`changed` takes the current content as a healthy copy or marks the copies damaged, and `vanished`
+removes their records or marks them missing. An unspecified choice leaves that kind pending, and a
+request needs at least one. A Media without pending copies of the chosen kinds changes nothing;
+marking copies damaged or missing changes only their health, while taking current content or
+removing records also rebuilds the Media's directory index, version coverage and written bytes. The
+resolution applies in one Library transaction through the same
+Scan application and keeps the check time and Job of the read that found each difference.
 
 Original enrichment and publication query only manifest paths in bounded batches. Explicit physical
 ranges establish absence; logical selections and an empty manifest never imply whole-Location
@@ -390,11 +409,11 @@ Indexing resolves and stores each selected native source path once; the content 
 | REPORT_ONLY | Retain results without admitting Files or replacing inventory; requested derivative assets may be generated |
 | PUBLISH_ORIGINALS | Publish the observations produced for each selected Location range; a failure other than one file's read stops later Locations |
 
-A Media Scan has no result policy; its result is applied. Applying stores the
+A Media Scan has no result policy; it applies its result. Applying stores the
 [stored size](library.md#archive-inventory) the read observed for every copy it adds, moves or keeps
 with unchanged content, or none for a copy stored as is, and permits unsigned content. A genuinely
-empty observed range can remove original references, or, applied as the user's edits, inventory
-Positions, never File organization or saved history. Location publication covers the manifest observations directly; it does not omit entries
+empty observed range can remove original references, or, through a resolved pending difference,
+inventory Positions, never File organization or saved history. Location publication covers the manifest observations directly; it does not omit entries
 because a later `stat` differs.
 
 An original file that cannot be read, because it is missing, denied or returns an I/O error from
@@ -417,12 +436,12 @@ source is resolved or an error of the signature entry read while the Media is li
 that finding as the health of a recorded copy, which keeps its prior facts, and adds no copy for a
 new path; an Archive's companion Scan reports a failed read as changed: the read returned no content
 equal to what the Job knew. `ENODEV`, `ENXIO`, an unavailable read session, an uncertain Tape command,
-lost Tape ownership and a busy drive remain device errors that stop the read: a Media Scan keeps
+lost Tape ownership and a busy drive remain device errors that stop the read: a Media Scan applies
 what it read as an incomplete result (below), and an original-file Scan
 stops the scope. A content endpoint (tar) member whose read fails in a way that is not settled for
 its member also stops a Media Scan's read, because its Session cannot serve a later member: the
 member keeps its own `UNREADABLE` finding, the members the read never started stay unread, and
-the Scan keeps what it read as an incomplete result like any other device stop, whether or not a
+the Scan applies what it read as an incomplete result like any other device stop, whether or not a
 later member was queued. A Media listing follows the same rule: an I/O error on one directory it opens or
 lists, or on a child it cannot stat, with the device still present, is that entry's own failure.
 The listing logs the path and the error, skips the directory with everything below it or the child,
@@ -450,10 +469,11 @@ a raw tar read observes a lost drive as a failed Tape command. A failed check fa
 Finalize, which withholds the result, including the per-file findings of that read, and fails the
 Job. The I/O failure limit stops a read early but leaves this check to Finalize.
 
-A Media Scan whose read a device error, an unsettled endpoint member failure or the read failure limit stopped still compares what it
-read, as a complete read would, and finalizes its Session with the stop cause. When Finalize
-confirms the medium, the Scan waits in `READY` with an incomplete result, and the stop cause is in
-the Job log. The files and recorded copies the read did not reach are unread: they have no change
+A Media Scan whose read a device error, an unsettled endpoint member failure, the read failure limit,
+an operator cancellation or server shutdown stopped still compares what it read, as a complete read
+would, and finalizes its Session with the stop cause. When Finalize confirms the medium, the Scan
+applies that incomplete result, records its checkpoint as `COMPLETED` and then fails with the stop
+cause as its error, so the Job is `FAILED` while what it read is recorded. The files and recorded copies the read did not reach are unread: they have no change
 and no finding. When the listing itself stopped, or skipped an entry, a recorded copy it did not list is unread, not
 gone, and a file it listed but did not read is unread too. A listing skips an entry it cannot read
 because of an I/O error and continues; it stops on a device error, on an error that is not an I/O
@@ -463,18 +483,18 @@ including the one at which the listing stopped, is an unread entry of the result
 error as its detail, whether or not the medium has a record, so the result is incomplete when the
 listing skipped or stopped at any entry or a recorded copy was left unread. A listing that stops without a skipped entry of its own, at a file that already has its row or inside the Backend's walker, adds an unread entry at the listing root `.` with the stop's error as its detail. The skipped entries have
 no record, so `unread_count` can be 0 while the result is incomplete. `GetScanJobProgressResponse` reports
-`incomplete` and `unread_count`, the recorded copies among the unread entries, once the Scan has reached its result. Applying an incomplete result
-of a recorded medium needs the `unread` choice: keep leaves those copies as they were, and mark
-unreadable records an unreadable check for each of them, keeping their records. A result whose
-only unread entries are skipped ones, or files without a record, needs no choice and applies as it is. An unread file
-the medium's record does not hold is never added, also when applying creates the record.
-Cancellation, a failed Finalize and every other error still fail the Scan with no result to apply.
+`incomplete` and `unread_count`, the recorded copies among the unread entries, once the Scan has applied its result. The copies the read
+did not reach keep their records and health. An unread file the medium's record does not hold is
+never added, also when applying creates the record. A Preview failure, or a stop while Preview
+finishes, comes after a complete comparison, so the result is applied the same way before it fails
+the Scan. A failed Finalize, a directory that cannot be listed for a reason other than an I/O error,
+a failed comparison and every other error fail the Scan without applying anything.
 
 Tar inventory can omit the incomplete last member of a filemark-terminated capacity/EW archive
 while retaining complete later Tape files. This framing support is not an interrupted-write recovery workflow. A
-complete inventory can therefore report its old Position vanished. Cancellation, Session
-finalization failure and a read failure other than a stop that keeps the incomplete result leave no result to apply,
-preserving the Library. Unread files receive no
+complete inventory can therefore report its old Position vanished. Session finalization failure
+and a read failure other than a stop that keeps the incomplete result apply nothing, preserving the
+Library. Unread files receive no
 invented finding; raw command uncertainty or lost access ownership stops the read without changing
 per-file findings. Whole-Media unavailability is not per-file corruption. Library and Job commits remain separate, with errors
 reported directly.
@@ -497,11 +517,11 @@ Scan uses the same append-only `jobs/<id>/job.log` and public log reader as Arch
 The Location walker reads at most 256 directory entries per call and rejects traversal beyond 256 directory levels; its recursive implementation can therefore retain at most one open directory handle per allowed level. Manifest traversal, matching and publication use 256-row ordered pages. Public Scan result queries return at most 1,000 rows per request. These are structural bounds, not a fixed RSS guarantee: the per-Job SQLite manifest and its journal still scale with the number of observed entries, while callers must replace result windows rather than retain the whole manifest.
 
 Media Scan findings distinguish match, likely damage, missing, unreadable and content not compared.
-A per-file issue permits continued reading (EIO included, on every Media kind); a device error
-stops the read with an incomplete result, and cancellation fails it. Session finalization failure
-withholds the result. A recorded signature
-is never replaced by damaged bytes unless the user takes a Volume copy's current content. A Media
-Scan reads its device as soon as it holds it; a result waiting in `READY` holds no Media lease.
+A per-file issue permits continued reading (EIO included, on every Media kind); a device error or a
+cancellation stops the read with an incomplete result that is applied before the Job fails. Session
+finalization failure withholds the result. A recorded signature is never replaced by damaged bytes
+unless the user takes a pending difference's current content. A Media Scan reads its device as soon
+as it holds it and releases it after applying its result.
 Sequential sources do not support Preview or implicit Restore/staging.
 
 Location analysis is the original-publication configuration of Scan, and integrity checking is a

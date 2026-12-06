@@ -101,15 +101,15 @@ func seedJobs(ctx context.Context, exe *executor.Executor, volume *seededVolume)
 		return err
 	}
 
-	// A Media Scan's result waits, inspectable, for the user to apply it. It is the Volume's last
-	// Scan, so applying it still matches the Library.
+	// The Volume's last Media Scan finds the same drift again, leaving its pending differences for
+	// the user to resolve.
 	scan, err := scanjob.Create(ctx, exe, &entity.CreateScanJobRequest{
 		Priority: 10, Spec: &entity.ScanJobSpec{Target: &entity.ReadMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Device: volume.device}},
 	})
 	if err != nil {
 		return fmt.Errorf("create Demo Scan Job failed, %w", err)
 	}
-	return waitForStatus(ctx, exe, scan.Job.Id, entity.JobStatus_JOB_STATUS_READY)
+	return waitForStatus(ctx, exe, scan.Job.Id, entity.JobStatus_JOB_STATUS_COMPLETED)
 }
 
 func waitForStatus(ctx context.Context, exe *executor.Executor, id int64, status entity.JobStatus) error {

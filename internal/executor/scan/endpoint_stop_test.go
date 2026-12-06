@@ -98,12 +98,12 @@ func runEndpointScanWith(t *testing.T, change func(map[string]*scanEndpointSourc
 	return rows, session, err
 }
 
-func TestMediaScanKeepsItsResultWhenAMemberFailureEndsTheRead(t *testing.T) {
+func TestMediaScanAppliesWhatItReadWhenAMemberFailureEndsTheRead(t *testing.T) {
 	// A content endpoint failure that is not settled for its member ends the read, as a tar
-	// Session that cannot serve a later member does. The Scan keeps what it read: the failing
-	// member has its own finding, and the members ACP never started stay unread.
+	// Session that cannot serve a later member does. The Scan applies what it read and fails: the
+	// failing member has its own finding, and the members ACP never started stay unread.
 	rows, finalized, err := runEndpointScan(t, "b")
-	require.NoError(t, err)
+	require.ErrorIs(t, err, mediapkg.ErrReadUnavailable)
 	require.True(t, finalized, "the Session still confirms the medium before the result counts")
 	require.Equal(t, entity.ScanFinding_SCAN_FINDING_MATCH, rows["a"].MatchedFinding)
 	require.Equal(t, entity.ScanFinding_SCAN_FINDING_UNREADABLE, rows["b"].MatchedFinding)
@@ -112,10 +112,10 @@ func TestMediaScanKeepsItsResultWhenAMemberFailureEndsTheRead(t *testing.T) {
 	require.True(t, rows["c"].ObservedUnread)
 }
 
-func TestMediaScanKeepsItsResultWhenTheLastMemberFailureEndsTheRead(t *testing.T) {
-	// With no member left behind the failure still ends the read, and the result is kept.
+func TestMediaScanAppliesWhatItReadWhenTheLastMemberFailureEndsTheRead(t *testing.T) {
+	// With no member left behind the failure still ends the read, and the result is applied.
 	rows, finalized, err := runEndpointScan(t, "c")
-	require.NoError(t, err)
+	require.ErrorIs(t, err, mediapkg.ErrReadUnavailable)
 	require.True(t, finalized)
 	require.Equal(t, entity.ScanFinding_SCAN_FINDING_MATCH, rows["a"].MatchedFinding)
 	require.Equal(t, entity.ScanFinding_SCAN_FINDING_MATCH, rows["b"].MatchedFinding)

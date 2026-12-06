@@ -31,7 +31,7 @@ export function lastScan(spec: ScanJobSpec): LastScan {
   };
 }
 
-/** A Location or Library Scan reports or publishes originals; a Media Scan's result is applied later. */
+/** A Location or Library Scan reports or publishes originals; a Media Scan records its result to the Media. */
 export function resultForSource(kind: string, result?: ScanResultPolicy) {
   if (kind === "device" || kind === "media") return ScanResultPolicy.UNSPECIFIED;
   if (result === ScanResultPolicy.REPORT_ONLY) return result;

@@ -165,7 +165,7 @@ func TestVolumeArchiveRestoreScan(t *testing.T) {
 		require.Equal(t, expectedSum[:], entry.SHA256)
 	}
 
-	// Create one added, changed, and removed physical fact, then apply the default cached Scan through gRPC.
+	// Create one added, changed, and removed physical fact, then run the default cached Scan through gRPC.
 	changedPath := filepath.Join(fixture.volumeRoot, filepath.FromSlash(items["dataset/changed.txt"].File.MediaPath))
 	removedPath := filepath.Join(fixture.volumeRoot, filepath.FromSlash(items["dataset/removed.txt"].File.MediaPath))
 	changedContent := []byte("changed-content")
@@ -191,10 +191,20 @@ func TestVolumeArchiveRestoreScan(t *testing.T) {
 	require.Equal(t, int64(1), cachedProgress.AddedCount)
 	require.Equal(t, int64(1), cachedProgress.ChangedCount)
 	require.Equal(t, int64(1), cachedProgress.RemovedCount)
-	// The Library keeps its record until the apply: the Volume's changed content and vanished copy are taken then.
-	applyVolumeScan(t, ctx, fixture, &entity.ApplyScanJobRequest{
-		Id: cachedID, Changed: entity.ScanContentChoice_SCAN_CONTENT_CHOICE_TAKE_CURRENT, Vanished: entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_REMOVE,
+	// The completed Scan left the Volume's changed content and vanished copy pending, each with its record kept.
+	pendingChanged := listVolumePositions(t, ctx, fixture, media.Id, entity.PositionHealth_POSITION_HEALTH_PENDING_CHANGED)
+	require.Len(t, pendingChanged, 1)
+	require.Equal(t, items["dataset/changed.txt"].File.MediaPath, pendingChanged[0].Path)
+	pendingVanished := listVolumePositions(t, ctx, fixture, media.Id, entity.PositionHealth_POSITION_HEALTH_PENDING_VANISHED)
+	require.Len(t, pendingVanished, 1)
+	require.Equal(t, items["dataset/removed.txt"].File.MediaPath, pendingVanished[0].Path)
+	resolved, err := fixture.media.ResolveDifferences(ctx, &entity.ResolveDifferencesRequest{
+		Id: media.Id, Changed: entity.ScanContentChoice_SCAN_CONTENT_CHOICE_TAKE_CURRENT, Vanished: entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_REMOVE,
 	})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, resolved.PositionCount)
+	require.Empty(t, listVolumePositions(t, ctx, fixture, media.Id,
+		entity.PositionHealth_POSITION_HEALTH_PENDING_CHANGED, entity.PositionHealth_POSITION_HEALTH_PENDING_VANISHED))
 	require.FileExists(t, addedPath)
 	require.FileExists(t, changedPath)
 	require.NoFileExists(t, removedPath)
@@ -224,14 +234,24 @@ func TestVolumeArchiveRestoreScan(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, forcedHash[:], changedHash)
 	require.Equal(t, entity.ScanFinding_SCAN_FINDING_MISMATCH, changedEntry.Finding, "same size and mtime with other content is likely damage")
-	// Taking the current content keeps the manual copy's record in step with the bytes on the Volume.
-	applyVolumeScan(t, ctx, fixture, &entity.ApplyScanJobRequest{Id: forcedID, LikelyDamaged: entity.ScanContentChoice_SCAN_CONTENT_CHOICE_TAKE_CURRENT})
+	// Other content behind equal size and mtime is damage: the Scan marked the copy damaged and kept its record.
+	damagedCopies := listVolumePositions(t, ctx, fixture, media.Id, entity.PositionHealth_POSITION_HEALTH_DAMAGED)
+	require.Len(t, damagedCopies, 1)
+	require.Equal(t, "manual/added.txt", damagedCopies[0].Path)
+
+	// Restoring the original bytes under the same mtime lets the next forced read find the copy unchanged and healthy again.
+	require.NoError(t, os.WriteFile(addedPath, addedContent, addedInfo.Mode()))
+	require.NoError(t, os.Chmod(addedPath, addedInfo.Mode()))
+	require.NoError(t, os.Chtimes(addedPath, addedInfo.ModTime(), addedInfo.ModTime()))
+	repairID, _ := createVolumeScan(t, ctx, fixture, true)
+	require.Empty(t, listVolumePositions(t, ctx, fixture, media.Id, entity.PositionHealth_POSITION_HEALTH_DAMAGED))
 	manualPositions, err := fixture.media.ListPositions(ctx, &entity.ListMediaPositionsRequest{
 		Id: media.Id, Directory: "manual/",
 	})
 	require.NoError(t, err)
 	require.Len(t, manualPositions.Positions, 1)
-	require.Equal(t, forcedHash[:], manualPositions.Positions[0].Sha256)
+	addedHash := sha256.Sum256(addedContent)
+	require.Equal(t, addedHash[:], manualPositions.Positions[0].Sha256)
 	// Unknown inventory becomes an independently organized saved File only through explicit admission.
 	// The archive copy and the later manual addition are both still unadmitted records on this Media.
 	preview := new(entity.ImportPositionsResponse)
@@ -266,11 +286,10 @@ func TestVolumeArchiveRestoreScan(t *testing.T) {
 	require.FileExists(t, addedPath)
 	require.NoFileExists(t, removedPath)
 
-	// A Media Scan of the Volume without a record creates the record when its result is applied: no
-	// choice is offered, every file is added.
+	// A Media Scan of the Volume without a record creates the record when it applies its result:
+	// every file is added.
 	rebuildID, rebuildEntries := createVolumeScan(t, ctx, fixture, false)
 	require.Len(t, rebuildEntries, 2)
-	applyVolumeScan(t, ctx, fixture, &entity.ApplyScanJobRequest{Id: rebuildID})
 	recreated, err := fixture.lib.GetMediaByIdentity(ctx, entity.MediaKind_MEDIA_KIND_VOLUME, media.Identity)
 	require.NoError(t, err)
 	require.NotNil(t, recreated)
@@ -279,7 +298,7 @@ func TestVolumeArchiveRestoreScan(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rebuilt, 2)
 
-	_, err = fixture.job.Delete(ctx, &entity.DeleteJobsRequest{Ids: []int64{archiveID, restoreID, cachedID, forcedID, rebuildID}})
+	_, err = fixture.job.Delete(ctx, &entity.DeleteJobsRequest{Ids: []int64{archiveID, restoreID, cachedID, forcedID, repairID, rebuildID}})
 	require.NoError(t, err)
 	jobs, err := fixture.job.List(ctx, &entity.ListJobsRequest{Filter: &entity.JobFilter{}})
 	require.NoError(t, err)
@@ -331,8 +350,8 @@ func newVolumeE2EFixture(t *testing.T, ctx context.Context) *volumeE2EFixture {
 	}
 }
 
-// createVolumeScan reads the Volume on the fixture's disk and returns the READY Scan's result;
-// nothing reaches the Library until applyVolumeScan runs.
+// createVolumeScan reads the Volume on the fixture's disk, waits for the Scan to apply its result
+// and complete, and returns the Scan's entries.
 func createVolumeScan(
 	t *testing.T,
 	ctx context.Context,
@@ -341,7 +360,6 @@ func createVolumeScan(
 ) (int64, []*entity.ScanEntry) {
 	t.Helper()
 
-	// The result waits for the explicit apply, so the Job stops idle in READY.
 	policy := entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FILL_MISSING
 	if forceRehash {
 		policy = entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ
@@ -350,7 +368,7 @@ func createVolumeScan(
 		Spec: &entity.ScanJobSpec{Target: &entity.ReadMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Device: fixture.device}, SignaturePolicy: policy},
 	})
 	require.NoError(t, err)
-	waitForVolumeJobReady(t, ctx, fixture, created.Job.Id)
+	waitForVolumeJobCompleted(t, ctx, fixture, created.Job.Id)
 	reply, err := fixture.scan.ListEntries(ctx, &entity.ListScanJobEntriesRequest{
 		Id: created.Job.Id, Limit: 100,
 	})
@@ -359,12 +377,12 @@ func createVolumeScan(
 	return created.Job.Id, reply.Entries
 }
 
-// applyVolumeScan applies the READY Scan with the given choices and waits for the Job to complete.
-func applyVolumeScan(t *testing.T, ctx context.Context, fixture *volumeE2EFixture, request *entity.ApplyScanJobRequest) {
+// listVolumePositions returns the Media's file copies whose health is one of the given values.
+func listVolumePositions(t *testing.T, ctx context.Context, fixture *volumeE2EFixture, mediaID int64, health ...entity.PositionHealth) []*entity.Position {
 	t.Helper()
-	_, err := fixture.scan.Apply(ctx, request)
+	reply, err := fixture.media.ListPositions(ctx, &entity.ListMediaPositionsRequest{Id: mediaID, Health: health})
 	require.NoError(t, err)
-	waitForVolumeJobCompleted(t, ctx, fixture, request.Id)
+	return reply.Positions
 }
 
 func waitForVolumeJobReady(t *testing.T, ctx context.Context, fixture *volumeE2EFixture, id int64) {

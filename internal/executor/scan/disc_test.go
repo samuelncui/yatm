@@ -93,23 +93,16 @@ func TestDiscScanReadsItsDeviceAndAppliesTheResult(t *testing.T) {
 	ctx := context.Background()
 	exe, media, device := setupDiscScan(t, "PHOTOS")
 
-	// A Disc Scan reads the mounted tree and waits for its result to be applied.
+	// A Disc Scan reads the mounted tree and applies its result.
 	id := createDiscScan(t, exe, device)
-	ready := waitScanStatus(t, exe, id, entity.JobStatus_JOB_STATUS_READY)
-	require.Empty(t, ready.Error)
+	completed := waitScanStatus(t, exe, id, entity.JobStatus_JOB_STATUS_COMPLETED)
+	require.Empty(t, completed.Error)
 	progress, err := (&service{exe: exe}).GetProgress(ctx, &entity.GetScanJobProgressRequest{Id: id})
 	require.NoError(t, err)
 	require.Equal(t, entity.MediaKind_MEDIA_KIND_DISC, progress.MediaKind)
 	require.Equal(t, media.ID, progress.MediaId)
 	require.Equal(t, discIdentity, progress.MediaIdentity)
 	require.EqualValues(t, 2, progress.AddedCount)
-	require.Empty(t, discPositionPaths(t, exe, media.ID), "nothing reaches the Library before the result is applied")
-
-	// A Disc cannot change in place, so applying takes no choice.
-	_, err = (&service{exe: exe}).Apply(ctx, &entity.ApplyScanJobRequest{Id: id, Vanished: entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_REMOVE})
-	require.ErrorContains(t, err, "offers no vanished choice")
-	applied := applyScanJob(t, exe, id, &entity.ApplyScanJobRequest{})
-	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, applied.Status, applied.Error)
 	require.ElementsMatch(t, []string{"a.txt", "sub/b.txt"}, discPositionPaths(t, exe, media.ID))
 }
 
@@ -153,9 +146,7 @@ func TestDiscScanNamesANewRecordAfterTheSuggestedNameOrTheIdentity(t *testing.T)
 		t.Run(test.name, func(t *testing.T) {
 			exe, device := setupDiscScanSuggesting(t, test.suggested)
 			id := createDiscScan(t, exe, device)
-			waitScanStatus(t, exe, id, entity.JobStatus_JOB_STATUS_READY)
-			applied := applyScanJob(t, exe, id, &entity.ApplyScanJobRequest{})
-			require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, applied.Status, applied.Error)
+			waitScanStatus(t, exe, id, entity.JobStatus_JOB_STATUS_COMPLETED)
 			stored, err := exe.Lib().GetMediaByIdentity(ctx, entity.MediaKind_MEDIA_KIND_DISC, discIdentity)
 			require.NoError(t, err)
 			require.NotNil(t, stored)
@@ -167,16 +158,10 @@ func TestDiscScanNamesANewRecordAfterTheSuggestedNameOrTheIdentity(t *testing.T)
 func TestDiscScanAddsADiscWithoutALibraryRecord(t *testing.T) {
 	ctx := context.Background()
 	exe, _, device := setupDiscScan(t, "")
+	// Applying the result creates the record from the identified disc with every readable file.
 	id := createDiscScan(t, exe, device)
-	waitScanStatus(t, exe, id, entity.JobStatus_JOB_STATUS_READY)
+	waitScanStatus(t, exe, id, entity.JobStatus_JOB_STATUS_COMPLETED)
 	stored, err := exe.Lib().GetMediaByIdentity(ctx, entity.MediaKind_MEDIA_KIND_DISC, discIdentity)
-	require.NoError(t, err)
-	require.Nil(t, stored, "reading creates no record")
-
-	// Applying creates the record from the identified disc with every readable file.
-	applied := applyScanJob(t, exe, id, &entity.ApplyScanJobRequest{})
-	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, applied.Status, applied.Error)
-	stored, err = exe.Lib().GetMediaByIdentity(ctx, entity.MediaKind_MEDIA_KIND_DISC, discIdentity)
 	require.NoError(t, err)
 	require.NotNil(t, stored)
 	require.Equal(t, "PHOTOS", stored.Profile.GetLabel())
@@ -192,19 +177,17 @@ func TestDiscScanIdentifiesADiscByItsUUIDAlone(t *testing.T) {
 	ctx := context.Background()
 	exe, media, device := setupDiscScan(t, "ARCHIVE")
 	id := createDiscScan(t, exe, device)
-	waitScanStatus(t, exe, id, entity.JobStatus_JOB_STATUS_READY)
+	waitScanStatus(t, exe, id, entity.JobStatus_JOB_STATUS_COMPLETED)
 	progress, err := (&service{exe: exe}).GetProgress(ctx, &entity.GetScanJobProgressRequest{Id: id})
 	require.NoError(t, err)
 	require.Equal(t, media.ID, progress.MediaId)
-	applied := applyScanJob(t, exe, id, &entity.ApplyScanJobRequest{})
-	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, applied.Status, applied.Error)
 	require.ElementsMatch(t, []string{"a.txt", "sub/b.txt"}, discPositionPaths(t, exe, media.ID))
 	stored, err := exe.Lib().GetMediaByIdentity(ctx, entity.MediaKind_MEDIA_KIND_DISC, discIdentity)
 	require.NoError(t, err)
 	require.Equal(t, "ARCHIVE", stored.Profile.GetLabel())
 }
 
-func TestDiscScanMarksChangedAndVanishedCopiesWithoutAChoice(t *testing.T) {
+func TestDiscScanMarksChangedAndVanishedCopies(t *testing.T) {
 	// A Disc keeps what it holds: a copy whose content differs is damaged and a copy it no longer
 	// shows is missing, and both records stay.
 	ctx := context.Background()
@@ -219,9 +202,7 @@ func TestDiscScanMarksChangedAndVanishedCopiesWithoutAChoice(t *testing.T) {
 	require.Len(t, positionsBefore, 2)
 
 	id := createDiscScan(t, exe, device)
-	waitScanStatus(t, exe, id, entity.JobStatus_JOB_STATUS_READY)
-	applied := applyScanJob(t, exe, id, &entity.ApplyScanJobRequest{})
-	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, applied.Status, applied.Error)
+	waitScanStatus(t, exe, id, entity.JobStatus_JOB_STATUS_COMPLETED)
 	positions, err := exe.Lib().ListMediaFilePositions(ctx, media.ID, "", 10)
 	require.NoError(t, err)
 	health := map[string]entity.PositionHealth{}
@@ -265,9 +246,7 @@ func TestDiscScanComparesCompressedCopiesWithTheirStoredSignature(t *testing.T) 
 	require.NoError(t, err)
 
 	id := createDiscScan(t, exe, device)
-	waitScanStatus(t, exe, id, entity.JobStatus_JOB_STATUS_READY)
-	applied := applyScanJob(t, exe, id, &entity.ApplyScanJobRequest{})
-	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, applied.Status, applied.Error)
+	waitScanStatus(t, exe, id, entity.JobStatus_JOB_STATUS_COMPLETED)
 	after, err := exe.Lib().ListMediaFilePositions(ctx, media.ID, "", 10)
 	require.NoError(t, err)
 	health := map[string]entity.PositionHealth{}

@@ -98,9 +98,15 @@ func (e *Executor) ApplyAttemptProgress(ctx context.Context, jobID int64, progre
 	if err := e.readDB().WithContext(ctx).Select("id", "kind").First(&catalog, jobID).Error; err != nil {
 		return fmt.Errorf("read Job kind failed, id=%d, %w", jobID, err)
 	}
-	if facts, _ := jobFactsOf(catalog.Kind); facts.ReadyOperations {
-		checkpoint := record.Checkpoint
+	// A manifest is complete at READY or COMPLETED. A COMPLETED checkpoint keeps it complete after
+	// the attempt failed, as for a Media Scan that applied what its early-stopped read found.
+	checkpoint := record.Checkpoint
+	facts, _ := jobFactsOf(catalog.Kind)
+	switch {
+	case facts.ReadyOperations:
 		progress.TotalKnown = checkpoint == entity.JobStatus_JOB_STATUS_READY || checkpoint == entity.JobStatus_JOB_STATUS_COMPLETED
+	case checkpoint == entity.JobStatus_JOB_STATUS_COMPLETED:
+		progress.TotalKnown = true
 	}
 	if record.LatestAttemptStartedAtNS != nil && record.LatestAttemptFinishedAtNS != nil {
 		progress.ElapsedMs = proto.Int64(max(0, (*record.LatestAttemptFinishedAtNS-*record.LatestAttemptStartedAtNS)/int64(time.Millisecond)))
@@ -109,8 +115,8 @@ func (e *Executor) ApplyAttemptProgress(ctx context.Context, jobID int64, progre
 }
 
 // recordAttemptResult publishes the ended operation and its reason together. Preparation failures,
-// a Scan's read included, are terminal; Archive and Restore Media failures and a failed Media Scan
-// apply return to their pre-operation state.
+// a Scan's read included, are terminal; Archive and Restore Media failures return to their
+// pre-operation state.
 func (e *Executor) recordAttemptResult(
 	ctx context.Context, jobID int64, runner Runner, failure error, failureState entity.JobStatus,
 ) {

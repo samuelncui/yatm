@@ -51,15 +51,6 @@ type scanMediaCommand struct {
 	KeyFile     string  `long:"key-file" value-name:"FILE" description:"Tape drive only: read the encryption key of a Tape the Library has no record of from FILE, or - for stdin"`
 }
 
-type scanApplyCommand struct {
-	runtime       *runtime
-	Changed       string     `long:"changed" choice:"take" choice:"damaged" description:"Changed copies on a Volume: take the current content, or mark them damaged"`
-	LikelyDamaged string     `long:"likely-damaged" choice:"take" choice:"damaged" description:"Copies whose content changed while size and mtime did not, on a Volume: take the current content, or mark them damaged"`
-	Vanished      string     `long:"vanished" choice:"remove" choice:"missing" description:"Copies gone from a Volume: remove their records, or mark them missing"`
-	Unread        string     `long:"unread" choice:"keep" choice:"unreadable" description:"Copies an incomplete read did not reach, on any recorded Media: keep their records as they are, or mark them unreadable"`
-	Args          fileIDArgs `positional-args:"yes"`
-}
-
 type scanProgressCommand struct {
 	runtime *runtime
 	Args    fileIDArgs `positional-args:"yes"`
@@ -110,8 +101,7 @@ func registerScanCommands(root *flags.Command, commandRuntime *runtime) error {
 	return addCommands(
 		group,
 		commandSpec{name: "create", description: "Scan a Location or Library selections with explicit content and result policies", handler: &scanCreateCommand{runtime: commandRuntime}},
-		commandSpec{name: "media", description: "Read the medium a device holds; its result waits for scan apply", handler: &scanMediaCommand{runtime: commandRuntime}},
-		commandSpec{name: "apply", description: "Apply a READY Media Scan's result to the Library", handler: &scanApplyCommand{runtime: commandRuntime}},
+		commandSpec{name: "media", description: "Read the medium a device holds and apply its result to the Library", handler: &scanMediaCommand{runtime: commandRuntime}},
 		commandSpec{name: "progress", description: "Get Scan progress and counts", handler: &scanProgressCommand{runtime: commandRuntime}},
 		commandSpec{name: "results", description: "List one Location or Media scan result page", handler: &scanResultsCommand{runtime: commandRuntime}},
 	)
@@ -306,27 +296,6 @@ func (c *scanMediaCommand) unrecordedTape() (*entity.MediaProfile, error) {
 		}
 	}
 	return entity.NewTapeProfile(tar, key), nil
-}
-
-func (c *scanApplyCommand) Execute(_ []string) error {
-	if err := positiveID("Job ID", c.Args.ID); err != nil {
-		return err
-	}
-	content := map[string]entity.ScanContentChoice{"take": entity.ScanContentChoice_SCAN_CONTENT_CHOICE_TAKE_CURRENT, "damaged": entity.ScanContentChoice_SCAN_CONTENT_CHOICE_MARK_DAMAGED}
-	vanished := map[string]entity.ScanVanishedChoice{"remove": entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_REMOVE, "missing": entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_MARK_MISSING}
-	unread := map[string]entity.ScanUnreadChoice{"keep": entity.ScanUnreadChoice_SCAN_UNREAD_CHOICE_KEEP, "unreadable": entity.ScanUnreadChoice_SCAN_UNREAD_CHOICE_MARK_UNREADABLE}
-
-	// The server checks the choices against the result: each kind the result holds on a Volume needs
-	// one, and recorded copies an incomplete read did not reach need the unread choice on any recorded medium.
-	ctx, cancel := c.runtime.context()
-	defer cancel()
-	reply, err := callRPC[entity.ApplyScanJobRequest, entity.ApplyScanJobResponse](ctx, c.runtime, entity.ScanJobService_Apply_FullMethodName,
-		&entity.ApplyScanJobRequest{Id: c.Args.ID, Changed: content[c.Changed], LikelyDamaged: content[c.LikelyDamaged], Vanished: vanished[c.Vanished],
-			Unread: unread[c.Unread]})
-	if err != nil {
-		return err
-	}
-	return writeProto(c.runtime.stdout, reply)
 }
 
 func (c *scanProgressCommand) Execute(args []string) error {

@@ -34,9 +34,10 @@ func seedRecoveryAndIntegrity(ctx context.Context, exe *executor.Executor, volum
 		return err
 	}
 
-	// External drift leaves recoverable history intact and gives a Media Scan real negative findings,
-	// which applying it records as damaged and missing copies.
-	if err := os.WriteFile(filepath.Join(volume.root, "featured/photos/location-notes.txt"), []byte("Damaged archive sample\n"), 0644); err != nil {
+	// External drift leaves recoverable history intact and gives a Media Scan real negative findings.
+	// Other bytes behind an unchanged size and mtime are damage the Scan records directly; a removed
+	// copy, like the edits mutateVolumeForScan made, is a pending difference the user resolves.
+	if err := damageKeepingStat(filepath.Join(volume.root, "featured/photos/location-notes.txt")); err != nil {
 		return err
 	}
 	if err := os.Remove(filepath.Join(volume.root, "featured/documents/vendor-contract.txt")); err != nil {
@@ -49,12 +50,23 @@ func seedRecoveryAndIntegrity(ctx context.Context, exe *executor.Executor, volum
 	if err != nil {
 		return fmt.Errorf("create Demo integrity check failed, %w", err)
 	}
-	if err := waitForStatus(ctx, exe, check.Job.Id, entity.JobStatus_JOB_STATUS_READY); err != nil {
+	return waitForStatus(ctx, exe, check.Job.Id, entity.JobStatus_JOB_STATUS_COMPLETED)
+}
+
+// damageKeepingStat overwrites part of a file with zero bytes and restores its mtime, so its size
+// and mtime still match its record while its content does not.
+func damageKeepingStat(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
 		return err
 	}
-	if err := scanjob.Apply(ctx, exe, &entity.ApplyScanJobRequest{Id: check.Job.Id,
-		Changed: entity.ScanContentChoice_SCAN_CONTENT_CHOICE_MARK_DAMAGED, Vanished: entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_MARK_MISSING}); err != nil {
-		return fmt.Errorf("apply Demo integrity check failed, %w", err)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
 	}
-	return waitForStatus(ctx, exe, check.Job.Id, entity.JobStatus_JOB_STATUS_COMPLETED)
+	copy(data[len(data)/2:], "\x00\x00\x00\x00")
+	if err := os.WriteFile(path, data, info.Mode()); err != nil {
+		return err
+	}
+	return os.Chtimes(path, info.ModTime(), info.ModTime())
 }

@@ -160,38 +160,17 @@ func TestPrepareCreatesOperableReviewFixture(t *testing.T) {
 	require.Equal(t, recovered.FileID, recovery.ResultDetail.GetResultFileId())
 	require.False(t, db.Migrator().HasTable("restore_results"))
 
-	// An applied Media Scan records real damage and a missing copy while keeping their records, beside
-	// healthy copies.
+	// The Volume's last Media Scan applied its own result: real damage is recorded directly, and a
+	// copy whose file changed or vanished waits for a choice. Both Volume Scans are COMPLETED, so the
+	// newest match is the last.
 	verifyDB := openReviewScanDB(t, db, root, func(spec *entity.ScanJobSpec) bool {
 		return spec.GetTarget().GetKind() == entity.MediaKind_MEDIA_KIND_VOLUME
 	}, entity.JobStatus_JOB_STATUS_COMPLETED)
-	for _, change := range []entity.ScanChange{entity.ScanChange_SCAN_CHANGE_CHANGED, entity.ScanChange_SCAN_CHANGE_REMOVED} {
-		var count int64
-		require.NoError(t, verifyDB.Model(&scanjob.Entry{}).Where("matched_change = ?", change).Count(&count).Error)
-		require.EqualValues(t, 2, count, change.String())
-	}
-	for path, health := range map[string]entity.PositionHealth{
-		"featured/photos/location-notes.txt":     entity.PositionHealth_POSITION_HEALTH_DAMAGED,
-		"featured/documents/vendor-contract.txt": entity.PositionHealth_POSITION_HEALTH_MISSING,
-	} {
-		var position library.Position
-		require.NoError(t, db.Where("path = ? AND is_dir = ?", path, false).First(&position).Error)
-		require.Equal(t, health, position.HealthStatus, path)
-	}
-	var healthy int64
-	require.NoError(t, db.Model(&library.Position{}).Where("health_status = ?", entity.PositionHealth_POSITION_HEALTH_HEALTHY).Count(&healthy).Error)
-	require.Positive(t, healthy)
-
-	// A Media Scan's result waits, unapplied, for review.
-	scanDB := openReviewScanDB(t, db, root, func(spec *entity.ScanJobSpec) bool {
-		return spec.GetTarget().GetKind() == entity.MediaKind_MEDIA_KIND_VOLUME
-	}, entity.JobStatus_JOB_STATUS_READY)
 	scanRecord := new(executor.JobRecord)
-	require.NoError(t, scanDB.First(scanRecord, 1).Error)
+	require.NoError(t, verifyDB.First(scanRecord, 1).Error)
 	require.NotNil(t, scanRecord.LatestAttemptStartedAtNS)
 	require.NotNil(t, scanRecord.LatestAttemptFinishedAtNS)
 	require.GreaterOrEqual(t, *scanRecord.LatestAttemptFinishedAtNS, *scanRecord.LatestAttemptStartedAtNS)
-	require.Equal(t, entity.JobStatus_JOB_STATUS_READY, scanRecord.Status)
 	changes := map[entity.ScanChange]int64{}
 	for _, change := range []entity.ScanChange{
 		entity.ScanChange_SCAN_CHANGE_ADDED,
@@ -199,17 +178,32 @@ func TestPrepareCreatesOperableReviewFixture(t *testing.T) {
 		entity.ScanChange_SCAN_CHANGE_REMOVED,
 	} {
 		var count int64
-		require.NoError(t, scanDB.Model(&scanjob.Entry{}).Where("matched_change = ?", change).Count(&count).Error)
+		require.NoError(t, verifyDB.Model(&scanjob.Entry{}).Where("matched_change = ?", change).Count(&count).Error)
 		changes[change] = count
 	}
-	// It follows the applied integrity check, whose damaged and missing copies keep their records.
 	require.Equal(t, map[entity.ScanChange]int64{
 		entity.ScanChange_SCAN_CHANGE_ADDED:   0,
 		entity.ScanChange_SCAN_CHANGE_CHANGED: 2,
 		entity.ScanChange_SCAN_CHANGE_REMOVED: 2,
 	}, changes)
-	var likelyDamaged int64
-	require.NoError(t, scanDB.Model(&scanjob.Entry{}).Where("matched_finding = ?", entity.ScanFinding_SCAN_FINDING_MISMATCH).Count(&likelyDamaged).Error)
+	for path, health := range map[string]entity.PositionHealth{
+		"featured/photos/location-notes.txt":     entity.PositionHealth_POSITION_HEALTH_DAMAGED,
+		"featured/documents/vendor-contract.txt": entity.PositionHealth_POSITION_HEALTH_PENDING_VANISHED,
+		"featured/research/retention-policy.txt": entity.PositionHealth_POSITION_HEALTH_PENDING_VANISHED,
+		"featured/projects/aurora/roadmap.md":    entity.PositionHealth_POSITION_HEALTH_PENDING_CHANGED,
+	} {
+		var position library.Position
+		require.NoError(t, db.Where("path = ? AND is_dir = ?", path, false).First(&position).Error)
+		require.Equal(t, health, position.HealthStatus, path)
+		if health == entity.PositionHealth_POSITION_HEALTH_PENDING_CHANGED {
+			require.EqualValues(t, len("# Aurora roadmap\n\nLaunch review moved to November.\n"), position.HealthDetail.GetObserved().GetSizeBytes(), path)
+			require.NotEqual(t, position.Size, position.HealthDetail.GetObserved().GetSizeBytes(), "a pending copy keeps its recorded size")
+		}
+	}
+	var healthy int64
+	require.NoError(t, db.Model(&library.Position{}).Where("health_status = ?", entity.PositionHealth_POSITION_HEALTH_HEALTHY).Count(&healthy).Error)
+	require.Positive(t, healthy)
+
 	previewDB := openReviewScanDB(t, db, root, func(spec *entity.ScanJobSpec) bool {
 		return spec.PreviewPolicy != entity.PreviewPolicy_PREVIEW_POLICY_NONE
 	}, entity.JobStatus_JOB_STATUS_COMPLETED)
@@ -355,43 +349,24 @@ func TestPrepareCreatesOperableReviewFixture(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(library.TrashFileID), parents[0].ID)
 
-	// The waiting Media Scan is the Volume's last, so its result still applies to the Library.
-	paths, err := createLayout(root)
+	// The Volume's pending differences resolve through the Library: the changed copy takes its
+	// current content and the vanished copies are marked missing.
+	var volume library.Media
+	require.NoError(t, db.Where("kind = ?", entity.MediaKind_MEDIA_KIND_VOLUME).First(&volume).Error)
+	count, err := lib.ResolveDifferences(context.Background(), volume.ID,
+		entity.ScanContentChoice_SCAN_CONTENT_CHOICE_TAKE_CURRENT, entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_MARK_MISSING)
 	require.NoError(t, err)
-	exe := executor.New(db, lib, appSettings, nil, paths, executor.Scripts{}, nil)
-	require.NoError(t, exe.AutoMigrate())
-	apply := &entity.ApplyScanJobRequest{Id: readyVolumeScanID(t, db, root),
-		Changed: entity.ScanContentChoice_SCAN_CONTENT_CHOICE_MARK_DAMAGED, Vanished: entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_MARK_MISSING}
-	if likelyDamaged > 0 {
-		apply.LikelyDamaged = entity.ScanContentChoice_SCAN_CONTENT_CHOICE_MARK_DAMAGED
+	require.EqualValues(t, 3, count)
+	for path, health := range map[string]entity.PositionHealth{
+		"featured/photos/location-notes.txt":     entity.PositionHealth_POSITION_HEALTH_DAMAGED,
+		"featured/documents/vendor-contract.txt": entity.PositionHealth_POSITION_HEALTH_MISSING,
+		"featured/research/retention-policy.txt": entity.PositionHealth_POSITION_HEALTH_MISSING,
+		"featured/projects/aurora/roadmap.md":    entity.PositionHealth_POSITION_HEALTH_HEALTHY,
+	} {
+		var position library.Position
+		require.NoError(t, db.Where("path = ? AND is_dir = ?", path, false).First(&position).Error)
+		require.Equal(t, health, position.HealthStatus, path)
 	}
-	if changes[entity.ScanChange_SCAN_CHANGE_CHANGED] == likelyDamaged {
-		apply.Changed = entity.ScanContentChoice_SCAN_CONTENT_CHOICE_UNSPECIFIED
-	}
-	require.NoError(t, scanjob.Apply(context.Background(), exe, apply))
-	require.NoError(t, waitForStatus(context.Background(), exe, apply.Id, entity.JobStatus_JOB_STATUS_COMPLETED))
-}
-
-// readyVolumeScanID finds the Media Scan of a Volume whose result waits in READY.
-func readyVolumeScanID(t *testing.T, catalog *gorm.DB, root string) int64 {
-	t.Helper()
-	var jobs []struct{ ID int64 }
-	require.NoError(t, catalog.Table("jobs").Where("deleted_at_ns = 0 AND kind = ?", entity.JobKind_JOB_KIND_SCAN).Find(&jobs).Error)
-	for _, job := range jobs {
-		db := openJobDB(t, root, job.ID)
-		var config scanjob.Config
-		require.NoError(t, db.First(&config, 1).Error)
-		var record executor.JobRecord
-		require.NoError(t, db.First(&record, 1).Error)
-		sqlDB, err := db.DB()
-		require.NoError(t, err)
-		require.NoError(t, sqlDB.Close())
-		if record.Status == entity.JobStatus_JOB_STATUS_READY && config.Spec.GetTarget().GetKind() == entity.MediaKind_MEDIA_KIND_VOLUME {
-			return job.ID
-		}
-	}
-	t.Fatal("Demo has no waiting Media Scan of a Volume")
-	return 0
 }
 
 func requireReviewJobLinks(t *testing.T, db *gorm.DB, root string, locations []*library.Location) {

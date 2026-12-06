@@ -118,6 +118,35 @@ func (l *Library) ListMediaFilePositions(
 	return positions, nil
 }
 
+// ListMediaPositionsByHealth returns one page of the Media's file copies whose health is one of
+// health, in path order after a path cursor.
+func (l *Library) ListMediaPositionsByHealth(
+	ctx context.Context,
+	mediaID int64,
+	health []entity.PositionHealth,
+	after string,
+	limit int,
+) ([]*Position, bool, error) {
+	if limit <= 0 {
+		return nil, false, fmt.Errorf("list Media positions by health failed, limit=%d", limit)
+	}
+
+	// Read one sentinel row to report whether another page follows.
+	positions := make([]*Position, 0, limit+1)
+	if err := l.readDB().WithContext(ctx).
+		Where("media_id = ? AND is_dir = ? AND health_status IN ? AND path > ?", mediaID, false, health, after).
+		Order("path").Limit(limit + 1).Find(&positions).Error; err != nil {
+		return nil, false, fmt.Errorf(
+			"list Media positions by health failed, media_id=%d after=%q, %w", mediaID, after, err,
+		)
+	}
+	hasMore := len(positions) > limit
+	if hasMore {
+		positions = positions[:limit]
+	}
+	return positions, hasMore, nil
+}
+
 // BuildPositionTree adds directly queryable parent paths and derived directory rows to a sorted manifest.
 func BuildPositionTree(ctx context.Context, source PositionSource, yield func(*Position) error) error {
 	if source == nil {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -152,18 +153,6 @@ func volumeScanSpec(uuid string, policy entity.ScanSignaturePolicy) *entity.Scan
 	return &entity.ScanJobSpec{Target: &entity.ReadMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Device: device}, SignaturePolicy: policy}
 }
 
-// applyScanJob applies a READY Media Scan's result and waits for its attempt to settle.
-func applyScanJob(t *testing.T, exe *executor.Executor, id int64, req *entity.ApplyScanJobRequest) *executor.Job {
-	t.Helper()
-	req.Id = id
-	_, err := (&service{exe: exe}).Apply(context.Background(), req)
-	require.NoError(t, err)
-	require.Eventually(t, func() bool { return !exe.IsRunning(id) }, 10*time.Second, 5*time.Millisecond)
-	job, err := exe.GetJob(context.Background(), id)
-	require.NoError(t, err)
-	return job
-}
-
 func createPausedScanJob(t *testing.T, exe *executor.Executor, volume *diskVolume, spec *entity.ScanJobSpec) (int64, func()) {
 	t.Helper()
 	// Hold the Volume so the first attempt queues before reading, for fault injection.
@@ -219,10 +208,10 @@ func TestMediaScanFindingsNeverRewriteRecordedContent(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(volume.Root, unreadable.Path)))
 	require.NoError(t, os.Mkdir(filepath.Join(volume.Root, unreadable.Path), 0o755))
 
-	// The read classifies every copy and waits in READY without changing the Library.
+	// The read classifies every copy and the Scan applies its result.
 	id, run := createVerifyJob(t, exe, volume)
 	run()
-	waitVerifyIdle(t, exe, id, entity.JobStatus_JOB_STATUS_READY)
+	waitVerifyIdle(t, exe, id, entity.JobStatus_JOB_STATUS_COMPLETED)
 	progress, err := (&service{exe: exe}).GetProgress(ctx, &entity.GetScanJobProgressRequest{Id: id})
 	require.NoError(t, err)
 	require.Equal(t, int64(2), progress.MatchedCount, "good and empty")
@@ -233,25 +222,30 @@ func TestMediaScanFindingsNeverRewriteRecordedContent(t *testing.T) {
 	require.Equal(t, entity.MediaKind_MEDIA_KIND_VOLUME, progress.MediaKind)
 	require.Equal(t, media.ID, progress.MediaId)
 	require.Equal(t, media.Identity, progress.MediaIdentity)
-	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_HEALTHY, readVerifyPosition(t, exe, damaged).HealthStatus)
+	require.False(t, progress.Incomplete)
 
-	// Every kind of change a Volume can hold needs the user's choice.
-	_, err = (&service{exe: exe}).Apply(ctx, &entity.ApplyScanJobRequest{Id: id, Changed: entity.ScanContentChoice_SCAN_CONTENT_CHOICE_MARK_DAMAGED})
-	require.ErrorContains(t, err, "likely_damaged")
-	applied := applyScanJob(t, exe, id, &entity.ApplyScanJobRequest{Changed: entity.ScanContentChoice_SCAN_CONTENT_CHOICE_MARK_DAMAGED,
-		LikelyDamaged: entity.ScanContentChoice_SCAN_CONTENT_CHOICE_MARK_DAMAGED, Vanished: entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_MARK_MISSING})
-	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, applied.Status, applied.Error)
-
-	// Damage keeps the recorded content; a copy recorded without content records what the read found.
-	for _, position := range []*library.Position{damaged, likely} {
-		stored := readVerifyPosition(t, exe, position)
-		require.Equal(t, entity.PositionHealth_POSITION_HEALTH_DAMAGED, stored.HealthStatus, position.Path)
-		require.Equal(t, position.Signature, stored.Signature, position.Path)
+	// Likely damage on a Volume is damaged; any other change and a vanished copy are pending
+	// differences. Each keeps the recorded content, and a pending changed copy keeps what the read
+	// found beside it. A copy recorded without content records what the read found.
+	actual := sha256.Sum256([]byte("damage"))
+	stored := readVerifyPosition(t, exe, damaged)
+	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_PENDING_CHANGED, stored.HealthStatus)
+	require.Equal(t, damaged.Signature, stored.Signature)
+	observed := stored.HealthDetail.GetObserved()
+	require.Equal(t, testSignature(actual[:], int64(len("damage"))), observed.GetSignature())
+	require.EqualValues(t, len("damage"), observed.GetSizeBytes())
+	require.Equal(t, time.Unix(5, 0).UnixNano(), observed.GetMtimeNs())
+	require.Equal(t, id, stored.HealthDetail.GetJobId())
+	require.Positive(t, stored.HealthDetail.GetCheckedAtNs())
+	stored = readVerifyPosition(t, exe, likely)
+	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_DAMAGED, stored.HealthStatus)
+	require.Equal(t, likely.Signature, stored.Signature)
+	require.Nil(t, stored.HealthDetail.GetObserved())
+	for _, position := range []*library.Position{missing, unreadable} {
+		require.Equal(t, entity.PositionHealth_POSITION_HEALTH_PENDING_VANISHED, readVerifyPosition(t, exe, position).HealthStatus, position.Path)
 	}
-	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_MISSING, readVerifyPosition(t, exe, missing).HealthStatus)
-	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_MISSING, readVerifyPosition(t, exe, unreadable).HealthStatus)
 	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_HEALTHY, readVerifyPosition(t, exe, good).HealthStatus)
-	stored := readVerifyPosition(t, exe, unknown)
+	stored = readVerifyPosition(t, exe, unknown)
 	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_HEALTHY, stored.HealthStatus)
 	hash := sha256.Sum256([]byte("unverified"))
 	require.Equal(t, hash[:], signatureHash(stored.Signature))
@@ -274,7 +268,6 @@ func TestMediaScanFindingsNeverRewriteRecordedContent(t *testing.T) {
 	for _, entry := range entries {
 		byPath[entry.Path] = entry
 	}
-	actual := sha256.Sum256([]byte("damage"))
 	require.Equal(t, testSignature(actual[:], int64(len("damage"))), byPath[damaged.Path].Signature)
 	require.Equal(t, damaged.Signature, byPath[damaged.Path].Before.Signature)
 	require.Equal(t, entity.ScanFinding_SCAN_FINDING_MISMATCH, byPath[likely.Path].Finding)
@@ -317,8 +310,8 @@ func TestMediaChangeComparesContentAlone(t *testing.T) {
 }
 
 func TestMediaScanRecordsTheModeAndMtimeOfUnchangedCopies(t *testing.T) {
-	// A copy whose content is unchanged takes its current mode and mtime when the result is
-	// applied, with no choice, and stays healthy.
+	// A copy whose content is unchanged takes its current mode and mtime when the result is applied
+	// and stays healthy.
 	ctx := context.Background()
 	exe, volume, media := setupVerifyExecutor(t)
 	touched := saveVerifyFile(t, exe, volume, media, "touched", []byte("touched"))
@@ -329,16 +322,12 @@ func TestMediaScanRecordsTheModeAndMtimeOfUnchangedCopies(t *testing.T) {
 
 	id, run := createVerifyJob(t, exe, volume)
 	run()
-	waitVerifyIdle(t, exe, id, entity.JobStatus_JOB_STATUS_READY)
+	waitVerifyIdle(t, exe, id, entity.JobStatus_JOB_STATUS_COMPLETED)
 	progress, err := (&service{exe: exe}).GetProgress(ctx, &entity.GetScanJobProgressRequest{Id: id})
 	require.NoError(t, err)
 	require.Equal(t, int64(1), progress.UnchangedCount)
 	require.Equal(t, int64(1), progress.MatchedCount)
 	require.Zero(t, progress.ChangedCount)
-	require.Equal(t, touched.FileDetail.GetMtimeNs(), readVerifyPosition(t, exe, touched).FileDetail.GetMtimeNs(), "the read changes nothing")
-
-	applied := applyScanJob(t, exe, id, &entity.ApplyScanJobRequest{})
-	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, applied.Status, applied.Error)
 	stored := readVerifyPosition(t, exe, touched)
 	info, err := os.Stat(filename)
 	require.NoError(t, err)
@@ -368,9 +357,7 @@ func TestMediaScanForcedReadIgnoresValidSignatureCache(t *testing.T) {
 	require.True(t, valid)
 	id, run := createVerifyJob(t, exe, volume)
 	run()
-	waitVerifyIdle(t, exe, id, entity.JobStatus_JOB_STATUS_READY)
-	applied := applyScanJob(t, exe, id, &entity.ApplyScanJobRequest{LikelyDamaged: entity.ScanContentChoice_SCAN_CONTENT_CHOICE_MARK_DAMAGED})
-	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, applied.Status, applied.Error)
+	waitVerifyIdle(t, exe, id, entity.JobStatus_JOB_STATUS_COMPLETED)
 	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_DAMAGED, readVerifyPosition(t, exe, position).HealthStatus)
 
 	// A forced read refreshes the cache entry with the content it read.
@@ -468,23 +455,19 @@ func TestMediaScanUnavailableMediaLeavesTheLibraryUnchanged(t *testing.T) {
 	waitVerifyIdle(t, exe, id, entity.JobStatus_JOB_STATUS_FAILED)
 	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_HEALTHY, readVerifyPosition(t, exe, position).HealthStatus)
 
-	// A Scan that failed to mount its disk has no result to apply, even once the same disk can be
-	// mounted again.
+	// A new Scan reads the same disk once it can be mounted again.
 	require.NoError(t, os.Rename(away, volume.Root))
-	_, err := (&service{exe: exe}).Apply(context.Background(), &entity.ApplyScanJobRequest{Id: id})
-	require.ErrorContains(t, err, "cannot start from status JOB_STATUS_FAILED")
 	fresh, run := createVerifyJob(t, exe, volume)
 	run()
-	waitVerifyIdle(t, exe, fresh, entity.JobStatus_JOB_STATUS_READY)
-	applyScanJob(t, exe, fresh, &entity.ApplyScanJobRequest{})
 	waitVerifyIdle(t, exe, fresh, entity.JobStatus_JOB_STATUS_COMPLETED)
 	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_HEALTHY, readVerifyPosition(t, exe, position).HealthStatus)
 }
 
-func TestMediaScanFinalizeFailureLeavesNoResult(t *testing.T) {
-	// The final physical identity check fails after a good file has been read.
+func TestMediaScanFinalizeFailureAppliesNothing(t *testing.T) {
+	// The final physical identity check fails after a changed file has been read.
 	exe, volume, media := setupVerifyExecutor(t)
 	position := saveVerifyFile(t, exe, volume, media, "file", []byte("content"))
+	writeScanFile(t, volume.Root, "file", []byte("changed!"), 0o644, time.Unix(30, 0))
 	id, _ := createVerifyJob(t, exe, volume)
 	value, err := exe.GetJobRunner(context.Background(), id)
 	require.NoError(t, err)
@@ -502,11 +485,16 @@ func TestMediaScanFinalizeFailureLeavesNoResult(t *testing.T) {
 	require.Equal(t, 1, finalized)
 
 	// The observation stays a diagnostic: the Library keeps the copy as it was.
-	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_HEALTHY, readVerifyPosition(t, exe, position).HealthStatus)
+	stored := readVerifyPosition(t, exe, position)
+	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_HEALTHY, stored.HealthStatus)
+	require.Equal(t, position.HealthDetail.GetCheckedAtNs(), stored.HealthDetail.GetCheckedAtNs())
 	var entry Entry
 	require.NoError(t, r.db.Where("path = ?", "file").First(&entry).Error)
-	require.Equal(t, entity.ScanFinding_SCAN_FINDING_MATCH, entry.MatchedFinding)
+	require.Equal(t, entity.ScanChange_SCAN_CHANGE_CHANGED, entry.MatchedChange)
 	require.False(t, entry.Published)
+	var record executor.JobRecord
+	require.NoError(t, r.db.First(&record, 1).Error)
+	require.Equal(t, entity.JobStatus_JOB_STATUS_PREPARING, record.Checkpoint)
 }
 
 func TestMediaScanComparesMultiplePages(t *testing.T) {
@@ -517,7 +505,7 @@ func TestMediaScanComparesMultiplePages(t *testing.T) {
 	}
 	id, run := createVerifyJob(t, exe, volume)
 	run()
-	waitVerifyIdle(t, exe, id, entity.JobStatus_JOB_STATUS_READY)
+	waitVerifyIdle(t, exe, id, entity.JobStatus_JOB_STATUS_COMPLETED)
 	page, err := (&service{exe: exe}).ListEntries(context.Background(), &entity.ListScanJobEntriesRequest{Id: id, Limit: 2, IncludeTotal: true})
 	require.NoError(t, err)
 	require.Equal(t, int64(batchSize+5), page.GetTotalEntryCount())
@@ -530,26 +518,38 @@ func TestMediaScanComparesMultiplePages(t *testing.T) {
 
 func TestMediaScanApplySetsAsideEntriesTheLibraryRefuses(t *testing.T) {
 	// An entry the Library would refuse, here an addition at a path another copy now holds and one
-	// with an invalid path, is left out and logged; the rest of the result is applied.
+	// with an invalid path, is left out and logged; the rest of the result is applied. A changed copy
+	// whose observation is no regular file has no content to take later, so it is damaged. The Session's finalization runs between the comparison and
+	// the apply, where the entries are made refusable.
 	ctx := context.Background()
 	exe, volume, media := setupVerifyExecutor(t)
-	saveVerifyFile(t, exe, volume, media, "file", []byte("content"))
+	changed := saveVerifyFile(t, exe, volume, media, "file", []byte("content"))
+	writeScanFile(t, volume.Root, "file", []byte("changed!"), 0o644, time.Unix(30, 0))
 	for _, name := range []string{"conflict", "fine", "bad"} {
 		require.NoError(t, os.WriteFile(filepath.Join(volume.Root, name), []byte(name), 0644))
 	}
-	id, run := createVerifyJob(t, exe, volume)
-	run()
-	waitVerifyIdle(t, exe, id, entity.JobStatus_JOB_STATUS_READY)
+	id, _ := createVerifyJob(t, exe, volume)
 	value, err := exe.GetJobRunner(ctx, id)
 	require.NoError(t, err)
 	r := value.(*runner)
-	require.NoError(t, r.db.Model(&Entry{}).Where("path = ?", "bad").Update("path", "../escape").Error)
-	// Another copy takes the path after the read.
-	held := saveVerifyFile(t, exe, volume, media, "conflict", []byte("held by another copy"))
+	var config Config
+	require.NoError(t, r.db.First(&config, 1).Error)
+	config.Media = scanMedia(media)
+	var held *library.Position
+	refuse := func(context.Context) error {
+		require.NoError(t, r.db.Model(&Entry{}).Where("path = ?", "bad").Update("path", "../escape").Error)
+		var row Entry
+		require.NoError(t, r.db.Where("path = ?", "file").First(&row).Error)
+		row.ObservedDetail.Mode = uint32(fs.ModeDir | 0o755)
+		require.NoError(t, r.db.Model(&row).Update("observed_detail", row.ObservedDetail).Error)
+		// Another copy takes the path after the read.
+		held = saveVerifyFile(t, exe, volume, media, "conflict", []byte("held by another copy"))
+		return nil
+	}
 	hook := logrustest.NewLocal(r.logger)
+	require.NoError(t, r.readMediaScope(testAttemptContext(ctx), &config, &Scope{}, &inventoryFixture{
+		checkSession: checkSession{root: volume.Root, media: media, finalize: refuse}, paths: []string{"bad", "conflict", "file", "fine"}}))
 
-	completed := applyScanJob(t, exe, id, &entity.ApplyScanJobRequest{})
-	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, completed.Status, completed.Error)
 	positions, err := exe.Lib().ListMediaFilePositions(ctx, media.ID, "", 10)
 	require.NoError(t, err)
 	var paths []string
@@ -560,6 +560,7 @@ func TestMediaScanApplySetsAsideEntriesTheLibraryRefuses(t *testing.T) {
 		}
 	}
 	require.ElementsMatch(t, []string{"file", "conflict", "fine"}, paths)
+	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_DAMAGED, readVerifyPosition(t, exe, changed).HealthStatus, "a refused observation is not stored")
 
 	reasons, summary := map[string]string{}, -1
 	for _, entry := range hook.AllEntries() {
@@ -576,37 +577,30 @@ func TestMediaScanApplySetsAsideEntriesTheLibraryRefuses(t *testing.T) {
 	require.Contains(t, reasons, "../escape")
 }
 
-func TestMediaScanApplyFailureReturnsToReadyWithItsResult(t *testing.T) {
-	// An entry that passes the check but fails inside the Library transaction fails the apply and
-	// leaves the Library and the result as they were. A trigger on the Library's SQLite file
-	// aborts the update an unchanged copy takes.
+func TestMediaScanApplyFailureFailsTheScanWithNothingApplied(t *testing.T) {
+	// An entry that passes the check but fails inside the Library transaction fails the Scan and
+	// leaves the Library as it was. A trigger on the Library's SQLite file aborts the update an
+	// unchanged copy takes.
 	ctx := context.Background()
 	exe, volume, media := setupVerifyExecutor(t)
 	position := saveVerifyFile(t, exe, volume, media, "file", []byte("content"))
 	require.NoError(t, os.WriteFile(filepath.Join(volume.Root, "added"), []byte("new"), 0644))
-	id, run := createVerifyJob(t, exe, volume)
-	run()
-	waitVerifyIdle(t, exe, id, entity.JobStatus_JOB_STATUS_READY)
-
 	libraryDB, err := resource.OpenSQLite(libraryPath(exe))
 	require.NoError(t, err)
 	require.NoError(t, libraryDB.Exec("CREATE TRIGGER block_position_update BEFORE UPDATE ON positions "+
 		"BEGIN SELECT RAISE(ABORT, 'blocked'); END").Error)
-	failed := applyScanJob(t, exe, id, &entity.ApplyScanJobRequest{})
-	require.Equal(t, entity.JobStatus_JOB_STATUS_READY, failed.Status)
+
+	id, run := createVerifyJob(t, exe, volume)
+	run()
+	waitVerifyIdle(t, exe, id, entity.JobStatus_JOB_STATUS_FAILED)
+	failed, err := exe.GetJob(ctx, id)
+	require.NoError(t, err)
 	require.Contains(t, failed.Error, "blocked")
+	require.Equal(t, entity.JobStatus_JOB_STATUS_PREPARING, failed.Checkpoint)
 	positions, err := exe.Lib().ListMediaFilePositions(ctx, media.ID, "", 10)
 	require.NoError(t, err)
 	require.Len(t, positions, 1)
 	require.Equal(t, position.Path, positions[0].Path)
-
-	// The kept result applies once the cause is gone.
-	require.NoError(t, libraryDB.Exec("DROP TRIGGER block_position_update").Error)
-	completed := applyScanJob(t, exe, id, &entity.ApplyScanJobRequest{})
-	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, completed.Status, completed.Error)
-	positions, err = exe.Lib().ListMediaFilePositions(ctx, media.ID, "", 10)
-	require.NoError(t, err)
-	require.Len(t, positions, 2)
 }
 
 func libraryPath(exe *executor.Executor) string {
@@ -627,9 +621,7 @@ func TestMediaScanRecordsTheFilesystemSizeAsANewRecordsCapacity(t *testing.T) {
 		Spec: volumeScanSpec(volume.Identity, entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FILL_MISSING),
 	})
 	require.NoError(t, err)
-	waitScanStatus(t, exe, reply.Job.Id, entity.JobStatus_JOB_STATUS_READY)
-	applied := applyScanJob(t, exe, reply.Job.Id, &entity.ApplyScanJobRequest{})
-	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, applied.Status, applied.Error)
+	waitScanStatus(t, exe, reply.Job.Id, entity.JobStatus_JOB_STATUS_COMPLETED)
 
 	total := filesystemTotal(t, volume.Root)
 	stored, err := exe.Lib().GetMediaByIdentity(ctx, entity.MediaKind_MEDIA_KIND_VOLUME, volume.Identity)
@@ -640,8 +632,8 @@ func TestMediaScanRecordsTheFilesystemSizeAsANewRecordsCapacity(t *testing.T) {
 }
 
 func TestMediaScanNamesANewRecordAfterTheSuggestedNameOrTheIdentity(t *testing.T) {
-	// The record a Scan creates takes the name the Volume script suggested, else the identity; the Job
-	// card shows the same name before the result is applied.
+	// The record a Scan creates takes the name the Volume script suggested, else the identity, which
+	// the Job card shows.
 	ctx := context.Background()
 	for _, test := range []struct {
 		name      string
@@ -670,10 +662,8 @@ func TestMediaScanNamesANewRecordAfterTheSuggestedNameOrTheIdentity(t *testing.T
 				Spec: volumeScanSpec(volume.Identity, entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FILL_MISSING),
 			})
 			require.NoError(t, err)
-			ready := waitScanStatus(t, exe, reply.Job.Id, entity.JobStatus_JOB_STATUS_READY)
-			require.Equal(t, test.wantName(volume.Identity), ready.TargetName, "the Job shows the name before the apply")
-			applied := applyScanJob(t, exe, reply.Job.Id, &entity.ApplyScanJobRequest{})
-			require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, applied.Status, applied.Error)
+			completed := waitScanStatus(t, exe, reply.Job.Id, entity.JobStatus_JOB_STATUS_COMPLETED)
+			require.Equal(t, test.wantName(volume.Identity), completed.TargetName)
 
 			stored, err := exe.Lib().GetMediaByIdentity(ctx, entity.MediaKind_MEDIA_KIND_VOLUME, volume.Identity)
 			require.NoError(t, err)

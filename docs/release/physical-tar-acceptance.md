@@ -99,7 +99,7 @@ Preparation freezes the fixture's SHA-256, modes, nanosecond times and empty/bin
 Baseline checks FORMAT/APPEND, immutable identity/profile, exported copy hashes and unchanged
 earlier Positions. After a service restart, full and selected Restores use automatic Media identification and
 compare actual bytes and metadata.
-A Media Scan of the Tape reads every member and must report checked matches before its result is applied.
+A Media Scan of the Tape reads every member, reports checked matches, and the result it applies records healthy copies.
 Each published Position must carry byte offsets that form an extent; that saved coverage does not establish reload or seek qualification.
 
 Media replies carry only `encryption_key_saved`. Where the controllers need the saved key, they

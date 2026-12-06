@@ -213,3 +213,46 @@ func TestScanReadFailureStopsPreviewBeforeTheComparison(t *testing.T) {
 	require.Equal(t, entity.ScanChange_SCAN_CHANGE_UNCHANGED, rows[0].MatchedChange)
 	require.True(t, unreadResult(rows[1].MatchedChange, rows[1].MatchedFinding))
 }
+
+func TestMediaScanStoppedWhilePreviewFinishesAppliesItsResult(t *testing.T) {
+	// A stop while Preview finishes comes after a complete comparison, so the result is applied
+	// before the stop fails the Scan.
+	ctx := context.Background()
+	previews := &scanPreviewer{}
+	exe, volume, media := setupScanExecutorWithPreview(t, previews)
+	writeScanFile(t, volume.Root, "z.jpg", []byte("new"), 0o644, time.Unix(10, 0))
+	spec := volumeScanSpec(volume.Identity, entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FILL_MISSING)
+	spec.PreviewPolicy = entity.PreviewPolicy_PREVIEW_POLICY_MISSING_ONLY
+	id, _ := createPausedScanJob(t, exe, volume, spec)
+	value, err := exe.GetJobRunner(ctx, id)
+	require.NoError(t, err)
+	r := value.(*runner)
+	var config Config
+	require.NoError(t, r.db.First(&config, 1).Error)
+	config.Media = scanMedia(media)
+	require.NoError(t, r.db.Model(&config).Update("media", config.Media).Error)
+
+	// Preview stops the attempt once the comparison has classified the read.
+	attempt, cancel := context.WithCancel(testAttemptContext(ctx))
+	defer cancel()
+	previews.before = func(context.Context) {
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			var classified int64
+			require.NoError(t, r.db.Model(&Entry{}).Where("matched_change != ?", entity.ScanChange_SCAN_CHANGE_UNSPECIFIED).Count(&classified).Error)
+			if classified > 0 {
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+		cancel()
+	}
+	session := &inventoryFixture{checkSession: checkSession{root: volume.Root, media: media,
+		finalize: func(context.Context) error { return nil }}, paths: []string{"z.jpg"}}
+	require.ErrorIs(t, r.readMediaScope(attempt, &config, &Scope{}, session), context.Canceled)
+	health, _ := recordedHealth(t, exe, media.ID)
+	require.Equal(t, map[string]entity.PositionHealth{"z.jpg": entity.PositionHealth_POSITION_HEALTH_HEALTHY}, health)
+	job, err := exe.GetJob(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, job.Checkpoint)
+}

@@ -166,7 +166,7 @@ const action = (id: string, targetFile?: FileData, selectedFiles: FileData[] = [
 beforeEach(() => {
   vi.clearAllMocks();
   deviceList.mockReset();
-  mediaGetPositions.mockReset();
+  mediaGetPositions.mockReset().mockReturnValue(call({ positions: [], hasMore: false }));
   mediaInspect.mockReset();
   mediaList.mockReset();
   deviceList.mockReturnValue(call({ devices: [{ device: "/dev/nst0", busy: false, detail: "", kind: 1 }] }));
@@ -754,6 +754,7 @@ describe("Media page", () => {
     expect(mediaGetPositions).toHaveBeenLastCalledWith({
       id: 1n,
       directory: "",
+      health: [],
       limit: 200n,
       afterPath: "a/",
     });

@@ -125,8 +125,6 @@ func TestFilesAndScanCommandsThroughCLIProcess(t *testing.T) {
 	require.Equal(t, entity.PreviewPolicy_PREVIEW_POLICY_NONE, scan.create.Load().Spec.PreviewPolicy)
 	run("scan", "create", "--file-id", "17", "--location", "4:photos", "--result", "report")
 	require.Len(t, scan.create.Load().Spec.Selections, 2)
-	run("scan", "apply", "3", "--vanished", "missing")
-	require.Equal(t, entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_MARK_MISSING, scan.apply.Load().Vanished)
 }
 
 func TestSharedCommandsRejectInvalidPolicyBeforeNetwork(t *testing.T) {

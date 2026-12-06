@@ -19,13 +19,14 @@ import (
 const _ = grpc.SupportPackageIsVersion7
 
 const (
-	MediaService_List_FullMethodName          = "/yatm.v1.MediaService/List"
-	MediaService_Inspect_FullMethodName       = "/yatm.v1.MediaService/Inspect"
-	MediaService_Rename_FullMethodName        = "/yatm.v1.MediaService/Rename"
-	MediaService_Delete_FullMethodName        = "/yatm.v1.MediaService/Delete"
-	MediaService_ListPositions_FullMethodName = "/yatm.v1.MediaService/ListPositions"
-	MediaService_ListDevices_FullMethodName   = "/yatm.v1.MediaService/ListDevices"
-	MediaService_InspectDevice_FullMethodName = "/yatm.v1.MediaService/InspectDevice"
+	MediaService_List_FullMethodName               = "/yatm.v1.MediaService/List"
+	MediaService_Inspect_FullMethodName            = "/yatm.v1.MediaService/Inspect"
+	MediaService_Rename_FullMethodName             = "/yatm.v1.MediaService/Rename"
+	MediaService_Delete_FullMethodName             = "/yatm.v1.MediaService/Delete"
+	MediaService_ListPositions_FullMethodName      = "/yatm.v1.MediaService/ListPositions"
+	MediaService_ResolveDifferences_FullMethodName = "/yatm.v1.MediaService/ResolveDifferences"
+	MediaService_ListDevices_FullMethodName        = "/yatm.v1.MediaService/ListDevices"
+	MediaService_InspectDevice_FullMethodName      = "/yatm.v1.MediaService/InspectDevice"
 )
 
 // MediaServiceClient is the client API for MediaService service.
@@ -37,6 +38,7 @@ type MediaServiceClient interface {
 	Rename(ctx context.Context, in *RenameMediaRequest, opts ...grpc.CallOption) (*RenameMediaResponse, error)
 	Delete(ctx context.Context, in *DeleteMediaRequest, opts ...grpc.CallOption) (*DeleteMediaResponse, error)
 	ListPositions(ctx context.Context, in *ListMediaPositionsRequest, opts ...grpc.CallOption) (*ListMediaPositionsResponse, error)
+	ResolveDifferences(ctx context.Context, in *ResolveDifferencesRequest, opts ...grpc.CallOption) (*ResolveDifferencesResponse, error)
 	ListDevices(ctx context.Context, in *ListDevicesRequest, opts ...grpc.CallOption) (*ListDevicesResponse, error)
 	InspectDevice(ctx context.Context, in *InspectDeviceRequest, opts ...grpc.CallOption) (*InspectDeviceResponse, error)
 }
@@ -94,6 +96,15 @@ func (c *mediaServiceClient) ListPositions(ctx context.Context, in *ListMediaPos
 	return out, nil
 }
 
+func (c *mediaServiceClient) ResolveDifferences(ctx context.Context, in *ResolveDifferencesRequest, opts ...grpc.CallOption) (*ResolveDifferencesResponse, error) {
+	out := new(ResolveDifferencesResponse)
+	err := c.cc.Invoke(ctx, MediaService_ResolveDifferences_FullMethodName, in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *mediaServiceClient) ListDevices(ctx context.Context, in *ListDevicesRequest, opts ...grpc.CallOption) (*ListDevicesResponse, error) {
 	out := new(ListDevicesResponse)
 	err := c.cc.Invoke(ctx, MediaService_ListDevices_FullMethodName, in, out, opts...)
@@ -121,6 +132,7 @@ type MediaServiceServer interface {
 	Rename(context.Context, *RenameMediaRequest) (*RenameMediaResponse, error)
 	Delete(context.Context, *DeleteMediaRequest) (*DeleteMediaResponse, error)
 	ListPositions(context.Context, *ListMediaPositionsRequest) (*ListMediaPositionsResponse, error)
+	ResolveDifferences(context.Context, *ResolveDifferencesRequest) (*ResolveDifferencesResponse, error)
 	ListDevices(context.Context, *ListDevicesRequest) (*ListDevicesResponse, error)
 	InspectDevice(context.Context, *InspectDeviceRequest) (*InspectDeviceResponse, error)
 	mustEmbedUnimplementedMediaServiceServer()
@@ -144,6 +156,9 @@ func (UnimplementedMediaServiceServer) Delete(context.Context, *DeleteMediaReque
 }
 func (UnimplementedMediaServiceServer) ListPositions(context.Context, *ListMediaPositionsRequest) (*ListMediaPositionsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListPositions not implemented")
+}
+func (UnimplementedMediaServiceServer) ResolveDifferences(context.Context, *ResolveDifferencesRequest) (*ResolveDifferencesResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ResolveDifferences not implemented")
 }
 func (UnimplementedMediaServiceServer) ListDevices(context.Context, *ListDevicesRequest) (*ListDevicesResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListDevices not implemented")
@@ -254,6 +269,24 @@ func _MediaService_ListPositions_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _MediaService_ResolveDifferences_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResolveDifferencesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MediaServiceServer).ResolveDifferences(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MediaService_ResolveDifferences_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MediaServiceServer).ResolveDifferences(ctx, req.(*ResolveDifferencesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _MediaService_ListDevices_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListDevicesRequest)
 	if err := dec(in); err != nil {
@@ -316,6 +349,10 @@ var MediaService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListPositions",
 			Handler:    _MediaService_ListPositions_Handler,
+		},
+		{
+			MethodName: "ResolveDifferences",
+			Handler:    _MediaService_ResolveDifferences_Handler,
 		},
 		{
 			MethodName: "ListDevices",

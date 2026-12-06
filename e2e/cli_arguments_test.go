@@ -110,7 +110,18 @@ func (c *cliConnection) arguments(method string, request any) ([]string, error) 
 		}
 		return args, nil
 	case *entity.ListMediaPositionsRequest:
-		args := []string{"media", "positions", decimal(r.Id), "--directory", r.Directory}
+		args := []string{"media", "positions", decimal(r.Id)}
+		if len(r.Health) == 0 {
+			args = append(args, "--directory", r.Directory)
+		}
+		healths := map[entity.PositionHealth]string{
+			entity.PositionHealth_POSITION_HEALTH_HEALTHY: "healthy", entity.PositionHealth_POSITION_HEALTH_DAMAGED: "damaged",
+			entity.PositionHealth_POSITION_HEALTH_MISSING: "missing", entity.PositionHealth_POSITION_HEALTH_UNREADABLE: "unreadable",
+			entity.PositionHealth_POSITION_HEALTH_PENDING_CHANGED: "pending-changed", entity.PositionHealth_POSITION_HEALTH_PENDING_VANISHED: "pending-vanished",
+		}
+		for _, health := range r.Health {
+			args = append(args, "--health", healths[health])
+		}
 		if r.Limit != nil {
 			args = append(args, "--limit", decimal(*r.Limit))
 		}
@@ -147,20 +158,13 @@ func (c *cliConnection) arguments(method string, request any) ([]string, error) 
 		}
 	case *entity.CreateScanJobRequest:
 		return scanArguments(r)
-	case *entity.ApplyScanJobRequest:
-		args := []string{"scan", "apply", decimal(r.Id)}
-		content := map[entity.ScanContentChoice]string{entity.ScanContentChoice_SCAN_CONTENT_CHOICE_TAKE_CURRENT: "take", entity.ScanContentChoice_SCAN_CONTENT_CHOICE_MARK_DAMAGED: "damaged"}
+	case *entity.ResolveDifferencesRequest:
+		args := []string{"media", "resolve-differences", decimal(r.Id)}
 		if r.Changed != entity.ScanContentChoice_SCAN_CONTENT_CHOICE_UNSPECIFIED {
-			args = append(args, "--changed", content[r.Changed])
-		}
-		if r.LikelyDamaged != entity.ScanContentChoice_SCAN_CONTENT_CHOICE_UNSPECIFIED {
-			args = append(args, "--likely-damaged", content[r.LikelyDamaged])
-		}
-		if r.Unread != entity.ScanUnreadChoice_SCAN_UNREAD_CHOICE_UNSPECIFIED {
-			args = append(args, "--unread", map[entity.ScanUnreadChoice]string{entity.ScanUnreadChoice_SCAN_UNREAD_CHOICE_KEEP: "keep", entity.ScanUnreadChoice_SCAN_UNREAD_CHOICE_MARK_UNREADABLE: "unreadable"}[r.Unread])
+			args = append(args, "--changed", map[entity.ScanContentChoice]string{entity.ScanContentChoice_SCAN_CONTENT_CHOICE_TAKE_CURRENT: "take-current", entity.ScanContentChoice_SCAN_CONTENT_CHOICE_MARK_DAMAGED: "mark-damaged"}[r.Changed])
 		}
 		if r.Vanished != entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_UNSPECIFIED {
-			args = append(args, "--vanished", map[entity.ScanVanishedChoice]string{entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_REMOVE: "remove", entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_MARK_MISSING: "missing"}[r.Vanished])
+			args = append(args, "--vanished", map[entity.ScanVanishedChoice]string{entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_REMOVE: "remove", entity.ScanVanishedChoice_SCAN_VANISHED_CHOICE_MARK_MISSING: "mark-missing"}[r.Vanished])
 		}
 		return args, nil
 	case *entity.ListScanJobEntriesRequest:

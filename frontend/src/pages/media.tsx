@@ -49,8 +49,13 @@ const readBrowserPage = async (page: BrowserPage): Promise<{ converted: FileArra
     }).response;
     return { converted: convertMedia(reply.media), next: reply.hasMore ? { kind: "media", beforeID: reply.media.at(-1)?.id } : null };
   }
-  const reply = await mediaCli.listPositions({ id: BigInt(page.mediaID), directory: page.directory, limit: positionPageSize, afterPath: page.afterPath })
-    .response;
+  const reply = await mediaCli.listPositions({
+    id: BigInt(page.mediaID),
+    directory: page.directory,
+    health: [],
+    limit: positionPageSize,
+    afterPath: page.afterPath,
+  }).response;
   return {
     converted: convertPositions(reply.positions),
     next: reply.hasMore ? { kind: "positions", mediaID: page.mediaID, directory: page.directory, afterPath: reply.positions.at(-1)?.path } : null,
@@ -426,7 +431,7 @@ export const MediaBrowser = () => {
   const scanMedia = useCallback((media: MediaFileData) => navigate(`/scan?media=${media.id}`), [navigate]);
   const inspectMedia = useCallback((media: MediaFileData) => setInspectTarget(media), []);
   const selectFile = useCallback((row: MediaFileData | MediaPositionFileData | null) => setSelection(row), []);
-  const { browserProps, listProps, medium, dialog: mediaDialog } = useMediaBrowser(scanMedia, inspectMedia, selectFile);
+  const { browserProps, listProps, medium, dialog: mediaDialog, refresh } = useMediaBrowser(scanMedia, inspectMedia, selectFile);
 
   return (
     <Fragment>
@@ -442,7 +447,7 @@ export const MediaBrowser = () => {
             </FileBrowser>
           </Grid>
           <Grid className="browser" size={5}>
-            <MediaInspector selection={selection} media={medium} />
+            <MediaInspector selection={selection} media={medium} onResolved={() => runUIAction(refresh, t`Could not refresh Media`)} />
           </Grid>
         </Grid>
       </Box>

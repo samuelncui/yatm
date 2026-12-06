@@ -105,12 +105,14 @@ func (r *runner) runMediaScope(ctx context.Context, config *Config, scope *Scope
 	return r.readMediaScope(ctx, config, scope, session)
 }
 
-// readMediaScope reads an open Session and finalizes it. A read that stopped early, on a device
-// error, the read failure limit or a content endpoint member its Session cannot read past, compares
-// what it read, as a complete read would, and finalizes the Session with the stop cause; only a
-// Session that still confirms the medium lets that result count, and the Scan then waits in READY
-// with the cause in the Job log. Any other failure fails the Scan, and the Session still finalizes
-// with its cause.
+// readMediaScope reads an open Session, finalizes it and applies the result while the device is
+// still held. A read that stopped early, on an operator's stop or server shutdown, a device error,
+// the read failure limit or a content endpoint member its Session cannot read past, compares what it
+// read, as a complete read would, and finalizes the Session with the stop cause; only a Session that
+// still confirms the medium lets that result count. What it read is then applied, its checkpoint
+// records that, and the stop fails the Scan. A Preview failure, or a stop while Preview finishes,
+// comes after a complete comparison, so the result is applied the same way before it fails the Scan.
+// Any other failure applies nothing and fails the Scan, and the Session still finalizes with its cause.
 func (r *runner) readMediaScope(ctx context.Context, config *Config, scope *Scope, session mediapkg.ReadSession) (returnErr error) {
 	// Every return, and a panic, finalizes the Session exactly once with the cause, so the medium
 	// is released.
@@ -131,11 +133,11 @@ func (r *runner) readMediaScope(ctx context.Context, config *Config, scope *Scop
 		}
 	}()
 
-	readErr, err := r.readMedia(ctx, config, scope, session)
+	readErr, previewErr, err := r.readMedia(ctx, config, scope, session)
 	var kept error
 	switch {
 	case readErr != nil && keepsIncompleteRead(ctx, readErr):
-		r.logResult("Scan read stopped before it reached every file; the result keeps what it read", time.Time{}, readErr,
+		r.logResult("Scan read stopped before it reached every file; what it read is applied", time.Time{}, readErr,
 			logrus.Fields{"unlisted": scope.Unlisted})
 		kept = readErr
 		err = r.compareMedia(finalCtx, config, scope)
@@ -145,19 +147,35 @@ func (r *runner) readMediaScope(ctx context.Context, config *Config, scope *Scop
 	if err != nil {
 		return errors.Join(kept, err)
 	}
-	// Physical identity finalization gates a Media Scan's result, which the user applies later.
+	// Physical identity finalization gates applying a Media Scan's result.
 	r.setPhase(entity.JobPhase_JOB_PHASE_FINALIZING_MEDIA)
 	finalized = true
 	if err := r.finalizeMedia(finalCtx, session, kept); err != nil {
 		return errors.Join(kept, err)
 	}
-	return nil
+	stopped := kept != nil
+	kept = errors.Join(kept, previewErr)
+
+	// A cancellation does not interrupt the apply halfway, and server shutdown waits for it.
+	if err := r.applyResult(finalCtx, config, stopped); err != nil {
+		return errors.Join(kept, err)
+	}
+	if kept == nil {
+		return nil
+	}
+
+	// The checkpoint records that a stopped read's result is applied, and the stop fails the Scan.
+	if err := r.exe.UpdateJobCheckpoint(finalCtx, r.job.ID, entity.JobStatus_JOB_STATUS_PREPARING, entity.JobStatus_JOB_STATUS_COMPLETED); err != nil {
+		return errors.Join(kept, err)
+	}
+	return kept
 }
 
 // readMedia lists the Media, reads its content and compares it with the Library record. readErr is
-// the failure that stopped the listing or the content read before the comparison; err is a
-// comparison or Preview failure after a complete read.
-func (r *runner) readMedia(ctx context.Context, config *Config, scope *Scope, session mediapkg.ReadSession) (readErr, err error) {
+// the failure that stopped the listing or the content read before the comparison; previewErr is a
+// Preview failure, or a stop while Preview finished, after a complete comparison; err is a
+// comparison failure.
+func (r *runner) readMedia(ctx context.Context, config *Config, scope *Scope, session mediapkg.ReadSession) (readErr, previewErr, err error) {
 	r.setPhase(entity.JobPhase_JOB_PHASE_INDEXING)
 	scope.Skipped, err = r.walkInventory(ctx, session, chooseMediaRead(config, session))
 	// A listing that skipped an entry or stopped, however it ended, leaves the recorded copies it
@@ -167,28 +185,28 @@ func (r *runner) readMedia(ctx context.Context, config *Config, scope *Scope, se
 		scope.Unlisted = true
 	}
 	if err != nil {
-		return err, nil
+		return err, nil, nil
 	}
 
 	previews := r.startPreviews(ctx, config, scope)
 	defer previews.stop()
 	if err := r.readContent(ctx, config, scope, r.mediaSource(config, session), previews.settled); err != nil {
 		previews.stop()
-		return err, nil
+		return err, nil, nil
 	}
 	if err := previews.release(ctx, scope); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := r.compareMedia(context.WithoutCancel(ctx), config, scope); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !previews.enabled() {
-		return nil, nil
+		return nil, nil, nil
 	}
 	// A Media Scan's comparison recounts its result while Preview may still record a failure;
 	// counting again once Preview has finished keeps every one.
-	err = previews.finish(ctx, config, scope)
-	return nil, errors.Join(err, r.recountResults(context.WithoutCancel(ctx)))
+	previewErr = previews.finish(ctx, config, scope)
+	return nil, errors.Join(previewErr, r.recountResults(context.WithoutCancel(ctx))), nil
 }
 
 // previewRun is the Preview that overlaps a scope's content read. It never stops the read: its own
@@ -251,14 +269,13 @@ func (p *previewRun) finish(ctx context.Context, config *Config, scope *Scope) e
 	return errors.Join(p.wait(), err)
 }
 
-// keepsIncompleteRead reports a Media read that stopped partway, whose result a Media Scan keeps: a
-// lost or unavailable device or Session, an I/O error that ended the listing or the read, or the read
-// failure limit. A cancellation, and any other error, still fails the Scan.
+// keepsIncompleteRead reports a Media read that stopped partway, whose result a Media Scan applies:
+// an operator's stop or server shutdown, a lost or unavailable device or Session, an I/O error that
+// ended the listing or the read, or the read failure limit. Any other error fails the Scan with
+// nothing applied.
 func keepsIncompleteRead(ctx context.Context, err error) bool {
-	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
-		return false
-	}
-	return mediapkg.IsReadUnavailable(err) || mediapkg.IsReadIOError(err) || errors.Is(err, executor.ErrReadFailureLimit)
+	return ctx.Err() != nil || errors.Is(err, context.Canceled) || mediapkg.IsReadUnavailable(err) || mediapkg.IsReadIOError(err) ||
+		errors.Is(err, executor.ErrReadFailureLimit)
 }
 
 // walkInventory is the read core's enumeration. It records every file the Media lists, with its

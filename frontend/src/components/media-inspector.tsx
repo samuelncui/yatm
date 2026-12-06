@@ -1,22 +1,33 @@
 import { t } from "@lingui/core/macro";
-import { Alert } from "@mui/material";
+import { useEffect, useState } from "react";
+import { Alert, Button } from "@mui/material";
 import { Link } from "react-router";
 import { tapeFormatLabel, tapeFormatName, tapeTarOf } from "@/components/tape-format";
 import StorageRoundedIcon from "@mui/icons-material/StorageRounded";
-import { PositionHealth, TapeRecordMode, type Media, type Position } from "@/entity";
+import { MediaKind, PositionHealth, TapeRecordMode, type Media, type Position } from "@/entity";
 import { ContentCopies, ContentPreview, copyHealthLabel, sizeOnMedia } from "@/components/file-content";
 import { archiveColors, contentHex, contentMode, contentTime } from "@/components/content-status";
-import { accessLabel, isArchivePosition, isMediaFile, type MediaFileData, type MediaPositionFileData } from "@/api";
+import { accessLabel, isArchivePosition, mediaCli, isMediaFile, type MediaFileData, type MediaPositionFileData } from "@/api";
 import { mediaKindLabel } from "@/media-kind";
 import { formatFilesize } from "@/tools";
 import { DetailSurface } from "./detail-surface";
+import { ResolveDifferencesDialog, pendingHealth } from "./resolve-differences-dialog";
 
 /**
  * The Media page's panel: it details whichever row the browser selected - a Media, or one Position
- * on it - from facts the row already carries, so selecting costs no read. A Position also shows
+ * on it - from facts the row already carries; selecting a Volume only probes for pending differences. A Position also shows
  * the Archived copies of its content and, when it records a Signature, that content's Preview.
  */
-export const MediaInspector = ({ selection, media }: { selection?: MediaFileData | MediaPositionFileData | null; media?: MediaFileData }) => {
+export const MediaInspector = ({
+  selection,
+  media,
+  onResolved,
+}: {
+  selection?: MediaFileData | MediaPositionFileData | null;
+  media?: MediaFileData;
+  /** Runs after pending differences were resolved, so the listing can read the new health. */
+  onResolved?: () => void;
+}) => {
   const position = isArchivePosition(selection) ? selection.position : undefined;
   const selected = isMediaFile(selection) ? selection.media : undefined;
   // The header names the selected row: a Media's name or identity, or the Position's file name.
@@ -30,7 +41,7 @@ export const MediaInspector = ({ selection, media }: { selection?: MediaFileData
       preview={position?.signature.length ? <ContentPreview signature={position.signature} label={t`Preview · archived content`} reserveSpace /> : undefined}
     >
       {selected ? (
-        <MediaContent media={selected} />
+        <MediaContent media={selected} onResolved={onResolved} />
       ) : position ? (
         <PositionContent position={position} media={media?.media} />
       ) : (
@@ -52,7 +63,28 @@ export const tapeEncryption = (media: Media) => {
 
 // Users see the storage format; the stored profile identifier stays in Technical details.
 
-const MediaContent = ({ media }: { media: Media }) => {
+/** Whether a Volume holds pending differences; only a Volume read leaves any. */
+const useHasPendingDifferences = (media: Media) => {
+  const [pending, setPending] = useState(false);
+  useEffect(() => {
+    setPending(false);
+    if (media.kind !== MediaKind.VOLUME) return;
+    let current = true;
+    mediaCli
+      .listPositions({ id: media.id, directory: "", health: pendingHealth, limit: 1n })
+      .response.then((reply) => current && setPending(reply.positions.length > 0))
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [media.id, media.kind]);
+  return pending;
+};
+
+const MediaContent = ({ media, onResolved }: { media: Media; onResolved?: () => void }) => {
+  const pending = useHasPendingDifferences(media);
+  const [resolving, setResolving] = useState(false);
+  const mediaName = media.name || media.identity;
   const profile = media.profile?.kind;
   const serial = media.profile?.serialNumber ?? "";
   const tape = profile?.oneofKind === "tape" ? profile.tape : undefined;
@@ -108,6 +140,14 @@ const MediaContent = ({ media }: { media: Media }) => {
           </p>
         )}
       </section>
+      {pending && (
+        <section className="file-detail-facts-section">
+          <Button size="small" onClick={() => setResolving(true)}>
+            {t`Resolve differences…`}
+          </Button>
+        </section>
+      )}
+      {resolving && <ResolveDifferencesDialog mediaID={media.id} mediaName={mediaName} onClose={() => setResolving(false)} onResolved={() => onResolved?.()} />}
       <details className="technical-details file-detail-technical">
         <summary>{t`Technical details`}</summary>
         <dl className="file-detail-summary">

@@ -12,7 +12,10 @@ import type { PartialMessage } from "@protobuf-ts/runtime";
 import { reflectionMergePartial } from "@protobuf-ts/runtime";
 import { MessageType } from "@protobuf-ts/runtime";
 import { ArchiveMediaTarget } from "./media";
+import { ScanVanishedChoice } from "./position";
+import { ScanContentChoice } from "./position";
 import { Position } from "./position";
+import { PositionHealth } from "./position";
 import { MediaProfile } from "./media";
 import { MediaKind } from "./media";
 import { Media } from "./media";
@@ -217,6 +220,8 @@ export interface ListMediaPositionsRequest {
      */
     id: bigint;
     /**
+     * Immediate children of this directory; must be empty when health is set.
+     *
      * @generated from protobuf field: string directory = 2
      */
     directory: string;
@@ -228,6 +233,13 @@ export interface ListMediaPositionsRequest {
      * @generated from protobuf field: optional string after_path = 34
      */
     afterPath?: string;
+    /**
+     * Lists, in path order and without directories, the Media's file copies whose health is one of
+     * these.
+     *
+     * @generated from protobuf field: repeated yatm.v1.PositionHealth health = 35
+     */
+    health: PositionHealth[];
 }
 /**
  * @generated from protobuf message yatm.v1.ListMediaPositionsResponse
@@ -241,6 +253,37 @@ export interface ListMediaPositionsResponse {
      * @generated from protobuf field: bool has_more = 2
      */
     hasMore: boolean;
+}
+/**
+ * Resolves a Media's pending differences, each kind with one choice applied to all its copies. An
+ * unspecified choice leaves that kind pending; at least one choice is required.
+ *
+ * @generated from protobuf message yatm.v1.ResolveDifferencesRequest
+ */
+export interface ResolveDifferencesRequest {
+    /**
+     * @generated from protobuf field: int64 id = 1
+     */
+    id: bigint;
+    /**
+     * @generated from protobuf field: yatm.v1.ScanContentChoice changed = 2
+     */
+    changed: ScanContentChoice;
+    /**
+     * @generated from protobuf field: yatm.v1.ScanVanishedChoice vanished = 3
+     */
+    vanished: ScanVanishedChoice;
+}
+/**
+ * @generated from protobuf message yatm.v1.ResolveDifferencesResponse
+ */
+export interface ResolveDifferencesResponse {
+    /**
+     * Copies this call resolved.
+     *
+     * @generated from protobuf field: int64 position_count = 1
+     */
+    positionCount: bigint;
 }
 /**
  * @generated from protobuf message yatm.v1.ListDevicesRequest
@@ -1600,13 +1643,15 @@ class ListMediaPositionsRequest$Type extends MessageType<ListMediaPositionsReque
             { no: 1, name: "id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 2, name: "directory", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
             { no: 33, name: "limit", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 34, name: "after_path", kind: "scalar", opt: true, T: 9 /*ScalarType.STRING*/ }
+            { no: 34, name: "after_path", kind: "scalar", opt: true, T: 9 /*ScalarType.STRING*/ },
+            { no: 35, name: "health", kind: "enum", repeat: 1 /*RepeatType.PACKED*/, T: () => ["yatm.v1.PositionHealth", PositionHealth, "POSITION_HEALTH_"] }
         ]);
     }
     create(value?: PartialMessage<ListMediaPositionsRequest>): ListMediaPositionsRequest {
         const message = globalThis.Object.create((this.messagePrototype!));
         message.id = 0n;
         message.directory = "";
+        message.health = [];
         if (value !== undefined)
             reflectionMergePartial<ListMediaPositionsRequest>(this, message, value);
         return message;
@@ -1627,6 +1672,13 @@ class ListMediaPositionsRequest$Type extends MessageType<ListMediaPositionsReque
                     break;
                 case /* optional string after_path */ 34:
                     message.afterPath = reader.string();
+                    break;
+                case /* repeated yatm.v1.PositionHealth health */ 35:
+                    if (wireType === WireType.LengthDelimited)
+                        for (let e = reader.int32() + reader.pos; reader.pos < e;)
+                            message.health.push(reader.int32());
+                    else
+                        message.health.push(reader.int32());
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -1652,6 +1704,13 @@ class ListMediaPositionsRequest$Type extends MessageType<ListMediaPositionsReque
         /* optional string after_path = 34; */
         if (message.afterPath !== undefined)
             writer.tag(34, WireType.LengthDelimited).string(message.afterPath);
+        /* repeated yatm.v1.PositionHealth health = 35; */
+        if (message.health.length) {
+            writer.tag(35, WireType.LengthDelimited).fork();
+            for (let i = 0; i < message.health.length; i++)
+                writer.int32(message.health[i]);
+            writer.join();
+        }
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -1717,6 +1776,116 @@ class ListMediaPositionsResponse$Type extends MessageType<ListMediaPositionsResp
  * @generated MessageType for protobuf message yatm.v1.ListMediaPositionsResponse
  */
 export const ListMediaPositionsResponse = new ListMediaPositionsResponse$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class ResolveDifferencesRequest$Type extends MessageType<ResolveDifferencesRequest> {
+    constructor() {
+        super("yatm.v1.ResolveDifferencesRequest", [
+            { no: 1, name: "id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 2, name: "changed", kind: "enum", T: () => ["yatm.v1.ScanContentChoice", ScanContentChoice, "SCAN_CONTENT_CHOICE_"] },
+            { no: 3, name: "vanished", kind: "enum", T: () => ["yatm.v1.ScanVanishedChoice", ScanVanishedChoice, "SCAN_VANISHED_CHOICE_"] }
+        ]);
+    }
+    create(value?: PartialMessage<ResolveDifferencesRequest>): ResolveDifferencesRequest {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.id = 0n;
+        message.changed = 0;
+        message.vanished = 0;
+        if (value !== undefined)
+            reflectionMergePartial<ResolveDifferencesRequest>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ResolveDifferencesRequest): ResolveDifferencesRequest {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* int64 id */ 1:
+                    message.id = reader.int64().toBigInt();
+                    break;
+                case /* yatm.v1.ScanContentChoice changed */ 2:
+                    message.changed = reader.int32();
+                    break;
+                case /* yatm.v1.ScanVanishedChoice vanished */ 3:
+                    message.vanished = reader.int32();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: ResolveDifferencesRequest, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* int64 id = 1; */
+        if (message.id !== 0n)
+            writer.tag(1, WireType.Varint).int64(message.id);
+        /* yatm.v1.ScanContentChoice changed = 2; */
+        if (message.changed !== 0)
+            writer.tag(2, WireType.Varint).int32(message.changed);
+        /* yatm.v1.ScanVanishedChoice vanished = 3; */
+        if (message.vanished !== 0)
+            writer.tag(3, WireType.Varint).int32(message.vanished);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.ResolveDifferencesRequest
+ */
+export const ResolveDifferencesRequest = new ResolveDifferencesRequest$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class ResolveDifferencesResponse$Type extends MessageType<ResolveDifferencesResponse> {
+    constructor() {
+        super("yatm.v1.ResolveDifferencesResponse", [
+            { no: 1, name: "position_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
+        ]);
+    }
+    create(value?: PartialMessage<ResolveDifferencesResponse>): ResolveDifferencesResponse {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.positionCount = 0n;
+        if (value !== undefined)
+            reflectionMergePartial<ResolveDifferencesResponse>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ResolveDifferencesResponse): ResolveDifferencesResponse {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* int64 position_count */ 1:
+                    message.positionCount = reader.int64().toBigInt();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: ResolveDifferencesResponse, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* int64 position_count = 1; */
+        if (message.positionCount !== 0n)
+            writer.tag(1, WireType.Varint).int64(message.positionCount);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.ResolveDifferencesResponse
+ */
+export const ResolveDifferencesResponse = new ResolveDifferencesResponse$Type();
 // @generated message type with reflection information, may provide speed optimized methods
 class ListDevicesRequest$Type extends MessageType<ListDevicesRequest> {
     constructor() {
@@ -3054,6 +3223,7 @@ export const MediaService = new ServiceType("yatm.v1.MediaService", [
     { name: "Rename", options: {}, I: RenameMediaRequest, O: RenameMediaResponse },
     { name: "Delete", options: {}, I: DeleteMediaRequest, O: DeleteMediaResponse },
     { name: "ListPositions", options: {}, I: ListMediaPositionsRequest, O: ListMediaPositionsResponse },
+    { name: "ResolveDifferences", options: {}, I: ResolveDifferencesRequest, O: ResolveDifferencesResponse },
     { name: "ListDevices", options: {}, I: ListDevicesRequest, O: ListDevicesResponse },
     { name: "InspectDevice", options: {}, I: InspectDeviceRequest, O: InspectDeviceResponse }
 ]);

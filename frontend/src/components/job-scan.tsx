@@ -1,12 +1,11 @@
 import { i18n, type MessageDescriptor } from "@lingui/core";
-import { msg, t } from "@lingui/core/macro";
+import { msg, plural, t } from "@lingui/core/macro";
 import { Feedback } from "@/components/feedback";
 import { useCallback, useMemo, useState } from "react";
 import { scanJobCli } from "@/api";
 import { Job, JobStatus, GetScanJobProgressResponse, MediaKind, ScanFinding, ScanPreviewOutcome, ScanChange, ScanEntry } from "@/entity";
 import { CancelJobButton, JobProgressCard, isJobRunning } from "@/components/job-progress";
 import { JobResultsDialog, type JobItemView } from "@/components/job-results-dialog";
-import { ScanApplyDialog } from "@/components/scan-apply-dialog";
 import { useJobProgress } from "@/components/use-job-progress";
 import { JobResultRow, JobResultText } from "@/components/job-file-list-item";
 import type { ProgressRow } from "@/components/job-progress";
@@ -22,8 +21,14 @@ export const ScanCard = ({ job }: { job: Job }) => {
   const rows = useMemo(() => scanExtraRows(scan), [scan]);
   const resultView = useMemo(() => scanResultView(), []);
   const running = isJobRunning(job);
-  // An idle READY Media Scan waits for the user to apply its result.
-  const waiting = job.status === JobStatus.READY && !running && scan.mediaKind !== MediaKind.UNSPECIFIED;
+  const isMediaScan = scan.mediaKind !== MediaKind.UNSPECIFIED;
+  const mediaName = job.targetName || scan.mediaIdentity;
+  // On a Volume, a changed copy that is not likely damage, and a vanished one, keep their records pending a decision.
+  const stopped = job.status === JobStatus.FAILED && scan.incomplete;
+  // A Media Scan's result is applied when it completes, and when a read that stopped early recorded what it read.
+  const applied = isMediaScan && (job.status === JobStatus.COMPLETED || stopped);
+  const pending = applied && scan.mediaKind === MediaKind.VOLUME ? Number(scan.changedCount - scan.damagedCount + scan.removedCount) : 0;
+  const unread = Number(scan.unreadCount);
   return (
     <JobProgressCard
       job={job}
@@ -33,11 +38,26 @@ export const ScanCard = ({ job }: { job: Job }) => {
       extras={
         <>
           {error && <Feedback severity="error">{error}</Feedback>}
-          {scan.incomplete && (
-            <Feedback severity="warning">
-              {waiting
-                ? t`The read did not reach every file. The result keeps what it read and can still be applied. The results list each entry it did not reach as Not read.`
-                : t`The read did not reach every file.`}
+          {!isMediaScan && scan.incomplete && <Feedback severity="warning">{t`The read did not reach every file.`}</Feedback>}
+          {applied && (
+            <Feedback severity={stopped ? "warning" : "info"}>
+              {stopped
+                ? t`The read stopped before reaching every file. What it read was recorded to the Media ${mediaName}.`
+                : t`The result was recorded to the Media ${mediaName}.`}
+              {scan.incomplete &&
+                " " +
+                  (unread > 0
+                    ? plural(unread, {
+                        one: "The read did not reach every file; # recorded copy keeps its record.",
+                        other: "The read did not reach every file; # recorded copies keep their records.",
+                      })
+                    : t`The read did not reach every file.`)}
+              {pending > 0 &&
+                " " +
+                  plural(pending, {
+                    one: "# copy differs from its record and is pending a decision. Choose Resolve differences… for this Media on the Media page.",
+                    other: "# copies differ from their records and are pending a decision. Choose Resolve differences… for this Media on the Media page.",
+                  })}
             </Feedback>
           )}
         </>
@@ -45,7 +65,6 @@ export const ScanCard = ({ job }: { job: Job }) => {
       buttons={
         <>
           {running && <CancelJobButton jobID={job.id} />}
-          {waiting && <ScanApplyDialog jobID={job.id} scan={scan} targetName={job.targetName} />}
           <JobResultsDialog jobId={job.id} title={t`Scan results`} view={resultView} />
         </>
       }
@@ -60,7 +79,6 @@ export const scanExtraRows = (reply: GetScanJobProgressResponse): ProgressRow[] 
   { name: t`Removed`, value: Number(reply.removedCount) },
   ...(
     [
-      ["unreadCount", t`Not read`],
       ["movedCount", t`Moved`],
       ["matchedCount", t`Checks passed`],
       ["damagedCount", t`Likely damage`],

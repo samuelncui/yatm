@@ -87,7 +87,6 @@ func TestMediaScanFileFailureIsThatFilesFinding(t *testing.T) {
 			session := &sourceFailureSession{inventoryFixture: inventoryFixture{checkSession: checkSession{root: volume.Root, media: media},
 				paths: []string{"bad", "z-good"}}, err: syscall.EIO, fail: map[string]bool{"bad": true}, sequential: sequential}
 			require.NoError(t, r.readMediaScope(testAttemptContext(context.Background()), &config, &Scope{}, session))
-			applyResult(t, r, &config, &entity.ApplyScanJobRequest{})
 			require.Equal(t, entity.PositionHealth_POSITION_HEALTH_UNREADABLE, readVerifyPosition(t, exe, bad).HealthStatus)
 			require.Equal(t, entity.PositionHealth_POSITION_HEALTH_HEALTHY, readVerifyPosition(t, exe, good).HealthStatus)
 		})
@@ -150,10 +149,10 @@ func TestMediaScanFileFailureKeepsPriorPosition(t *testing.T) {
 		return byPath
 	}
 
-	// A lost device stops the read; the Scan keeps what it read, and nothing reaches the Library
-	// until the result is applied.
+	// A lost device stops the listing before any content is read; the Scan applies what it read,
+	// which reaches nothing in the Library, and fails.
 	err, finalized := run(syscall.ENODEV, "new-bad.txt")
-	require.NoError(t, err)
+	require.ErrorIs(t, err, syscall.ENODEV)
 	require.True(t, finalized)
 	require.Len(t, positions(), 1)
 	var unread int64
@@ -164,7 +163,6 @@ func TestMediaScanFileFailureKeepsPriorPosition(t *testing.T) {
 	// Per-file failures skip only the failing files; the existing Position keeps its prior facts.
 	err, _ = run(syscall.EIO, "keep.txt", "new-bad.txt")
 	require.NoError(t, err)
-	applyResult(t, r, &config, &entity.ApplyScanJobRequest{})
 	published := positions()
 	require.Len(t, published, 2)
 	require.Equal(t, oldHash[:], signatureHash(published["keep.txt"].Signature))
@@ -185,7 +183,7 @@ func TestMediaScanUnreadableFileIsNotAddedAndDirectoryFailureKeepsInventory(t *t
 		t.Skip("current user can read files without permission bits")
 	}
 
-	scanAndApply(t, exe, volume, false, &entity.ApplyScanJobRequest{})
+	scanToCompletion(t, exe, volume, false)
 	positions, err := exe.Lib().ListMediaFilePositions(ctx, media.ID, "", 10)
 	require.NoError(t, err)
 	require.Len(t, positions, 1)

@@ -225,43 +225,6 @@ export interface ScanMedia {
     name: string;
 }
 /**
- * Applies a READY Media Scan's result to the Library. The changed, likely_damaged and vanished
- * choices are each required when the result has copies of their kind on Media that can change in
- * place, and refused otherwise. The unread choice is required on any recorded medium whose
- * incomplete result has recorded copies the read did not reach, and refused otherwise.
- *
- * @generated from protobuf message yatm.v1.ApplyScanJobRequest
- */
-export interface ApplyScanJobRequest {
-    /**
-     * @generated from protobuf field: int64 id = 1
-     */
-    id: bigint;
-    /**
-     * @generated from protobuf field: yatm.v1.ScanContentChoice changed = 2
-     */
-    changed: ScanContentChoice;
-    /**
-     * @generated from protobuf field: yatm.v1.ScanContentChoice likely_damaged = 3
-     */
-    likelyDamaged: ScanContentChoice;
-    /**
-     * @generated from protobuf field: yatm.v1.ScanVanishedChoice vanished = 4
-     */
-    vanished: ScanVanishedChoice;
-    /**
-     * The recorded copies an incomplete read did not reach.
-     *
-     * @generated from protobuf field: yatm.v1.ScanUnreadChoice unread = 5
-     */
-    unread: ScanUnreadChoice;
-}
-/**
- * @generated from protobuf message yatm.v1.ApplyScanJobResponse
- */
-export interface ApplyScanJobResponse {
-}
-/**
  * @generated from protobuf message yatm.v1.CreateScanJobRequest
  */
 export interface CreateScanJobRequest {
@@ -404,14 +367,14 @@ export interface GetScanJobProgressResponse {
      */
     mediaIdentity: string;
     /**
-     * The read stopped or skipped entries it could not read, so it did not reach every file: the
-     * result keeps what it read.
+     * The read stopped or skipped entries it could not read, so it did not reach every file; what it
+     * read was applied. Reported once a Media Scan has applied its result.
      *
      * @generated from protobuf field: bool incomplete = 19
      */
     incomplete: boolean;
     /**
-     * The recorded copies the read did not reach.
+     * The recorded copies the read did not reach, which keep their records.
      *
      * @generated from protobuf field: int64 unread_count = 20
      */
@@ -591,61 +554,6 @@ export enum ScanPreviewOutcome {
      * @generated from protobuf enum value: SCAN_PREVIEW_OUTCOME_FAILED = 4;
      */
     FAILED = 4
-}
-/**
- * @generated from protobuf enum yatm.v1.ScanContentChoice
- */
-export enum ScanContentChoice {
-    /**
-     * @generated from protobuf enum value: SCAN_CONTENT_CHOICE_UNSPECIFIED = 0;
-     */
-    UNSPECIFIED = 0,
-    /**
-     * The copy's record takes the content the read found.
-     *
-     * @generated from protobuf enum value: SCAN_CONTENT_CHOICE_TAKE_CURRENT = 1;
-     */
-    TAKE_CURRENT = 1,
-    /**
-     * @generated from protobuf enum value: SCAN_CONTENT_CHOICE_MARK_DAMAGED = 2;
-     */
-    MARK_DAMAGED = 2
-}
-/**
- * @generated from protobuf enum yatm.v1.ScanVanishedChoice
- */
-export enum ScanVanishedChoice {
-    /**
-     * @generated from protobuf enum value: SCAN_VANISHED_CHOICE_UNSPECIFIED = 0;
-     */
-    UNSPECIFIED = 0,
-    /**
-     * @generated from protobuf enum value: SCAN_VANISHED_CHOICE_REMOVE = 1;
-     */
-    REMOVE = 1,
-    /**
-     * @generated from protobuf enum value: SCAN_VANISHED_CHOICE_MARK_MISSING = 2;
-     */
-    MARK_MISSING = 2
-}
-/**
- * @generated from protobuf enum yatm.v1.ScanUnreadChoice
- */
-export enum ScanUnreadChoice {
-    /**
-     * @generated from protobuf enum value: SCAN_UNREAD_CHOICE_UNSPECIFIED = 0;
-     */
-    UNSPECIFIED = 0,
-    /**
-     * The copy keeps its record and health as they are.
-     *
-     * @generated from protobuf enum value: SCAN_UNREAD_CHOICE_KEEP = 1;
-     */
-    KEEP = 1,
-    /**
-     * @generated from protobuf enum value: SCAN_UNREAD_CHOICE_MARK_UNREADABLE = 2;
-     */
-    MARK_UNREADABLE = 2
 }
 // @generated message type with reflection information, may provide speed optimized methods
 class ScanJobSpec$Type extends MessageType<ScanJobSpec> {
@@ -1122,123 +1030,6 @@ class ScanMedia$Type extends MessageType<ScanMedia> {
  * @generated MessageType for protobuf message yatm.v1.ScanMedia
  */
 export const ScanMedia = new ScanMedia$Type();
-// @generated message type with reflection information, may provide speed optimized methods
-class ApplyScanJobRequest$Type extends MessageType<ApplyScanJobRequest> {
-    constructor() {
-        super("yatm.v1.ApplyScanJobRequest", [
-            { no: 1, name: "id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 2, name: "changed", kind: "enum", T: () => ["yatm.v1.ScanContentChoice", ScanContentChoice, "SCAN_CONTENT_CHOICE_"] },
-            { no: 3, name: "likely_damaged", kind: "enum", T: () => ["yatm.v1.ScanContentChoice", ScanContentChoice, "SCAN_CONTENT_CHOICE_"] },
-            { no: 4, name: "vanished", kind: "enum", T: () => ["yatm.v1.ScanVanishedChoice", ScanVanishedChoice, "SCAN_VANISHED_CHOICE_"] },
-            { no: 5, name: "unread", kind: "enum", T: () => ["yatm.v1.ScanUnreadChoice", ScanUnreadChoice, "SCAN_UNREAD_CHOICE_"] }
-        ]);
-    }
-    create(value?: PartialMessage<ApplyScanJobRequest>): ApplyScanJobRequest {
-        const message = globalThis.Object.create((this.messagePrototype!));
-        message.id = 0n;
-        message.changed = 0;
-        message.likelyDamaged = 0;
-        message.vanished = 0;
-        message.unread = 0;
-        if (value !== undefined)
-            reflectionMergePartial<ApplyScanJobRequest>(this, message, value);
-        return message;
-    }
-    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ApplyScanJobRequest): ApplyScanJobRequest {
-        let message = target ?? this.create(), end = reader.pos + length;
-        while (reader.pos < end) {
-            let [fieldNo, wireType] = reader.tag();
-            switch (fieldNo) {
-                case /* int64 id */ 1:
-                    message.id = reader.int64().toBigInt();
-                    break;
-                case /* yatm.v1.ScanContentChoice changed */ 2:
-                    message.changed = reader.int32();
-                    break;
-                case /* yatm.v1.ScanContentChoice likely_damaged */ 3:
-                    message.likelyDamaged = reader.int32();
-                    break;
-                case /* yatm.v1.ScanVanishedChoice vanished */ 4:
-                    message.vanished = reader.int32();
-                    break;
-                case /* yatm.v1.ScanUnreadChoice unread */ 5:
-                    message.unread = reader.int32();
-                    break;
-                default:
-                    let u = options.readUnknownField;
-                    if (u === "throw")
-                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
-                    let d = reader.skip(wireType);
-                    if (u !== false)
-                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
-            }
-        }
-        return message;
-    }
-    internalBinaryWrite(message: ApplyScanJobRequest, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
-        /* int64 id = 1; */
-        if (message.id !== 0n)
-            writer.tag(1, WireType.Varint).int64(message.id);
-        /* yatm.v1.ScanContentChoice changed = 2; */
-        if (message.changed !== 0)
-            writer.tag(2, WireType.Varint).int32(message.changed);
-        /* yatm.v1.ScanContentChoice likely_damaged = 3; */
-        if (message.likelyDamaged !== 0)
-            writer.tag(3, WireType.Varint).int32(message.likelyDamaged);
-        /* yatm.v1.ScanVanishedChoice vanished = 4; */
-        if (message.vanished !== 0)
-            writer.tag(4, WireType.Varint).int32(message.vanished);
-        /* yatm.v1.ScanUnreadChoice unread = 5; */
-        if (message.unread !== 0)
-            writer.tag(5, WireType.Varint).int32(message.unread);
-        let u = options.writeUnknownFields;
-        if (u !== false)
-            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
-        return writer;
-    }
-}
-/**
- * @generated MessageType for protobuf message yatm.v1.ApplyScanJobRequest
- */
-export const ApplyScanJobRequest = new ApplyScanJobRequest$Type();
-// @generated message type with reflection information, may provide speed optimized methods
-class ApplyScanJobResponse$Type extends MessageType<ApplyScanJobResponse> {
-    constructor() {
-        super("yatm.v1.ApplyScanJobResponse", []);
-    }
-    create(value?: PartialMessage<ApplyScanJobResponse>): ApplyScanJobResponse {
-        const message = globalThis.Object.create((this.messagePrototype!));
-        if (value !== undefined)
-            reflectionMergePartial<ApplyScanJobResponse>(this, message, value);
-        return message;
-    }
-    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ApplyScanJobResponse): ApplyScanJobResponse {
-        let message = target ?? this.create(), end = reader.pos + length;
-        while (reader.pos < end) {
-            let [fieldNo, wireType] = reader.tag();
-            switch (fieldNo) {
-                default:
-                    let u = options.readUnknownField;
-                    if (u === "throw")
-                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
-                    let d = reader.skip(wireType);
-                    if (u !== false)
-                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
-            }
-        }
-        return message;
-    }
-    internalBinaryWrite(message: ApplyScanJobResponse, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
-        let u = options.writeUnknownFields;
-        if (u !== false)
-            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
-        return writer;
-    }
-}
-/**
- * @generated MessageType for protobuf message yatm.v1.ApplyScanJobResponse
- */
-export const ApplyScanJobResponse = new ApplyScanJobResponse$Type();
 // @generated message type with reflection information, may provide speed optimized methods
 class CreateScanJobRequest$Type extends MessageType<CreateScanJobRequest> {
     constructor() {
@@ -1847,7 +1638,6 @@ export const ListScanJobEntriesResponse = new ListScanJobEntriesResponse$Type();
 export const ScanJobService = new ServiceType("yatm.v1.ScanJobService", [
     { name: "Create", options: {}, I: CreateScanJobRequest, O: CreateScanJobResponse },
     { name: "GetCreation", options: {}, I: GetScanJobCreationRequest, O: GetScanJobCreationResponse },
-    { name: "Apply", options: {}, I: ApplyScanJobRequest, O: ApplyScanJobResponse },
     { name: "GetProgress", options: {}, I: GetScanJobProgressRequest, O: GetScanJobProgressResponse },
     { name: "ListEntries", options: {}, I: ListScanJobEntriesRequest, O: ListScanJobEntriesResponse }
 ]);

@@ -3,18 +3,17 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Job, JobKind, JobPhase, JobResultOrder, JobStatus, MediaKind, Progress, ScanChange, ScanEntry, ScanFinding, ScanPreviewOutcome } from "@/entity";
-const { getProgress, getCreation, listEntries, cancel, mediaList, deviceList, deviceInspect } = vi.hoisted(() => ({
+const { getProgress, getCreation, listEntries, cancel, deviceList, deviceInspect } = vi.hoisted(() => ({
   getProgress: vi.fn(),
   getCreation: vi.fn(),
   listEntries: vi.fn(),
   cancel: vi.fn(),
-  mediaList: vi.fn(),
   deviceList: vi.fn(),
   deviceInspect: vi.fn(),
 }));
 vi.mock("@/api", () => ({
   scanJobCli: { getProgress, getCreation, listEntries },
-  mediaCli: { list: mediaList, listDevices: deviceList, inspectDevice: deviceInspect },
+  mediaCli: { listDevices: deviceList, inspectDevice: deviceInspect },
   jobCli: { cancel },
 }));
 vi.mock("react-virtuoso", () => ({
@@ -65,7 +64,7 @@ afterEach(() => vi.useRealTimers());
 describe("Media Scan", () => {
   it("animates a bar only while the Job works and stops it when the Job waits", async () => {
     getProgress.mockReturnValue(call({ progress: Progress.create({ totalKnown: false, copiedFileCount: 2n }), mediaKind: MediaKind.VOLUME }));
-    const active = Job.create({ id: 30n, kind: JobKind.SCAN, status: JobStatus.READY, phase: JobPhase.INDEXING });
+    const active = Job.create({ id: 30n, kind: JobKind.SCAN, status: JobStatus.PREPARING, phase: JobPhase.INDEXING });
     const page = render(<ScanCard job={active} />);
 
     expect(screen.getByRole("progressbar").className).toContain("indeterminate");
@@ -78,12 +77,10 @@ describe("Media Scan", () => {
     expect(bar.className).not.toContain("indeterminate");
     expect(Number(bar.getAttribute("aria-valuenow"))).toBe(0);
     expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "Apply result" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
 
-    page.rerender(<ScanCard job={Job.create({ ...active, phase: JobPhase.UNSPECIFIED })} />);
-    expect(await screen.findByRole("button", { name: "Apply result" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Delete" })).toBeEnabled();
+    page.rerender(<ScanCard job={Job.create({ ...active, status: JobStatus.COMPLETED, phase: JobPhase.COMPLETED })} />);
+    expect(await screen.findByRole("button", { name: "Delete" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
   });
 
@@ -111,7 +108,7 @@ describe("Media Scan", () => {
     page.unmount();
   });
 
-  it("shows one complete file result view for Location scans without an Apply action", async () => {
+  it("shows one complete file result view for Location scans without a Media record notice", async () => {
     listEntries.mockReturnValue(
       call({
         entries: [ScanEntry.create({ id: 1n, path: "added.txt", change: ScanChange.ADDED, checkedAtNs: 1700000000123999999n })],
@@ -121,7 +118,7 @@ describe("Media Scan", () => {
     );
     render(<ScanCard job={Job.create({ id: 30n, kind: JobKind.SCAN, status: JobStatus.COMPLETED })} />);
     await waitFor(() => expect(getProgress).toHaveBeenCalledWith({ id: 30n }, { abort: expect.any(AbortSignal) }));
-    expect(screen.queryByRole("button", { name: /Apply/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/recorded to the Media/)).not.toBeInTheDocument();
     await userEvent.click(await screen.findByRole("button", { name: "Results" }));
     expect(await screen.findByText("added.txt")).toBeInTheDocument();
     expect(screen.getByText("added")).toBeInTheDocument();
@@ -187,15 +184,42 @@ describe("Media Scan", () => {
     expect(await screen.findByText("image.jpg")).toBeInTheDocument();
     expect(screen.getByText(/Preview failed: Decoder could not open the image/)).toHaveTextContent(/added/);
   });
-  it("offers no Apply action for a Scan that reads no medium or is not waiting for the user", async () => {
-    getProgress.mockReturnValue(call({ progress: Progress.create({ totalKnown: true }) }));
-    const page = render(<ScanCard job={Job.create({ id: 32n, kind: JobKind.SCAN, status: JobStatus.READY })} />);
-    await waitFor(() => expect(getProgress).toHaveBeenCalled());
-    expect(screen.queryByRole("button", { name: "Apply result" })).not.toBeInTheDocument();
-    getProgress.mockReturnValue(call({ progress: Progress.create({ totalKnown: true }), mediaKind: MediaKind.TAPE }));
-    page.rerender(<ScanCard job={Job.create({ id: 33n, kind: JobKind.SCAN, status: JobStatus.COMPLETED })} />);
-    await waitFor(() => expect(getProgress).toHaveBeenCalledWith({ id: 33n }, { abort: expect.any(AbortSignal) }));
-    expect(screen.queryByRole("button", { name: "Apply result" })).not.toBeInTheDocument();
+  it("names the Media a completed Media Scan recorded to and links no Apply action", async () => {
+    getProgress.mockReturnValue(call({ progress: Progress.create({ totalKnown: true }), mediaKind: MediaKind.TAPE, mediaId: 4n, mediaIdentity: "ABC001" }));
+    render(<ScanCard job={Job.create({ id: 33n, kind: JobKind.SCAN, status: JobStatus.COMPLETED, targetName: "Shelf tape" })} />);
+    expect(await screen.findByText("The result was recorded to the Media Shelf tape.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Apply/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/pending/)).not.toBeInTheDocument();
+  });
+  it("falls back to the identity and counts a Volume's pending differences", async () => {
+    getProgress.mockReturnValue(
+      call({
+        progress: Progress.create({ totalKnown: true }),
+        mediaKind: MediaKind.VOLUME,
+        mediaIdentity: "uuid-1",
+        changedCount: 3n,
+        damagedCount: 1n,
+        removedCount: 2n,
+      }),
+    );
+    render(<ScanCard job={Job.create({ id: 33n, kind: JobKind.SCAN, status: JobStatus.COMPLETED })} />);
+    expect(await screen.findByText(/recorded to the Media uuid-1\./)).toHaveTextContent(
+      /4 copies differ from their records and are pending a decision.*Resolve differences…/,
+    );
+  });
+  it("counts pending differences of a Volume read that stopped early", async () => {
+    getProgress.mockReturnValue(
+      call({ progress: Progress.create({ totalKnown: true }), incomplete: true, mediaKind: MediaKind.VOLUME, mediaIdentity: "uuid-1", removedCount: 1n }),
+    );
+    render(<ScanCard job={Job.create({ id: 39n, kind: JobKind.SCAN, status: JobStatus.FAILED })} />);
+    expect(await screen.findByText(/The read stopped before reaching every file/)).toHaveTextContent(/1 copy differs from its record.*Resolve differences…/);
+  });
+  it("says nothing was recorded by a failed Media Scan without incomplete", async () => {
+    getProgress.mockReturnValue(call({ progress: Progress.create({ totalKnown: true }), mediaKind: MediaKind.TAPE, mediaIdentity: "ABC001" }));
+    render(<ScanCard job={Job.create({ id: 33n, kind: JobKind.SCAN, status: JobStatus.FAILED, error: "device error" })} />);
+    await screen.findByText("Added");
+    expect(screen.queryByText(/recorded to the Media/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/read stopped/)).not.toBeInTheDocument();
   });
 
   it("reports unhealthy observations and each kind of change without implying a repair", async () => {
@@ -253,19 +277,21 @@ describe("Media Scan", () => {
     );
     render(<ScanCard job={Job.create({ id: 35n, kind: JobKind.SCAN, status: JobStatus.COMPLETED })} />);
     expect(await screen.findByText("The read did not reach every file.")).toBeInTheDocument();
-    expect(screen.queryByText(/can still be applied/)).not.toBeInTheDocument();
-    expect(screen.getByText("Not read", { selector: "span, p" })).toBeInTheDocument();
     expect(screen.getByText("Unreadable", { selector: "span, p" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Results" }));
     await screen.findByText("unreached.bin");
-    expect(screen.getAllByText("Not read")).toHaveLength(2);
+    expect(screen.getAllByText("Not read")).toHaveLength(1);
     expect(screen.getAllByText("Unreadable")).toHaveLength(2);
     expect(screen.getByText("Missing", { selector: "p" })).toBeInTheDocument();
   });
-  it("tells that an incomplete result can still be applied while the Scan waits in READY", async () => {
-    getProgress.mockReturnValue(call({ progress: Progress.create({ totalKnown: true }), incomplete: true, unreadCount: 1n, mediaKind: MediaKind.TAPE }));
-    render(<ScanCard job={Job.create({ id: 37n, kind: JobKind.SCAN, status: JobStatus.READY })} />);
-    expect(await screen.findByText(/The read did not reach every file.*can still be applied.*Not read/)).toBeInTheDocument();
+  it("tells that a stopped Media Scan recorded what it read and keeps the unreached copies' records", async () => {
+    getProgress.mockReturnValue(
+      call({ progress: Progress.create({ totalKnown: true }), incomplete: true, unreadCount: 1n, mediaKind: MediaKind.TAPE, mediaIdentity: "ABC001" }),
+    );
+    render(<ScanCard job={Job.create({ id: 37n, kind: JobKind.SCAN, status: JobStatus.FAILED, error: "device error" })} />);
+    const notice = await screen.findByText(/The read stopped before reaching every file/);
+    expect(notice).toHaveTextContent("What it read was recorded to the Media ABC001. The read did not reach every file; 1 recorded copy keeps its record.");
+    expect(screen.queryByText(/The result was recorded/)).not.toBeInTheDocument();
   });
   it("tells that a listing which skipped an entry is incomplete even with no recorded copy unread", async () => {
     getProgress.mockReturnValue(call({ progress: Progress.create({ totalKnown: true }), incomplete: true, unreadCount: 0n, mediaKind: MediaKind.VOLUME }));
@@ -284,9 +310,10 @@ describe("Media Scan", () => {
         totalEntryCount: 1n,
       }),
     );
-    render(<ScanCard job={Job.create({ id: 38n, kind: JobKind.SCAN, status: JobStatus.READY })} />);
-    expect(await screen.findByText(/The read did not reach every file.*can still be applied.*list each entry.*as Not read/)).toBeInTheDocument();
-    expect(screen.queryByText("Not read", { selector: "span, p" })).not.toBeInTheDocument();
+    render(<ScanCard job={Job.create({ id: 38n, kind: JobKind.SCAN, status: JobStatus.COMPLETED })} />);
+    const notice = await screen.findByText(/The result was recorded to the Media/);
+    expect(notice).toHaveTextContent("The read did not reach every file.");
+    expect(notice).not.toHaveTextContent(/read stopped|recorded copy|recorded copies/);
     await userEvent.click(screen.getByRole("button", { name: "Results" }));
     expect(await screen.findByText("Not read · readdir bad-dir: input/output error")).toBeInTheDocument();
   });

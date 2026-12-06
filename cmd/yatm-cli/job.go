@@ -240,7 +240,7 @@ func (c *jobWaitCommand) Execute(_ []string) error {
 			}
 			return runtimeError("action_required", fmt.Errorf("Job %s: %s", reply.Job.Status, jobAttemptReason(reply.Job)))
 		case entity.JobStatus_JOB_STATUS_READY:
-			// Idle READY needs an explicit Media choice; an admitted attempt keeps polling.
+			// Idle READY (Archive or Restore) awaits an explicit Media choice; an admitted attempt keeps polling.
 			if !jobRunning(reply.Job) {
 				if err := writeProto(c.runtime.stdout, reply); err != nil {
 					return err

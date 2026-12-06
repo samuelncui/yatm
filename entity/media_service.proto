@@ -11,6 +11,7 @@ service MediaService {
   rpc Rename(RenameMediaRequest) returns (RenameMediaResponse) {}
   rpc Delete(DeleteMediaRequest) returns (DeleteMediaResponse) {}
   rpc ListPositions(ListMediaPositionsRequest) returns (ListMediaPositionsResponse) {}
+  rpc ResolveDifferences(ResolveDifferencesRequest) returns (ResolveDifferencesResponse) {}
   rpc ListDevices(ListDevicesRequest) returns (ListDevicesResponse) {}
   rpc InspectDevice(InspectDeviceRequest) returns (InspectDeviceResponse) {}
 }
@@ -87,14 +88,31 @@ message DeleteMediaResponse {
 
 message ListMediaPositionsRequest {
   int64 id = 1;
+  // Immediate children of this directory; must be empty when health is set.
   string directory = 2;
   optional int64 limit = 33;
   optional string after_path = 34;
+  // Lists, in path order and without directories, the Media's file copies whose health is one of
+  // these.
+  repeated PositionHealth health = 35;
 }
 
 message ListMediaPositionsResponse {
   repeated Position positions = 1;
   bool has_more = 2;
+}
+
+// Resolves a Media's pending differences, each kind with one choice applied to all its copies. An
+// unspecified choice leaves that kind pending; at least one choice is required.
+message ResolveDifferencesRequest {
+  int64 id = 1;
+  ScanContentChoice changed = 2;
+  ScanVanishedChoice vanished = 3;
+}
+
+message ResolveDifferencesResponse {
+  // Copies this call resolved.
+  int64 position_count = 1;
 }
 
 message ListDevicesRequest {}

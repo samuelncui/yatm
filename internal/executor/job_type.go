@@ -31,8 +31,8 @@ type JobServiceRegistrar func(server grpc.ServiceRegistrar, exe *Executor)
 // JobFacts are the per-kind facts the Executor reads for a registered Job kind.
 type JobFacts struct {
 	// ReadyOperations marks a kind whose manifest is complete at READY and whose operation started
-	// there returns the Job to READY when it fails or is canceled: another Media choice for Archive
-	// and Restore, another apply of a Media Scan's kept result.
+	// there returns the Job to READY when it fails or is canceled, for another Media choice: Archive
+	// and Restore.
 	ReadyOperations bool
 	// ManifestTable names the Job bundle table that holds the kind's manifest rows; it is empty for a
 	// kind whose results live outside the bundle database.

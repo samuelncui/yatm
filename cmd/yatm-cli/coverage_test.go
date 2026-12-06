@@ -26,7 +26,6 @@ var rpcCommandBindings = map[string]string{
 	entity.FilesService_Get_FullMethodName:               "files get",
 
 	entity.FilesService_UpdateMetadata_FullMethodName: "files metadata",
-	entity.ScanJobService_Apply_FullMethodName:        "scan apply",
 
 	entity.SettingsService_Get_FullMethodName:         "settings library",
 	entity.SettingsService_Update_FullMethodName:      "settings library",
@@ -58,6 +57,7 @@ var rpcCommandBindings = map[string]string{
 	entity.MediaService_Rename_FullMethodName:               "media rename",
 	entity.MediaService_Delete_FullMethodName:               "media delete",
 	entity.MediaService_ListPositions_FullMethodName:        "media positions",
+	entity.MediaService_ResolveDifferences_FullMethodName:   "media resolve-differences",
 	entity.MediaService_ListDevices_FullMethodName:          "device list",
 	entity.MediaService_InspectDevice_FullMethodName:        "device inspect",
 	entity.LibraryService_Trim_FullMethodName:               "library trim",
@@ -164,7 +164,7 @@ func TestDocumentedCommandTreeUsesRealLeaves(t *testing.T) {
 		"identical find", "identical rows", "identical positions", "identical close",
 		"identical keep", "identical merge",
 		"tag list",
-		"media list", "media get", "media positions", "media inspect tape", "media inspect disc", "media inspect volume", "media rename", "media delete",
+		"media list", "media get", "media positions", "media resolve-differences", "media inspect tape", "media inspect disc", "media inspect volume", "media rename", "media delete",
 		"device list", "device inspect",
 		"job list", "job changes", "job get", "job progress", "job wait", "job log-lines", "job cancel", "job delete",
 		"archive create", "archive files", "archive write volume append", "archive write volume format", "archive write disc", "archive write tape append", "archive write tape format",

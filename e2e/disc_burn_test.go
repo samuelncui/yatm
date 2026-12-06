@@ -192,7 +192,6 @@ func TestDiscBurningWithStubScripts(t *testing.T) {
 		require.Equal(t, media.Id, progress.MediaId, media.Name)
 		require.EqualValues(t, counts[media.Name], progress.MatchedCount, media.Name)
 		require.Zero(t, progress.DamagedCount+progress.MissingCount+progress.UnreadableCount, media.Name)
-		applyScan(t, ctx, conn, verify)
 	}
 }
 
@@ -280,7 +279,6 @@ func TestDiscBurningWithXorriso(t *testing.T) {
 	require.Equal(t, media.Id, progress.MediaId)
 	require.EqualValues(t, len(files), progress.MatchedCount)
 	require.Zero(t, progress.DamagedCount+progress.MissingCount+progress.UnreadableCount)
-	applyScan(t, ctx, conn, verify)
 }
 
 // requireDiscImage extracts the burned image with xorriso and compares its files with the expected

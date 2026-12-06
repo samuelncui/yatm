@@ -35,11 +35,9 @@ func TestMediaScanReadPreparationErrorCompletesAsUnreadable(t *testing.T) {
 	}
 	id, run := createVerifyJob(t, exe, volume)
 	run()
-	waitVerifyIdle(t, exe, id, entity.JobStatus_JOB_STATUS_READY)
+	waitVerifyIdle(t, exe, id, entity.JobStatus_JOB_STATUS_COMPLETED)
 
-	// The result keeps the recorded content and applies only an unreadable observation.
-	applied := applyScanJob(t, exe, id, &entity.ApplyScanJobRequest{})
-	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, applied.Status, applied.Error)
+	// The applied result keeps the recorded content and records only an unreadable observation.
 	stored := readVerifyPosition(t, exe, position)
 	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_UNREADABLE, stored.HealthStatus)
 	require.Equal(t, signatureHash(position.Signature), signatureHash(stored.Signature))
@@ -137,7 +135,8 @@ func TestMediaScanSequentialManifestCursorUsesStorageOrder(t *testing.T) {
 }
 
 func TestMediaScanCancellationFinalizesWithoutInventingFindings(t *testing.T) {
-	// A canceled attempt must release its physical Session while leaving unseen inventory untouched.
+	// A canceled attempt must release its physical Session and applies what it read, which here is
+	// nothing, leaving unseen inventory untouched.
 	exe, volume, media := setupVerifyExecutor(t)
 	position := saveVerifyFile(t, exe, volume, media, "file", []byte("content"))
 	id, _ := createVerifyJob(t, exe, volume)
@@ -193,7 +192,7 @@ func (s *sourceFailureSession) Source(request mediapkg.ReadRequest) (mediapkg.So
 
 func TestMediaScanDeviceFailureKeepsRemainingEntriesUnchecked(t *testing.T) {
 	// A device-level failure is not an independent unreadable observation of every remaining path:
-	// the Scan keeps its result, and what the read did not reach stays unread.
+	// the Scan applies what it read and fails, and what the read did not reach stays unread.
 	exe, volume, media := setupVerifyExecutor(t)
 	position := saveVerifyFile(t, exe, volume, media, "file", []byte("content"))
 	id, _ := createVerifyJob(t, exe, volume)
@@ -208,7 +207,7 @@ func TestMediaScanDeviceFailureKeepsRemainingEntriesUnchecked(t *testing.T) {
 	err = r.readMediaScope(testAttemptContext(context.Background()), &config, &Scope{}, &sourceFailureSession{inventoryFixture: inventoryFixture{
 		checkSession: checkSession{root: volume.Root, media: media, finalize: func(context.Context) error { finalized++; return nil }}, paths: []string{"file"}},
 		err: syscall.ENODEV})
-	require.NoError(t, err)
+	require.ErrorIs(t, err, syscall.ENODEV)
 	require.Equal(t, 1, finalized)
 
 	// Finalization releases resources, but neither Job findings nor Library health are fabricated.
