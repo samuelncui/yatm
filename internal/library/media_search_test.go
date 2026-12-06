@@ -37,7 +37,7 @@ func TestMediaSearchFiltersBeforeStablePagination(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// Every bounded page is already filtered, despite unrelated rows and creation-time ordering.
+	// Every bounded page is already filtered, despite unrelated rows.
 	after := int64(0)
 	found := make([]int64, 0, len(want))
 	for {
@@ -70,6 +70,19 @@ func TestMediaSearchFiltersBeforeStablePagination(t *testing.T) {
 	require.True(t, more)
 	require.Len(t, rows, 1)
 	require.Equal(t, want[1], rows[0].ID)
+
+	// The newest-first order filters the same way and does not skip past a removed cursor row.
+	last := want[len(want)-1]
+	_, err = lib.DeleteMedia(ctx, false, last)
+	require.NoError(t, err)
+	rows, more, err = lib.ListMediaPage(ctx, &entity.MediaFilter{
+		Kinds: []entity.MediaKind{entity.MediaKind_MEDIA_KIND_TAPE}, Query: "quarterly",
+		Limit: proto.Int64(1), BeforeId: &last,
+	})
+	require.NoError(t, err)
+	require.True(t, more)
+	require.Len(t, rows, 1)
+	require.Equal(t, want[len(want)-2], rows[0].ID)
 }
 
 func TestMediaSearchUsesLiteralNameAndIdentity(t *testing.T) {
@@ -129,9 +142,9 @@ func TestMediaSearchRejectsInvalidPageBounds(t *testing.T) {
 		{name: "zero limit", filter: &entity.MediaFilter{Limit: proto.Int64(0)}, want: "limit=0"},
 		{name: "negative limit", filter: &entity.MediaFilter{Limit: proto.Int64(-1)}, want: "limit=-1"},
 		{name: "oversized limit", filter: &entity.MediaFilter{Limit: proto.Int64(1001)}, want: "too large"},
-		{name: "negative offset", filter: &entity.MediaFilter{Offset: proto.Int64(-1)}, want: "offset"},
 		{name: "negative cursor", filter: &entity.MediaFilter{AfterId: proto.Int64(-1)}, want: "after_id"},
-		{name: "mixed cursors", filter: &entity.MediaFilter{Offset: proto.Int64(0), AfterId: proto.Int64(0)}, want: "mutually exclusive"},
+		{name: "zero newest-first cursor", filter: &entity.MediaFilter{BeforeId: proto.Int64(0)}, want: "before_id"},
+		{name: "mixed cursors", filter: &entity.MediaFilter{BeforeId: proto.Int64(3), AfterId: proto.Int64(0)}, want: "mutually exclusive"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			_, _, err := lib.ListMediaPage(context.Background(), test.filter)

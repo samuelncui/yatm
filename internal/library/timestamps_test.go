@@ -284,9 +284,9 @@ func TestLibraryNanosecondHealthAndUnknownTimes(t *testing.T) {
 }
 
 func TestLibraryNanosecondMediaOrderAndOptionalJSON(t *testing.T) {
-	// Media time ordering preserves sub-millisecond digits and keeps unknown zero after known dates.
+	// The default Media order is newest first by ID, whatever the stored creation instants.
 	db, lib := newTestLibrary(t)
-	for index, stamp := range []int64{0, -1, 1_700_000_000_123_000_001, 1_700_000_000_123_000_002} {
+	for index, stamp := range []int64{1_700_000_000_123_000_002, 0, 1_700_000_000_123_000_001, -1} {
 		media := testTapeMedia(fmt.Sprintf("NS%04d", index))
 		media.CreatedAtNS = stamp
 		require.NoError(t, db.Create(media).Error)

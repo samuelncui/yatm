@@ -95,8 +95,8 @@ A dense position in a frozen result, such as an identical-file Find result, is s
 that spans its whole height and lets the user drag to any row, such as the Job result dialog, may
 also send an offset, but only to jump to a distant row; the pages around it still come by cursor
 ([Manifest paging](jobs.md#manifest-paging)).
-Every new or changed paged read follows this rule. `MediaFilter` still pages by offset, and the
-identical-file row read calls its position an offset; [TODO](../../TODO.md) tracks both.
+Every new or changed paged read follows this rule. `MediaFilter` pages newest first by `before_id`
+or ID-ascending by `after_id`, and `ListIdenticalRows` reads from a `from_position`.
 
 ## Status codes
 

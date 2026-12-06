@@ -168,9 +168,9 @@ func (s *IdenticalSnapshot) indexProjectionRows(includeHidden bool) error {
 }
 
 // SortedRows reads a bounded page in the requested retained order.
-func (s *IdenticalSnapshot) SortedRows(offset int64, limit int, includeHidden bool, key entity.IdenticalSortKey, order entity.IdenticalSortOrder) ([]IdenticalIndexedRow, int64, error) {
+func (s *IdenticalSnapshot) SortedRows(from int64, limit int, includeHidden bool, key entity.IdenticalSortKey, order entity.IdenticalSortOrder) ([]IdenticalIndexedRow, int64, error) {
 	// Validate the range and select the indexed position column before any read.
-	if offset < 0 || limit < 1 || limit > 200 {
+	if from < 0 || limit < 1 || limit > 200 {
 		return nil, 0, fmt.Errorf("invalid identical row range")
 	}
 	column, err := identicalSortColumn(key, order)
@@ -184,7 +184,7 @@ func (s *IdenticalSnapshot) SortedRows(offset int64, limit int, includeHidden bo
 
 	// Seek directly to the requested position without walking earlier group members.
 	var indexed []identicalRowIndex
-	if err := s.db.Where("projection = ? AND "+column+" >= ?", projection, offset).
+	if err := s.db.Where("projection = ? AND "+column+" >= ?", projection, from).
 		Order(column).Limit(limit).Find(&indexed).Error; err != nil {
 		return nil, 0, err
 	}

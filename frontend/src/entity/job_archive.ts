@@ -219,6 +219,8 @@ export interface ListArchiveJobFilesRequest {
      */
     limit: number;
     /**
+     * Jumps to a distant row of a list that spans its whole height; pages continue by cursor.
+     *
      * @generated from protobuf field: optional int64 offset = 3
      */
     offset?: bigint;

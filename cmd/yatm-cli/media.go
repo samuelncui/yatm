@@ -10,12 +10,12 @@ import (
 )
 
 type mediaListCommand struct {
-	runtime *runtime
-	Kinds   []string `long:"kind" choice:"tape" choice:"volume" choice:"disc" description:"Media kind; repeatable"`
-	Query   string   `long:"query" description:"Literal name, barcode or UUID substring"`
-	Limit   *int64   `long:"limit" description:"Maximum results in this page"`
-	Offset  *int64   `long:"offset" description:"Page offset"`
-	AfterID *int64   `long:"after-id" description:"ID-ascending cursor; use 0 for the first page; exclusive with offset"`
+	runtime  *runtime
+	Kinds    []string `long:"kind" choice:"tape" choice:"volume" choice:"disc" description:"Media kind; repeatable"`
+	Query    string   `long:"query" description:"Literal name, barcode or UUID substring"`
+	Limit    *int64   `long:"limit" description:"Maximum results in this page"`
+	AfterID  *int64   `long:"after-id" description:"ID-ascending cursor; use 0 for the first page; exclusive with before-id"`
+	BeforeID *int64   `long:"before-id" description:"Continue the default newest-first order after this ID"`
 }
 
 type mediaGetCommand struct {
@@ -121,14 +121,14 @@ func (c *mediaListCommand) Execute(_ []string) error {
 	if err := validateLimit("Media limit", c.Limit); err != nil {
 		return err
 	}
-	if err := validateOffset("Media offset", c.Offset); err != nil {
-		return err
-	}
 	if err := validateOffset("Media after ID", c.AfterID); err != nil {
 		return err
 	}
-	if c.Offset != nil && c.AfterID != nil {
-		return usageError(fmt.Errorf("Media after ID and offset are mutually exclusive"))
+	if err := validateLimit("Media before ID", c.BeforeID); err != nil {
+		return err
+	}
+	if c.BeforeID != nil && c.AfterID != nil {
+		return usageError(fmt.Errorf("Media after ID and before ID are mutually exclusive"))
 	}
 	kinds := mediaKinds(c.Kinds)
 
@@ -139,7 +139,7 @@ func (c *mediaListCommand) Execute(_ []string) error {
 		ctx,
 		c.runtime,
 		entity.MediaService_List_FullMethodName,
-		(&entity.MediaFilter{Kinds: kinds, Query: c.Query, Limit: c.Limit, Offset: c.Offset, AfterId: c.AfterID}).Pack(),
+		(&entity.MediaFilter{Kinds: kinds, Query: c.Query, Limit: c.Limit, AfterId: c.AfterID, BeforeId: c.BeforeID}).Pack(),
 	)
 	if err != nil {
 		return err

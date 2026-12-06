@@ -263,7 +263,7 @@ go test ./internal/library -run '^$' -bench '^BenchmarkIdenticalRetainedResult$'
 
 The opt-in performance fixture builds isolated 10,000- and 100,000-File catalogs with many pairs,
 a large group, a long transitive chain, saved versions, hidden names and unknown sizes. It measures
-one complete Find and retained 200-row reads, then checks every sort direction, random offsets and
+one complete Find and retained 200-row reads, then checks every sort direction, random positions and
 File ID position lookups against an independent result. Page checks verify that catalog collection
 and component construction do not run again.
 

@@ -32,7 +32,7 @@ func TestMediaListSearchRequest(t *testing.T) {
 	require.EqualValues(t, 20, filter.GetLimit())
 	require.NotNil(t, filter.AfterId)
 	require.Zero(t, filter.GetAfterId())
-	require.Nil(t, filter.Offset)
+	require.Nil(t, filter.BeforeId)
 }
 
 func TestMediaListRejectsInvalidSearchCursors(t *testing.T) {
@@ -42,7 +42,8 @@ func TestMediaListRejectsInvalidSearchCursors(t *testing.T) {
 	}, nil, nil)
 	for _, args := range [][]string{
 		{"media", "list", "--after-id", "-1"},
-		{"media", "list", "--after-id", "0", "--offset", "0"},
+		{"media", "list", "--after-id", "0", "--before-id", "5"},
+		{"media", "list", "--before-id", "0"},
 	} {
 		exit, _, stderr := executeTestCLI(server.URL, "", args...)
 		require.Equal(t, exitUsage, exit, stderr)

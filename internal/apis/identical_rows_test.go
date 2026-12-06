@@ -24,7 +24,7 @@ func TestIdenticalRetainedLocationRowsAfterMove(t *testing.T) {
 	found, err := s.FindIdentical(ctx, &entity.FindIdenticalRequest{Scope: scope})
 	require.NoError(t, err)
 	defer s.CloseIdenticalResult(ctx, &entity.CloseIdenticalResultRequest{ResultId: found.ResultId})
-	before, err := s.ListIdenticalRows(ctx, &entity.ListIdenticalRowsRequest{ResultId: found.ResultId, Offset: 1, Limit: 1})
+	before, err := s.ListIdenticalRows(ctx, &entity.ListIdenticalRowsRequest{ResultId: found.ResultId, FromPosition: 1, Limit: 1})
 	require.NoError(t, err)
 	entry := before.Rows[0].Member.Entry
 	require.NotEmpty(t, entry.Operations)
@@ -48,7 +48,7 @@ func TestIdenticalRetainedLocationRowsAfterMove(t *testing.T) {
 	require.Equal(t, "moved/"+entry.Name, original.Path)
 
 	// A retained display must never expose an action targeting a different physical path.
-	after, err := s.ListIdenticalRows(ctx, &entity.ListIdenticalRowsRequest{ResultId: found.ResultId, Offset: 1, Limit: 1})
+	after, err := s.ListIdenticalRows(ctx, &entity.ListIdenticalRowsRequest{ResultId: found.ResultId, FromPosition: 1, Limit: 1})
 	require.NoError(t, err)
 	retained := after.Rows[0].Member.Entry
 	require.Equal(t, entry.Name, retained.Name)
@@ -90,7 +90,7 @@ func TestIdenticalFindRowsLookupAndClose(t *testing.T) {
 	require.Equal(t, int64(4), found.AllRowCount)
 	require.Equal(t, int64(4), found.VisibleRowCount)
 	cancel()
-	page, err := s.ListIdenticalRows(context.Background(), &entity.ListIdenticalRowsRequest{ResultId: found.ResultId, Offset: 1, Limit: 2})
+	page, err := s.ListIdenticalRows(context.Background(), &entity.ListIdenticalRowsRequest{ResultId: found.ResultId, FromPosition: 1, Limit: 2})
 	require.NoError(t, err)
 	require.Equal(t, int64(4), page.TotalRowCount)
 	require.Len(t, page.Rows, 2)
@@ -105,7 +105,7 @@ func TestIdenticalFindRowsLookupAndClose(t *testing.T) {
 	require.Len(t, lookup.Positions, 1)
 	require.Equal(t, int64(1), lookup.Positions[0].AllPosition)
 	require.Equal(t, int64(1), *lookup.Positions[0].VisiblePosition)
-	empty, err := s.ListIdenticalRows(context.Background(), &entity.ListIdenticalRowsRequest{ResultId: found.ResultId, Offset: 100})
+	empty, err := s.ListIdenticalRows(context.Background(), &entity.ListIdenticalRowsRequest{ResultId: found.ResultId, FromPosition: 100})
 	require.NoError(t, err)
 	require.Empty(t, empty.Rows)
 	require.Equal(t, int64(4), empty.TotalRowCount)
@@ -255,10 +255,10 @@ func TestIdenticalResultRowsSurviveMergeAndTrim(t *testing.T) {
 	require.Equal(t, int64(2), trimmed.Files)
 
 	// Header and missing member pages retain the original order, name, path and File reference.
-	header, err := s.ListIdenticalRows(ctx, &entity.ListIdenticalRowsRequest{ResultId: found.ResultId, Offset: 0, Limit: 1})
+	header, err := s.ListIdenticalRows(ctx, &entity.ListIdenticalRowsRequest{ResultId: found.ResultId, FromPosition: 0, Limit: 1})
 	require.NoError(t, err)
 	require.Nil(t, header.Rows[0].Member)
-	after, err := s.ListIdenticalRows(ctx, &entity.ListIdenticalRowsRequest{ResultId: found.ResultId, Offset: 2, Limit: 1})
+	after, err := s.ListIdenticalRows(ctx, &entity.ListIdenticalRowsRequest{ResultId: found.ResultId, FromPosition: 2, Limit: 1})
 	require.NoError(t, err)
 	require.Len(t, after.Rows, 1)
 	require.Equal(t, int64(4), after.TotalRowCount)

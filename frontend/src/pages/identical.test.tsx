@@ -260,7 +260,7 @@ beforeEach(() => {
   state.props = undefined;
   state.confirmRemove = false;
   state.find.mockReturnValue(reply({ resultId: "result", allRowCount: 502n, visibleRowCount: 502n, groupCount: 1n }));
-  state.rows.mockImplementation(({ offset }: { offset: bigint }) =>
+  state.rows.mockImplementation(({ fromPosition: offset }: { fromPosition: bigint }) =>
     reply({
       rows: offset === 0n ? [header(), fileRow(1n, 1n), fileRow(2n, 2n)] : [],
       totalRowCount: 502n,
@@ -332,7 +332,10 @@ it("runs Find explicitly, loads a 100-row page, and stays idle after changing so
   await find();
   await screen.findByText("copy-1.txt");
   expect(state.find).toHaveBeenCalledTimes(1);
-  expect(state.rows).toHaveBeenCalledWith(expect.objectContaining({ resultId: "result", offset: 0n, limit: 100, includeHidden: false }), expect.anything());
+  expect(state.rows).toHaveBeenCalledWith(
+    expect.objectContaining({ resultId: "result", fromPosition: 0n, limit: 100, includeHidden: false }),
+    expect.anything(),
+  );
   expect(sparse().mode).toBe("continuous");
   expect(state.props!.fileActions!.some((action) => action.id === "refresh_list")).toBe(false);
   await userEvent.click(screen.getByRole("combobox", { name: "Source" }));
@@ -346,9 +349,9 @@ it("jumps to an arbitrary page and switches to the all-row server projection", a
   await find();
   await screen.findByText("copy-1.txt");
   act(() => sparse().sparse.onRangeChanged(245, 250));
-  await waitFor(() => expect(state.rows).toHaveBeenCalledWith(expect.objectContaining({ offset: 200n, includeHidden: false }), expect.anything()));
+  await waitFor(() => expect(state.rows).toHaveBeenCalledWith(expect.objectContaining({ fromPosition: 200n, includeHidden: false }), expect.anything()));
   await toggleHidden();
-  await waitFor(() => expect(state.rows).toHaveBeenCalledWith(expect.objectContaining({ offset: 200n, includeHidden: true }), expect.anything()));
+  await waitFor(() => expect(state.rows).toHaveBeenCalledWith(expect.objectContaining({ fromPosition: 200n, includeHidden: true }), expect.anything()));
   expect(state.find).toHaveBeenCalledTimes(1);
 });
 
@@ -436,7 +439,7 @@ it("asks for an explicit Find when the retained result expires", async () => {
   expect(screen.queryByRole("button", { name: "Retry rows" })).not.toBeInTheDocument();
 });
 it("blocks actions on cached rows after the result expires", async () => {
-  state.rows.mockImplementation(({ offset }: { offset: bigint }) =>
+  state.rows.mockImplementation(({ fromPosition: offset }: { fromPosition: bigint }) =>
     offset === 0n
       ? reply({ rows: [header(), fileRow(1n, 1n, true)], totalRowCount: 502n })
       : { response: Promise.reject(new RpcError("result expired", "OUT_OF_RANGE")) },
@@ -455,7 +458,7 @@ it("blocks actions on cached rows after the result expires", async () => {
 it("does not load snapshot pages skipped by a collapsed large group", async () => {
   const other = IdenticalGroup.create({ id: "other", name: "Other", memberCount: 1n, fingerprint: "other" });
   state.find.mockReturnValue(reply({ resultId: "result", allRowCount: 1000003n, visibleRowCount: 1000003n, groupCount: 2n }));
-  state.rows.mockImplementation(({ offset }: { offset: bigint }) =>
+  state.rows.mockImplementation(({ fromPosition: offset }: { fromPosition: bigint }) =>
     reply({
       rows: offset === 0n ? [header(0n, 1000000n)] : offset === 1000000n ? [header(1000001n, 1n, other)] : [],
       totalRowCount: 1000003n,
@@ -467,7 +470,7 @@ it("does not load snapshot pages skipped by a collapsed large group", async () =
   act(() => sparse().sparse.onToggleGroup("group"));
   expect(sparse().sparse.totalCount).toBe(3);
   act(() => sparse().sparse.onRangeChanged(0, 1));
-  await waitFor(() => expect(state.rows).toHaveBeenCalledWith(expect.objectContaining({ offset: 1000000n }), expect.anything()));
+  await waitFor(() => expect(state.rows).toHaveBeenCalledWith(expect.objectContaining({ fromPosition: 1000000n }), expect.anything()));
   expect(state.rows.mock.calls.length).toBeLessThan(5);
 });
 it("resets local collapse when the hidden projection changes", async () => {
@@ -801,7 +804,7 @@ it("invalidates a partially changed Keep result when outcome positions cannot be
 });
 it("retains a selected file after its page leaves the bounded cache", async () => {
   state.find.mockReturnValue(reply({ resultId: "result", allRowCount: 1500n, visibleRowCount: 1500n, groupCount: 1n }));
-  state.rows.mockImplementation(({ offset }: { offset: bigint }) =>
+  state.rows.mockImplementation(({ fromPosition: offset }: { fromPosition: bigint }) =>
     reply({
       rows: Array.from({ length: 100 }, (_, index) => {
         const position = offset + BigInt(index);
@@ -826,7 +829,7 @@ it("retains a selected file after its page leaves the bounded cache", async () =
   expect(state.props!.files.some((item) => item?.id === file.id)).toBe(true);
   expect(sparse().sparse.rows.some((row) => row.kind === "file" && row.fileId === file.id)).toBe(true);
   act(() => sparse().sparse.onRangeChanged(0, 0));
-  await waitFor(() => expect(state.rows.mock.calls.filter((call) => call[0].offset === 0n)).toHaveLength(2));
+  await waitFor(() => expect(state.rows.mock.calls.filter((call) => call[0].fromPosition === 0n)).toHaveLength(2));
 });
 it("remaps pinned selection through Lookup when switching hidden projection", async () => {
   state.find.mockReturnValue(reply({ resultId: "result", allRowCount: 1100n, visibleRowCount: 502n, groupCount: 1n }));
@@ -1003,7 +1006,7 @@ it("ignores a hidden-file lookup reply from a result replaced by Find", async ()
   expect(state.error).not.toHaveBeenCalled();
 });
 it("keeps failed and unprocessed Keep diagnostics on members loaded later", async () => {
-  state.rows.mockImplementation(({ offset }: { offset: bigint }) =>
+  state.rows.mockImplementation(({ fromPosition: offset }: { fromPosition: bigint }) =>
     reply({
       rows:
         offset === 0n ? [header(), fileRow(1n, 1n, true)] : offset === 100n ? [fileRow(2n, 101n, true), fileRow(3n, 102n, true), fileRow(4n, 103n, true)] : [],
@@ -1129,7 +1132,7 @@ it("keeps a merged group excluded after its header page is evicted", async () =>
   await waitFor(() => expect(sparse().sparse.totalCount).toBe(998));
   for (let page = 5; page <= 14; page++) {
     act(() => sparse().sparse.onRangeChanged((page - 5) * 100, (page - 5) * 100));
-    await waitFor(() => expect(state.rows).toHaveBeenCalledWith(expect.objectContaining({ offset: BigInt(page * 100), limit: 100 }), expect.anything()));
+    await waitFor(() => expect(state.rows).toHaveBeenCalledWith(expect.objectContaining({ fromPosition: BigInt(page * 100), limit: 100 }), expect.anything()));
   }
   expect(sparse().sparse.totalCount).toBe(998);
   expect(state.find).toHaveBeenCalledTimes(1);
@@ -1199,7 +1202,17 @@ it.each(["collapse", "collapse-header", "merge"] as const)("remaps a %s interval
   };
   state.find.mockReturnValue(reply({ resultId: "result", allRowCount: 7n, visibleRowCount: 6n, groupCount: 2n }));
   state.rows.mockImplementation(
-    ({ offset, limit, includeHidden, sortOrder }: { offset: bigint; limit: number; includeHidden: boolean; sortOrder: IdenticalSortOrder }) =>
+    ({
+      fromPosition: offset,
+      limit,
+      includeHidden,
+      sortOrder,
+    }: {
+      fromPosition: bigint;
+      limit: number;
+      includeHidden: boolean;
+      sortOrder: IdenticalSortOrder;
+    }) =>
       reply({
         rows: projection(includeHidden, sortOrder)
           .slice(Number(offset), Number(offset) + limit)
@@ -1271,7 +1284,7 @@ it.each(["collapse", "collapse-header", "merge"] as const)("remaps a %s interval
     );
   }
   if (operation === "collapse-header")
-    expect(state.rows).toHaveBeenCalledWith(expect.objectContaining({ offset: 1n, limit: 1, sortOrder: IdenticalSortOrder.DESC }));
+    expect(state.rows).toHaveBeenCalledWith(expect.objectContaining({ fromPosition: 1n, limit: 1, sortOrder: IdenticalSortOrder.DESC }));
   expect(state.find).toHaveBeenCalledTimes(1);
 });
 
@@ -1305,7 +1318,7 @@ it("retains a collapsed projection until hidden rows arrive, then installs rows 
 it("loads the clamped viewport before switching to a shorter hidden-file projection", async () => {
   const visible = deferred<unknown>();
   state.find.mockReturnValue(reply({ resultId: "result", allRowCount: 1000n, visibleRowCount: 3n }));
-  state.rows.mockImplementation(({ offset, includeHidden }: { offset: bigint; includeHidden: boolean }) =>
+  state.rows.mockImplementation(({ fromPosition: offset, includeHidden }: { fromPosition: bigint; includeHidden: boolean }) =>
     reply({
       rows: offset === 0n ? [header(0n, includeHidden ? 999n : 2n), fileRow(1n, 1n), fileRow(2n, 2n)] : [fileRow(offset, offset)],
       totalRowCount: includeHidden ? 1000n : 3n,
@@ -1319,7 +1332,7 @@ it("loads the clamped viewport before switching to a shorter hidden-file project
   await screen.findByText("copy-900.txt");
   state.rows.mockReturnValue({ response: visible.promise });
   await toggleHidden();
-  await waitFor(() => expect(state.rows).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0n, includeHidden: false }), expect.anything()));
+  await waitFor(() => expect(state.rows).toHaveBeenLastCalledWith(expect.objectContaining({ fromPosition: 0n, includeHidden: false }), expect.anything()));
   expect(sparse().sparse.totalCount).toBe(1000);
   await act(async () => visible.resolve({ rows: [header(0n, 2n), fileRow(1n, 1n), fileRow(2n, 2n)], totalRowCount: 3n }));
   await waitFor(() => expect(sparse().sparse.totalCount).toBe(3));

@@ -236,7 +236,9 @@ enum IdenticalSortOrder {
 }
 message ListIdenticalRowsRequest {
   string result_id = 1;
-  int64 offset = 2;
+  // The first row's dense position in the frozen result; a position is a stable key, so any row can
+  // be read directly.
+  int64 from_position = 2;
   int32 limit = 3;
   bool include_hidden = 4;
   IdenticalSortKey sort_key = 5;

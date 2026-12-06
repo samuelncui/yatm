@@ -52,9 +52,9 @@ func TestIdenticalResultCommandsUseOneFindResult(t *testing.T) {
 	require.Contains(t, stdout, "result")
 	require.Equal(t, entity.IdenticalSource_IDENTICAL_SOURCE_LOCATIONS, service.find.GetScope().GetSource())
 
-	exit, _, stderr = executeTestCLI(server.URL, "", "identical", "rows", "--result", "result", "--offset", "20", "--limit", "10", "--include-hidden")
+	exit, _, stderr = executeTestCLI(server.URL, "", "identical", "rows", "--result", "result", "--from-position", "20", "--limit", "10", "--include-hidden")
 	require.Equal(t, exitSuccess, exit, stderr)
-	require.True(t, proto.Equal(&entity.ListIdenticalRowsRequest{ResultId: "result", Offset: 20, Limit: 10, IncludeHidden: true,
+	require.True(t, proto.Equal(&entity.ListIdenticalRowsRequest{ResultId: "result", FromPosition: 20, Limit: 10, IncludeHidden: true,
 		SortKey: entity.IdenticalSortKey_IDENTICAL_SORT_KEY_SIZE, SortOrder: entity.IdenticalSortOrder_IDENTICAL_SORT_ORDER_DESC}, service.rows))
 	exit, _, stderr = executeTestCLI(server.URL, "", "identical", "rows", "--result", "result", "--sort-key", "name", "--order", "desc")
 	require.Equal(t, exitSuccess, exit, stderr)

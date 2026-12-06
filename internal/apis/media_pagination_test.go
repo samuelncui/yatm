@@ -11,7 +11,7 @@ import (
 )
 
 func TestMediaListPagesAndReportsVolumeRuntime(t *testing.T) {
-	// Distinct creation instants give catalog pages a deterministic order.
+	// Pages run newest first by ID and keep every registered Media exactly once.
 	ctx := context.Background()
 	fixture := newContentFixture(t)
 	for index, identity := range []string{"ABC001", "ABC002", "ABC003"} {
@@ -29,11 +29,16 @@ func TestMediaListPagesAndReportsVolumeRuntime(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, first.Media, 2)
 	require.True(t, first.HasMore)
-	offset := limit
-	second, err := entity.NewMediaServiceClient(domainConnection(t, fixture.api)).List(ctx, (&entity.MediaFilter{Limit: &limit, Offset: &offset}).Pack())
+	before := first.Media[len(first.Media)-1].Id
+	second, err := entity.NewMediaServiceClient(domainConnection(t, fixture.api)).List(ctx, (&entity.MediaFilter{Limit: &limit, BeforeId: &before}).Pack())
 	require.NoError(t, err)
 	require.Len(t, second.Media, 2)
 	require.False(t, second.HasMore)
+	var ids []int64
+	for _, media := range append(first.Media, second.Media...) {
+		ids = append(ids, media.Id)
+	}
+	require.Equal(t, []int64{4, 3, 2, 1}, ids)
 }
 
 func TestMediaPositionsUseStablePathPagination(t *testing.T) {

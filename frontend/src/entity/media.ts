@@ -241,15 +241,18 @@ export interface MediaFilter {
      */
     limit?: bigint;
     /**
-     * @generated from protobuf field: optional int64 offset = 34
-     */
-    offset?: bigint;
-    /**
-     * Selects ID-ascending pagination; use zero for its first page. Exclusive with offset.
+     * Selects ID-ascending pagination; use zero for its first page. Exclusive with before_id.
      *
      * @generated from protobuf field: optional int64 after_id = 35
      */
     afterId?: bigint;
+    /**
+     * Continues the newest-first, ID-descending order after this ID. Without after_id or before_id
+     * a page starts at the newest Media.
+     *
+     * @generated from protobuf field: optional int64 before_id = 36
+     */
+    beforeId?: bigint;
 }
 /**
  * One write of one medium, the same shape for every Media kind.
@@ -1053,8 +1056,8 @@ class MediaFilter$Type extends MessageType<MediaFilter> {
             { no: 1, name: "kinds", kind: "enum", repeat: 1 /*RepeatType.PACKED*/, T: () => ["yatm.v1.MediaKind", MediaKind, "MEDIA_KIND_"] },
             { no: 2, name: "query", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
             { no: 33, name: "limit", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 34, name: "offset", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 35, name: "after_id", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
+            { no: 35, name: "after_id", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 36, name: "before_id", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
         ]);
     }
     create(value?: PartialMessage<MediaFilter>): MediaFilter {
@@ -1083,11 +1086,11 @@ class MediaFilter$Type extends MessageType<MediaFilter> {
                 case /* optional int64 limit */ 33:
                     message.limit = reader.int64().toBigInt();
                     break;
-                case /* optional int64 offset */ 34:
-                    message.offset = reader.int64().toBigInt();
-                    break;
                 case /* optional int64 after_id */ 35:
                     message.afterId = reader.int64().toBigInt();
+                    break;
+                case /* optional int64 before_id */ 36:
+                    message.beforeId = reader.int64().toBigInt();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -1114,12 +1117,12 @@ class MediaFilter$Type extends MessageType<MediaFilter> {
         /* optional int64 limit = 33; */
         if (message.limit !== undefined)
             writer.tag(33, WireType.Varint).int64(message.limit);
-        /* optional int64 offset = 34; */
-        if (message.offset !== undefined)
-            writer.tag(34, WireType.Varint).int64(message.offset);
         /* optional int64 after_id = 35; */
         if (message.afterId !== undefined)
             writer.tag(35, WireType.Varint).int64(message.afterId);
+        /* optional int64 before_id = 36; */
+        if (message.beforeId !== undefined)
+            writer.tag(36, WireType.Varint).int64(message.beforeId);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);

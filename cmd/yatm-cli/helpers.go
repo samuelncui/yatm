@@ -56,7 +56,7 @@ func validateOffset(name string, value *int64) error {
 
 // jobResultPageOptions are the shared page flags of every Job result listing.
 type jobResultPageOptions struct {
-	Cursor       string `long:"cursor" description:"Order key cursor taken from a previous page row"`
+	Cursor       string `long:"cursor" description:"The last row's order key: file.target_path (archive files), media_id (restore media), candidate.media_id:id (restore files) or id (scan results)"`
 	Order        string `long:"order" choice:"asc" choice:"desc" default:"asc" description:"Page direction; desc pages backward from the cursor"`
 	Offset       *int64 `long:"offset" description:"Row offset used to anchor a jump instead of a cursor"`
 	IncludeTotal bool   `long:"include-total" description:"Include the filtered result-set total"`

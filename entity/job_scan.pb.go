@@ -1539,8 +1539,9 @@ type ListScanJobEntriesRequest struct {
 	sizeCache     protoimpl.SizeCache
 	unknownFields protoimpl.UnknownFields
 
-	Id           int64          `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
-	Limit        int32          `protobuf:"varint,2,opt,name=limit,proto3" json:"limit,omitempty"`
+	Id    int64 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	Limit int32 `protobuf:"varint,2,opt,name=limit,proto3" json:"limit,omitempty"`
+	// Jumps to a distant row of a list that spans its whole height; pages continue by cursor.
 	Offset       *int64         `protobuf:"varint,3,opt,name=offset,proto3,oneof" json:"offset,omitempty"`
 	Cursor       string         `protobuf:"bytes,5,opt,name=cursor,proto3" json:"cursor,omitempty"`
 	Order        JobResultOrder `protobuf:"varint,6,opt,name=order,proto3,enum=yatm.v1.JobResultOrder" json:"order,omitempty"`

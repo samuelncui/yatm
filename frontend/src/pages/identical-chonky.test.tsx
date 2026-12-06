@@ -252,7 +252,7 @@ it("sorts an unloaded range globally without replacing the visible rows with pla
   api.close.mockReturnValue({ response: Promise.resolve({}) });
   let finish!: () => void;
   let pendingSort = true;
-  api.rows.mockImplementation(({ offset, sortOrder }: { offset: bigint; sortOrder: IdenticalSortOrder }) => ({
+  api.rows.mockImplementation(({ fromPosition: offset, sortOrder }: { fromPosition: bigint; sortOrder: IdenticalSortOrder }) => ({
     response:
       sortOrder === IdenticalSortOrder.ASC && pendingSort
         ? new Promise((resolve) => {
@@ -280,7 +280,7 @@ it("sorts an unloaded range globally without replacing the visible rows with pla
   await userEvent.click(screen.getByRole("menuitem", { name: "Sort by size" }));
   await waitFor(() =>
     expect(api.rows).toHaveBeenCalledWith(
-      expect.objectContaining({ offset: 200n, sortKey: IdenticalSortKey.SIZE, sortOrder: IdenticalSortOrder.ASC }),
+      expect.objectContaining({ fromPosition: 200n, sortKey: IdenticalSortKey.SIZE, sortOrder: IdenticalSortOrder.ASC }),
       expect.anything(),
     ),
   );
@@ -291,7 +291,7 @@ it("sorts an unloaded range globally without replacing the visible rows with pla
   expect(pane.querySelectorAll("[data-chonky-sparse-placeholder]")).toHaveLength(0);
   await userEvent.click(screen.getByRole("button", { name: "Jump to row 740" }));
   await within(pane).findByRole("listitem", { name: "copy-494.txt" });
-  expect(api.rows).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 700n, sortOrder: IdenticalSortOrder.ASC }), expect.anything());
+  expect(api.rows).toHaveBeenLastCalledWith(expect.objectContaining({ fromPosition: 700n, sortOrder: IdenticalSortOrder.ASC }), expect.anything());
   expect(api.find).toHaveBeenCalledTimes(1);
 });
 
@@ -323,7 +323,7 @@ it("reports delayed Find and page reads once, preserving the sparse viewport thr
       finishFind = resolve;
     }),
   });
-  api.rows.mockImplementation(({ offset }: { offset: bigint }, options: { abort?: AbortSignal }) => ({
+  api.rows.mockImplementation(({ fromPosition: offset }: { fromPosition: bigint }, options: { abort?: AbortSignal }) => ({
     response: new Promise((resolve, reject) => {
       requests.set(offset, { resolve, reject, signal: options.abort });
     }),
@@ -370,5 +370,5 @@ it("reports delayed Find and page reads once, preserving the sparse viewport thr
   expect(within(pane).getByRole("listitem", { name: "file-1.txt" })).toBeInTheDocument();
   expect(within(pane).getByText(/1 selected/)).toBeInTheDocument();
   expect(screen.getByLabelText("Inspector")).toHaveTextContent("file-1.txt");
-  expect(api.rows.mock.calls.filter(([request]) => request.offset === 0n)).toHaveLength(1);
+  expect(api.rows.mock.calls.filter(([request]) => request.fromPosition === 0n)).toHaveLength(1);
 });

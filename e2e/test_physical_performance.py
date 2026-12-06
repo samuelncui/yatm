@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from package_physical_performance import manifest_pages, run_stage, sample_process
+from package_physical_performance import manifest_pages, result_cursor, run_stage, sample_process
 import subprocess
 import signal
 import physical_performance_fixture as fixture
@@ -186,9 +186,11 @@ class PerformanceFixtureTests(unittest.TestCase):
 
 
     def test_paginated_selection_and_nonadvancing_page(self):
-        test = SimpleNamespace(one=mock.Mock(side_effect=[{"items": [1, 2], "has_more": True}, {"items": [3]}]))
-        self.assertEqual(list(manifest_pages(test, "archive", {"id": "7"})), [[1, 2], [3]])
-        self.assertEqual(test.one.call_args.args[-1], "2")
+        rows = [{"file": {"target_path": path}} for path in ("a", "b", "c")]
+        test = SimpleNamespace(one=mock.Mock(side_effect=[{"items": rows[:2], "has_more": True}, {"items": rows[2:]}]))
+        self.assertEqual(list(manifest_pages(test, "archive", {"id": "7"})), [rows[:2], rows[2:]])
+        self.assertEqual(test.one.call_args.args[-2:], ("--cursor", "b"))
+        self.assertEqual(result_cursor("restore", {"id": "7", "candidate": {"media_id": "3"}}), "3:7")
         test.one.side_effect = [{"items": [], "has_more": True}]
         with self.assertRaisesRegex(RuntimeError, "did not advance"):
             list(manifest_pages(test, "archive", {"id": "7"}))

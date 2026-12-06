@@ -95,11 +95,17 @@ func (c *cliConnection) arguments(method string, request any) ([]string, error) 
 			for _, kind := range value.Kinds {
 				args = append(args, "--kind", strings.ToLower(strings.TrimPrefix(kind.String(), "MEDIA_KIND_")))
 			}
+			if value.Query != "" {
+				args = append(args, "--query", value.Query)
+			}
 			if value.Limit != nil {
 				args = append(args, "--limit", decimal(*value.Limit))
 			}
-			if value.Offset != nil {
-				args = append(args, "--offset", decimal(*value.Offset))
+			if value.AfterId != nil {
+				args = append(args, "--after-id", decimal(*value.AfterId))
+			}
+			if value.BeforeId != nil {
+				args = append(args, "--before-id", decimal(*value.BeforeId))
 			}
 		}
 		return args, nil

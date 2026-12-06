@@ -225,7 +225,7 @@ func TestListPaginationRequests(t *testing.T) {
 
 	// Execute one bounded page request for each shape.
 	commands := [][]string{
-		{"media", "list", "--kind", "volume", "--limit", "5", "--offset", "2"},
+		{"media", "list", "--kind", "volume", "--limit", "5", "--before-id", "2"},
 		{"job", "list", "--limit", "4", "--before-id", "99", "--snapshot-revision", "12"},
 		{"job", "changes", "--after-revision", "10", "--limit", "3"},
 		{"scan", "results", "8", "--limit", "6", "--cursor", "9", "--order", "desc", "--include-total"},
@@ -238,7 +238,7 @@ func TestListPaginationRequests(t *testing.T) {
 	// Preserve every caller-provided cursor and bound in the corresponding protobuf request.
 	require.Equal(t, []entity.MediaKind{entity.MediaKind_MEDIA_KIND_VOLUME}, mediaRequest.GetList().Kinds)
 	require.Equal(t, int64(5), *mediaRequest.GetList().Limit)
-	require.Equal(t, int64(2), *mediaRequest.GetList().Offset)
+	require.Equal(t, int64(2), *mediaRequest.GetList().BeforeId)
 	require.Len(t, jobRequests, 2)
 	require.Equal(t, int64(4), *jobRequests[0].Filter.Limit)
 	require.Equal(t, int64(99), *jobRequests[0].Filter.BeforeId)

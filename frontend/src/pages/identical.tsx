@@ -711,7 +711,7 @@ export const IdenticalFiles = () => {
             if (otherHeader !== undefined) {
               const other = await listRows({
                 resultId: snapshot.id,
-                offset: otherHeader,
+                fromPosition: otherHeader,
                 limit: 1,
                 includeHidden: !includeHidden,
                 ...sizeOrder(descendingRef.current),

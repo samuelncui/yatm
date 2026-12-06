@@ -88,6 +88,15 @@ def find_value(value, key):
     return None
 
 
+
+def result_cursor(domain, item):
+    """The order key of a Job result row, as its result list takes it for a cursor."""
+    if domain == "archive":
+        return item["file"]["target_path"]
+    if domain == "restore":
+        return f'{item.get("candidate", {}).get("media_id", "0")}:{item["id"]}'
+    return str(item["id"])
+
 class TarCases(PhysicalEvidence):
     # Reuse the LTFS controller's payload stream and free-space helpers unchanged.
     stream_fixture = PhysicalCases.stream_fixture
@@ -122,14 +131,16 @@ class TarCases(PhysicalEvidence):
 
     def page(self, domain, job):
         items = []
-        for offset in range(0, 3000, 1000):
+        cursor = []
+        for _ in range(3):
             result = self.test.one(domain, "files" if domain in ("archive", "restore") else "results",
-                                   str(job["id"]), "--limit", "1000", "--offset", str(offset))
+                                   str(job["id"]), "--limit", "1000", *cursor)
             page = result.get("items", result.get("entries", []))
             require(len(page) <= 1000 and (page or not result.get("has_more")), "Tar manifest page did not advance")
             items.extend(page)
             if not result.get("has_more"):
                 return items
+            cursor = ["--cursor", result_cursor(domain, page[-1])]
         raise RuntimeError("Tar manifest exceeds the fixed fixture row envelope")
 
     def archive_items(self, job):

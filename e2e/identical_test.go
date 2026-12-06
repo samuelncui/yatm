@@ -68,7 +68,7 @@ func TestCLIIdenticalHistoryAndLocationKeep(t *testing.T) {
 	for _, row := range rows.Rows[1:] {
 		require.NotEmpty(t, row.Member.Evidence)
 	}
-	cliResult(t, ctx, connection, rows, "identical", "rows", "--result", found.ResultId, "--offset", "2", "--limit", "2", "--include-hidden")
+	cliResult(t, ctx, connection, rows, "identical", "rows", "--result", found.ResultId, "--from-position", "2", "--limit", "2", "--include-hidden")
 	require.EqualValues(t, 4, rows.TotalRowCount)
 	require.Len(t, rows.Rows, 2)
 	require.EqualValues(t, 2, rows.Rows[0].Position)
@@ -81,7 +81,7 @@ func TestCLIIdenticalHistoryAndLocationKeep(t *testing.T) {
 	merged := new(entity.MergeIdenticalResponse)
 	cliResult(t, ctx, connection, merged, "identical", "merge", "--group", group.Id, "--fingerprint", group.Fingerprint, "--target-file", decimal(files["a.txt"]))
 	require.Equal(t, files["a.txt"], merged.TargetFileId)
-	cliResult(t, ctx, connection, rows, "identical", "rows", "--result", found.ResultId, "--offset", "2", "--limit", "1", "--include-hidden")
+	cliResult(t, ctx, connection, rows, "identical", "rows", "--result", found.ResultId, "--from-position", "2", "--limit", "1", "--include-hidden")
 	require.EqualValues(t, 4, rows.TotalRowCount, "the retained Find result remains pageable after Merge")
 	require.Len(t, rows.Rows, 1)
 	require.Equal(t, files["b.txt"], filesEntryID(rows.Rows[0].Member.Entry))

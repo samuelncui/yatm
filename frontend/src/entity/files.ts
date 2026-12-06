@@ -645,9 +645,12 @@ export interface ListIdenticalRowsRequest {
      */
     resultId: string;
     /**
-     * @generated from protobuf field: int64 offset = 2
+     * The first row's dense position in the frozen result; a position is a stable key, so any row can
+     * be read directly.
+     *
+     * @generated from protobuf field: int64 from_position = 2
      */
-    offset: bigint;
+    fromPosition: bigint;
     /**
      * @generated from protobuf field: int32 limit = 3
      */
@@ -3173,7 +3176,7 @@ class ListIdenticalRowsRequest$Type extends MessageType<ListIdenticalRowsRequest
     constructor() {
         super("yatm.v1.ListIdenticalRowsRequest", [
             { no: 1, name: "result_id", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 2, name: "offset", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 2, name: "from_position", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 3, name: "limit", kind: "scalar", T: 5 /*ScalarType.INT32*/ },
             { no: 4, name: "include_hidden", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
             { no: 5, name: "sort_key", kind: "enum", T: () => ["yatm.v1.IdenticalSortKey", IdenticalSortKey, "IDENTICAL_SORT_KEY_"] },
@@ -3183,7 +3186,7 @@ class ListIdenticalRowsRequest$Type extends MessageType<ListIdenticalRowsRequest
     create(value?: PartialMessage<ListIdenticalRowsRequest>): ListIdenticalRowsRequest {
         const message = globalThis.Object.create((this.messagePrototype!));
         message.resultId = "";
-        message.offset = 0n;
+        message.fromPosition = 0n;
         message.limit = 0;
         message.includeHidden = false;
         message.sortKey = 0;
@@ -3200,8 +3203,8 @@ class ListIdenticalRowsRequest$Type extends MessageType<ListIdenticalRowsRequest
                 case /* string result_id */ 1:
                     message.resultId = reader.string();
                     break;
-                case /* int64 offset */ 2:
-                    message.offset = reader.int64().toBigInt();
+                case /* int64 from_position */ 2:
+                    message.fromPosition = reader.int64().toBigInt();
                     break;
                 case /* int32 limit */ 3:
                     message.limit = reader.int32();
@@ -3230,9 +3233,9 @@ class ListIdenticalRowsRequest$Type extends MessageType<ListIdenticalRowsRequest
         /* string result_id = 1; */
         if (message.resultId !== "")
             writer.tag(1, WireType.LengthDelimited).string(message.resultId);
-        /* int64 offset = 2; */
-        if (message.offset !== 0n)
-            writer.tag(2, WireType.Varint).int64(message.offset);
+        /* int64 from_position = 2; */
+        if (message.fromPosition !== 0n)
+            writer.tag(2, WireType.Varint).int64(message.fromPosition);
         /* int32 limit = 3; */
         if (message.limit !== 0)
             writer.tag(3, WireType.Varint).int32(message.limit);

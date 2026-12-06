@@ -18,7 +18,7 @@ type identicalCommand struct {
 	identicalScopeOptions
 	Limit         int32   `long:"limit" description:"Maximum rows in this page (default 100)"`
 	Result        string  `long:"result" description:"Find result ID for paging without recomputing"`
-	Offset        int64   `long:"offset" description:"Zero-based row offset"`
+	FromPosition  int64   `long:"from-position" description:"Zero-based position of the first row in the Find result"`
 	IncludeHidden bool    `long:"include-hidden" description:"Include dot-name files in row listing"`
 	SortKey       string  `long:"sort-key" choice:"file-id" choice:"name" choice:"size" default:"size" description:"Member order within each group"`
 	Order         string  `long:"order" choice:"asc" choice:"desc" description:"Member sort direction (size defaults to desc; other keys to asc)"`
@@ -131,7 +131,7 @@ func (c *identicalCommand) Execute(_ []string) error {
 		}
 		return writeProto(c.runtime.stdout, reply)
 	case "rows":
-		reply, err := callRPC[entity.ListIdenticalRowsRequest, entity.ListIdenticalRowsResponse](ctx, c.runtime, entity.FilesService_ListIdenticalRows_FullMethodName, &entity.ListIdenticalRowsRequest{ResultId: c.Result, Offset: c.Offset, Limit: c.Limit, IncludeHidden: c.IncludeHidden, SortKey: c.sortKey(), SortOrder: c.sortOrder()})
+		reply, err := callRPC[entity.ListIdenticalRowsRequest, entity.ListIdenticalRowsResponse](ctx, c.runtime, entity.FilesService_ListIdenticalRows_FullMethodName, &entity.ListIdenticalRowsRequest{ResultId: c.Result, FromPosition: c.FromPosition, Limit: c.Limit, IncludeHidden: c.IncludeHidden, SortKey: c.sortKey(), SortOrder: c.sortOrder()})
 		if err != nil {
 			return err
 		}

@@ -20,19 +20,28 @@ PAGE_SIZE = 1000
 VERIFY_BATCH = 64
 
 
+def result_cursor(kind, item):
+    """The order key of an Archive or Restore file row, as its result list takes it for a cursor."""
+    if kind == "archive":
+        return item["file"]["target_path"]
+    return f'{item.get("candidate", {}).get("media_id", "0")}:{item["id"]}'
+
+
 def manifest_pages(test, kind, job, *selection):
-    offset = 0
+    seen = 0
+    cursor = []
     while True:
-        page = test.one(kind, "files", str(job["id"]), *selection, "--limit", str(PAGE_SIZE), "--offset", str(offset))
+        page = test.one(kind, "files", str(job["id"]), *selection, "--limit", str(PAGE_SIZE), *cursor)
         batch = page.get("items", [])
         require(len(batch) <= PAGE_SIZE, "Performance manifest exceeded its requested page size.")
-        offset += len(batch)
-        require(offset <= 262144, "Performance manifest exceeds the largest fixture bound.")
+        seen += len(batch)
+        require(seen <= 262144, "Performance manifest exceeds the largest fixture bound.")
         if batch:
             yield batch
         if not page.get("has_more"):
             return
         require(batch, "Performance manifest page did not advance.")
+        cursor = ["--cursor", result_cursor(kind, batch[-1])]
 
 
 def sample_process(argv, timeout=20):

@@ -16,7 +16,7 @@ import unittest
 from unittest import mock
 
 from package_physical_cases import check_cleanup_state
-from package_physical_tar import TarCases, fill_restore_sample, parse_mam_barcode, run_stage
+from package_physical_tar import TarCases, fill_restore_sample, parse_mam_barcode, result_cursor, run_stage
 from physical_package_acceptance import PhysicalAcceptance, physical_arguments, public_tape_data, validate_state
 from physical_tar_recovery import (MAX_RECORD_BYTES, PublicReader, check, check_boundary, check_extracted, check_fill,
                                    check_fill_members, generate, main as recovery_main, parse_status)
@@ -188,6 +188,14 @@ class TarArgumentsTests(unittest.TestCase):
         report = json.loads((self.directory / "preserved/stages/restore/report.json").read_text())
         self.assertEqual(report["status"], "passed")
         self.assertEqual(report["physical_format"], "tar_pax_v1")
+
+
+class ResultCursorTests(unittest.TestCase):
+    def test_each_listing_continues_from_its_order_key(self):
+        self.assertEqual(result_cursor("archive", {"id": "4", "file": {"target_path": "a/b.txt"}}), "a/b.txt")
+        self.assertEqual(result_cursor("restore", {"id": "7", "candidate": {"media_id": "3"}}), "3:7")
+        self.assertEqual(result_cursor("restore", {"id": "7"}), "0:7")
+        self.assertEqual(result_cursor("scan", {"id": "11", "path": "x"}), "11")
 
 
 class TarWorkflowTests(unittest.TestCase):

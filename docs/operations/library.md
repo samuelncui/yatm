@@ -121,8 +121,8 @@ Open **Tools → Identical files**, or **Find identical files** from Files. Noth
 ```shell
 yatm-cli identical find --source library
 yatm-cli identical find --source locations --root 12 --root 18
-yatm-cli identical rows --result <result-id> --offset 100 --limit 100
-yatm-cli identical rows --result <result-id> --sort-key size --offset 100 --limit 100
+yatm-cli identical rows --result <result-id> --from-position 100 --limit 100
+yatm-cli identical rows --result <result-id> --sort-key size --from-position 100 --limit 100
 yatm-cli identical positions --result <result-id> --file-id <id>
 yatm-cli identical close --result <result-id>
 yatm-cli identical merge --group <id> --fingerprint <fingerprint> --target-file <id> [--dryrun]
@@ -130,4 +130,4 @@ yatm-cli identical keep --source locations --root 12 --root 18 --group <id> --fi
 yatm-cli files remove-version --file-id <id> --version-id <id> [--dryrun]
 ```
 
-`find` returns a `result_id` and row counts; `rows` pages the result by offset, a group header row carries the `--group` ID and `--fingerprint` that `merge` and `keep` take, and `close` releases the result early. A result expires after 30 minutes idle or a service restart, and then requires a new Find. Reuse the exact source/root scope and current fingerprint for mutations; changed groups require refresh. Keep acts on the whole current group, including members not yet loaded. Version removal deletes the catalog record only; later existing coverage reconciliation can recreate it.
+`find` returns a `result_id` and row counts; `rows` reads the result from a row position, a group header row carries the `--group` ID and `--fingerprint` that `merge` and `keep` take, and `close` releases the result early. A result expires after 30 minutes idle or a service restart, and then requires a new Find. Reuse the exact source/root scope and current fingerprint for mutations; changed groups require refresh. Keep acts on the whole current group, including members not yet loaded. Version removal deletes the catalog record only; later existing coverage reconciliation can recreate it.

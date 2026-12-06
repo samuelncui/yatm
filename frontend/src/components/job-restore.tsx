@@ -22,7 +22,7 @@ export const RestoreCard = ({ job }: { job: Job }) => {
       const media: RestoreMedia[] = [];
       const storage = new Map<bigint, Media>();
       if (job.status !== JobStatus.PREPARING) {
-        let offset = 0n;
+        let cursor = "";
         let hasMore = true;
         while (hasMore) {
           signal.throwIfAborted();
@@ -30,8 +30,7 @@ export const RestoreCard = ({ job }: { job: Job }) => {
             {
               id: job.id,
               limit: mediaPageSize,
-              offset,
-              cursor: "",
+              cursor,
               order: JobResultOrder.ASCENDING,
               includeTotal: false,
               filterStatus: [],
@@ -46,7 +45,7 @@ export const RestoreCard = ({ job }: { job: Job }) => {
             for (const value of catalog.media) storage.set(value.id, value);
           }
           hasMore = response.hasMore;
-          offset += BigInt(mediaPageSize);
+          cursor = String(response.media.at(-1)?.mediaId ?? "");
         }
       }
       return { progress: reply.progress ?? null, summary: reply.summary, media, storage };

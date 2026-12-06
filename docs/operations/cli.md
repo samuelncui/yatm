@@ -39,6 +39,12 @@ belong to the query form of the same command, which returns one bounded page and
 cursor that continues it. Passing either for a complete read is a usage error rather
 than a silently ignored argument.
 
+Job result listings continue with `--cursor` set to the last row's order key: `file.target_path`
+for `archive files`, `media_id` for `restore media`, `candidate.media_id:id` for `restore files`,
+and `id` for `scan results` and `analyze entries`; `--order desc` walks backward from it. Their
+`--offset` only jumps to a distant row. `media list` continues its default newest-first order with
+`--before-id` set to the last row's ID, or ID-ascending order with `--after-id`.
+
 Long work belongs to a Job, and `job wait` always has a timeout. A command that calls a write
 method waits until the server finishes unless `--timeout` is set; the server finishes an accepted
 write either way, so a deadline only stops the command waiting, and its error says so. `library
@@ -74,7 +80,7 @@ there is none. The web forms start a new Job's options from that Job. The CLI ne
 itself: `create` commands use only their flags and the documented defaults, so read the latest Job
 and pass the options you want to repeat.
 
-`identical find` returns a disposable `result_id` and both row counts for `identical rows --result ID --offset N`.
+`identical find` returns a disposable `result_id` and both row counts for `identical rows --result ID --from-position N`.
 A group header row carries the group ID and fingerprint that `identical merge` and `identical keep` take.
 An unavailable result fails and requires a new Find instead of silently repeating the complete search;
 `identical positions` locates File IDs within both hidden-file projections, and `identical close` releases the

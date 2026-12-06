@@ -740,8 +740,11 @@ describe("Media page", () => {
 
     // Wait for the first real page instead of matching the initial null loading placeholder.
     await waitFor(() => expect(result.current.browserProps.files).toHaveLength(2));
+    expect(mediaList).toHaveBeenNthCalledWith(1, {
+      param: { oneofKind: "list", list: { kinds: [], beforeId: undefined, limit: 100n, query: "" } },
+    });
     expect(mediaList).toHaveBeenLastCalledWith({
-      param: { oneofKind: "list", list: { kinds: [], offset: 1n, limit: 100n, query: "" } },
+      param: { oneofKind: "list", list: { kinds: [], beforeId: 1n, limit: 100n, query: "" } },
     });
 
     // Opening the first Media reads its Positions through the cursor of each page.

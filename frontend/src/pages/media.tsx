@@ -37,7 +37,7 @@ import { ImportPositionsDialog, admissionToast, useLibraryAdmission } from "@/co
 
 const isArchiveInventoryEntry = (file: FileData | null | undefined): file is MediaPositionFileData => !!file && typeof file.position?.id === "bigint";
 
-type BrowserPage = { kind: "media"; offset: bigint } | { kind: "positions"; mediaID: string; directory: string; afterPath?: string };
+type BrowserPage = { kind: "media"; beforeID?: bigint } | { kind: "positions"; mediaID: string; directory: string; afterPath?: string };
 
 const mediaPageSize = 100n;
 
@@ -45,9 +45,9 @@ const mediaPageSize = 100n;
 const readBrowserPage = async (page: BrowserPage): Promise<{ converted: FileArray; next: BrowserPage | null }> => {
   if (page.kind === "media") {
     const reply = await mediaCli.list({
-      param: { oneofKind: "list", list: { kinds: [], offset: page.offset, limit: mediaPageSize, query: "" } },
+      param: { oneofKind: "list", list: { kinds: [], beforeId: page.beforeID, limit: mediaPageSize, query: "" } },
     }).response;
-    return { converted: convertMedia(reply.media), next: reply.hasMore ? { kind: "media", offset: page.offset + BigInt(reply.media.length) } : null };
+    return { converted: convertMedia(reply.media), next: reply.hasMore ? { kind: "media", beforeID: reply.media.at(-1)?.id } : null };
   }
   const reply = await mediaCli.listPositions({ id: BigInt(page.mediaID), directory: page.directory, limit: positionPageSize, afterPath: page.afterPath })
     .response;
@@ -81,7 +81,7 @@ export const useMediaBrowser = (
   const [loadError, setLoadError] = useState("");
   const loading = useRef(false);
   const request = useRef(0);
-  const retryPage = useRef<BrowserPage>({ kind: "media", offset: 0n });
+  const retryPage = useRef<BrowserPage>({ kind: "media" });
   const { ask, dialog } = useActionDialog();
   const { skipped: skipAddEntries, setSkipped: setSkipAddEntries } = useSkippableConfirmation("skipAddEntriesConfirmation");
   // Whole-Media admission: an action names the Media and whether to review first, and runs once
@@ -133,7 +133,7 @@ export const useMediaBrowser = (
       if (target.id === mediaRootID) {
         setFolderChain([mediaRoot()]);
         setFiles([]);
-        await loadPage({ kind: "media", offset: 0n }, true);
+        await loadPage({ kind: "media" }, true);
         return;
       }
 

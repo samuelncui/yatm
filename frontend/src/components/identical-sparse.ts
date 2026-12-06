@@ -159,7 +159,7 @@ export function useIdenticalSparse(
               // A header can be collapsed before any of its members have loaded.
               const reply = await listRows({
                 resultId,
-                offset: BigInt(interval.start),
+                fromPosition: BigInt(interval.start),
                 limit: 1,
                 includeHidden,
                 sortKey,
@@ -224,7 +224,7 @@ export function useIdenticalSparse(
             const reply = await listRows(
               {
                 resultId,
-                offset: BigInt(page * pageSize),
+                fromPosition: BigInt(page * pageSize),
                 limit: pageSize,
                 includeHidden: showHidden,
                 sortKey: nextSortKey,
@@ -307,7 +307,7 @@ export function useIdenticalSparse(
         void listRows(
           {
             resultId: result.id,
-            offset: BigInt(page * pageSize),
+            fromPosition: BigInt(page * pageSize),
             limit: pageSize,
             includeHidden,
             sortKey,

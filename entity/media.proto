@@ -115,9 +115,12 @@ message MediaFilter {
     // Literal, case-insensitive substring of the Media name or identity.
     string query = 2;
     optional int64 limit = 33;
-    optional int64 offset = 34;
-    // Selects ID-ascending pagination; use zero for its first page. Exclusive with offset.
+    reserved 34;
+    // Selects ID-ascending pagination; use zero for its first page. Exclusive with before_id.
     optional int64 after_id = 35;
+    // Continues the newest-first, ID-descending order after this ID. Without after_id or before_id
+    // a page starts at the newest Media.
+    optional int64 before_id = 36;
 }
 
 // One write of one medium, the same shape for every Media kind.

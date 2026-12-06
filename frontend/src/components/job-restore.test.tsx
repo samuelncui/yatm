@@ -100,6 +100,18 @@ describe("RestoreCard", () => {
     },
   );
 
+  it("reads every Restore Media page by the last Media's cursor", async () => {
+    getProgress.mockReturnValue(call({ progress: Progress.create({ totalKnown: true, totalFileCount: 2n, stage: { phase: JobPhase.UNSPECIFIED } }) }));
+    listMedia
+      .mockReturnValueOnce(call({ media: [RestoreMedia.create({ mediaId: 9n, identity: "TST875", status: CopyStatus.PENDING })], hasMore: true }))
+      .mockReturnValueOnce(call({ media: [RestoreMedia.create({ mediaId: 12n, identity: "TST876", status: CopyStatus.PENDING })], hasMore: false }));
+    render(<RestoreCard job={Job.create({ id: 20n, kind: JobKind.RESTORE, status: JobStatus.READY })} />);
+
+    await screen.findByText("TST876: pending");
+    expect(listMedia).toHaveBeenNthCalledWith(1, expect.objectContaining({ cursor: "" }), expect.anything());
+    expect(listMedia).toHaveBeenNthCalledWith(2, expect.objectContaining({ cursor: "9" }), expect.anything());
+  });
+
   it("offers Media after a Restore Media failure returns to idle READY with its error", async () => {
     getProgress.mockReturnValue(call({ progress: Progress.create({ totalKnown: true, totalFileCount: 1n, stage: { phase: JobPhase.UNSPECIFIED } }) }));
     listMedia.mockReturnValue(call({ media: [RestoreMedia.create({ mediaId: 9n, identity: "TST875", status: CopyStatus.PENDING })], hasMore: false }));

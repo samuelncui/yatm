@@ -89,6 +89,7 @@ message GetArchiveJobProgressResponse {
 message ListArchiveJobFilesRequest {
     int64 id = 1;
     int32 limit = 2;
+    // Jumps to a distant row of a list that spans its whole height; pages continue by cursor.
     optional int64 offset = 3;
     repeated CopyStatus filter_status = 4;
     string cursor = 5;

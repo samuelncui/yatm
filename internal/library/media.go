@@ -168,14 +168,14 @@ func (l *Library) ListMediaPage(ctx context.Context, filter *entity.MediaFilter)
 	if limit > maxMediaPageSize {
 		return nil, false, fmt.Errorf("Media page limit is too large, limit=%d", limit)
 	}
-	if filter.GetOffset() < 0 {
-		return nil, false, fmt.Errorf("Media page offset must not be negative")
-	}
 	if filter.GetAfterId() < 0 {
 		return nil, false, fmt.Errorf("Media page after_id must not be negative")
 	}
-	if filter != nil && filter.AfterId != nil && filter.Offset != nil {
-		return nil, false, fmt.Errorf("Media page after_id and offset are mutually exclusive")
+	if filter != nil && filter.BeforeId != nil && *filter.BeforeId <= 0 {
+		return nil, false, fmt.Errorf("Media page before_id must be positive")
+	}
+	if filter != nil && filter.AfterId != nil && filter.BeforeId != nil {
+		return nil, false, fmt.Errorf("Media page after_id and before_id are mutually exclusive")
 	}
 
 	// Search durable fields before pagination; LIKE metacharacters are literal input.
@@ -187,11 +187,14 @@ func (l *Library) ListMediaPage(ctx context.Context, filter *entity.MediaFilter)
 		query = query.Where(clause.Or(containsExpression("name", text), containsExpression("identity", text)))
 	}
 
-	// Keyset searches survive deleted prior rows; legacy offset pages retain their ordering.
-	if filter != nil && filter.AfterId != nil {
+	// Both orders page by ID, so a page survives rows deleted before it; newest first is the default.
+	switch {
+	case filter != nil && filter.AfterId != nil:
 		query = query.Where("id > ?", *filter.AfterId).Order("id ASC")
-	} else {
-		query = query.Order("NULLIF(created_at_ns, 0) DESC, id DESC").Offset(int(filter.GetOffset()))
+	case filter != nil && filter.BeforeId != nil:
+		query = query.Where("id < ?", *filter.BeforeId).Order("id DESC")
+	default:
+		query = query.Order("id DESC")
 	}
 
 	// Read one sentinel row so clients can paginate without an additional count query.

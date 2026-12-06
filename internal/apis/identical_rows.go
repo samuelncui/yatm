@@ -28,8 +28,8 @@ func (s *filesService) ListIdenticalRows(ctx context.Context, req *entity.ListId
 	if limit == 0 {
 		limit = 100
 	}
-	if limit < 1 || limit > 200 || req.GetOffset() < 0 {
-		return nil, status.Error(codes.InvalidArgument, "identical row offset must be nonnegative and limit between 1 and 200")
+	if limit < 1 || limit > 200 || req.GetFromPosition() < 0 {
+		return nil, status.Error(codes.InvalidArgument, "identical row position must be nonnegative and limit between 1 and 200")
 	}
 	if !validIdenticalSortKey(req.GetSortKey()) {
 		return nil, status.Error(codes.InvalidArgument, "invalid identical sort key")
@@ -42,7 +42,7 @@ func (s *filesService) ListIdenticalRows(ctx context.Context, req *entity.ListId
 		return nil, err
 	}
 	defer s.api.identicalResults.release(result)
-	rows, total, err := result.snapshot.SortedRows(req.GetOffset(), limit, req.GetIncludeHidden(), req.GetSortKey(), req.GetSortOrder())
+	rows, total, err := result.snapshot.SortedRows(req.GetFromPosition(), limit, req.GetIncludeHidden(), req.GetSortKey(), req.GetSortOrder())
 	if err != nil {
 		return nil, err
 	}
