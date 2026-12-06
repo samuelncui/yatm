@@ -5,7 +5,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/stretchr/testify/require"
@@ -142,23 +141,30 @@ func TestFileOperationCLIIncompleteResultsFail(t *testing.T) {
 		require.Contains(t, stderr, "incomplete")
 	}
 }
-func TestFileOperationCLIDeadlineCancelsServer(t *testing.T) {
-	stopped := make(chan struct{})
+func TestFileOperationCLIWaitsForAWriteUnlessGivenATimeout(t *testing.T) {
+	// Without --timeout a write carries no deadline, since the server finishes it anyway.
+	var deadline bool
 	server, _ := newGRPCWebTestServer(t, func(server *grpc.Server) {
 		entity.RegisterFilesServiceServer(server, &fileOperationStub{execute: func(_ *entity.FileOperationSpec, s operationTestStream) error {
+			_, deadline = s.Context().Deadline()
+			return s.Send(&entity.FileOperationResult{Summary: &entity.FileOperationSummary{Completed: true}})
+		}})
+	}, nil, nil)
+	exit, _, stderr := executeTestCLI(server.URL, "", "mkdir", "--library", "--destination", "0", "--name", "new")
+	require.Equal(t, exitSuccess, exit, stderr)
+	require.False(t, deadline)
+
+	// An explicit timeout stops only the waiting, and says the server goes on.
+	server, _ = newGRPCWebTestServer(t, func(server *grpc.Server) {
+		entity.RegisterFilesServiceServer(server, &fileOperationStub{execute: func(_ *entity.FileOperationSpec, s operationTestStream) error {
 			<-s.Context().Done()
-			close(stopped)
 			return s.Context().Err()
 		}})
 	}, nil, nil)
-	exit, _, stderr := executeTestCLI(server.URL, "", "--timeout", "100ms", "mkdir", "--library", "--destination", "0", "--name", "new")
+	exit, _, stderr = executeTestCLI(server.URL, "", "--timeout", "100ms", "mkdir", "--library", "--destination", "0", "--name", "new")
 	require.Equal(t, exitFailure, exit)
 	require.Contains(t, stderr, "deadline_exceeded")
-	select {
-	case <-stopped:
-	case <-time.After(time.Second):
-		t.Fatal("operation continued after deadline")
-	}
+	require.Contains(t, stderr, "the server finishes the write")
 }
 func TestFileOperationCLIValidatesIntentBeforeAnyRequest(t *testing.T) {
 	// A bare invocation writes, so intent validation is the only gate left before the request.

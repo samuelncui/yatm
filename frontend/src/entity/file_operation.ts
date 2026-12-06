@@ -169,7 +169,8 @@ export interface FileOperationResult {
     summary?: FileOperationSummary;
 }
 /**
- * File operations run within the request lifetime, without creating a Job.
+ * File operations run within their request, without creating a Job; an accepted one runs to
+ * completion even if its caller disconnects.
  *
  * @generated from protobuf enum yatm.v1.FileOperationKind
  */

@@ -1,5 +1,4 @@
 import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import {
   KeepIdenticalRequest,
@@ -81,7 +80,6 @@ it.each(references)("uses the same request and refresh lifecycle for $target.one
         : kind === FileOperationKind.MKDIR
           ? { destination: spec.destination, name: spec.name, dryrun: false }
           : { sources: spec.sources, destination: spec.destination, name: spec.name, dryrun: false },
-      { abort: expect.any(AbortSignal) },
     );
     expect(refresh).toHaveBeenCalledOnce();
     expect(notify).not.toHaveBeenCalled();
@@ -95,7 +93,7 @@ it("sends a permanent Remove only when asked, and its dry run reports counts wit
   const { result } = renderHook(() => useFileOperations(refresh));
   const spec = FileOperationSpec.create({ kind: FileOperationKind.REMOVE, sources: [references[0]] });
   await act(async () => result.current.start(spec, true));
-  expect(execute).toHaveBeenLastCalledWith({ sources: spec.sources, dryrun: false, permanent: true }, { abort: expect.any(AbortSignal) });
+  expect(execute).toHaveBeenLastCalledWith({ sources: spec.sources, dryrun: false, permanent: true });
 
   execute
     .mockReset()
@@ -184,7 +182,7 @@ it("reports a successful mutation's refresh failure without inviting a repeated 
   expect(report).toHaveBeenCalledWith("Operation succeeded, but refresh failed: Directory unavailable");
 });
 
-it("a submitted Rename shows pending feedback without a Cancel action", async () => {
+it("a submitted Rename shows pending feedback", async () => {
   let complete!: () => void;
   const pending = new Promise<void>((resolve) => {
     complete = resolve;
@@ -207,7 +205,6 @@ it("a submitted Rename shows pending feedback without a Cancel action", async ()
   await waitFor(() => expect(notify).toHaveBeenCalledOnce());
   render(notify.mock.calls[0][0]);
   expect(screen.getByText("Renaming…")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
   await act(async () => {
     complete();
     await operation;
@@ -215,51 +212,56 @@ it("a submitted Rename shows pending feedback without a Cancel action", async ()
   expect(dismiss).toHaveBeenCalledWith("operation-notice");
 });
 
-it("only a longer batch request exposes a fixed, cancellable notification", async () => {
-  let signal: AbortSignal | undefined;
+it("a longer batch shows a fixed notification without a Cancel action, since the server finishes it", async () => {
+  let complete!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    complete = resolve;
+  });
   execute.mockImplementation((_request, options) => {
-    signal = options.abort;
+    expect(options?.abort).toBeUndefined();
     return {
       responses: (async function* () {
-        yield operationResponse({ summary: { totalItemCount: 1n } });
-        await new Promise((_, reject) => signal!.addEventListener("abort", () => reject(new Error("aborted")), { once: true }));
+        await pending;
+        yield operationResponse({ summary });
       })(),
     };
   });
   const refresh = vi.fn().mockResolvedValue(undefined);
   const { result } = renderHook(() => useFileOperations(refresh));
-  const operation = result.current
-    .start(FileOperationSpec.create({ kind: FileOperationKind.MOVE, sources: [references[1]], destination: references[1] }))
-    .catch((error: Error) => error);
+  const operation = result.current.start(FileOperationSpec.create({ kind: FileOperationKind.MOVE, sources: [references[1]], destination: references[1] }));
   expect(notify).not.toHaveBeenCalled();
   await waitFor(() => expect(notify).toHaveBeenCalledOnce());
   render(notify.mock.calls[0][0]);
-  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  expect((await operation)?.message).toBe("Operation canceled");
+  expect(screen.getByText("Moving…")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+  await act(async () => {
+    complete();
+    await operation;
+  });
   expect(refresh).toHaveBeenCalledOnce();
   expect(dismiss).toHaveBeenCalledWith("operation-notice");
 });
 
-it("aborts an active request on unmount without refreshing the abandoned page", async () => {
-  let signal: AbortSignal | undefined;
-  execute.mockImplementation((_request, options) => {
-    signal = options.abort;
-    return {
-      responses: (async function* () {
-        yield operationResponse({ summary: { totalItemCount: 1n } });
-        await new Promise((_, reject) => signal!.addEventListener("abort", () => reject(new Error("aborted")), { once: true }));
-      })(),
-    };
+it("does not refresh a page that went away while its operation finished", async () => {
+  let complete!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    complete = resolve;
+  });
+  execute.mockReturnValue({
+    responses: (async function* () {
+      await pending;
+      yield operationResponse({ summary });
+    })(),
   });
   const refresh = vi.fn();
   const { result, unmount } = renderHook(() => useFileOperations(refresh));
-  let operation!: Promise<void | Error>;
+  let operation!: Promise<void>;
   await act(async () => {
-    operation = result.current.start(FileOperationSpec.create({ kind: FileOperationKind.REMOVE, sources: [references[0]] })).catch((error: Error) => error);
+    operation = result.current.start(FileOperationSpec.create({ kind: FileOperationKind.REMOVE, sources: [references[0]] }));
   });
   unmount();
-  expect(signal?.aborted).toBe(true);
-  expect((await operation)?.message).toBe("Operation canceled");
+  complete();
+  await operation;
   expect(refresh).not.toHaveBeenCalled();
 });
 
@@ -298,6 +300,6 @@ it("shares Keep streaming outcomes and refresh without converting its authoritat
   const { result } = renderHook(() => useFileOperations(refresh));
   const request = KeepIdenticalRequest.create({ groupId: "g", fingerprint: "full-group", keep: references[1] });
   await act(async () => result.current.startKeep(request));
-  expect(execute).toHaveBeenCalledWith(request, { abort: expect.any(AbortSignal) });
+  expect(execute).toHaveBeenCalledWith(request);
   expect(refresh).toHaveBeenCalledTimes(1);
 });

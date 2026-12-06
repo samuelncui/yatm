@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/samuelncui/yatm/entity"
 	devicepkg "github.com/samuelncui/yatm/internal/device"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/files"
@@ -54,13 +55,25 @@ func StatusError(err error) error {
 	return err
 }
 
-// UnaryServerInterceptor applies StatusError to every unary handler, including Job services.
-func UnaryServerInterceptor(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+// UnaryServerInterceptor applies StatusError to every unary handler, including Job services, and
+// runs a write to completion after its caller disconnects.
+func UnaryServerInterceptor(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+	if entity.WriteMethods[info.FullMethod] {
+		var cancel context.CancelFunc
+		ctx, cancel = detachWrite(ctx)
+		defer cancel()
+	}
 	reply, err := handler(ctx, req)
 	return reply, StatusError(err)
 }
 
-// StreamServerInterceptor applies StatusError to every streaming handler.
-func StreamServerInterceptor(srv any, stream grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+// StreamServerInterceptor applies StatusError to every streaming handler and runs a write to
+// completion after its caller disconnects.
+func StreamServerInterceptor(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+	if entity.WriteMethods[info.FullMethod] {
+		ctx, cancel := detachWrite(stream.Context())
+		defer cancel()
+		stream = &writeStream{ServerStream: stream, ctx: ctx}
+	}
 	return StatusError(handler(srv, stream))
 }

@@ -133,12 +133,13 @@ func (c *fileOperationRunCommand) reference(ctx context.Context, value string, d
 }
 
 func executeFileOperation[T, R any](ctx context.Context, rt *runtime, method string, request *T, resultOf func(*R) *entity.FileOperationResult) error {
-	// The common stream owns execution; disconnecting cancels pending work instead of leaving a Job.
+	// The common stream reports execution; the server finishes the operation even if this command
+	// stops waiting.
 	client := connect.NewClient[T, R](
 		rt.httpClient, rt.rpcURL(method), connect.WithGRPCWeb())
-	stream, err := client.CallServerStream(ctx, connect.NewRequest(request))
+	stream, err := client.CallServerStream(rt.writeContext(ctx, method), connect.NewRequest(request))
 	if err != nil {
-		return runtimeError(connect.CodeOf(err).String(), err)
+		return runtimeError(connect.CodeOf(err).String(), writeError(ctx, method, err))
 	}
 	defer stream.Close()
 	var result *entity.FileOperationSummary
@@ -156,7 +157,7 @@ func executeFileOperation[T, R any](ctx context.Context, rt *runtime, method str
 		}
 	}
 	if err := stream.Err(); err != nil {
-		return runtimeError(connect.CodeOf(err).String(), err)
+		return runtimeError(connect.CodeOf(err).String(), writeError(ctx, method, err))
 	}
 
 	// A dry run leaves planned entries unprocessed; real execution must settle every selected item.

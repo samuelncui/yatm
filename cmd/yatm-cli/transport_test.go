@@ -424,7 +424,8 @@ func TestUnexpectedArgumentsAreUsageErrors(t *testing.T) {
 }
 
 func TestTimeoutZeroHasNoDeadline(t *testing.T) {
-	runtime := &runtime{options: &options{Timeout: 0}}
+	zero := time.Duration(0)
+	runtime := &runtime{options: &options{Timeout: &zero}}
 	ctx, cancel := runtime.context()
 	defer cancel()
 	_, hasDeadline := ctx.Deadline()
@@ -436,7 +437,7 @@ func TestDeviceContextAllowsTapeInspection(t *testing.T) {
 	for _, tc := range []struct {
 		timeout, want time.Duration
 	}{{30 * time.Second, deviceTimeout}, {time.Hour, time.Hour}, {0, 0}} {
-		r := &runtime{options: &options{Timeout: tc.timeout}}
+		r := &runtime{options: &options{Timeout: &tc.timeout}}
 		ctx, cancel := r.deviceContext()
 		deadline, ok := ctx.Deadline()
 		cancel()

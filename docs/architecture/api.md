@@ -75,6 +75,17 @@ validates the request shape and maps the result onto the response.
 
 Files.Get supplies organization, original navigation and applicable content references for explicit workflows without opening file bytes in the browser. User Ignore hides an entry from browsing, measurement and Location selection but does not prevent explicit admission. Physical mutations accept typed relative references, never shell commands or unrestricted absolute paths.
 
+## Writes
+
+[`WriteMethods`](../../entity/write_methods.go) lists every RPC that changes persistent state, and a
+test requires each RPC to be classified as a write or a read. The shared
+[interceptors](../../internal/apis/errors.go) give a write a context that keeps the request's
+values but not its cancellation, so a write the server has accepted runs to completion after its
+caller disconnects; a streaming write whose caller has gone stops sending results but not working.
+Server shutdown cancels that context, and a multi-step write stops at its next check between atomic
+steps. Reads, and the Library snapshot import, stop with their caller. The CLI waits for a write until
+it finishes unless `--timeout` is set.
+
 ## Paged reads
 
 A paged read takes a `limit` and a cursor and returns where the next page starts; it pages by

@@ -250,7 +250,8 @@ func TestRequestPublicationFailurePreservesPhysicalMove(t *testing.T) {
 	}
 }
 
-func TestRequestCancellationStopsBeforeNextMutation(t *testing.T) {
+func TestShutdownStopsBeforeNextMutation(t *testing.T) {
+	// Only server shutdown cancels an accepted write's context; it stops before the next mutation.
 	f := setup(t)
 	f.write(t, "a.txt", "a")
 	f.write(t, "b.txt", "b")

@@ -205,9 +205,9 @@ func (c *jobWaitCommand) Execute(_ []string) error {
 	for {
 		// Observe one Job under the request timeout while retaining the overall deadline.
 		requestCtx, requestCancel := context.WithCancel(ctx)
-		if c.runtime.options.Timeout > 0 {
+		if c.runtime.timeout() > 0 {
 			requestCancel()
-			requestCtx, requestCancel = context.WithTimeout(ctx, c.runtime.options.Timeout)
+			requestCtx, requestCancel = context.WithTimeout(ctx, c.runtime.timeout())
 		}
 		reply, err := getJob(requestCtx, c.runtime, c.Args.ID)
 		requestCancel()

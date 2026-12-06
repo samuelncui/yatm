@@ -43,8 +43,8 @@ func TestImplicitMovePreservesBasenameWhitespace(t *testing.T) {
 	}
 }
 
-func TestCancellationDuringPhysicalPublicationSettlesBeforeNextPrimitive(t *testing.T) {
-	// Cancel only after the first syscall moved its file and before Library publication queries it.
+func TestShutdownDuringPhysicalPublicationSettlesBeforeNextPrimitive(t *testing.T) {
+	// Server shutdown cancels the write's context. Cancel only after the first syscall moved its file and before Library publication queries it.
 	f := setup(t)
 	f.write(t, "a", "first")
 	f.write(t, "b", "second")

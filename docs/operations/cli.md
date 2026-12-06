@@ -16,9 +16,9 @@ domain table does not duplicate the installed command inventory; this document o
 surface rules.
 
 Connection settings are global flags or their `YATM_*` environment variables:
-`--server`, `--timeout` (`0` removes the deadline; commands that inspect a Tape device, such as
-`media inspect tape`, `device inspect` and `archive write tape`, allow at least 10 minutes because
-the device-information script may load the cartridge), `--basic-user` and
+`--server`, `--timeout` (30 seconds when unset; `0` removes the deadline; commands that inspect a
+Tape device, such as `media inspect tape`, `device inspect` and `archive write tape`, allow at least
+10 minutes because the device-information script may load the cartridge), `--basic-user` and
 `--basic-password-file`. Registered Location paths, Hard disk and Tape
 devices are paths on the server; `--input`, `--output` and `--basic-password-file` are
 paths on the machine running the agent.
@@ -39,7 +39,11 @@ belong to the query form of the same command, which returns one bounded page and
 cursor that continues it. Passing either for a complete read is a usage error rather
 than a silently ignored argument.
 
-Long work belongs to a Job, and a waiting command always has a timeout. Physical
+Long work belongs to a Job, and `job wait` always has a timeout. A command that calls a write
+method waits until the server finishes unless `--timeout` is set; the server finishes an accepted
+write either way, so a deadline only stops the command waiting, and its error says so. `library
+import` also waits unless `--timeout` is set, but its single transaction stops and rolls back with
+the command. Physical
 decisions such as choosing a device, loading Media, formatting, or continuing writes stay
 explicit rather than implicit in another command. There is no file or Preview download
 command; full archived content is obtained through Restore. The CLI has no command for an

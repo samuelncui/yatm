@@ -412,7 +412,9 @@ func (c *libraryImportCommand) Execute(_ []string) error {
 		defer file.Close()
 		input = file
 	}
-	ctx, cancel := c.runtime.context()
+	// The import replaces the Catalog in one transaction that stops with this command, so it waits
+	// until the server answers unless --timeout is set.
+	ctx, cancel := c.runtime.waitContext()
 	defer cancel()
 	if err := c.runtime.checkStatus(ctx); err != nil {
 		return err

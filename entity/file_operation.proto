@@ -4,7 +4,8 @@ option go_package = "github.com/samuelncui/yatm/entity;entity";
 
 import "file.proto";
 
-// File operations run within the request lifetime, without creating a Job.
+// File operations run within their request, without creating a Job; an accepted one runs to
+// completion even if its caller disconnects.
 enum FileOperationKind {
   FILE_OPERATION_KIND_UNSPECIFIED = 0;
   FILE_OPERATION_KIND_MOVE = 1;

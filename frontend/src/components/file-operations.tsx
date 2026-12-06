@@ -58,42 +58,36 @@ export async function countPermanentRemoval(sources: FileOperationRef[], signal?
 /** Library and disk organization share request, feedback and refresh behavior. */
 export const useFileOperations = (onComplete: () => Promise<void>) => {
   const [clipboard, setClipboard] = useState<Clipboard>();
-  const active = useRef<{ controller: AbortController; notification?: Id } | undefined>(undefined);
+  const active = useRef<{ notification?: Id } | undefined>(undefined);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      active.current?.controller.abort();
       if (active.current?.notification !== undefined) toast.dismiss(active.current.notification);
     };
   }, []);
 
   const execute = useCallback(
-    async (
-      kind: FileOperationKind,
-      createCall: (signal: AbortSignal) => Pick<ReturnType<typeof filesCli.remove>, "responses"> & PromiseLike<unknown>,
-      rename = false,
-    ) => {
+    async (kind: FileOperationKind, createCall: () => Pick<ReturnType<typeof filesCli.remove>, "responses"> & PromiseLike<unknown>, rename = false) => {
       if (active.current) throw new Error(t`Another file operation is in progress`);
-      const operation = { controller: new AbortController(), notification: undefined as Id | undefined };
+      const operation = { notification: undefined as Id | undefined };
       active.current = operation;
-      // A submitted Rename settles one primitive; only batch work exposes cancellation.
+      // The server finishes an accepted operation even if this page goes away, so it offers no cancel.
       const timer = window.setTimeout(() => {
         if (!mounted.current || active.current !== operation) return;
-        operation.notification = toast.info(
-          <span>
-            {rename ? t`Renaming…` : operationLabels[kind] ? i18n._(operationLabels[kind]) : t`Working…`}
-            {!rename && <button onClick={() => operation.controller.abort()}>{t`Cancel`}</button>}
-          </span>,
-          { autoClose: false, closeButton: false, closeOnClick: false, draggable: false },
-        );
+        operation.notification = toast.info(<span>{rename ? t`Renaming…` : operationLabels[kind] ? i18n._(operationLabels[kind]) : t`Working…`}</span>, {
+          autoClose: false,
+          closeButton: false,
+          closeOnClick: false,
+          draggable: false,
+        });
       }, 500);
       let summary: FileOperationSummary | undefined;
       let entryError = "";
       let failure: Error | undefined;
       try {
-        const call = createCall(operation.controller.signal);
+        const call = createCall();
         for await (const update of call.responses) {
           const result = update.result;
           if (!result) throw new Error(t`File operation result is missing`);
@@ -103,7 +97,6 @@ export const useFileOperations = (onComplete: () => Promise<void>) => {
           if (result.summary) summary = result.summary;
         }
         await call;
-        if (operation.controller.signal.aborted) throw new Error(t`Operation canceled`);
         if (!summary?.completed) throw new Error(t`Operation did not complete`);
         const failedCount = String(summary.failedCount);
         const pendingCount = String(summary.publicationPendingCount);
@@ -115,11 +108,11 @@ export const useFileOperations = (onComplete: () => Promise<void>) => {
         ].filter(Boolean);
         if (issues.length) throw new Error([issues.join(" · "), entryError].filter(Boolean).join(": "));
       } catch (error) {
-        failure = new Error(operation.controller.signal.aborted ? t`Operation canceled` : errorMessage(error, t`File operation failed`));
+        failure = new Error(errorMessage(error, t`File operation failed`));
       } finally {
         window.clearTimeout(timer);
         if (operation.notification !== undefined) toast.dismiss(operation.notification);
-        // A failed or canceled batch may still have completed entries.
+        // A failed batch may still have completed entries.
         if (mounted.current) {
           try {
             await onComplete();
@@ -148,21 +141,18 @@ export const useFileOperations = (onComplete: () => Promise<void>) => {
       if (spec.sources.some((source) => !sameScope(source, scope))) throw new Error(t`Choose files and a destination in the same source`);
       await execute(
         spec.kind,
-        (signal) =>
+        () =>
           spec.kind === FileOperationKind.MKDIR
-            ? filesCli.mkdir({ destination: spec.destination, name: spec.name, dryrun: false }, { abort: signal })
+            ? filesCli.mkdir({ destination: spec.destination, name: spec.name, dryrun: false })
             : spec.kind === FileOperationKind.MOVE
-              ? filesCli.move({ sources: spec.sources, destination: spec.destination, name: spec.name, dryrun: false }, { abort: signal })
-              : filesCli.remove({ sources: spec.sources, dryrun: false, permanent }, { abort: signal }),
+              ? filesCli.move({ sources: spec.sources, destination: spec.destination, name: spec.name, dryrun: false })
+              : filesCli.remove({ sources: spec.sources, dryrun: false, permanent }),
         spec.kind === FileOperationKind.MOVE && spec.sources.length === 1 && !!spec.name,
       );
     },
     [execute],
   );
-  const startKeep = useCallback(
-    (request: KeepIdenticalRequest) => execute(FileOperationKind.REMOVE, (signal) => filesCli.keepIdentical(request, { abort: signal })),
-    [execute],
-  );
+  const startKeep = useCallback((request: KeepIdenticalRequest) => execute(FileOperationKind.REMOVE, () => filesCli.keepIdentical(request)), [execute]);
 
   const paste = useCallback(
     async (destination: FileOperationRef) => {

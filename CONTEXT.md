@@ -124,7 +124,7 @@ _Avoid_: archive copying, filesystem snapshot
 _Chinese_: 分析
 
 **File operation**:
-A request-bound organization operation using shared planning and guarded Library/filesystem primitives. Physical moves update original associations without changing Library organization. Same-name directories merge; files never overwrite.
+An organization operation that runs within its request, using shared planning and guarded Library/filesystem primitives; once accepted, it runs to completion even if its caller disconnects. Physical moves update original associations without changing Library organization. Same-name directories merge; files never overwrite.
 _Avoid_: Job, cross-Location transfer, filesystem transaction
 _Chinese_: 文件操作
 

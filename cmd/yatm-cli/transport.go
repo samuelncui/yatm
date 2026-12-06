@@ -47,8 +47,8 @@ func (t *basicAuthTransport) RoundTrip(request *http.Request) (*http.Response, e
 
 func (r *runtime) prepare() error {
 	// Validate connection settings before reading credentials or creating a client.
-	if r.options.Timeout < 0 {
-		return usageError(fmt.Errorf("timeout must not be negative, timeout=%s", r.options.Timeout))
+	if r.timeout() < 0 {
+		return usageError(fmt.Errorf("timeout must not be negative, timeout=%s", r.timeout()))
 	}
 	parsed, err := url.Parse(strings.TrimSpace(r.options.Server))
 	if err != nil {
@@ -106,10 +106,47 @@ func (r *runtime) deviceContext() (context.Context, context.CancelFunc) {
 }
 
 func (r *runtime) contextAtLeast(minimum time.Duration) (context.Context, context.CancelFunc) {
-	if r.options.Timeout == 0 {
+	if r.timeout() == 0 {
 		return context.Background(), func() {}
 	}
-	return context.WithTimeout(context.Background(), max(r.options.Timeout, minimum))
+	return context.WithTimeout(context.Background(), max(r.timeout(), minimum))
+}
+
+// defaultTimeout bounds a request when --timeout is unset.
+const defaultTimeout = 30 * time.Second
+
+func (r *runtime) timeout() time.Duration {
+	if r.options.Timeout == nil {
+		return defaultTimeout
+	}
+	return *r.options.Timeout
+}
+
+// writeContext lets a write wait until the server finishes it unless --timeout is set. The server
+// runs an accepted write to completion either way, so a deadline only stops this command waiting.
+func (r *runtime) writeContext(ctx context.Context, method string) context.Context {
+	if !entity.WriteMethods[method] || r.options.Timeout != nil {
+		return ctx
+	}
+	return context.WithoutCancel(ctx)
+}
+
+// writeError tells the caller that the server goes on with a write the command stopped waiting for
+// when the command's own deadline passed.
+func writeError(ctx context.Context, method string, err error) error {
+	if err == nil || !entity.WriteMethods[method] || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return err
+	}
+	return fmt.Errorf("%w; the server finishes the write, check its result before repeating it", err)
+}
+
+// waitContext gives a command that must not be cut off at the default deadline no deadline unless
+// --timeout is set.
+func (r *runtime) waitContext() (context.Context, context.CancelFunc) {
+	if r.options.Timeout == nil {
+		return context.Background(), func() {}
+	}
+	return r.context()
 }
 
 func (r *runtime) rpcURL(method string) string {
@@ -132,7 +169,8 @@ func callRPC[Request, Reply any](
 		commandRuntime.rpcURL(method),
 		connect.WithGRPCWeb(),
 	)
-	response, err := client.CallUnary(ctx, connect.NewRequest(request))
+	response, err := client.CallUnary(commandRuntime.writeContext(ctx, method), connect.NewRequest(request))
+	err = writeError(ctx, method, err)
 	if connect.CodeOf(err) == connect.CodeInvalidArgument {
 		// The server owns request validation; its rejection is a usage error like a local one.
 		return nil, &commandError{code: connect.CodeInvalidArgument.String(), exit: exitUsage,
