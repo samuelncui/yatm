@@ -43,7 +43,7 @@ vi.mock("@/api", () => ({
   filesCli: { get: fileGet, importPositions },
   scanJobCli: { create: scan, getCreation: latest },
   previewCli: { getCapabilities: capabilities },
-  // General settings hold the skipped confirmations; every other read is the Preview group the cases vary.
+  // General settings read as defaults; every other read is the Preview group the cases vary.
   settingsCli: {
     get: (request: { group: SettingsGroup }) => (request.group === SettingsGroup.GENERAL ? librarySettings(request) : previewSettings(request)),
     update: settingsUpdate,
@@ -163,7 +163,7 @@ beforeEach(() => {
   // No Scan was created before.
   latest.mockReturnValue(call({}));
   fileGet.mockReturnValue(call({}));
-  importPositions.mockReturnValue(call({ fileCount: 12n, directoryCount: 3n, skippedFileCount: 2n, existingCount: 1n, skippedUnsignedCount: 0n }));
+  importPositions.mockReturnValue(call({ fileCount: 12n, directoryCount: 3n, skippedFileCount: 2n, mergedCount: 1n, skippedUnsignedCount: 0n }));
 });
 
 describe("Scan form", () => {

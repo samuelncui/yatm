@@ -36,6 +36,7 @@ var statusCodes = []struct {
 	{devicepkg.ErrInvalidInput, codes.InvalidArgument},
 	{executor.ErrMeasureExcluded, codes.FailedPrecondition},
 	{files.ErrKeepNotMember, codes.InvalidArgument},
+	{files.ErrMergeFilesLocation, codes.InvalidArgument},
 }
 
 // StatusError maps a handler error to its gRPC status. An error that already carries a status,

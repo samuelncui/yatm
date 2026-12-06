@@ -84,6 +84,8 @@ func (s *objectStore) ResolveChild(_ context.Context, parent Node, name string, 
 
 func (s *objectStore) CheckTree(context.Context, Node, Node) error { return nil }
 
+func (s *objectStore) Mergeable(context.Context, Node, Node) (bool, error) { return false, nil }
+
 func (s *objectStore) Purge(_ context.Context, nodes []Node) error {
 	for _, node := range nodes {
 		delete(s.nodes, node.Ref)

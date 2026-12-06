@@ -79,13 +79,21 @@ it.each(references)("uses the same request and refresh lifecycle for $target.one
         ? { sources: spec.sources, dryrun: false, permanent: false }
         : kind === FileOperationKind.MKDIR
           ? { destination: spec.destination, name: spec.name, dryrun: false }
-          : { sources: spec.sources, destination: spec.destination, name: spec.name, dryrun: false },
+          : { sources: spec.sources, destination: spec.destination, name: spec.name, dryrun: false, mergeFiles: false },
     );
     expect(refresh).toHaveBeenCalledOnce();
     expect(notify).not.toHaveBeenCalled();
     expect(report).not.toHaveBeenCalled();
     unmount();
   }
+});
+
+it("sends a merging Move only when asked", async () => {
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  const { result } = renderHook(() => useFileOperations(refresh));
+  const spec = FileOperationSpec.create({ kind: FileOperationKind.MOVE, sources: [references[0]], destination: references[0] });
+  await act(async () => result.current.start(spec, false, true));
+  expect(execute).toHaveBeenLastCalledWith({ sources: spec.sources, destination: spec.destination, name: "", dryrun: false, mergeFiles: true });
 });
 
 it("sends a permanent Remove only when asked, and its dry run reports counts without changing anything", async () => {

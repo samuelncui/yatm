@@ -33,6 +33,8 @@ type fileOperationStub struct {
 	get     func(context.Context, *entity.GetFileRequest) (*entity.FilesDetail, error)
 	// removed receives each Remove request as sent, including its dry-run and permanent options.
 	removed func(*entity.RemoveFilesRequest)
+	// moved receives each Move request as sent, including its merge option.
+	moved func(*entity.MoveFilesRequest)
 }
 
 func (s *fileOperationStub) Get(ctx context.Context, request *entity.GetFileRequest) (*entity.GetFileResponse, error) {
@@ -49,6 +51,9 @@ func (s *fileOperationStub) Mkdir(r *entity.MkdirFilesRequest, stream entity.Fil
 	}})
 }
 func (s *fileOperationStub) Move(r *entity.MoveFilesRequest, stream entity.FilesService_MoveServer) error {
+	if s.moved != nil {
+		s.moved(r)
+	}
 	return s.execute(&entity.FileOperationSpec{Kind: entity.FileOperationKind_FILE_OPERATION_KIND_MOVE, Sources: r.Sources, Destination: r.Destination, Name: r.Name}, operationTestStreamAdapter{stream.Context(), func(result *entity.FileOperationResult) error {
 		return stream.Send(&entity.MoveFilesResponse{Result: result})
 	}})
@@ -227,6 +232,41 @@ func TestPermanentFlagIsRefusedOutsideLibraryRemove(t *testing.T) {
 		exit, _, stderr := executeTestCLI("http://127.0.0.1:1", "", args...)
 		require.Equal(t, exitUsage, exit, stderr)
 		require.Contains(t, stderr, "permanent")
+	}
+}
+
+func TestMoveMergeFilesFlagReachesTheLibraryRequest(t *testing.T) {
+	// --merge-files is sent as stated; without it a Move keeps numbered names.
+	for _, merge := range []bool{false, true} {
+		var sent *entity.MoveFilesRequest
+		server, _ := newGRPCWebTestServer(t, func(server *grpc.Server) {
+			entity.RegisterFilesServiceServer(server, &fileOperationStub{
+				moved: func(r *entity.MoveFilesRequest) { sent = r },
+				execute: func(_ *entity.FileOperationSpec, stream operationTestStream) error {
+					return stream.Send(&entity.FileOperationResult{Summary: &entity.FileOperationSummary{Completed: true}})
+				},
+			})
+		}, nil, nil)
+		args := []string{"mv", "--library", "--source", "7", "--destination", "0"}
+		if merge {
+			args = append(args, "--merge-files")
+		}
+		exit, _, stderr := executeTestCLI(server.URL, "", args...)
+		require.Equal(t, exitSuccess, exit, stderr)
+		require.Equal(t, merge, sent.GetMergeFiles())
+	}
+}
+
+func TestMergeFilesFlagIsRefusedOutsideLibraryMove(t *testing.T) {
+	// Location files never merge, and only mv takes the flag.
+	for _, args := range [][]string{
+		{"mv", "--location", "4", "--source", "a.txt", "--destination", ".", "--merge-files"},
+		{"rm", "--library", "--source", "7", "--merge-files"},
+		{"mkdir", "--library", "--destination", "0", "--name", "new", "--merge-files"},
+	} {
+		exit, _, stderr := executeTestCLI("http://127.0.0.1:1", "", args...)
+		require.Equal(t, exitUsage, exit, stderr)
+		require.Contains(t, stderr, "merge-files")
 	}
 }
 

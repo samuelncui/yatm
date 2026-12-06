@@ -20,7 +20,12 @@ type service struct {
 	declaredLocations map[int64]bool
 	// permanent deletes entries inside the Library Trash for good; it applies to nothing else.
 	permanent bool
+	// mergeFiles merges a moved Library file into the File holding its name; Location files never merge.
+	mergeFiles bool
 }
+
+// ErrMergeFilesLocation refuses merging files in a Location, where a file never replaces another.
+var ErrMergeFilesLocation = errors.New("merging files applies only to Library entries")
 
 // ResultStream exposes request-bound results without coupling the shared engine to an RPC method.
 type ResultStream interface {
@@ -34,9 +39,10 @@ func Mkdir(exe *executor.Executor, req *entity.MkdirFilesRequest, stream ResultS
 		Destination: req.GetDestination(), Name: req.GetName()}, req.GetDryrun(), stream)
 }
 
-// Move moves or renames selected entries through the shared organization engine.
+// Move moves or renames selected entries through the shared organization engine. With merge_files,
+// a moved Library file merges into the File holding its name when they do not both have an original.
 func Move(exe *executor.Executor, req *entity.MoveFilesRequest, stream ResultStream) error {
-	return (&service{exe: exe}).execute(&entity.FileOperationSpec{Kind: entity.FileOperationKind_FILE_OPERATION_KIND_MOVE,
+	return (&service{exe: exe, mergeFiles: req.GetMergeFiles()}).execute(&entity.FileOperationSpec{Kind: entity.FileOperationKind_FILE_OPERATION_KIND_MOVE,
 		Sources: req.GetSources(), Destination: req.GetDestination(), Name: req.GetName()}, req.GetDryrun(), stream)
 }
 
@@ -56,6 +62,9 @@ func (s *service) execute(input *entity.FileOperationSpec, dryRun bool, stream R
 	if !logical && s.permanent {
 		return fmt.Errorf("the permanent option applies only to entries inside the Library Trash")
 	}
+	if !logical && s.mergeFiles {
+		return ErrMergeFilesLocation
+	}
 	if logical {
 		if err := s.admitLibrary(stream.Context(), spec); err != nil {
 			return err
@@ -70,7 +79,7 @@ func (s *service) executeTree(spec *entity.FileOperationSpec, logical, dryRun bo
 	var store treeops.Store
 	var location *library.Location
 	var err error
-	options := treeops.Options{Purge: s.permanent}
+	options := treeops.Options{Purge: s.permanent, MergeFiles: s.mergeFiles}
 	if logical {
 		store = s.exe.Lib().FileTree()
 	} else {

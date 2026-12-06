@@ -19,10 +19,8 @@ type settingsLibraryCommand struct {
 }
 
 type settingsGeneralCommand struct {
-	runtime                    *runtime
-	ConfirmRemove              *string `long:"confirm-remove" choice:"true" choice:"false" description:"Require browser confirmation before moving entries into Trash; CLI still requires explicit confirmation"`
-	SkipAddEntriesConfirmation *string `long:"skip-add-entries-confirmation" choice:"true" choice:"false" description:"Skip the browser confirmation before adding selected inventory entries to Library"`
-	SkipAddMediaConfirmation   *string `long:"skip-add-media-confirmation" choice:"true" choice:"false" description:"Skip the browser confirmation before adding a Media's whole inventory to Library"`
+	runtime       *runtime
+	ConfirmRemove *string `long:"confirm-remove" choice:"true" choice:"false" description:"Require browser confirmation before moving entries into Trash; CLI still requires explicit confirmation"`
 }
 
 type settingsCompressionCommand struct {
@@ -105,7 +103,7 @@ func (c *settingsLibraryCommand) Execute(_ []string) error {
 
 func (c *settingsGeneralCommand) Execute(_ []string) error {
 	// Read the effective group before applying optional field updates.
-	changing := c.ConfirmRemove != nil || c.SkipAddEntriesConfirmation != nil || c.SkipAddMediaConfirmation != nil
+	changing := c.ConfirmRemove != nil
 	ctx, cancel := c.runtime.context()
 	defer cancel()
 	value, err := getSettings(ctx, c.runtime, entity.SettingsGroup_SETTINGS_GROUP_GENERAL)
@@ -120,15 +118,9 @@ func (c *settingsGeneralCommand) Execute(_ []string) error {
 		return writeProto(c.runtime.stdout, settings)
 	}
 
-	// Publish the explicit values without confusing false with an omitted option.
+	// Publish the explicit value without confusing false with an omitted option.
 	if c.ConfirmRemove != nil {
 		settings.ConfirmRemove = *c.ConfirmRemove == "true"
-	}
-	if c.SkipAddEntriesConfirmation != nil {
-		settings.SkipAddEntriesConfirmation = *c.SkipAddEntriesConfirmation == "true"
-	}
-	if c.SkipAddMediaConfirmation != nil {
-		settings.SkipAddMediaConfirmation = *c.SkipAddMediaConfirmation == "true"
 	}
 	reply, err := updateSettings(ctx, c.runtime, &entity.SettingsValue{Value: &entity.SettingsValue_General{General: settings}})
 	if err != nil {

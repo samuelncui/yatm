@@ -137,6 +137,12 @@ func (s *locationTree) Purge(context.Context, []treeops.Node) error {
 	return fmt.Errorf("Location entries cannot be deleted permanently")
 }
 
+// Mergeable refuses every pair: a physical file never replaces another, so a taken name always
+// moves to the next numbered name.
+func (s *locationTree) Mergeable(context.Context, treeops.Node, treeops.Node) (bool, error) {
+	return false, nil
+}
+
 func (s *locationTree) ResolveChild(ctx context.Context, parent treeops.Node, name string, _ bool) (treeops.Node, error) {
 	// The engine supplies a single component; mounted filesystem lookup owns name equivalence.
 	if err := entity.ValidatePathComponent(name); err != nil {

@@ -19,7 +19,7 @@ methods, and [Interface contracts](contracts.md) owns the rules shared across su
 | [ScanJobService](../../entity/job_scan.proto) | Location/Library selections or one device as the source, content/result policies, GetCreation, progress and paged entries |
 | [CalibrationJobService](../../entity/job_calibration.proto) | Create and run a Calibration on the cartridge loaded in the device: the data it holds, or test data written over it, progress with measured moves and fitted parameters |
 | [LocationService](../../entity/location.proto) | Register/list/get/update/delete, access summary and administrator discovery of unregistered paths |
-| [SettingsService](../../entity/settings.proto) | Typed Get/Update for General (removal confirmation and skipped advisory confirmations), Compression extension lists, Library visibility, Preview generation, Job pipeline limits and Device settings, served from the Settings module the process composition passes to the API |
+| [SettingsService](../../entity/settings.proto) | Typed Get/Update for General (removal confirmation), Compression extension lists, Library visibility, Preview generation, Job pipeline limits and Device settings, served from the Settings module the process composition passes to the API |
 
 Archive/Restore use typed Tape/Disc/Volume operation targets. Archive Tape FORMAT carries optional
 format/write choices; APPEND uses the registered immutable profile. Read Tape targets name only the

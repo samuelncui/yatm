@@ -3,15 +3,12 @@ package library
 import (
 	"context"
 	"fmt"
-	"os"
 	"path"
-	"path/filepath"
 	"sort"
+	"sync"
 	"testing"
-	"time"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/resource"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -41,26 +38,14 @@ func TestImportArchivePositionSelectionExpandsDirectoriesInPages(t *testing.T) {
 	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "folderX/outside.txt", Signature: []byte("outside"), FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
 	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "folder_extra/outside.txt", Signature: []byte("outside-prefix"), FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
 
-	// Shared parents count once across pages, and a report leaves no catalog or workset behind.
-	temp := t.TempDir()
-	t.Setenv("TMPDIR", temp)
-	preview, err := lib.ImportArchivePositionSelection(ctx, []int64{selectedChild.ID, directory.ID}, nil, true)
-	require.NoError(t, err)
-	require.EqualValues(t, batchSize+2, preview.Files)
-	require.EqualValues(t, 3, preview.Directories)
-	var nodes int64
-	require.NoError(t, db.Model(ModelFile).Count(&nodes).Error)
-	require.Zero(t, nodes)
-	entries, err := os.ReadDir(temp)
-	require.NoError(t, err)
-	require.Empty(t, entries)
-
-	// The selected child is covered by the directory root and must not be imported twice.
-	result, err := lib.ImportArchivePositionSelection(ctx, []int64{selectedChild.ID, directory.ID}, nil, false)
+	// The selected child is covered by the directory root and must not be imported twice, and shared
+	// parents count once across pages.
+	result, err := lib.ImportArchivePositionSelection(ctx, []int64{selectedChild.ID, directory.ID}, nil)
 	require.NoError(t, err)
 	require.Equal(t, int64(batchSize+2), result.Files)
 	require.Equal(t, int64(1), result.SkippedFiles)
-	require.Equal(t, preview.Directories, result.Directories)
+	require.EqualValues(t, 3, result.Directories)
+	require.Zero(t, result.Merged)
 	var regular int64
 	require.NoError(t, db.Model(ModelFile).Where("kind = ?", entity.FileKind_FILE_KIND_REGULAR).Count(&regular).Error)
 	require.Equal(t, int64(batchSize+2), regular, "every admitted entry creates one File")
@@ -82,7 +67,7 @@ func TestImportArchivePositionSelectionTreatsDirectoryPathsAsSegments(t *testing
 	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "foobar/outside.txt", Signature: []byte("outside"), FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
 	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "FOO/other-case.txt", Signature: []byte("other-case"), FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
 
-	result, err := lib.ImportArchivePositionSelection(ctx, []int64{directory.ID}, nil, false)
+	result, err := lib.ImportArchivePositionSelection(ctx, []int64{directory.ID}, nil)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), result.Files)
 	var files []*fileRow
@@ -104,62 +89,11 @@ func TestImportArchivePositionSelectionRejectsUnsignedExplicitFileAtomically(t *
 	require.NoError(t, db.Create(unknown).Error)
 
 	// A bad explicit root rejects the complete request instead of publishing a partial logical import.
-	_, err = lib.ImportArchivePositionSelection(ctx, []int64{valid.ID, unknown.ID}, nil, false)
+	_, err = lib.ImportArchivePositionSelection(ctx, []int64{valid.ID, unknown.ID}, nil)
 	require.ErrorContains(t, err, "has no archived content identity")
 	var versions int64
 	require.NoError(t, db.Model(new(FileVersion)).Count(&versions).Error)
 	require.Zero(t, versions)
-}
-
-func TestImportArchivePositionSelectionDryRunReportsWithoutWriting(t *testing.T) {
-	// Record signed and unsigned inventory beneath one selected directory.
-	ctx := context.Background()
-	db, lib := newTestLibrary(t)
-	media, err := lib.CreateMedia(ctx, &Media{Kind: entity.MediaKind_MEDIA_KIND_VOLUME,
-		Identity: "2f0a6bd8-2f1b-4a53-9f0c-6b0f3f9a1c2d", Name: "Archive",
-		Profile: entity.NewVolumeProfile("", false)})
-	require.NoError(t, err)
-	directory := &Position{MediaID: media.ID, Path: "folder/", IsDir: true}
-	require.NoError(t, db.Create(directory).Error)
-	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "folder/saved.txt", Signature: []byte("saved"), FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
-	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "folder/second.txt", Signature: []byte("second"), FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
-	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "folder/unknown.txt", FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
-
-	// The report must match the real admission while leaving every table untouched.
-	preview, err := lib.ImportArchivePositionSelection(ctx, []int64{directory.ID}, nil, true)
-	require.NoError(t, err)
-	require.Equal(t, int64(2), preview.Files)
-	require.Equal(t, int64(1), preview.SkippedFiles)
-	require.Equal(t, int64(3), preview.Directories)
-	var files, versions, nodes int64
-	require.NoError(t, db.Model(ModelFile).Count(&files).Error)
-	require.NoError(t, db.Model(new(FileVersion)).Count(&versions).Error)
-	require.NoError(t, db.Model(ModelFile).Where("kind = ?", entity.FileKind_FILE_KIND_DIRECTORY).Count(&nodes).Error)
-	require.Zero(t, files+versions+nodes)
-
-	// Apply the same selection and retain its exact catalog cardinality.
-	applied, err := lib.ImportArchivePositionSelection(ctx, []int64{directory.ID}, nil, false)
-	require.NoError(t, err)
-	require.Equal(t, preview.Files, applied.Files)
-	require.Equal(t, preview.SkippedFiles, applied.SkippedFiles)
-	require.Equal(t, preview.Directories, applied.Directories)
-	require.NoError(t, db.Model(ModelFile).Count(&files).Error)
-	require.NoError(t, db.Model(new(FileVersion)).Count(&versions).Error)
-	require.Equal(t, int64(5), files)
-	require.Equal(t, int64(2), versions)
-
-	// Admitting the same recorded content again adds nothing and reports it as existing.
-	repeated, err := lib.ImportArchivePositionSelection(ctx, []int64{directory.ID}, nil, false)
-	require.NoError(t, err)
-	require.Zero(t, repeated.Files)
-	require.Equal(t, int64(2), repeated.ExistingFiles)
-	require.Zero(t, repeated.Directories)
-	require.Zero(t, repeated.SkippedUnsigned, "a signed existing descendant is not an unsigned-only selection")
-	var repeatedFiles, repeatedVersions int64
-	require.NoError(t, db.Model(ModelFile).Count(&repeatedFiles).Error)
-	require.NoError(t, db.Model(new(FileVersion)).Count(&repeatedVersions).Error)
-	require.Equal(t, files, repeatedFiles)
-	require.Equal(t, versions, repeatedVersions)
 }
 
 func TestImportArchivePositionSelectionScopesByMedia(t *testing.T) {
@@ -179,14 +113,14 @@ func TestImportArchivePositionSelectionScopesByMedia(t *testing.T) {
 	require.NoError(t, db.Create(outside).Error)
 
 	// A root from another Media rejects the request instead of silently narrowing the selection.
-	_, err = lib.ImportArchivePositionSelection(ctx, []int64{outside.ID}, &selected.ID, false)
+	_, err = lib.ImportArchivePositionSelection(ctx, []int64{outside.ID}, &selected.ID)
 	require.ErrorContains(t, err, "belongs to another Media")
 	var files int64
 	require.NoError(t, db.Model(ModelFile).Where("kind = ?", entity.FileKind_FILE_KIND_REGULAR).Count(&files).Error)
 	require.Zero(t, files)
 
 	// Without an explicit root the Media's own top-level directories supply the selection.
-	applied, err := lib.ImportArchivePositionSelection(ctx, nil, &selected.ID, false)
+	applied, err := lib.ImportArchivePositionSelection(ctx, nil, &selected.ID)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), applied.Files)
 }
@@ -201,18 +135,18 @@ func TestImportArchivePositionSelectionRejectsUnusableReadyOperations(t *testing
 
 	// An invalid scope, empty selection and Media without recorded roots are all explicit errors.
 	invalid := int64(0)
-	_, err = lib.ImportArchivePositionSelection(ctx, nil, &invalid, true)
+	_, err = lib.ImportArchivePositionSelection(ctx, nil, &invalid)
 	require.ErrorContains(t, err, "Media ID is invalid")
-	_, err = lib.ImportArchivePositionSelection(ctx, nil, nil, true)
+	_, err = lib.ImportArchivePositionSelection(ctx, nil, nil)
 	require.ErrorContains(t, err, "select between 1 and 1000 archive positions")
-	_, err = lib.ImportArchivePositionSelection(ctx, nil, &media.ID, true)
+	_, err = lib.ImportArchivePositionSelection(ctx, nil, &media.ID)
 	require.ErrorContains(t, err, "no recorded top-level directory")
 	var files int64
 	require.NoError(t, db.Model(ModelFile).Count(&files).Error)
 	require.Zero(t, files)
 }
 
-func TestImportArchivePositionSelectionSkipsExplicitlyAdmittedContent(t *testing.T) {
+func TestImportArchivePositionSelectionMergesExplicitlyAdmittedContent(t *testing.T) {
 	ctx := context.Background()
 	db, lib := newTestLibrary(t)
 	media, err := lib.CreateMedia(ctx, &Media{Kind: entity.MediaKind_MEDIA_KIND_VOLUME,
@@ -226,14 +160,14 @@ func TestImportArchivePositionSelectionSkipsExplicitlyAdmittedContent(t *testing
 	manualRoot := new(Position)
 	require.NoError(t, db.Where("media_id = ? AND path = ?", media.ID, "manual/").First(manualRoot).Error)
 
-	first, err := lib.ImportArchivePositionSelection(ctx, []int64{manualRoot.ID}, &media.ID, false)
+	first, err := lib.ImportArchivePositionSelection(ctx, []int64{manualRoot.ID}, &media.ID)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), first.Files)
 
-	// The Media-scoped admission must recognize the File the explicit root just created.
-	second, err := lib.ImportArchivePositionSelection(ctx, nil, &media.ID, true)
+	// The Media-scoped admission finds the File the explicit root created at the same path.
+	second, err := lib.ImportArchivePositionSelection(ctx, nil, &media.ID)
 	require.NoError(t, err)
-	require.Equal(t, int64(1), second.ExistingFiles)
+	require.Equal(t, int64(1), second.Merged)
 	require.Equal(t, int64(1), second.Files)
 	var files []*fileRow
 	require.NoError(t, db.Where("kind = ?", entity.FileKind_FILE_KIND_REGULAR).Order("name").Find(&files).Error)
@@ -241,13 +175,16 @@ func TestImportArchivePositionSelectionSkipsExplicitlyAdmittedContent(t *testing
 	for _, file := range files {
 		names = append(names, file.Name)
 	}
-	require.Equal(t, []string{"added.txt"}, names)
+	require.Equal(t, []string{"added.txt", "changed.txt"}, names)
+	var versions int64
+	require.NoError(t, db.Model(&FileVersion{}).Count(&versions).Error)
+	require.EqualValues(t, 2, versions)
 }
 
-func TestImportArchivePositionSelectionReusesCollisionPaths(t *testing.T) {
+func TestImportArchivePositionSelectionMergesARepeatedAdmission(t *testing.T) {
 	for _, parentCollision := range []bool{false, true} {
-		t.Run(map[bool]string{false: "directory at leaf", true: "regular File at parent"}[parentCollision], func(t *testing.T) {
-			// Existing organization requires the ordinary import naming rules to choose a suffix.
+		t.Run(map[bool]string{false: "free path", true: "regular File at parent"}[parentCollision], func(t *testing.T) {
+			// A regular File at a parent's path sends that directory to a numbered name.
 			ctx := context.Background()
 			db, lib := newTestLibrary(t)
 			media, err := lib.CreateMedia(ctx, &Media{Kind: entity.MediaKind_MEDIA_KIND_VOLUME,
@@ -256,54 +193,109 @@ func TestImportArchivePositionSelectionReusesCollisionPaths(t *testing.T) {
 			require.NoError(t, err)
 			parent, err := lib.MkdirAll(ctx, Root.ID, "Unforged/"+media.Identity, 0755)
 			require.NoError(t, err)
-			physicalPath, logicalPath := "saved.txt", "Unforged/"+media.Identity+"/saved.1.txt"
+			physicalPath, logicalPath, directories := "saved.txt", "Unforged/"+media.Identity+"/saved.txt", int64(0)
 			if parentCollision {
 				require.NoError(t, lib.SaveFile(ctx, &File{ParentID: parent.ID, Name: "folder", Kind: entity.FileKind_FILE_KIND_REGULAR}))
-				physicalPath, logicalPath = "folder/saved.txt", "Unforged/"+media.Identity+"/folder.1/saved.txt"
-			} else {
-				_, err := lib.MkdirAll(ctx, parent.ID, "saved.txt", 0755)
-				require.NoError(t, err)
+				physicalPath, logicalPath, directories = "folder/saved.txt", "Unforged/"+media.Identity+"/folder.1/saved.txt", 1
 			}
 			copy := &Position{MediaID: media.ID, Path: physicalPath, Signature: []byte("saved"), Size: 5, FileDetail: &entity.PositionFile{Mode: 0644}}
 			require.NoError(t, db.Create(copy).Error)
-
-			// A directory is not saved content; the first admission must create the selected File.
-			preview, err := lib.ImportArchivePositionSelection(ctx, []int64{copy.ID}, nil, true)
+			applied, err := lib.ImportArchivePositionSelection(ctx, []int64{copy.ID}, nil)
 			require.NoError(t, err)
-			require.EqualValues(t, 1, preview.Files)
-			require.Zero(t, preview.ExistingFiles)
-			if parentCollision {
-				require.EqualValues(t, 1, preview.Directories)
-			} else {
-				require.Zero(t, preview.Directories)
-			}
-			applied, err := lib.ImportArchivePositionSelection(ctx, []int64{copy.ID}, nil, false)
-			require.NoError(t, err)
-			require.EqualValues(t, 1, applied.Files)
-			require.Equal(t, preview.Directories, applied.Directories)
+			require.Equal(t, [5]int64{1, directories, 0, 0, 0}, archiveImportCounts(applied))
 			file, err := lib.GetByPath(ctx, Root.ID, logicalPath)
 			require.NoError(t, err)
 			require.NotNil(t, file)
 			require.Equal(t, entity.FileKind_FILE_KIND_REGULAR, file.Kind)
 
-			// Report and write resolve the same suffixed path without admitting another copy.
-			for _, dryRun := range []bool{true, false} {
-				repeated, err := lib.ImportArchivePositionSelection(ctx, []int64{copy.ID}, nil, dryRun)
-				require.NoError(t, err)
-				require.Zero(t, repeated.Files)
-				require.EqualValues(t, 1, repeated.ExistingFiles)
-				require.Zero(t, repeated.Directories)
-			}
-			var versions int64
-			require.NoError(t, db.Model(&FileVersion{}).Count(&versions).Error)
+			// Adding the same copy again merges it into the File at its path and creates nothing.
+			var before int64
+			require.NoError(t, db.Model(ModelFile).Count(&before).Error)
+			repeated, err := lib.ImportArchivePositionSelection(ctx, []int64{copy.ID}, nil)
+			require.NoError(t, err)
+			require.Equal(t, [5]int64{0, 0, 0, 1, 0}, archiveImportCounts(repeated))
+			var after, versions int64
+			require.NoError(t, db.Model(ModelFile).Count(&after).Error)
+			require.Equal(t, before, after)
+			require.NoError(t, db.Model(&FileVersion{}).Where("file_id = ?", file.ID).Count(&versions).Error)
 			require.EqualValues(t, 1, versions)
 		})
 	}
 }
 
+func TestImportArchivePositionSelectionAddsDifferingContentAsAVersion(t *testing.T) {
+	// A File already at the copy's path takes differing content as a new version instead of a
+	// numbered File.
+	ctx := context.Background()
+	db, lib := newTestLibrary(t)
+	media := createParityMedia(t, lib, entity.MediaKind_MEDIA_KIND_VOLUME, "differing")
+	saveParityFile(t, db, lib, "Unforged/differing/dir/report.txt", "OLD")
+	ids := recordParityCopies(t, db, media, parityCopy{"dir/report.txt", "NEW"})
+
+	result, err := lib.ImportArchivePositionSelection(ctx, []int64{ids["dir/report.txt"]}, nil)
+	require.NoError(t, err)
+	require.Equal(t, [5]int64{0, 0, 0, 1, 0}, archiveImportCounts(result))
+	file, err := lib.GetByPath(ctx, Root.ID, "Unforged/differing/dir/report.txt")
+	require.NoError(t, err)
+	var signatures []string
+	require.NoError(t, db.Model(&FileVersion{}).Where("file_id = ?", file.ID).Order("id").Pluck("signature", &signatures).Error)
+	require.Equal(t, []string{"OLD", "NEW"}, signatures)
+	var regular int64
+	require.NoError(t, db.Model(ModelFile).Where("kind = ?", entity.FileKind_FILE_KIND_REGULAR).Count(&regular).Error)
+	require.EqualValues(t, 1, regular)
+}
+
+func TestImportArchivePositionSelectionNumbersPastADirectoryAtThePath(t *testing.T) {
+	// A directory is not a File the copy can merge into, so the copy takes the next numbered name.
+	ctx := context.Background()
+	db, lib := newTestLibrary(t)
+	media := createParityMedia(t, lib, entity.MediaKind_MEDIA_KIND_VOLUME, "directory")
+	_, err := lib.MkdirAll(ctx, Root.ID, "Unforged/directory/saved.txt", 0o755)
+	require.NoError(t, err)
+	ids := recordParityCopies(t, db, media, parityCopy{"saved.txt", "saved"})
+
+	result, err := lib.ImportArchivePositionSelection(ctx, []int64{ids["saved.txt"]}, nil)
+	require.NoError(t, err)
+	require.Equal(t, [5]int64{1, 0, 0, 0, 0}, archiveImportCounts(result))
+	file, err := lib.GetByPath(ctx, Root.ID, "Unforged/directory/saved.1.txt")
+	require.NoError(t, err)
+	require.NotNil(t, file)
+	require.Equal(t, entity.FileKind_FILE_KIND_REGULAR, file.Kind)
+
+	// A repeat passes the directory again and merges into saved.1.txt instead of adding saved.2.txt.
+	repeated, err := lib.ImportArchivePositionSelection(ctx, []int64{ids["saved.txt"]}, nil)
+	require.NoError(t, err)
+	require.Equal(t, [5]int64{0, 0, 0, 1, 0}, archiveImportCounts(repeated))
+	parent, err := lib.GetByPath(ctx, Root.ID, "Unforged/directory")
+	require.NoError(t, err)
+	var names []string
+	require.NoError(t, db.Model(ModelFile).Where("parent_id = ?", parent.ID).Order("name").Pluck("name", &names).Error)
+	require.Equal(t, []string{"saved.1.txt", "saved.txt"}, names)
+}
+
+func TestImportArchivePositionSelectionMergesACopySelectedTwice(t *testing.T) {
+	// The Media root directory and a file beneath it both select the file; its second occurrence
+	// merges into the File the first one created in the same statement.
+	ctx := context.Background()
+	db, lib := newTestLibrary(t)
+	media := createParityMedia(t, lib, entity.MediaKind_MEDIA_KIND_VOLUME, "overlap")
+	root := &Position{MediaID: media.ID, Path: "", IsDir: true}
+	require.NoError(t, db.Create(root).Error)
+	ids := recordParityCopies(t, db, media, parityCopy{"dir/a.txt", "A"}, parityCopy{"dir/b.txt", "B"})
+
+	result, err := lib.ImportArchivePositionSelection(ctx, []int64{root.ID, ids["dir/a.txt"]}, nil)
+	require.NoError(t, err)
+	require.Equal(t, [5]int64{2, 3, 0, 1, 0}, archiveImportCounts(result))
+	var regular, versions int64
+	require.NoError(t, db.Model(ModelFile).Where("kind = ?", entity.FileKind_FILE_KIND_REGULAR).Count(&regular).Error)
+	require.NoError(t, db.Model(&FileVersion{}).Count(&versions).Error)
+	require.EqualValues(t, 2, regular)
+	require.EqualValues(t, 2, versions)
+}
+
 func TestImportArchivePositionSelectionContinuesAfterAnInterruptedBatch(t *testing.T) {
 	// Two Libraries record the same Media. A held File sends Media directory "a" into the "a.1" the
-	// first batch creates, and z/dup repeats the first copy's content.
+	// first batch creates, and z/dup repeats the first copy's content at another path.
 	ctx := context.Background()
 	prepare := func(t *testing.T) (*gorm.DB, *Library, *Media) {
 		db, lib := newTestLibrary(t)
@@ -322,9 +314,9 @@ func TestImportArchivePositionSelectionContinuesAfterAnInterruptedBatch(t *testi
 	}
 	// One uninterrupted admission.
 	db, lib, media := prepare(t)
-	whole, err := lib.ImportArchivePositionSelection(ctx, nil, &media.ID, false)
+	whole, err := lib.ImportArchivePositionSelection(ctx, nil, &media.ID)
 	require.NoError(t, err)
-	require.Equal(t, [5]int64{archiveImportBatchSize + 200, 1, 0, 1, 0}, archiveImportCounts(whole))
+	require.Equal(t, [5]int64{archiveImportBatchSize + 201, 2, 0, 0, 0}, archiveImportCounts(whole))
 	want := admittedTree(t, db, lib)
 
 	// Fail the second batch's first statement of saved content, after the first batch committed.
@@ -337,7 +329,7 @@ func TestImportArchivePositionSelectionContinuesAfterAnInterruptedBatch(t *testi
 			}
 		}
 	}))
-	interrupted, err := lib.ImportArchivePositionSelection(ctx, nil, &media.ID, false)
+	interrupted, err := lib.ImportArchivePositionSelection(ctx, nil, &media.ID)
 	require.ErrorContains(t, err, "injected admission interruption")
 	require.Nil(t, interrupted)
 	require.NoError(t, db.Callback().Create().Remove(callback))
@@ -345,13 +337,10 @@ func TestImportArchivePositionSelectionContinuesAfterAnInterruptedBatch(t *testi
 	require.NoError(t, db.Model(ModelFile).Where("kind = ?", entity.FileKind_FILE_KIND_REGULAR).Count(&regular).Error)
 	require.EqualValues(t, archiveImportBatchSize+1, regular, "the first batch and the held File remain")
 
-	// The repeat counts the first batch as existing, reuses its directory and ends where one run does.
-	report, err := lib.ImportArchivePositionSelection(ctx, nil, &media.ID, true)
+	// The repeat merges the first batch's copies, reuses its directory and ends where one run does.
+	repeated, err := lib.ImportArchivePositionSelection(ctx, nil, &media.ID)
 	require.NoError(t, err)
-	repeated, err := lib.ImportArchivePositionSelection(ctx, nil, &media.ID, false)
-	require.NoError(t, err)
-	require.Equal(t, [5]int64{200, 0, 0, archiveImportBatchSize + 1, 0}, archiveImportCounts(repeated))
-	require.Equal(t, archiveImportCounts(repeated), archiveImportCounts(report))
+	require.Equal(t, [5]int64{201, 1, 0, archiveImportBatchSize, 0}, archiveImportCounts(repeated))
 	require.Equal(t, want, admittedTree(t, db, lib))
 }
 
@@ -388,12 +377,12 @@ func TestImportArchivePositionSelectionRepeatsADeadlockedBatch(t *testing.T) {
 		return db, lib, media
 	}
 	db, lib, media := prepare(t)
-	whole, err := lib.ImportArchivePositionSelection(ctx, nil, &media.ID, false)
+	whole, err := lib.ImportArchivePositionSelection(ctx, nil, &media.ID)
 	require.NoError(t, err)
 
 	deadlocked, deadlockedLib, deadlockedMedia := prepare(t)
 	versions, files := deadlockOnce(t, deadlocked, "file_versions"), deadlockOnce(t, deadlocked, "files")
-	repeated, err := deadlockedLib.ImportArchivePositionSelection(ctx, nil, &deadlockedMedia.ID, false)
+	repeated, err := deadlockedLib.ImportArchivePositionSelection(ctx, nil, &deadlockedMedia.ID)
 	require.NoError(t, err)
 	require.Equal(t, [][]int64{{0, 0, 0}, {0, 0, 0}}, *versions)
 	for _, inserted := range *files {
@@ -418,10 +407,10 @@ func TestImportArchivePositionSelectionPrunesDescendantsAfterInterleavedSiblings
 		require.NoError(t, db.Create(row).Error)
 	}
 
-	result, err := lib.ImportArchivePositionSelection(ctx, []int64{directory.ID, sibling.ID, nested.ID}, nil, false)
+	result, err := lib.ImportArchivePositionSelection(ctx, []int64{directory.ID, sibling.ID, nested.ID}, nil)
 	require.NoError(t, err)
 	require.Equal(t, int64(2), result.Files)
-	require.Zero(t, result.ExistingFiles)
+	require.Zero(t, result.Merged)
 }
 
 func TestImportArchivePositionSelectionKeepsTheStoredNameOfEveryCopy(t *testing.T) {
@@ -441,7 +430,7 @@ func TestImportArchivePositionSelectionKeepsTheStoredNameOfEveryCopy(t *testing.
 	require.NoError(t, db.Create(compressed).Error)
 	require.NoError(t, db.Create(unmarked).Error)
 
-	result, err := lib.ImportArchivePositionSelection(ctx, []int64{compressed.ID, unmarked.ID}, nil, false)
+	result, err := lib.ImportArchivePositionSelection(ctx, []int64{compressed.ID, unmarked.ID}, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, result.Files)
 
@@ -463,7 +452,7 @@ func TestImportArchivePositionSelectionKeepsTheStoredNameOfEveryCopy(t *testing.
 	require.True(t, unsuffixed == nil || err != nil, "no File drops the compressed copy's suffix")
 }
 
-func TestImportArchivePositionSelectionCountsHeldSignaturesWhereverTheFileLives(t *testing.T) {
+func TestImportArchivePositionSelectionIgnoresContentHeldElsewhere(t *testing.T) {
 	ctx := context.Background()
 	db, lib := newTestLibrary(t)
 	media, err := lib.CreateMedia(ctx, &Media{Kind: entity.MediaKind_MEDIA_KIND_VOLUME,
@@ -476,29 +465,27 @@ func TestImportArchivePositionSelectionCountsHeldSignaturesWhereverTheFileLives(
 		require.NoError(t, db.Create(row).Error)
 	}
 
-	// A File organized elsewhere already holds the first copy's signature.
+	// A File organized elsewhere already holds the first copy's signature; content never finds a File.
 	elsewhere, err := lib.MkdirAll(ctx, Root.ID, "Organized", 0755)
 	require.NoError(t, err)
 	file := &File{ParentID: elsewhere.ID, Name: "renamed.txt", Kind: entity.FileKind_FILE_KIND_REGULAR}
 	require.NoError(t, lib.SaveFile(ctx, file))
 	require.NoError(t, db.Create(&FileVersion{FileID: file.ID, Signature: held.Signature, Size: 4}).Error)
 
-	preview, err := lib.ImportArchivePositionSelection(ctx, nil, &media.ID, true)
+	applied, err := lib.ImportArchivePositionSelection(ctx, nil, &media.ID)
 	require.NoError(t, err)
-	applied, err := lib.ImportArchivePositionSelection(ctx, nil, &media.ID, false)
-	require.NoError(t, err)
-	require.Equal(t, preview.Files, applied.Files)
-	require.EqualValues(t, 1, applied.Files)
-	require.EqualValues(t, 1, applied.ExistingFiles)
-	require.EqualValues(t, 3, applied.Directories, "Unforged, the Media identity directory and dir")
-	imported, err := lib.GetByPath(ctx, Root.ID, "Unforged/"+media.Identity+"/dir/fresh.txt")
-	require.NoError(t, err)
-	require.NotNil(t, imported)
-	missing, err := lib.GetByPath(ctx, Root.ID, "Unforged/"+media.Identity+"/dir/held.txt")
-	require.True(t, missing == nil || err != nil)
+	require.Equal(t, [5]int64{2, 3, 0, 0, 0}, archiveImportCounts(applied), "Unforged, the Media identity directory and dir")
+	for _, name := range []string{"held.txt", "fresh.txt"} {
+		imported, err := lib.GetByPath(ctx, Root.ID, "Unforged/"+media.Identity+"/dir/"+name)
+		require.NoError(t, err)
+		require.NotNil(t, imported)
+	}
+	var versions int64
+	require.NoError(t, db.Model(&FileVersion{}).Where("file_id = ?", file.ID).Count(&versions).Error)
+	require.EqualValues(t, 1, versions)
 }
 
-func TestImportArchivePositionSelectionCreatesOneFileForEqualContent(t *testing.T) {
+func TestImportArchivePositionSelectionCreatesAFileForEachPathOfEqualContent(t *testing.T) {
 	ctx := context.Background()
 	db, lib := newTestLibrary(t)
 	media, err := lib.CreateMedia(ctx, &Media{Kind: entity.MediaKind_MEDIA_KIND_VOLUME,
@@ -511,23 +498,16 @@ func TestImportArchivePositionSelectionCreatesOneFileForEqualContent(t *testing.
 			FileDetail: &entity.PositionFile{Mode: 0644}}).Error)
 	}
 
-	// The second copy finds the version the first one just created, in the dry run and the real run alike.
-	preview, err := lib.ImportArchivePositionSelection(ctx, nil, &media.ID, true)
+	// Copies of equal content at two paths become two Files, each with its own version.
+	applied, err := lib.ImportArchivePositionSelection(ctx, nil, &media.ID)
 	require.NoError(t, err)
-	var files int64
+	require.EqualValues(t, 2, applied.Files)
+	require.Zero(t, applied.Merged)
+	var files, versions int64
 	require.NoError(t, db.Model(ModelFile).Where("kind = ?", entity.FileKind_FILE_KIND_REGULAR).Count(&files).Error)
-	require.Zero(t, files)
-	applied, err := lib.ImportArchivePositionSelection(ctx, nil, &media.ID, false)
-	require.NoError(t, err)
-	for _, result := range []*ArchiveImportResult{preview, applied} {
-		require.EqualValues(t, 1, result.Files)
-		require.EqualValues(t, 1, result.ExistingFiles)
-	}
-	require.NoError(t, db.Model(ModelFile).Where("kind = ?", entity.FileKind_FILE_KIND_REGULAR).Count(&files).Error)
-	require.EqualValues(t, 1, files)
-	var versions int64
+	require.EqualValues(t, 2, files)
 	require.NoError(t, db.Model(new(FileVersion)).Count(&versions).Error)
-	require.EqualValues(t, 1, versions)
+	require.EqualValues(t, 2, versions)
 }
 
 // parityCopy is a regular copy to record; an empty signature leaves it unsigned.
@@ -583,9 +563,9 @@ func saveParityFile(t *testing.T, db *gorm.DB, lib *Library, logicalPath, signat
 	}
 }
 
-func TestImportArchivePositionSelectionReportMatchesAdmission(t *testing.T) {
-	// Each case returns the selection to admit; want lists Files, Directories, SkippedFiles,
-	// ExistingFiles and SkippedUnsigned as the admission reports them.
+func TestImportArchivePositionSelectionResolvesLibraryPaths(t *testing.T) {
+	// Each case returns the selection to admit; want lists Files, Directories, SkippedFiles, Merged
+	// and SkippedUnsigned as the admission reports them.
 	type selection struct {
 		ids     []int64
 		mediaID *int64
@@ -595,17 +575,17 @@ func TestImportArchivePositionSelectionReportMatchesAdmission(t *testing.T) {
 		prepare func(t *testing.T, db *gorm.DB, lib *Library) selection
 		want    [5]int64
 	}{{
-		name: "the first copy of equal content decides its directories",
+		name: "equal content at different paths makes separate Files",
 		prepare: func(t *testing.T, db *gorm.DB, lib *Library) selection {
-			media := createParityMedia(t, lib, entity.MediaKind_MEDIA_KIND_VOLUME, "first-copy")
+			media := createParityMedia(t, lib, entity.MediaKind_MEDIA_KIND_VOLUME, "equal")
 			recordParityCopies(t, db, media, parityCopy{"set/a/x.txt", "S"}, parityCopy{"set/z/y.txt", "S"},
 				parityCopy{"set/b/c/w.txt", "T"}, parityCopy{"set/b/v.txt", "T"}, parityCopy{"set/m.txt", "U"})
 			return selection{mediaID: &media.ID}
 		},
-		// Unforged, first-copy, set, a, b and c; set/z holds only a later copy.
-		want: [5]int64{3, 6, 0, 2, 0},
+		// Unforged, equal, set, a, b, c and z.
+		want: [5]int64{5, 7, 0, 0, 0},
 	}, {
-		name: "roots are admitted with each directory before its siblings and by Media",
+		name: "roots are admitted by Media",
 		prepare: func(t *testing.T, db *gorm.DB, lib *Library) selection {
 			first := createParityMedia(t, lib, entity.MediaKind_MEDIA_KIND_VOLUME, "first-media")
 			second := createParityMedia(t, lib, entity.MediaKind_MEDIA_KIND_VOLUME, "second-media")
@@ -613,10 +593,10 @@ func TestImportArchivePositionSelectionReportMatchesAdmission(t *testing.T) {
 			b := recordParityCopies(t, db, second, parityCopy{"x/y", "S"}, parityCopy{"x/z/u", "V"})
 			return selection{ids: []int64{b["x/"], a["a-b"], a["a/"]}}
 		},
-		// a/sub/c precedes a-b although "a-b" sorts first, and the first Media precedes the second.
-		want: [5]int64{2, 7, 0, 2, 0},
+		// Unforged, first-media, a, sub, second-media, x and z.
+		want: [5]int64{4, 7, 0, 0, 0},
 	}, {
-		name: "held content and unsigned copies",
+		name: "content held elsewhere and unsigned copies",
 		prepare: func(t *testing.T, db *gorm.DB, lib *Library) selection {
 			saveParityFile(t, db, lib, "Organized/kept.txt", "H")
 			media := createParityMedia(t, lib, entity.MediaKind_MEDIA_KIND_VOLUME, "held")
@@ -624,7 +604,7 @@ func TestImportArchivePositionSelectionReportMatchesAdmission(t *testing.T) {
 				parityCopy{"d/unknown.txt", ""}, parityCopy{"held-only/h.txt", "H"}, parityCopy{"unsigned/u.txt", ""})
 			return selection{ids: []int64{ids["d/"], ids["held-only/"], ids["unsigned/"]}}
 		},
-		want: [5]int64{1, 3, 2, 2, 1},
+		want: [5]int64{3, 4, 2, 0, 1},
 	}, {
 		name: "nested directories shared across pages",
 		prepare: func(t *testing.T, db *gorm.DB, lib *Library) selection {
@@ -660,7 +640,7 @@ func TestImportArchivePositionSelectionReportMatchesAdmission(t *testing.T) {
 		// which then also receives a/sub.
 		want: [5]int64{3, 2, 0, 0, 0},
 	}, {
-		name: "a numbered File moves a later directory in a merged directory",
+		name: "a File moves a later directory in a merged directory",
 		prepare: func(t *testing.T, db *gorm.DB, lib *Library) selection {
 			media := createParityMedia(t, lib, entity.MediaKind_MEDIA_KIND_VOLUME, "moved")
 			saveParityFile(t, db, lib, "Unforged/moved/a", "")
@@ -670,7 +650,7 @@ func TestImportArchivePositionSelectionReportMatchesAdmission(t *testing.T) {
 		// a.1 and a.1/f.1; Media directory a/f meets the File f and joins f.1.
 		want: [5]int64{3, 2, 0, 0, 0},
 	}, {
-		name: "a numbered File moves a later directory onto an existing one",
+		name: "a File at the path takes the copy",
 		prepare: func(t *testing.T, db *gorm.DB, lib *Library) selection {
 			media := createParityMedia(t, lib, entity.MediaKind_MEDIA_KIND_VOLUME, "onto")
 			saveParityFile(t, db, lib, "Unforged/onto/p/G", "")
@@ -679,8 +659,8 @@ func TestImportArchivePositionSelectionReportMatchesAdmission(t *testing.T) {
 			recordParityCopies(t, db, media, parityCopy{"p/G", "N1"}, parityCopy{"p/G.1/z", "N2"})
 			return selection{mediaID: &media.ID}
 		},
-		// The new File G becomes G.1, so Media directory G.1 resolves to the existing G.1.1.
-		want: [5]int64{2, 0, 0, 0, 0},
+		// p/G merges into the held File G, so Media directory G.1 is created under its own name.
+		want: [5]int64{1, 1, 0, 1, 0},
 	}, {
 		name: "collisions resolved across a batch boundary",
 		prepare: func(t *testing.T, db *gorm.DB, lib *Library) selection {
@@ -702,9 +682,9 @@ func TestImportArchivePositionSelectionReportMatchesAdmission(t *testing.T) {
 			recordParityCopies(t, db, media, copies...)
 			return selection{mediaID: &media.ID}
 		},
-		// blocked.1 beside the File blocked, keep joined with diff.txt numbered, m.1 joined by m with
-		// clash.1 and node.1; same.txt and n/dup are existing.
-		want: [5]int64{archiveImportBatchSize + 1, 3, 0, 2, 0},
+		// blocked.1 beside the File blocked, keep joined with diff.txt and same.txt merged, m.1 joined
+		// by m with clash merged into the first batch's File and node.1, and n.
+		want: [5]int64{archiveImportBatchSize, 4, 0, 3, 0},
 	}, {
 		name: "Media of one identity share their directories",
 		prepare: func(t *testing.T, db *gorm.DB, lib *Library) selection {
@@ -712,69 +692,44 @@ func TestImportArchivePositionSelectionReportMatchesAdmission(t *testing.T) {
 			disc := createParityMedia(t, lib, entity.MediaKind_MEDIA_KIND_DISC, "SHARED")
 			_, err := lib.MkdirAll(context.Background(), Root.ID, "Unforged/SHARED/v/f.1", 0o755)
 			require.NoError(t, err)
-			v := recordParityCopies(t, db, volume, parityCopy{"v/f", "N1"})
-			d := recordParityCopies(t, db, disc, parityCopy{"v/f/g", "N2"})
+			v := recordParityCopies(t, db, volume, parityCopy{"v/f", "N1"}, parityCopy{"v/same", "S1"})
+			d := recordParityCopies(t, db, disc, parityCopy{"v/f/g", "N2"}, parityCopy{"v/same", "S2"})
 			return selection{ids: []int64{d["v/"], v["v/"]}}
 		},
-		// The Volume's File f comes first, so the Disc's directory f resolves to the existing f.1.
-		want: [5]int64{2, 0, 0, 0, 0},
+		// The Volume's File f comes first, so the Disc's directory f resolves to the existing f.1, and
+		// the Disc's v/same merges into the Volume's.
+		want: [5]int64{3, 0, 0, 1, 0},
 	}}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
 			ctx := context.Background()
 			db, lib := newTestLibrary(t)
 			selected := test.prepare(t, db, lib)
-			nodes := func() (directories, regular int64) {
+			nodes := func() (directories, regular, versions int64) {
 				require.NoError(t, db.Model(ModelFile).Where("kind = ?", entity.FileKind_FILE_KIND_DIRECTORY).Count(&directories).Error)
 				require.NoError(t, db.Model(ModelFile).Where("kind = ?", entity.FileKind_FILE_KIND_REGULAR).Count(&regular).Error)
-				return directories, regular
+				require.NoError(t, db.Model(&FileVersion{}).Count(&versions).Error)
+				return directories, regular, versions
 			}
 
-			// The report changes nothing and announces exactly what the admission then creates.
-			directories, regular := nodes()
-			report, err := lib.ImportArchivePositionSelection(ctx, selected.ids, selected.mediaID, true)
-			require.NoError(t, err)
-			reportedDirectories, reportedRegular := nodes()
-			require.Equal(t, [2]int64{directories, regular}, [2]int64{reportedDirectories, reportedRegular})
-			applied, err := lib.ImportArchivePositionSelection(ctx, selected.ids, selected.mediaID, false)
+			// The admission reports exactly what it creates.
+			directories, regular, _ := nodes()
+			applied, err := lib.ImportArchivePositionSelection(ctx, selected.ids, selected.mediaID)
 			require.NoError(t, err)
 			require.Equal(t, test.want, archiveImportCounts(applied))
-			require.Equal(t, test.want, archiveImportCounts(report))
-			appliedDirectories, appliedRegular := nodes()
+			appliedDirectories, appliedRegular, appliedVersions := nodes()
 			require.Equal(t, applied.Directories, appliedDirectories-directories)
 			require.Equal(t, applied.Files, appliedRegular-regular)
 
-			// Afterwards both report every signed copy as existing.
-			again, err := lib.ImportArchivePositionSelection(ctx, selected.ids, selected.mediaID, true)
+			// Repeating it merges every signed copy into the File at its path and adds nothing.
+			repeated, err := lib.ImportArchivePositionSelection(ctx, selected.ids, selected.mediaID)
 			require.NoError(t, err)
-			repeated, err := lib.ImportArchivePositionSelection(ctx, selected.ids, selected.mediaID, false)
-			require.NoError(t, err)
-			require.Equal(t, archiveImportCounts(repeated), archiveImportCounts(again))
-			require.Zero(t, repeated.Files+repeated.Directories)
-			require.Equal(t, test.want[0]+test.want[3], repeated.ExistingFiles)
+			require.Equal(t, [5]int64{0, 0, test.want[2], test.want[0] + test.want[3], test.want[4]}, archiveImportCounts(repeated))
+			repeatedDirectories, repeatedRegular, repeatedVersions := nodes()
+			require.Equal(t, [3]int64{appliedDirectories, appliedRegular, appliedVersions},
+				[3]int64{repeatedDirectories, repeatedRegular, repeatedVersions})
 		})
 	}
-}
-
-func TestImportArchivePositionSelectionReportsBesideAWriteTransaction(t *testing.T) {
-	// A report reads the Catalog's reader pool, so a held write transaction does not delay it.
-	catalog, err := resource.OpenCatalog("sqlite", filepath.Join(t.TempDir(), "catalog.db"), func(*gorm.DB) error { return nil })
-	require.NoError(t, err)
-	defer func() { require.NoError(t, catalog.Close()) }()
-	lib := NewWithCatalog(catalog.Write, catalog.Read, nil)
-	require.NoError(t, lib.AutoMigrate())
-	media := createParityMedia(t, lib, entity.MediaKind_MEDIA_KIND_VOLUME, "beside")
-	recordParityCopies(t, catalog.Write, media, parityCopy{"dir/a.txt", "A"}, parityCopy{"dir/b.txt", "B"})
-
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	tx := catalog.Write.WithContext(ctx).Begin()
-	require.NoError(t, tx.Error)
-	defer func() { _ = tx.Rollback().Error }()
-	require.NoError(t, tx.Create(&fileRow{Name: "pending", Kind: entity.FileKind_FILE_KIND_DIRECTORY}).Error)
-	report, err := lib.ImportArchivePositionSelection(ctx, nil, &media.ID, true)
-	require.NoError(t, err)
-	require.Equal(t, [5]int64{2, 3, 0, 0, 0}, archiveImportCounts(report))
 }
 
 func TestImportArchivePositionSelectionConvergesWithConcurrentWriters(t *testing.T) {
@@ -796,19 +751,26 @@ func TestImportArchivePositionSelectionConvergesWithConcurrentWriters(t *testing
 	volume := record(entity.MediaKind_MEDIA_KIND_VOLUME, "SHARED", "volume")
 	disc := record(entity.MediaKind_MEDIA_KIND_DISC, "SHARED", "disc")
 
+	// Each admission either creates the File at a copy's path or merges into the one another writer
+	// created first.
 	start := make(chan struct{})
 	errs := make(chan error, 4)
-	admit := func(media *Media) {
+	results := make(map[string]*ArchiveImportResult, 3)
+	var mu sync.Mutex
+	admit := func(name string, media *Media) {
 		<-start
-		result, err := lib.ImportArchivePositionSelection(ctx, nil, &media.ID, false)
-		if err == nil && result.Files != count {
-			err = fmt.Errorf("Media %s admitted %d Files", media.Identity, result.Files)
+		result, err := lib.ImportArchivePositionSelection(ctx, nil, &media.ID)
+		if err == nil && result.Files+result.Merged != count {
+			err = fmt.Errorf("Media %s admitted %d Files and merged %d copies", name, result.Files, result.Merged)
 		}
+		mu.Lock()
+		results[name] = result
+		mu.Unlock()
 		errs <- err
 	}
-	go admit(archive)
-	go admit(volume)
-	go admit(disc)
+	go admit("archive", archive)
+	go admit("volume", volume)
+	go admit("disc", disc)
 	go func() {
 		<-start
 		for index := 0; index < count; index++ {
@@ -823,18 +785,23 @@ func TestImportArchivePositionSelectionConvergesWithConcurrentWriters(t *testing
 	for range 4 {
 		require.NoError(t, <-errs)
 	}
+	require.EqualValues(t, count, results["volume"].Files+results["disc"].Files)
 
-	// Each requested name ends once as itself and once numbered in each shared directory.
-	for _, directory := range []string{"Unforged/Archive/set", "Unforged/SHARED/set"} {
+	// Each requested name ends once in each shared directory, holding every copy admitted to it.
+	for directory, versions := range map[string]int64{"Unforged/Archive/set": count, "Unforged/SHARED/set": 2 * count} {
 		parent, err := lib.GetByPath(ctx, Root.ID, directory)
 		require.NoError(t, err)
 		require.NotNil(t, parent)
 		var names []string
 		require.NoError(t, db.Model(ModelFile).Where("parent_id = ?", parent.ID).Pluck("name", &names).Error)
-		want := make([]string, 0, 2*count)
+		want := make([]string, 0, count)
 		for index := 0; index < count; index++ {
-			want = append(want, fmt.Sprintf("%04d.txt", index), fmt.Sprintf("%04d.1.txt", index))
+			want = append(want, fmt.Sprintf("%04d.txt", index))
 		}
 		require.ElementsMatch(t, want, names, directory)
+		var stored int64
+		require.NoError(t, db.Model(&FileVersion{}).Where("file_id IN (?)", db.Model(ModelFile).Select("id").Where("parent_id = ?", parent.ID)).
+			Count(&stored).Error)
+		require.Equal(t, versions, stored, directory)
 	}
 }

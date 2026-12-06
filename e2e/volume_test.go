@@ -254,18 +254,14 @@ func TestVolumeArchiveRestoreScan(t *testing.T) {
 	require.Equal(t, addedHash[:], manualPositions.Positions[0].Sha256)
 	// Unknown inventory becomes an independently organized saved File only through explicit admission.
 	// The archive copy and the later manual addition are both still unadmitted records on this Media.
-	preview := new(entity.ImportPositionsResponse)
-	cliResult(t, ctx, fixture.cli, preview, "files", "import-positions", "--media-id", decimal(media.Id), "--dryrun")
-	require.Equal(t, int64(2), preview.FileCount)
-	require.Zero(t, preview.ExistingCount)
 	imported := new(entity.ImportPositionsResponse)
 	cliResult(t, ctx, fixture.cli, imported, "files", "import-positions", decimal(manualPositions.Positions[0].Id))
 	require.Equal(t, int64(1), imported.FileCount)
-	// A repeated Media-scoped call must recognize the File the explicit root created instead of duplicating it.
+	// A repeated Media-scoped call merges into the File the explicit root created at the same path.
 	repeated := new(entity.ImportPositionsResponse)
 	cliResult(t, ctx, fixture.cli, repeated, "files", "import-positions", "--media-id", decimal(media.Id))
 	require.Equal(t, int64(1), repeated.FileCount)
-	require.Equal(t, int64(1), repeated.ExistingCount)
+	require.Equal(t, int64(1), repeated.MergedCount)
 
 	admitted, err := fixture.lib.GetByPath(ctx, library.Root.ID, path.Join("Unforged", media.Identity, "manual/added.txt"))
 	require.NoError(t, err)

@@ -79,10 +79,10 @@ func (s *filesService) ImportPositions(ctx context.Context, req *entity.ImportPo
 	if req.MediaId != nil && req.GetMediaId() <= 0 {
 		return nil, status.Error(codes.InvalidArgument, "import Media ID is invalid")
 	}
-	result, err := s.api.lib.ImportArchivePositionSelection(ctx, req.PositionIds, req.MediaId, req.Dryrun)
+	result, err := s.api.lib.ImportArchivePositionSelection(ctx, req.PositionIds, req.MediaId)
 	if err != nil {
 		return nil, err
 	}
 	return &entity.ImportPositionsResponse{FileCount: result.Files, DirectoryCount: result.Directories, SkippedFileCount: result.SkippedFiles,
-		ExistingCount: result.ExistingFiles, SkippedUnsignedCount: result.SkippedUnsigned}, nil
+		SkippedUnsignedCount: result.SkippedUnsigned, MergedCount: result.Merged}, nil
 }

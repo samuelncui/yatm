@@ -292,7 +292,7 @@ func (l *Library) mergeFileMetadata(
 		mergedNote += "\n\n" + source.Note
 	}
 	if utf8.RuneCountInString(mergedNote) > maxNoteRunes {
-		return fmt.Errorf("merged directory note exceeds %d characters", maxNoteRunes)
+		return fmt.Errorf("merged note exceeds %d characters", maxNoteRunes)
 	}
 
 	// Replace the target relations with the deterministic union of both Tag sets.

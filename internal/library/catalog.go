@@ -18,8 +18,9 @@ type ArchiveImportResult struct {
 	Files           int64
 	Directories     int64
 	SkippedFiles    int64
-	ExistingFiles   int64
 	SkippedUnsigned int64
+	// Merged counts the copies recorded on the File already at their Library path.
+	Merged int64
 }
 
 func (l *Library) ListContentCopies(ctx context.Context, signature []byte, after int64, limit int) ([]*Position, bool, error) {
@@ -60,30 +61,13 @@ func (l *Library) ListContentDuplicates(ctx context.Context, signature []byte, a
 // ImportArchivePositions explicitly creates independent catalog objects from physical inventory.
 // Historical archive time is unknown; observing a copy is not a new backup operation.
 func (l *Library) ImportArchivePositions(ctx context.Context, ids []int64) (*ArchiveImportResult, error) {
-	return l.ImportArchivePositionSelection(ctx, ids, nil, false)
+	return l.ImportArchivePositionSelection(ctx, ids, nil)
 }
 
 // ImportArchivePositionSelection imports explicit files and the signed regular descendants of selected directories.
 // A nil mediaID leaves the selection unrestricted; a set one rejects roots from another Media.
-// dryRun reports the outcomes from the stored facts on the reader pool and changes nothing.
-func (l *Library) ImportArchivePositionSelection(ctx context.Context, ids []int64, mediaID *int64, dryRun bool) (*ArchiveImportResult, error) {
-	// A report reads in one transaction on the reader pool and never takes the Catalog's write
-	// transaction, so other writes proceed while it runs.
-	if dryRun {
-		var result *ArchiveImportResult
-		if err := l.readDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			roots, err := resolveArchiveImportRoots(tx, ids, mediaID)
-			if err != nil {
-				return err
-			}
-			result, err = reportArchiveImport(tx, roots)
-			return err
-		}); err != nil {
-			return nil, err
-		}
-		return result, nil
-	}
-
+// Each copy finds its File by Library path only, never by content.
+func (l *Library) ImportArchivePositionSelection(ctx context.Context, ids []int64, mediaID *int64) (*ArchiveImportResult, error) {
 	// Check the complete request before admitting anything from it.
 	read := l.readDB().WithContext(ctx)
 	roots, err := resolveArchiveImportRoots(read, ids, mediaID)
@@ -98,7 +82,7 @@ func (l *Library) ImportArchivePositionSelection(ctx context.Context, ids []int6
 	}
 
 	// Admit the selected copies in order, committing bounded batches; a failure keeps the finished
-	// batches, and a repeat counts their content as existing and reuses their directories.
+	// batches, and a repeat merges their copies into the Files they created and reuses their directories.
 	admission := &archiveAdmission{db: l.db.WithContext(ctx), result: new(ArchiveImportResult)}
 	for _, root := range roots {
 		if !root.IsDir {
@@ -295,71 +279,100 @@ func (a *archiveAdmission) commit() error {
 		if batch != nil {
 			a.parents = nil
 		}
-		batch = &archiveImportBatch{tx: tx, unsaved: make(map[int64][]*archiveImportFile), names: make(map[int64]map[string]bool)}
+		batch = &archiveImportBatch{tx: tx, unsaved: make(map[int64][]*archiveImportFile), names: make(map[int64]map[string]*fileRow)}
 		return a.admit(batch)
 	}); err != nil {
 		return err
 	}
 	a.result.Files += batch.counted.Files
-	a.result.ExistingFiles += batch.counted.ExistingFiles
+	a.result.Merged += batch.counted.Merged
 	a.result.Directories += batch.counted.Directories
 	a.pending = a.pending[:0]
 	return nil
 }
 
-// admit admits the queued copies in order. A copy whose signature the Library already holds as a
-// version, including one this admission created, is counted as existing instead of admitted.
+// admit admits the queued copies in order, each at its Library path: a regular File already there,
+// including one this admission created, takes the copy's content as a version instead of a new File.
 func (a *archiveAdmission) admit(batch *archiveImportBatch) error {
-	signatures := make([][]byte, 0, len(a.pending))
-	for _, queued := range a.pending {
-		signatures = append(signatures, queued.copy.Signature)
-	}
-	held := make(map[string]bool, len(signatures))
-	for chunk := range slices.Chunk(signatures, positionBatchSize) {
-		var stored [][]byte
-		if err := batch.tx.Model(&FileVersion{}).Distinct("signature").Where("signature IN ?", chunk).Pluck("signature", &stored).Error; err != nil {
-			return fmt.Errorf("find imported content failed, %w", err)
-		}
-		for _, signature := range stored {
-			held[string(signature)] = true
-		}
-	}
-
-	// Queue the new Files under their parents, creating missing directories in admission order.
-	versions := make([]*FileVersion, 0, len(a.pending))
+	// Queue a File for each copy under its parents, creating missing directories in admission order.
 	files := make([]*archiveImportFile, 0, len(a.pending))
 	for _, queued := range a.pending {
-		copy := queued.copy
-		if held[string(copy.Signature)] {
-			batch.counted.ExistingFiles++
-			continue
-		}
-		held[string(copy.Signature)] = true
-		parts := strings.Split(path.Join("Unforged", queued.media.Identity, copy.Path), "/")
+		parts := strings.Split(path.Join("Unforged", queued.media.Identity, queued.copy.Path), "/")
 		parentID, err := a.parent(batch, parts[:len(parts)-1])
 		if err != nil {
 			return err
 		}
-		file := &archiveImportFile{name: parts[len(parts)-1],
+		file := &archiveImportFile{name: parts[len(parts)-1], copy: queued.copy,
 			row: &fileRow{ParentID: parentID, Name: parts[len(parts)-1], Kind: entity.FileKind_FILE_KIND_REGULAR}}
 		batch.queue(file)
 		files = append(files, file)
-		versions = append(versions, &FileVersion{Signature: copy.Signature, Size: copy.Size,
-			Mode: copy.FileDetail.GetMode(), MtimeNS: copy.FileDetail.GetMtimeNs()})
-		batch.counted.Files++
 	}
 
-	// Insert the remaining Files, then their saved content.
+	// Insert the remaining Files, which settles the File each copy merges into.
 	if err := batch.flush(); err != nil {
 		return err
 	}
-	for index, file := range files {
-		versions[index].FileID = file.row.ID
+
+	// Record each copy's content on its File; content that File already holds, or that this batch
+	// already records on it, adds nothing, as the admission knows no archive time.
+	held, err := heldVersions(batch.tx, files)
+	if err != nil {
+		return err
+	}
+	versions := make([]*FileVersion, 0, len(files))
+	for _, file := range files {
+		fileID := file.row.ID
+		if file.into != nil {
+			fileID = file.into.ID
+			batch.counted.Merged++
+		} else {
+			batch.counted.Files++
+		}
+		key := fileVersionKey{fileID: fileID, signature: string(file.copy.Signature)}
+		if held[key] {
+			continue
+		}
+		held[key] = true
+		versions = append(versions, &FileVersion{FileID: fileID, Signature: file.copy.Signature, Size: file.copy.Size,
+			Mode: file.copy.FileDetail.GetMode(), MtimeNS: file.copy.FileDetail.GetMtimeNs()})
 	}
 	if err := batch.tx.CreateInBatches(versions, positionBatchSize).Error; err != nil {
 		return fmt.Errorf("create FileVersion failed, %w", err)
 	}
 	return nil
+}
+
+// fileVersionKey is a File and one content it holds.
+type fileVersionKey struct {
+	fileID    int64
+	signature string
+}
+
+// heldVersions reads the contents the stored Files that copies merge into already hold. Files this
+// batch created hold nothing yet.
+func heldVersions(tx *gorm.DB, files []*archiveImportFile) (map[fileVersionKey]bool, error) {
+	held := make(map[fileVersionKey]bool)
+	seen := make(map[int64]bool)
+	var ids []int64
+	for _, file := range files {
+		if file.into != nil && file.into.ID != 0 && !seen[file.into.ID] {
+			seen[file.into.ID] = true
+			ids = append(ids, file.into.ID)
+		}
+	}
+	for chunk := range slices.Chunk(ids, positionBatchSize) {
+		var rows []struct {
+			FileID    int64
+			Signature []byte
+		}
+		if err := tx.Model(&FileVersion{}).Select("file_id", "signature").Where("file_id IN ?", chunk).Find(&rows).Error; err != nil {
+			return nil, fmt.Errorf("read merged File versions failed, %w", err)
+		}
+		for _, row := range rows {
+			held[fileVersionKey{fileID: row.FileID, signature: string(row.Signature)}] = true
+		}
+	}
+	return held, nil
 }
 
 // parent returns the directory of a requested logical path, resolving each directory beyond those
@@ -387,8 +400,8 @@ func (a *archiveAdmission) parent(batch *archiveImportBatch, directories []strin
 
 // archiveImportBatch writes one admission batch, assuming that the names it gives are free. The
 // unique parent/name index rejects a taken one; the batch then reads what the parent holds and
-// resolves the name as creation does: a directory joins a directory of that name, and any other
-// collision receives the next numbered name.
+// resolves the name along its numbered names: a directory joins the first directory, and a File's
+// copy merges into the first regular File or takes the first free name, past any other entry.
 type archiveImportBatch struct {
 	tx      *gorm.DB
 	counted ArchiveImportResult
@@ -396,14 +409,18 @@ type archiveImportBatch struct {
 	// in which the parents first received one.
 	unsaved map[int64][]*archiveImportFile
 	parents []int64
-	// names holds every name of the parents whose collisions this batch resolved.
-	names map[int64]map[string]bool
+	// names holds every entry, by name, of the parents whose collisions this batch resolved.
+	names map[int64]map[string]*fileRow
 }
 
-// archiveImportFile is a queued File with the name its copy requests.
+// archiveImportFile is a queued File with its copy and the name the copy requests.
 type archiveImportFile struct {
 	name string
+	copy *Position
 	row  *fileRow
+	// into is the regular File the copy merges into, at the requested name or the first numbered
+	// one past other entries, stored or queued earlier in the same statement; row is not inserted.
+	into *fileRow
 }
 
 func (b *archiveImportBatch) queue(file *archiveImportFile) {
@@ -428,7 +445,7 @@ func (b *archiveImportBatch) directory(parentID int64, name string) (int64, erro
 		if err == nil {
 			id = row.ID
 			b.counted.Directories++
-			b.learn(parentID, candidate)
+			b.learn(row)
 			return false, nil
 		}
 		if !resource.UniqueViolation(err) {
@@ -465,15 +482,21 @@ func (b *archiveImportBatch) flush() error {
 }
 
 // insert writes Files in multi-row statements. A statement the unique index rejects is written
-// again after its names are resolved: first against the names this batch knows, then, if a
-// concurrent writer took one meanwhile, against names read again.
+// again after its Files are resolved: first against the names this batch knows, then, if a
+// concurrent writer took one meanwhile, against names read again. A File that merges into another
+// is left out of the statement.
 func (b *archiveImportBatch) insert(files []*archiveImportFile) error {
 	for chunk := range slices.Chunk(files, positionBatchSize) {
-		rows := make([]*fileRow, 0, len(chunk))
-		for _, file := range chunk {
-			rows = append(rows, file.row)
-		}
 		for attempt := 0; ; attempt++ {
+			rows := make([]*fileRow, 0, len(chunk))
+			for _, file := range chunk {
+				if file.into == nil {
+					rows = append(rows, file.row)
+				}
+			}
+			if len(rows) == 0 {
+				break
+			}
 			err := b.tx.Create(rows).Error
 			if err == nil {
 				break
@@ -485,76 +508,112 @@ func (b *archiveImportBatch) insert(files []*archiveImportFile) error {
 				return err
 			}
 		}
-		for _, row := range rows {
-			b.learn(row.ParentID, row.Name)
+		for _, file := range chunk {
+			if file.into == nil {
+				b.learn(file.row)
+			}
 		}
 	}
 	return nil
 }
 
-// rename gives the Files of a rejected statement free names, in order, under the parents where a
-// name collides with a stored entry or with an earlier File of the statement.
+// rename resolves the Files of a rejected statement in order, each along the numbered names of the
+// name its copy requests, against the stored entries and the names earlier Files of the statement
+// took: the first candidate that is free or holds a regular File settles it, and any other entry is
+// passed. A repeated admission therefore reaches the File the first one created.
 func (b *archiveImportBatch) rename(files []*archiveImportFile, reread bool) error {
+	// Read the entries holding the requested names.
 	parents := make([]int64, 0, len(files))
 	names := make([]string, 0, len(files))
-	requested := make(map[int64]map[string]bool)
-	conflicted := make(map[int64]bool)
+	seen := make(map[int64]bool)
 	for _, file := range files {
-		parent := file.row.ParentID
-		if requested[parent] == nil {
-			requested[parent] = make(map[string]bool)
+		file.into, file.row.Name = nil, file.name
+		if parent := file.row.ParentID; !seen[parent] {
+			seen[parent] = true
 			parents = append(parents, parent)
 		}
-		if requested[parent][file.name] {
-			conflicted[parent] = true
-		}
-		requested[parent][file.name] = true
 		names = append(names, file.name)
 	}
 	var held []*fileRow
-	if err := b.tx.Select("parent_id").Where("parent_id IN ? AND name IN ?", parents, names).Find(&held).Error; err != nil {
+	if err := b.tx.Select("id", "parent_id", "name", "kind").Where("parent_id IN ? AND name IN ?", parents, names).Find(&held).Error; err != nil {
 		return fmt.Errorf("read colliding Library names failed, %w", err)
 	}
+	stored := make(map[int64]map[string]*fileRow, len(parents))
 	for _, row := range held {
-		conflicted[row.ParentID] = true
-	}
-	if len(conflicted) == 0 {
-		return fmt.Errorf("imported Files collide with no stored name")
-	}
-	for parent := range conflicted {
-		if b.names[parent] != nil && !reread {
-			continue
+		if stored[row.ParentID] == nil {
+			stored[row.ParentID] = make(map[string]*fileRow)
 		}
-		var stored []string
-		if err := b.tx.Model(ModelFile).Where("parent_id = ?", parent).Pluck("name", &stored).Error; err != nil {
-			return fmt.Errorf("read Library directory names failed, id=%d, %w", parent, err)
-		}
-		b.names[parent] = make(map[string]bool, len(stored))
-		for _, name := range stored {
-			b.names[parent][name] = true
-		}
+		stored[row.ParentID][row.Name] = row
 	}
-	taken := make(map[int64]map[string]bool, len(conflicted))
+
+	// Resolve each File; passing an entry reads all entries of its parent once per statement when this
+	// batch does not hold them yet or a concurrent writer may have changed them.
+	taken := make(map[int64]map[string]*fileRow, len(parents))
+	fresh := make(map[int64]bool)
+	collided := false
 	for _, file := range files {
 		parent := file.row.ParentID
-		if !conflicted[parent] {
+		if taken[parent] == nil {
+			taken[parent] = make(map[string]*fileRow)
+		}
+		holder := stored[parent][file.name]
+		if holder == nil {
+			holder = taken[parent][file.name]
+		}
+		if holder == nil {
+			taken[parent][file.name] = file.row
 			continue
 		}
-		if taken[parent] == nil {
-			taken[parent] = make(map[string]bool)
+		collided = true
+		if holder.Kind == entity.FileKind_FILE_KIND_REGULAR {
+			file.into = holder
+			continue
 		}
-		file.row.Name, _ = entity.ResolveName(file.name, func(candidate string) (bool, error) {
-			return b.names[parent][candidate] || taken[parent][candidate], nil
+		if !fresh[parent] && (b.names[parent] == nil || reread) {
+			if err := b.readNames(parent); err != nil {
+				return err
+			}
+		}
+		fresh[parent] = true
+		name, _ := entity.ResolveName(file.name, func(candidate string) (bool, error) {
+			holder := taken[parent][candidate]
+			if holder == nil {
+				holder = b.names[parent][candidate]
+			}
+			if holder != nil && holder.Kind == entity.FileKind_FILE_KIND_REGULAR {
+				file.into = holder
+				return false, nil
+			}
+			return holder != nil, nil
 		})
-		taken[parent][file.row.Name] = true
+		if file.into == nil {
+			file.row.Name = name
+			taken[parent][name] = file.row
+		}
+	}
+	if !collided {
+		return fmt.Errorf("imported Files collide with no stored name")
 	}
 	return nil
 }
 
-// learn records a name this batch wrote under a parent whose names it holds.
-func (b *archiveImportBatch) learn(parentID int64, name string) {
-	if names := b.names[parentID]; names != nil {
-		names[name] = true
+// readNames reads every entry parentID holds.
+func (b *archiveImportBatch) readNames(parentID int64) error {
+	var stored []*fileRow
+	if err := b.tx.Select("id", "parent_id", "name", "kind").Where("parent_id = ?", parentID).Find(&stored).Error; err != nil {
+		return fmt.Errorf("read Library directory names failed, id=%d, %w", parentID, err)
+	}
+	b.names[parentID] = make(map[string]*fileRow, len(stored))
+	for _, row := range stored {
+		b.names[parentID][row.Name] = row
+	}
+	return nil
+}
+
+// learn records an entry this batch wrote under a parent whose entries it holds.
+func (b *archiveImportBatch) learn(row *fileRow) {
+	if names := b.names[row.ParentID]; names != nil {
+		names[row.Name] = row
 	}
 }
 
@@ -589,7 +648,7 @@ func (l *Library) CreateArchiveFile(ctx context.Context, targetPath string) (*Fi
 	if err := entity.ValidateRelativePath(targetPath); err != nil {
 		return nil, err
 	}
-	// Independent Jobs allocate names concurrently; the naming numbers past a name another Job took
-	// or joins its directory.
+	// Independent Jobs allocate names concurrently; the naming attaches to a File without an original
+	// at the path, joins a directory, or numbers past any other entry another Job or admission left.
 	return createImportedFile(l.db.WithContext(ctx), path.Join("Unforged", "Archive", targetPath))
 }

@@ -278,19 +278,6 @@ export interface GeneralSettings {
      * @generated from protobuf field: bool confirm_remove = 1
      */
     confirmRemove: boolean;
-    /**
-     * Advisory web confirmations the operator chose not to see again; false shows the confirmation.
-     * Adding selected Media inventory entries to the Library.
-     *
-     * @generated from protobuf field: bool skip_add_entries_confirmation = 2
-     */
-    skipAddEntriesConfirmation: boolean;
-    /**
-     * Adding one Media's whole recorded inventory to the Library.
-     *
-     * @generated from protobuf field: bool skip_add_media_confirmation = 3
-     */
-    skipAddMediaConfirmation: boolean;
 }
 /**
  * The file types Compression leaves as is, for every write. An extension has no dot and is stored
@@ -1327,16 +1314,12 @@ export const LibrarySettings = new LibrarySettings$Type();
 class GeneralSettings$Type extends MessageType<GeneralSettings> {
     constructor() {
         super("yatm.v1.GeneralSettings", [
-            { no: 1, name: "confirm_remove", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
-            { no: 2, name: "skip_add_entries_confirmation", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
-            { no: 3, name: "skip_add_media_confirmation", kind: "scalar", T: 8 /*ScalarType.BOOL*/ }
+            { no: 1, name: "confirm_remove", kind: "scalar", T: 8 /*ScalarType.BOOL*/ }
         ]);
     }
     create(value?: PartialMessage<GeneralSettings>): GeneralSettings {
         const message = globalThis.Object.create((this.messagePrototype!));
         message.confirmRemove = false;
-        message.skipAddEntriesConfirmation = false;
-        message.skipAddMediaConfirmation = false;
         if (value !== undefined)
             reflectionMergePartial<GeneralSettings>(this, message, value);
         return message;
@@ -1348,12 +1331,6 @@ class GeneralSettings$Type extends MessageType<GeneralSettings> {
             switch (fieldNo) {
                 case /* bool confirm_remove */ 1:
                     message.confirmRemove = reader.bool();
-                    break;
-                case /* bool skip_add_entries_confirmation */ 2:
-                    message.skipAddEntriesConfirmation = reader.bool();
-                    break;
-                case /* bool skip_add_media_confirmation */ 3:
-                    message.skipAddMediaConfirmation = reader.bool();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -1370,12 +1347,6 @@ class GeneralSettings$Type extends MessageType<GeneralSettings> {
         /* bool confirm_remove = 1; */
         if (message.confirmRemove !== false)
             writer.tag(1, WireType.Varint).bool(message.confirmRemove);
-        /* bool skip_add_entries_confirmation = 2; */
-        if (message.skipAddEntriesConfirmation !== false)
-            writer.tag(2, WireType.Varint).bool(message.skipAddEntriesConfirmation);
-        /* bool skip_add_media_confirmation = 3; */
-        if (message.skipAddMediaConfirmation !== false)
-            writer.tag(3, WireType.Varint).bool(message.skipAddMediaConfirmation);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);

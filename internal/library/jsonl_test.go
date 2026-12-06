@@ -177,7 +177,7 @@ func TestLibraryJSONLImportPreservesSettings(t *testing.T) {
 	}})
 	require.NoError(t, module.AutoMigrate())
 	librarySettings := &entity.LibrarySettings{IncludeFilesWithoutVersions: false}
-	generalSettings := &entity.GeneralSettings{ConfirmRemove: false, SkipAddMediaConfirmation: true}
+	generalSettings := &entity.GeneralSettings{ConfirmRemove: false}
 	previewSettings := &entity.PreviewSettings{Enabled: true, Concurrency: 7}
 	jobSettings := &entity.JobSettings{Execution: settingspkg.DefaultJobExecution()}
 	_, err := module.Library.Save(ctx, librarySettings)

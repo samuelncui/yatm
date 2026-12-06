@@ -132,7 +132,7 @@ export const useFileOperations = (onComplete: () => Promise<void>) => {
   );
 
   const start = useCallback(
-    async (spec: FileOperationSpec, permanent = false) => {
+    async (spec: FileOperationSpec, permanent = false, mergeFiles = false) => {
       if (active.current) throw new Error(t`Another file operation is in progress`);
       if (![FileOperationKind.MOVE, FileOperationKind.MKDIR, FileOperationKind.REMOVE].includes(spec.kind))
         throw new Error(t`This file operation is not supported`);
@@ -145,7 +145,7 @@ export const useFileOperations = (onComplete: () => Promise<void>) => {
           spec.kind === FileOperationKind.MKDIR
             ? filesCli.mkdir({ destination: spec.destination, name: spec.name, dryrun: false })
             : spec.kind === FileOperationKind.MOVE
-              ? filesCli.move({ sources: spec.sources, destination: spec.destination, name: spec.name, dryrun: false })
+              ? filesCli.move({ sources: spec.sources, destination: spec.destination, name: spec.name, dryrun: false, mergeFiles })
               : filesCli.remove({ sources: spec.sources, dryrun: false, permanent }),
         spec.kind === FileOperationKind.MOVE && spec.sources.length === 1 && !!spec.name,
       );

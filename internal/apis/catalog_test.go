@@ -74,25 +74,22 @@ func TestImportArchiveDirectoryReportsBoundedResults(t *testing.T) {
 	require.NoError(t, db.Create(&library.Position{MediaID: media.ID, Path: "folder/second.txt", Signature: []byte("second"), FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
 	require.NoError(t, db.Create(&library.Position{MediaID: media.ID, Path: "folder/unknown.txt", FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
 
-	// A public report counts each missing parent once without admitting any File.
+	// Shared logical parents count once, and the unsigned entry is skipped.
 	service := &filesService{api: New(lib, executor.New(db, lib, nil, nil, executor.Paths{Work: root}, executor.Scripts{}, nil), nil)}
-	preview, err := service.ImportPositions(ctx, &entity.ImportPositionsRequest{PositionIds: []int64{directory.ID}, Dryrun: true})
-	require.NoError(t, err)
-	require.EqualValues(t, 2, preview.FileCount)
-	require.EqualValues(t, 3, preview.DirectoryCount)
-	var files int64
-	require.NoError(t, db.Model(library.ModelFile).Count(&files).Error)
-	require.Zero(t, files)
-
-	// Applying the same selection reports exactly the announced public counts.
 	reply, err := service.ImportPositions(ctx, &entity.ImportPositionsRequest{PositionIds: []int64{directory.ID}})
 	require.NoError(t, err)
-	require.Equal(t, preview, reply)
 	require.Equal(t, int64(2), reply.FileCount)
 	require.Equal(t, int64(1), reply.SkippedFileCount)
 	require.Equal(t, int64(3), reply.DirectoryCount, "Unforged, the Media directory and the selected directory")
-	require.Zero(t, reply.ExistingCount)
+	require.Zero(t, reply.MergedCount)
 	require.Zero(t, reply.SkippedUnsignedCount)
+
+	// Adding the same selection again merges each copy into the File at its path.
+	repeated, err := service.ImportPositions(ctx, &entity.ImportPositionsRequest{PositionIds: []int64{directory.ID}})
+	require.NoError(t, err)
+	require.Zero(t, repeated.FileCount)
+	require.Zero(t, repeated.DirectoryCount)
+	require.Equal(t, int64(2), repeated.MergedCount)
 }
 
 func TestFileResponsesTolerateCatalogReplacement(t *testing.T) {

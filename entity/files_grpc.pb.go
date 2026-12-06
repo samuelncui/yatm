@@ -68,7 +68,7 @@ type FilesServiceClient interface {
 	CloseIdenticalResult(ctx context.Context, in *CloseIdenticalResultRequest, opts ...grpc.CallOption) (*CloseIdenticalResultResponse, error)
 	KeepIdentical(ctx context.Context, in *KeepIdenticalRequest, opts ...grpc.CallOption) (FilesService_KeepIdenticalClient, error)
 	MergeIdentical(ctx context.Context, in *MergeIdenticalRequest, opts ...grpc.CallOption) (*MergeIdenticalResponse, error)
-	// Synchronous inventory admission. dryrun reports the same outcomes without writing.
+	// Inventory admission. A File is found by its Library path only, never by content.
 	ImportPositions(ctx context.Context, in *ImportPositionsRequest, opts ...grpc.CallOption) (*ImportPositionsResponse, error)
 	RelocateOriginal(ctx context.Context, in *RelocateOriginalRequest, opts ...grpc.CallOption) (*RelocateOriginalResponse, error)
 }
@@ -434,7 +434,7 @@ type FilesServiceServer interface {
 	CloseIdenticalResult(context.Context, *CloseIdenticalResultRequest) (*CloseIdenticalResultResponse, error)
 	KeepIdentical(*KeepIdenticalRequest, FilesService_KeepIdenticalServer) error
 	MergeIdentical(context.Context, *MergeIdenticalRequest) (*MergeIdenticalResponse, error)
-	// Synchronous inventory admission. dryrun reports the same outcomes without writing.
+	// Inventory admission. A File is found by its Library path only, never by content.
 	ImportPositions(context.Context, *ImportPositionsRequest) (*ImportPositionsResponse, error)
 	RelocateOriginal(context.Context, *RelocateOriginalRequest) (*RelocateOriginalResponse, error)
 	mustEmbedUnimplementedFilesServiceServer()

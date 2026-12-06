@@ -198,8 +198,7 @@ skipped.
 
 ## Tape Commands
 
-- `settings general` reads the GENERAL group; `--confirm-remove`, `--skip-add-entries-confirmation`
-  and `--skip-add-media-confirmation` (each `true` or `false`) update only the named fields.
+- `settings general` reads the GENERAL group; `--confirm-remove` (`true` or `false`) updates it.
   `settings library --include-files-without-versions` does the same for the Library group.
 - `settings compression` reads the COMPRESSION group; `--excluded-extensions` and `--only-extensions`
   take a comma-separated list (an empty value sets an empty list) and `--reset-excluded-extensions` and

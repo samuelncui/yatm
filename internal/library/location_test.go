@@ -434,11 +434,16 @@ func TestLocationFileSearchUsesPublishedLocations(t *testing.T) {
 func TestLocationLongNamesOnlySuffixNewNodes(t *testing.T) {
 	// Full ordinary filename lengths remain supported, including UTF-8 names that need a suffix.
 	ctx := context.Background()
-	_, lib := newTestLibrary(t)
+	db, lib := newTestLibrary(t)
 	source := locationTestSource(t, lib)
 	name := strings.Repeat("日", 80) + ".txt"
 	source = publishComplete(t, lib, source.ID, observedTestEntry(name, "old"))
-	publishComplete(t, lib, source.ID, observedTestEntry(name, "new"))
+
+	// The File's original now lives at another path, so a new entry at its Library path needs a suffix.
+	require.NoError(t, db.Model(&FileLocation{}).Where("location_id = ? AND path = ?", source.ID, name).
+		UpdateColumns(map[string]any{"path": "elsewhere.txt", "parent_path": ""}).Error)
+	_, err := lib.AdmitObservations(ctx, source.ID, []*ObservedEntry{observedTestEntry(name, "new")})
+	require.NoError(t, err)
 	page, err := lib.ListFileRows(ctx, 0, entity.FileScope_FILE_SCOPE_ALL, true, "type:file", "", 100)
 	require.NoError(t, err)
 	require.Len(t, page.Files, 2)

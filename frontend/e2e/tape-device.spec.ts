@@ -48,7 +48,7 @@ test("Media device details preserve passive diagnostics and usable desktop/narro
       case "yatm.v1.MediaService/List":
         return fulfill(route, ListMediaResponse.toBinary(ListMediaResponse.create({ media: [tape] })));
       case "yatm.v1.SettingsService/Get":
-        // The Media page reads Library settings for its advisory confirmations.
+        // Any General settings read answers with the defaults.
         return fulfill(
           route,
           GetSettingsResponse.toBinary(

@@ -30,30 +30,33 @@ service FilesService {
   rpc CloseIdenticalResult(CloseIdenticalResultRequest) returns (CloseIdenticalResultResponse) {}
   rpc KeepIdentical(KeepIdenticalRequest) returns (stream KeepIdenticalResponse) {}
   rpc MergeIdentical(MergeIdenticalRequest) returns (MergeIdenticalResponse) {}
-  // Synchronous inventory admission. dryrun reports the same outcomes without writing.
+  // Inventory admission. A File is found by its Library path only, never by content.
   rpc ImportPositions(ImportPositionsRequest) returns (ImportPositionsResponse) {}
   rpc RelocateOriginal(RelocateOriginalRequest) returns (RelocateOriginalResponse) {}
 }
 // Selected inventory roots may be regular files or derived directories. Directory descendants
-// are expanded by the server in bounded path pages; unsigned descendants are skipped.
+// are expanded by the server in bounded path pages; unsigned descendants are skipped. Each copy goes
+// to Unforged/<Media identity>/<its path>: a File already at that path takes it as a version, and
+// another entry there gives it a numbered name.
 message ImportPositionsRequest {
   repeated int64 position_ids = 1;
   // Restricts the admission to one Media and supplies its top-level directories when no
   // Position is selected. Position IDs outside it reject the request instead of narrowing it.
   optional int64 media_id = 2;
-  // Reports the same outcomes without creating Files, versions or directory nodes.
-  bool dryrun = 3;
+  reserved 3;
 }
 message ImportPositionsResponse {
-  // Regular entries admitted by this call; under dryrun, those it would admit.
+  // Files this call created.
   int64 file_count = 1;
-  // Logical directory nodes created or reused for those entries.
+  // Logical directory nodes this call created for those entries.
   int64 directory_count = 2;
+  // Unsigned regular entries below selected directories.
   int64 skipped_file_count = 3;
-  // Recorded content whose signature the Library already holds as a File version.
-  int64 existing_count = 4;
+  reserved 4;
   // Selected directory roots whose descendants held no recorded content.
   int64 skipped_unsigned_count = 5;
+  // Copies merged into the File already at their Library path; differing content became a version.
+  int64 merged_count = 6;
 }
 message RemoveFileVersionRequest { int64 file_id = 1; int64 version_id = 2; bool dryrun = 3; }
 message RemoveFileVersionResponse { int64 removed_version_count = 1; }
@@ -286,7 +289,16 @@ message MergeIdenticalResponse {
 }
 
 message MkdirFilesRequest { FileOperationRef destination = 1; string name = 2; bool dryrun = 3; }
-message MoveFilesRequest { repeated FileOperationRef sources = 1; FileOperationRef destination = 2; string name = 3; bool dryrun = 4; }
+message MoveFilesRequest {
+  repeated FileOperationRef sources = 1;
+  FileOperationRef destination = 2;
+  string name = 3;
+  bool dryrun = 4;
+  // Library only: a moved file whose path holds a File merges into it, its versions, tags, Note and
+  // original joining that File, instead of taking a numbered name. Two Files that both have an
+  // original still take a numbered name. Same-name folders merge either way.
+  bool merge_files = 5;
+}
 // permanent is required for entries inside the Library Trash, which it removes for good, and
 // rejected anywhere else.
 message RemoveFilesRequest { repeated FileOperationRef sources = 1; bool dryrun = 2; bool permanent = 3; }

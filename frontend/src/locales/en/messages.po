@@ -54,12 +54,6 @@ msgstr "{damaged} recovered with damage"
 msgid "{deleteCount, plural, one {Delete # selected file.} other {Delete # selected files.}}"
 msgstr "{deleteCount, plural, one {Delete # selected file.} other {Delete # selected files.}}"
 
-msgid "{directories, plural, one {# folder} other {# folders}}"
-msgstr "{directories, plural, one {# folder} other {# folders}}"
-
-msgid "{directoryCount} folder entries"
-msgstr "{directoryCount} folder entries"
-
 msgid "{draftCount} selected root"
 msgstr "{draftCount} selected root"
 
@@ -72,9 +66,6 @@ msgstr "{entryCount} selected root"
 msgid "{entryCount} selected roots"
 msgstr "{entryCount} selected roots"
 
-msgid "{existingCount} already in Library"
-msgstr "{existingCount} already in Library"
-
 msgid "{failedCount} failed"
 msgstr "{failedCount} failed"
 
@@ -84,20 +75,8 @@ msgstr "{fileCount} files · {written} written"
 msgid "{fileCount} files · {written} written · last written {lastWritten}"
 msgstr "{fileCount} files · {written} written · last written {lastWritten}"
 
-msgid "{fileCount} files from {name} will be added to Library."
-msgstr "{fileCount} files from {name} will be added to Library."
-
-msgid "{fileCount} files will be added to Library."
-msgstr "{fileCount} files will be added to Library."
-
 msgid "{fileTotal, plural, one {# file} other {# files}}, {directoryTotal, plural, one {# folder} other {# folders}} and {versionTotal, plural, one {# saved version} other {# saved versions}} will be deleted permanently. This cannot be undone."
 msgstr "{fileTotal, plural, one {# file} other {# files}}, {directoryTotal, plural, one {# folder} other {# folders}} and {versionTotal, plural, one {# saved version} other {# saved versions}} will be deleted permanently. This cannot be undone."
-
-msgid "{first}; {second}"
-msgstr "{first}; {second}"
-
-msgid "{folderText} and {fileText}"
-msgstr "{folderText} and {fileText}"
 
 msgid "{format} · unsupported"
 msgstr "{format} · unsupported"
@@ -194,9 +173,6 @@ msgstr "{reason} Remove it or select it again."
 msgid "{recordBytes} bytes"
 msgstr "{recordBytes} bytes"
 
-msgid "{regularFiles, plural, one {# file} other {# files}}"
-msgstr "{regularFiles, plural, one {# file} other {# files}}"
-
 msgid "{remainingBytes} bytes"
 msgstr "{remainingBytes} bytes"
 
@@ -212,14 +188,8 @@ msgstr "{selectedCount, plural, one {# item will move to Library Trash.} other {
 msgid "{selectedCount} selected files"
 msgstr "{selectedCount} selected files"
 
-msgid "{skippedCount} without signatures"
-msgstr "{skippedCount} without signatures"
-
 msgid "{space} available"
 msgstr "{space} available"
-
-msgid "{subject} will be added as independent Library files."
-msgstr "{subject} will be added as independent Library files."
 
 msgid "{targetReached} skipped: target Media count reached"
 msgstr "{targetReached} skipped: target Media count reached"
@@ -311,18 +281,9 @@ msgstr "Add another tag"
 msgid "Add context about this file"
 msgstr "Add context about this file"
 
-msgid "Add existing inventory to Library"
-msgstr "Add existing inventory to Library"
-
 msgctxt "file action"
 msgid "Add existing inventory to Library"
 msgstr "Add existing inventory to Library"
-
-msgid "Add files"
-msgstr "Add files"
-
-msgid "Add folder contents"
-msgstr "Add folder contents"
 
 msgid "Add location"
 msgstr "Add location"
@@ -347,15 +308,9 @@ msgctxt "file action"
 msgid "Add to Archive list"
 msgstr "Add to Archive list"
 
-msgid "Add to Library"
-msgstr "Add to Library"
-
 msgctxt "file action"
 msgid "Add to Library"
 msgstr "Add to Library"
-
-msgid "Add to Library?"
-msgstr "Add to Library?"
 
 msgctxt "file action"
 msgid "Add to list"
@@ -375,12 +330,6 @@ msgstr "added"
 msgid "Added"
 msgstr "Added"
 
-msgid "Added {fileCount} Files to Library"
-msgstr "Added {fileCount} Files to Library"
-
-msgid "Added {fileCount} Files to Library; skipped {skippedRecords}"
-msgstr "Added {fileCount} Files to Library; skipped {skippedRecords}"
-
 msgid "Added for each crossed filemark and the following READ. Empty leaves it unpriced."
 msgstr "Added for each crossed filemark and the following READ. Empty leaves it unpriced."
 
@@ -393,8 +342,11 @@ msgstr "Added time when arriving against the wrap direction"
 msgid "Added time when arriving against the wrap direction (s)"
 msgstr "Added time when arriving against the wrap direction (s)"
 
-msgid "Adding…"
-msgstr "Adding…"
+msgid "Added to Library in {folder}"
+msgstr "Added to Library in {folder}"
+
+msgid "Adding to Library…"
+msgstr "Adding to Library…"
 
 msgctxt "Device field"
 msgid "Address bits"
@@ -446,6 +398,9 @@ msgstr "Allow damaged copies"
 
 msgid "Allowed directories"
 msgstr "Allowed directories"
+
+msgid "Already adding to Library…"
+msgstr "Already adding to Library…"
 
 msgid "already set"
 msgstr "already set"
@@ -609,9 +564,6 @@ msgstr "Busy · {busyDetail}"
 
 msgid "Calculating data usage"
 msgstr "Calculating data usage"
-
-msgid "Calculating what this Media would add…"
-msgstr "Calculating what this Media would add…"
 
 msgid "Calculating…"
 msgstr "Calculating…"
@@ -859,12 +811,6 @@ msgstr "concurrent random"
 msgid "Configuration"
 msgstr "Configuration"
 
-msgid "Confirm adding a Media’s whole inventory to Library"
-msgstr "Confirm adding a Media’s whole inventory to Library"
-
-msgid "Confirm adding selected inventory entries to Library"
-msgstr "Confirm adding selected inventory entries to Library"
-
 msgid "Confirm barcode"
 msgstr "Confirm barcode"
 
@@ -970,9 +916,6 @@ msgstr "Could not inspect device"
 
 msgid "Could not inspect Tape"
 msgstr "Could not inspect Tape"
-
-msgid "Could not inspect this Media"
-msgstr "Could not inspect this Media"
 
 msgid "Could not link this original"
 msgstr "Could not link this original"
@@ -1126,12 +1069,6 @@ msgstr "Could not save metadata"
 
 msgid "Could not save settings"
 msgstr "Could not save settings"
-
-msgid "Could not save this choice; the confirmation will appear again."
-msgstr "Could not save this choice; the confirmation will appear again."
-
-msgid "Could not save this choice."
-msgstr "Could not save this choice."
 
 msgid "Could not search Media"
 msgstr "Could not search Media"
@@ -1357,9 +1294,6 @@ msgstr "Does not publish Library or inventory changes. Selected reads and Previe
 msgid "Don’t generate"
 msgstr "Don’t generate"
 
-msgid "Don’t show this again"
-msgstr "Don’t show this again"
-
 msgctxt "file action"
 msgid "Download files"
 msgstr "Download files"
@@ -1561,6 +1495,9 @@ msgstr "Files"
 msgid "Files and folders move into this Location’s .trash folder. Original associations are removed; Library records and saved versions are kept."
 msgstr "Files and folders move into this Location’s .trash folder. Original associations are removed; Library records and saved versions are kept."
 
+msgid "Files cannot be moved into this folder."
+msgstr "Files cannot be moved into this folder."
+
 msgid "Files move into each Location’s .trash folder. Library records and saved versions are kept."
 msgstr "Files move into each Location’s .trash folder. Library records and saved versions are kept."
 
@@ -1660,6 +1597,9 @@ msgstr "Folder"
 
 msgid "Folder name"
 msgstr "Folder name"
+
+msgid "Folders with the same name merge, and a file whose name is taken there merges into that File; different content becomes a saved version."
+msgstr "Folders with the same name merge, and a file whose name is taken there merges into that File; different content becomes a saved version."
 
 msgid "Format"
 msgstr "Format"
@@ -2255,8 +2195,18 @@ msgctxt "file action"
 msgid "Merge into"
 msgstr "Merge into"
 
+msgid "Merge into {name}?"
+msgstr "Merge into {name}?"
+
 msgid "Merge into {targetName}?"
 msgstr "Merge into {targetName}?"
+
+msgid "Merge into…"
+msgstr "Merge into…"
+
+msgctxt "file action"
+msgid "Merge into…"
+msgstr "Merge into…"
 
 msgid "Merged into {targetName}"
 msgstr "Merged into {targetName}"
@@ -2447,12 +2397,6 @@ msgctxt "Device report"
 msgid "no medium"
 msgstr "no medium"
 
-msgid "No new Files to add: {skippedRecords}."
-msgstr "No new Files to add: {skippedRecords}."
-
-msgid "No new Files will be added."
-msgstr "No new Files will be added."
-
 msgid "No other matching files on this page."
 msgstr "No other matching files on this page."
 
@@ -2464,9 +2408,6 @@ msgstr "No preferred Locations. <0>Set a restore destination in Settings</0>."
 
 msgid "No Preview generators are configured."
 msgstr "No Preview generators are configured."
-
-msgid "No recorded files to add."
-msgstr "No recorded files to add."
 
 msgid "No restore results yet."
 msgstr "No restore results yet."
@@ -2544,6 +2485,9 @@ msgstr "Not used by normal Restore. Advanced recovery can attempt this copy."
 
 msgid "Note"
 msgstr "Note"
+
+msgid "Nothing to add: the selection has no recorded content."
+msgstr "Nothing to add: the selection has no recorded content."
 
 msgctxt "file browser"
 msgid "Nothing to show"
@@ -3204,10 +3148,6 @@ msgstr "Review the creation form before submitting."
 msgid "Review the original selections and options, then submit to create a new Job. Priority: {priorityLabel}."
 msgstr "Review the original selections and options, then submit to create a new Job. Priority: {priorityLabel}."
 
-msgctxt "file action"
-msgid "Review what will be added"
-msgstr "Review what will be added"
-
 msgid "Rewind and unload time across one physical tape length; must be above 0."
 msgstr "Rewind and unload time across one physical tape length; must be above 0."
 
@@ -3426,12 +3366,6 @@ msgstr "Settings views"
 
 msgid "Shared tags are shown. Tags unique to individual files are kept."
 msgstr "Shared tags are shown. Tags unique to individual files are kept."
-
-msgid "Show all confirmations"
-msgstr "Show all confirmations"
-
-msgid "Show confirmation next time"
-msgstr "Show confirmation next time"
 
 msgctxt "file action"
 msgid "Show folders first"
@@ -3755,8 +3689,14 @@ msgstr "These items are already in the Archive list."
 msgid "These items are already in the Restore list."
 msgstr "These items are already in the Restore list."
 
+msgid "These items are already in this folder or include it."
+msgstr "These items are already in this folder or include it."
+
 msgid "This barcode is registered. Choose APPEND, or delete its Media metadata explicitly before FORMAT."
 msgstr "This barcode is registered. Choose APPEND, or delete its Media metadata explicitly before FORMAT."
+
+msgid "This cannot be undone."
+msgstr "This cannot be undone."
 
 msgid "This capacity estimate does not guarantee that a file will fit. Actual early warning and write errors remain authoritative."
 msgstr "This capacity estimate does not guarantee that a file will fit. Actual early warning and write errors remain authoritative."
@@ -4097,6 +4037,9 @@ msgstr "Wait for sorting to finish before merging files."
 
 msgid "Wait for the current operation to finish before sorting."
 msgstr "Wait for the current operation to finish before sorting."
+
+msgid "When both files have an original, both are kept and the moved file takes a numbered name."
+msgstr "When both files have an original, both are kept and the moved file takes a numbered name."
 
 msgid "When not empty, only files with these extensions are compressed. An empty list allows every extension."
 msgstr "When not empty, only files with these extensions are compressed. An empty list allows every extension."

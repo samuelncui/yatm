@@ -38,6 +38,8 @@ const (
 	Mkdir       Kind = "mkdir"
 	Delete      Kind = "delete"
 	RemoveEmpty Kind = "remove_empty"
+	// Merge folds a file into the existing file at its target and removes the source.
+	Merge Kind = "merge"
 )
 
 // Primitive performs one guarded change, never a recursive merge or traversal.
@@ -59,7 +61,8 @@ type Receipt struct {
 // It must not follow symbolic links or perform admission. CheckTree validates the subtree of a
 // selected directory that a move to target, or a removal with no target, changes; the engine itself
 // enumerates only the entries a merge places. Purge deletes planned Purge entries in one write; the plan lists descendants before their
-// directories.
+// directories. Mergeable reports whether a file may merge into the existing file holding its target;
+// its Merge primitive applies the same rule again and fails when the pair no longer qualifies.
 type Store interface {
 	Stat(context.Context, string) (Node, error)
 	WalkChildren(context.Context, Node, func(Node) error) error
@@ -67,12 +70,16 @@ type Store interface {
 	CheckTree(ctx context.Context, source, target Node) error
 	ApplyPrimitive(context.Context, Primitive) (Receipt, error)
 	Purge(context.Context, []Node) error
+	Mergeable(ctx context.Context, source, target Node) (bool, error)
 }
 
 // Options describe unavoidable storage semantics, not alternative algorithms.
 type Options struct {
 	// Purge permits deleting Purge nodes and permits nothing else.
 	Purge bool
+	// MergeFiles merges a moved file into the file holding its target name, when the store allows
+	// the pair, instead of moving it to the next numbered name.
+	MergeFiles bool
 }
 
 type Request struct {

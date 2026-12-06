@@ -54,12 +54,6 @@ msgstr "{damaged} 个带损坏恢复"
 msgid "{deleteCount, plural, one {Delete # selected file.} other {Delete # selected files.}}"
 msgstr "{deleteCount, plural, other {删除 # 个所选文件。}}"
 
-msgid "{directories, plural, one {# folder} other {# folders}}"
-msgstr "{directories, plural, other {# 个文件夹}}"
-
-msgid "{directoryCount} folder entries"
-msgstr "{directoryCount} 个文件夹条目"
-
 msgid "{draftCount} selected root"
 msgstr "已选 {draftCount} 个根项"
 
@@ -72,9 +66,6 @@ msgstr "已选 {entryCount} 个根项"
 msgid "{entryCount} selected roots"
 msgstr "已选 {entryCount} 个根项"
 
-msgid "{existingCount} already in Library"
-msgstr "{existingCount} 个已在资料库中"
-
 msgid "{failedCount} failed"
 msgstr "{failedCount} 个失败"
 
@@ -84,20 +75,8 @@ msgstr "{fileCount} 个文件 · 已写入 {written}"
 msgid "{fileCount} files · {written} written · last written {lastWritten}"
 msgstr "{fileCount} 个文件 · 已写入 {written} · 最后写入 {lastWritten}"
 
-msgid "{fileCount} files from {name} will be added to Library."
-msgstr "将把 {name} 的 {fileCount} 个文件添加到资料库。"
-
-msgid "{fileCount} files will be added to Library."
-msgstr "将把 {fileCount} 个文件添加到资料库。"
-
 msgid "{fileTotal, plural, one {# file} other {# files}}, {directoryTotal, plural, one {# folder} other {# folders}} and {versionTotal, plural, one {# saved version} other {# saved versions}} will be deleted permanently. This cannot be undone."
 msgstr "{fileTotal, plural, other {# 个文件}}、{directoryTotal, plural, other {# 个文件夹}}和 {versionTotal, plural, other {# 个已保存版本}}将被永久删除，且无法撤销。"
-
-msgid "{first}; {second}"
-msgstr "{first}；{second}"
-
-msgid "{folderText} and {fileText}"
-msgstr "{folderText}和{fileText}"
 
 msgid "{format} · unsupported"
 msgstr "{format} · 不支持"
@@ -194,9 +173,6 @@ msgstr "{reason} 请移除它或重新选择。"
 msgid "{recordBytes} bytes"
 msgstr "{recordBytes} 字节"
 
-msgid "{regularFiles, plural, one {# file} other {# files}}"
-msgstr "{regularFiles, plural, other {# 个文件}}"
-
 msgid "{remainingBytes} bytes"
 msgstr "{remainingBytes} 字节"
 
@@ -212,14 +188,8 @@ msgstr "{selectedCount, plural, other {# 个项目将移入资料库回收站。
 msgid "{selectedCount} selected files"
 msgstr "已选择 {selectedCount} 个文件"
 
-msgid "{skippedCount} without signatures"
-msgstr "{skippedCount} 个没有签名"
-
 msgid "{space} available"
 msgstr "可用 {space}"
-
-msgid "{subject} will be added as independent Library files."
-msgstr "{subject}将作为独立的资料库文件添加。"
 
 msgid "{targetReached} skipped: target Media count reached"
 msgstr "{targetReached} 个已跳过：已达到目标介质数量"
@@ -311,18 +281,9 @@ msgstr "添加另一个标签"
 msgid "Add context about this file"
 msgstr "添加关于此文件的说明"
 
-msgid "Add existing inventory to Library"
-msgstr "将现有清单添加到资料库"
-
 msgctxt "file action"
 msgid "Add existing inventory to Library"
 msgstr "将现有清单添加到资料库"
-
-msgid "Add files"
-msgstr "添加文件"
-
-msgid "Add folder contents"
-msgstr "添加文件夹内容"
 
 msgid "Add location"
 msgstr "添加存储位置"
@@ -347,15 +308,9 @@ msgctxt "file action"
 msgid "Add to Archive list"
 msgstr "添加到归档列表"
 
-msgid "Add to Library"
-msgstr "添加到资料库"
-
 msgctxt "file action"
 msgid "Add to Library"
 msgstr "添加到资料库"
-
-msgid "Add to Library?"
-msgstr "添加到资料库？"
 
 msgctxt "file action"
 msgid "Add to list"
@@ -375,12 +330,6 @@ msgstr "新增"
 msgid "Added"
 msgstr "新增"
 
-msgid "Added {fileCount} Files to Library"
-msgstr "已将 {fileCount} 个文件添加到资料库"
-
-msgid "Added {fileCount} Files to Library; skipped {skippedRecords}"
-msgstr "已将 {fileCount} 个文件添加到资料库；跳过 {skippedRecords}"
-
 msgid "Added for each crossed filemark and the following READ. Empty leaves it unpriced."
 msgstr "每越过一个文件标记及随后的 READ 时附加。留空则不计入代价。"
 
@@ -393,8 +342,11 @@ msgstr "逆磁带道方向到达时的附加时间"
 msgid "Added time when arriving against the wrap direction (s)"
 msgstr "逆 wrap 方向到达时的附加时间（秒）"
 
-msgid "Adding…"
-msgstr "正在添加…"
+msgid "Added to Library in {folder}"
+msgstr "已添加到资料库：{folder}"
+
+msgid "Adding to Library…"
+msgstr "正在添加到资料库…"
 
 msgctxt "Device field"
 msgid "Address bits"
@@ -446,6 +398,9 @@ msgstr "允许损坏副本"
 
 msgid "Allowed directories"
 msgstr "允许的目录"
+
+msgid "Already adding to Library…"
+msgstr "正在添加到资料库…"
 
 msgid "already set"
 msgstr "已设置"
@@ -609,9 +564,6 @@ msgstr "忙碌 · {busyDetail}"
 
 msgid "Calculating data usage"
 msgstr "正在计算数据用量"
-
-msgid "Calculating what this Media would add…"
-msgstr "正在计算此介质将添加的内容…"
 
 msgid "Calculating…"
 msgstr "正在计算…"
@@ -859,12 +811,6 @@ msgstr "并发随机"
 msgid "Configuration"
 msgstr "配置"
 
-msgid "Confirm adding a Media’s whole inventory to Library"
-msgstr "添加介质的全部清单到资料库前确认"
-
-msgid "Confirm adding selected inventory entries to Library"
-msgstr "添加所选清单条目到资料库前确认"
-
 msgid "Confirm barcode"
 msgstr "确认条码"
 
@@ -970,9 +916,6 @@ msgstr "无法检查设备"
 
 msgid "Could not inspect Tape"
 msgstr "无法检查磁带"
-
-msgid "Could not inspect this Media"
-msgstr "无法检查此介质"
 
 msgid "Could not link this original"
 msgstr "无法关联此原件"
@@ -1126,12 +1069,6 @@ msgstr "无法保存元数据"
 
 msgid "Could not save settings"
 msgstr "无法保存设置"
-
-msgid "Could not save this choice; the confirmation will appear again."
-msgstr "无法保存此选择；确认提示将再次出现。"
-
-msgid "Could not save this choice."
-msgstr "无法保存此选择。"
 
 msgid "Could not search Media"
 msgstr "无法搜索介质"
@@ -1357,9 +1294,6 @@ msgstr "不会发布资料库或清单的变更。所选的读取和预览生成
 msgid "Don’t generate"
 msgstr "不生成"
 
-msgid "Don’t show this again"
-msgstr "不再显示"
-
 msgctxt "file action"
 msgid "Download files"
 msgstr "下载"
@@ -1561,6 +1495,9 @@ msgstr "文件"
 msgid "Files and folders move into this Location’s .trash folder. Original associations are removed; Library records and saved versions are kept."
 msgstr "文件和文件夹会移入此存储位置的 .trash 文件夹。原件关联会被移除；资料库记录和已保存版本会保留。"
 
+msgid "Files cannot be moved into this folder."
+msgstr "无法将文件移入此文件夹。"
+
 msgid "Files move into each Location’s .trash folder. Library records and saved versions are kept."
 msgstr "文件将移入各存储位置的 .trash 文件夹，资料库记录和已保存版本予以保留。"
 
@@ -1660,6 +1597,9 @@ msgstr "文件夹"
 
 msgid "Folder name"
 msgstr "文件夹名称"
+
+msgid "Folders with the same name merge, and a file whose name is taken there merges into that File; different content becomes a saved version."
+msgstr "同名文件夹会合并；名称已被占用的文件会合并到该文件中，内容不同时将成为一个已保存版本。"
 
 msgid "Format"
 msgstr "格式"
@@ -2255,8 +2195,18 @@ msgctxt "file action"
 msgid "Merge into"
 msgstr "合并到"
 
+msgid "Merge into {name}?"
+msgstr "合并到 {name}？"
+
 msgid "Merge into {targetName}?"
 msgstr "合并到 {targetName}？"
+
+msgid "Merge into…"
+msgstr "合并到…"
+
+msgctxt "file action"
+msgid "Merge into…"
+msgstr "合并到…"
 
 msgid "Merged into {targetName}"
 msgstr "已合并到 {targetName}"
@@ -2447,12 +2397,6 @@ msgctxt "Device report"
 msgid "no medium"
 msgstr "无介质"
 
-msgid "No new Files to add: {skippedRecords}."
-msgstr "没有可添加的新文件：{skippedRecords}。"
-
-msgid "No new Files will be added."
-msgstr "不会添加新文件。"
-
 msgid "No other matching files on this page."
 msgstr "此页没有其他匹配的文件。"
 
@@ -2464,9 +2408,6 @@ msgstr "没有首选存储位置。<0>在设置中设定恢复目标</0>。"
 
 msgid "No Preview generators are configured."
 msgstr "未配置预览生成器。"
-
-msgid "No recorded files to add."
-msgstr "没有可添加的已记录文件。"
 
 msgid "No restore results yet."
 msgstr "暂无恢复结果。"
@@ -2544,6 +2485,9 @@ msgstr "常规恢复不会使用。高级恢复可以尝试使用此副本。"
 
 msgid "Note"
 msgstr "备注"
+
+msgid "Nothing to add: the selection has no recorded content."
+msgstr "没有可添加的内容：所选内容没有已记录的内容。"
 
 msgctxt "file browser"
 msgid "Nothing to show"
@@ -3204,10 +3148,6 @@ msgstr "提交前请检查创建表单。"
 msgid "Review the original selections and options, then submit to create a new Job. Priority: {priorityLabel}."
 msgstr "请检查原有的选择与选项，然后提交以创建新任务。优先级：{priorityLabel}。"
 
-msgctxt "file action"
-msgid "Review what will be added"
-msgstr "查看将加入的内容"
-
 msgid "Rewind and unload time across one physical tape length; must be above 0."
 msgstr "跨越整条磁带物理长度的倒带和卸载时间；必须大于 0。"
 
@@ -3426,12 +3366,6 @@ msgstr "设置视图"
 
 msgid "Shared tags are shown. Tags unique to individual files are kept."
 msgstr "显示共有标签；各文件独有的标签会保留。"
-
-msgid "Show all confirmations"
-msgstr "显示所有确认提示"
-
-msgid "Show confirmation next time"
-msgstr "下次显示确认"
 
 msgctxt "file action"
 msgid "Show folders first"
@@ -3755,8 +3689,14 @@ msgstr "这些项目已在归档列表中。"
 msgid "These items are already in the Restore list."
 msgstr "这些项目已在恢复列表中。"
 
+msgid "These items are already in this folder or include it."
+msgstr "这些项目已在此文件夹中，或包含此文件夹。"
+
 msgid "This barcode is registered. Choose APPEND, or delete its Media metadata explicitly before FORMAT."
 msgstr "该条码已登记。请选择 APPEND，或在 FORMAT 之前明确删除其介质元数据。"
+
+msgid "This cannot be undone."
+msgstr "此操作无法撤销。"
 
 msgid "This capacity estimate does not guarantee that a file will fit. Actual early warning and write errors remain authoritative."
 msgstr "此容量估算不保证文件一定能写入。以实际的提前预警和写入错误为准。"
@@ -4097,6 +4037,9 @@ msgstr "请等待排序完成后再合并文件。"
 
 msgid "Wait for the current operation to finish before sorting."
 msgstr "请等待当前操作完成后再排序。"
+
+msgid "When both files have an original, both are kept and the moved file takes a numbered name."
+msgstr "若两个文件都有原件，则两者都会保留，被移动的文件将使用带编号的名称。"
 
 msgid "When not empty, only files with these extensions are compressed. An empty list allows every extension."
 msgstr "列表不为空时，只压缩具有这些扩展名的文件；列表为空则允许所有扩展名。"

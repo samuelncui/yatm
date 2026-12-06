@@ -178,8 +178,7 @@ func TestSettingsGeneralDefaultsAndRoundTrip(t *testing.T) {
 	before, err := service.Get(ctx, &entity.GetSettingsRequest{Group: entity.SettingsGroup_SETTINGS_GROUP_GENERAL})
 	require.NoError(t, err)
 	require.True(t, before.GetValue().GetGeneral().ConfirmRemove)
-	require.False(t, before.GetValue().GetGeneral().SkipAddEntriesConfirmation)
-	general := &entity.GeneralSettings{SkipAddEntriesConfirmation: true}
+	general := &entity.GeneralSettings{ConfirmRemove: false}
 	saved, err := service.Update(ctx, &entity.UpdateSettingsRequest{Value: &entity.SettingsValue{Value: &entity.SettingsValue_General{General: general}}})
 	require.NoError(t, err)
 	require.True(t, proto.Equal(general, saved.GetValue().GetGeneral()))

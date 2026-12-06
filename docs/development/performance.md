@@ -73,9 +73,9 @@ Adding a recorded medium to the Library uses `go test ./internal/library -run '^
 '^BenchmarkImportArchivePositionSelection$' -benchtime=1x -benchmem -count=1`: 25,000 files, or the count
 in `YATM_ARCHIVE_IMPORT_PERF_COUNT` for a production-size run, seventy to a directory three levels deep on a
 WAL Catalog. One file in ten has content the Library already saves elsewhere, one in a hundred repeats
-another file's content and one in a thousand is unsigned. `report-N` measures the read-only report of the
-whole Volume and `admission-N` the admission that follows it; fixture setup is outside the timer, and each
-case fails unless it reports the counts the fixture predicts.
+another file's content and one in a thousand is unsigned; since a File is found by path only, none of
+these change what is created. `admission-N` measures the admission of the whole Volume; fixture setup is
+outside the timer, and the case fails unless it reports the counts the fixture predicts.
 
 Permanently deleting a large directory from the Library Trash uses `go test ./internal/files -run '^$'
 -bench '^BenchmarkPermanentDeleteTrashSubtree$' -benchtime=1x -benchmem -count=1`: 10,000 Files, or the

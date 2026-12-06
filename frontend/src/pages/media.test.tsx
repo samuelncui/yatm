@@ -6,10 +6,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ChonkyActions, type ChonkyFileActionData, type FileData } from "@samuelncui/chonky";
 
 import { DeleteMediaAction, RenameMediaAction, InspectMediaAction, LoadMoreAction, ScanMediaAction, ImportPositionsAction, TrimLibraryAction } from "@/actions";
-import { DeviceKind, DeviceState, GeneralSettings, Media, MediaAccess, MediaKind, Position, SettingsGroup, SettingsValue } from "@/entity";
-import { loadCommittedSettings } from "@/components/settings-editor";
+import { DeviceKind, DeviceState, Media, MediaAccess, MediaKind, Position } from "@/entity";
 import { AppStateProvider } from "@/state/react";
-import { createAppStore } from "@/state/store";
 
 const {
   deviceList,
@@ -21,8 +19,6 @@ const {
   libraryTrim,
   importPositions,
   createScan,
-  settingsGet,
-  settingsUpdate,
   toastInfo,
   toastError,
   toastSuccess,
@@ -36,8 +32,6 @@ const {
   libraryTrim: vi.fn(),
   importPositions: vi.fn(),
   createScan: vi.fn(),
-  settingsGet: vi.fn(),
-  settingsUpdate: vi.fn(),
   toastInfo: vi.fn(),
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
@@ -56,7 +50,6 @@ vi.mock("@/api", async (original) => ({
   cli: { trim: libraryTrim },
   filesCli: { importPositions },
   scanJobCli: { create: createScan },
-  settingsCli: { get: settingsGet, update: settingsUpdate },
   convertMedia: (values: Array<{ id: bigint; name: string }>) =>
     values.map((value) => ({
       id: String(value.id),
@@ -87,7 +80,7 @@ vi.mock("@/api", async (original) => ({
     }),
 }));
 
-vi.mock("react-toastify", () => ({ toast: { info: toastInfo, error: toastError, success: toastSuccess } }));
+vi.mock("react-toastify", () => ({ toast: { info: toastInfo, error: toastError, success: toastSuccess, dismiss: vi.fn() } }));
 vi.mock("@samuelncui/chonky", async (original) => {
   const actual = await original<typeof import("@samuelncui/chonky")>();
   return {
@@ -119,8 +112,6 @@ import { InspectMediaDialog, MediaBrowser, useMediaBrowser } from "@/pages/media
 import { tapeProfile } from "@/test/media-profile";
 
 const call = <T,>(response: T) => ({ response: Promise.resolve(response) });
-const librarySettings = (settings: Partial<GeneralSettings> = {}) =>
-  SettingsValue.create({ value: { oneofKind: "general", general: GeneralSettings.create({ confirmRemove: true, ...settings }) } });
 const inventoryEntry = {
   id: "7",
   name: "Archive",
@@ -152,6 +143,11 @@ const ActionHarness = ({ operation }: { operation: { id: string } }) => {
       >
         Request
       </button>
+      <button
+        onClick={() => browser.browserProps.onFileAction({ id: ChonkyActions.OpenFiles.id, payload: { targetFile: browser.browserProps.files[0] } } as any)}
+      >
+        Open first Media
+      </button>
       {browser.dialog}
     </>
   );
@@ -174,10 +170,8 @@ beforeEach(() => {
   mediaDelete.mockReturnValue(call({}));
   mediaRename.mockReturnValue(call({ media: Media.create({ id: 7n, name: "HSH721414ALN6M0 SN0A1B2C" }) }));
   libraryTrim.mockReturnValue(call({}));
-  importPositions.mockReturnValue(call({ fileIds: [8n], fileCount: 1n, directoryCount: 0n, existingCount: 0n, skippedFileCount: 0n }));
+  importPositions.mockReturnValue(call({ fileCount: 1n, directoryCount: 0n, skippedFileCount: 0n, mergedCount: 0n }));
   createScan.mockReturnValue(call({ job: { id: 20n } }));
-  settingsGet.mockReset().mockReturnValue(call({ value: librarySettings() }));
-  settingsUpdate.mockReset().mockImplementation(({ value }: { value: SettingsValue }) => call({ value: SettingsValue.clone(value) }));
 });
 
 describe("Media page", () => {
@@ -398,40 +392,25 @@ describe("Media page", () => {
     expect(createScan).not.toHaveBeenCalled();
   });
 
-  it("asks with the dry run before admitting a whole Media's inventory", async () => {
+  it("adds a whole Media's inventory directly, with a pending notice and a result naming its Unforged folder", async () => {
     mediaList.mockReturnValue(call({ media: [{ id: 7n, name: "Quarterly LTO-9 (mock)" }], hasMore: false }));
-    importPositions.mockReturnValue(call({ fileIds: [], fileCount: 3n, directoryCount: 1n, existingCount: 2n, skippedFileCount: 0n }));
+    let finish!: (value: unknown) => void;
+    importPositions.mockReturnValueOnce({ response: new Promise((resolve) => (finish = resolve)) });
     render(
       <MemoryRouter>
         <MediaBrowser />
       </MemoryRouter>,
     );
     await waitFor(() => expect(mediaList).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: "Review what will be added" })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Add existing inventory to Library" }));
-    const dialog = await screen.findByRole("dialog", { name: "Add existing inventory to Library" });
-    expect(await within(dialog).findByText(/3 files from Quarterly LTO-9 \(mock\) will be added/)).toBeInTheDocument();
-    expect(importPositions).toHaveBeenCalledExactlyOnceWith({ positionIds: [], mediaId: 7n, dryrun: true }, expect.anything());
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(importPositions).toHaveBeenCalledExactlyOnceWith({ positionIds: [], mediaId: 7n });
+    expect(toastInfo).toHaveBeenCalledWith("Adding to Library…", expect.objectContaining({ autoClose: false }));
+    expect(toastSuccess).not.toHaveBeenCalled();
+    await act(async () => finish({ fileCount: 3n, directoryCount: 1n, skippedFileCount: 0n, mergedCount: 2n }));
+    await waitFor(() => expect(toastSuccess).toHaveBeenCalledExactlyOnceWith("Added to Library in Unforged/identity-7"));
     expect(createScan).not.toHaveBeenCalled();
-    await userEvent.click(within(dialog).getByRole("button", { name: "Add to Library" }));
-    await waitFor(() => expect(importPositions).toHaveBeenCalledTimes(2));
-    expect(importPositions).toHaveBeenLastCalledWith({ positionIds: [], mediaId: 7n, dryrun: false });
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(toastSuccess).toHaveBeenCalledWith(expect.stringContaining("Added 3 Files to Library"));
-  });
-
-  it("reviews a whole Media's inventory with the dry run alone and writes nothing on cancel", async () => {
-    mediaList.mockReturnValue(call({ media: [{ id: 7n, name: "Quarterly LTO-9 (mock)" }], hasMore: false }));
-    render(
-      <MemoryRouter>
-        <MediaBrowser />
-      </MemoryRouter>,
-    );
-    await waitFor(() => expect(mediaList).toHaveBeenCalled());
-    await userEvent.click(screen.getByRole("button", { name: "Review what will be added" }));
-    const dialog = await screen.findByRole("dialog", { name: "Add existing inventory to Library" });
-    await within(dialog).findByText(/files from Quarterly LTO-9 \(mock\) will be added/);
-    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    expect(importPositions).toHaveBeenCalledExactlyOnceWith({ positionIds: [], mediaId: 7n, dryrun: true }, expect.anything());
   });
 
   it("does not silently pick a Media from a multi-selection", async () => {
@@ -459,7 +438,6 @@ describe("Media page", () => {
   it.each([
     [DeleteMediaAction, "Remove Media from Library?", "Remove", mediaDelete],
     [TrimLibraryAction, "Clean up Library?", "Clean up", libraryTrim],
-    [ImportPositionsAction, "Add to Library?", "Add files", importPositions],
   ] as const)("requires application confirmation for $0.id", async (operation, title, label, rpc) => {
     mediaList.mockReturnValue(call({ media: [], hasMore: false }));
     render(<ActionHarness operation={operation} />);
@@ -476,41 +454,18 @@ describe("Media page", () => {
     expect(rpc).toHaveBeenCalledOnce();
   });
 
-  it("offers to stop confirming added inventory entries and stores a ticked choice in Library settings", async () => {
-    mediaList.mockReturnValue(call({ media: [], hasMore: false }));
-    render(<ActionHarness operation={ImportPositionsAction} />);
-    await userEvent.click(screen.getByRole("button", { name: "Request" }));
-    const dialog = screen.getByRole("dialog", { name: "Add to Library?" });
-    await userEvent.click(within(dialog).getByRole("checkbox", { name: "Don’t show this again" }));
-    expect(settingsUpdate).not.toHaveBeenCalled();
-    await userEvent.click(within(dialog).getByRole("button", { name: "Add files" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(importPositions).toHaveBeenCalledExactlyOnceWith({ positionIds: [7n], dryrun: false });
-    expect(settingsUpdate).toHaveBeenCalledExactlyOnceWith({
-      value: { value: { oneofKind: "general", general: GeneralSettings.create({ confirmRemove: true, skipAddEntriesConfirmation: true }) } },
-    });
-    expect(toastInfo).not.toHaveBeenCalled();
-
-    // The stored choice adds the next selection directly.
-    await userEvent.click(screen.getByRole("button", { name: "Request" }));
-    await waitFor(() => expect(importPositions).toHaveBeenCalledTimes(2));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(settingsUpdate).toHaveBeenCalledOnce();
-  });
-
-  it.each(["added", "failed"])("adds inventory entries without a dialog once that confirmation is skipped (%s)", async (outcome) => {
-    mediaList.mockReturnValue(call({ media: [], hasMore: false }));
-    settingsGet.mockReturnValue(call({ value: librarySettings({ skipAddEntriesConfirmation: true }) }));
+  it.each(["added", "failed"])("adds selected inventory entries directly without a confirmation (%s)", async (outcome) => {
+    mediaList.mockReturnValue(call({ media: [{ id: 7n, name: "Quarterly" }], hasMore: false }));
     if (outcome === "failed") importPositions.mockImplementation(() => ({ response: Promise.reject(new Error("Import offline")) }));
-    const store = createAppStore();
-    await loadCommittedSettings(store, SettingsGroup.GENERAL);
-    render(<ActionHarness operation={ImportPositionsAction} />, { store });
+    render(<ActionHarness operation={ImportPositionsAction} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Open first Media" }));
     await userEvent.click(screen.getByRole("button", { name: "Request" }));
     await waitFor(() => expect(outcome === "failed" ? toastError : toastSuccess).toHaveBeenCalledOnce());
-    expect(outcome === "failed" ? toastError : toastSuccess).toHaveBeenCalledWith(outcome === "failed" ? "Import offline" : "Added 1 Files to Library");
-    expect(importPositions).toHaveBeenCalledExactlyOnceWith({ positionIds: [7n], dryrun: false });
+    expect(outcome === "failed" ? toastError : toastSuccess).toHaveBeenCalledWith(
+      outcome === "failed" ? "Import offline" : "Added to Library in Unforged/identity-7",
+    );
+    expect(importPositions).toHaveBeenCalledExactlyOnceWith({ positionIds: [7n] });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(settingsUpdate).not.toHaveBeenCalled();
   });
 
   it("shows initial device loading and distinguishes an empty configured list", async () => {

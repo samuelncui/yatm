@@ -227,6 +227,9 @@ func (s *fileTree) ApplyPrimitive(ctx context.Context, p treeops.Primitive) (tre
 	if p.Kind == treeops.RemoveEmpty {
 		return s.removeEmpty(ctx, source, p.Target)
 	}
+	if p.Kind == treeops.Merge {
+		return s.merge(ctx, source, p.Target)
+	}
 
 	// A planned parent was created by an earlier primitive of this root; resolve it by path.
 	parentRef := p.Target.Parent
@@ -316,6 +319,59 @@ func (s *fileTree) removeEmpty(ctx context.Context, source, target treeops.Node)
 		}
 		if err := saveFileRow(tx, to); err != nil {
 			return err
+		}
+		return deleteFileRows(ctx, tx, []int64{from.ID})
+	})
+	if err != nil {
+		return treeops.Receipt{}, err
+	}
+	return treeops.Receipt{Node: target, Changed: true}, nil
+}
+
+// Mergeable allows a File to merge into another unless both have an original.
+func (s *fileTree) Mergeable(ctx context.Context, source, target treeops.Node) (bool, error) {
+	_, err := mergeOriginal(s.db.WithContext(ctx), source.FileID, target.FileID)
+	if errors.Is(err, errBothOriginals) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// merge folds a File into the File holding its target path, which is the result. Its versions join
+// the target by signature, its tags and Note join the target's, its original moves there with its
+// tracking keys when only it has one, and its row is then deleted rather than sent to Trash, since
+// everything it held now belongs to the target. These rows form one fact: a failure leaves both
+// Files unchanged.
+func (s *fileTree) merge(ctx context.Context, source, target treeops.Node) (treeops.Receipt, error) {
+	err := resource.WriteTransaction(s.lib.db.WithContext(ctx), func(tx *gorm.DB) error {
+		// Planning applied the same original rule; an original gained since then fails the merge.
+		original, err := mergeOriginal(tx, source.FileID, target.FileID)
+		if err != nil {
+			return err
+		}
+		var fromRow, toRow fileRow
+		if err := tx.First(&fromRow, source.FileID).Error; err != nil {
+			return err
+		}
+		if err := tx.First(&toRow, target.FileID).Error; err != nil {
+			return err
+		}
+
+		// The target takes over the source's annotations, history and original before the source goes.
+		from, to := fromRow.file(), toRow.file()
+		if err := s.lib.mergeFileMetadata(ctx, tx, from, to); err != nil {
+			return err
+		}
+		if err := saveFileRow(tx, to); err != nil {
+			return err
+		}
+		if err := mergeVersions(tx, from.ID, to.ID); err != nil {
+			return err
+		}
+		if original != nil {
+			if err := moveOriginal(tx, original, to.ID); err != nil {
+				return err
+			}
 		}
 		return deleteFileRows(ctx, tx, []int64{from.ID})
 	})

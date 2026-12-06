@@ -252,6 +252,53 @@ func TestDirectoryMergeKeepsASourceThatGainedAChildAfterPlanning(t *testing.T) {
 	require.Len(t, listTestChildren(t, lib, target.ID), 2)
 }
 
+func TestFileMergeFailsWhenTheTargetGainedAnOriginalAfterPlanning(t *testing.T) {
+	// Planning merges the source because only it has an original; the target gaining one before the
+	// merge runs fails the merge and leaves both Files as they were.
+	ctx := context.Background()
+	db, lib := newTestLibrary(t)
+	location := &Location{Name: "Originals", ExecutorID: "local", RootPath: "/originals"}
+	require.NoError(t, lib.CreateLocation(ctx, location))
+	directory, err := lib.MkdirAll(ctx, 0, "to", 0o755)
+	require.NoError(t, err)
+	source := &File{Name: "a.txt", Kind: entity.FileKind_FILE_KIND_REGULAR, Note: "source"}
+	target := &File{ParentID: directory.ID, Name: "a.txt", Kind: entity.FileKind_FILE_KIND_REGULAR}
+	createFileRows(t, db, source, target)
+	require.NoError(t, db.Create(&FileVersion{FileID: source.ID, Signature: []byte("source")}).Error)
+	require.NoError(t, db.Create(&FileLocation{FileID: source.ID, LocationID: location.ID, Path: "source.txt"}).Error)
+
+	temporary, err := resource.OpenTemporaryDB(lib.work, "merge-test-")
+	require.NoError(t, err)
+	defer func() { require.NoError(t, temporary.Close()) }()
+	engine, err := treeops.New(ctx, temporary.DB, lib.FileTree(), treeops.Options{MergeFiles: true})
+	require.NoError(t, err)
+	require.NoError(t, engine.Prepare(ctx, treeops.Request{Kind: treeops.Move, Sources: []string{strconv.FormatInt(source.ID, 10)},
+		Destination: strconv.FormatInt(directory.ID, 10)}))
+	require.NoError(t, db.Create(&FileLocation{FileID: target.ID, LocationID: location.ID, Path: "target.txt"}).Error)
+	var results []treeops.Result
+	require.NoError(t, engine.Run(ctx, func(result treeops.Result) error {
+		results = append(results, result)
+		return nil
+	}))
+	require.Len(t, results, 1)
+	require.Equal(t, treeops.Failed, results[0].Outcome)
+	require.Equal(t, "to/a.txt", results[0].Target.Path)
+	require.Contains(t, results[0].Error, "both Files have an original")
+
+	// The source keeps its place, Note, version and original; the target keeps its own original.
+	stored, err := lib.GetFile(ctx, source.ID)
+	require.NoError(t, err)
+	require.Zero(t, stored.ParentID)
+	require.Equal(t, "source", stored.Note)
+	var versions int64
+	require.NoError(t, db.Model(&FileVersion{}).Where("file_id = ?", source.ID).Count(&versions).Error)
+	require.EqualValues(t, 1, versions)
+	var originals []FileLocation
+	require.NoError(t, db.Order("file_id").Find(&originals).Error)
+	require.Len(t, originals, 2)
+	require.Equal(t, []string{"source.txt", "target.txt"}, []string{originals[0].Path, originals[1].Path})
+}
+
 // newPermanentTree builds a Library whose Trash holds directory "kept" with nested, empty and
 // populated directories, perDirectory Files in each populated one and directory "other" beside it.
 // File n has n%3 saved versions with one save observation each, a tag, and an original and a

@@ -125,11 +125,7 @@ message LibrarySettings {
 message GeneralSettings {
   // false moves selected items to Trash without a confirmation.
   bool confirm_remove = 1;
-  // Advisory web confirmations the operator chose not to see again; false shows the confirmation.
-  // Adding selected Media inventory entries to the Library.
-  bool skip_add_entries_confirmation = 2;
-  // Adding one Media's whole recorded inventory to the Library.
-  bool skip_add_media_confirmation = 3;
+  reserved 2, 3;
 }
 // The file types Compression leaves as is, for every write. An extension has no dot and is stored
 // lowercase; the list that is set replaces the built-in value whole.

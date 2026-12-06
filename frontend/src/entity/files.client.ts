@@ -139,7 +139,7 @@ export interface IFilesServiceClient {
      */
     mergeIdentical(input: MergeIdenticalRequest, options?: RpcOptions): UnaryCall<MergeIdenticalRequest, MergeIdenticalResponse>;
     /**
-     * Synchronous inventory admission. dryrun reports the same outcomes without writing.
+     * Inventory admission. A File is found by its Library path only, never by content.
      *
      * @generated from protobuf rpc: ImportPositions
      */
@@ -300,7 +300,7 @@ export class FilesServiceClient implements IFilesServiceClient, ServiceInfo {
         return stackIntercept<MergeIdenticalRequest, MergeIdenticalResponse>("unary", this._transport, method, opt, input);
     }
     /**
-     * Synchronous inventory admission. dryrun reports the same outcomes without writing.
+     * Inventory admission. A File is found by its Library path only, never by content.
      *
      * @generated from protobuf rpc: ImportPositions
      */

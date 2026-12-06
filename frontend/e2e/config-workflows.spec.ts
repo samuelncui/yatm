@@ -108,7 +108,7 @@ const fixture = async (page: Page) => {
     updates: 0,
     capabilityReads: 0,
     failCapabilities: false,
-    admissions: [] as boolean[],
+    admissions: [] as string[],
     unexpected: [] as string[],
   };
   await page.route("**/services/**", async (route) => {
@@ -197,10 +197,10 @@ const fixture = async (page: Page) => {
         );
       }
       case "yatm.v1.FilesService/ImportPositions": {
-        state.admissions.push(ImportPositionsRequest.fromBinary(bytes).dryrun);
+        state.admissions.push(String(ImportPositionsRequest.fromBinary(bytes).mediaId));
         return fulfill(
           route,
-          ImportPositionsResponse.toBinary(ImportPositionsResponse.create({ fileCount: 2n, directoryCount: 1n, existingCount: 3n, skippedFileCount: 4n })),
+          ImportPositionsResponse.toBinary(ImportPositionsResponse.create({ fileCount: 2n, directoryCount: 1n, mergedCount: 3n, skippedFileCount: 4n })),
         );
       }
       case "yatm.v1.JobService/Get":
@@ -277,11 +277,9 @@ for (const viewport of [
     expect(state.unexpected).toEqual([]);
   });
 
-  test(`Scan policies, inventory review and results remain explicit on ${viewport.name}`, async ({ page }, info) => {
+  test(`Scan policies, direct inventory admission and results remain explicit on ${viewport.name}`, async ({ page }, info) => {
     await page.setViewportSize(viewport);
     const state = await fixture(page);
-    // The operator turned this confirmation off earlier; General settings record it.
-    state.general.skipAddMediaConfirmation = true;
     await page.goto("/scan?location=2&previews=1");
     await page.getByRole("button", { name: /^Advanced/ }).click();
     await select(page, page, "Signatures", "Reuse known signatures only");
@@ -299,17 +297,11 @@ for (const viewport of [
     await page.goto("/media");
     await page.locator('[data-chonky-file-id="7"]').click();
     await page.getByRole("button", { name: "Actions", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Review what will be added", exact: true }).click();
-    const dialog = page.getByRole("dialog");
-    await expect(dialog.getByRole("button", { name: "Show confirmation next time" })).toBeVisible();
-    expect(state.admissions).toEqual([true]);
-    await dialog.getByRole("button", { name: "Show confirmation next time" }).click();
-    await expect.poll(() => state.general.skipAddMediaConfirmation).toBe(false);
-    await expectFits(dialog);
-    await expect(dialog).toHaveCSS("opacity", "1");
-    await page.screenshot({ animations: "disabled", path: info.outputPath(`inventory-review-${viewport.name}.png`) });
-    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-    expect(state.admissions).toEqual([true]);
+    await page.getByRole("menuitem", { name: "Add existing inventory to Library", exact: true }).click();
+    // The admission runs at once: no dialog asks first, and the result names the destination folder.
+    await expect(page.getByText("Added to Library in Unforged/fixture")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(state.admissions).toEqual(["7"]);
     await page.goto("/jobs/30");
     await page.getByRole("button", { name: "Results", exact: true }).click();
     const results = page.getByRole("dialog", { name: "Scan results" });

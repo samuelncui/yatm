@@ -2,6 +2,7 @@ package library
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -110,6 +111,48 @@ func (l *Library) MergeFileMembers(ctx context.Context, targetID int64,
 		return 0, err
 	}
 	return merged, nil
+}
+
+// errBothOriginals refuses merging two Files that both have an original: a File holds at most one.
+var errBothOriginals = errors.New("both Files have an original")
+
+// mergeOriginal reads the original that merging source into target moves to target: the source's,
+// when the target has none. It is nil when the source has none.
+func mergeOriginal(tx *gorm.DB, sourceID, targetID int64) (*FileLocation, error) {
+	var originals []*FileLocation
+	if err := tx.Where("file_id IN ?", []int64{sourceID, targetID}).Find(&originals).Error; err != nil {
+		return nil, fmt.Errorf("read merged originals failed, %w", err)
+	}
+	if len(originals) == 2 {
+		return nil, errBothOriginals
+	}
+	if len(originals) == 1 && originals[0].FileID == sourceID {
+		return originals[0], nil
+	}
+	return nil, nil
+}
+
+// moveOriginal gives an original and its tracking keys to a File without an original, replacing the
+// keys that File retained, and publishes the change with the Location revision.
+func moveOriginal(tx *gorm.DB, original *FileLocation, fileID int64) error {
+	// Retained keys named the File's missing original; the moved keys name the new one.
+	if err := tx.Where("file_id = ?", fileID).Delete(&FileTrackingKey{}).Error; err != nil {
+		return err
+	}
+
+	// Only the owner changes; UpdateColumn leaves the other facts and skips the save hooks.
+	for _, model := range []any{&FileTrackingKey{}, &FileLocation{}} {
+		if err := tx.Model(model).Where("file_id = ?", original.FileID).UpdateColumn("file_id", fileID).Error; err != nil {
+			return fmt.Errorf("move original failed, %w", err)
+		}
+	}
+
+	// A changed original publishes the Location revision, as every other original change does.
+	var location Location
+	if err := tx.First(&location, original.LocationID).Error; err != nil {
+		return err
+	}
+	return tx.Save(&location).Error
 }
 
 func mergeVersions(tx *gorm.DB, sourceID, targetID int64) error {

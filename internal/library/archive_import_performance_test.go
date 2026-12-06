@@ -17,26 +17,16 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-// BenchmarkImportArchivePositionSelection measures adding a whole recorded Volume to the Library:
-// first the report (dry run), then the admission itself, on one WAL Catalog. The Volume's files lie
-// seventy to a directory three levels deep; one in ten has content the Library already holds as a
-// File version elsewhere, one in a hundred repeats another file's content and one in a thousand
-// has no signature. Both runs must report the counts the fixture predicts.
-// Run with -benchtime=1x: the admission creates the Files, so a second one would admit nothing.
+// BenchmarkImportArchivePositionSelection measures adding a whole recorded Volume to the Library on
+// one WAL Catalog. The Volume's files lie seventy to a directory three levels deep; one in ten has
+// content the Library already holds as a File version elsewhere, one in a hundred repeats another
+// file's content and one in a thousand has no signature. The admission must report the counts the
+// fixture predicts.
+// Run with -benchtime=1x: the admission creates the Files, so a second one would only merge.
 func BenchmarkImportArchivePositionSelection(b *testing.B) {
 	ctx := context.Background()
 	count := archiveImportPerfCount()
 	lib, media, want := newArchiveImportPerfFixture(b, count)
-	b.Run(fmt.Sprintf("report-%d", count), func(b *testing.B) {
-		var got *ArchiveImportResult
-		b.ReportAllocs()
-		for b.Loop() {
-			var err error
-			got, err = lib.ImportArchivePositionSelection(ctx, nil, &media.ID, true)
-			require.NoError(b, err)
-		}
-		require.Equal(b, want, archiveImportCounts(got))
-	})
 	b.Run(fmt.Sprintf("admission-%d", count), func(b *testing.B) {
 		var got *ArchiveImportResult
 		iterations := 0
@@ -47,7 +37,7 @@ func BenchmarkImportArchivePositionSelection(b *testing.B) {
 			}
 			iterations++
 			var err error
-			got, err = lib.ImportArchivePositionSelection(ctx, nil, &media.ID, false)
+			got, err = lib.ImportArchivePositionSelection(ctx, nil, &media.ID)
 			require.NoError(b, err)
 		}
 		require.Equal(b, want, archiveImportCounts(got))
@@ -56,7 +46,7 @@ func BenchmarkImportArchivePositionSelection(b *testing.B) {
 
 // archiveImportCounts lists the public counters of a result in a comparable form.
 func archiveImportCounts(result *ArchiveImportResult) [5]int64 {
-	return [5]int64{result.Files, result.Directories, result.SkippedFiles, result.ExistingFiles, result.SkippedUnsigned}
+	return [5]int64{result.Files, result.Directories, result.SkippedFiles, result.Merged, result.SkippedUnsigned}
 }
 
 // archiveImportPerfCount is 25,000 Volume files for routine runs; YATM_ARCHIVE_IMPORT_PERF_COUNT sets
@@ -168,19 +158,16 @@ func newArchiveImportPerfFixture(b *testing.B, count int) (*Library, *Media, [5]
 	})
 	require.NoError(b, err)
 
-	// Every directory holds new content, so the admission creates the Media's directory and all of them.
+	// Every signed file becomes a File at its own path, whatever its content, and the admission
+	// creates the Media's directory and every directory beneath it.
 	var want [5]int64
 	leaves := (count + 69) / 70
 	want[1] = 1 + int64((leaves+399)/400+(leaves+19)/20+leaves)
 	for index := 0; index < count; index++ {
-		content, signed := archiveImportPerfContent(index)
-		switch {
-		case !signed:
-			want[2]++
-		case content != fmt.Sprintf("volume/%d", index):
-			want[3]++
-		default:
+		if _, signed := archiveImportPerfContent(index); signed {
 			want[0]++
+		} else {
+			want[2]++
 		}
 	}
 	return lib, media, want

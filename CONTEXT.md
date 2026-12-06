@@ -129,7 +129,7 @@ _Avoid_: diff, conflict, unresolved change
 _Chinese_: 待处理的差异
 
 **File operation**:
-An organization operation that runs within its request, using shared planning and guarded Library/filesystem primitives; once accepted, it runs to completion even if its caller disconnects. Physical moves update original associations without changing Library organization. Same-name directories merge; files never overwrite.
+An organization operation that runs within its request, using shared planning and guarded Library/filesystem primitives; once accepted, it runs to completion even if its caller disconnects. Physical moves update original associations without changing Library organization. Same-name directories merge; files never overwrite, though a Library Move asked to merge files joins a file to the File at its path.
 _Avoid_: Job, cross-Location transfer, filesystem transaction
 _Chinese_: 文件操作
 

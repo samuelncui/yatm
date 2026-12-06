@@ -37,7 +37,7 @@ func (p *FileLocation) Observation() *entity.ObservedEntry {
 type ObservationManifest func(context.Context, func(*ObservedEntry) error) error
 
 func createImportedFile(tx *gorm.DB, logicalPath string) (*File, error) {
-	// Create only missing directory nodes and a new independently organized leaf.
+	// Create only missing directory nodes, then the leaf, which may attach to a File at its path.
 	parentID := int64(0)
 	parts := strings.Split(logicalPath, "/")
 	for _, name := range parts[:len(parts)-1] {
@@ -50,10 +50,12 @@ func createImportedFile(tx *gorm.DB, logicalPath string) (*File, error) {
 	return importedFileNode(tx, parentID, parts[len(parts)-1], false)
 }
 
-// importedFileNode creates a directory or leaf under parentID, or reuses a directory of that name.
+// importedFileNode creates a directory or leaf under parentID, or reuses an entry along the numbered
+// names of name: a directory joins the first directory, and a leaf attaches to the first regular
+// File that nothing binds to a live entry yet, so a repeat reaches the File the first one created.
 // Independent Jobs allocate names concurrently, so the unique parent/name index decides: when it
-// rejects a name, a directory joins the directory holding it and anything else tries the next
-// numbered name. A directory component usually exists already, so it is read before inserting.
+// rejects a name, the entry holding it is read, and an entry the node cannot reuse makes it try the
+// next numbered name. A directory component usually exists already, so it is read before inserting.
 func importedFileNode(tx *gorm.DB, parentID int64, name string, directory bool) (*File, error) {
 	// Reject invalid names before resolving or creating any logical node.
 	if !utf8.ValidString(name) {
@@ -64,9 +66,21 @@ func importedFileNode(tx *gorm.DB, parentID int64, name string, directory bool) 
 		file.Kind = entity.FileKind_FILE_KIND_DIRECTORY
 		file.Mode, file.ModTime = uint32(fs.ModeDir|0755), time.Now()
 	}
+
+	// Resolve the name, reusing the entry holding it when the node may.
 	var reused *File
 	join := func(held *fileRow, err error) (bool, error) {
 		if err != nil || held == nil || held.Kind != entity.FileKind_FILE_KIND_DIRECTORY {
+			return err == nil, err
+		}
+		reused = held.file()
+		return false, nil
+	}
+	attach := func(held *fileRow, err error) (bool, error) {
+		if err != nil || held == nil || held.Kind != entity.FileKind_FILE_KIND_REGULAR {
+			return err == nil, err
+		}
+		if bound, err := boundToEntry(tx, held.ID); err != nil || bound {
 			return err == nil, err
 		}
 		reused = held.file()
@@ -83,10 +97,10 @@ func importedFileNode(tx *gorm.DB, parentID int64, name string, directory bool) 
 		if err == nil || !resource.UniqueViolation(err) {
 			return false, err
 		}
-		if !directory {
-			return true, nil
+		if directory {
+			return join(storedChild(tx, parentID, candidate))
 		}
-		return join(storedChild(tx, parentID, candidate))
+		return attach(storedChild(tx, parentID, candidate))
 	})
 	if err != nil {
 		return nil, err
@@ -95,6 +109,20 @@ func importedFileNode(tx *gorm.DB, parentID int64, name string, directory bool) 
 		return reused, nil
 	}
 	return file, nil
+}
+
+// boundToEntry reports whether a File has an original, or tracking evidence through which matching
+// may still assign it to an observed entry; a new original must not attach to such a File, or the
+// matched entry would later move its original away.
+func boundToEntry(tx *gorm.DB, fileID int64) (bool, error) {
+	var bound bool
+	err := tx.Raw("SELECT EXISTS (?) OR EXISTS (?)",
+		tx.Model(&FileLocation{}).Select("1").Where("file_id = ?", fileID),
+		tx.Model(&FileTrackingKey{}).Select("1").Where("file_id = ?", fileID)).Scan(&bound).Error
+	if err != nil {
+		return false, fmt.Errorf("read File associations failed, id=%d, %w", fileID, err)
+	}
+	return bound, nil
 }
 
 // storedChild returns the row holding name under parentID, or nil.

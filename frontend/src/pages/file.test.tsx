@@ -231,6 +231,7 @@ import {
   EditFileMetadataAction,
   ScanFilesAction,
   CutFilesAction,
+  MergeIntoAction,
   CreateFolder,
   ImportPositionsAction,
   RenameFileAction,
@@ -511,6 +512,152 @@ it.each([true, false])("submits a Location Trash move without a Library referenc
   if (confirmRemove) expect(screen.getByRole("button", { name: "Working…" })).toBeDisabled();
   await act(async () => finish());
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+describe("Merge into…", () => {
+  const operationsWith = (start = vi.fn().mockResolvedValue(undefined)): FileOperations => ({
+    clipboard: undefined,
+    startKeep: vi.fn(),
+    start,
+    setClipboard: vi.fn(),
+    paste: vi.fn(),
+  });
+  const mergeActionFor = (result: { current: ReturnType<typeof useFileBrowser> }) =>
+    result.current.browserProps.fileActions.find((value) => value.id === MergeIntoAction.id);
+
+  it("is offered for Library selections that can move, never for Trash entries or Location selections", async () => {
+    const operations = operationsWith();
+    const library = renderHook(() =>
+      useFileBrowser(createRef<FileBrowserHandle>(), "merge-actions", vi.fn(), undefined, vi.fn(), undefined, undefined, FileScope.ALL, {
+        operations,
+        confirmRemove: true,
+      }),
+    );
+    await waitFor(() => expect(library.result.current.files).toHaveLength(0));
+    const filter = mergeActionFor(library.result) as { fileFilter: (file: unknown) => boolean };
+    expect(filter.fileFilter({ id: "8", name: "a.txt", allowedOperations: [FileOperationKind.MOVE] })).toBe(true);
+    expect(filter.fileFilter({ id: "8", name: "a.txt", allowedOperations: [] })).toBe(false);
+    expect(filter.fileFilter({ id: "8", name: "a.txt", allowedOperations: [FileOperationKind.MOVE], inLibraryTrash: true })).toBe(false);
+
+    localStorage.setItem("merge-location:source", JSON.stringify({ kind: "location", id: "4", name: "Photos" }));
+    const location = renderHook(() =>
+      useFileBrowser(createRef<FileBrowserHandle>(), "merge-location", vi.fn(), undefined, vi.fn(), undefined, undefined, FileScope.ALL, {
+        operations,
+        confirmRemove: true,
+      }),
+    );
+    await waitFor(() => expect(locationEntries).toHaveBeenCalled());
+    expect(mergeActionFor(location.result)).toBeUndefined();
+  });
+
+  it("cannot choose the selection's current folder or a selected folder", async () => {
+    fileGet.mockImplementation(({ id }: { id: bigint }) =>
+      call({
+        children:
+          id === 0n
+            ? [
+                { id: 5n, parentId: 0n, name: "Archive", kind: FileKind.DIRECTORY },
+                { id: 6n, parentId: 0n, name: "Other", kind: FileKind.DIRECTORY },
+              ]
+            : [],
+      }),
+    );
+    function Page() {
+      const browser = useFileBrowser(createRef<FileBrowserHandle>(), "merge-exclude", vi.fn(), undefined, vi.fn(), undefined, undefined, FileScope.ALL, {
+        operations: operationsWith(),
+        confirmRemove: true,
+      });
+      return (
+        <>
+          <button
+            disabled={browser.files.length < 2}
+            onClick={() =>
+              browser.browserProps.onFileAction({ id: MergeIntoAction.id, state: { selectedFilesForAction: [browser.files[0]] } } as ChonkyFileActionData)
+            }
+          >
+            Merge selection
+          </button>
+          {browser.dialog}
+        </>
+      );
+    }
+    render(
+      <MemoryRouter>
+        <Page />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(screen.getByRole("button", { name: "Merge selection" })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: "Merge selection" }));
+    const chooser = await screen.findByRole("dialog", { name: "Merge into…" });
+    // It opens at the current folder (the Library root), which is where the selection already is.
+    await within(chooser).findByRole("button", { name: "Other" });
+    expect(within(chooser).getByRole("button", { name: "Choose" })).toBeDisabled();
+    await userEvent.dblClick(within(chooser).getByRole("button", { name: "Other" }));
+    await waitFor(() => expect(within(chooser).getByRole("button", { name: "Choose" })).toBeEnabled());
+  });
+
+  it("chooses a Library folder, explains the merge and starts a merging move after confirmation", async () => {
+    fileGet.mockImplementation(({ id }: { id: bigint }) =>
+      call({
+        children:
+          id === 0n
+            ? [
+                { id: 8n, parentId: 0n, name: "report.txt" },
+                { id: 5n, parentId: 0n, name: "Archive", kind: FileKind.DIRECTORY },
+              ]
+            : [],
+      }),
+    );
+    const start = vi.fn().mockResolvedValue(undefined);
+    function Page() {
+      const browser = useFileBrowser(createRef<FileBrowserHandle>(), "merge-flow", vi.fn(), undefined, vi.fn(), undefined, undefined, FileScope.ALL, {
+        operations: operationsWith(start),
+        confirmRemove: true,
+      });
+      return (
+        <>
+          <button
+            disabled={browser.files.length < 2}
+            onClick={() =>
+              browser.browserProps.onFileAction({ id: MergeIntoAction.id, state: { selectedFilesForAction: [browser.files[0]] } } as ChonkyFileActionData)
+            }
+          >
+            Merge selection
+          </button>
+          {browser.dialog}
+        </>
+      );
+    }
+    render(
+      <MemoryRouter>
+        <Page />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(screen.getByRole("button", { name: "Merge selection" })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: "Merge selection" }));
+    const chooser = await screen.findByRole("dialog", { name: "Merge into…" });
+    await userEvent.dblClick(await within(chooser).findByRole("button", { name: "Archive" }));
+    await waitFor(() => expect(within(chooser).getByRole("button", { name: "Choose" })).toBeEnabled());
+    expect(start).not.toHaveBeenCalled();
+    await userEvent.click(within(chooser).getByRole("button", { name: "Choose" }));
+
+    const confirmation = await screen.findByRole("dialog", { name: "Merge into Subfolder?" });
+    expect(confirmation).toHaveTextContent("Folders with the same name merge");
+    expect(confirmation).toHaveTextContent("This cannot be undone.");
+    expect(confirmation).toHaveTextContent("When both files have an original, both are kept and the moved file takes a numbered name.");
+    expect(start).not.toHaveBeenCalled();
+    await userEvent.click(within(confirmation).getByRole("button", { name: "Merge" }));
+    await waitFor(() => expect(start).toHaveBeenCalledOnce());
+    const [spec, permanent, mergeFiles] = start.mock.calls[0];
+    expect(spec).toEqual(
+      expect.objectContaining({
+        kind: FileOperationKind.MOVE,
+        sources: [expect.objectContaining({ target: { oneofKind: "fileId", fileId: 8n } })],
+        destination: expect.objectContaining({ target: { oneofKind: "fileId", fileId: 5n } }),
+      }),
+    );
+    expect([permanent, mergeFiles]).toEqual([false, true]);
+  });
 });
 
 describe("deleting from the Library Trash", () => {
@@ -796,6 +943,7 @@ describe("Library action dialogs", () => {
       destination: { target: { oneofKind: "fileId", fileId: 0n } },
       name: "renamed.txt",
       dryrun: false,
+      mergeFiles: false,
     });
   });
   it("does not create a folder on cancel or offer resubmission after a successful mutation with a failed refresh", async () => {
@@ -1957,6 +2105,7 @@ describe("Library file browser search", () => {
       destination: { target: { oneofKind: "fileId", fileId: 9n } },
       name: "",
       dryrun: false,
+      mergeFiles: false,
     });
     await waitFor(() => expect(toastError).toHaveBeenCalledWith("1 failed: two: move denied"));
   });

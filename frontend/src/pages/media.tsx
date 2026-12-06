@@ -1,4 +1,4 @@
-import { t, plural } from "@lingui/core/macro";
+import { t } from "@lingui/core/macro";
 import { FileBrowser } from "@/components/file-browser";
 import { Fragment, useCallback, useEffect, useId, useRef, useState } from "react";
 import { toast } from "react-toastify";
@@ -10,7 +10,7 @@ import StorageRoundedIcon from "@mui/icons-material/StorageRounded";
 import Grid from "@mui/material/Grid";
 import { ChonkyActions, ChonkyFileActionData, FileArray, FileContextMenu, FileData, FileList, FileNavbar, FileToolbar } from "@samuelncui/chonky";
 
-import { cli, mediaCli, convertMedia, convertPositions, isArchivePosition, isMediaFile, filesCli, type MediaFileData, type MediaPositionFileData } from "@/api";
+import { cli, mediaCli, convertMedia, convertPositions, isArchivePosition, isMediaFile, type MediaFileData, type MediaPositionFileData } from "@/api";
 import {
   DeleteMediaAction,
   RenameMediaAction,
@@ -19,7 +19,6 @@ import {
   TrimLibraryAction,
   ImportPositionsAction,
   AdmitMediaInventoryAction,
-  ReviewMediaInventoryAction,
 } from "@/actions";
 import { TapeDeviceChoice, diskUsable, soleAvailableDevice } from "@/components/tape-device-choice";
 import { useTapeDevices } from "@/components/use-tape-devices";
@@ -32,8 +31,7 @@ import { MediaInspector } from "@/components/media-inspector";
 import { DetailDialog, DetailSurface } from "@/components/detail-surface";
 import { ListPlaceholder } from "@/components/list-placeholder";
 import { useActionDialog } from "@/components/action-dialog";
-import { useSkippableConfirmation } from "@/components/confirmations";
-import { ImportPositionsDialog, admissionToast, useLibraryAdmission } from "@/components/import-positions-dialog";
+import { useLibraryAdmission } from "@/components/library-admission";
 
 const isArchiveInventoryEntry = (file: FileData | null | undefined): file is MediaPositionFileData => !!file && typeof file.position?.id === "bigint";
 
@@ -88,17 +86,7 @@ export const useMediaBrowser = (
   const request = useRef(0);
   const retryPage = useRef<BrowserPage>({ kind: "media" });
   const { ask, dialog } = useActionDialog();
-  const { skipped: skipAddEntries, setSkipped: setSkipAddEntries } = useSkippableConfirmation("skipAddEntriesConfirmation");
-  // Whole-Media admission: an action names the Media and whether to review first, and runs once
-  // the admission hook has rendered for that Media.
-  const [admit, setAdmit] = useState<{ media: MediaFileData; review: boolean; pending: boolean } | null>(null);
-  const admission = useLibraryAdmission(admit?.media.media.id);
-  useEffect(() => {
-    if (!admit?.pending) return;
-    setAdmit({ ...admit, pending: false });
-    if (admit.review) admission.review();
-    else admission.ask();
-  }, [admit, admission]);
+  const addToLibrary = useLibraryAdmission();
 
   // Each open reads every page in order, publishing rows as they arrive, so a listing is complete
   // without a manual continuation; a newer request abandons the remaining pages.
@@ -231,8 +219,7 @@ export const useMediaBrowser = (
         }
         case InspectMediaAction.id:
         case ScanMediaAction.id:
-        case AdmitMediaInventoryAction.id:
-        case ReviewMediaInventoryAction.id: {
+        case AdmitMediaInventoryAction.id: {
           const selected = (data.state.selectedFilesForAction ?? data.state.selectedFiles).filter(isMediaFile);
           if (selected.length !== 1) {
             toast.info(t`Select one Media.`);
@@ -241,8 +228,7 @@ export const useMediaBrowser = (
           const handlers: Record<string, (media: MediaFileData) => void> = {
             [InspectMediaAction.id]: inspectMedia,
             [ScanMediaAction.id]: scanMedia,
-            [AdmitMediaInventoryAction.id]: (media) => setAdmit({ media, review: false, pending: true }),
-            [ReviewMediaInventoryAction.id]: (media) => setAdmit({ media, review: true, pending: true }),
+            [AdmitMediaInventoryAction.id]: (media) => void addToLibrary({ positionIds: [], mediaId: media.media.id }, media.media.identity),
           };
           handlers[data.id](selected[0]);
           return;
@@ -264,31 +250,13 @@ export const useMediaBrowser = (
         case ImportPositionsAction.id: {
           const selected = data.state.selectedFilesForAction.filter(isArchiveInventoryEntry);
           if (selected.length === 0) return;
-          const directories = selected.filter((file) => file.isDir).length;
-          const regularFiles = selected.length - directories;
-          const add = async () => {
-            const reply = await filesCli.importPositions({ positionIds: selected.map((file) => file.position.id), dryrun: false }).response;
-            admissionToast(reply.fileCount, reply.existingCount, reply.skippedFileCount);
-          };
-          if (skipAddEntries) {
-            void add().catch((failure: unknown) => toast.error(errorMessage(failure, t`Could not add these records`)));
-            return;
-          }
-          const folderText = t`${plural(directories, { one: "# folder", other: "# folders" })}`;
-          const fileText = t`${plural(regularFiles, { one: "# file", other: "# files" })}`;
-          const subject = directories > 0 && regularFiles > 0 ? t`${folderText} and ${fileText}` : directories > 0 ? folderText : fileText;
-          ask({
-            title: t`Add to Library?`,
-            confirmLabel: directories > 0 ? t`Add folder contents` : t`Add files`,
-            children: <p>{t`${subject} will be added as independent Library files.`}</p>,
-            onSkipNextTime: () => setSkipAddEntries(true),
-            onConfirm: add,
-          });
+          const owner = folderChain[1] as MediaFileData | undefined;
+          if (owner) void addToLibrary({ positionIds: selected.map((file) => file.position.id) }, owner.media.identity);
           return;
         }
       }
     },
-    [inspectMedia, openFolder, scanMedia, selectFile, ask, skipAddEntries, setSkipAddEntries],
+    [inspectMedia, openFolder, scanMedia, selectFile, ask, addToLibrary, folderChain],
   );
 
   // The Media whose rows the list currently shows: the row under the Media root, which stays the
@@ -313,7 +281,6 @@ export const useMediaBrowser = (
         InspectMediaAction,
         ScanMediaAction,
         AdmitMediaInventoryAction,
-        ReviewMediaInventoryAction,
         ImportPositionsAction,
         RenameMediaAction,
         DeleteMediaAction,
@@ -342,12 +309,7 @@ export const useMediaBrowser = (
       selectFile(null);
       return openFolder(mediaRoot());
     },
-    dialog: (
-      <>
-        {dialog}
-        <ImportPositionsDialog admission={admission} name={admit?.media.name} />
-      </>
-    ),
+    dialog,
   };
 };
 

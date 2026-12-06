@@ -136,16 +136,20 @@ it("adopts a Save completed after navigating away and back without refetching", 
   expect(get).toHaveBeenCalledTimes(2);
 });
 
-it("preserves a dirty draft when committed values change and cancels to the newest value", async () => {
+it("preserves a dirty draft when the committed value is republished and cancels to the committed value", async () => {
   get.mockReturnValue({ response: Promise.resolve({ value: value(true) }) });
   const store = createAppStore();
   const wrapper = ({ children }: { children: React.ReactNode }) => <AppStateProvider store={store}>{children}</AppStateProvider>;
   const { result } = renderHook(() => useSettingsEditor(SettingsGroup.GENERAL, GeneralSettings), { wrapper });
   await waitFor(() => expect(result.current.loading).toBe(false));
-  act(() => result.current.setDraft((draft) => draft && { ...draft, skipAddMediaConfirmation: true }));
+  act(() => result.current.setDraft((draft) => draft && { ...draft, confirmRemove: false }));
   const edited = result.current.draft;
-  act(() => store.dispatch(settingsActions.saved({ group: SettingsGroup.GENERAL, value: SettingsValue.toJsonString(value(false)) })));
+  act(() => store.dispatch(settingsActions.saved({ group: SettingsGroup.GENERAL, value: SettingsValue.toJsonString(value(true)) })));
   expect(result.current.draft).toEqual(edited);
+  expect(result.current.dirty).toBe(true);
+  // A newer committed value arrives; a new edit then cancels back to it.
+  act(() => store.dispatch(settingsActions.saved({ group: SettingsGroup.GENERAL, value: SettingsValue.toJsonString(value(false)) })));
+  act(() => result.current.setDraft((draft) => draft && { ...draft, confirmRemove: true }));
   expect(result.current.dirty).toBe(true);
   act(() => result.current.cancel());
   expect(result.current.draft?.confirmRemove).toBe(false);
@@ -242,14 +246,14 @@ it("changes one committed value from a fresh server read and commits the saved g
   // Another client changed the group after this store read it.
   const current = GeneralSettings.create({ confirmRemove: false });
   get.mockReturnValueOnce({ response: Promise.resolve({ value: SettingsValue.create({ value: { oneofKind: "general", general: current } }) }) });
-  const stored = GeneralSettings.create({ ...current, skipAddEntriesConfirmation: true, skipAddMediaConfirmation: true });
+  const stored = GeneralSettings.create({ ...current, confirmRemove: true });
   update.mockReturnValue({ response: Promise.resolve({ value: SettingsValue.create({ value: { oneofKind: "general", general: stored } }) }) });
-  const change = vi.fn((settings: GeneralSettings) => ({ ...settings, skipAddEntriesConfirmation: true }));
+  const change = vi.fn((settings: GeneralSettings) => ({ ...settings, confirmRemove: true }));
   await expect(changeCommittedSettings(store, SettingsGroup.GENERAL, change)).resolves.toEqual(stored);
   expect(get).toHaveBeenCalledTimes(2);
   expect(change).toHaveBeenCalledExactlyOnceWith(current);
   expect(update).toHaveBeenCalledExactlyOnceWith({
-    value: { value: { oneofKind: "general", general: { ...current, skipAddEntriesConfirmation: true } } },
+    value: { value: { oneofKind: "general", general: { ...current, confirmRemove: true } } },
   });
   // The store holds what the server saved, not what was sent.
   expect(makeSelectSettings(SettingsGroup.GENERAL)(store.getState())).toEqual(SettingsValue.create({ value: { oneofKind: "general", general: stored } }));
@@ -263,7 +267,7 @@ it("leaves the committed value alone when a change cannot be saved", async () =>
   expect(makeSelectSettings(SettingsGroup.GENERAL)(store.getState())).toEqual(value(true));
 });
 
-it("saves only the fields the draft changed onto the server's latest group", async () => {
+it("saves the field the draft changed onto the server's latest group", async () => {
   get.mockReturnValueOnce({ response: Promise.resolve({ value: value(true) }) });
   const store = createAppStore();
   const wrapper = ({ children }: { children: React.ReactNode }) => <AppStateProvider store={store}>{children}</AppStateProvider>;
@@ -271,17 +275,17 @@ it("saves only the fields the draft changed onto the server's latest group", asy
   await waitFor(() => expect(result.current.loading).toBe(false));
   act(() => result.current.setDraft((draft) => draft && { ...draft, confirmRemove: false }));
 
-  // "Don't show this again" was stored elsewhere while the draft was open.
-  const latest = GeneralSettings.create({ confirmRemove: true, skipAddMediaConfirmation: true });
+  // The group was read again while the draft was open.
+  const latest = GeneralSettings.create({ confirmRemove: true });
   get.mockReturnValueOnce({ response: Promise.resolve({ value: SettingsValue.create({ value: { oneofKind: "general", general: latest } }) }) });
   update.mockImplementation(({ value: settings }: { value: SettingsValue }) => ({ response: Promise.resolve({ value: settings }) }));
   await act(async () => {
     await result.current.save();
   });
   expect(update).toHaveBeenCalledExactlyOnceWith({
-    value: { value: { oneofKind: "general", general: { confirmRemove: false, skipAddEntriesConfirmation: false, skipAddMediaConfirmation: true } } },
+    value: { value: { oneofKind: "general", general: { confirmRemove: false } } },
   });
-  expect(result.current.draft).toEqual({ confirmRemove: false, skipAddEntriesConfirmation: false, skipAddMediaConfirmation: true });
+  expect(result.current.draft).toEqual({ confirmRemove: false });
   expect(result.current.dirty).toBe(false);
 });
 

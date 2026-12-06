@@ -21,7 +21,9 @@ import { FileOperationRef } from "./file_operation";
 import { OriginalAvailability } from "./file";
 /**
  * Selected inventory roots may be regular files or derived directories. Directory descendants
- * are expanded by the server in bounded path pages; unsigned descendants are skipped.
+ * are expanded by the server in bounded path pages; unsigned descendants are skipped. Each copy goes
+ * to Unforged/<Media identity>/<its path>: a File already at that path takes it as a version, and
+ * another entry there gives it a numbered name.
  *
  * @generated from protobuf message yatm.v1.ImportPositionsRequest
  */
@@ -37,45 +39,41 @@ export interface ImportPositionsRequest {
      * @generated from protobuf field: optional int64 media_id = 2
      */
     mediaId?: bigint;
-    /**
-     * Reports the same outcomes without creating Files, versions or directory nodes.
-     *
-     * @generated from protobuf field: bool dryrun = 3
-     */
-    dryrun: boolean;
 }
 /**
  * @generated from protobuf message yatm.v1.ImportPositionsResponse
  */
 export interface ImportPositionsResponse {
     /**
-     * Regular entries admitted by this call; under dryrun, those it would admit.
+     * Files this call created.
      *
      * @generated from protobuf field: int64 file_count = 1
      */
     fileCount: bigint;
     /**
-     * Logical directory nodes created or reused for those entries.
+     * Logical directory nodes this call created for those entries.
      *
      * @generated from protobuf field: int64 directory_count = 2
      */
     directoryCount: bigint;
     /**
+     * Unsigned regular entries below selected directories.
+     *
      * @generated from protobuf field: int64 skipped_file_count = 3
      */
     skippedFileCount: bigint;
-    /**
-     * Recorded content whose signature the Library already holds as a File version.
-     *
-     * @generated from protobuf field: int64 existing_count = 4
-     */
-    existingCount: bigint;
     /**
      * Selected directory roots whose descendants held no recorded content.
      *
      * @generated from protobuf field: int64 skipped_unsigned_count = 5
      */
     skippedUnsignedCount: bigint;
+    /**
+     * Copies merged into the File already at their Library path; differing content became a version.
+     *
+     * @generated from protobuf field: int64 merged_count = 6
+     */
+    mergedCount: bigint;
 }
 /**
  * @generated from protobuf message yatm.v1.RemoveFileVersionRequest
@@ -856,6 +854,14 @@ export interface MoveFilesRequest {
      * @generated from protobuf field: bool dryrun = 4
      */
     dryrun: boolean;
+    /**
+     * Library only: a moved file whose path holds a File merges into it, its versions, tags, Note and
+     * original joining that File, instead of taking a numbered name. Two Files that both have an
+     * original still take a numbered name. Same-name folders merge either way.
+     *
+     * @generated from protobuf field: bool merge_files = 5
+     */
+    mergeFiles: boolean;
 }
 /**
  * permanent is required for entries inside the Library Trash, which it removes for good, and
@@ -1212,14 +1218,12 @@ class ImportPositionsRequest$Type extends MessageType<ImportPositionsRequest> {
     constructor() {
         super("yatm.v1.ImportPositionsRequest", [
             { no: 1, name: "position_ids", kind: "scalar", repeat: 1 /*RepeatType.PACKED*/, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 2, name: "media_id", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 3, name: "dryrun", kind: "scalar", T: 8 /*ScalarType.BOOL*/ }
+            { no: 2, name: "media_id", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
         ]);
     }
     create(value?: PartialMessage<ImportPositionsRequest>): ImportPositionsRequest {
         const message = globalThis.Object.create((this.messagePrototype!));
         message.positionIds = [];
-        message.dryrun = false;
         if (value !== undefined)
             reflectionMergePartial<ImportPositionsRequest>(this, message, value);
         return message;
@@ -1238,9 +1242,6 @@ class ImportPositionsRequest$Type extends MessageType<ImportPositionsRequest> {
                     break;
                 case /* optional int64 media_id */ 2:
                     message.mediaId = reader.int64().toBigInt();
-                    break;
-                case /* bool dryrun */ 3:
-                    message.dryrun = reader.bool();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -1264,9 +1265,6 @@ class ImportPositionsRequest$Type extends MessageType<ImportPositionsRequest> {
         /* optional int64 media_id = 2; */
         if (message.mediaId !== undefined)
             writer.tag(2, WireType.Varint).int64(message.mediaId);
-        /* bool dryrun = 3; */
-        if (message.dryrun !== false)
-            writer.tag(3, WireType.Varint).bool(message.dryrun);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -1284,8 +1282,8 @@ class ImportPositionsResponse$Type extends MessageType<ImportPositionsResponse> 
             { no: 1, name: "file_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 2, name: "directory_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 3, name: "skipped_file_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 4, name: "existing_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 5, name: "skipped_unsigned_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
+            { no: 5, name: "skipped_unsigned_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 6, name: "merged_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
         ]);
     }
     create(value?: PartialMessage<ImportPositionsResponse>): ImportPositionsResponse {
@@ -1293,8 +1291,8 @@ class ImportPositionsResponse$Type extends MessageType<ImportPositionsResponse> 
         message.fileCount = 0n;
         message.directoryCount = 0n;
         message.skippedFileCount = 0n;
-        message.existingCount = 0n;
         message.skippedUnsignedCount = 0n;
+        message.mergedCount = 0n;
         if (value !== undefined)
             reflectionMergePartial<ImportPositionsResponse>(this, message, value);
         return message;
@@ -1313,11 +1311,11 @@ class ImportPositionsResponse$Type extends MessageType<ImportPositionsResponse> 
                 case /* int64 skipped_file_count */ 3:
                     message.skippedFileCount = reader.int64().toBigInt();
                     break;
-                case /* int64 existing_count */ 4:
-                    message.existingCount = reader.int64().toBigInt();
-                    break;
                 case /* int64 skipped_unsigned_count */ 5:
                     message.skippedUnsignedCount = reader.int64().toBigInt();
+                    break;
+                case /* int64 merged_count */ 6:
+                    message.mergedCount = reader.int64().toBigInt();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -1340,12 +1338,12 @@ class ImportPositionsResponse$Type extends MessageType<ImportPositionsResponse> 
         /* int64 skipped_file_count = 3; */
         if (message.skippedFileCount !== 0n)
             writer.tag(3, WireType.Varint).int64(message.skippedFileCount);
-        /* int64 existing_count = 4; */
-        if (message.existingCount !== 0n)
-            writer.tag(4, WireType.Varint).int64(message.existingCount);
         /* int64 skipped_unsigned_count = 5; */
         if (message.skippedUnsignedCount !== 0n)
             writer.tag(5, WireType.Varint).int64(message.skippedUnsignedCount);
+        /* int64 merged_count = 6; */
+        if (message.mergedCount !== 0n)
+            writer.tag(6, WireType.Varint).int64(message.mergedCount);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -3888,7 +3886,8 @@ class MoveFilesRequest$Type extends MessageType<MoveFilesRequest> {
             { no: 1, name: "sources", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => FileOperationRef },
             { no: 2, name: "destination", kind: "message", T: () => FileOperationRef },
             { no: 3, name: "name", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 4, name: "dryrun", kind: "scalar", T: 8 /*ScalarType.BOOL*/ }
+            { no: 4, name: "dryrun", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
+            { no: 5, name: "merge_files", kind: "scalar", T: 8 /*ScalarType.BOOL*/ }
         ]);
     }
     create(value?: PartialMessage<MoveFilesRequest>): MoveFilesRequest {
@@ -3896,6 +3895,7 @@ class MoveFilesRequest$Type extends MessageType<MoveFilesRequest> {
         message.sources = [];
         message.name = "";
         message.dryrun = false;
+        message.mergeFiles = false;
         if (value !== undefined)
             reflectionMergePartial<MoveFilesRequest>(this, message, value);
         return message;
@@ -3916,6 +3916,9 @@ class MoveFilesRequest$Type extends MessageType<MoveFilesRequest> {
                     break;
                 case /* bool dryrun */ 4:
                     message.dryrun = reader.bool();
+                    break;
+                case /* bool merge_files */ 5:
+                    message.mergeFiles = reader.bool();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -3941,6 +3944,9 @@ class MoveFilesRequest$Type extends MessageType<MoveFilesRequest> {
         /* bool dryrun = 4; */
         if (message.dryrun !== false)
             writer.tag(4, WireType.Varint).bool(message.dryrun);
+        /* bool merge_files = 5; */
+        if (message.mergeFiles !== false)
+            writer.tag(5, WireType.Varint).bool(message.mergeFiles);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);

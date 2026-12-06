@@ -40,6 +40,11 @@ export const CutFilesAction = defineFileAction({
   hotkeys: ["ctrl+x", "command+x"],
   button: { name: "Cut", toolbar: true, contextMenu: true, group: "Actions", icon: ChonkyIconName.copy },
 });
+export const MergeIntoAction = defineFileAction({
+  id: "merge_into",
+  requiresSelection: true,
+  button: { name: "Merge into…", toolbar: true, contextMenu: true, group: "Actions", icon: ChonkyIconName.copy },
+});
 export const PasteFilesAction = defineFileAction({
   id: "paste_files",
   hotkeys: ["ctrl+v", "command+v"],
@@ -196,19 +201,6 @@ export const AdmitMediaInventoryAction = defineFileAction({
   fileFilter: (file) => file?.isMedia === true,
   button: {
     name: "Add existing inventory to Library",
-    toolbar: true,
-    contextMenu: true,
-    group: "Actions",
-    icon: "mui-fiber-new",
-  },
-} as FileAction);
-
-export const ReviewMediaInventoryAction = defineFileAction({
-  id: "review_media_inventory",
-  requiresSelection: true,
-  fileFilter: (file) => file?.isMedia === true,
-  button: {
-    name: "Review what will be added",
     toolbar: true,
     contextMenu: true,
     group: "Actions",

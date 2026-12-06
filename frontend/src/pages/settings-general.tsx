@@ -1,16 +1,14 @@
-import { i18n } from "@lingui/core";
 import { t } from "@lingui/core/macro";
 import { useState } from "react";
-import { Button, Checkbox, MenuItem, Select, Stack } from "@mui/material";
+import { Checkbox, MenuItem, Select, Stack } from "@mui/material";
 import { ActionDialog } from "@/components/action-dialog";
-import { skippableConfirmations } from "@/components/confirmations";
 import { useSettingsEditor } from "@/components/settings-editor";
 import { SettingsField } from "@/components/settings-field";
 import { SettingsActions, SettingsEditorFeedback, SettingsSection } from "@/components/settings-page";
 import { GeneralSettings, SettingsGroup } from "@/entity";
 import { localeNames, locales, useLocale, type Locale } from "@/i18n";
 
-/** Preferences that are not about one area: the interface language and which confirmations appear. */
+/** Preferences that are not about one area: the interface language and whether Delete asks first. */
 export const GeneralSettingsBrowser = () => {
   const editor = useSettingsEditor(SettingsGroup.GENERAL, GeneralSettings);
   const { locale, setLocale } = useLocale();
@@ -86,32 +84,6 @@ export const GeneralSettingsBrowser = () => {
                 />
               }
             />
-            {skippableConfirmations.map(({ field, label }) => (
-              <SettingsField
-                key={field}
-                label={i18n._(label)}
-                control={
-                  <Checkbox
-                    checked={!draft[field]}
-                    disabled={loading || saving}
-                    onChange={(_, shown) => setDraft((value) => (value ? { ...value, [field]: !shown } : value))}
-                  />
-                }
-              />
-            ))}
-            <div>
-              <Button
-                type="button"
-                disabled={loading || saving || (draft.confirmRemove && skippableConfirmations.every(({ field }) => !draft[field]))}
-                onClick={() =>
-                  setDraft((value) =>
-                    value ? { ...value, confirmRemove: true, ...Object.fromEntries(skippableConfirmations.map(({ field }) => [field, false])) } : value,
-                  )
-                }
-              >
-                {t`Show all confirmations`}
-              </Button>
-            </div>
           </SettingsSection>
         )}
         <SettingsActions dirty={dirty} loading={loading} saving={saving} onCancel={cancel} />

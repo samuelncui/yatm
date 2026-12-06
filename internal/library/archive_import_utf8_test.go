@@ -19,14 +19,11 @@ func TestArchiveImportPreservesLiteralUTF8Names(t *testing.T) {
 	require.NoError(t, err)
 	for _, name := range []string{`back\slash`, " leading", "trailing ", " \t\n", "quotes'\"\n照片"} {
 		t.Run(fmt.Sprintf("%q", name), func(t *testing.T) {
-			// Admit the recorded copy through the same dry-run and mutation paths.
+			// Admit the recorded copy.
 			position := &Position{MediaID: media.ID, Path: " parent /" + name, Signature: []byte(name), FileDetail: &entity.PositionFile{Mode: 0o644}}
 			require.NoError(t, db.Create(position).Error)
-			preview, err := lib.ImportArchivePositionSelection(ctx, []int64{position.ID}, nil, true)
+			applied, err := lib.ImportArchivePositionSelection(ctx, []int64{position.ID}, nil)
 			require.NoError(t, err)
-			applied, err := lib.ImportArchivePositionSelection(ctx, []int64{position.ID}, nil, false)
-			require.NoError(t, err)
-			require.Equal(t, preview.Files, applied.Files)
 			require.EqualValues(t, 1, applied.Files)
 
 			// The admitted File keeps each spelling exactly, without synthetic escapes.

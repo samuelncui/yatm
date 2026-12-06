@@ -39,6 +39,7 @@ import {
   AddToArchiveListAction,
   RestoreLibraryAction,
   CutFilesAction,
+  MergeIntoAction,
   PasteFilesAction,
   CreateFolder,
   EditFileMetadataAction,
@@ -51,6 +52,7 @@ import {
 } from "@/actions";
 import { selectionAddMessage, selectionEntriesForFiles, type SelectionKind } from "@/components/selection-waitlist-state";
 import { useActionDialog } from "@/components/action-dialog";
+import { MergeDestinationDialog } from "@/components/merge-destination";
 import { ListPlaceholder } from "@/components/list-placeholder";
 import { useFilesMeasure } from "@/components/use-files-measure";
 import { DetailModal } from "@/components/file-detail";
@@ -73,6 +75,14 @@ const SearchRoot: FileData = {
   selectable: false,
   draggable: false,
   droppable: false,
+};
+
+// observedDestination reads the folder a write targets and returns its current reference, so a stale view cannot write into a folder that no longer takes entries.
+const observedDestination = async (reference: FileOperationRef): Promise<FileOperationRef> => {
+  const detail = (await filesCli.get({ reference }).response).detail;
+  if (!detail?.entry?.reference) throw new Error(t`Destination observation is missing. Refresh this folder.`);
+  if (!detail.entry.operations.includes(FileOperationKind.MKDIR)) throw new Error(t`This folder does not allow changes. Refresh this folder.`);
+  return detail.entry.reference;
 };
 
 const incompleteFileActions = [
@@ -137,6 +147,7 @@ export const useFileBrowser = (
   const [searchState, setSearchState] = useState<SearchState | null>(null);
   const [metadataFiles, setMetadataFiles] = useState<FileData[]>([]);
   const [liveDetails, setLiveDetails] = useState<FileData>();
+  const [mergeSources, setMergeSources] = useState<FileData[]>();
   const { ask, dialog } = useActionDialog();
   const localOperations = useFileOperations(refreshAll);
   const operations = organization?.operations ?? localOperations;
@@ -546,13 +557,11 @@ export const useFileBrowser = (
       };
       const destination = async (target = folderChain.at(-1)!): Promise<FileOperationRef> => {
         if (!allowsFileOperation(target, FileOperationKind.MKDIR)) throw new Error(t`This folder does not allow changes. Refresh this folder.`);
-        const reference = target.physicalLocationID
-          ? locationDirectoryReference(String(target.physicalLocationID), String(target.physicalPath))
-          : fileOperationReference(target);
-        const detail = (await filesCli.get({ reference }).response).detail;
-        if (!detail?.entry?.reference) throw new Error(t`Destination observation is missing. Refresh this folder.`);
-        if (!detail.entry.operations.includes(FileOperationKind.MKDIR)) throw new Error(t`This folder does not allow changes. Refresh this folder.`);
-        return detail.entry.reference;
+        return observedDestination(
+          target.physicalLocationID
+            ? locationDirectoryReference(String(target.physicalLocationID), String(target.physicalPath))
+            : fileOperationReference(target),
+        );
       };
       switch (data.id) {
         case GetDataUsageAction.id:
@@ -577,6 +586,10 @@ export const useFileBrowser = (
         case CutFilesAction.id:
           if (!selectedAllow(FileOperationKind.MOVE)) return;
           operations.setClipboard({ kind: FileOperationKind.MOVE, files: selected });
+          return;
+        case MergeIntoAction.id:
+          if (source.kind !== "library" || searchState || !selectedAllow(FileOperationKind.MOVE) || selected.some(inLibraryTrash)) return;
+          setMergeSources(selected);
           return;
         case PasteFilesAction.id:
           if (!canPasteFiles(operations.clipboard, folderChain.at(-1))) return;
@@ -833,7 +846,11 @@ export const useFileBrowser = (
     if (source.kind === "location")
       return [...common, { ...AddLocationFileAction, fileFilter: allows(FileOperationKind.ADMIT) }, ...(organization ? organize : [])];
     if (searchState) return [LocateInOtherPaneAction, ...common, remove];
-    return [...common, ...organize];
+    return [
+      ...common,
+      ...organize,
+      { ...MergeIntoAction, fileFilter: (file: FileData | null) => allows(FileOperationKind.MOVE)(file) && !inLibraryTrash(file) },
+    ];
   }, [searchState, source.kind, organization, loadError, folderChain, operations.clipboard, measurement.state.running]);
 
   const onScroll = useCallback(
@@ -917,6 +934,35 @@ export const useFileBrowser = (
     dialog: (
       <>
         {dialog}
+        {mergeSources && (
+          <MergeDestinationDialog
+            initialID={currentID}
+            exclude={[currentID]}
+            excludeWithin={mergeSources.filter((file) => file.isDir).map((file) => file.id)}
+            onClose={() => setMergeSources(undefined)}
+            onChoose={(id, name) => {
+              const sources = mergeSources.map(fileOperationReference);
+              setMergeSources(undefined);
+              ask({
+                title: t`Merge into ${name}?`,
+                confirmLabel: t`Merge`,
+                children: (
+                  <>
+                    <p>{t`Folders with the same name merge, and a file whose name is taken there merges into that File; different content becomes a saved version.`}</p>
+                    <p>{t`When both files have an original, both are kept and the moved file takes a numbered name.`}</p>
+                    <p>{t`This cannot be undone.`}</p>
+                  </>
+                ),
+                onConfirm: async () =>
+                  operations.start(
+                    FileOperationSpec.create({ kind: FileOperationKind.MOVE, sources, destination: await observedDestination(libraryDirectoryReference(id)) }),
+                    false,
+                    true,
+                  ),
+              });
+            }}
+          />
+        )}
         <DetailModal
           target={liveDetails ? fileOperationReference(liveDetails) : undefined}
           name={liveDetails?.name}

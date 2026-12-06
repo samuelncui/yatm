@@ -34,7 +34,6 @@ type contentDuplicatesCommand struct {
 type importPositionsCommand struct {
 	runtime *runtime
 	MediaID int64           `long:"media-id" description:"Restrict the admission to one Media; its top-level directories are used when no Position is given"`
-	DryRun  bool            `long:"dryrun" description:"Report what would be added without changing Library metadata"`
 	Args    positionIDsArgs `positional-args:"yes"`
 }
 
@@ -203,7 +202,7 @@ func (c *importPositionsCommand) Execute(_ []string) error {
 	}
 	ctx, cancel := c.runtime.context()
 	defer cancel()
-	request := &entity.ImportPositionsRequest{PositionIds: ids, Dryrun: c.DryRun}
+	request := &entity.ImportPositionsRequest{PositionIds: ids}
 	if c.MediaID > 0 {
 		request.MediaId = &c.MediaID
 	}

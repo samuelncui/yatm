@@ -131,7 +131,7 @@ it("chooses the current directory and delegates explicit folder creation", async
   await userEvent.click(screen.getByRole("button", { name: "New folder" }));
   await userEvent.click(screen.getByRole("button", { name: "Choose" }));
   expect(onNewDirectory).toHaveBeenCalledWith("photos");
-  expect(onChoose).toHaveBeenCalledWith("photos");
+  expect(onChoose).toHaveBeenCalledWith("photos", "photos");
   expect(list).toHaveBeenLastCalledWith(request("photos"), expect.objectContaining({ abort: expect.any(AbortSignal) }));
 });
 
@@ -192,4 +192,88 @@ it("publishes only the complete stream while retaining the requested projection"
     expect.objectContaining({ scope: FileScope.ALL, batchSize: 500, include: [FilesInclude.NAVIGATION, FilesInclude.OPERATIONS] }),
     { abort: controller.signal },
   );
+});
+
+const folder = (id: bigint, name: string, mkdir = true) =>
+  FilesEntry.create({
+    name,
+    path: name,
+    kind: EntryKind.DIRECTORY,
+    operations: mkdir ? [FileOperationKind.MKDIR] : [],
+    reference: { target: { oneofKind: "fileId", fileId: id } },
+  });
+const libraryRoot = folder(0n, "Library");
+const libraryPage = (directory: FilesEntry, children: FilesEntry[], chain: FilesEntry[] = []) =>
+  ListFilesResponse.create({ directory, entries: children, breadcrumbs: [libraryRoot, ...chain] });
+
+const libraryPages = () => {
+  const documents = folder(3n, "Documents");
+  const unforged = folder(4n, "Unforged", false);
+  const year = folder(9n, "2026");
+  const pages = new Map([
+    [0n, libraryPage(libraryRoot, [documents, unforged])],
+    [3n, libraryPage(documents, [year], [documents])],
+    [4n, libraryPage(unforged, [], [unforged])],
+    [9n, libraryPage(year, [], [documents, year])],
+  ]);
+  list.mockImplementation(({ directory }: ListFilesRequest) => {
+    const target = directory!.target;
+    if (target.oneofKind !== "fileId") throw new Error("Expected a Library folder");
+    return stream(pages.get(target.fileId)!);
+  });
+};
+const requestedID = (call: number) => {
+  const target = list.mock.calls[call][0].directory.target;
+  return target.fileId;
+};
+
+it("browses the Library by File ID and chooses a folder with its name", async () => {
+  libraryPages();
+  const onChoose = vi.fn();
+  render(<DirectoryPicker library rootName="Library" onChoose={onChoose} onClose={vi.fn()} />);
+  await screen.findByRole("button", { name: "Documents" });
+  expect(list).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ scope: FileScope.ALL }), expect.objectContaining({ abort: expect.any(AbortSignal) }));
+  expect(requestedID(0)).toBe(0n);
+  expect(screen.getByRole("button", { name: "Parent directory" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Choose" })).toBeEnabled();
+  await userEvent.dblClick(screen.getByRole("button", { name: "Documents" }));
+  await screen.findByRole("button", { name: "2026" });
+  expect(requestedID(1)).toBe(3n);
+  expect(screen.getByRole("button", { name: "Choose" })).toBeEnabled();
+  await userEvent.click(screen.getByRole("button", { name: "Choose" }));
+  expect(onChoose).toHaveBeenCalledExactlyOnceWith("3", "Documents");
+  // The parent is the Library root; a folder that takes no entries cannot be chosen.
+  await userEvent.click(screen.getByRole("button", { name: "Parent directory" }));
+  await screen.findByRole("button", { name: "Unforged" });
+  expect(requestedID(2)).toBe(0n);
+  await userEvent.dblClick(screen.getByRole("button", { name: "Unforged" }));
+  await screen.findByText("Files cannot be moved into this folder.");
+  expect(requestedID(3)).toBe(4n);
+  expect(screen.getByRole("button", { name: "Choose" })).toBeDisabled();
+});
+
+it("cannot choose excluded Library folders or anything below a selected one, yet still navigates", async () => {
+  libraryPages();
+  const onChoose = vi.fn();
+  render(<DirectoryPicker library rootName="Library" initialPath="3" exclude={["3"]} excludeWithin={["3"]} onChoose={onChoose} onClose={vi.fn()} />);
+  await screen.findByRole("button", { name: "2026" });
+  expect(screen.getByRole("button", { name: "Choose" })).toBeDisabled();
+  expect(screen.getByText("These items are already in this folder or include it.")).toBeInTheDocument();
+  await userEvent.dblClick(screen.getByRole("button", { name: "2026" }));
+  await waitFor(() => expect(requestedID(1)).toBe(9n));
+  await waitFor(() => expect(screen.queryByRole("progressbar")).not.toBeInTheDocument());
+  expect(screen.getByRole("button", { name: "Choose" })).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Library" }));
+  await screen.findByRole("button", { name: "Documents" });
+  expect(screen.getByRole("button", { name: "Choose" })).toBeEnabled();
+  await userEvent.click(screen.getByRole("button", { name: "Choose" }));
+  expect(onChoose).toHaveBeenCalledExactlyOnceWith("0", "Library");
+});
+
+it("does not allow choosing a Library folder that takes no entries", async () => {
+  const trash = folder(7n, "Trash", false);
+  list.mockReturnValue(stream(libraryPage(trash, [], [trash])));
+  render(<DirectoryPicker library initialPath="7" onChoose={vi.fn()} onClose={vi.fn()} />);
+  await screen.findByText("Files cannot be moved into this folder.");
+  expect(screen.getByRole("button", { name: "Choose" })).toBeDisabled();
 });

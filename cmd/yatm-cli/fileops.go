@@ -15,6 +15,7 @@ type fileOperationRunCommand struct {
 	runtime     *runtime
 	kind        entity.FileOperationKind
 	permanent   bool
+	mergeFiles  bool
 	Library     bool     `long:"library" description:"Organize Library metadata instead of physical files"`
 	LocationID  *int64   `long:"location" description:"Location ID; mutually exclusive with --library"`
 	Sources     []string `long:"source" description:"Library File ID or Location-relative path; repeat for multiple selections"`
@@ -34,10 +35,21 @@ func (c *fileRemoveCommand) Execute(args []string) error {
 	return c.fileOperationRunCommand.Execute(args)
 }
 
+// fileMoveCommand is mv: the shared options plus the one only a move has.
+type fileMoveCommand struct {
+	fileOperationRunCommand
+	MergeFiles bool `long:"merge-files" description:"Library only: a moved file whose name a File holds merges into it (versions, tags, Note and original) instead of taking the next numbered name; two Files that both have an original still take a numbered name"`
+}
+
+func (c *fileMoveCommand) Execute(args []string) error {
+	c.fileOperationRunCommand.mergeFiles = c.MergeFiles
+	return c.fileOperationRunCommand.Execute(args)
+}
+
 func registerFileOperationCommands(root *flags.Command, rt *runtime) error {
 	// Ordinary file operations finish within the request and stream bounded JSON Lines results.
 	return addCommands(root,
-		commandSpec{name: "mv", description: "Move or rename selected entries", handler: &fileOperationRunCommand{runtime: rt, kind: entity.FileOperationKind_FILE_OPERATION_KIND_MOVE}},
+		commandSpec{name: "mv", description: "Move or rename selected entries, or with --merge-files merge Library files into the Files holding their names", handler: &fileMoveCommand{fileOperationRunCommand: fileOperationRunCommand{runtime: rt, kind: entity.FileOperationKind_FILE_OPERATION_KIND_MOVE}}},
 		commandSpec{name: "mkdir", description: "Create a directory", handler: &fileOperationRunCommand{runtime: rt, kind: entity.FileOperationKind_FILE_OPERATION_KIND_MKDIR}},
 		commandSpec{name: "rm", description: "Move selected entries into Trash, or with --permanent delete entries inside the Library Trash for good", handler: &fileRemoveCommand{fileOperationRunCommand: fileOperationRunCommand{runtime: rt, kind: entity.FileOperationKind_FILE_OPERATION_KIND_REMOVE}}},
 	)
@@ -69,6 +81,9 @@ func (c *fileOperationRunCommand) Execute(_ []string) error {
 	if c.permanent && !c.Library {
 		return usageError(fmt.Errorf("--permanent applies only to rm --library"))
 	}
+	if c.mergeFiles && !c.Library {
+		return usageError(fmt.Errorf("--merge-files applies only to mv --library"))
+	}
 	if c.kind == entity.FileOperationKind_FILE_OPERATION_KIND_MOVE && c.Name != "" && len(c.Sources) != 1 {
 		return usageError(fmt.Errorf("name requires exactly one source"))
 	}
@@ -98,7 +113,7 @@ func (c *fileOperationRunCommand) Execute(_ []string) error {
 	switch c.kind {
 	case entity.FileOperationKind_FILE_OPERATION_KIND_MOVE:
 		return executeFileOperation(ctx, c.runtime, entity.FilesService_Move_FullMethodName,
-			&entity.MoveFilesRequest{Sources: spec.Sources, Destination: spec.Destination, Name: spec.Name, Dryrun: c.DryRun},
+			&entity.MoveFilesRequest{Sources: spec.Sources, Destination: spec.Destination, Name: spec.Name, Dryrun: c.DryRun, MergeFiles: c.mergeFiles},
 			(*entity.MoveFilesResponse).GetResult)
 	case entity.FileOperationKind_FILE_OPERATION_KIND_MKDIR:
 		return executeFileOperation(ctx, c.runtime, entity.FilesService_Mkdir_FullMethodName,

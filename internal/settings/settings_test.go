@@ -53,11 +53,11 @@ func TestGroupsShareStorageWithoutSharingBehavior(t *testing.T) {
 	require.EqualValues(t, 4, preview.Value.Concurrency)
 
 	// A later complete replacement is last-write-wins for this local operator surface.
-	_, err = module.General.Save(ctx, &entity.GeneralSettings{SkipAddMediaConfirmation: true})
+	_, err = module.General.Save(ctx, &entity.GeneralSettings{})
 	require.NoError(t, err)
 	general, err = module.General.Read(ctx)
 	require.NoError(t, err)
-	require.True(t, general.Value.SkipAddMediaConfirmation)
+	require.True(t, general.Present)
 	require.False(t, general.Value.ConfirmRemove)
 }
 

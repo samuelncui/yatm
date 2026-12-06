@@ -198,13 +198,23 @@ func (e *Engine) planRoot(ctx context.Context, root *Root, request Request, dest
 }
 
 func (e *Engine) planMove(ctx context.Context, root *Root, source, parent, target Node, depth int) error {
-	// A taken leaf name, even one holding identical content, moves to the next numbered name.
+	// A taken leaf name, even one holding identical content, moves to the next numbered name; with
+	// MergeFiles, a file merges into the file holding its name instead when the pair qualifies.
 	rootID := root.ID
 	taken := target.Exists && (!source.Directory || !target.Directory)
 	if !target.Exists {
 		var err error
 		if taken, err = e.reserved(ctx, target.Ref, 0); err != nil {
 			return err
+		}
+	}
+	if taken && e.options.MergeFiles && target.Exists && !source.Directory && !target.Directory {
+		merge, err := e.mergeable(ctx, source, target)
+		if err != nil {
+			return err
+		}
+		if merge {
+			return e.add(ctx, rootID, Merge, source, target)
 		}
 	}
 	if taken {
@@ -266,6 +276,17 @@ func (e *Engine) numbered(ctx context.Context, parent Node, name string, directo
 		return Node{}, err
 	}
 	return free, nil
+}
+
+// mergeable reports whether source may merge into the existing file at target. A file another
+// selected source already plans for is taken like a planned name, so one file receives at most one
+// merge per request; otherwise the store decides.
+func (e *Engine) mergeable(ctx context.Context, source, target Node) (bool, error) {
+	planned, err := e.reserved(ctx, target.Ref, 0)
+	if err != nil || planned {
+		return false, err
+	}
+	return e.store.Mergeable(ctx, source, target)
 }
 
 // reserved reports whether a planned step of any root other than except already targets ref; root

@@ -53,6 +53,8 @@ A Job mounts the disk for its attempt and unmounts it afterwards; a disk that is
 
 Tags and notes belong to logical File/directory identity, not content or shared archive copies. Rename, move, and Trash preserve annotations without changing physical files. [Library](../architecture/library.md) defines normalization, limits, versions and cleanup protection.
 
+To fold content that was added under `Unforged` into an organized folder, select it in the Library and choose **Merge into…** (`yatm-cli mv --library --merge-files`): same-name folders merge, and a file whose name is taken there merges into that File, its content becoming a saved version when it differs and its tags, Note and original joining. When both files have an original, both are kept and the moved one takes a numbered name. A merge cannot be undone. An ordinary move gives a taken name the next numbered name instead.
+
 Search runs in the active pane and keeps the other pane available for **Locate in Other Pane**. Fields are `name`, `tag`, `note`, `type`, `size`, `mtime`, `location`, and `has`; bare terms match name, Tag, or note. Use `location:<id>` with a positive Location ID; `has:original`, `has:archive` (known archive coverage, not a health check), `has:unknown` and `has:duplicates` select by content presence; the [Library search contract](../architecture/library.md#annotation-search-and-cleanup) defines them. Adjacent conditions mean AND. Boolean operators, parentheses, and `*`/`?` wildcards use the query parser's native rules. Use decimal bytes and quoted RFC3339 timestamps:
 
 ```text
@@ -70,7 +72,7 @@ mtime:>="2026-01-01T00:00:00Z" AND NOT tag:obsolete
 
 **Settings → General** holds the browser-local interface language and the **Confirmations** section. **Confirm Delete** controls the browser's move-to-Trash dialog, not the confirmation of a permanent delete from the Library Trash. Server checks always run; a CLI mutation reports its resolved plan under `--dryrun` and writes when the flag is omitted.
 
-The same **Confirmations** section lists the advisory confirmations that offer **Don't show this again**: adding selected inventory entries to the Library, and adding a Media's whole inventory to the Library from the Media page. Ticking that box in a confirmation unchecks its line here once the action succeeds; check a line to see that confirmation again, or use **Show all confirmations**, then save. The choices are stored on the server, so they apply in every browser. Confirmations that guard a loss (deleting a Job, removing Media, FORMAT and the like) and one-off consents always appear and are not listed.
+Adding a Media's inventory to the Library asks for no confirmation, since adding the same inventory again creates no duplicates while those Files stay under `Unforged`. Confirmations that guard a loss (deleting a Job, removing Media, FORMAT and the like) and one-off consents always appear.
 
     yatm-cli settings library
     yatm-cli settings library --include-files-without-versions=false

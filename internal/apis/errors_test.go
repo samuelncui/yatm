@@ -9,6 +9,7 @@ import (
 	"github.com/samuelncui/yatm/internal/apis"
 	devicepkg "github.com/samuelncui/yatm/internal/device"
 	"github.com/samuelncui/yatm/internal/executor"
+	"github.com/samuelncui/yatm/internal/files"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -32,6 +33,7 @@ func TestErrorInterceptorsMapSentinelsAndKeepStatuses(t *testing.T) {
 			message: "invalid request: log cursor must not be negative"},
 		{name: "invalid device input", err: fmt.Errorf("%w: inspect Tape device is empty", devicepkg.ErrInvalidInput), code: codes.InvalidArgument,
 			message: "invalid request: inspect Tape device is empty"},
+		{name: "merging Location files", err: files.ErrMergeFilesLocation, code: codes.InvalidArgument},
 		{name: "status", err: created, code: codes.OutOfRange, message: "created deep inside"},
 		{name: "wrapped status", err: fmt.Errorf("refresh failed: %w", created), code: codes.OutOfRange},
 		{name: "status beside sentinel", err: errors.Join(created, library.ErrLocationUnverified), code: codes.OutOfRange},

@@ -287,11 +287,9 @@ func TestSettingsCLIExplicitFalseAndScopedBrowsing(t *testing.T) {
 	exit, _, stderr = executeTestCLI(server.URL, "", "settings", "library", "--include-files-without-versions=false")
 	require.Equal(t, exitSuccess, exit, stderr)
 	require.False(t, settings.updated.GetLibrary().IncludeFilesWithoutVersions)
-	exit, _, stderr = executeTestCLI(server.URL, "", "settings", "general", "--skip-add-media-confirmation=true", "--confirm-remove=false")
+	exit, _, stderr = executeTestCLI(server.URL, "", "settings", "general", "--confirm-remove=false")
 	require.Equal(t, exitSuccess, exit, stderr)
 	require.False(t, settings.updated.GetGeneral().ConfirmRemove)
-	require.True(t, settings.updated.GetGeneral().SkipAddMediaConfirmation)
-	require.False(t, settings.updated.GetGeneral().SkipAddEntriesConfirmation)
 
 	// Administrator discovery uses absolute paths and bounded page state.
 	exit, _, stderr = executeTestCLI(server.URL, "", "settings", "browse", "--path", "/restored/2026", "--cursor", "cursor", "--limit", "4")
