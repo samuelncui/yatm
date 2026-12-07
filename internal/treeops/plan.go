@@ -42,7 +42,7 @@ func (e *Engine) Prepare(ctx context.Context, request Request) error {
 		err = e.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			planner := *e
 			planner.db = tx
-			return planner.planRoot(ctx, root, request, destination)
+			return planner.planRoot(ctx, root, request, destination, selected)
 		})
 		if err != nil {
 			// A failed plan is reported as its root's failed entry, never purged.
@@ -136,7 +136,7 @@ func (e *Engine) covered(ctx context.Context, parent string, selected map[string
 	return false, nil
 }
 
-func (e *Engine) planRoot(ctx context.Context, root *Root, request Request, destination Node) error {
+func (e *Engine) planRoot(ctx context.Context, root *Root, request Request, destination Node, selected map[string]Node) error {
 	// Reject moving into a selected source before allocating intermediate directories.
 	if request.Kind == Delete {
 		return e.planDelete(ctx, root)
@@ -181,7 +181,7 @@ func (e *Engine) planRoot(ctx context.Context, root *Root, request Request, dest
 		}
 		if index == len(names)-1 && request.Kind == Move {
 			root.Target = target
-			return e.planMove(ctx, root, root.Source, destination, target, 0)
+			return e.planMove(ctx, root, root.Source, destination, target, 0, selected)
 		}
 		if target.Exists && !target.Directory {
 			return fmt.Errorf("target is not a directory: %q", target.Path)
@@ -198,9 +198,11 @@ func (e *Engine) planRoot(ctx context.Context, root *Root, request Request, dest
 	return nil
 }
 
-func (e *Engine) planMove(ctx context.Context, root *Root, source, parent, target Node, depth int) error {
+func (e *Engine) planMove(ctx context.Context, root *Root, source, parent, target Node, depth int, selected map[string]Node) error {
 	// A taken leaf name, even one holding identical content, moves to the next numbered name; with
-	// MergeFiles, a file merges into the file holding its name instead when the pair qualifies.
+	// MergeFiles, a file merges into the file holding its name instead when the pair qualifies, never
+	// into a file the request selects as a source. A directory merges into an existing directory
+	// unless the request moves that directory away; its name then counts as taken.
 	rootID := root.ID
 	taken := target.Exists && (!source.Directory || !target.Directory)
 	if !target.Exists {
@@ -208,8 +210,14 @@ func (e *Engine) planMove(ctx context.Context, root *Root, source, parent, targe
 		if taken, err = e.reserved(ctx, target.Ref, 0); err != nil {
 			return err
 		}
+	} else if !taken {
+		var err error
+		if taken, err = e.movesAway(ctx, root, target, depth, selected); err != nil {
+			return err
+		}
 	}
-	if taken && e.options.MergeFiles && target.Exists && !source.Directory && !target.Directory {
+	_, isSource := selected[target.Ref]
+	if taken && !isSource && e.options.MergeFiles && target.Exists && !source.Directory && !target.Directory {
 		merge, err := e.mergeable(ctx, source, target)
 		if err != nil {
 			return err
@@ -220,7 +228,7 @@ func (e *Engine) planMove(ctx context.Context, root *Root, source, parent, targe
 	}
 	if taken {
 		var err error
-		if target, err = e.numbered(ctx, parent, target.Name, source.Directory); err != nil {
+		if target, err = e.numbered(ctx, root, parent, target.Name, source.Directory, depth, selected); err != nil {
 			return err
 		}
 		if depth == 0 {
@@ -248,7 +256,7 @@ func (e *Engine) planMove(ctx context.Context, root *Root, source, parent, targe
 		if err != nil {
 			return err
 		}
-		return e.planMove(ctx, root, child, target, next, depth+1)
+		return e.planMove(ctx, root, child, target, next, depth+1, selected)
 	}); err != nil {
 		return err
 	}
@@ -256,8 +264,9 @@ func (e *Engine) planMove(ctx context.Context, root *Root, source, parent, targe
 }
 
 // numbered resolves the first of name and its numbered forms that is free under parent and not the
-// target of a planned step. A directory source also accepts an existing directory, which it merges into.
-func (e *Engine) numbered(ctx context.Context, parent Node, name string, directory bool) (Node, error) {
+// target of a planned step. A directory source also accepts an existing directory, which it merges
+// into, unless the request moves that directory away.
+func (e *Engine) numbered(ctx context.Context, root *Root, parent Node, name string, directory bool, depth int, selected map[string]Node) (Node, error) {
 	var free Node
 	if _, err := entity.ResolveName(name, func(candidate string) (bool, error) {
 		node, err := e.store.ResolveChild(ctx, parent, candidate, directory)
@@ -265,11 +274,15 @@ func (e *Engine) numbered(ctx context.Context, parent Node, name string, directo
 			return false, err
 		}
 		if node.Exists {
-			if directory && node.Directory {
-				free = node
-				return false, nil
+			if !directory || !node.Directory {
+				return true, nil
 			}
-			return true, nil
+			moves, err := e.movesAway(ctx, root, node, depth, selected)
+			if err != nil || moves {
+				return moves, err
+			}
+			free = node
+			return false, nil
 		}
 		free = node
 		return e.reserved(ctx, node.Ref, 0)
@@ -277,6 +290,27 @@ func (e *Engine) numbered(ctx context.Context, parent Node, name string, directo
 		return Node{}, err
 	}
 	return free, nil
+}
+
+// movesAway reports whether the request moves the existing directory at node, met at depth below the
+// planned root's target, away from its path, so that nothing may merge into it. The root being
+// planned moves, and so does every other selected source met below the first level that no selected
+// source contains. A selected source at the first level is already in the destination and stays; a
+// replacement name comes with one source, so only the planned root is selected then. A source that
+// another selected source contains stays as well: the planner descends only into directories that
+// stay, and a source that contains the destination is never moved.
+func (e *Engine) movesAway(ctx context.Context, root *Root, node Node, depth int, selected map[string]Node) (bool, error) {
+	if _, found := selected[node.Ref]; !found {
+		return false, nil
+	}
+	if node.Ref == root.Source.Ref {
+		return true, nil
+	}
+	if depth == 0 {
+		return false, nil
+	}
+	contained, err := e.covered(ctx, node.Parent, selected)
+	return !contained, err
 }
 
 // mergeable reports whether source may merge into the existing file at target. A file another
@@ -351,8 +385,9 @@ func (e *Engine) children(ctx context.Context, source Node, depth int, use func(
 }
 
 func (e *Engine) add(ctx context.Context, rootID int64, kind Kind, source, target Node) error {
-	// Reserve complete target slots across roots before any physical mutation begins.
-	if target.Ref != "" && kind != RemoveEmpty {
+	// Reserve complete target slots across roots before any physical mutation begins. A step without
+	// a kind leaves its source in place and claims no slot, so another root may merge into that source.
+	if target.Ref != "" && kind != RemoveEmpty && kind != "" {
 		conflict, err := e.reserved(ctx, target.Ref, rootID)
 		if err != nil {
 			return err

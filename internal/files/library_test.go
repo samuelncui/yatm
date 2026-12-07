@@ -2,6 +2,7 @@ package files
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"path/filepath"
 	"testing"
@@ -303,6 +304,142 @@ func TestLibraryMoveMergeFilesCombinesEachFileIntoTheFileAtItsName(t *testing.T)
 		kept, err := readOriginal(ctx, lib, id)
 		require.NoError(t, err)
 		require.Equal(t, path, kept.Path)
+	}
+}
+
+func TestLibraryMoveMergeFilesNeverMergesIntoASelectedSource(t *testing.T) {
+	// A File the request itself selects is no merge target: the file aimed at its name takes a
+	// numbered name, as in an ordinary move, whatever the order of the sources.
+	fileID := func(t *testing.T, tree organizationFixture, name string) int64 {
+		t.Helper()
+		file, err := tree.f.exe.Lib().GetByPath(context.Background(), 0, name)
+		require.NoError(t, err)
+		require.NotNil(t, file, name)
+		return file.ID
+	}
+
+	t.Run("target moved by an earlier source", func(t *testing.T) {
+		tree := organizationFixture{f: setup(t), logical: true}
+		leaving, arriving := tree.file(t, "to/dir/x.txt"), tree.file(t, "from/dir/x.txt")
+		stream := tree.f.move(t, []*entity.FileOperationRef{leaving, tree.ref(t, "from/dir")}, tree.ref(t, "to"), false, true)
+		require.Zero(t, stream.summary().FailedCount)
+		require.Equal(t, map[string]string{"to/dir/x.txt": "to/x.txt", "from/dir/x.txt": "to/dir/x.1.txt", "from/dir": "to/dir"},
+			entryTargets(stream))
+		require.Equal(t, leaving.GetFileId(), fileID(t, tree, "to/x.txt"))
+		require.Equal(t, arriving.GetFileId(), fileID(t, tree, "to/dir/x.1.txt"))
+		tree.exists(t, "to/dir/x.txt", false)
+		tree.exists(t, "from/dir", false)
+	})
+
+	for _, targetFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("target selected, first=%t", targetFirst), func(t *testing.T) {
+			tree := organizationFixture{f: setup(t), logical: true}
+			source, target := tree.file(t, "from/same.txt"), tree.file(t, "to/same.txt")
+			sources := []*entity.FileOperationRef{source, target}
+			if targetFirst {
+				sources = []*entity.FileOperationRef{target, source}
+			}
+			stream := tree.f.move(t, sources, tree.ref(t, "to"), false, true)
+			require.Zero(t, stream.summary().FailedCount)
+			require.Equal(t, map[string]string{"from/same.txt": "to/same.1.txt", "to/same.txt": "to/same.txt"}, entryTargets(stream))
+			require.Equal(t, source.GetFileId(), fileID(t, tree, "to/same.1.txt"))
+			require.Equal(t, target.GetFileId(), fileID(t, tree, "to/same.txt"))
+		})
+	}
+}
+
+func TestMoveNeverMergesIntoADirectoryThatMovesAway(t *testing.T) {
+	// A selected directory the request moves elsewhere is no merge target for another root: the
+	// directory aimed at its name takes a numbered name, in the Library with or without merge_files
+	// and in a Location.
+	for _, test := range []struct {
+		name           string
+		logical, merge bool
+	}{{"Library", true, false}, {"Library merge_files", true, true}, {"Location", false, false}} {
+		t.Run(test.name, func(t *testing.T) {
+			tree := organizationFixture{f: setup(t), logical: test.logical}
+			tree.file(t, "to/p/s/x.txt")
+			tree.file(t, "from/p/s/x.txt")
+			sources := []*entity.FileOperationRef{tree.ref(t, "to/p/s"), tree.ref(t, "from/p")}
+			stream := tree.f.move(t, sources, tree.ref(t, "to"), false, test.merge)
+			require.Zero(t, stream.summary().FailedCount)
+			require.Zero(t, stream.summary().UnprocessedCount)
+			require.Equal(t, map[string]string{"to/p/s": "to/s", "from/p/s": "to/p/s.1", "from/p": "to/p"}, entryTargets(stream))
+			for name, want := range map[string]bool{
+				"to/s/x.txt": true, "to/p/s.1/x.txt": true, "to/s/x.1.txt": false, "to/p/s": false, "from/p": false,
+			} {
+				tree.exists(t, name, want)
+			}
+		})
+	}
+}
+
+func TestMoveMergesIntoASelectedDirectoryThatStays(t *testing.T) {
+	// A selected directory already in the destination stays in place, so another selected directory
+	// of its name merges into it, whatever the order of the sources.
+	for _, test := range []struct {
+		name           string
+		logical, merge bool
+	}{{"Library", true, false}, {"Library merge_files", true, true}, {"Location", false, false}} {
+		for _, stayingFirst := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, staying first=%t", test.name, stayingFirst), func(t *testing.T) {
+				tree := organizationFixture{f: setup(t), logical: test.logical}
+				tree.file(t, "to/folder/kept.txt")
+				tree.file(t, "from/folder/moved.txt")
+				sources := []*entity.FileOperationRef{tree.ref(t, "to/folder"), tree.ref(t, "from/folder")}
+				if !stayingFirst {
+					sources[0], sources[1] = sources[1], sources[0]
+				}
+				stream := tree.f.move(t, sources, tree.ref(t, "to"), false, test.merge)
+				require.Zero(t, stream.summary().FailedCount)
+				require.Zero(t, stream.summary().UnprocessedCount)
+				require.Equal(t, map[string]string{"to/folder": "to/folder", "from/folder/moved.txt": "to/folder/moved.txt",
+					"from/folder": "to/folder"}, entryTargets(stream))
+				for name, want := range map[string]bool{
+					"to/folder/kept.txt": true, "to/folder/moved.txt": true, "to/folder.1": false, "from/folder": false,
+				} {
+					tree.exists(t, name, want)
+				}
+			})
+		}
+	}
+
+	// A selected directory inside a selected directory that stays stays with it and is merged into.
+	for _, logical := range []bool{true, false} {
+		t.Run(fmt.Sprintf("contained, library=%t", logical), func(t *testing.T) {
+			tree := organizationFixture{f: setup(t), logical: logical}
+			tree.file(t, "to/p/s/kept.txt")
+			tree.file(t, "from/p/s/moved.txt")
+			sources := []*entity.FileOperationRef{tree.ref(t, "to/p"), tree.ref(t, "to/p/s"), tree.ref(t, "from/p")}
+			stream := tree.f.move(t, sources, tree.ref(t, "to"), false, false)
+			require.Zero(t, stream.summary().FailedCount)
+			require.Zero(t, stream.summary().UnprocessedCount)
+			for name, want := range map[string]bool{
+				"to/p/s/kept.txt": true, "to/p/s/moved.txt": true, "to/p/s.1": false, "from/p": false,
+			} {
+				tree.exists(t, name, want)
+			}
+		})
+	}
+}
+
+func TestRenamedDirectoryNeverMergesIntoItself(t *testing.T) {
+	// A directory renamed to a name a file holds takes a numbered name. The numbered names reach the
+	// directory's own path, which moves away with it and is no merge target.
+	for _, logical := range []bool{true, false} {
+		t.Run(fmt.Sprintf("library=%t", logical), func(t *testing.T) {
+			tree := organizationFixture{f: setup(t), logical: logical}
+			tree.file(t, "d/a")
+			tree.file(t, "d/a.1/c.txt")
+			stream := tree.f.execute(t, &entity.FileOperationSpec{Kind: entity.FileOperationKind_FILE_OPERATION_KIND_MOVE,
+				Sources: []*entity.FileOperationRef{tree.ref(t, "d/a.1")}, Destination: tree.ref(t, "d"), Name: "a"}, nil)
+			require.Zero(t, stream.summary().FailedCount)
+			require.Zero(t, stream.summary().UnprocessedCount)
+			require.Equal(t, map[string]string{"d/a.1": "d/a.2"}, entryTargets(stream))
+			for name, want := range map[string]bool{"d/a": true, "d/a.2/c.txt": true, "d/a.1": false, "d/a.2/c.1.txt": false} {
+				tree.exists(t, name, want)
+			}
+		})
 	}
 }
 
