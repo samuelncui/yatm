@@ -122,7 +122,7 @@ func (l *Library) LatestFileVersion(ctx context.Context, fileID int64) (*FileVer
 func (l *Library) ListFileVersions(ctx context.Context, fileID, after int64, limit int) ([]*FileVersion, bool, error) {
 	// An ID cursor avoids reordering history when unchanged content is archived again.
 	if fileID <= 0 || after < 0 || limit <= 0 || limit > 1000 {
-		return nil, false, fmt.Errorf("invalid FileVersion page")
+		return nil, false, fmt.Errorf("%w of FileVersions", ErrInvalidPage)
 	}
 	var values []*FileVersion
 	if err := l.readDB().WithContext(ctx).Select(versionDatesSelect).Where("file_id = ? AND file_versions.id > ?", fileID, after).

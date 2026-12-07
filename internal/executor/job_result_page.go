@@ -36,18 +36,18 @@ func NewJobResultPage(limit int32, cursor string, order entity.JobResultOrder, o
 	if limit == 0 {
 		page.Limit = DefaultJobResultPageSize
 	} else if limit < 0 || int(limit) > MaxJobResultPageSize {
-		return JobResultPage{}, fmt.Errorf("Job result page limit must be between 1 and %d, limit=%d", MaxJobResultPageSize, limit)
+		return JobResultPage{}, fmt.Errorf("%w: Job result page limit must be between 1 and %d, limit=%d", ErrInvalidRequest, MaxJobResultPageSize, limit)
 	} else {
 		page.Limit = int(limit)
 	}
 	if offset != nil {
 		if *offset < 0 {
-			return JobResultPage{}, fmt.Errorf("Job result page offset must not be negative, offset=%d", *offset)
+			return JobResultPage{}, fmt.Errorf("%w: Job result page offset must not be negative, offset=%d", ErrInvalidRequest, *offset)
 		}
 		page.Offset = *offset
 	}
 	if _, valid := entity.JobResultOrder_name[int32(order)]; !valid {
-		return JobResultPage{}, fmt.Errorf("invalid Job result order, order=%d", order)
+		return JobResultPage{}, fmt.Errorf("%w: invalid Job result order, order=%d", ErrInvalidRequest, order)
 	}
 	return page, nil
 }
@@ -86,7 +86,7 @@ func JobResultCursorID(cursor string) (int64, bool, error) {
 	}
 	value, err := strconv.ParseInt(cursor, 10, 64)
 	if err != nil || value <= 0 {
-		return 0, false, fmt.Errorf("Job result cursor %q is not a valid row key", cursor)
+		return 0, false, fmt.Errorf("%w: Job result cursor %q is not a valid row key", ErrInvalidRequest, cursor)
 	}
 	return value, true, nil
 }
@@ -98,15 +98,15 @@ func JobResultCursorPair(cursor string) (int64, int64, bool, error) {
 	}
 	first, second, found := strings.Cut(cursor, ":")
 	if !found {
-		return 0, 0, false, fmt.Errorf("Job result cursor %q is not a composite row key", cursor)
+		return 0, 0, false, fmt.Errorf("%w: Job result cursor %q is not a composite row key", ErrInvalidRequest, cursor)
 	}
 	firstValue, err := strconv.ParseInt(first, 10, 64)
 	if err != nil || firstValue <= 0 {
-		return 0, 0, false, fmt.Errorf("Job result cursor %q is not a valid row key", cursor)
+		return 0, 0, false, fmt.Errorf("%w: Job result cursor %q is not a valid row key", ErrInvalidRequest, cursor)
 	}
 	secondValue, err := strconv.ParseInt(second, 10, 64)
 	if err != nil || secondValue <= 0 {
-		return 0, 0, false, fmt.Errorf("Job result cursor %q is not a valid row key", cursor)
+		return 0, 0, false, fmt.Errorf("%w: Job result cursor %q is not a valid row key", ErrInvalidRequest, cursor)
 	}
 	return firstValue, secondValue, true, nil
 }

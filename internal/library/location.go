@@ -200,10 +200,10 @@ type LocationListFilter struct {
 func (l *Library) ListLocations(ctx context.Context, filter LocationListFilter) ([]*Location, bool, error) {
 	// Reject invalid bounds before building the catalog query.
 	if filter.Limit <= 0 || filter.Limit > 1000 {
-		return nil, false, fmt.Errorf("invalid Location page size %d", filter.Limit)
+		return nil, false, fmt.Errorf("%w, Location limit=%d", ErrInvalidPage, filter.Limit)
 	}
 	if filter.AfterID < 0 {
-		return nil, false, fmt.Errorf("Location page after_id must not be negative")
+		return nil, false, fmt.Errorf("%w, Location after_id must not be negative", ErrInvalidPage)
 	}
 
 	// Apply literal search and preference filters before paging, including the sentinel row.

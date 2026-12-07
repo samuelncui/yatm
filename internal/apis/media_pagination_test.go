@@ -7,6 +7,8 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -39,6 +41,21 @@ func TestMediaListPagesAndReportsVolumeRuntime(t *testing.T) {
 		ids = append(ids, media.Id)
 	}
 	require.Equal(t, []int64{4, 3, 2, 1}, ids)
+}
+
+func TestMediaListRejectsMalformedPageBounds(t *testing.T) {
+	// A malformed limit or cursor is the caller's to correct.
+	client := entity.NewMediaServiceClient(domainConnection(t, newContentFixture(t).api))
+	for name, filter := range map[string]*entity.MediaFilter{
+		"zero limit":        {Limit: proto.Int64(0)},
+		"oversized limit":   {Limit: proto.Int64(1001)},
+		"negative after_id": {AfterId: proto.Int64(-1)},
+		"zero before_id":    {BeforeId: proto.Int64(0)},
+		"both cursors":      {BeforeId: proto.Int64(3), AfterId: proto.Int64(0)},
+	} {
+		_, err := client.List(context.Background(), filter.Pack())
+		require.Equal(t, codes.InvalidArgument, status.Code(err), name)
+	}
 }
 
 func TestMediaPositionsUseStablePathPagination(t *testing.T) {

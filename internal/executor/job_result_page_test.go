@@ -33,11 +33,14 @@ func TestJobResultPageValidatesSharedBounds(t *testing.T) {
 	for name, limit := range map[string]int32{"negative": -1, "oversized": MaxJobResultPageSize + 1} {
 		_, err := NewJobResultPage(limit, "", entity.JobResultOrder_JOB_RESULT_ORDER_ASCENDING, nil, false)
 		require.ErrorContains(t, err, "Job result page limit must be between", name)
+		require.ErrorIs(t, err, ErrInvalidRequest, name)
 	}
 	_, err = NewJobResultPage(1, "", entity.JobResultOrder_JOB_RESULT_ORDER_ASCENDING, proto.Int64(-1), false)
 	require.ErrorContains(t, err, "offset must not be negative")
+	require.ErrorIs(t, err, ErrInvalidRequest)
 	_, err = NewJobResultPage(1, "", entity.JobResultOrder(9), nil, false)
 	require.ErrorContains(t, err, "invalid Job result order")
+	require.ErrorIs(t, err, ErrInvalidRequest)
 }
 
 func TestJobResultCursorParsing(t *testing.T) {
@@ -55,6 +58,7 @@ func TestJobResultCursorParsing(t *testing.T) {
 	for _, cursor := range []string{"abc", "0", "-4"} {
 		_, _, err := JobResultCursorID(cursor)
 		require.ErrorContains(t, err, "is not a valid row key", cursor)
+		require.ErrorIs(t, err, ErrInvalidRequest, cursor)
 	}
 
 	first, second, present, err := JobResultCursorPair("3:9")
@@ -65,6 +69,6 @@ func TestJobResultCursorParsing(t *testing.T) {
 
 	for _, cursor := range []string{"3", "3:", ":9", "a:9"} {
 		_, _, _, err := JobResultCursorPair(cursor)
-		require.Error(t, err, cursor)
+		require.ErrorIs(t, err, ErrInvalidRequest, cursor)
 	}
 }

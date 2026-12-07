@@ -102,6 +102,9 @@ func TestScanResultAPIEnforcesBoundedWindows(t *testing.T) {
 	service := &service{exe: exe}
 	_, err := service.ListEntries(context.Background(), &entity.ListScanJobEntriesRequest{Id: r.job.ID, Limit: executor.MaxJobResultPageSize + 1})
 	require.ErrorContains(t, err, "Job result page limit must be between")
+	require.ErrorIs(t, err, executor.ErrInvalidRequest)
+	_, err = service.ListEntries(context.Background(), &entity.ListScanJobEntriesRequest{Id: r.job.ID, Cursor: "not-a-row-key"})
+	require.ErrorIs(t, err, executor.ErrInvalidRequest)
 	first, err := service.ListEntries(context.Background(), &entity.ListScanJobEntriesRequest{Id: r.job.ID, Limit: executor.MaxJobResultPageSize, IncludeTotal: true})
 	require.NoError(t, err)
 	require.Len(t, first.Entries, executor.MaxJobResultPageSize)

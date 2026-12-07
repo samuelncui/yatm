@@ -34,6 +34,8 @@ func TestErrorInterceptorsMapSentinelsAndKeepStatuses(t *testing.T) {
 		{name: "invalid device input", err: fmt.Errorf("%w: inspect Tape device is empty", devicepkg.ErrInvalidInput), code: codes.InvalidArgument,
 			message: "invalid request: inspect Tape device is empty"},
 		{name: "merging Location files", err: files.ErrMergeFilesLocation, code: codes.InvalidArgument},
+		{name: "invalid Library page", err: fmt.Errorf("list Tags failed, %w, cursor is truncated", library.ErrInvalidPage), code: codes.InvalidArgument,
+			message: "list Tags failed, invalid page, cursor is truncated"},
 		{name: "status", err: created, code: codes.OutOfRange, message: "created deep inside"},
 		{name: "wrapped status", err: fmt.Errorf("refresh failed: %w", created), code: codes.OutOfRange},
 		{name: "status beside sentinel", err: errors.Join(created, library.ErrLocationUnverified), code: codes.OutOfRange},

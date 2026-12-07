@@ -25,7 +25,7 @@ type ArchiveImportResult struct {
 
 func (l *Library) ListContentCopies(ctx context.Context, signature []byte, after int64, limit int) ([]*Position, bool, error) {
 	if len(signature) == 0 || after < 0 || limit <= 0 || limit > 1000 {
-		return nil, false, fmt.Errorf("invalid content copy page")
+		return nil, false, fmt.Errorf("%w of content copies", ErrInvalidPage)
 	}
 	var values []*Position
 	if err := l.readDB().WithContext(ctx).Where("signature = ? AND is_dir = ? AND id > ?", signature, false, after).
@@ -41,7 +41,7 @@ func (l *Library) ListContentCopies(ctx context.Context, signature []byte, after
 
 func (l *Library) ListContentDuplicates(ctx context.Context, signature []byte, after int64, limit int) ([]*File, bool, error) {
 	if len(signature) == 0 || after < 0 || limit <= 0 || limit > 1000 {
-		return nil, false, fmt.Errorf("invalid duplicate content page")
+		return nil, false, fmt.Errorf("%w of duplicate content", ErrInvalidPage)
 	}
 	db := l.readDB().WithContext(ctx)
 	originals := db.Model(&FileLocation{}).Select("1").Where("file_locations.file_id = files.id AND signature = ?", signature)

@@ -163,19 +163,19 @@ func (l *Library) ListMediaPage(ctx context.Context, filter *entity.MediaFilter)
 		limit = *filter.Limit
 	}
 	if limit <= 0 {
-		return nil, false, fmt.Errorf("list Media failed, limit=%d", limit)
+		return nil, false, fmt.Errorf("%w, Media limit=%d", ErrInvalidPage, limit)
 	}
 	if limit > maxMediaPageSize {
-		return nil, false, fmt.Errorf("Media page limit is too large, limit=%d", limit)
+		return nil, false, fmt.Errorf("%w, Media limit is too large, limit=%d", ErrInvalidPage, limit)
 	}
 	if filter.GetAfterId() < 0 {
-		return nil, false, fmt.Errorf("Media page after_id must not be negative")
+		return nil, false, fmt.Errorf("%w, Media after_id must not be negative", ErrInvalidPage)
 	}
 	if filter != nil && filter.BeforeId != nil && *filter.BeforeId <= 0 {
-		return nil, false, fmt.Errorf("Media page before_id must be positive")
+		return nil, false, fmt.Errorf("%w, Media before_id must be positive", ErrInvalidPage)
 	}
 	if filter != nil && filter.AfterId != nil && filter.BeforeId != nil {
-		return nil, false, fmt.Errorf("Media page after_id and before_id are mutually exclusive")
+		return nil, false, fmt.Errorf("%w, Media after_id and before_id are mutually exclusive", ErrInvalidPage)
 	}
 
 	// Search durable fields before pagination; LIKE metacharacters are literal input.

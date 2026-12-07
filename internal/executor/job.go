@@ -237,7 +237,7 @@ func (e *Executor) ListJob(ctx context.Context, filter *entity.JobFilter) (*JobP
 	}
 	if filter.Kind != nil {
 		if _, valid := entity.JobKind_name[int32(*filter.Kind)]; !valid || *filter.Kind == entity.JobKind_JOB_KIND_UNSPECIFIED {
-			return nil, fmt.Errorf("invalid Job kind filter")
+			return nil, fmt.Errorf("%w: invalid Job kind filter", ErrInvalidRequest)
 		}
 	}
 	if filter.ChangedAfterRevision != nil {
@@ -249,7 +249,7 @@ func (e *Executor) ListJob(ctx context.Context, filter *entity.JobFilter) (*JobP
 	if filter.SnapshotRevision != nil {
 		snapshot = *filter.SnapshotRevision
 		if snapshot < 0 || snapshot > e.currentJobRevision() {
-			return nil, fmt.Errorf("Job listing snapshot revision is invalid, revision=%d", snapshot)
+			return nil, fmt.Errorf("%w: Job listing snapshot revision is invalid, revision=%d", ErrInvalidRequest, snapshot)
 		}
 	}
 	limit, err := jobPageSize(filter.Limit)
@@ -262,7 +262,7 @@ func (e *Executor) ListJob(ctx context.Context, filter *entity.JobFilter) (*JobP
 	query = filterJobKind(query, filter)
 	if filter.BeforeId != nil {
 		if *filter.BeforeId <= 0 {
-			return nil, fmt.Errorf("Job listing before_id must be positive")
+			return nil, fmt.Errorf("%w: Job listing before_id must be positive", ErrInvalidRequest)
 		}
 		query = query.Where("id < ?", *filter.BeforeId)
 	}
@@ -284,10 +284,10 @@ func (e *Executor) ListJob(ctx context.Context, filter *entity.JobFilter) (*JobP
 func (e *Executor) listChangedJobs(ctx context.Context, filter *entity.JobFilter) (*JobPage, error) {
 	// Incremental polling returns tombstones and cannot apply state stored in a removed Job Bundle.
 	if filter.BeforeId != nil || filter.SnapshotRevision != nil {
-		return nil, fmt.Errorf("changed Job listing supports only a revision cursor and limit")
+		return nil, fmt.Errorf("%w: changed Job listing supports only a revision cursor and limit", ErrInvalidRequest)
 	}
 	if *filter.ChangedAfterRevision < 0 {
-		return nil, fmt.Errorf("changed Job listing requires a non-negative revision")
+		return nil, fmt.Errorf("%w: changed Job listing requires a non-negative revision", ErrInvalidRequest)
 	}
 	limit, err := jobPageSize(filter.Limit)
 	if err != nil {
@@ -413,7 +413,7 @@ func jobPageSize(limit *int64) (int, error) {
 		return defaultJobPageSize, nil
 	}
 	if *limit <= 0 || *limit > maxJobPageSize {
-		return 0, fmt.Errorf("Job page limit must be between 1 and %d, limit=%d", maxJobPageSize, *limit)
+		return 0, fmt.Errorf("%w: Job page limit must be between 1 and %d, limit=%d", ErrInvalidRequest, maxJobPageSize, *limit)
 	}
 	return int(*limit), nil
 }

@@ -181,3 +181,16 @@ func TestObserveListedRowsReusesOnlyTheirLocationMetadata(t *testing.T) {
 	}
 	require.Equal(t, 2, queries, "source SQL is per Location, not per projection batch")
 }
+
+func TestReadLocationEntriesMatchingRejectsMalformedCursor(t *testing.T) {
+	// The page cursor comes from the request, so one that does not decode is the caller's to correct.
+	exe := setupTestExecutor(t)
+	require.NoError(t, exe.lib.AutoMigrate())
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	location := &library.Location{Name: "Files", ExecutorID: "local", RootPath: root}
+	require.NoError(t, exe.lib.CreateLocation(context.Background(), location))
+	exe = New(nil, exe.lib, exe.settings, nil, Paths{Access: []AccessRange{{Root: root}}}, Scripts{}, nil)
+	_, err = exe.ReadLocationEntriesMatching(context.Background(), &entity.LocationEntriesQuery{LocationId: location.ID}, "not a cursor", nil)
+	require.ErrorIs(t, err, ErrInvalidRequest)
+}

@@ -38,10 +38,10 @@ func (l *Library) ListTags(ctx context.Context, prefix, cursor string, limit int
 	// Canonicalize the prefix and validate the opaque page cursor.
 	prefix = strings.ToLower(strings.TrimSpace(prefix))
 	if !utf8.ValidString(prefix) {
-		return nil, fmt.Errorf("Tag prefix is not valid UTF-8")
+		return nil, fmt.Errorf("%w, Tag prefix is not valid UTF-8", ErrInvalidPage)
 	}
 	if utf8.RuneCountInString(prefix) > maxTagRunes {
-		return nil, fmt.Errorf("Tag prefix exceeds %d characters", maxTagRunes)
+		return nil, fmt.Errorf("%w, Tag prefix exceeds %d characters", ErrInvalidPage, maxTagRunes)
 	}
 	pageLimit, err := normalizeFileSearchLimit(limit)
 	if err != nil {
@@ -104,7 +104,7 @@ func normalizeFileSearchLimit(limit int64) (int, error) {
 		return defaultFileSearchLimit, nil
 	}
 	if limit < 0 || limit > maxFileSearchLimit {
-		return 0, fmt.Errorf("page limit must be between 1 and %d, limit=%d", maxFileSearchLimit, limit)
+		return 0, fmt.Errorf("%w, limit must be between 1 and %d, limit=%d", ErrInvalidPage, maxFileSearchLimit, limit)
 	}
 	return int(limit), nil
 }

@@ -148,6 +148,7 @@ func TestMediaSearchRejectsInvalidPageBounds(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			_, _, err := lib.ListMediaPage(context.Background(), test.filter)
+			require.ErrorIs(t, err, ErrInvalidPage)
 			require.ErrorContains(t, err, test.want)
 		})
 	}

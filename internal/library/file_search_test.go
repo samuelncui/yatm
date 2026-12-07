@@ -84,9 +84,9 @@ func TestSearchFilesRejectsUnsupportedQueries(t *testing.T) {
 	_, err := lib.ListFileRows(context.Background(), 0, entity.FileScope_FILE_SCOPE_ALL, true, strings.Repeat("a", maxFileSearchRunes+1), "", 100)
 	require.ErrorContains(t, err, "at most")
 	_, err = lib.ListFileRows(context.Background(), 0, entity.FileScope_FILE_SCOPE_ALL, true, "name:report", "", maxFileSearchLimit+1)
-	require.ErrorContains(t, err, "page limit")
+	require.ErrorIs(t, err, ErrInvalidPage)
 	_, err = lib.ListTags(context.Background(), "", "", -1)
-	require.ErrorContains(t, err, "page limit")
+	require.ErrorIs(t, err, ErrInvalidPage)
 }
 
 func TestSearchFilesAndTagListUseQueryBoundOpaqueCursors(t *testing.T) {
@@ -130,7 +130,7 @@ func TestSearchFilesAndTagListUseQueryBoundOpaqueCursors(t *testing.T) {
 	_, err = lib.ListFileRows(ctx, 0, entity.FileScope_FILE_SCOPE_ALL, true, "name:same", tags.NextCursor, 1)
 	require.ErrorContains(t, err, "another operation")
 	_, err = lib.ListFileRows(ctx, 0, entity.FileScope_FILE_SCOPE_ALL, true, "name:same", "not-a-cursor", 1)
-	require.ErrorContains(t, err, "page cursor")
+	require.ErrorIs(t, err, ErrInvalidPage)
 }
 
 func TestListTagsUsesLiteralIndexedPrefixes(t *testing.T) {

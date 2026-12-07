@@ -167,7 +167,7 @@ func (e *Executor) ReadLocationEntriesMatching(ctx context.Context, req *entity.
 		var stored locationCursor
 		data, err := base64.RawURLEncoding.DecodeString(requestCursor)
 		if len(requestCursor) > 16384 || err != nil || json.Unmarshal(data, &stored) != nil {
-			return nil, fmt.Errorf("invalid directory cursor")
+			return nil, fmt.Errorf("%w: invalid directory cursor", ErrInvalidRequest)
 		}
 		if stored.LocationID != cursor.LocationID || stored.Path != parent {
 			return nil, library.ErrLocationConflict

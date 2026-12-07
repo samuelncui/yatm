@@ -101,6 +101,6 @@ func TestLocationSearchRejectsInvalidBounds(t *testing.T) {
 		{Limit: 0}, {Limit: -1}, {Limit: 1001}, {Limit: 1, AfterID: -1},
 	} {
 		_, _, err := lib.ListLocations(context.Background(), filter)
-		require.Error(t, err)
+		require.ErrorIs(t, err, ErrInvalidPage)
 	}
 }

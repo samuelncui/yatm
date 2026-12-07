@@ -567,6 +567,28 @@ func TestJobRevisionAndSnapshotPagination(t *testing.T) {
 	require.Len(t, found, 5)
 }
 
+func TestListJobRejectsMalformedPageRequests(t *testing.T) {
+	// A malformed limit or cursor is the caller's to correct, in a snapshot page and a change poll alike.
+	exe := setupTestExecutor(t)
+	zero, negative, oversized, ahead := int64(0), int64(-1), int64(maxJobPageSize+1), exe.currentJobRevision()+1
+	unspecified, unknown := entity.JobKind_JOB_KIND_UNSPECIFIED, entity.JobKind(1<<20)
+	for name, filter := range map[string]*entity.JobFilter{
+		"zero limit":                    {Limit: &zero},
+		"oversized limit":               {Limit: &oversized},
+		"zero limit of a change poll":   {ChangedAfterRevision: &zero, Limit: &zero},
+		"zero before_id":                {BeforeId: &zero},
+		"negative snapshot revision":    {SnapshotRevision: &negative},
+		"snapshot revision not reached": {SnapshotRevision: &ahead},
+		"negative changed revision":     {ChangedAfterRevision: &negative},
+		"change poll with a before_id":  {ChangedAfterRevision: &zero, BeforeId: &oversized},
+		"unspecified kind":              {Kind: &unspecified},
+		"unknown kind":                  {Kind: &unknown},
+	} {
+		_, err := exe.ListJob(context.Background(), filter)
+		require.ErrorIs(t, err, ErrInvalidRequest, name)
+	}
+}
+
 func TestCleanupFailedJobIgnoresCanceledContext(t *testing.T) {
 	exe := setupTestExecutor(t)
 	job := createTestCatalogJob(t, exe, entity.JobKind_JOB_KIND_UNSPECIFIED)

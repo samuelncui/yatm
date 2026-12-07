@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"unicode/utf8"
 )
@@ -17,6 +18,10 @@ const (
 	pageCursorPrefix          = 2 + 16 + 8
 	maxPageCursorSize         = 4096
 )
+
+// ErrInvalidPage marks a page request the Library refuses as malformed, such as its limit, cursor or filter;
+// the caller must correct the request.
+var ErrInvalidPage = errors.New("invalid page")
 
 func encodePageCursor(kind byte, input, key string, id int64) string {
 	// Bind the opaque cursor to the request that produced it.
@@ -35,30 +40,30 @@ func decodePageCursor(value string, kind byte, input string) (string, int64, boo
 		return "", 0, false, nil
 	}
 	if len(value) > maxPageCursorSize {
-		return "", 0, false, fmt.Errorf("page cursor exceeds %d bytes", maxPageCursorSize)
+		return "", 0, false, fmt.Errorf("%w, cursor exceeds %d bytes", ErrInvalidPage, maxPageCursorSize)
 	}
 
 	// Decode and validate the versioned cursor envelope before using its sort key.
 	decoded, err := base64.RawURLEncoding.DecodeString(value)
 	if err != nil {
-		return "", 0, false, fmt.Errorf("decode page cursor failed, %w", err)
+		return "", 0, false, fmt.Errorf("%w, decode cursor failed, %w", ErrInvalidPage, err)
 	}
 	if len(decoded) < pageCursorPrefix {
-		return "", 0, false, fmt.Errorf("page cursor is truncated")
+		return "", 0, false, fmt.Errorf("%w, cursor is truncated", ErrInvalidPage)
 	}
 	if decoded[0] != pageCursorVersion {
-		return "", 0, false, fmt.Errorf("unsupported page cursor version %d", decoded[0])
+		return "", 0, false, fmt.Errorf("%w, unsupported cursor version %d", ErrInvalidPage, decoded[0])
 	}
 	if decoded[1] != kind {
-		return "", 0, false, fmt.Errorf("page cursor belongs to another operation")
+		return "", 0, false, fmt.Errorf("%w, cursor belongs to another operation", ErrInvalidPage)
 	}
 	fingerprint := sha256.Sum256([]byte(input))
 	if !bytes.Equal(decoded[2:18], fingerprint[:16]) {
-		return "", 0, false, fmt.Errorf("page cursor belongs to another query")
+		return "", 0, false, fmt.Errorf("%w, cursor belongs to another query", ErrInvalidPage)
 	}
 	key := string(decoded[26:])
 	if !utf8.ValidString(key) {
-		return "", 0, false, fmt.Errorf("page cursor contains invalid UTF-8")
+		return "", 0, false, fmt.Errorf("%w, cursor contains invalid UTF-8", ErrInvalidPage)
 	}
 	return key, int64(binary.BigEndian.Uint64(decoded[18:26])), true, nil
 }
