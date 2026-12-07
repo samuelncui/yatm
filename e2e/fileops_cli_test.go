@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/executor/executortest"
 	"github.com/stretchr/testify/require"
 )
 
@@ -67,7 +68,10 @@ func TestCLIPhysicalLocationOperations(t *testing.T) {
 	cliResult(t, ctx, connection, detail, "files", "get", "--location-id", id, "--path", "copies/relinked.txt")
 	require.Nil(t, detail.Entry.AssociatedFileId, "reads do not publish external-move continuity")
 	cliResult(t, ctx, connection, metadata, "files", "metadata", "--location", id+":copies/relinked.txt", "--note", "Working original")
-	require.EqualValues(t, fileID, metadata.Entries[0].Entry.GetAssociatedFileId())
+	// Following the rename needs native identity, which a filesystem without a stable identity lacks.
+	if executortest.NativeIdentity(t, originals) {
+		require.EqualValues(t, fileID, metadata.Entries[0].Entry.GetAssociatedFileId())
+	}
 
 	// A bare removal writes; --dryrun reports the same resolved targets without touching them.
 	previewSummary, previewEntries := fileOperationDryRunCLI(t, ctx, connection, "rm", "--location", id, "--source", "copies", "--dryrun")
