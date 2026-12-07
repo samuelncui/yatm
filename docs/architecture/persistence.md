@@ -25,13 +25,9 @@ Read paths use the reader pool. Transactions bind every read and write to the tr
 
 SQLite sidecars belong to the database. Backups must use the supported metadata export or a complete stopped-service installation backup; copying only a live main database file can omit committed WAL data. Startup format checks precede journal changes and schema initialization. Failed construction closes every pool already acquired, and shutdown releases readers before the writer.
 
-Ordinary SQLite handles used by Jobs, temporary work and retained Identical results also default to a five-second busy wait on every connection, including replacements. Independent handles to the same file wait for short write transactions to finish instead of immediately failing concurrent progress reads or status writes. [Temporary work databases](../../internal/resource/temporary.go), such as File-operation manifests and Identical staging, are disposable and never reopened after a crash, so they open with `synchronous=OFF` and a truncating rollback journal and a commit costs no fsync; the read-order index sets its own journal while it sorts.
+Ordinary SQLite handles used by Jobs, temporary work and retained Identical results also default to a five-second busy wait on every connection, including replacements. Independent handles to the same file wait for short write transactions to finish instead of immediately failing concurrent progress reads or status writes. [Temporary work databases](../../internal/resource/temporary.go), such as File-operation manifests, Archive selection observations and Identical staging, are disposable and never reopened after a crash, so they open with `synchronous=OFF` and a truncating rollback journal and a commit costs no fsync; the read-order index sets its own journal while it sorts.
 
-Archive selection preparation uses a disposable SQLite workset under `work/temporary/`, removed when preparation returns. Its `candidate_ids` table retains only File IDs for matching; current original facts are read from the Library, not copied into another persistent table. Scan selection ranges are derived from its specification and attempt state; matching evidence is embedded in `entries`. Neither workflow retains separate observation/original/scope tables.
-
-Request-bound file operations use a temporary SQLite manifest of selected roots and planned primitives (`roots`, `steps`) for bounded traversal and outcomes. Each root's plan is written in one manifest transaction; the manifest is private to its request, so this is not a Catalog transaction. It is protected from Location access and removed when the request ends; it is neither a retained Job bundle nor another persistent database category.
-
-[Temporary database ownership](../../internal/resource/temporary.go) closes the database before removing its uniquely allocated directory, including failed construction. Disposable runtime worksets, execution indexes, request results, script output and transient key files share `work/temporary/`. Each allocation has a UTC creation-time prefix and a unique suffix. Normal completion deletes it immediately; startup and hourly cleanup scan bounded directory batches and delete abandoned allocations older than seven days, and every unheld transient key directory regardless of age. Process-local ownership protects live operations without leases or heartbeat files. Failed deletion retains the path for retry and produces a warning; it does not prevent other leftovers from being removed. Each caller still owns its schema and semantics.
+[Temporary database ownership](../../internal/resource/temporary.go) closes the database before removing its uniquely allocated directory, including failed construction. Disposable runtime worksets, execution indexes, request results, script output and transient key files share `work/temporary/`. Each allocation has a UTC creation-time prefix and a unique suffix. Normal completion deletes it immediately; startup and hourly cleanup scan bounded directory batches and delete abandoned allocations older than seven days, and every unheld transient key directory regardless of age. Process-local ownership protects live operations without leases or heartbeat files. Failed deletion retains the path for retry and produces a warning; it does not prevent other leftovers from being removed. Older directories in shared system temporary storage are never swept automatically. Each caller still owns its schema and semantics.
 The HTTP service and Demo preparation configure Library's Work directory before admitting operations.
 
 Durable Job bundles, recovery material and retained verification evidence are outside this expiry rule.
@@ -73,11 +69,7 @@ and Jobs.
 
 ## Paths
 
-Relative paths hold at most 4096 bytes and each name at most 255 bytes, the common `PATH_MAX`
-and `NAME_MAX`; Location roots also hold at most 4096 bytes. The [shared path
-validators](../../entity/job.go) reject a longer path with an error naming it at every entry:
-Location registration, Scan, Archive, Restore, Position import, file operations and the v0.1.x
-import. A Scan entry with a longer path fails the Scan as an invalid name does.
+The [path limits](contracts.md#path-limits) bound every stored path; they are the common `PATH_MAX` and `NAME_MAX`, and the indexes below rely on them.
 
 `file_locations(location_id, path)`, `positions(media_id, path)` and
 `locations(executor_id, root_path)` are unique over the complete path. SQLite uses unique indexes
@@ -106,9 +98,8 @@ dates remain absent; existing nonoptional unknown/unset sentinels remain zero. E
 a valid value where presence is represented separately, such as an optional Restore cutoff.
 
 Sources with second or millisecond precision fill the remaining digits with zero. Nanoseconds
-retain available precision but do not guarantee uniqueness or preserve a source timezone. The
-supported signed range is approximately 1677–2262. [Checked conversion](../../entity/time.go)
-rejects instants outside that range before persistence instead of allowing `UnixNano` to wrap.
+retain available precision but do not guarantee uniqueness or preserve a source timezone. Out-of-range
+instants are rejected by the [checked conversion](contracts.md#time-values) before persistence.
 Runtime filesystem and Media descriptors may keep `time.Time`; their persistence boundaries own
 the conversion. The supported v0.1.x reader still accepts its original date encoding.
 
@@ -181,6 +172,6 @@ Media deletion removes each Media's file Positions and then its directory Positi
 
 [Restore](restore.md#restore-outcomes) publishes Library associations before its Job checkpoint, and a [Media Scan](scan.md#media-scans) applies the copy health its read observed once Session Finalize confirms the medium. Detailed per-item results remain in each Job bundle.
 
-File operations update their original associations and return the request outcome without a persistent result table or automatic metadata retry. Their temporary manifest is removed at request end. [Physical-operation outcomes](library.md#physical-file-operations) define partial failure and explicit follow-up; no filesystem rollback is attempted.
+[File operations](file-operations.md#physical-file-operations) own their outcomes, partial failure and explicit follow-up, and [Library publication](library.md#file-operation-publication) writes no result row.
 
 [Recovery](../../internal/executor/recovery.go) removes only literally empty incomplete Job directories. A missing bundle preserves its catalog entry and reports an error. Missing metadata/state files, invalid manifests/configuration, symlinks and nonempty orphan bundles are reported and preserved for inspection, not recursively deleted as unfinished creations. [Catalog updates](../../internal/executor/job.go) and each kind's runner ([Archive](archive.md), [Restore](restore.md), [Scan](scan.md) and [Calibration](calibration.md)) define the implemented checkpoints. [Offline migration](../operations/migration.md) owns temporary staging/backup tables; those tables are not part of the runtime schema.

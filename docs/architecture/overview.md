@@ -32,16 +32,14 @@ YATM is one local service for one operator, not a multi-user or distributed serv
 coordinate independent users or another service instance sharing its Library or Locations. The
 operator does not issue conflicting mutations against the same catalog objects or paths and does not
 alter selected files, referenced configuration or mounted Media while an operation uses them.
-Behavior outside this model is unspecified. Internal pipeline parallelism and independent Jobs remain
+Behavior outside this model is unspecified, and requests do not add filesystem locks, repeated observations or publication-time filesystem checks to manufacture multi-user semantics. Internal pipeline parallelism and independent Jobs remain
 supported only where a workflow requires them.
 
-The expected deployment is local or on a low-latency LAN. Ordinary file browsers receive a
-complete immediate directory through streamed batches, then sort/filter and virtualize it in
-the client; they do not impose a silent row cutoff or require manual page loading. This allows
-memory proportional to the directory, while metadata queries, projection and rendered DOM
-remain bounded by batches or the visible window. Recursive Search and retained global
-Identical results have their own query/paging contracts. Performance decisions use this
-deployment model and measured large-directory workloads rather than Internet latency assumptions.
+The expected deployment is local or on a low-latency LAN. A directory browser's memory is
+proportional to the directory, while metadata queries, projection and rendered DOM remain
+bounded by batches or the visible window ([Listing projection](api.md#listing-projection)).
+Performance decisions use this deployment model and measured large-directory workloads rather
+than Internet latency assumptions.
 
 Required guards are limited to administrator authorization and path containment, refusing a target
 observed to exist, physical Media/device identity and lifecycle, atomicity of one metadata mutation,

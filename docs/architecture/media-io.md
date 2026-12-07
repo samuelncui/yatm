@@ -262,7 +262,7 @@ algorithm, chosen with a level; the reader accepts both formats, mixed, in one s
   and only-compress lists leave out. The built-in excluded list names `zst` and `lz4`, so an
   original ending in either is written as is by its extension, and no name makes a file a copy. A file whose
   suffixed path another file holds, in the same Archive or already on the Media, takes the next
-  numbered name (`name.ext.yatm.1.zst`), as any taken Media path does.
+  [numbered name](contracts.md#numbered-names) (`name.ext.yatm.1.zst`), as any taken Media path does.
 - An LTFS, Volume or Disc write Session stores copies compressed with its frozen algorithm, level,
   worker count and file rule when the write's Compression choice is on. A compressed copy's target has the
   suffix, and ACP writes it through a target encoder named `zstd` or `lz4` whose writer is the

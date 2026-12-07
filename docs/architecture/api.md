@@ -44,12 +44,12 @@ A failure before response commitment returns an error without attachment headers
 aborts the response without appending JSON. The single HTTP recovery boundary preserves that abort.
 HTTP/1.1 framing and HTTP/2 stream resets expose interrupted transfers. Close-delimited HTTP/1.0
 cannot distinguish interruption from normal EOF; download success alone does not validate a backup.
-The existing JSONL `end` record identifies completed snapshot records, and import rejects a missing
-end record while rolling back all changes. The CLI checks transport errors, not JSONL completeness.
+The JSONL `end` record ([Library backup](library.md#backup-and-legacy-compatibility)) identifies a
+completed snapshot. The CLI checks transport errors, not JSONL completeness.
 
 `JobService.ListLogLines` is the one Job log read, serving the browser's bidirectional log view and the CLI; the [Job log](jobs.md#job-log) owns its bounded paging, filters and cursors and what the handler does.
 
-Files.Get supplies organization, original navigation and applicable content references for explicit workflows without opening file bytes in the browser. User Ignore hides an entry from browsing, measurement and Location selection but does not prevent explicit admission. Physical mutations accept typed relative references, never shell commands or unrestricted absolute paths.
+Files.Get supplies organization, original navigation and applicable content references for explicit workflows such as Archive and Preview without opening file bytes in the browser; references are not content identities or transferable authorization. [Location Ignore](library.md#registered-originals) decides what browsing, measurement and Location selection omit. Physical mutations accept typed relative references, never shell commands or unrestricted absolute paths.
 
 ## Writes
 
@@ -74,6 +74,10 @@ also send an offset, but only to jump to a distant row; the pages around it stil
 ([Manifest paging](jobs.md#manifest-paging)).
 Every new or changed paged read follows this rule. `MediaFilter` pages newest first by `before_id`
 or ID-ascending by `after_id`, and `ListIdenticalRows` reads from a `from_position`.
+
+## Retained Identical results
+
+[One explicit Find](library.md#identical-file-tools) retains its complete result for bounded paging. The service retains at most two results and expires each after 30 minutes idle, and a restart invalidates every result ID. A row read or position lookup requires the result ID; a missing or expired ID fails without collecting again, so an unavailable result requires another explicit Find.
 
 ## Status codes
 
@@ -136,20 +140,11 @@ File ID zero denotes the virtual Library root; the reserved Trash ID -1 is looke
 a persisted directory, and a missing ID returns NotFound rather than an empty
 directory. Read commands accept that ID without relaxing mutation validation.
 
-**One operation layer serves both sources.** A Library directory and a live Location are
-two implementations of one `Source` interface that lists, searches and reads with
-the `FilesService` meanings; the file operation engine in `internal/files` carries out
-the mutations (mkdir, move, remove). Service handlers bind a request to one implementation, ask it for exactly the fact groups the
+**One operation layer serves both sources.** Service handlers bind a request to one implementation of the [`Source` read contract](file-operations.md#source-read-contract), ask it for exactly the fact groups the
 request asked for, and project the result; they do not branch on which source a request
-came from, and neither does the client. Where the two differ is the implementation's
-business: on a Location a move changes disk entries, while on the Library it changes logical
-organization without moving the physical original.
+came from, and neither does the client.
 
-**A listing offers what admission accepts.** Each source has one operations function, next to the
-admission that enforces it. `FilesEntry.operations` is its result for the entry, and a request is
-accepted only for an operation the entry offers. Inside a Location's `.trash` an entry offers only Move. Inside the Library Trash it offers Move and
-Delete, and the Delete is accepted only with `permanent`. Neither Trash accepts a new directory or a
-moved entry. The server decides what lies inside Library Trash by ancestry from the Trash record, not by
+**A listing offers what admission accepts.** `FilesEntry.operations` is the [operations function](file-operations.md#offered-operations)'s result for the entry. The server decides what lies inside Library Trash by ancestry from the Trash record, not by
 path spelling, and reports the result as `FilesEntry.in_library_trash` whenever the reply computed places (operations, navigation or full paths); it is absent otherwise and for Location entries. The web interface marks rows as Library Trash from that field alone, and the server refuses a plain Remove of them either way.
 
 **A listing is enumerated once and projected one batch at a time.** `List` is a server
@@ -158,17 +153,11 @@ directory, sorts compact entries once, states the identity, breadcrumbs and tota
 first batch, and reads each following batch's facts and observations only once the previous
 batch has been sent. The first response waits for complete enumeration and sorting plus
 one batch's projection. Compact entries take memory proportional to directory size; projected
-rows are bounded by the response batch. There is no fixed directory-entry cutoff. A batch's projection is the same bounded metadata round
+rows are bounded by the response batch. There is no fixed directory-entry cutoff: List has no cursor or limit, and the client sorts, filters and virtualizes the complete directory, while Search stays paged and query-bound. A batch's projection is the same bounded metadata round
 and filesystem observation whether it holds one row or a thousand; only the number of
 rounds follows the batch size. Location reads never use index fallback.
 
-Ordinary names and paths preserve legal UTF-8 text exactly, including literal backslashes,
-spaces, tabs and newlines. Slash separates components; NUL, dot/dot-dot components and root
-escape are rejected at operation boundaries. Root-relative lookup, in Library path
-resolution and the CLI, drops empty and `.` components, applies `..` without clamping
-and rejects more than 256 components. Location and Volume names and LTFS Index names
-follow the same single-component rule; a Location name is also nonblank and at most 200
-bytes, and a Volume name is trimmed of surrounding whitespace. The string protocol does not support arbitrary
+The [path limits](contracts.md#path-limits) own the name and path rules. The string protocol does not support arbitrary
 non-UTF-8 filename bytes. Such a listed name is escaped for display, with an explicit
 `FilesEntry.error` and no actionable reference. A child's attribute-read failure likewise
 retains its row and reason. Unknown size, time and kind remain absent or unspecified;
@@ -177,20 +166,7 @@ read, transport or cancellation failure still fails the request. Search, measure
 workflow consumers retain their explicit failure/incomplete-result semantics rather than
 silently skipping unreadable children.
 
-A Location listing prepares directory authorization and checks administrator rules for every leaf.
-Native identity is derived from the same stat observation; tracking never opens a file or reads
-an xattr. Missing native evidence leaves identity unconfirmed rather than inventing continuity.
-Mixed pages of associated and unlinked Files retain each row's observation while the
-associated rows are checked with at most eight workers. A request reuses source and parent
-checks and batches association lookups. Missing parents mark only their affected rows missing;
-other observation failures make those rows unavailable. Request cancellation still stops the operation.
-
-[LocationDirectoryReader](../../internal/executor/location_directory.go) owns one open directory
-and sequential bounded reads for List, Search, Measure, selection, Scan and file operations.
-Administrator access remains mandatory; each caller explicitly decides whether to apply user
-Ignore. [FilesQuery](../../internal/library/live_query.go) compiles a request's predicates once
-and reuses them across batches. Ordinary Search keeps bounded page candidates and its existing
-continuation semantics; it does not retain a directory snapshot.
+The [Executor](jobs.md#location-observation-and-tracking) owns what a Location listing observes.
 
 ## Measurement
 
@@ -202,7 +178,7 @@ bytes/completeness and a final deduplicated summary. Cancellation or a failed st
 cannot produce a completed total. Unknown facts and inaccessible ranges retain known
 subtotals with an incomplete result. Library measurement uses stored original attributes
 or the latest saved version; Location measurement includes dot entries, omits entries
-matching Location Ignore, skips linked/special-file bytes, and preserves runtime,
+matching [Location Ignore](library.md#registered-originals), skips linked/special-file bytes, and preserves runtime,
 registration and mount boundaries, which the [Executor's measurement reader](../../internal/executor/location_read_directory.go) owns. It never hashes, admits or creates a Job. Streaming
 consumers render the same scope, and an incomplete result is reported as incomplete
 rather than as a subtotal that stands for the whole.

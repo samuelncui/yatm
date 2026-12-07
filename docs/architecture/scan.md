@@ -40,6 +40,10 @@ placement, the read time and a per-file failure). The matched group (`matched_*`
 and a `matched_detail` value (the compared Media copy and what the Library recorded before publication). The remaining columns are
 `published` and `preview_error`. A content hash is derived from the signature; it has no column.
 
+## Progress
+
+A new Location Scan Job builds fresh observations and progress; it does not resume a failed or cancelled Scan. A Scan counts its manifest once when a phase that reports the manifest's cumulative `Progress.total_*` counters starts, and its own work path advances them as discovery and comparison write rows; a reopened idle runner counts its unchanging manifest once. Scan result counters — entries per change and finding, non-removed bytes and failed Previews — follow the same rule: an attempt counts them before its first write and every manifest write it makes advances them. Its manifest listing orders by entry ID under the shared [paging request](jobs.md#manifest-paging). [Jobs](jobs.md#progress-and-estimates) owns the stage-progress contract.
+
 ## Media Scans
 
 A Media Scan names its device at creation: `ScanJobSpec.target` is the `ReadMediaTarget` Restore reads
@@ -143,7 +147,9 @@ ranges establish absence; logical selections and an empty manifest never imply w
 coverage. Matching claims existing exact paths before relocation rules. It retains only selected
 old File IDs and eligible detached IDs, then reads their current facts in global File ID order for
 the shared path, signature and native-identity rounds. These scalar IDs scale with the matching
-scope; paths, content and tracking rows stay in their existing paged stores.
+scope; paths, content and tracking rows stay in their existing paged stores. Matching evidence is embedded in `entries`; a Scan keeps no separate observation or scope tables.
+
+Failed or unobserved ranges never imply disappearance. Content changes preserve organization and invalidate stale content facts; versions follow the [archive-evidence rule](library.md#archive-inventory).
 
 | Signature policy | Content reads |
 | --- | --- |

@@ -61,7 +61,7 @@ manifest, never a partial selection. Cancellation, index corruption and temporar
 errors. A candidate route whose changed-edge estimate disagrees with its complete score, a
 current route that loses a priced edge and a route that no longer covers every member exactly once
 each break a planner invariant; because ordering is optional, the attempt then keeps LOGICAL and
-logs that reason as a warning instead of failing. Closing the index removes it; abandoned directories follow the shared seven-day cleanup
+logs that reason as a warning instead of failing. Closing the index removes it; abandoned directories follow the shared [temporary cleanup](persistence.md#catalog-connections)
 policy. After planning or its fallback, the Session records the effective order (AUTO only when a
 lower route was adopted) and its reason in the Device read-optimization status; the attempt's [read-order log](jobs.md#read-order-log) records the planning time and estimates.
 The order is chosen from the difference between two routes over the same files, so a cost every

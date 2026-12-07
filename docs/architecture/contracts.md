@@ -5,7 +5,9 @@ Status: Current v1 development architecture.
 These rules bind every published surface together: the [gRPC and HTTP API](api.md), the
 [user interface](ui.md) and the [command-line interface](../operations/cli.md). A surface document
 describes what its surface publishes; a rule that governs more than one surface belongs
-here, so one decision has one owner and no surface restates it.
+here, so one decision has one owner and no surface restates it. The same rules cover the
+[`entity`](../../entity) helpers every surface shares: path validation, the naming function and
+time conversion.
 
 ## IDL naming
 
@@ -59,14 +61,27 @@ TypeScript represents these values as `bigint`. Consumers retain that representa
 comparisons and requests; converting to a JavaScript `Date` is a display boundary. In particular,
 opening and submitting an unchanged Restore creation form preserves its exact cutoff, including
 sub-millisecond digits. Durations and video positions remain in their explicitly named units.
-The IDL check rejects older instant-unit suffixes and unsigned or narrower `_ns` fields.
+The IDL check rejects older instant-unit suffixes and unsigned or narrower `_ns` fields. The supported signed range is approximately 1677–2262, and [checked conversion](../../entity/time.go) rejects instants outside it before persistence instead of allowing `UnixNano` to wrap.
 
 ## Path limits
 
 Every surface accepts relative paths of at most 4096 bytes, names of at most 255 bytes and
-Location roots of at most 4096 bytes, on either Catalog dialect. A longer path is rejected where it
-enters, with an error naming it; the [path rules](persistence.md#paths) own the limits and the
-indexes that rely on them.
+Location roots of at most 4096 bytes, on either Catalog dialect. The [shared path
+validators](../../entity/job.go) reject a longer path with an error naming it at every entry:
+Location registration, Scan, Archive, Restore, Position import, file operations and the v0.1.x
+import. A Scan entry with a longer path fails the Scan as an invalid name does. The
+[path indexes](persistence.md#paths) rely on these limits.
+
+Ordinary names and paths preserve legal UTF-8 text exactly, including literal backslashes,
+spaces, tabs and newlines. Slash separates components; NUL, dot/dot-dot components and root
+escape are rejected at operation boundaries. Root-relative lookup, in Library path
+resolution and the CLI, drops empty and `.` components, applies `..` without clamping
+and rejects more than 256 components. Location and Volume names and LTFS Index names
+follow the same single-component rule, and a Volume name is trimmed of surrounding whitespace.
+
+## Numbered names
+
+[One naming function](../../entity/name.go) resolves every name YATM chooses. A taken `name.ext` becomes `name.1.ext`, then `name.2.ext`, with `ext` the last extension (`a.tar.gz` becomes `a.tar.1.gz`); a name that starts with a dot and has no other dot has no extension (`.bashrc` becomes `.bashrc.1`). The result stays within 255 bytes by shortening the part before the number at a UTF-8 boundary.
 
 ## Cross-surface naming
 

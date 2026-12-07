@@ -166,7 +166,7 @@ by the producing tool is several ordinary files to YATM; reassembly is outside i
 - Recorded paths depend on which name tree was mounted (Rock Ridge, Joliet, plain ISO 9660 or UDF),
   so the same disc could produce different Positions on another host or with other mount options.
 - isofs and udf probably supply no filesystem UUID through `FS_IOC_GETFSUUID`, so [tracking
-  keys](../architecture/library.md#registered-originals) would yield no native key on a disc.
+  keys](../architecture/jobs.md#location-observation-and-tracking) would yield no native key on a disc.
 - A scratched disc can stall one read for minutes inside drive retries; a native read blocked in the
   kernel is not interruptible by Job cancellation.
 - An open multisession disc changes content when a session is appended; only a closed disc is a
