@@ -59,8 +59,8 @@ type tapeResolution struct {
 }
 
 // Tapes are the configured Tape drives, which serve LTFS and tar alike. They are resolved to one
-// physical drive across the configured aliases, leased by that identity, identified by the readinfo
-// script and observed passively without a lease the attempt holds.
+// physical drive across the configured aliases, leased by that identity, identified by the
+// identification script and observed passively without a lease the attempt holds.
 type Tapes struct {
 	queue    *Queue
 	devices  []string
@@ -207,7 +207,7 @@ func (t *Tapes) Inspect(ctx context.Context, device string) (*Inspection, error)
 	return &Inspection{Identification: identified}, nil
 }
 
-// Identify runs the readinfo script in a drive the attempt holds and reports the Tape. An empty
+// Identify runs the identification script in a drive the attempt holds and reports the Tape. An empty
 // identity means nothing identifiable is there (an unassigned Tape).
 func (t *Tapes) Identify(ctx context.Context, _ *Leases, device string, logger *logrus.Logger) (*Identification, error) {
 	return t.identify(ctx, device, logger)

@@ -131,9 +131,9 @@ func AdmitTapeWrite(target *entity.ArchiveMediaTarget, stored *Descriptor) (*ent
 	return resolved, nil
 }
 
-// newTapeName is the name a FORMAT gives its new Tape: the requested name, else the readinfo script's
-// suggested name, else the barcode. identified's own identity does not stand in for the barcode: a
-// FORMAT accepts a cartridge whose readinfo reports no identity.
+// newTapeName is the name a FORMAT gives its new Tape: the requested name, else the identification
+// script's suggested name, else the barcode. identified's own identity does not stand in for the
+// barcode: a FORMAT accepts a cartridge whose identification script reports no identity.
 func newTapeName(name string, identified *device.Identification, barcode string) string {
 	switch {
 	case name != "":

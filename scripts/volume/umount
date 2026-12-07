@@ -1,5 +1,5 @@
 #!/bin/sh
-# Flush and unmount the hard disk mounted by volume_mount. YATM passes DEVICE and MOUNT_POINT.
+# Flush and unmount the hard disk mounted by the Volume mount script. YATM passes DEVICE and MOUNT_POINT.
 # YATM also runs this after a failed mount, so a mount point that is not mounted counts as unmounted.
 set -eu
 command -v findmnt >/dev/null

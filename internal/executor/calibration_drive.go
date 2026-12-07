@@ -35,9 +35,9 @@ const calibrationTestDataChunkBytes = 4 << 30
 
 // OpenCalibrationTestDrive overwrites the loaded cartridge from the beginning of tape with zero
 // records until the drive's wrap report shows wraps 0 and 1 complete, and returns the drive ready
-// to calibrate on them. Like FORMAT, it identifies the cartridge through readinfo and refuses one that
-// is registered Media or cannot be identified, and examines nothing else; that refusal leaves the
-// cartridge as it is and any later failure unloads it.
+// to calibrate on them. Like FORMAT, it identifies the cartridge through the identification script
+// and refuses one that is registered Media or cannot be identified, and examines nothing else; that
+// refusal leaves the cartridge as it is and any later failure unloads it.
 // The caller holds the attempt's lease.
 func (e *Executor) OpenCalibrationTestDrive(ctx context.Context, jobID int64, device string, logger *logrus.Logger) (*devicepkg.CalibrationDrive, error) {
 	options := entity.TapeDefaultTarFormat()
@@ -48,9 +48,9 @@ func (e *Executor) OpenCalibrationTestDrive(ctx context.Context, jobID int64, de
 func (e *Executor) writeCalibrationTestData(ctx context.Context, jobID int64, device string, profile *entity.TarFormat,
 	chunkBytes uint64, logger *logrus.Logger,
 ) (*devicepkg.CalibrationDrive, error) {
-	// The only identity guard, run before the drive is opened because readinfo opens it too and loads
-	// an ejected cartridge itself: a cartridge registered as Media is never overwritten, and one that
-	// cannot be identified is not overwritten either.
+	// The only identity guard, run before the drive is opened because the identification script opens
+	// it too and loads an ejected cartridge itself: a cartridge registered as Media is never
+	// overwritten, and one that cannot be identified is not overwritten either.
 	leases, err := e.attemptLeases(jobID)
 	if err != nil {
 		return nil, err

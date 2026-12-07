@@ -14,7 +14,7 @@ import (
 	"testing"
 )
 
-// DiskFacts is what the info stand-in reports for a device: the volume_info keys.
+// DiskFacts is what the info stand-in reports for a device: the Volume info script's keys.
 type DiskFacts struct {
 	Identity     string `json:"identity"`
 	Format       string `json:"format"`

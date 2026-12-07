@@ -338,7 +338,7 @@ type ltfsWriteSession struct {
 }
 
 // ltfsMedia is what an LTFS write needs to run its scripts: the Media, the file of its key and the step
-// between Encrypt and Mount, which runs the Mkfs script of a FORMAT and does nothing for an APPEND.
+// between Encrypt and Mount, which runs the format script of a FORMAT and does nothing for an APPEND.
 type ltfsMedia struct {
 	media   *Descriptor
 	keyPath string

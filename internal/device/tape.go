@@ -36,7 +36,7 @@ func (t *Tape) OpenRaw(ctx context.Context) (*tape.Device, error) {
 }
 
 // LoadRaw opens the leased drive like OpenRaw after loading its cartridge, so tar work and Calibration pick up
-// a cartridge an earlier step ejected, as the LTFS readinfo adapter does.
+// a cartridge an earlier step ejected, as the bundled identification script does.
 func (t *Tape) LoadRaw(ctx context.Context) (*tape.Device, error) {
 	return t.open(ctx, tape.LoadDevice)
 }

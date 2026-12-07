@@ -27,7 +27,7 @@ type Attempt struct {
 	Media func(ctx context.Context, identity string) (*Descriptor, error)
 	// Recorded looks up the path a Library record of a Media holds.
 	Recorded func(ctx context.Context, mediaID int64, path string) (PathEntry, error)
-	// TapeDir makes and returns the directory the Tape scripts of one Tape receive as TAPE_DIR.
+	// TapeDir makes and returns the directory the Tape scripts of one Tape receive as WORK_DIR.
 	TapeDir func(ctx context.Context, barcode string) (string, error)
 	// TapeSettings reads the Device settings of a Tape drive as the attempt froze them at admission.
 	TapeSettings func(ctx context.Context, device string) (*TapeSettings, error)

@@ -42,7 +42,7 @@ func (*discBackend) Describe(identified *device.Identification, given *entity.Me
 }
 
 // newDiscName is the name and burned label a burn gives its new Disc: the requested name, else
-// disc_info's suggested name when it is a valid label, else the burn UUID.
+// the Disc info script's suggested name when it is a valid label, else the burn UUID.
 func newDiscName(name string, identified *device.Identification, uuid string) string {
 	switch {
 	case name != "":
@@ -151,8 +151,8 @@ func (d *discBackend) OpenWrite(
 		return nil, fmt.Errorf("Disc info is incomplete, device=%q", devicePath)
 	}
 
-	// The burn time fixes the new Disc's UUID; a Disc without a name takes disc_info's suggested name
-	// when it is a valid label, else the UUID, as its name and burned label.
+	// The burn time fixes the new Disc's UUID; a Disc without a name takes the Disc info script's
+	// suggested name when it is a valid label, else the UUID, as its name and burned label.
 	at := time.Now()
 	_, uuid := discmedia.BurnUUID(at)
 	name := newDiscName(target.GetName(), identified, uuid)

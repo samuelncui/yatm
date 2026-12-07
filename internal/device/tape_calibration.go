@@ -12,7 +12,7 @@ import (
 
 // CalibrationDrive is a calibration attempt's native session on the loaded cartridge. It moves the
 // tape only through LOCATE and never reads records or mounts LTFS. Only writing test data runs a Tape
-// script, readinfo, before the drive is opened.
+// script, the identification script, before the drive is opened.
 type CalibrationDrive struct {
 	// Report is the drive inspection, including its serial number and the recorded density.
 	Report *entity.InspectDeviceResponse

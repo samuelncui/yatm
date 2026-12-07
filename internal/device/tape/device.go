@@ -66,7 +66,7 @@ func NewDevice(ctx context.Context, identity Identity, transport Transport) (*De
 }
 
 // loadReadyTimeout bounds LOAD retries after unit attention and the readiness wait that follows,
-// as the bundled readinfo adapter bounds its wait after `mt load`.
+// as the bundled identification script bounds its wait after `mt load`.
 const loadReadyTimeout = time.Minute
 
 // LoadDevice loads the cartridge on an opened transport, waits until the drive reports it ready and

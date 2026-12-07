@@ -35,7 +35,7 @@ The bundled templates read the common names; a script that differs from a templa
 | `KEY_FILE` | | `encrypt` | Temporary owner-only key file for both LTFS and tar; removed by operation cleanup. |
 | `MOUNT_POINT` | | `mount`, `umount` | Mount destination for the current operation. |
 | `MEDIA_IDENTITY` | `TAPE_BARCODE` | `format`, `encrypt` | The cartridge's barcode. |
-| `MEDIA_NAME` | `TAPE_NAME` | `format`, `encrypt` | The Tape's name. |
+| `MEDIA_NAME` | `TAPE_NAME` | `format`, `encrypt` | The Tape's name. The scripts receive the Media's current name, which a rename changes, so a script must not derive anything durable from it. |
 | `WORK_DIR` | `TAPE_DIR` | `format`, `encrypt`, `mount`, `umount` | Per-Job, per-cartridge artifact directory once identity is known; write captured indexes and LTFS diagnostics here. |
 
 The identification script (`scripts.tape.info`) runs once for each attempt that identifies a
