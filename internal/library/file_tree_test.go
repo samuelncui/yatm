@@ -502,19 +502,39 @@ func libraryRows(t *testing.T, db *gorm.DB) map[string][]string {
 	return result
 }
 
+// deletedRows lists, by table, the rows of before that after no longer holds.
+func deletedRows(before, after map[string][]string) map[string][]string {
+	deleted := make(map[string][]string)
+	for table, rows := range before {
+		left := make(map[string]bool, len(after[table]))
+		for _, row := range after[table] {
+			left[row] = true
+		}
+		for _, row := range rows {
+			if !left[row] {
+				deleted[table] = append(deleted[table], row)
+			}
+		}
+	}
+	return deleted
+}
+
 func TestPermanentPurgeBatchesDeleteTheSameRows(t *testing.T) {
 	// Batched deletion removes exactly the rows that deleting each removed entry alone removes, and
 	// reports every entry as itself.
 	ctx := context.Background()
 	batched, batchedDB, selected := newPermanentTree(t, 2*treeops.PageSize/5)
 	single, singleDB, _ := newPermanentTree(t, 2*treeops.PageSize/5)
+	batchedBefore, singleBefore := libraryRows(t, batchedDB), libraryRows(t, singleDB)
 	planned := removedEntries(t, batched, selected[0])
 	require.NotEmpty(t, planned)
 	engine, _ := preparePermanent(t, batched, selected[0])
 	var results []treeops.Result
 	require.NoError(t, engine.Run(ctx, func(result treeops.Result) error { results = append(results, result); return nil }))
 
-	// The reference deletes the same entries one at a time with the single-entry statements.
+	// The reference deletes the same entries one at a time with the single-entry statements. The
+	// deleted rows are compared, not the remaining ones: each fixture's Trash checkpoints are named
+	// by the second of their detach, so the rows beside the removed tree can differ between them.
 	reference := removedEntries(t, single, selected[0])
 	require.Len(t, reference, len(planned))
 	require.NoError(t, singleDB.Transaction(func(tx *gorm.DB) error {
@@ -525,7 +545,7 @@ func TestPermanentPurgeBatchesDeleteTheSameRows(t *testing.T) {
 		}
 		return nil
 	}))
-	require.Equal(t, libraryRows(t, singleDB), libraryRows(t, batchedDB))
+	require.Equal(t, deletedRows(singleBefore, libraryRows(t, singleDB)), deletedRows(batchedBefore, libraryRows(t, batchedDB)))
 	require.Len(t, results, len(planned))
 	for index, result := range results {
 		require.Equal(t, treeops.Succeeded, result.Outcome)
