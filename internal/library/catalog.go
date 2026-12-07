@@ -441,7 +441,7 @@ func (b *archiveImportBatch) directory(parentID int64, name string) (int64, erro
 	var id int64
 	_, err := entity.ResolveName(name, func(candidate string) (bool, error) {
 		row := &fileRow{ParentID: parentID, Name: candidate, Kind: entity.FileKind_FILE_KIND_DIRECTORY}
-		err := b.tx.Create(row).Error
+		err := resource.ExpectUniqueViolation(b.tx).Create(row).Error
 		if err == nil {
 			id = row.ID
 			b.counted.Directories++
@@ -497,7 +497,7 @@ func (b *archiveImportBatch) insert(files []*archiveImportFile) error {
 			if len(rows) == 0 {
 				break
 			}
-			err := b.tx.Create(rows).Error
+			err := resource.ExpectUniqueViolation(b.tx).Create(rows).Error
 			if err == nil {
 				break
 			}

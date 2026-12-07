@@ -93,7 +93,7 @@ func importedFileNode(tx *gorm.DB, parentID int64, name string, directory bool) 
 			}
 		}
 		file.Name = candidate
-		err := createFileRow(tx, file)
+		err := createFileRow(resource.ExpectUniqueViolation(tx), file)
 		if err == nil || !resource.UniqueViolation(err) {
 			return false, err
 		}

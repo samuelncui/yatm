@@ -1,8 +1,10 @@
 package library
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log"
 	"path"
 	"sort"
 	"sync"
@@ -11,6 +13,7 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 func TestImportArchivePositionSelectionExpandsDirectoriesInPages(t *testing.T) {
@@ -221,6 +224,30 @@ func TestImportArchivePositionSelectionMergesARepeatedAdmission(t *testing.T) {
 			require.EqualValues(t, 1, versions)
 		})
 	}
+}
+
+func TestRepeatedImportsLogNoRejectedName(t *testing.T) {
+	// A repeated admission and a repeated imported File resolve the names the unique index rejects;
+	// those rejections are their normal path and write nothing to the database logger.
+	ctx := context.Background()
+	db, lib := newTestLibrary(t)
+	media := createParityMedia(t, lib, entity.MediaKind_MEDIA_KIND_VOLUME, "repeated")
+	ids := recordParityCopies(t, db, media, parityCopy{"dir/report.txt", "saved"})
+	admit := func() {
+		_, err := lib.ImportArchivePositionSelection(ctx, []int64{ids["dir/report.txt"]}, nil)
+		require.NoError(t, err)
+		_, err = createImportedFile(db, "Unforged/Documents/first.txt")
+		require.NoError(t, err)
+	}
+	admit()
+	var before, after int64
+	require.NoError(t, db.Model(ModelFile).Count(&before).Error)
+	var logged bytes.Buffer
+	db.Logger = logger.New(log.New(&logged, "", 0), logger.Config{LogLevel: logger.Error})
+	admit()
+	require.Empty(t, logged.String())
+	require.NoError(t, db.Model(ModelFile).Count(&after).Error)
+	require.Equal(t, before, after, "the repeat reused every name")
 }
 
 func TestImportArchivePositionSelectionAddsDifferingContentAsAVersion(t *testing.T) {

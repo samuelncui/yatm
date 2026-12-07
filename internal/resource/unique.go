@@ -1,9 +1,13 @@
 package resource
 
 import (
+	"context"
 	"errors"
+	"time"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 const (
@@ -19,4 +23,21 @@ func UniqueViolation(err error) bool {
 		return mysqlErr.Number == mysqlDuplicateKey
 	}
 	return sqliteUniqueViolation(err)
+}
+
+// ExpectUniqueViolation returns a session of db for a write whose caller resolves a unique index
+// rejection instead of failing: the session does not log that rejection, which would otherwise be
+// reported as an error with the whole statement. Every other error is logged as before.
+func ExpectUniqueViolation(db *gorm.DB) *gorm.DB {
+	return db.Session(&gorm.Session{Logger: uniqueViolationSilencer{db.Logger}})
+}
+
+// uniqueViolationSilencer drops the trace of a statement a unique index rejected.
+type uniqueViolationSilencer struct{ logger.Interface }
+
+func (l uniqueViolationSilencer) Trace(ctx context.Context, begin time.Time, fc func() (string, int64), err error) {
+	if UniqueViolation(err) {
+		return
+	}
+	l.Interface.Trace(ctx, begin, fc, err)
 }
