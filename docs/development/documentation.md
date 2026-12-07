@@ -12,10 +12,10 @@ Every maintained fact has one owner. Other documents link to that owner instead 
 | Root `README.md` | Released product introduction, quick start and documentation entry points | Development status, architecture detail or repeated runbooks |
 | Root `CONTEXT.md` | Domain vocabulary and core domain invariants | Schemas, algorithms, task notes or UI layout |
 | Root `AGENTS.md` | Contributor rules, safety gates, repository layout and required verification | Product or architecture contracts |
-| Root `TODO.md` | Concise confirmed pending work with source Issue links | Detailed designs, implemented behavior or completed-work history |
+| Root `TODO.md` | Concise confirmed pending work with source Issue links or a link to the decided design it tracks | Detailed designs, implemented behavior or completed-work history |
 | `docs/README.md` | Developer entry, complete documentation index and the pre-stable compatibility policy | Daily-use instructions or documentation rules |
 | `docs/operations/index.md` | User entry for installation, configuration and operation | Architecture, contributor rules or test procedures |
-| `docs/architecture/` | Current implemented behavior, module interfaces, invariants and durable constraints | Proposals, implementation plans, acceptance transcripts or superseded behavior |
+| `docs/architecture/` | Current implemented behavior, module interfaces, invariants and durable constraints; decided designs not yet implemented, each in a marked section | Proposals, implementation plans, acceptance transcripts or superseded behavior |
 | `docs/operations/` | Packaged user guides: current setup, migration, configuration, use and maintenance | Domain definitions, architecture specifications, test procedures or measurement results |
 | `docs/development/` | Contributor procedures: documentation rules, code layout, checks, E2E, performance and the Demo | Release gates, user procedures or product contracts |
 | `docs/release/` | Maintainer release procedures: SOP, builds, package acceptance, the physical Tape gate and physical measurements | Contributor checks, user procedures or measurement research |
@@ -46,18 +46,26 @@ measurements, screenshots and host-specific reports belong in CI artifacts rathe
 2. Update the implementation, semantic tests, owning architecture document and affected operating
    guide together. Describe the final behavior in present tense; remove the replaced text instead of
    marking it historical, implemented or superseded.
-3. Keep unsettled implementation designs in a PR or Issue. Public studies may evaluate alternatives
+3. Record a design the developer decided before its implementation in the owning architecture
+   document, beside the behavior it changes, under its own heading whose first paragraph is
+   `**Decided, not implemented.**` followed by a link to [TODO](../../TODO.md); the TODO item that
+   tracks the work links to that heading. The section states the decided behavior, its constraints
+   and what it replaces; step-by-step plans stay in the Issue or pull request. Recording a decision
+   does not by itself authorize an API, entity or storage change. The implementation rewrites the
+   section as current behavior, removes the marker and the TODO item, and deletes the replaced text
+   in the same change.
+4. Keep unsettled implementation designs in a PR or Issue. Public studies may evaluate alternatives
    in `docs/research/`, with evidence, assumptions and remaining proof clearly identified. After
    implementation, update the current architecture and link to research for supporting evidence.
    Update or remove invalidated research conclusions instead of accumulating superseded studies.
-4. Keep implementation detail only when callers or maintainers must know it to use the module
+5. Keep implementation detail only when callers or maintainers must know it to use the module
    correctly. Function names, CSS placement, one measurement, one candidate checksum and step-by-step
    development history belong in code, tests or verification output.
-5. Keep repository documentation self-contained. Every repository-relative link or file reference
+6. Keep repository documentation self-contained. Every repository-relative link or file reference
    must resolve to a tracked file, or to a new file committed in the same change; external references
    use stable public URLs. Private notes, ignored artifacts and machine-local paths are never sources
    for repository documentation.
-6. Before delivery, run `make check` or at minimum `node dev/check-documents.mjs` and
+7. Before delivery, run `make check` or at minimum `node dev/check-documents.mjs` and
    `git diff --check`. The document check enforces the allowed tree, complete index, valid relative
    links and the absence of private/history references.
 

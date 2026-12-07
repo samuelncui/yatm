@@ -55,7 +55,7 @@ The release includes `yatm-cli` and an optional [agent Skill](docs/operations/in
 - [Developer Documentation](docs/README.md): architecture, interfaces, research, tests and contribution
   rules.
 
-Architecture and user documentation describe the current implementation and operating procedures; research records evidence and open questions. Published change history belongs to [GitHub Releases](https://github.com/samuelncui/yatm/releases); proposals and implementation plans live in Issues or pull requests until their durable result is incorporated into the current documentation.
+Architecture and user documentation describe the current implementation and operating procedures, and architecture documentation also records decided designs in marked sections until they are implemented; research records evidence and open questions. Published change history belongs to [GitHub Releases](https://github.com/samuelncui/yatm/releases); unsettled proposals and implementation plans live in Issues or pull requests.
 
 ## Thanks
 
