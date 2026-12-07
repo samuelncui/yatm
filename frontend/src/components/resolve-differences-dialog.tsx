@@ -74,8 +74,11 @@ export const ResolveDifferencesDialog = ({
   const [vanished, setVanished] = useState(ScanVanishedChoice.UNSPECIFIED);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  // Which kinds have pending copies; null until both probes have answered.
+  // Which kinds have pending copies; null until both probes have answered. Their failure is apart from the listing's,
+  // which every page load clears.
   const [present, setPresent] = useState<{ changed: boolean; vanished: boolean } | null>(null);
+  const [probeError, setProbeError] = useState("");
+  const [probeAttempt, setProbeAttempt] = useState(0);
   const request = useRef(0);
   const load = useCallback(
     async (afterPath?: string) => {
@@ -101,11 +104,11 @@ export const ResolveDifferencesDialog = ({
       mediaCli.listPositions({ id: mediaID, directory: "", health: [kind], limit: 1n }).response.then((reply) => reply.positions.length > 0);
     Promise.all([probe(PositionHealth.PENDING_CHANGED), probe(PositionHealth.PENDING_VANISHED)])
       .then(([changed, vanished]) => current && setPresent({ changed, vanished }))
-      .catch((failure: unknown) => current && setLoadError(errorMessage(failure, t`Could not load the pending differences`)));
+      .catch((failure: unknown) => current && setProbeError(errorMessage(failure, t`Could not load the pending differences`)));
     return () => {
       current = false;
     };
-  }, [mediaID]);
+  }, [mediaID, probeAttempt]);
   useEffect(() => {
     void load();
     return () => {
@@ -113,6 +116,14 @@ export const ResolveDifferencesDialog = ({
     };
   }, [load]);
 
+  // A retry repeats what failed: the probes, without whose answer no choice can be offered, and the listing page.
+  const retry = () => {
+    if (probeError) {
+      setProbeError("");
+      setProbeAttempt((attempt) => attempt + 1);
+    }
+    if (loadError) void load(positions.at(-1)?.path);
+  };
   // A kind without pending copies shows no group and is sent unchosen.
   const showChanged = !!present?.changed;
   const showVanished = !!present?.vanished;
@@ -155,9 +166,9 @@ export const ResolveDifferencesDialog = ({
       <DialogTitle>{t`${mediaName} · Resolve differences`}</DialogTitle>
       <DialogContent>
         {error && <Feedback severity="error">{error}</Feedback>}
-        {loadError && (
-          <Feedback severity="error" action={<Button onClick={() => void load(positions.at(-1)?.path)}>{t`Try again`}</Button>}>
-            {loadError}
+        {(loadError || probeError) && (
+          <Feedback severity="error" action={<Button onClick={retry}>{t`Try again`}</Button>}>
+            {loadError || probeError}
           </Feedback>
         )}
         <List dense disablePadding aria-label={t`Pending differences`} sx={{ maxHeight: 240, overflow: "auto" }}>

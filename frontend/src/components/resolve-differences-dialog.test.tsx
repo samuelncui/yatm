@@ -94,6 +94,54 @@ it("shows a load failure and retries it", async () => {
   expect(screen.queryByText("Listing unavailable")).not.toBeInTheDocument();
 });
 
+it("asks again which kinds are pending when Try again follows a failed probe", async () => {
+  serve([changedCopy]);
+  const answer = listPositions.getMockImplementation()!;
+  listPositions.mockImplementation((request: { health: PositionHealth[]; limit: bigint }) =>
+    request.limit === 1n ? { response: Promise.reject(new Error("Probe unavailable")) } : answer(request),
+  );
+  open();
+  expect(await screen.findByText("Probe unavailable")).toBeInTheDocument();
+  expect(await screen.findByText("a.txt")).toBeInTheDocument();
+  expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
+  listPositions.mockImplementation(answer);
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("radiogroup", { name: "Changed content" })).toBeInTheDocument();
+  expect(screen.queryByText("Probe unavailable")).not.toBeInTheDocument();
+  // The copies already listed stay listed once.
+  expect(screen.getAllByText("a.txt")).toHaveLength(1);
+  await userEvent.click(screen.getByRole("radio", { name: "These are my own edits: take the current content" }));
+  expect(screen.getByRole("button", { name: "Resolve" })).toBeEnabled();
+});
+
+it("keeps a failed probe's error and retry when more copies are loaded, and retries only the probes", async () => {
+  const copies = ["a", "b", "c"].map((path, index) => Position.create({ id: BigInt(index + 1), path, health: PositionHealth.PENDING_CHANGED }));
+  serve(copies, 2);
+  const answer = listPositions.getMockImplementation()!;
+  listPositions.mockImplementation((request: { health: PositionHealth[]; limit: bigint }) =>
+    request.limit === 1n ? { response: Promise.reject(new Error("Probe unavailable")) } : answer(request),
+  );
+  const listings = () => listPositions.mock.calls.filter(([request]) => request.limit === 100n).length;
+  open();
+  expect(await screen.findByText("Probe unavailable")).toBeInTheDocument();
+  const list = await screen.findByRole("list", { name: "Pending differences" });
+  await within(list).findByText("b");
+  await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+  await within(list).findByText("c");
+  // The listing says nothing about which kinds are pending, so the failure and its retry stay.
+  expect(screen.getByText("Probe unavailable")).toBeInTheDocument();
+  expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
+
+  listPositions.mockImplementation(answer);
+  const before = listings();
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("radiogroup", { name: "Changed content" })).toBeInTheDocument();
+  expect(screen.queryByText("Probe unavailable")).not.toBeInTheDocument();
+  // The listing had not failed, so it is not read again.
+  expect(listings()).toBe(before);
+  expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+});
+
 it("ignores a listing that answers after the dialog closed", async () => {
   let finish!: (value: unknown) => void;
   listPositions.mockImplementation(({ limit }: { limit: bigint }) =>

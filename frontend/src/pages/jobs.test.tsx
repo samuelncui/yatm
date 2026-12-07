@@ -248,7 +248,8 @@ describe("JobsBrowser", () => {
     await act(async () => vi.advanceTimersByTimeAsync(2000));
     expect(screen.getByText(/This job no longer exists/)).toBeInTheDocument();
     expect(screen.queryByTestId("job-card")).not.toBeInTheDocument();
-    expect(screen.queryByText("Loading your job…")).not.toBeInTheDocument();
+    // The failure replaces the loading indicator.
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
   });
 
   it("reads a settled focused Job once instead of polling it", async () => {

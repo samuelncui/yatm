@@ -40,7 +40,7 @@ msgid "{count, plural, one {# item added to the Restore list.} other {# items ad
 msgstr "{count, plural, other {已将 # 个项目添加到恢复列表。}}"
 
 msgid "{count, plural, one {Resolved # pending difference} other {Resolved # pending differences}}"
-msgstr "{count, plural, other {已处理 # 项差异}}"
+msgstr "{count, plural, other {已处理 # 项待处理的差异}}"
 
 msgid "{counter} Bytes"
 msgstr "{counter}字节"
@@ -202,6 +202,9 @@ msgstr "{unlinked} 个未关联"
 
 msgid "{unprocessedCount} not processed"
 msgstr "{unprocessedCount} 个未处理"
+
+msgid "{unread, plural, one {# recorded copy it did not reach keeps its record.} other {# recorded copies it did not reach keep their records.}}"
+msgstr "{unread, plural, other {有 # 个读取没有到达的已记录副本保持其记录不变。}}"
 
 msgid "{unread, plural, one {The read did not reach every file; # recorded copy keeps its record.} other {The read did not reach every file; # recorded copies keep their records.}}"
 msgstr "{unread, plural, other {读取没有到达所有文件；有 # 个已记录的副本保持其记录不变。}}"
@@ -400,7 +403,7 @@ msgid "Allowed directories"
 msgstr "允许的目录"
 
 msgid "Already adding to Library…"
-msgstr "正在添加到资料库…"
+msgstr "已有一项添加到资料库的操作正在进行…"
 
 msgid "already set"
 msgstr "已设置"
@@ -2536,9 +2539,6 @@ msgstr "无法打开介质文件夹"
 msgctxt "file action"
 msgid "Open selection"
 msgstr "打开所选项"
-
-msgid "Operation canceled"
-msgstr "操作已取消"
 
 msgid "Operation did not complete"
 msgstr "操作未完成"

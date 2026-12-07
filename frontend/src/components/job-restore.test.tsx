@@ -96,7 +96,7 @@ describe("RestoreCard", () => {
       await screen.findByText("TST875: pending");
       expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
       expect(screen.queryByRole("button", { name: "Choose archive storage to read" })).not.toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: "Delete Job" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
     },
   );
 

@@ -245,7 +245,7 @@ it("uses shared Settings loading feedback, retains rows on refresh and immediate
   });
   const { router } = show("/settings/locations");
   expect(screen.getByRole("progressbar", { name: "Loading settings" })).toBeVisible();
-  expect(screen.queryByText("Add an original directory or a restore destination.")).not.toBeInTheDocument();
+  expect(screen.queryByText("No locations.")).not.toBeInTheDocument();
   await act(async () => resolve({ locations: [source], hasMore: false }));
   expect(screen.getByRole("link", { name: "Photos" })).toBeVisible();
   expect(screen.queryByRole("progressbar", { name: "Loading settings" })).not.toBeInTheDocument();
@@ -267,11 +267,17 @@ it("uses shared Settings loading feedback, retains rows on refresh and immediate
 });
 
 it("keeps an initial catalog failure distinct from empty Settings", async () => {
-  list.mockImplementationOnce(() => ({ response: Promise.reject(new Error("Catalog unavailable")) }));
+  list
+    .mockImplementationOnce(() => ({ response: Promise.reject(new Error("Catalog unavailable")) }))
+    .mockReturnValueOnce(call({ locations: [], hasMore: false }));
   show("/settings/locations");
   await screen.findByText("Catalog unavailable");
-  expect(screen.queryByText("Add an original directory or a restore destination.")).not.toBeInTheDocument();
+  expect(screen.queryByText("No locations.")).not.toBeInTheDocument();
   expect(screen.queryByRole("progressbar", { name: "Loading settings" })).not.toBeInTheDocument();
+  // Only a catalog that was read and holds nothing says so.
+  await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(await screen.findByText("No locations.")).toBeVisible();
+  expect(screen.queryByText("Catalog unavailable")).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
   expect(await screen.findByRole("link", { name: "Photos" })).toBeVisible();
 });

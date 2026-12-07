@@ -381,7 +381,8 @@ export const IdenticalFiles = () => {
         await call;
       } catch (failure) {
         streamError = failure;
-        failures.push(errorMessage(failure, t`Operation canceled`));
+        // Nothing cancels an accepted operation; a failure without a message of its own is only a failure.
+        failures.push(errorMessage(failure, t`File operation failed`));
       }
       if (staleGroup(streamError)) throw streamError;
       if (!summary?.completed) failures.push(t`Operation ended without a final result`);

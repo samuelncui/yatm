@@ -89,8 +89,12 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
   const location = useLocation();
   const [params] = useSearchParams();
   const { entries, revision, setEntries, versionPolicy, setVersionPolicy, merge, submitted } = useSelections(kind);
-  const consentKey = JSON.stringify([entries.map((entry) => entry.key), versionPolicy, revision]);
-  const [skipConsent, setSkipConsent] = useState(initial?.kind === "restore" && initial.request.spec?.skipUnmatchedVersions ? consentKey : "");
+  // Consent to skip unmatched items belongs to the version policy: a policy change withdraws it, and adding entries keeps it.
+  const [skipUnmatchedVersions, setSkipUnmatchedVersions] = useState(initial?.kind === "restore" && !!initial.request.spec?.skipUnmatchedVersions);
+  const changePolicy = (update: (current: RestorePolicy) => RestorePolicy) => {
+    setSkipUnmatchedVersions(false);
+    setVersionPolicy(update);
+  };
   const cutoff = restoreCutoff(versionPolicy);
   const validPolicy = kind !== "restore" || versionPolicy.mode === "latest" || cutoff !== undefined;
   const [busy, setBusy] = useState(false);
@@ -225,7 +229,6 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
     }
     if ([ChonkyActions.OpenFiles.id, ChonkyActions.ChangeSelection.id, RefreshListAction.id].includes(data.id)) browser.browserProps.onFileAction(data);
   };
-  const skipUnmatchedVersions = skipConsent === consentKey;
   const create = async () => {
     if (submitting.current || !canCreate) return;
     submitting.current = true;
@@ -344,7 +347,7 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
                   label={t`Versions`}
                   value={versionPolicy.mode}
                   disabled={busy}
-                  onChange={(event) => setVersionPolicy((current) => ({ ...current, mode: event.target.value as RestorePolicy["mode"], cutoff: undefined }))}
+                  onChange={(event) => changePolicy((current) => ({ ...current, mode: event.target.value as RestorePolicy["mode"], cutoff: undefined }))}
                 >
                   <MenuItem value="latest">{t`Latest saved version`}</MenuItem>
                   <MenuItem value="before">{t`Latest archive at or before…`}</MenuItem>
@@ -354,7 +357,7 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
                     <RestoreTimePicker
                       value={versionPolicy.date}
                       disabled={busy}
-                      onChange={(date) => setVersionPolicy((current) => ({ ...current, date, cutoff: undefined }))}
+                      onChange={(date) => changePolicy((current) => ({ ...current, date, cutoff: undefined }))}
                       error={!validPolicy}
                     />
                   </Suspense>
@@ -371,7 +374,7 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
                     <Checkbox
                       checked={skipUnmatchedVersions}
                       disabled={busy || cutoff === undefined}
-                      onChange={(_, checked) => setSkipConsent(checked ? consentKey : "")}
+                      onChange={(_, checked) => setSkipUnmatchedVersions(checked)}
                     />
                   }
                   label={t`Skip items with no version matching this policy`}

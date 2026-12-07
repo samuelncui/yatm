@@ -21,12 +21,12 @@ export const ScanCard = ({ job }: { job: Job }) => {
   const rows = useMemo(() => scanExtraRows(scan), [scan]);
   const resultView = useMemo(() => scanResultView(), []);
   const running = isJobRunning(job);
-  const isMediaScan = scan.mediaKind !== MediaKind.UNSPECIFIED;
   const mediaName = job.targetName || scan.mediaIdentity;
-  // On a Volume, a changed copy that is not likely damage, and a vanished one, keep their records pending a decision.
   const stopped = job.status === JobStatus.FAILED && scan.incomplete;
-  // A Media Scan's result is applied when it completes, and when a read that stopped early recorded what it read.
-  const applied = isMediaScan && (job.status === JobStatus.COMPLETED || stopped);
+  // A Media Scan's result is applied when it completes, and when a read that stopped early recorded what it read. A read
+  // that stopped before it read a file of a medium without a Library record creates none, so nothing was recorded.
+  const applied = scan.mediaId > 0n && (job.status === JobStatus.COMPLETED || stopped);
+  // On a Volume, a changed copy that is not likely damage, and a vanished one, keep their records pending a decision.
   const pending = applied && scan.mediaKind === MediaKind.VOLUME ? Number(scan.changedCount - scan.damagedCount + scan.removedCount) : 0;
   const unread = Number(scan.unreadCount);
   return (
@@ -38,20 +38,31 @@ export const ScanCard = ({ job }: { job: Job }) => {
       extras={
         <>
           {error && <Feedback severity="error">{error}</Feedback>}
-          {!isMediaScan && scan.incomplete && <Feedback severity="warning">{t`The read did not reach every file.`}</Feedback>}
           {applied && (
             <Feedback severity={stopped ? "warning" : "info"}>
-              {stopped
-                ? t`The read stopped before reaching every file. What it read was recorded to the Media ${mediaName}.`
-                : t`The result was recorded to the Media ${mediaName}.`}
-              {scan.incomplete &&
-                " " +
-                  (unread > 0
-                    ? plural(unread, {
-                        one: "The read did not reach every file; # recorded copy keeps its record.",
-                        other: "The read did not reach every file; # recorded copies keep their records.",
-                      })
-                    : t`The read did not reach every file.`)}
+              {stopped ? (
+                <>
+                  {t`The read stopped before reaching every file. What it read was recorded to the Media ${mediaName}.`}
+                  {unread > 0 &&
+                    " " +
+                      plural(unread, {
+                        one: "# recorded copy it did not reach keeps its record.",
+                        other: "# recorded copies it did not reach keep their records.",
+                      })}
+                </>
+              ) : (
+                <>
+                  {t`The result was recorded to the Media ${mediaName}.`}
+                  {scan.incomplete &&
+                    " " +
+                      (unread > 0
+                        ? plural(unread, {
+                            one: "The read did not reach every file; # recorded copy keeps its record.",
+                            other: "The read did not reach every file; # recorded copies keep their records.",
+                          })
+                        : t`The read did not reach every file.`)}
+                </>
+              )}
               {pending > 0 &&
                 " " +
                   plural(pending, {
@@ -128,16 +139,16 @@ const changeLabels: Record<ScanChange, MessageDescriptor> = {
 const scanEntryLabel = (entry: ScanEntry) => {
   const previewError = entry.previewError;
   const notRead = entry.change === ScanChange.UNSPECIFIED && entry.finding === ScanFinding.NOT_CHECKED;
-  // A passed check, or no check on a newly added entry, is the normal outcome and goes unsaid.
-  const normal = entry.finding === ScanFinding.MATCH || (entry.finding === ScanFinding.NOT_CHECKED && entry.change === ScanChange.ADDED && !entry.detail);
-  // An entry that is not new and was not checked says so, so a trusted-by-cache copy differs from a verified one.
-  const unchecked = entry.finding === ScanFinding.NOT_CHECKED && entry.change !== ScanChange.ADDED && entry.change !== ScanChange.UNSPECIFIED;
+  // A passed check is the normal outcome and goes unsaid, and so does no check, the default of every entry. Only a Media Scan's
+  // recorded copy that is unchanged or moved by its signature cache entry alone says it was not checked, so a trusted-by-cache
+  // copy differs from a verified one.
+  const unchecked =
+    entry.positionId > 0n && entry.finding === ScanFinding.NOT_CHECKED && (entry.change === ScanChange.UNCHANGED || entry.change === ScanChange.MOVED);
+  const unsaid = entry.finding === ScanFinding.UNSPECIFIED || entry.finding === ScanFinding.NOT_CHECKED || entry.finding === ScanFinding.MATCH;
   return [
     notRead ? t`Not read` : "",
     entry.change !== ScanChange.UNSPECIFIED ? i18n._(changeLabels[entry.change]) : "",
-    unchecked || (entry.finding !== ScanFinding.NOT_CHECKED && entry.finding !== ScanFinding.UNSPECIFIED && !normal)
-      ? i18n._(findingLabels[entry.finding])
-      : "",
+    unchecked || !unsaid ? i18n._(findingLabels[entry.finding]) : "",
     entry.preview === ScanPreviewOutcome.FAILED ? t`Preview failed: ${previewError}` : "",
     entry.preview === ScanPreviewOutcome.SKIPPED ? t`Preview skipped` : "",
     entry.detail,

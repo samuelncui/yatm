@@ -180,6 +180,7 @@ const LogConsole = ({ jobId, active }: { jobId: bigint; active: boolean }) => {
   const pending = useRef(false);
   const inFlight = useRef<LogRead | null>(null);
   const olderSkipped = useRef(false);
+  const newerSkipped = useRef(false);
 
   useEffect(() => {
     const timer = setTimeout(() => setQuery(queryInput), 300);
@@ -191,6 +192,7 @@ const LogConsole = ({ jobId, active }: { jobId: bigint; active: boolean }) => {
       if (pending.current) return;
       pending.current = true;
       if (direction === JobLogDirection.OLDER) olderSkipped.current = false;
+      if (direction === JobLogDirection.NEWER) newerSkipped.current = false;
       setStoppedRead(null);
       setLoading(true);
       setError("");
@@ -262,6 +264,12 @@ const LogConsole = ({ jobId, active }: { jobId: bigint; active: boolean }) => {
       void load(JobLogDirection.OLDER, page.beforeCursor);
   }, [atTop, error, load, loading, page.beforeCursor, page.hasOlder, page.loaded, stoppedRead]);
 
+  // endReached fires once per bottom position too, and a finished Job does not poll, so a skipped newer load is retried the same way.
+  useEffect(() => {
+    if (atBottom && newerSkipped.current && !loading && !error && !stoppedRead && page.loaded && page.hasNewer)
+      void load(JobLogDirection.NEWER, page.afterCursor);
+  }, [atBottom, error, load, loading, page.afterCursor, page.hasNewer, page.loaded, stoppedRead]);
+
   const older = () => {
     if (!page.loaded || !page.hasOlder) return;
     if (stoppedRead || pending.current) {
@@ -271,7 +279,12 @@ const LogConsole = ({ jobId, active }: { jobId: bigint; active: boolean }) => {
     void load(JobLogDirection.OLDER, page.beforeCursor);
   };
   const newer = () => {
-    if (page.loaded && page.hasNewer && !stoppedRead) void load(JobLogDirection.NEWER, page.afterCursor);
+    if (!page.loaded || !page.hasNewer) return;
+    if (stoppedRead || pending.current) {
+      newerSkipped.current = true;
+      return;
+    }
+    void load(JobLogDirection.NEWER, page.afterCursor);
   };
   const stopSearch = () => {
     generation.current++;

@@ -196,6 +196,7 @@ describe("Media Scan", () => {
       call({
         progress: Progress.create({ totalKnown: true }),
         mediaKind: MediaKind.VOLUME,
+        mediaId: 5n,
         mediaIdentity: "uuid-1",
         changedCount: 3n,
         damagedCount: 1n,
@@ -209,10 +210,20 @@ describe("Media Scan", () => {
   });
   it("counts pending differences of a Volume read that stopped early", async () => {
     getProgress.mockReturnValue(
-      call({ progress: Progress.create({ totalKnown: true }), incomplete: true, mediaKind: MediaKind.VOLUME, mediaIdentity: "uuid-1", removedCount: 1n }),
+      call({
+        progress: Progress.create({ totalKnown: true }),
+        incomplete: true,
+        mediaKind: MediaKind.VOLUME,
+        mediaId: 5n,
+        mediaIdentity: "uuid-1",
+        removedCount: 1n,
+      }),
     );
     render(<ScanCard job={Job.create({ id: 39n, kind: JobKind.SCAN, status: JobStatus.FAILED })} />);
-    expect(await screen.findByText(/The read stopped before reaching every file/)).toHaveTextContent(/1 copy differs from its record.*Resolve differences…/);
+    const notice = await screen.findByText(/The read stopped before reaching every file/);
+    expect(notice).toHaveTextContent(/1 copy differs from its record.*Resolve differences…/);
+    // A stopped read says once that it did not reach every file.
+    expect(notice).not.toHaveTextContent("did not reach");
   });
   it("says nothing was recorded by a failed Media Scan without incomplete", async () => {
     getProgress.mockReturnValue(call({ progress: Progress.create({ totalKnown: true }), mediaKind: MediaKind.TAPE, mediaIdentity: "ABC001" }));
@@ -220,6 +231,43 @@ describe("Media Scan", () => {
     await screen.findByText("Added");
     expect(screen.queryByText(/recorded to the Media/)).not.toBeInTheDocument();
     expect(screen.queryByText(/read stopped/)).not.toBeInTheDocument();
+  });
+
+  it("claims no recording when a stopped read left the medium without a Library record", async () => {
+    getProgress.mockReturnValue(
+      call({ progress: Progress.create({ totalKnown: true }), incomplete: true, unreadableCount: 1n, mediaKind: MediaKind.TAPE, mediaIdentity: "NEW001" }),
+    );
+    render(<ScanCard job={Job.create({ id: 40n, kind: JobKind.SCAN, status: JobStatus.FAILED, error: "device error" })} />);
+    await screen.findByText("Unreadable");
+    expect(screen.queryByText(/recorded to the Media|read stopped/)).not.toBeInTheDocument();
+  });
+
+  it("says Not checked only for a Media Scan copy known from its signature cache entry", async () => {
+    listEntries.mockReturnValue(
+      call({
+        entries: [
+          // A Location or Library Scan checks no copy, so its rows state only the change.
+          ScanEntry.create({ id: 1n, locationId: 2n, path: "same.txt", change: ScanChange.UNCHANGED, finding: ScanFinding.NOT_CHECKED }),
+          ScanEntry.create({ id: 2n, locationId: 2n, path: "edited.txt", change: ScanChange.CHANGED, finding: ScanFinding.NOT_CHECKED }),
+          ScanEntry.create({ id: 3n, locationId: 2n, path: "deleted.txt", change: ScanChange.REMOVED, finding: ScanFinding.NOT_CHECKED }),
+          // A Media Scan's recorded copies: gone, and unchanged or moved by a cache entry the read trusted.
+          ScanEntry.create({ id: 4n, path: "gone.bin", change: ScanChange.REMOVED, finding: ScanFinding.NOT_CHECKED, positionId: 8n }),
+          ScanEntry.create({ id: 5n, path: "cached.bin", change: ScanChange.UNCHANGED, finding: ScanFinding.NOT_CHECKED, positionId: 9n }),
+          ScanEntry.create({ id: 6n, path: "renamed.bin", change: ScanChange.MOVED, finding: ScanFinding.NOT_CHECKED, positionId: 10n }),
+        ],
+        hasMore: false,
+        totalEntryCount: 6n,
+      }),
+    );
+    render(<ScanCard job={Job.create({ id: 41n, kind: JobKind.SCAN, status: JobStatus.COMPLETED })} />);
+    await userEvent.click(screen.getByRole("button", { name: "Results" }));
+    expect(await screen.findByText("same.txt")).toBeInTheDocument();
+    expect(screen.getByText("unchanged")).toBeInTheDocument();
+    expect(screen.getByText("changed")).toBeInTheDocument();
+    expect(screen.getAllByText("removed")).toHaveLength(2);
+    expect(screen.getByText("unchanged · Not checked")).toBeInTheDocument();
+    expect(screen.getByText("moved · Not checked")).toBeInTheDocument();
+    expect(screen.getAllByText(/Not checked/)).toHaveLength(2);
   });
 
   it("reports unhealthy observations and each kind of change without implying a repair", async () => {
@@ -241,7 +289,7 @@ describe("Media Scan", () => {
           ScanEntry.create({ id: 3n, path: "moved.jpg", change: ScanChange.MOVED, finding: ScanFinding.MATCH }),
           ScanEntry.create({ id: 4n, path: "touched.jpg", change: ScanChange.UNCHANGED, finding: ScanFinding.MATCH }),
           ScanEntry.create({ id: 5n, path: "other.jpg", finding: ScanFinding.UNVERIFIABLE }),
-          ScanEntry.create({ id: 6n, path: "trusted.jpg", change: ScanChange.UNCHANGED, finding: ScanFinding.NOT_CHECKED }),
+          ScanEntry.create({ id: 6n, path: "trusted.jpg", change: ScanChange.UNCHANGED, finding: ScanFinding.NOT_CHECKED, positionId: 6n }),
         ],
         hasMore: false,
         totalEntryCount: 6n,
@@ -262,8 +310,18 @@ describe("Media Scan", () => {
     expect(screen.getByText("unchanged · Not checked")).toBeInTheDocument();
     expect(screen.getByText("Content not compared", { selector: "p" })).toBeInTheDocument();
   });
-  it("tells that the read stopped early and labels the entries it did not reach", async () => {
-    getProgress.mockReturnValue(call({ progress: Progress.create({ totalKnown: true }), incomplete: true, unreadCount: 2n, unreadableCount: 1n }));
+  it("tells how many recorded copies a completed Media Scan did not reach and labels the entries it did not read", async () => {
+    getProgress.mockReturnValue(
+      call({
+        progress: Progress.create({ totalKnown: true }),
+        incomplete: true,
+        unreadCount: 2n,
+        unreadableCount: 1n,
+        mediaKind: MediaKind.TAPE,
+        mediaId: 4n,
+        mediaIdentity: "ABC001",
+      }),
+    );
     listEntries.mockReturnValue(
       call({
         entries: [
@@ -276,7 +334,9 @@ describe("Media Scan", () => {
       }),
     );
     render(<ScanCard job={Job.create({ id: 35n, kind: JobKind.SCAN, status: JobStatus.COMPLETED })} />);
-    expect(await screen.findByText("The read did not reach every file.")).toBeInTheDocument();
+    expect(
+      await screen.findByText("The result was recorded to the Media ABC001. The read did not reach every file; 2 recorded copies keep their records."),
+    ).toBeInTheDocument();
     expect(screen.getByText("Unreadable", { selector: "span, p" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Results" }));
     await screen.findByText("unreached.bin");
@@ -286,15 +346,27 @@ describe("Media Scan", () => {
   });
   it("tells that a stopped Media Scan recorded what it read and keeps the unreached copies' records", async () => {
     getProgress.mockReturnValue(
-      call({ progress: Progress.create({ totalKnown: true }), incomplete: true, unreadCount: 1n, mediaKind: MediaKind.TAPE, mediaIdentity: "ABC001" }),
+      call({
+        progress: Progress.create({ totalKnown: true }),
+        incomplete: true,
+        unreadCount: 1n,
+        mediaKind: MediaKind.TAPE,
+        mediaId: 4n,
+        mediaIdentity: "ABC001",
+      }),
     );
     render(<ScanCard job={Job.create({ id: 37n, kind: JobKind.SCAN, status: JobStatus.FAILED, error: "device error" })} />);
-    const notice = await screen.findByText(/The read stopped before reaching every file/);
-    expect(notice).toHaveTextContent("What it read was recorded to the Media ABC001. The read did not reach every file; 1 recorded copy keeps its record.");
+    expect(
+      await screen.findByText(
+        "The read stopped before reaching every file. What it read was recorded to the Media ABC001. 1 recorded copy it did not reach keeps its record.",
+      ),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/The result was recorded/)).not.toBeInTheDocument();
   });
   it("tells that a listing which skipped an entry is incomplete even with no recorded copy unread", async () => {
-    getProgress.mockReturnValue(call({ progress: Progress.create({ totalKnown: true }), incomplete: true, unreadCount: 0n, mediaKind: MediaKind.VOLUME }));
+    getProgress.mockReturnValue(
+      call({ progress: Progress.create({ totalKnown: true }), incomplete: true, unreadCount: 0n, mediaKind: MediaKind.VOLUME, mediaId: 5n }),
+    );
     listEntries.mockReturnValue(
       call({
         entries: [

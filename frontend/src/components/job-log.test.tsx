@@ -373,6 +373,29 @@ it("keeps older lines reachable when the top was reached while another read was 
   expect(screen.getByText(/earlier/)).toBeInTheDocument();
 });
 
+it("keeps newer lines reachable when the bottom was reached while another read was pending", async () => {
+  let resolveOlder!: (reply: ListJobLogLinesResponse) => void;
+  const middle = line(5000n, "level=info msg=middle");
+  listLogLines
+    .mockReturnValueOnce(result(page([middle], 5000n, middle.endOffset, true, true)))
+    .mockReturnValueOnce({ response: new Promise<ListJobLogLinesResponse>((resolve) => (resolveOlder = resolve)) })
+    .mockReturnValueOnce(result(page([line(middle.endOffset, "level=info msg=later")], middle.endOffset, 6000n)));
+  open();
+  expect(await screen.findByText(/middle/)).toBeInTheDocument();
+
+  act(() => virtuoso.current?.startReached?.());
+  expect(listLogLines).toHaveBeenCalledTimes(2);
+  // A finished Job does not poll, so only this retry brings the skipped newer page.
+  act(() => virtuoso.current?.endReached?.());
+  expect(listLogLines).toHaveBeenCalledTimes(2);
+
+  await act(async () => resolveOlder(page([], 5000n, middle.endOffset)));
+  expect(listLogLines).toHaveBeenNthCalledWith(3, { id: 7n, direction: JobLogDirection.NEWER, cursor: middle.endOffset, level: "", query: "" });
+  expect(await screen.findByText(/later/)).toBeInTheDocument();
+  await act(async () => {});
+  expect(listLogLines).toHaveBeenCalledTimes(3);
+});
+
 it("does not chain another older load while the top position persists after a load", async () => {
   const tail = line(5000n, "level=info msg=tail");
   listLogLines

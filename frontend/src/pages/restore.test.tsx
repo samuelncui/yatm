@@ -305,6 +305,7 @@ describe("Version Restore selection", () => {
     );
   });
   it("enables Create without any estimate and carries the skip consent only with a cutoff", async () => {
+    browserFiles.current = [{ id: "1", libraryFileID: 1n, name: "Trips", isDir: true }];
     await show();
     await target();
     expect(screen.getByRole("button", { name: "Prepare restore" })).toBeEnabled();
@@ -315,10 +316,25 @@ describe("Version Restore selection", () => {
     expect(skip).toBeEnabled();
     await userEvent.click(skip);
     expect(skip).toBeChecked();
-    // A changed policy withdraws the consent.
+    // A changed policy withdraws the consent, and returning to the same policy does not give it back.
+    await userEvent.click(screen.getByRole("combobox", { name: "Versions" }));
+    await userEvent.click(screen.getByRole("option", { name: "Latest saved version" }));
+    expect(skip).not.toBeChecked();
+    await userEvent.click(screen.getByRole("combobox", { name: "Versions" }));
+    await userEvent.click(screen.getByRole("option", { name: "Latest archive at or before…" }));
+    await screen.findByRole("group", { name: "Restore time" });
+    expect(skip).toBeEnabled();
+    expect(skip).not.toBeChecked();
+    await userEvent.click(skip);
     await before("2026-09-02T12:00");
     expect(skip).not.toBeChecked();
     await userEvent.click(skip);
+    // The consent is for the policy: closing the dialog and adding to the list keeps it.
+    await userEvent.click(within(screen.getByRole("dialog", { name: "Restore" })).getByRole("button", { name: "Cancel" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Add Trips" }));
+    await screen.findByText("Selected · 2");
+    await userEvent.click(screen.getByRole("button", { name: "Restore…" }));
+    expect(skip).toBeChecked();
     await userEvent.click(screen.getByRole("button", { name: /^Advanced/ }));
     await userEvent.click(screen.getByRole("checkbox", { name: "Allow damaged copies" }));
     expect(screen.getByText(/Complete damaged output may be retained/)).toBeVisible();

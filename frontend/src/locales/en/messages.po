@@ -203,6 +203,9 @@ msgstr "{unlinked} not linked"
 msgid "{unprocessedCount} not processed"
 msgstr "{unprocessedCount} not processed"
 
+msgid "{unread, plural, one {# recorded copy it did not reach keeps its record.} other {# recorded copies it did not reach keep their records.}}"
+msgstr "{unread, plural, one {# recorded copy it did not reach keeps its record.} other {# recorded copies it did not reach keep their records.}}"
+
 msgid "{unread, plural, one {The read did not reach every file; # recorded copy keeps its record.} other {The read did not reach every file; # recorded copies keep their records.}}"
 msgstr "{unread, plural, one {The read did not reach every file; # recorded copy keeps its record.} other {The read did not reach every file; # recorded copies keep their records.}}"
 
@@ -2536,9 +2539,6 @@ msgstr "Open Media folder failed"
 msgctxt "file action"
 msgid "Open selection"
 msgstr "Open selection"
-
-msgid "Operation canceled"
-msgstr "Operation canceled"
 
 msgid "Operation did not complete"
 msgstr "Operation did not complete"

@@ -141,7 +141,7 @@ it("renders ns Media dates and distinguishes an optional epoch write from an abs
   expect(screen.queryByText(/Created/)).not.toBeInTheDocument();
   expect(screen.getByText(new RegExp(`last written ${contentTime(0n)}$`))).toBeInTheDocument();
   view.rerender(<MediaInspectResult reply={InspectMediaResponse.create({ media })} loading={false} />);
-  expect(screen.queryByText(/Last written/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/last written/)).not.toBeInTheDocument();
 });
 
 it("preserves zero sentinels for unrecorded Position times", () => {
