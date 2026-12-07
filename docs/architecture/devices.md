@@ -66,7 +66,8 @@ They are transient diagnostics, not a per-file fit guarantee or persisted FORMAT
 Encryption limits expose public algorithm names, device-local indexes and key sizes, plus optional
 current mode, scope, parameter-control and key-instance observations. Indexes are resolved on each
 reader and are not FORMAT preferences. Encryption setup belongs to the configured Tape script;
-these observations do not add native key management. A key counter is not evidence that a key is present or correct;
+these observations do not add native key management. A key counter is not evidence that a key is present or correct,
+and an unknown or absent algorithm is not evidence of plaintext;
 neither keys nor key-associated data enter inspection responses.
 Geometry limits expose the reported all-wrap command form and source, with count only after an
 interpretable response. Command-form support is not proof of full coverage. Software ordering

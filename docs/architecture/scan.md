@@ -61,7 +61,7 @@ the configured `scripts.tape.info` adapter reports, a Disc by the filesystem UUI
 by the filesystem UUID the configured `scripts.volume.info` script reports for its Hard disk. The identity alone selects the Library record, the only record the Scan reads
 before its read. A medium that reports no identity, such as a Disc without a filesystem UUID, cannot be identified; a disc whose label, or a
 Volume whose reported profile, differs from the record of its UUID is still that record's medium,
-which keeps its recorded profile. The Scan also records the capacity of the medium it read in the identified Media: a Volume's is the size of its mounted filesystem, a Tape's and a Disc's what identification reported; the record applying the Scan creates takes it. A Tape without a record is read with the values the user gives
+which keeps its recorded profile, and a Tape is read through fresh inventory of its recorded format. The Scan also records the capacity of the medium it read in the identified Media: a Volume's is the size of its mounted filesystem, a Tape's and a Disc's what identification reported; the record applying the Scan creates takes it. A Tape without a record is read with the values the user gives
 with its drive (`ReadMediaTarget.profile`, a Tape profile with its format, tar record options and key, from the Tape's profile
 in a retained Library export): a format, a tar Tape's record mode and size and key, and optionally
 an LTFS Tape's key. Create checks only the values given; the Scan fails after identifying the Tape

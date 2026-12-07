@@ -53,6 +53,11 @@ generation and `make check`. Review the subject and units of other fields agains
 The shared typed action router dispatches a request oneof to per-variant handlers; conversion, validation,
 migration, and external events can use direct type switches.
 
+Presentation cleanup includes tracing response fields and server calculations to their consumers. Remove
+presentation-only data with no remaining business or client use through the protobuf generation path;
+retain fields used for validation, selection binding, content identity, pagination and actionable
+diagnostics.
+
 ## Time values
 
 Every instant follows the [nanosecond storage contract](persistence.md#timestamps): protobuf

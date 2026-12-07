@@ -35,7 +35,7 @@ A kind's service is registered with its runner; [Jobs](jobs.md#shared-lifecycle)
 
 Each `GetCreation`, where the kind has one, returns that kind's typed Create request and an `unavailable_reason`; [Jobs](jobs.md#getcreation) owns which kind has none and what it reads and when it is unavailable.
 
-Registered directory selectors, including Restore targets, use complete `Files.List` reads with navigation and operations, and select directory rows locally. They validate the returned source identity and directory capabilities before enabling selection or creation. `Location.BrowsePaths` discovers unregistered administrator-authorized absolute paths only; CLI users browse registered directories with `ls`.
+Registered directory selectors, including Restore targets, use complete `Files.List` reads with navigation and operations, and select directory rows locally. They validate the returned source identity and directory capabilities before enabling selection or creation. `Location.BrowsePaths` discovers unregistered administrator-authorized absolute paths only; CLI users browse registered directories with `ls`. `Location.BrowsePaths` skips explicit policy/resource exclusions and lists only real (non-symlink) child directories; a filesystem or resource-discovery failure fails the request instead of returning a false empty page.
 
 [HTTP resource endpoints](../../internal/apis/files.go) serve Library JSONL metadata export/import and [Preview assets](../../internal/apis/preview_service.go). They do not serve full original or archived file bytes; obtaining saved content is a Restore workflow. There is no file or Preview Download CLI command. Loopback-only upgrade endpoints report running operations and quiesce admission for preflight.
 

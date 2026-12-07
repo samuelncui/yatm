@@ -334,7 +334,7 @@ A Backend opens a write in the order [Media I/O](media-io.md#session-boundary) t
 
 Every tar Archive, Restore, Scan and Calibration Media step first issues one [LOAD](tape.md#load-unload-and-mode-controls) on its first descriptor under the attempt lease, before passive inspection; the identity check precedes it, on the attempt's identification. The step then issues one synchronous UNLOAD whether it succeeded, failed or was canceled, as the LTFS unmount adapter does. A cartridge that fails the identity check (a different or missing cartridge memory barcode, or a registered barcode for Calibration test data) stays loaded, as it does for LTFS. A failure while the Encrypt script holds the drive, with no descriptor open, unloads through a new raw descriptor under the attempt lease once the script has exited, as an LTFS failure before mounting does; when raw access is unavailable the cartridge stays loaded and the reason is logged. Passive inspection, the LTFS FORMAT density check, the pre-mount LTFS geometry observation, each handoff to the Encrypt script and transport Close never load or unload.
 
-The adapter runs under the attempt lease with raw descriptors closed. FORMAT first finishes
+A tar write uses the encryption adapter without the LTFS format and mount workflow. The adapter runs under the attempt lease with raw descriptors closed. FORMAT first finishes
 its partition initialization and barcode assignment on the raw descriptor, closes it, invokes Encrypt,
 then opens a fresh descriptor and reapplies record controls before
 writing content. APPEND/read check the attempt's identification before opening the raw device,
