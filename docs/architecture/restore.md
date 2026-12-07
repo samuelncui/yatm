@@ -35,7 +35,7 @@ Tape copies have a storage order, so random-read Media uses ordinary path order.
 
 An empty file is read through its Media like any other file, so ACP applies its archived mode, mtime and extended attributes, which only the Media stores, and the read records the copy's health. A native LTFS or Volume copy whose placement names a compression algorithm is read through ACP's [decoder](media-io.md#compressed-streams), so the hash and size describe its uncompressed content. [Copy completion](../../internal/executor/restore/stream.go) compares the signature of ACP's real hash and size with the selected signature, restores the version's own mode/mtime, and records the read as the copy's health: an equal signature is healthy and any other damaged, kept as pending until the Session finalizes and published to the Library copy then, without replacing the copy's recorded content. It then records the output as ready. The output retains its read source and stage, but Library association and item/alternative completion wait for successful Session Finalize. A later attempt on the same Media trusts a ready, undamaged output whose fresh `Lstat` still shows a regular file with the recorded size and the version's mode/mtime, without reading its content again; any difference, and every damaged output, falls back to a full content verification that rejects changed bytes. Outputs this Job did not stage keep the content-read adoption rule. Failed physical finalization retains complete bytes without claiming success; a later attempt cannot adopt its own unfinalized output as an unrelated preexisting file. Completion is per item/version, not every version of its File. Metadata restoration may invalidate disposable ACP caches; completed targets are not reread to rebuild caches. Restore does not share Archive's STAGED/submit state machine.
 Finalize receives the read/stop cause; native tar unloads in every case, as the
-[sequential tar Tape](tape.md#sequential-tar-tape) release rule states. The original read error and physical-release error remain
+[Backend sequencing](tape-formats.md#backend-sequencing) release rule states. The original read error and physical-release error remain
 independently visible.
 
 Read preparation selects exclusively from pending frozen candidates. A read names only its device:
@@ -43,7 +43,7 @@ under the attempt lease the loaded medium reports its identity (a Tape's barcode
 `scripts.tape.info` adapter, for LTFS and tar alike, and a Disc's or Volume's filesystem UUID), and that identity
 alone must select one pending candidate of the target's kind; an empty identity, an unknown one and an
 ambiguous one fail identification, and a medium that is not a pending candidate of the Job fails before mounting. [Media admission](jobs.md#media-admission) resolves that Media record once and checks its identity and profile against the frozen candidate before the read Session opens.
-Sequential tar reads use logical Tape file/header order. [Media/I/O](media-io.md) owns physical lifetime; [interface contracts](contracts.md#tape-options-and-selection) owns defaults.
+Sequential tar reads use logical Tape file/header order. [Media/I/O](media-io.md) owns physical lifetime; the stored Tape profile decides the record policy ([Tape formats](tape-formats.md#tape-profile)).
 
 Candidate listing reports missing catalog Media explicitly, including its ID; it never silently removes a frozen candidate from the response. Catalog metadata must be restored before that candidate can be used.
 

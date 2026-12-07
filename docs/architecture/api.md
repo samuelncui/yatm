@@ -19,7 +19,7 @@ methods, and [Interface contracts](contracts.md) owns the rules shared across su
 | [ScanJobService](../../entity/job_scan.proto) | Location/Library selections or one device as the source, content/result policies, GetCreation, progress and paged entries |
 | [CalibrationJobService](../../entity/job_calibration.proto) | Create and run a Calibration on the cartridge loaded in the device: the data it holds, or test data written over it, progress with measured moves and fitted parameters |
 | [LocationService](../../entity/location.proto) | Register/list/get/update/delete, access summary and administrator discovery of unregistered paths |
-| [SettingsService](../../entity/settings.proto) | Typed Get/Update for General (removal confirmation), Compression extension lists, Library visibility, Preview generation, Job pipeline limits and Device settings, served from the Settings module the process composition passes to the API |
+| [SettingsService](../../entity/settings.proto) | Typed Get/Update for General (removal confirmation), Compression extension lists, Library visibility, Preview generation, Job pipeline limits and Device settings, served from the [Settings module](settings.md) the process composition passes to the API |
 
 Archive/Restore use typed Tape/Disc/Volume operation targets. Archive Tape FORMAT carries optional
 format/write choices; APPEND uses the registered immutable profile. Read Tape targets name only the
@@ -95,65 +95,10 @@ Other errors remain Unknown. A missing or expired identical result ID returns Ou
 identical-result or Merge path returns, so a client discards its result only when the server no
 longer retains it.
 
-## Device Discovery
+## Media Service
 
-MediaService.ListDevices returns all configured Tape entries, then all configured Disc entries, then
-every Hard disk, as DeviceSummary values with the device spelling, kind (`DEVICE_KIND_TAPE`,
-`DEVICE_KIND_DISC` or `DEVICE_KIND_VOLUME`), busy status and detail. It reports configuration and lease
-state without hardware access. A Hard disk is listed only when at least one Script group is configured,
-by its `/dev/disk/by-id` path, with `capacity_bytes`, a `state` (`DEVICE_STATE_USABLE`,
-`DEVICE_STATE_MOUNTED_ELSEWHERE` or `DEVICE_STATE_CLAIMED`, the last two with the reason in `detail`) and
-`busy` while a Job or an inspection holds its lease; Tape and Disc entries leave `state` unspecified. The
-response also lists the configured `script_groups` in configuration order, with the medium `types` each is
-recommended for and whether it `can_format`. A Disc device is leased by its configured path
-(`disc:<path>`) and a Hard disk by its canonical device (`volume:<path>`); configure each drive once. Busy
-entries remain visible; Job resource admission retains its existing queued behavior.
+[Devices](devices.md#device-discovery) own the answers of `ListDevices`, `InspectDevice` and `Inspect`, including the `write_target` answer; this section states the other Media RPCs.
 
-MediaService.InspectDevice accepts one configured Tape device and returns transient passive observations.
-Busy devices return a typed reason without hardware queries.
-The optional `prepared_read` is separately timestamped last-prepared-read information from this
-process, including Job/Media, requested/prepared order, parameter and position sources, applicability
-and coverage. It can accompany a busy response; it never identifies the
-currently loaded cartridge or claims the final execution route. It adds no hardware query. Optional identity/mode/limit facts
-remain absent when unknown; feature support and current availability are separate.
-`supported_density_codes` lists the drive's reported primary density codes, deduplicated and
-ascending; an empty list means unknown.
-Capacity limits report optional native bytes before EW, partition and observation timestamps, with
-estimate quality. Existing feature fields distinguish
-support and availability.
-They are transient diagnostics, not a per-file fit guarantee or persisted FORMAT preference.
-Encryption limits expose public algorithm names, device-local indexes and key sizes, plus optional
-current mode, scope, parameter-control and key-instance observations. Indexes are resolved on each
-reader and are not FORMAT preferences. Encryption setup belongs to the configured Tape script;
-these observations do not add native key management. A key counter is not evidence that a key is present or correct;
-neither keys nor key-associated data enter inspection responses.
-Geometry limits expose the reported all-wrap command form and source, with count only after an
-interpretable response. Command-form support is not proof of full coverage. Software ordering
-retains separate qualification and availability.
-Permission, missing tools, no medium, clean unsupported forms, malformed responses and unknown
-ownership have distinct reasons. No capability report is saved in the Catalog. The
-[Tape device contract](tape.md#device-observation-and-raw-transport) defines physical access and cleanup.
-InspectDevice supplies no write recommendations. MediaService.Inspect takes a `kind` and a `device`: a
-configured Tape or Disc device, or a Hard disk's `/dev/disk/by-id` path as ListDevices returns it. It takes
-the device's non-waiting lease (a busy device is an error) and identifies the loaded medium once with the
-kind's identification script, never mounting, ejecting or writing, and never creating Media. The reply's
-`identity` is the Tape barcode, or the Disc's or Volume's filesystem UUID; an optional request `identity`
-is a Tape's fallback when the script reports none. `profile` holds what identification reported (type,
-serial number, label), `default_name` the name a new record takes when the user gives none: the identification script's suggested `name`, else the identity (for a Tape, the barcode), and when a record with that identity exists, `media` with its file count and
-last-written time. A medium with no identity, such as a disc without a filesystem UUID or a blank Hard
-disk, returns its profile with an empty identity and no Media. For a Hard disk, Inspect refuses a disk that
-is not usable, with its detail, checks it under the lease, and names in `recommended_script_group` the
-first Script group whose types list the profile's type, empty when none does. For a Hard disk it also returns `signatures`, the existing filesystems, partition tables and member data (type, UUID, label, offset) on the disk and its partitions as `wipefs --no-act` reports them, which a FORMAT would erase. An empty drive, an
-unconfigured device and read failures are errors. Tar tail verification occurs under the operation lease.
-An optional `write_target` asks about one tar Archive write on the inspected device. The reply
-then answers with `writable` and, when false, `write_detail`, after the
-[Tape option resolution](contracts.md#tape-options-and-selection). The answer comes from the
-attempt's own resolution and Media checks (FORMAT needs an unregistered barcode, APPEND an
-available registered tar profile that explicit options match) plus known physical blockers: busy,
-write protection, or a device reason other than an optional diagnostic (unsupported, malformed or
-unimplemented) or an unloaded cartridge (no medium, not ready), which the attempt loads. The answer is
-advisory; the attempt repeats its checks under the device lease. An LTFS target is not writable
-through this answer.
 MediaService.Rename takes a Media `id` and a `name` and returns the updated Media. It trims the name, refuses an empty name or one that is not a valid path component (`InvalidArgument`), reports an unknown id as `NotFound`, and changes only the Library record's name: identity, profile and the medium stay as they are. Job target names are read from the stored name, so they follow a rename.
 
 MediaService.ListPositions with `health` lists a Media's file copies of those health values in path
@@ -161,57 +106,10 @@ order with the `after_path` cursor, and refuses a `directory` beside it. MediaSe
 takes a Media `id` and one choice per kind of [pending difference](library.md#copy-health); an
 unspecified choice leaves that kind pending, a request with neither or with an unknown value is
 `InvalidArgument`, and the reply counts the copies it resolved.
-Settings Get/Update stores typed Device settings without issuing hardware commands or granting
-access to an unconfigured device. Media List exposes tar profiles without the saved key; Media responses
+
+Media List exposes tar profiles without the saved key; Media responses
 report its presence only through `encryption_key_saved`; existing ScanEntry storage and
 Library JSONL backups carry the locators. There is no separate recovery export.
-Device Settings also carries the optional tar capacity-polling interval. The admitted Device
-snapshot owns its effective value for both FORMAT and APPEND; the [tar capacity admission contract](tape.md#tar-capacity-admission)
-owns its defaults, query-failure handling and confirmed-WRITE accounting.
-A Disc device's entry holds `DiscDeviceSettings.read_back` (absent is on); `ArchiveMediaTarget.read_back`
-is required: the form and the CLI copy the device's value, the user may change it for one burn,
-and a target without it is rejected before the Disc device is acquired.
-The repeated `TapeDeviceSettings.read_parameters` uses this same replacement and snapshot path.
-It holds at most one set per recorded density code; each set names its `applies_to.density_code`
-and optionally a `drive_serial`, and contains nominal geometry, nonnegative positioning terms,
-READ-rate/overhead estimates, separate normal-unload `completion` timings and descriptive provenance.
-Validation requires the density code and rejects a repeated one within a device.
-Completion has optional `full_span_seconds`, `fixed_seconds` and `ltfs_unmount_seconds`; supplied
-full-span time must be positive and fixed and LTFS unmount time nonnegative. Supplied values are type/range checked;
-partial measurements retain absent fields, separately from explicit zero.
-The seek-speed coefficient is seconds per complete longitudinal span (`seek_seconds_per_wrap`).
-Reading-speed positioning has no field; it derives from record bytes and `bytes_per_second`.
-Explicit zero positioning terms are valid; omitted measurements stay unknown. Saving input does not establish its
-accuracy; read preparation selects the set by the loaded cartridge's density and checks map coverage.
-`TapePreparedRead.parameters_source` is `configured` for a Device settings set, `builtin` for the
-built-in values and `unavailable` without a Tape report.
-The read-only `DeviceSettings.builtin_read_parameters` lists the built-in set for every recorded
-density code with a known layout, ordered by code, each with its `applies_to.density_code`, no drive
-serial and its built-in source reference; they are the values read preparation uses for a cartridge
-of that density without an applicable configured set. Get and Update return them; Update ignores
-and never stores a supplied copy, so replacing the group with an earlier reply is accepted.
-There is no measurement RPC, registry, cartridge-position table or new tar metadata.
-`TapeDeviceSettings.compression` holds one write's `CompressionOptions` (`enabled`, `algorithm`,
-`level`, `workers`); an absent field uses the built-in value. The algorithm is a string, `zstd` or `lz4`,
-the same names a copy's storage metadata and ACP's encoder use. Validation rejects any other algorithm
-name, an unspecified or unknown level and workers outside 1 to 256; a Disc entry has no such field. The read-only
-`DeviceSettings.builtin_compression` has every field set (off, `zstd`, Default, and
-`runtime.GOMAXPROCS(0)` clamped to 1 to 256) and follows the `builtin_read_parameters` rule: Get and
-Update return it and Update ignores and never stores a supplied copy.
-`entity.MergeCompressionOptions` layers a device's choice over the built-in one into concrete options, and
-`compression.ParseAlgorithm` is the one check of an algorithm name and `compression.LevelOf` maps the wire
-level enum to the codec's level (`entity` does not import the codec).
-The same Device group carries optional `read_planning_seconds` (omitted means 300; explicit values must be
-positive). Settings Update replaces the stored Device settings.
-
-The Compression group (`SETTINGS_GROUP_COMPRESSION`) holds two optional extension lists for every
-write, `excluded_extensions` and `only_extensions`. Each extension is nonempty, at most 255 bytes, and has no `.`, `/`, NUL or
-whitespace; Update stores it lowercase and rejects a case-insensitive duplicate within a list, while an
-extension may appear in both lists. An absent list uses its built-in value (the built-in excluded
-extensions, and an empty only list); a present empty list is explicit. The read-only
-`builtin_excluded_extensions` follows the `builtin_read_parameters` rule: Get and Update return it and
-Update ignores and never stores a supplied copy. `settings.EffectiveExtensions` resolves a value's lists
-for a write.
 
 ## Browser Endpoint Addresses
 

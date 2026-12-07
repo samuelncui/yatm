@@ -67,7 +67,7 @@ CM format support and physical validation have the [documented limits](../resear
 
 Migrated LTFS tapes do not need a historical XML file. A copy whose record has no extents is read
 in the order of the start LTFS reports for it on the mounted filesystem, not planned by cost
-([LTFS reads](../architecture/tape.md#ltfs-reads)).
+([LTFS reads](../architecture/tape-formats.md#ltfs-reads)).
 
 Current **Auto** ordering requires a Tape written without hardware compression. Tar always writes
 with drive compression off; files already compressed before Archive are not excluded.

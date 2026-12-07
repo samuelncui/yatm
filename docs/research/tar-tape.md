@@ -3,7 +3,7 @@
 Status: Research reviewed on 2026-10-29 for [Issue #14](https://github.com/samuelncui/yatm/issues/14).
 Sources examined include ACP `v0.2.6`'s native API, Go `1.26.8`, GNU tar `1.35` documentation
 and Linux `v6.12` driver documentation. Current software behavior belongs to the
-[Tape contract](../architecture/tape.md); this study supplies evidence and remaining physical
+[Tape contract](../architecture/tape.md) and [Tape formats](../architecture/tape-formats.md); this study supplies evidence and remaining physical
 questions, not a hardware-support guarantee. Physical measurements apply only to their stated
 device, firmware, format and workload.
 
@@ -17,7 +17,7 @@ drive does not establish support for an older CPU, every cartridge generation or
 
 ## Integration Constraints
 
-The [Tape contract](../architecture/tape.md), [Archive](../architecture/archive.md)/[Restore](../architecture/restore.md)/[Scan](../architecture/scan.md) and
+The [Tape contract](../architecture/tape.md), [Tape formats](../architecture/tape-formats.md), [Archive](../architecture/archive.md)/[Restore](../architecture/restore.md)/[Scan](../architecture/scan.md) and
 [Library](../architecture/library.md) retain ownership of physical operations, manifests and
 catalog publication respectively. These consumer boundaries explain the integration requirements:
 
@@ -266,7 +266,7 @@ and writer combination.
 
 No source establishes a universally safe group size or optimal record size. The first row is a
 useful comparison baseline, not a complete capacity policy. Finishing groups periodically must
-be evaluated against the [continuous-supply constraint](../architecture/tape.md#tape-capacity),
+be evaluated against the [continuous-supply constraint](../architecture/tape-formats.md#tape-capacity),
 not assumed to be free. Whole-stream software compression would add another requirement to
 indexed member access; the baseline above avoids that extra dependency.
 

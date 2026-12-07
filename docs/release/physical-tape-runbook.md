@@ -291,7 +291,7 @@ the other bundle artifacts. The [CLI output contract](../operations/cli.md) expo
 inspection, not a byte-preserving log archive. Preparation exercises the real packaged Job and
 collector together; parser unit tests alone do not verify that boundary.
 
-The configured `scripts.tape.info` script starts every physical operation with `mt -f DEVICE load`. It then spends at most about one minute polling the explicit MAM Barcode field. The script removes an attached media-generation suffix such as `L5`. A successful, explicitly empty field allows FORMAT with the assigned scratch barcode; formatting writes that identity. APPEND and Restore require the existing device identity. A failed probe or unreadable field stops the operation. The [Tape contract](../architecture/tape.md#tape) owns these identity rules.
+The configured `scripts.tape.info` script starts every physical operation with `mt -f DEVICE load`. It then spends at most about one minute polling the explicit MAM Barcode field. The script removes an attached media-generation suffix such as `L5`. A successful, explicitly empty field allows FORMAT with the assigned scratch barcode; formatting writes that identity. APPEND and Restore require the existing device identity. A failed probe or unreadable field stops the operation. The [Tape formats contract](../architecture/tape-formats.md#ltfs) owns these identity rules.
 
 Normal unmount keeps the Job attempt and device lease until the mount is gone, no process holds the resolved SG device, and `mt -f DEVICE status` reports `DR_OPEN`. This post-unmount wait shares a ten-minute deadline. A successful Job therefore exposes the drive only after eject completion; timeout follows the unmount-failure rules below.
 

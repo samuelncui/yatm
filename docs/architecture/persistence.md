@@ -91,17 +91,10 @@ rebuilt. Prefix matches use byte ranges (`path >= 'dir/' AND path < 'dir0'`), ne
 
 ## Derived Tape Data
 
-Tape [position maps](read-planning.md#position-maps) are not stored; each read Session derives its
+Tape [position maps](tape.md#position-maps) are not stored; each read Session derives its
 own from current drive observations. An existing Catalog may still contain the nullable
 `media.tape_position_map` column; it is neither mapped, read nor written, and new Catalogs do not
 create it.
-
-Device settings are user-owned; each save replaces the whole group. A device's read parameters for
-the loaded cartridge's density take precedence over built-in ones; admitted settings and parameters
-remain frozen through the current operation. The Device group itself strips the built-in read
-parameters before a save and attaches them to every value it returns. Saves and Calibration's
-replacement of one device's set for a density are serialized under the group's lock, but a
-whole-group save based on an earlier read still replaces parameters written after that read.
 
 ## Timestamps
 
@@ -168,7 +161,7 @@ they are independent of the `v0.1.x` and v1 software release names.
 - Explicit transactions are avoided by default: an existing operation boundary or a single statement carries ordinary writes. A transaction is introduced only for a concrete consistency requirement that nothing else satisfies; the invariant that requires it is documented, its scope stays minimal, and it never substitutes for operation admission, validation or recovery. Catalog transactions never span physical I/O or long-running work. The supported operating model has one service process and one operator, so a transaction is not a guard against concurrent writers, and code does not re-read or re-check a fact it has just written or validated. Bulk work commits in bounded batches, each leaving a valid state on its own, so a crash or cancellation keeps the finished batches and a repeat continues from them; atomicity across a whole bulk operation is not a requirement unless the owning document states the invariant that needs it.
 - Separately queried or indexed values are columns. Location's unindexed Ignore and mmap settings share one Protobuf `config` column; its separately queried Restore preference remains a column. Typed protobuf blobs hold cohesive specification/results or backend metadata; Scanner/Valuer implementations handle their encoding.
 - Location revisions advance through GORM save hooks for configuration and successful publication changes. A live Search cursor binds the Location, path, query and lexical continuation, not a directory snapshot. Request references name the Location and relative path; an operation resolves the current object once for the action it is performing.
-- Global configuration uses `settings(key, value)`. The independent typed groups in the [Settings module](../../internal/settings/settings.go) bind `general`, `library`, `preview`, `jobs`, `devices` and `compression` to protobuf JSON values, defaults and validation. The DEVICE group occupies one `devices` row; its configured-device entries are preferences, not hardware authorization or persisted capability reports. The process composition root migrates the `settings` table after the Library, and Library migration does not create it. Reads never insert defaults, and each save replaces one complete group. A malformed stored group is reported instead of becoming defaults. Fields unknown to the running build are ignored on read and omitted by the next save, so Settings stay readable across builds. Visibility of Files without saved versions (Library group) and Trash-removal confirmation (General group) default on and remain independent; preference changes never collect files. Queries resolve visibility before filtering/paging, and jobs freeze the resolved scope. Library metadata backups do not contain Settings.
+- Global configuration uses `settings(key, value)`; the [Settings module](settings.md#groups-and-storage) owns its typed groups, defaults and table rules.
 - Large manifests and Positions use ordered, indexed pages or streams. `parent_path` indexes direct physical children. Query aggregates from authoritative rows instead of adding duplicate counters when the query is bounded and indexed.
 - Restore's optional complete read plan is a disposable execution index under `work/temporary/`, not part of the Job bundle or Library. It maps computed ranks to existing Copy IDs, retains physical locators unchanged and is rebuilt for a new explicit attempt. The [read-order owner](read-planning.md#software-read-ordering) defines its bounded planning and cleanup; no retained schema migration or automatic resume is involved.
 - File, Tag, duplicate-group and duplicate-member cursors have distinct centrally declared operation kinds as well as query bindings. A cursor from another operation cannot be reused as a directory continuation.

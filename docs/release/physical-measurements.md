@@ -335,7 +335,7 @@ the tested workload establishes separately from a general prediction or complete
 Use the [Tape capacity study](../research/tape-capacity.md#remaining-research-boundary) to
 choose the question and success criteria before a capacity experiment. Assess pre-write refusal,
 retained file readability, cleanup, Index finalization and accurate Library publication separately.
-Screen candidate policies against the [continuous data-supply constraint](../architecture/tape.md#tape-capacity)
+Screen candidate policies against the [continuous data-supply constraint](../architecture/tape-formats.md#tape-capacity)
 before hardware work. Record observation-induced stalls and reposition activity as well as throughput;
 a diagnostic synchronization experiment does not qualify recurring forced drains for production.
 PT-07 establishes the observed publication and readback of the tested run; it does not guarantee

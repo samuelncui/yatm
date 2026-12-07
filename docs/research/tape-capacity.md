@@ -2,7 +2,7 @@
 
 Status: Research; evidence reviewed on 2026-10-24. Findings describe the studied counters,
 streaming behavior and normal capacity boundaries, not guarantees for every drive/LTFS combination.
-The [Tape contract](../architecture/tape.md#tape-capacity) owns current YATM behavior.
+The [Tape formats](../architecture/tape-formats.md#tape-capacity) document owns current YATM behavior.
 
 ## Objective
 
@@ -23,7 +23,7 @@ reserve does not meet this scope. Device-specific capabilities may improve an op
 when the existing adapters and other supported configurations retain a defined behavior.
 
 Capacity management must preserve continuous data supply during normal Archive, following the
-[Media constraint](../architecture/tape.md#tape-capacity). Periodically pausing submission,
+[Media constraint](../architecture/tape-formats.md#tape-capacity). Periodically pausing submission,
 draining buffers, synchronizing an Index and resuming is outside this scope, including per-batch
 or increasingly frequent synchronization near the capacity boundary. Normal finalization when
 ending use of the current Tape remains necessary.
@@ -37,7 +37,7 @@ that a deployed binary contains these paths. HP LTO-5 and IBM LTO manuals below 
 own products and revisions; support and units must be checked before applying one vendor's fields
 to another. Community observations retain their reported hardware and software scope.
 
-For how YATM currently checks LTFS space, finalizes and reconciles the Index, see the [Tape contract](../architecture/tape.md#tape-capacity),
+For how YATM currently checks LTFS space, finalizes and reconciles the Index, see the [Tape formats](../architecture/tape-formats.md#tape-capacity),
 [Tape finalization](../../internal/media/ltfs_backend.go) and
 [Archive result handling](../../internal/executor/archive/stream.go).
 

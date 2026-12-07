@@ -91,7 +91,7 @@ and report their errors; this suite does not salvage tails, resume interrupted w
 crashes. Disk-only GNU checks establish framing and metadata behavior, not drive completion.
 Reload-stable seek, capacity polling cost and geometry need their own measurements; record
 unknown, unsupported and refused cases explicitly. The [tar study](../research/tar-tape.md) and
-[Tape contract](../architecture/tape.md) own the remaining questions and publication rules.
+[Tape formats](../architecture/tape-formats.md) own the remaining questions and publication rules.
 
 ### Recovery Reader and Assertion Scope
 

@@ -54,9 +54,7 @@ it cannot pair an earlier empty error with a newly idle phase. A completed idle 
 
 The Executor records the latest attempt's start and finish in the common Job bundle record. Typed progress replies expose optional `elapsed_ms`: live server-measured duration while executing, then a frozen duration after success, error or cancellation. Waiting between attempts is excluded; a new attempt starts a new measurement. Historical Jobs without timing and attempts interrupted by process loss have unknown duration rather than a value inferred from catalog timestamps. Progress polling does not write timing or catalog revisions.
 
-An admitted attempt waiting for its Media lease reports `QUEUED`. Each Tape drive and Volume UUID
-has its own FIFO queue in resource-arrival order, without preemption or Job-priority scheduling.
-Different resources run independently. A queued attempt remains cancellable and excludes another
+An admitted attempt waiting for its Media lease in the [device queue](devices.md#device-leases) reports `QUEUED`. A queued attempt remains cancellable and excludes another
 start or Job deletion; the CLI continues waiting. Cancelling removes its queued request and does
 not publish inventory, and the cancellation settles as the failures above do. An idle Job awaiting
 an operator's Media choice reports no live phase, and process restart does not recreate
@@ -140,22 +138,31 @@ Recovered inputs remain subject to the normal creation checks against current so
   that frozen expectation, with the kind its profile names and the record's current name, which the
   Tape scripts receive. A tar Media must also have a valid tar profile and a decodable key in the
   frozen profile. The read never queries Restore `copies` or requires fake Restore tables for Scan.
+- Job admission snapshots Device Settings before asynchronous work or a device wait; subsequent saves affect later reads and the capacity polling cadence of an attempt, not a submitted FORMAT target. Resolved non-secret choices are visible in diagnostics.
 - A Tape is identified once per attempt, under its device lease and before its Session opens: the Archive
   Backend (after it has decided a Tape's FORMAT or APPEND eligibility from its record), and the Restore and
   Scan runners, run the `scripts.tape.info` script through one device-layer runner
-  ([Tape scripts](../operations/tape-scripts.md)); a read hands the result to the Session. [Media admission](media-io.md#session-boundary) owns the script contract and how a new record takes its profile and capacity from the result.
+  ([Tape scripts](../operations/tape-scripts.md)); a read hands the result to the Session. The [device layer](devices.md#identification-and-scripts) owns the script contract and [Media I/O](media-io.md#session-boundary) how a new record takes its profile and capacity from the result.
+
+### Media Targets
+
+Every Media kind is written through one `ArchiveMediaTarget` and read through one `ReadMediaTarget`; `kind` selects the
+medium and `device` is a Tape or Disc device, or a Hard disk's `/dev/disk/by-id` path. `mode` is FORMAT or APPEND:
+
+| Kind | Modes | `identity` | Refused fields |
+| --- | --- | --- | --- |
+| Tape | FORMAT, APPEND | the barcode; required | `read_back`, `script_group` |
+| Volume | FORMAT, APPEND | APPEND: optional filesystem UUID the disk must report; FORMAT: empty | `profile`, `read_back` |
+| Disc | FORMAT (always a new burn) | empty | `profile`, `script_group`; `read_back` is required |
+
+`ArchiveMediaTarget.compression` is required with every field set, for every Media kind; each write chooses its Compression for itself, for FORMAT and APPEND alike, and `ArchiveJobSpec` carries none. The server rejects a missing or incomplete choice before the write starts and fills in nothing; a write that turns it on also freezes the Compression Settings' extension lists, and its Compression is frozen before the Media operation waits for its device. A Disc target without `read_back` is rejected before the Disc device is acquired. `script_group` names the Script group that mounts a Hard disk ([Hard disks](devices.md#hard-disks)). A Media Scan of a Hard disk stores its `ReadMediaTarget` in
+`ScanJobSpec.target`. Shape errors are request errors that start no attempt: a refused field or mode, an invalid Tape barcode, format, tar record field or key, a non-Tape profile, an invalid name or label and an incomplete compression choice. Whatever depends on the device or a stored record, such as an APPEND profile equal to the stored one or a disk that differs from the expected identity, fails the attempt and returns the Job for another Media choice.
+
+A read target names the kind and the device and never an expected identity: the Job fills `expected_media_id`, `expected_identity` and `expected_profile` from its own records, and a client sends none. Only a [Scan's](scan.md#media-scans) Tape target may carry `profile`, for a Tape the Library has no record of; Restore and every other kind refuse it.
 
 ## Execution Settings
 
-The typed `jobs` Settings group supplies one complete set of pipeline limits. Defaults are
-`read_batch=256`, `read_buffer_max=4096`, `write_buffer_max=4096`,
-`write_batch_size=256` and `flush_interval_ms=1000`. Read batch and write batch must be at
-least 1; each buffer is limited to 1–1,000,000 items; the write batch cannot exceed the
-write buffer; and the flush interval must be at least 100 milliseconds. The Settings UI labels
-these in their actual units: manifest batch, queued reads, queued results, results per update and
-update interval in milliseconds. Queue counts are item counts, not byte or memory limits. A malformed saved
-group is an error rather than permission to substitute defaults. Each new attempt reads
-the current group and keeps its own effective limits. `read_batch` is the manifest page, and `read_buffer_max`, `write_buffer_max`, `write_batch_size` and `flush_interval_ms` are ACP's read buffer, result queue, result batch and result flush interval, so the engine owns the queue and the delivery cadence while the runner owns persistence.
+The [`jobs` Settings group](settings.md#execution-settings) supplies one complete set of pipeline limits. Each new attempt reads the current group and keeps its own effective limits. `read_batch` is the manifest page, and `read_buffer_max`, `write_buffer_max`, `write_batch_size` and `flush_interval_ms` are ACP's read buffer, result queue, result batch and result flush interval, so the engine owns the queue and the delivery cadence while the runner owns persistence.
 
 ## Result Writer
 

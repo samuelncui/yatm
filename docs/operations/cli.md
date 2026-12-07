@@ -234,7 +234,7 @@ skipped.
 - `restore run volume JOB_ID --device DISK
   [--script-group GROUP]` restores from the Volume on a disk that holds a pending Volume of the Job.
 - For tar, both commands first send the write as the passive device inspection's
-  [write target](../architecture/api.md#device-discovery) and submit only when the server answers
+  [write target](../architecture/devices.md#device-discovery) and submit only when the server answers
   it as writable; otherwise they exit with the safety code and the server's `write_detail`.
 - `archive write disc JOB_ID --device DEVICE [--name NAME]` burns a new Disc in a configured Disc
   device; its name is its volume label (an ISO 9660 label of at most 32 bytes without control characters), and without `--name` it is named by the valid volume label that `scripts.disc.info` suggests as `name`, else by its identity, the filesystem UUID the burn writes. The loaded disc must be blank, as reported by `scripts.disc.info`; YATM reads the pending

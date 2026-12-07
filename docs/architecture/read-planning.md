@@ -1,8 +1,6 @@
 # Tape Read Planning
 
-How Tape reads choose an order: Logical and Auto read order, the cost model and its parameter
-sources and position maps. The
-[Tape contract](tape.md) owns cartridge identity, formats and Sessions.
+How Tape reads choose an order: Logical and Auto read order, the planner, the cost model, the use of a position map and the tar and LTFS planning. [Tape formats](tape-formats.md) own cartridge formats and locators, [Settings](settings.md#read-parameters) which saved read parameters apply to a device, and [Tape](tape.md#position-maps) how a drive's position maps are derived.
 
 ## Software Read Ordering
 
@@ -20,7 +18,7 @@ Native paths can still supply Media extents for planning.
 
 LTFS plans with the extents frozen with the selection. A copy whose record has none, such as a
 migrated LTFS copy, and every file a Media Scan lists while reading, because LTFS captures its Index only at unmount, has no ranges to price; it is ordered by
-the start the mounted LTFS reports for it ([LTFS reads](tape.md#ltfs-reads)), never by its path. A
+the start the mounted LTFS reports for it ([LTFS reads](tape-formats.md#ltfs-reads)), never by its path. A
 Restore whose loaded Media still has such a pending copy with content sorts all of that Media's pending copies by
 the order key of their first block, the recorded key or the one built in the same form from the
 reported start, in a disposable SQLite index under `Work/temporary`. It reads them in that LOGICAL
@@ -56,8 +54,7 @@ completion does not rewrite the Index; an adapter-caused Index rewrite lies outs
 route-comparison estimates, not elapsed-time guarantees. A provider with an unknown initial position
 fixes the first LOGICAL file and compares only the remainder; otherwise an unknown origin keeps LOGICAL.
 
-One planning budget covers indexing and search: absent `read_planning_seconds` allows 300 seconds;
-explicit values are positive. Within it, planning also has to pay for itself: planning precedes
+One planning budget covers indexing and search: `read_planning_seconds`, whose default and validation the [Device settings](settings.md#device-settings) own. Within it, planning also has to pay for itself: planning precedes
 every read, and search returns diminish, so after each search round the planner stops once the time
 spent since planning began exceeds the predicted saving achieved so far and keeps that route. Expiry keeps the last completely verified route or the LOGICAL
 manifest, never a partial selection. Cancellation, index corruption and temporary-disk failure remain
@@ -109,17 +106,7 @@ the next wrap, does not pay it again. LTFS extent reads and tar transfers with a
 priced this way, and an endpoint the map does not resolve leaves the quote unknown. A tar transfer
 without a position map prices its records at the read rate alone.
 
-Each configured Tape device holds at most one set of read parameters per recorded density code in
-its Device settings, entered by the operator or stored by a [Calibration](calibration.md#fit-and-stored-parameters). A read uses the set whose density code equals the loaded cartridge's recorded
-density; a set that names a `drive_serial` other than the one the drive reports does not apply, and
-the Prepared read's applicability reason says so. Otherwise the read uses the
-[built-in initial values](../../internal/settings/device_builtin.go): positioning and reading
-terms from a fixed calibration sequence on one HP LTO-5 drive, completion timing measured on HP
-LTO-5 and per-density wraps, native rate and rewind. The Prepared read reports the source as
-`configured` or `builtin`; Settings Get returns the built-in set for every density with a known
-layout, built by the same function. Missing values in a configured set stay unknown and are never filled from
-the built-in values, so the affected estimates are unknown and the read keeps LOGICAL. Record size
-and encryption take no part in selection: the time to pass one object at reading speed
+Each read uses the [read parameters](settings.md#read-parameters) selected for the loaded cartridge. The time to pass one object at reading speed
 and the streaming distance use the Session's actual record size (the tar Media profile's record
 bytes, or the LTFS volume block size). Tar content with an unknown record policy, and LTFS volumes
 whose label records compression on or unknown, retain ordinary reading and exact seek but are
@@ -160,43 +147,7 @@ other or cross-partition selections retain LOGICAL. It selects parameters as tar
 
 ## Position Maps
 
-Position maps contain spatial facts and their source. They exist only for the current read
-Session and are never written to the Catalog. A live complete REOWP report takes priority. Read preparation reads cartridge memory once on the owned
-descriptor of any drive if REOWP has no complete directory; ordinary device Inspect does not read CM.
-READ BUFFER tries buffer `10h`, which HP documents for Ultrium 2 to 6, and then `05h`, which IBM
-and HPE Ultrium 7 and later document; HP's `20h` main-buffer segments are never read. The
-descriptor bounds the image to 32 KiB and each transfer to 4 KiB. An empty, unsupported or
-undecodable buffer moves to the next one. Unsupported, malformed or inconsistent CM leaves the
-Session without a position map, so reading keeps LOGICAL order; cancellation, uncertain completion
-and medium changes remain preparation errors. No failure triggers LOAD or another motion.
-LTFS obtains the same facts before mounting and closes the raw owner before native reads.
-
-The [CM decoder](../../internal/device/tape/cm_directory.go) selects the tape directory layout of
-the cartridge generation, because interchange makes the format a property of the cartridge rather
-than of the drive vendor: Ultrium-1's ECMA-319 half-wrap entries, Ultrium-2's 28-byte entries,
-Ultrium-3 to 5's 16-byte header and Ultrium-6 to 9's 48-byte header, each with its wrap count.
-A directory is accepted only when its exact length and every checksum fit one layout; the version
-nibble is also required where hardware showed it (4 for Ultrium-5, 5 for Ultrium-6). EOD pages
-`0x104`, `0x10e`, `0x10f` and `0x110` serve partitions 0 to 3. Ultrium-5 and Ultrium-6 are
-checked against hardware images; the other generations are supported but unverified. Checksums
-protect the tables, directory header, each entry and each EOD page. The device's confirmed
-partition count selects active EOD pages; unused pages can remain after a FORMAT with fewer
-partitions and do not create a partition.
-Tar reuses its configured actual count; pre-mount CM fallback otherwise reads the bounded MAM
-partition list once. Unknown partition identity withdraws CM. Complete valid runs must each match exactly one completed EOD's
-terminal dataset/write pass and separate record/filemark totals. Partition starts come from these
-runs, never cartridge identity or nominal capacity. Unexplained extended counts and other formats
-withdraw this source. The [research](../research/tape-read-ordering.md#direct-physical-coordinates)
-states its empirical scope and remaining limits.
-
-Every wrap endpoint, from REOWP or CM, is exclusive: the first logical object after
-that wrap, or actual EOD for the final partial wrap. This is the HPE-documented cumulative count; CM
-cumulative counts already equal it. A drive whose completed-wrap value names the last object on the
-wrap shifts that boundary by one object, which is accepted as estimation error. The
-[endpoint research](../research/tape-read-ordering.md#reowp-endpoint-definition) records the vendor
-definitions. Source selection never changes a saved file's logical locator. Accepted derived geometry
-has the Session's lifetime; no position map, raw CM image or per-file wrap is persisted. Every read,
-including one after APPEND, observes the current directory.
+The planner reads the position map that [Tape](tape.md#position-maps) derives for the Session.
 
 Without a current report or with timing parameters that omit the nominal layout, the Session has no
 position map and keeps LOGICAL order. Missing or ambiguous coverage refuses cost estimates without changing exact logical seek addresses. Session
@@ -210,33 +161,19 @@ a full wrap's object count differs from its partition's median by more than 0.5%
 misplacement below 0.5% of a span, 0.48 seconds at the built-in full-span seek and about the held-out
 LTFS positioning error, while recorded HP LTO-5 maps deviate by at most 0.06%. The read keeps LOGICAL.
 
+## Tar Planning
+
 Tar planning and execution share one full-range evaluator for retained-record reuse, continued READ
 with gap discard/filemarks, and LOCATE plus target reads. A member's range follows from its stored
-offsets: the logical object holding byte `o` of Tape file `n` is `n + o / record_bytes`, because every
-Tape file ends with a full record ([Tape](tape.md#sequential-tar-tape)). Headers, padding, cross-record ends and
+offsets ([locators](tape-formats.md#sequential-tar-tape) give the logical object holding a byte). Headers, padding, cross-record ends and
 the counted host-next/cache state are included. Missing seek costs never justify reading an avoidable
 gap; immediately adjacent or retained records can still be reused. A continued read crosses a
-filemark only when a LOCATE quote also exists, and reads and discards the records and filemarks
-between without parsing them. Every move that needs SPACE (a gap, another Tape file or a record
+filemark only when a LOCATE quote also exists ([how the reader executes it](tape-formats.md#tar-reads-and-inventory)). Every move that needs SPACE (a gap, another Tape file or a record
 behind the cursor) stays unquoted: the reader then reaches it by SPACE over records, whose time no
 read parameter measures, since the read rate and filemark overhead time reading and a drive may space
 faster or slower than it reads. A Session without LOCATE also has no position map, so it keeps
 LOGICAL order. Actual reads validate header,
 path, content length and padding. A safe state mismatch, or a medium error that ends only its
 member, withdraws further estimates; other physical I/O failure retains the existing
-[Tape error/cleanup boundary](tape.md#sequential-tar-tape). A planned sequence remains a fixed estimate,
+[Tape error/cleanup boundary](tape-formats.md#tar-reads-and-inventory). A planned sequence remains a fixed estimate,
 not a physical cursor observation. The optimizer is a heuristic, not a global optimum.
-
-Passive REOWP inspection scopes the A3/1F/45 maintenance CDB family to IBM and HP/HPE Ultrium
-devices, using independently documented IBM and HPE response framing. Standard RSOC reports retain
-exact service-action and field-mask checks. A complete vendor-specific support-5 report for HP/HPE
-Ultrium permits one bounded report-all query on loaded, ready media; rejection never triggers a
-second form. Other vendor/product families remain unknown without a vendor query. A successful
-query supplies OBSERVED evidence. Typed observations expose the reported
-long command form and source, with count only after an interpretable response; these do not prove
-full-wrap coverage. Successful querying
-alone leaves freshness unknown. The live reported observation preserves gaps, pair identities and
-reported endpoints, and becomes unusable after its owner writes, initializes, loses certainty or
-closes. Direction, band, full-wrap normalization and empirical costs require separate applicable
-evidence.
-

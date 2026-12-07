@@ -45,7 +45,7 @@ An error or operator cancellation [returns the Job to READY](jobs.md#shared-life
 
 A FORMAT that publishes no file registers no Media, Job property or report; the stop reason and remaining work stay in `READY`.
 
-[Media finalization](media-io.md) defines which candidates survive normal completion, cancellation, target-full conditions, or validation failure; a sequential [tar Tape](tape.md#sequential-tar-tape) and a [Disc burn](media-io.md#disc) add their own rules. Archive creates no directory of its own on Media; each file takes its target path, numbered by the [naming function](../../entity/name.go) when the Media already holds the name.
+[Media finalization](media-io.md) defines which candidates survive normal completion, cancellation, target-full conditions, or validation failure; a sequential [tar Tape](tape-formats.md#sequential-tar-tape) and a [Disc burn](media-io.md#disc) add their own rules. Archive creates no directory of its own on Media; each file takes its target path, numbered by the [naming function](../../entity/name.go) when the Media already holds the name.
 
 On a Volume, when the Media refuses a file while [compressed-copy reservations](media-io.md#volume) are still open, the [stream](../../internal/executor/archive/stream.go) hands over the files admitted so far without stopping, waits until those copies have settled (a copy that ends without its encoder closing returns its whole reservation when its result arrives), and offers the refused file again; it stops the Media only when no reservation is open.
 

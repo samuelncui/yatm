@@ -42,7 +42,7 @@ This study evaluates these approaches:
 ## Current YATM Constraints
 
 **Operating model**
-- The [supported operating model](../architecture/overview.md#supported-operating-model) assumes that the operator does not alter selected files while an operation uses them. [Media I/O](../architecture/media-io.md#content-stability) does not recover from such a change.
+- The [supported operating model](../architecture/overview.md#supported-operating-model) assumes that the operator does not alter selected files while an operation uses them. Behavior outside that model is unspecified.
 
 **Writing tar**
 - A tar member header carries the member size before the payload. The writer takes that size from ACP's file metadata and emits each header once ([`tar_write.go`](../../internal/media/tar_write.go)).
@@ -223,7 +223,7 @@ What stays the same:
 
 Locator:
 
-- The current locator records each member's first byte and exclusive end as byte offsets on Tape from BOT, with every Tape file padded to full records ([Tape](../architecture/tape.md)). In a compressed Tape file those bytes are frames, so the offsets would bound the member's first frame and the end of its last frame, and the record holding the start still follows from `tape_file + offset / record_bytes`.
+- The current locator records each member's first byte and exclusive end as byte offsets on Tape from BOT, with every Tape file padded to full records ([Tape formats](../architecture/tape-formats.md#sequential-tar-tape)). In a compressed Tape file those bytes are frames, so the offsets would bound the member's first frame and the end of its last frame, and the record holding the start still follows from `tape_file + offset / record_bytes`.
 - Open question: once a compression layer wraps the stream, an on-Tape byte offset and the offset in the decompressed tar stream no longer coincide. Inventory, the plain-tar 512-byte alignment check and any reader that derives tar positions from the locator must then use the on-Tape extent, not tar-stream arithmetic.
 
 Capacity:

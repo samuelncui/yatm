@@ -156,7 +156,7 @@ measurement or extra planning queries.
 Preview runtime tuning and Device tar options use SettingsSection.collapsible in initially collapsed
 **Advanced** sections. Hidden fields stay mounted and retain values; validation expands the affected
 section and shows its error without discarding the draft. The Jobs page shows its five pipeline limits
-directly in one **Pipeline limits** section, and a result batch larger than the result queue is flagged
+directly in one **Pipeline limits** section, labeled in their actual units (manifest batch, queued reads, queued results, results per update and update interval in milliseconds), and a result batch larger than the result queue is flagged
 on its field before Save, mirroring the service's rule. Each page keeps its normal Save/Cancel actions. Devices places its **Device** chooser above every
 section, since each section applies to the chosen entry; the chosen entry's availability shows under the chooser
 and **Refresh devices** below it. The **Device defaults** description of
@@ -247,7 +247,7 @@ Job cards offer no Job-level retry or restart, and offer a Media choice only for
 ### Tape Dialogs
 
 Tape Archive uses format-aware preflight. **Check Tape** for raw tar inspects the configured device
-passively with the chosen barcode and action as its [write target](api.md#device-discovery), and
+passively with the chosen barcode and action as its [write target](devices.md#device-discovery), and
 displays the exact Library registration. The server's answer for the form's record options is
 information: the form shows its `write_detail` as a warning, a pending or failed check does not
 disable Submit, and the attempt repeats the checks under the device lease. FORMAT also requires explicit

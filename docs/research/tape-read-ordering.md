@@ -428,7 +428,7 @@ records; excluding ambiguous boundary neighborhoods retained stable wrap classif
 90.009% of the logical address range. These are same-cartridge post-hoc results, not independent
 qualification or a specified physical tolerance. A periodic supply bottleneck or continuously
 slow/backhitching source can leave no usable signal, and must not produce invented endpoints.
-The [read planning contract](../architecture/read-planning.md#position-maps) describes the current
+The [Tape contract](../architecture/tape.md#position-maps) describes the current
 position maps, derived per Session from REOWP or cartridge memory without a boundary allowance.
 Maps affect costs; the recorded logical locators still determine actual reads.
 
