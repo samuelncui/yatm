@@ -66,12 +66,7 @@ current route that loses a priced edge and a route that no longer covers every m
 each break a planner invariant; because ordering is optional, the attempt then keeps LOGICAL and
 logs that reason as a warning instead of failing. Closing the index removes it; abandoned directories follow the shared seven-day cleanup
 policy. After planning or its fallback, the Session records the effective order (AUTO only when a
-lower route was adopted) and its reason in the Device read-optimization status, and the attempt's
-read-order log records `planning_ns` and, when the LOGICAL route could be priced, the estimated
-LOGICAL and selected route costs (`estimated_logical_ms`, `estimated_planned_ms`). When every read
-of such an attempt settles without error, a second log line repeats both estimates with
-`realized_ms`, the time from the end of planning until the last read settled, so a run can be
-compared with its prediction; the estimates also include the terminal action, which follows later.
+lower route was adopted) and its reason in the Device read-optimization status; the attempt's [read-order log](jobs.md#read-order-log) records the planning time and estimates.
 The order is chosen from the difference between two routes over the same files, so a cost every
 order pays alike, such as the drive regaining speed after each positioning, cancels and is not
 modelled; it makes both absolute estimates slightly low without changing the choice.
@@ -115,7 +110,7 @@ priced this way, and an endpoint the map does not resolve leaves the quote unkno
 without a position map prices its records at the read rate alone.
 
 Each configured Tape device holds at most one set of read parameters per recorded density code in
-its Device settings, entered by the operator or stored by a [Calibration](#calibrated-parameters). A read uses the set whose density code equals the loaded cartridge's recorded
+its Device settings, entered by the operator or stored by a [Calibration](calibration.md#fit-and-stored-parameters). A read uses the set whose density code equals the loaded cartridge's recorded
 density; a set that names a `drive_serial` other than the one the drive reports does not apply, and
 the Prepared read's applicability reason says so. Otherwise the read uses the
 [built-in initial values](../../internal/settings/device_builtin.go): positioning and reading
@@ -132,27 +127,6 @@ excluded from linear smart ordering. Changing current drive compression does not
 volume's written policy.
 The optional `completion` parameters keep full-span rewind, fixed unload work and the additional
 LTFS unmount time separate.
-
-## Calibrated Parameters
-
-A [Calibration Job](jobs.md#calibration) measures the set for one drive and recorded density. It
-times at least 21 fitted LOCATEs in wraps 0 and 1 of a tar Media or written test data: same-half forward moves,
-backward moves, forward probes that bisect the streaming distance and wrap changes, the fixed
-sequence the [research](../research/tape-read-ordering.md#locate-time-shape-and-a-fixed-calibration-sequence)
-measured. A least-squares fit yields the base, seek and approach-reversal terms, the reading time
-of one span and the streaming distance. The fit fails, and Device settings stay unchanged, when no
-move streamed, when fewer than two same-half LOCATEs were observed, when their slope differs from
-the streaming reading speed by more than 10%, when a term is negative or unidentified, or when any
-move misses the fit by more than 3 seconds.
-
-The stored set applies to the drive's reported serial and the cartridge's recorded density. Its
-positioning terms come from the fit; `streaming_bytes` is the streaming distance times the bytes in
-wrap 0 (its logical objects times the Media's record bytes) and `bytes_per_second` is those bytes
-over the reading time of one span. `completion.full_span_seconds` is the fitted seek time of one
-span, and `completion.fixed_seconds` is the timed unload minus that seek time times the final span
-fraction, not below zero. Geometry and `ltfs_unmount_seconds` are copied from the built-in values
-for the density, so the set is complete on its own. Seconds are rounded to 0.01 and bytes to whole
-numbers; `source_reference` names the Job.
 
 ## LTFS Reads
 

@@ -15,7 +15,7 @@ Archive and Scan with Preview accept Library selections or live Location entries
 
 Preparation alone is not Archive completion. Choose Media on the resulting Job to copy and verify. An associated original that cannot be read is an error, never a substitution by another duplicate File. Preview failure does not undo analysis or archival.
 
-Restore selects FileVersions and permits confirmed authorized destinations without previous analysis. The browser chooser lists Preferred Locations, starts from the destination of the most recently created Restore and revalidates it; it does not collect browsed files. The [Restore contract](../architecture/jobs.md#restore) owns candidates, frozen paths, collisions, actual-content verification and automatic association. Existing originals are never displaced; ignored outputs stay unlinked. Explicit damaged-copy recovery never labels mismatched bytes as a verified version.
+Restore selects FileVersions and permits confirmed authorized destinations without previous analysis. The browser chooser lists Preferred Locations, starts from the destination of the most recently created Restore and revalidates it; it does not collect browsed files. The [Restore contract](../architecture/restore.md) owns candidates, frozen paths, collisions, actual-content verification and automatic association. Existing originals are never displaced; ignored outputs stay unlinked. Explicit damaged-copy recovery never labels mismatched bytes as a verified version.
 
 ## Target Media Count
 
@@ -69,7 +69,7 @@ yatm-cli restore create 42 --file-id 12 --before '2026-09-01T23:59:59+08:00' --t
 The last example pins version 42 for its File while other Files under selection
 12 follow the cutoff. Omit `--skip-unmatched-versions` to keep missing time matches
 blocking. Creation prepares a frozen Job; later waitlist/policy changes do not
-change that Job's selected content. [Restore execution](../architecture/jobs.md#restore)
+change that Job's selected content. [Restore execution](../architecture/restore.md)
 owns output and retry rules.
 
 ## Scan
@@ -80,7 +80,7 @@ Use **Scan** for selected files, directories, a Location or Media. Choose the si
     yatm-cli job wait 9 --wait-timeout 2m
     yatm-cli scan results 9 --limit 100
 
-`--signature known-only` reuses applicable facts or cache entries without hashing on a miss; `fill-missing` reads unknown or changed files; `force-read` reads every selected ordinary file. `--result report` leaves Library facts unchanged, while `originals` publishes successful original observations. `--preview-policy missing-only` generates missing derivatives; `regenerate-all` also replaces existing ones, and `none` disables generation. Without a usable content identity, known-only skips Preview rather than hashing implicitly. See [Scan policies and publication boundaries](../architecture/jobs.md#scan).
+`--signature known-only` reuses applicable facts or cache entries without hashing on a miss; `fill-missing` reads unknown or changed files; `force-read` reads every selected ordinary file. `--result report` leaves Library facts unchanged, while `originals` publishes successful original observations. `--preview-policy missing-only` generates missing derivatives; `regenerate-all` also replaces existing ones, and `none` disables generation. Without a usable content identity, known-only skips Preview rather than hashing implicitly. See [Scan policies and publication boundaries](../architecture/scan.md#reads-and-publication).
 
 `analyze create` and `preview create` are convenient presets for this same Scan service and Job kind, not separate runners. `analyze create --mode basic/incremental/force` selects known-only/fill-missing/force-read and publishes originals; `preview create` publishes originals with Preview enabled. Use `scan create --help` for the full combination of controls.
 

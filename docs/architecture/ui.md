@@ -138,7 +138,7 @@ is shown, so that density code uses the built-in values only after Save. A parti
 priority for its density code and may leave insufficient costs for AUTO; absence stays unknown
 rather than zero.
 
-**Calibrate…** in that section's action row opens the [Calibration](jobs.md#calibration) form for a
+**Calibrate…** in that section's action row opens the [Calibration](calibration.md) form for a
 device in service; it is disabled for an inactive entry. Opening it inspects the loaded cartridge
 passively, as the Media read dialog does, and **Check Tape** repeats that. The form has one option, **Write test data**, off by default. Without it the Job calibrates on whatever the cartridge holds and the form blocks nothing. **Write test data** shows FORMAT's warning
 style and is blocked for a registered barcode. Like FORMAT, an unregistered barcode must be typed;
@@ -313,7 +313,7 @@ Archive and Restore waitlists use Chonky's optional `footer` slot for their crea
 Rows containing path or version details use content-measured heights in the shared virtual list, including after details change. Ordinary single-line rows remain compact. Waitlists omit a secondary path when it is identical to the displayed name.
 
 Restore shows a compact destination path control. Its compact save-location dialog puts a preferred-Location selector above the live directory browser, compact breadcrumbs and **Choose / New folder / Cancel** actions. The dialog follows content height; only the directory list scrolls, without a fixed-height sidebar or empty space below its actions. Double-click enters a directory; Choose confirms the current directory. Re-selecting the current breadcrumb, including the root, is a no-op rather than a reload. New folder performs an immediate checked creation; Cancel does not undo it. Navigation and cancellation do not collect files or change Library. There is no preferred/all toggle or fallback; an empty preferred list links to Settings. Failed navigation clears old rows; Retry reloads the complete directory. Advanced damaged-copy recovery remains off by default; enabling it shows that complete mismatched
-output is retained without a verified original association. [Job indexing](jobs.md) freezes contents, logical targets, destination bindings and collision-safe outputs.
+output is retained without a verified original association. [Job indexing](restore.md) freezes contents, logical targets, destination bindings and collision-safe outputs.
 
 The target picker filters preferred Locations on the server before pagination; additional-page requests cannot overlap or append duplicate IDs. Closing the modal invalidates its pending responses. A new Restore starts from the destination of the most recently created Restore: the form reloads that Location and reuses the directory only if the Location remains preferred with the same root path. Deleted, moved or ineligible targets require selection again; a late lookup cannot override a new choice. Cancel leaves the prior choice intact. This starting value changes neither CLI destinations nor server write authorization.
 
@@ -408,7 +408,7 @@ Present requires a current observation; FileLocation existence alone is insuffic
 
 Lists retain at most one supplement: copy/latest-version problem, then unarchived changes, then unknown content. Inspector and tooltips retain all facts. Shape and accessible text accompany color. Directories reserve the same status-column width but do not invent recursive coverage.
 
-[Copy health](library.md#copy-health) records historical actual-read observations and time. It has no automatic expiry and does not control the primary color. An unloaded Tape is not damaged; successful archive writing is not a read-back check. A new matching-content read on the expected Media and successful Session finalization are required to replace a bad finding. File/FileVersion display states are derived projections, not persisted state machines; [Restore outcomes](jobs.md#restore-outcomes) remain separate.
+[Copy health](library.md#copy-health) records historical actual-read observations and time. It has no automatic expiry and does not control the primary color. An unloaded Tape is not damaged; successful archive writing is not a read-back check. A new matching-content read on the expected Media and successful Session finalization are required to replace a bad finding. File/FileVersion display states are derived projections, not persisted state machines; [Restore outcomes](restore.md#restore-outcomes) remain separate.
 
 ## Identical Files
 

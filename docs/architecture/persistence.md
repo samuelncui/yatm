@@ -11,9 +11,9 @@ Durable stores and recovery.
 | Settings store | `settings` | Independently stored Library, Preview, Job, Device and Compression settings groups, one `key`/`value` row each |
 | Archive Job database | `job`, `config`, `items` | Specification, frozen inputs, copy results and submission checkpoints |
 | Restore Job database | `job`, `config`, `files`, `media`, `copies` | One selected version/output per File row; the Media the Job may read; separate Media candidates with frozen placements |
-| Scan Job database | `job`, `config`, `entries` | Specification, the medium a Media Scan identified, and one `entries` manifest in four column groups: the entry, what the read observed, the comparison with the Library, and publication/Preview |
+| Scan Job database | `job`, `config`, `entries` | Specification, the medium a Media Scan identified, and the `entries` manifest ([Scan](scan.md#job-database)) |
 
-These are three ownership categories. Executor, Library and Settings use the configured Catalog connections; Job bundles have separate SQLite databases. Each table row is declared in its owning module and new databases use those GORM row definitions, not independently maintained SQL schemas or a shared models layer. Runtime snapshots and query projections are assembled explicitly and are never schema inputs.
+These are three ownership categories. Executor, Library and Settings use the configured Catalog connections; Job bundles have separate SQLite databases ([Job bundle](jobs.md#job-bundle)). Each table row is declared in its owning module and new databases use those GORM row definitions, not independently maintained SQL schemas or a shared models layer. Runtime snapshots and query projections are assembled explicitly and are never schema inputs.
 
 ## Catalog Connections
 
@@ -160,31 +160,6 @@ not Catalog revisions or backup versions. Existing wire names such as the compre
 protobuf header, key/signature headers and `ltfs_v1` identify actual encodings;
 they are independent of the `v0.1.x` and v1 software release names.
 
-## Job Bundle
-
-Each Job owns `work/jobs/<job_id>/`: `job.json` describes the bundle, `state.db` stores execution state, `job.log` records events, `media.jsonl` records the outcome of each Media operation ([`media.jsonl`](jobs.md#mediajsonl)). LTFS logs/indexes live below `tapes/<barcode>/`; the existing Media/Job profiles retain their keys, and a Media Scan's specification retains a key given for a Tape without a record until the Job is deleted, without returning it. Temporary script key files do not become additional durable recovery records. The complete append-only log remains with its Job until deletion; it is not rotated or truncated. A bundle is the retention and cleanup unit; detailed Job state is never a Library blob.
-
-[Bundle creation](../../internal/executor/db.go) finishes before Create returns. [Job records](../../internal/executor/job.go) keep authoritative durable status and priority in the Job database's single `job` row. The private `jobs` catalog row contains only identity, the Job kind set at creation, navigation timestamps and revision; runtime `Job` snapshots combine that row with the authoritative Job record and the attached runner's live phase. A Job's state and live phase are read from its own record on every hydration, so no catalog column carries either, and a new revision is published when the durable state changes. A Job's list name derives from its own parameters and the Library when it is read; the catalog stores no Location or Media of a Job, and Jobs are filtered by kind only. A Calibration's measured moves are appended to `moves.jsonl` in its Job directory as protojson lines, and a last line cut short by a crash is skipped when read.
-
-Tar profile and locator variants occupy the existing Media profile and Position storage BLOBs;
-A Restore copy freezes its placement: the derived order key and the path that page its reads in physical order are columns, and the
-Library copy it came from, its nullable storage metadata and its stored size are one `placement_detail` Protobuf value. The
-Media identity and profile live once per Media in the bundle `media` table, whose ID is the Library Media ID. A Restore file keeps its
-entry (item, path, File, content size, last archive time) and the flags SQL counts (`result_completed`, `result_damaged`,
-`result_linked`) as columns; the selected version (`selected`), the output stage (`output_stage`: pending, ready, finalized, with
-`output_read_media_id`) and the result (`result_detail`: written signature and size, message, linked File) are not scattered into
-more columns. A read copy keeps `health_pending` until its Session finalizes and `health_detail` (status and check time).
-A Scan entry is its Location and path plus three column groups with separate writers, because Preview can run during the comparison.
-The observed group (`observed_*`) holds what enumeration and the read found, and the comparison rewrites it only for a compressed copy
-read as is, so that the entry describes the recorded copy (Preview never writes it): the signature of the uncompressed content, the content
-size summed for progress, the stored size when a copy is compressed, the unread flag, the read-order key derived from the placement,
-native evidence (`observed_native_*`) and an `observed_detail` Protobuf value (mode, mtime, the path the read opened, the Media
-placement, the read time and a per-file failure). The matched group (`matched_*`) holds the Library File, the change, the finding
-and a `matched_detail` value (the compared Media copy and what the Library recorded before publication). The remaining columns are
-`published` and `preview_error`. A content hash is derived from the signature; it has no column. A Media Scan keeps the medium it identified in `config`. There are no separate tar
-inventory, locator-map or per-file xattr tables. [Library](library.md#archive-inventory) owns validation
-and [Jobs](jobs.md#restore) owns frozen candidate use.
-
 ## Mutation and Pagination Rules
 
 - Application reads and writes use GORM so hooks, nullable signature handling, and timestamp semantics remain active. Job catalog timestamps and soft deletion follow the shared nanosecond storage contract.
@@ -211,8 +186,8 @@ Library and Job commits are separate. A successful Library commit remains author
 
 Media deletion removes each Media's file Positions and then its directory Positions in path pages of 1,000, each its own write, and then the Media row; an interruption leaves that Media with the rest of its Positions, every remaining file under its directories, and deleting it again continues. Its dry run counts on the reader pool. Unregistering a Location likewise removes its originals with their tracking keys in batches of 1,000, each one write, and then the Location row, and [Trim](library.md#trim) deletes each batch of 1,000 as one write.
 
-Restore publishes Library associations before its Job checkpoint. If that checkpoint fails, the Library commit remains authoritative and the error is returned; there is no permanent receipt, inferred replay or automatic completion repair. A Media Scan applies the copy health its read observed, compared with the recorded Positions after the read, once Session Finalize confirms the medium. Detailed per-item results remain in each Job bundle.
+[Restore](restore.md#restore-outcomes) publishes Library associations before its Job checkpoint, and a [Media Scan](scan.md#media-scans) applies the copy health its read observed once Session Finalize confirms the medium. Detailed per-item results remain in each Job bundle.
 
 File operations update their original associations and return the request outcome without a persistent result table or automatic metadata retry. Their temporary manifest is removed at request end. [Physical-operation outcomes](library.md#physical-file-operations) define partial failure and explicit follow-up; no filesystem rollback is attempted.
 
-[Recovery](../../internal/executor/recovery.go) removes only literally empty incomplete Job directories. A missing bundle preserves its catalog entry and reports an error. Missing metadata/state files, invalid manifests/configuration, symlinks and nonempty orphan bundles are reported and preserved for inspection, not recursively deleted as unfinished creations. [Catalog updates](../../internal/executor/job.go) and [kind-specific runners](jobs.md) define the implemented checkpoints. [Offline migration](../operations/migration.md) owns temporary staging/backup tables; those tables are not part of the runtime schema.
+[Recovery](../../internal/executor/recovery.go) removes only literally empty incomplete Job directories. A missing bundle preserves its catalog entry and reports an error. Missing metadata/state files, invalid manifests/configuration, symlinks and nonempty orphan bundles are reported and preserved for inspection, not recursively deleted as unfinished creations. [Catalog updates](../../internal/executor/job.go) and each kind's runner ([Archive](archive.md), [Restore](restore.md), [Scan](scan.md) and [Calibration](calibration.md)) define the implemented checkpoints. [Offline migration](../operations/migration.md) owns temporary staging/backup tables; those tables are not part of the runtime schema.

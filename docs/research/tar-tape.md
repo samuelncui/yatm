@@ -17,7 +17,7 @@ drive does not establish support for an older CPU, every cartridge generation or
 
 ## Integration Constraints
 
-The [Tape contract](../architecture/tape.md), [Job flows](../architecture/jobs.md) and
+The [Tape contract](../architecture/tape.md), [Archive](../architecture/archive.md)/[Restore](../architecture/restore.md)/[Scan](../architecture/scan.md) and
 [Library](../architecture/library.md) retain ownership of physical operations, manifests and
 catalog publication respectively. These consumer boundaries explain the integration requirements:
 

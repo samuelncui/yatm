@@ -72,9 +72,7 @@ indexes that rely on them.
 
 One word per concept on every surface, in the [domain vocabulary](../../CONTEXT.md) spelling. The Job kind that writes Media is **Archive** in protobuf, JSON, the CLI, the interface and persisted records; `backup` names the installation and Library-metadata backups that the installer and `library export`/`import` produce, never a Job, its kind or a copy of File content. File rows report whether content has an archived copy in the `archive` field, and the Library keeps saying archive, archived copy and archive date. Pre-stable clients move with a renamed field or enum instead of retaining a second vocabulary.
 
-A Job publishes one durable state and, while an attempt is active, one live phase. `QUEUED` identifies an admitted resource wait; an idle Job reports no phase even when its runner is cached. A surface reads the durable state for the retained result and reads the live phase to identify admitted execution, including resource queueing. Media actions require an idle `READY` Job; no surface derives permission from counters, a retained manifest or a phase name.
-
-No surface offers Job-level retry or restart; the [Job lifecycle](jobs.md#shared-lifecycle) owns which failures return a Job to `READY` and which are terminal. Transport and page-read Retry actions repeat only their reads.
+A surface reads a Job's durable state for the retained result and its live phase for admitted execution, including resource queueing, as the [Job lifecycle](jobs.md#shared-lifecycle) defines; no surface derives permission from counters, a retained manifest or a phase name, and none offers Job-level retry or restart. Transport and page-read Retry actions repeat only their reads.
 
 ## Tape options and selection
 

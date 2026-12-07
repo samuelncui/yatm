@@ -105,7 +105,7 @@ already does it for a disc presented in that shape; it is not a support claim.
 | Browse while mounted | [Location](../architecture/library.md#registered-originals) browsing reads the live directory | Provided |
 | Browse offline | Live Location browsing never falls back to an offline listing; admitted Files remain browsable in the Library | Partial: only the logical Library tree, not the disc's own tree |
 | Find content | Scan with `PUBLISH_ORIGINALS` admits Files with signatures; Search supports `location:<id>` | Provided while each disc has its own Location |
-| Unreadable files | A [Location Scan](../architecture/jobs.md#scan) records a per-file `UNREADABLE` finding and continues | Provided |
+| Unreadable files | A [Location Scan](../architecture/scan.md) records a per-file `UNREADABLE` finding and continues | Provided |
 | Count copies / Restore | Archive coverage, Target Media count and Restore read Positions on Media, not originals | Missing: disc content would be originals, not archived copies |
 | Disc swapped at one mount point | A complete observed range can remove original references; an empty mount point looks empty | Unsafe: a whole-Location Scan with the wrong or no disc publishes disappearance |
 

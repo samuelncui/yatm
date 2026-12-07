@@ -27,26 +27,13 @@ drive; Restore selects the pending Tape by the loaded Tape's barcode, and a Scan
 device in its specification. The WriteMedia and RestoreMedia envelopes remain the Media operation
 boundary, with no separate Media-selection RPC; a Media Scan reads its device in Index and
 applies its result there. [Interface contracts](contracts.md#tape-options-and-selection)
-owns option resolution and [Jobs](jobs.md) owns attempt admission/publication.
+owns option resolution; [Jobs](jobs.md) owns attempt admission; [Archive](archive.md), [Restore](restore.md) and [Scan](scan.md) each own their own publication.
 
-Restore's file and progress replies read the [Restore bundle](persistence.md#job-bundle) and add no stored field, and its Media reply
-counts the bundle's copies and takes each Media's identity from the Library, failing while a Media record is missing: a file reply's
-`sha256` and `actual_sha256` are the SHA-256 that a version-1 signature names (empty for any other signature), and the candidate page
-orders by Media and copy ID.
+A kind's service is registered with its runner; [Jobs](jobs.md#shared-lifecycle) owns the target name a listing shows. New input browsing reads registered Location directories or administrator-authorized paths. Archive accepts Library/Location `selections`; [Scan](scan.md) accepts those `selections` or one device and reports its primary target.
 
-A kind's service is registered with its runner; Job listings include kind and an optional target name derived from the Job's own parameters and the Library; they filter by kind only. New input browsing reads registered Location directories or administrator-authorized paths. Archive accepts Library/Location `selections`; Scan accepts those `selections` or a whole Media ID. A Scan whose selections all name one Location reports it as the primary target, including partial ranges; mixed Library/Location or multiple-Location selections have no single primary target.
+`JobFilter` filters by kind only, with no status, Location or Media filter, and JobService exposes no Job retry or restart operation. The [shared lifecycle](jobs.md#shared-lifecycle) owns Media operation admission and settlement.
 
-JobService exposes no Job retry/restart operation. Job listings filter by kind only;
-`JobFilter` has no status, Location or Media filter. Typed Media operations require an idle `READY` Job; the
-[shared lifecycle](jobs.md#shared-lifecycle) owns their admission and settlement.
-
-Calibration has no `GetCreation`: its specification is only a device and one option, so a new
-Calibration is simply created again. Each other kind's `GetCreation` reads the existing Job configuration and priority under the Job deletion
-guard, through a read-only bundle connection. With `latest` and no ID it reads the most recently created Job of that kind that is not deleted (for Scan, skipping up to 16 companion Scans of Archives) and returns no request when there is none; the web forms start a new Job's options from it, and `create` never applies it. It returns that kind's typed Create request and an
-`unavailable_reason` when original inputs cannot be recovered completely. Imported Jobs and indexed
-companion Scans can lack original selection roots; their processed manifests are not substituted
-for those selections. The read does not construct a runner, change state or submit another Job.
-Recovered inputs remain subject to the normal creation checks against current sources.
+Each `GetCreation`, where the kind has one, returns that kind's typed Create request and an `unavailable_reason`; [Jobs](jobs.md#getcreation) owns which kind has none and what it reads and when it is unavailable.
 
 Registered directory selectors, including Restore targets, use complete `Files.List` reads with navigation and operations, and select directory rows locally. They validate the returned source identity and directory capabilities before enabling selection or creation. `Location.BrowsePaths` discovers unregistered administrator-authorized absolute paths only; CLI users browse registered directories with `ls`.
 
@@ -60,18 +47,7 @@ cannot distinguish interruption from normal EOF; download success alone does not
 The existing JSONL `end` record identifies completed snapshot records, and import rejects a missing
 end record while rolling back all changes. The CLI checks transport errors, not JSONL completeness.
 
-`JobService.ListLogLines` is the one Job log read, serving the browser's bidirectional log view and the CLI: no cursor starts at
-the tail for older reads or the beginning for newer reads; returned byte cursors name the
-next region in either direction. Each request scans at most 1 MiB and returns at most 200
-lines, aligned to newlines when possible. A longer line is returned in marked fragments;
-an unfinished final line can grow on a later read. Level and case-insensitive text filters
-run on the server over each scanned region. A continuation whose line start lies outside
-the bounded read is returned as context even when that fragment cannot confirm a filter
-match. The browser labels such fragments as unverified and continues a filtered search until
-it finds a confirmed line or reaches the boundary. An empty response may still move its cursor;
-the caller continues until the corresponding `has_older` or `has_newer` flag is false.
-The Executor owns the bounded scan and level parsing of `jobs/<id>/job.log`; the API handler
-validates the request shape and maps the result onto the response.
+`JobService.ListLogLines` is the one Job log read, serving the browser's bidirectional log view and the CLI; the [Job log](jobs.md#job-log) owns its bounded paging, filters and cursors and what the handler does.
 
 Files.Get supplies organization, original navigation and applicable content references for explicit workflows without opening file bytes in the browser. User Ignore hides an entry from browsing, measurement and Location selection but does not prevent explicit admission. Physical mutations accept typed relative references, never shell commands or unrestricted absolute paths.
 
@@ -182,7 +158,7 @@ MediaService.Rename takes a Media `id` and a `name` and returns the updated Medi
 
 MediaService.ListPositions with `health` lists a Media's file copies of those health values in path
 order with the `after_path` cursor, and refuses a `directory` beside it. MediaService.ResolveDifferences
-takes a Media `id` and one choice per kind of [pending difference](jobs.md#media-scans); an
+takes a Media `id` and one choice per kind of [pending difference](library.md#copy-health); an
 unspecified choice leaves that kind pending, a request with neither or with an unknown value is
 `InvalidArgument`, and the reply counts the copies it resolved.
 Settings Get/Update stores typed Device settings without issuing hardware commands or granting

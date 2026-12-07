@@ -242,9 +242,9 @@ A start that cannot be read is never replaced by path order. A Scan listing and 
 alike: a file whose start fails with an I/O error, a missing or inaccessible file, or a path that is
 no longer a regular file fails alone, as a failed read does (a Scan records its `MISSING` or
 `UNREADABLE` finding and goes on listing, a Restore fails that copy), and an I/O error counts toward
-the [read failure limit](jobs.md#media-scans) with the other file failures: a Scan counts its listing in
+the [read failure limit](jobs.md#read-failures) with the other file failures: a Scan counts its listing in
 listing order, and a Restore counts its start lookups in manifest path order ahead of its reads,
-a successful lookup resetting the run ([Restore](jobs.md#restore)). A nonempty file without the attributes, as on a mount that is not LTFS,
+a successful lookup resetting the run ([Restore](restore.md#restore-outcomes)). A nonempty file without the attributes, as on a mount that is not LTFS,
 makes the read unavailable: a Scan applies what it listed as an incomplete result and then fails, as it does
 for a device stop, and a Restore ends the attempt.
 
@@ -403,6 +403,13 @@ when physical finalization succeeds. An EW first reported by the completing file
 the runner as the stop reason without discarding completed members. Normal completion writes two
 zero tar blocks and pads the final record in both record modes.
 
+The Job log records each tar Tape file completion with whether the end-of-archive blocks were
+written (`end_of_archive`) and the closing filemark result; a stopped stream writes no end-of-archive
+blocks, and readers end the archive at the filemark.
+An EW first observed during the final buffered WRITE remains a no-space result. Unaccepted staged
+members return to pending under that known stop; missing evidence on normal completion remains an error.
+A no-space stop under this rule advances no content progress. Failed physical completion or cleanup publishes no usable result.
+
 #### Compressed Tape Files
 
 A tar write Session writes its Tape file compressed when the write's Compression choice is on, and a Tape file is plain or compressed throughout. A compressed Tape file is the tar
@@ -514,13 +521,13 @@ locator's end is) is damage to that member's content, not a medium error. Open, 
 returns it wrapped in ACP's `ErrMemberSettled`, so it ends only that member and is no I/O failure.
 The record cursor stays trusted, but the next member is reached by its own locator through the
 positioning ladder, never by walking on from the damaged frame. A Restore records the member as a failed read and marks its copy unreadable
-([Restore outcomes](jobs.md#restore-outcomes)), and no stored bytes are saved. Frames continuing past the locator's
+([Restore outcomes](restore.md#restore-outcomes)), and no stored bytes are saved. Frames continuing past the locator's
 end disagree with it and stop the source lane, as a different plain member end does. Read cleanup remains a separate publication gate for
 previously successful reads.
 Fresh inventory rewinds and traverses every Tape file from BOT, counting
 bytes from BOT to record the same locators as the writer; it excludes a readable incomplete tail at a clean
 filemark and every member immediately followed by its void marker, together with that marker; a
-marker without that member is a framing error that fails enumeration. A Tape file whose first member
+marker without that member is a framing error that fails enumeration. This framing support is not an interrupted-write recovery workflow. A Tape file whose first member
 is compressed is walked frame by frame: the frames holding header chains are decoded, content
 frames are passed over undecoded, each member must end at a frame boundary, and each member's
 extent and stored size are recorded. After its end blocks only padding frames may follow. No locator addresses a marker,
