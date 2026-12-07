@@ -76,7 +76,14 @@ WAL Catalog. One file in ten has content the Library already saves elsewhere, on
 another file's content and one in a thousand is unsigned; since a File is found by path only, none of
 these change what is created. `admission-N` measures the admission of the whole Volume; fixture setup is
 outside the timer, and the case fails unless it reports the counts the fixture predicts. On dev two
-million files took 82 s in one admission, with 5.5 GB allocated.
+million files took 82 s in one admission, with 5.5 GB allocated. The time per file grows with the
+Volume, from 18 µs at 25,000 files to 41 µs at two million, because new signatures land on random
+pages of `idx_file_versions_signature`, so each of the forty 50,000-copy batch commits writes nearly
+every page of that index again. The admission passed 18.5 GB to `write()`; in an experiment without
+that index it passed 1.1 GB and took 40 s. A 1 GiB page cache, sorting a batch's versions by
+signature or not reading the `storage_metadata` and `health_detail` Position columns each saved
+under 4 s. Batches of 200,000 copies took 64 s, each commit holding the Catalog writer an estimated
+4.6 s instead of 1.6 s.
 
 Permanently deleting a large directory from the Library Trash uses `go test ./internal/files -run '^$'
 -bench '^BenchmarkPermanentDeleteTrashSubtree$' -benchtime=1x -benchmem -count=1`: 10,000 Files, or the
@@ -304,5 +311,5 @@ and 8.5 ms at 10,000, against 21–25 ms and 41–43 ms before each component wa
 transaction, a batch of sources had its versions, Notes and Tags merged together and Keep's copies
 moved in Location batches with one Trash container and one publication each. Creating, first
 writing, closing and removing a request's own temporary SQLite costs about 1.4 ms even with a
-one-table schema, and the Merge's Catalog transaction about 1 ms, so a Merge under 2 ms needs
-staging that outlives its request or a request that covers several groups.
+one-table schema, and the Merge's Catalog transaction about 1 ms. A Merge request runs about 96
+short SQL statements, half of them to stage its group.
