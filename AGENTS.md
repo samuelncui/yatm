@@ -71,25 +71,25 @@ Before changing a file, read [CONTEXT](CONTEXT.md), every `README.md` in a direc
 
 | Source | Governing documents |
 | --- | --- |
-| `internal/library/` | [Library](docs/architecture/library.md), [Persistence](docs/architecture/persistence.md), [Jobs](docs/architecture/jobs.md), [APIs and services](docs/architecture/api.md) |
-| `internal/files/`, `internal/treeops/` | [Library](docs/architecture/library.md), [APIs and services](docs/architecture/api.md) |
-| `internal/executor/` | [Jobs](docs/architecture/jobs.md), [Job bundle](docs/architecture/persistence.md#job-bundle), [APIs and services](docs/architecture/api.md), [Library](docs/architecture/library.md), [Media and file I/O](docs/architecture/media-io.md), [Preview storage](docs/architecture/preview.md) |
-| `internal/media/`, `internal/compression/` | [Media and file I/O](docs/architecture/media-io.md), [Tape](docs/architecture/tape.md), [Tape read planning](docs/architecture/read-planning.md) |
-| `internal/device/` | [Tape](docs/architecture/tape.md), [Media and file I/O](docs/architecture/media-io.md), [Tape read planning](docs/architecture/read-planning.md) |
+| `internal/library/` | [Library](docs/architecture/library.md), [Persistence](docs/architecture/persistence.md), [Jobs](docs/architecture/jobs.md), [APIs and services](docs/architecture/api.md), [Library and Volumes](docs/operations/library.md), [Locations](docs/operations/locations.md), [Archive, Restore and Scan](docs/operations/jobs.md) |
+| `internal/files/`, `internal/treeops/` | [Library](docs/architecture/library.md), [APIs and services](docs/architecture/api.md), [Library and Volumes](docs/operations/library.md), [Locations](docs/operations/locations.md) |
+| `internal/executor/` | [Jobs](docs/architecture/jobs.md), [Job bundle](docs/architecture/persistence.md#job-bundle), [APIs and services](docs/architecture/api.md), [Library](docs/architecture/library.md), [Media and file I/O](docs/architecture/media-io.md), [Preview storage](docs/architecture/preview.md), [Archive, Restore and Scan](docs/operations/jobs.md) |
+| `internal/media/`, `internal/compression/` | [Media and file I/O](docs/architecture/media-io.md), [Tape](docs/architecture/tape.md), [Tape read planning](docs/architecture/read-planning.md), [Devices and Tape operations](docs/operations/devices.md), [Independent tar Tape recovery](docs/operations/tar-tape-recovery.md) |
+| `internal/device/` | [Tape](docs/architecture/tape.md), [Media and file I/O](docs/architecture/media-io.md), [Tape read planning](docs/architecture/read-planning.md), [Devices and Tape operations](docs/operations/devices.md), [Faster Restores with Auto read order](docs/operations/read-order.md) |
 | `scripts/`, `cmd/lto-info/` | [Tape](docs/architecture/tape.md), [Media and file I/O](docs/architecture/media-io.md), [Tape scripts](docs/operations/tape-scripts.md) |
 | `internal/apis/` | [APIs and services](docs/architecture/api.md), [Interface contracts](docs/architecture/contracts.md) |
 | `entity/` | [Interface contracts](docs/architecture/contracts.md), [APIs and services](docs/architecture/api.md) |
 | `internal/server/`, `cmd/httpd/` | [Architecture overview](docs/architecture/overview.md), [APIs and services](docs/architecture/api.md) |
 | `internal/config/`, `config.example.yaml` | [Architecture overview](docs/architecture/overview.md), [Installation and service configuration](docs/operations/install.md) |
-| `internal/settings/` | [Persistence](docs/architecture/persistence.md), [APIs and services](docs/architecture/api.md), [Jobs](docs/architecture/jobs.md), [Tape read planning](docs/architecture/read-planning.md), [Tape](docs/architecture/tape.md) |
+| `internal/settings/` | [Persistence](docs/architecture/persistence.md), [APIs and services](docs/architecture/api.md), [Jobs](docs/architecture/jobs.md), [Tape read planning](docs/architecture/read-planning.md), [Tape](docs/architecture/tape.md), [Devices and Tape operations](docs/operations/devices.md), [Faster Restores with Auto read order](docs/operations/read-order.md) |
 | `internal/resource/`, `internal/dataformat/` | [Persistence](docs/architecture/persistence.md) |
 | `internal/migrate/`, `cmd/migrate/` | [Persistence](docs/architecture/persistence.md), [Upgrade from v0.1.x](docs/operations/migration.md), [Offline migration](docs/operations/offline-migration.md) |
 | `cmd/export-library/` | [Persistence](docs/architecture/persistence.md), [Command-line reference](docs/operations/cli.md) |
-| `internal/ignore/` | [Library](docs/architecture/library.md) |
-| `internal/preview/`, `internal/previewprotocol/`, `previewworker/` | [Preview storage](docs/architecture/preview.md) |
+| `internal/ignore/` | [Library](docs/architecture/library.md), [Library and Volumes](docs/operations/library.md) |
+| `internal/preview/`, `internal/previewprotocol/`, `previewworker/` | [Preview storage](docs/architecture/preview.md), [Scan](docs/architecture/jobs.md#scan) |
 | `internal/tools/`, `internal/buildinfo/` | [Architecture overview](docs/architecture/overview.md) |
 | `cmd/yatm-cli/` | [Interface contracts](docs/architecture/contracts.md), [Command-line reference](docs/operations/cli.md), [CLI coverage and Skill](docs/development/testing.md#cli-coverage-and-skill) |
-| `frontend/` | [User interface](docs/architecture/ui.md) |
+| `frontend/` | [User interface](docs/architecture/ui.md), [APIs and services](docs/architecture/api.md), [Interface contracts](docs/architecture/contracts.md) |
 | `cmd/demo/`, `internal/demo/` | [Local Demo](docs/development/demo.md) |
 | `e2e/` | [Automated E2E](docs/development/e2e-test.md), [Package acceptance](docs/release/package-acceptance.md), [Physical Tape E2E](docs/release/physical-tape-e2e.md), [Physical Tape host runbook](docs/release/physical-tape-runbook.md), [Physical tar acceptance](docs/release/physical-tar-acceptance.md), [Physical Tape measurements](docs/release/physical-measurements.md) |
 | `dev/` | [Development checks](docs/development/testing.md), [Documentation rules](docs/development/documentation.md), [Performance acceptance](docs/development/performance.md), [Local Demo](docs/development/demo.md), [Interface contracts](docs/architecture/contracts.md) |

@@ -43,7 +43,7 @@ decision. When they conflict, update the lower-level documents, code and tests t
    [AGENTS.md](../../AGENTS.md#documentation), valid relative links and the absence of
    private/history references.
 
-Each study states its objective, the source versions it studied, confirmed findings, community
+A research study states its objective, the source versions it studied, confirmed findings, community
 observations, unresolved questions and criteria for evaluating possible approaches. It describes the
 current state of knowledge; it does not establish implemented behavior or authorize experiments and
 production changes. For research, use official specifications and source code together with relevant original community
