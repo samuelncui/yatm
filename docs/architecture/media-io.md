@@ -1,5 +1,7 @@
 # Media Backends and File I/O
 
+Physical guarantees of Media Backends and their file I/O.
+
 ## Content stability
 
 The [supported operating model](overview.md#supported-operating-model) owns the stability assumption.

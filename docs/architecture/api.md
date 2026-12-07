@@ -82,8 +82,8 @@ test requires each RPC to be classified as a write or a read. The shared
 [interceptors](../../internal/apis/errors.go) give a write a context that keeps the request's
 values but not its cancellation, so a write the server has accepted runs to completion after its
 caller disconnects; a streaming write whose caller has gone stops sending results but not working.
-Server shutdown cancels that context, and a multi-step write stops at its next check between atomic
-steps. Reads, and the Library snapshot import, stop with their caller. The CLI waits for a write until
+Server shutdown cancels that context. A multi-step write stops early only on server shutdown or an
+explicit stop the operation offers, and then at its next check between atomic steps. Reads, and the Library snapshot import, stop with their caller. The CLI waits for a write until
 it finishes unless `--timeout` is set.
 
 ## Paged reads

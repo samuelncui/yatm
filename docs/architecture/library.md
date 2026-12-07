@@ -2,6 +2,8 @@
 
 Status: Current v1 Library model.
 
+Library organization, versions and inventory.
+
 ## Organization and Content
 
 [The private File row](../../internal/library/file_row.go) stores logical parent/name, kind, note and the nanosecond update time. Parent/name is unique. [File](../../internal/library/file.go) is the Library-facing identity and presentation view assembled explicitly from that row. Tags live in FileTag with primary (file_id, tag) and lookup (tag, file_id). Tag suggestions use indexed literal-prefix ranges and bounded cursor pages, returning only referenced Tags with their File counts. File mode, mtime, SHA-256 (decoded from the signature), size, signature and status in browsing responses are projections from its original or, when no original exists, its latest saved version; they are never columns in `files`. An unsigned original does not fall back to historical content. Row-only traversal, validation and mutation never trigger projection queries; callers that promise a File view hydrate it explicitly.

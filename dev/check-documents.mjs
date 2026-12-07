@@ -29,12 +29,43 @@ for (const filename of repositoryFiles) {
 
 const index = fs.readFileSync(path.join(repository, "docs/README.md"), "utf8");
 for (const document of documentation) {
-  if (document === "docs/README.md") continue;
+  if (document === "docs/README.md" || document.startsWith("docs/architecture/")) continue;
   const relative = path.posix.relative("docs", document);
   assert(index.includes(`](${relative})`), `Documentation is missing from docs/README.md: ${document}`);
 }
 
 const committableDirectory = (name) => [...repositoryFiles].some((file) => file.startsWith(`${name}/`));
+
+// AGENTS.md maps every source path to the documents that govern it.
+const agents = fs.readFileSync(path.join(repository, "AGENTS.md"), "utf8");
+const governingSection = agents.match(/^### Governing Documents$([\s\S]*?)(?=^#{1,3} |(?![\s\S]))/m);
+assert(governingSection, "AGENTS.md has no Governing Documents section");
+const governedSources = [];
+const governingDocuments = new Set();
+const governingRows = governingSection[1].split("\n").filter((line) => line.startsWith("|")).slice(2);
+assert(governingRows.length > 0, "AGENTS.md Governing Documents has no rows");
+for (const row of governingRows) {
+  const [, sources, documents] = row.split("|");
+  const paths = [...sources.matchAll(/`([^`]+)`/g)].map((match) => match[1]);
+  assert(paths.length > 0, `AGENTS.md Governing Documents row names no source path: ${row}`);
+  for (const source of paths) {
+    assert(source.endsWith("/") ? committableDirectory(source.slice(0, -1)) : repositoryFiles.has(source),
+      `AGENTS.md Governing Documents names a missing source path: ${source}`);
+    governedSources.push(source);
+  }
+  for (const [, href] of documents.matchAll(/\]\(([^)#\s]+)/g)) governingDocuments.add(path.posix.normalize(href));
+}
+for (const document of documentation.filter((name) => name.startsWith("docs/architecture/"))) {
+  assert(governingDocuments.has(document), `Architecture document is missing from AGENTS.md Governing Documents: ${document}`);
+}
+// Documents follow the documentation rules; licenses, editor settings and dotfiles govern nothing.
+const ungoverned = (file) => file.endsWith(".md") || path.posix.basename(file).startsWith(".")
+  || /^(?:docs|licenses|\.vscode)\//.test(file) || ["LICENSE", "THIRD_PARTY_NOTICES"].includes(file);
+for (const file of repositoryFiles) {
+  if (ungoverned(file)) continue;
+  assert(governedSources.some((source) => source.endsWith("/") ? file.startsWith(source) : file === source),
+    `No AGENTS.md Governing Documents row covers: ${file}`);
+}
 const localLink = /!?\[[^\]]*\]\(([^\s)]+)(?:\s+[^)]*)?\)/g;
 const anchorCache = new Map();
 const markdownAnchors = (document) => {

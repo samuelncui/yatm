@@ -3,10 +3,8 @@
 This is the implementation and contributor entry point. For installation, configuration and daily
 operation, start with the separate [User Guide](operations/index.md).
 
-Architecture and operations describe the current YATM v1 development line; research records
-the evidence and open questions behind further work.
-Published versions and their change notes belong to
-[GitHub Releases](https://github.com/samuelncui/yatm/releases); this tree is not a release archive.
+Published versions and their change notes are on
+[GitHub Releases](https://github.com/samuelncui/yatm/releases).
 
 Start with the [contributor rules](../AGENTS.md), the [domain vocabulary](../CONTEXT.md) and the
 [documentation rules](development/documentation.md). Component guides live beside their code:
@@ -27,10 +25,8 @@ Job bundles, metadata backups, Media profiles or Settings an earlier pre-stable 
 format checks do not detect every layout change, so such an installation is reinstalled or converted
 by hand.
 
-Configured Tape scripts have a separate, long-term compatibility requirement. Upgrades preserve
-user adapters wherever possible; a necessary incompatible change requires explicit approval and
-an actionable notice before upgrade, including pre-stable releases. The
-[Tape script contract](architecture/tape.md#tape-script-compatibility) owns that boundary.
+Configured Tape scripts are outside this policy: the
+[Tape script contract](architecture/tape.md#tape-script-compatibility) owns their compatibility.
 
 Data those format checks reject is retained until the operator chooses backup, migration, conversion or reinstallation; YATM never clears databases or physical
 files automatically. Disposable development fixtures are regenerated only through an explicit reset.
@@ -39,17 +35,9 @@ published stable upgrade policy.
 
 ## Current Architecture
 
-- [Overview and ownership](architecture/overview.md)
-- [Persistence and recovery](architecture/persistence.md)
-- [Library identities, organization and backups](architecture/library.md)
-- [Jobs and execution](architecture/jobs.md)
-- [Media backends and file I/O](architecture/media-io.md)
-- [Tape devices, lifecycle and formats](architecture/tape.md)
-- [Tape read planning](architecture/read-planning.md)
-- [Preview storage](architecture/preview.md)
-- [Interface contracts](architecture/contracts.md)
-- [APIs and services](architecture/api.md)
-- [User interface](architecture/ui.md)
+Start with the [overview and ownership](architecture/overview.md). The
+[governing documents](../AGENTS.md#governing-documents) table lists every architecture document by
+the source it governs.
 
 ## User Documentation
 
@@ -92,8 +80,3 @@ published stable upgrade policy.
 - [Tar compression](research/tar-compression.md)
 - [Tape read ordering](research/tape-read-ordering.md)
 - [Optical disc archives](research/optical-discs.md)
-
-Research is published with the repository. Each study states its objective, source versions,
-confirmed findings, community observations, unresolved questions and criteria for evaluating
-possible approaches. A study describes the current state of knowledge; it does not establish
-implemented behavior or authorize experiments and production changes.

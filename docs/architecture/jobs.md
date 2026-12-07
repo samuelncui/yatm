@@ -1,5 +1,7 @@
 # Jobs and Execution
 
+Job lifecycle and attempt semantics.
+
 ## Shared Lifecycle
 
 [Job registration](../../internal/executor/job_type.go) installs each kind's runner and typed gRPC service together. The Executor coordinates Job-ID locks, cancellation, runner lifetime, and attempt-scoped Media leases; each runner owns its phase/state machine, and Archive and Restore runners build theirs from one shared [state machine and progress holder](../../internal/executor/media_operation.go) covering indexing and their Media operations; each kind supplies only its copy phase, whether indexing may complete the Job, and its durable progress totals. Create builds a complete bundle, then indexes potentially large input asynchronously.

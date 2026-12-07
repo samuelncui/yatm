@@ -1,5 +1,7 @@
 # Persistence and Recovery
 
+Durable stores and recovery.
+
 ## Fact Sources
 
 | Store | Runtime tables | Authoritative data |

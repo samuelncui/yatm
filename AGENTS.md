@@ -7,19 +7,13 @@
 - Preserve existing user-visible capabilities unless the developer explicitly authorizes their removal or reduction. Permission to refactor, optimize, replace an API or change an implementation does not authorize dropping its capabilities. Distinguish removing implicit work from removing the corresponding explicit user action.
 - Keep branches shallow, prefer early returns, and evaluate a decision once per flow. Add a helper or package only when it gives a current invariant one owner or materially reduces present complexity or duplication. Multiple callers are evidence, not a sufficient reason by themselves; a hypothetical future caller or a document-defined boundary is not sufficient.
 - Add a Job kind with caution: only for work that needs a Job's durable lifecycle, and only with explicit developer authorization. Prefer extending an existing request or operation.
-- Recreating Job work opens the normal creation form with the original selections and options. It requires review and explicit submission through the existing pre-submit checks; opening the form never submits work. Only submission creates a new Job; never reset or retry the old Job's state machine. Only Archive/Restore Media failures return to their pre-Media state for another explicit Media choice. The [Job lifecycle](docs/architecture/jobs.md#shared-lifecycle) owns this boundary.
+- Before changing how a failed or finished Job's work is recreated or retried, read the [Job lifecycle](docs/architecture/jobs.md#shared-lifecycle); it owns that boundary.
 - Do not invent domain concepts, terms or domain-bearing UI labels. [CONTEXT](CONTEXT.md) owns the vocabulary and it is closed: each entry names the words to avoid, and adding a concept, renaming one, or coining a parallel word in code, UI copy or documentation needs explicit developer authorization. Prefer the existing word; when nothing fits, say so instead of naming something new.
 - Prototype a design in the real frontend with a mocked backend, not in separate mockups. When the developer compares alternatives, give each the same scenarios, data, fidelity and criteria, show only the screens that change beside a current-product baseline, and keep the recommendation apart from the comparison.
 - Follow the supported operating model in the [architecture overview](docs/architecture/overview.md#supported-operating-model). Defensive behavior for an unsupported situation is not a user-visible capability: remove its code, tests and lower-level documentation when the supporting requirement is absent.
 - Write source, comments, documentation, changelogs, commit messages, and release notes in English.
 - Keep this public repository self-contained; do not reference or depend on private source repositories.
-- Preserve configured Tape scripts wherever possible. They are user-owned adapters for LTFS distributions and hardware; keep their configuration, helpers and execution context. A necessary incompatible change needs explicit developer authorization, an actionable installer upgrade notice and automated checks of the affected boundary. Preserve the full [Tape lifecycle](docs/architecture/tape.md#tape-lifecycle), including initialization of a new cartridge with a user-supplied barcode. The pre-stable API/data policy does not waive these requirements; the [Tape script contract](docs/architecture/tape.md#tape-script-compatibility) owns compatibility.
-
-## Required Reading
-
-Read [CONTEXT](CONTEXT.md), the [documentation rules](docs/development/documentation.md), and the current architecture document that owns the area you are changing before you change it. Record confirmed terminology, constraints and behavior in that owning document during the task, not only in the final response; the convention owns the document workflow and the delivery checks.
-
-Architecture and operations documentation describe current behavior; a design decided before its implementation goes into the owning architecture document as a marked section under the [update workflow](docs/development/documentation.md#update-workflow), never only into TODO or a conversation. Public research belongs in `docs/research/` under the [documentation rules](docs/development/documentation.md): distinguish sourced findings, community observations, hypotheses and unresolved questions, and identify the versions studied. Research does not authorize implementation or define a product guarantee. Keep concise confirmed pending work in [TODO](TODO.md) and detailed implementation plans in an Issue or pull request; after implementation, remove the TODO item, update the current owner and delete replaced text instead of adding history, superseded-design or redirect documents. Published change notes belong to GitHub Releases, and raw verification evidence belongs to CI artifacts. Repository documentation must be self-contained: repository-relative references resolve to files committed in the same repository, while external references use stable public URLs.
+- Configured Tape scripts are user-owned adapters: an incompatible change to them needs explicit developer authorization, even before the stable release. The [Tape script contract](docs/architecture/tape.md#tape-script-compatibility) owns what must be preserved.
 
 ## Repository Layout
 
@@ -37,7 +31,7 @@ Choose a file's owner before adding it. Use the following locations; the [develo
 | `build/backend/`, `build/release/` | Backend compilation/toolchain setup and cross-project release assembly/validation, respectively; source files only |
 | `dev/` | Cross-project development orchestration, including code generation, Demo and shared checks |
 | `e2e/` | Integration acceptance, its fixtures and optional LTFS file-backend adapters |
-| `docs/`, `licenses/` | Documentation under the documentation convention, and distributed dependency notices |
+| `docs/`, `licenses/` | Documentation placed under [Documentation](#documentation), and distributed dependency notices |
 | `output/` | Ignored build results and verification logs; final release archives and checksums belong in `output/releases/` |
 
 - Do not add loose development scripts, archives or experimental Go packages at the root. Do not put build, release, Demo or test tools in runtime `scripts/`.
@@ -47,27 +41,69 @@ Choose a file's owner before adding it. Use the following locations; the [develo
 - Keep generated output separate from hand-maintained tooling. Preserve tool-native ignored output such as `frontend/dist/`; never store build output in `build/` or mix it with source. Do not hand-edit generated code or bundles.
 - Treat source layout and installed package layout separately. For a move, update imports, generators, tests, Makefile/CI, packaging inputs and documentation links together; verify both direct invocation and packaged consumers.
 
-## Backend Implementation
+## Documentation
 
-Follow the document that owns each area. The [architecture overview](docs/architecture/overview.md) lists the current documents and their boundaries.
+Every maintained fact has one owner; other documents link to it instead of restating it. This section owns where each kind of document lives and which documents govern each source path. The [documentation rules](docs/development/documentation.md) own how a document is decided, written, updated and checked.
 
-| Area | Owning documents |
+| Location | Owns | Does not own |
+| --- | --- | --- |
+| Root `README.md` | Released product introduction, quick start and documentation entry points | Development status, architecture detail or repeated runbooks |
+| Root `CONTEXT.md` | Domain vocabulary and core domain invariants | Schemas, algorithms, task notes or UI layout |
+| Root `AGENTS.md` | Contributor rules, safety gates, repository and documentation layout, the governing documents of each source path, and required verification | Product or architecture contracts |
+| Root `TODO.md` | Concise confirmed pending work with source Issue links or a link to the decided design it tracks | Detailed designs, implemented behavior or completed-work history |
+| `docs/README.md` | Developer entry, the index of every document under `docs/` outside `docs/architecture/` and of the component guides, and the pre-stable compatibility policy | Daily-use instructions or documentation rules |
+| `docs/operations/index.md` | User entry for installation, configuration and operation | Architecture, contributor rules or test procedures |
+| `docs/architecture/` | Current implemented behavior, module interfaces, invariants and durable constraints; decided designs not yet implemented, each in a marked section | Proposals, implementation plans, acceptance transcripts or superseded behavior |
+| `docs/operations/` | Packaged user guides: current setup, migration, configuration, use and maintenance | Domain definitions, architecture specifications, test procedures or measurement results |
+| `docs/development/` | Contributor procedures: documentation rules, code layout, checks, E2E, performance and the Demo | Release gates, user procedures or product contracts |
+| `docs/release/` | Maintainer release procedures: SOP, builds, package acceptance, the physical Tape gate and physical measurements | Contributor checks, user procedures or measurement research |
+| `docs/research/` | Public technical studies, evidence, limitations and evaluation of possible approaches | Product guarantees, implementation backlogs, private incident reports or raw acceptance logs |
+| `.agents/skills/yatm/` | Installed agent operating and safety instructions | Human-facing architecture or change history |
+| Component `README.md` files | Commands and usage local to that component, such as `frontend/` conventions | Product behavior owned by `docs/` |
+
+- Detailed implementation plans belong in an Issue or pull request, published change notes in GitHub Releases, and raw acceptance logs, checksums, measurements, screenshots and host-specific reports in CI artifacts. The repository has no documentation archive, ADR archive or redirect stubs; Git retains deleted text and rationale, and completed TODO items are removed.
+- Where the packaged user guides or the CLI Skill restate an architecture fact for their readers, they agree with the architecture document that owns it and change with it.
+- Use English Markdown, short topic-based kebab-case filenames and repository-relative links; architecture filenames are version-independent. Add a document only for a distinct owner that no existing document expresses clearly, and index it in the same change: an architecture document in the Governing Documents table, any other in `docs/README.md`.
+
+### Governing Documents
+
+Before changing a file, read [CONTEXT](CONTEXT.md), every `README.md` in a directory that contains the file, and the documents of every row below whose source path contains the file; a link to a heading means at least that section. Before adding a Go type, file, test or package, also read [code layout](docs/development/code-layout.md); before changing a module boundary, a dependency between modules or a flow that crosses modules, read the [architecture overview](docs/architecture/overview.md); before changing any document, read the [documentation rules](docs/development/documentation.md). Record a confirmed constraint or behavior during the task, not only in the final response, in the governing document whose opening scope covers it; terminology belongs to CONTEXT under the vocabulary rule above. A new source path that no row covers gets a row in the same change.
+
+| Source | Governing documents |
 | --- | --- |
-| Catalog, Library, Job bundles, reporting | [Persistence and recovery](docs/architecture/persistence.md), [Library](docs/architecture/library.md) |
-| APIs, services, generated code | [APIs and services](docs/architecture/api.md), [Interface contracts](docs/architecture/contracts.md) |
-| Jobs, Scan phases, publication | [Jobs and execution](docs/architecture/jobs.md), [Preview storage](docs/architecture/preview.md) |
-| File operations and Location behavior | [Library](docs/architecture/library.md), [APIs and services](docs/architecture/api.md) |
-| Media, Tape and physical I/O safety | [Media backends and file I/O](docs/architecture/media-io.md), [Tape](docs/architecture/tape.md), [Tape read planning](docs/architecture/read-planning.md) |
-| Frontend and UI design | [User interface](docs/architecture/ui.md), [frontend conventions](frontend/README.md) |
-
-- A write the server has accepted runs to completion even when its caller disconnects. Run it on a context detached from the request so a dropped connection never interrupts it halfway; a multi-step write stops early only on server shutdown or an explicit stop it offers, and only between its atomic steps.
+| `internal/library/` | [Library](docs/architecture/library.md), [Persistence](docs/architecture/persistence.md), [Jobs](docs/architecture/jobs.md), [APIs and services](docs/architecture/api.md) |
+| `internal/files/`, `internal/treeops/` | [Library](docs/architecture/library.md), [APIs and services](docs/architecture/api.md) |
+| `internal/executor/` | [Jobs](docs/architecture/jobs.md), [Job bundle](docs/architecture/persistence.md#job-bundle), [APIs and services](docs/architecture/api.md), [Library](docs/architecture/library.md), [Media and file I/O](docs/architecture/media-io.md), [Preview storage](docs/architecture/preview.md) |
+| `internal/media/`, `internal/compression/` | [Media and file I/O](docs/architecture/media-io.md), [Tape](docs/architecture/tape.md), [Tape read planning](docs/architecture/read-planning.md) |
+| `internal/device/` | [Tape](docs/architecture/tape.md), [Media and file I/O](docs/architecture/media-io.md), [Tape read planning](docs/architecture/read-planning.md) |
+| `scripts/`, `cmd/lto-info/` | [Tape](docs/architecture/tape.md), [Media and file I/O](docs/architecture/media-io.md), [Tape scripts](docs/operations/tape-scripts.md) |
+| `internal/apis/` | [APIs and services](docs/architecture/api.md), [Interface contracts](docs/architecture/contracts.md) |
+| `entity/` | [Interface contracts](docs/architecture/contracts.md), [APIs and services](docs/architecture/api.md) |
+| `internal/server/`, `cmd/httpd/` | [Architecture overview](docs/architecture/overview.md), [APIs and services](docs/architecture/api.md) |
+| `internal/config/`, `config.example.yaml` | [Architecture overview](docs/architecture/overview.md), [Installation and service configuration](docs/operations/install.md) |
+| `internal/settings/` | [Persistence](docs/architecture/persistence.md), [APIs and services](docs/architecture/api.md), [Jobs](docs/architecture/jobs.md), [Tape read planning](docs/architecture/read-planning.md), [Tape](docs/architecture/tape.md) |
+| `internal/resource/`, `internal/dataformat/` | [Persistence](docs/architecture/persistence.md) |
+| `internal/migrate/`, `cmd/migrate/` | [Persistence](docs/architecture/persistence.md), [Upgrade from v0.1.x](docs/operations/migration.md), [Offline migration](docs/operations/offline-migration.md) |
+| `cmd/export-library/` | [Persistence](docs/architecture/persistence.md), [Command-line reference](docs/operations/cli.md) |
+| `internal/ignore/` | [Library](docs/architecture/library.md) |
+| `internal/preview/`, `internal/previewprotocol/`, `previewworker/` | [Preview storage](docs/architecture/preview.md) |
+| `internal/tools/`, `internal/buildinfo/` | [Architecture overview](docs/architecture/overview.md) |
+| `cmd/yatm-cli/` | [Interface contracts](docs/architecture/contracts.md), [Command-line reference](docs/operations/cli.md), [CLI coverage and Skill](docs/development/testing.md#cli-coverage-and-skill) |
+| `frontend/` | [User interface](docs/architecture/ui.md) |
+| `cmd/demo/`, `internal/demo/` | [Local Demo](docs/development/demo.md) |
+| `e2e/` | [Automated E2E](docs/development/e2e-test.md), [Package acceptance](docs/release/package-acceptance.md), [Physical Tape E2E](docs/release/physical-tape-e2e.md), [Physical Tape host runbook](docs/release/physical-tape-runbook.md), [Physical tar acceptance](docs/release/physical-tar-acceptance.md), [Physical Tape measurements](docs/release/physical-measurements.md) |
+| `dev/` | [Development checks](docs/development/testing.md), [Documentation rules](docs/development/documentation.md), [Performance acceptance](docs/development/performance.md), [Local Demo](docs/development/demo.md), [Interface contracts](docs/architecture/contracts.md) |
+| `Makefile`, `go.mod`, `go.sum` | [Development checks](docs/development/testing.md) |
+| `.github/` | [Development checks](docs/development/testing.md), [Performance acceptance](docs/development/performance.md), [Release SOP](docs/release/release.md) |
+| `build/` | [Release SOP](docs/release/release.md) |
+| `install-release.sh` | [Installation and service configuration](docs/operations/install.md), [Upgrade a v1 installation](docs/operations/upgrade.md), [Release SOP](docs/release/release.md) |
 
 ## Verification
 
 Use existing verification entrypoints first and maintain recurring checks with the implementation under the [test maintenance policy](docs/development/testing.md#test-maintenance). Choose affected checks during development/review under [Check Scope and Reuse](docs/development/testing.md#check-scope-and-reuse) and retain unaffected evidence under [Evidence Reuse](docs/release/release.md#evidence-reuse); reserve full verification for final integration/release. Performance-sensitive changes follow [Performance Acceptance](docs/development/performance.md#performance-acceptance).
 
 - Prefer offline replay of recorded physical measurements over new physical Tape runs.
-- Physical Tape test briefs leave every option at its documented product default unless the test is about that option (tar records default to 524288 bytes). Do not copy explicit values from earlier runs. For timed runs, avoid bulk hashing or deletion right before the timed Job and record the host's dirty-page limits and ZFS ARC size.
+- Physical Tape test briefs leave every option at its documented product default unless the test is about that option. Do not copy explicit values from earlier runs. For timed runs, avoid bulk hashing or deletion right before the timed Job and record the host's dirty-page limits and ZFS ARC size.
 
 ## Delivery and Authorization
 

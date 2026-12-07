@@ -63,10 +63,7 @@ concurrent mutations. Keep and Merge validate their current connected component 
 - File operations: shared bounded planner -> guarded Library/filesystem primitives -> exact successful association publication and per-item results; no Job.
 - Library-selected Archive: frozen File identities and logical targets -> usable originals -> verified ACP transfer -> ordinary Media publication.
 
-[Jobs](jobs.md) owns lifecycle and attempt semantics; [Media and file I/O](media-io.md) owns
-physical guarantees; [Library](library.md) owns organization, versions and inventory;
-[Persistence](persistence.md) owns durable stores and recovery. Accessibility, copy health, Job state,
-live phase and UI summaries are separate facts. Library organization never renames or removes physical
+Accessibility, copy health, Job state, live phase and UI summaries are separate facts. Library organization never renames or removes physical
 Media files. LTFS/filesystem files and tar members use ordinary public formats;
 [Media/I/O](media-io.md) and the [recovery guide](../operations/tar-tape-recovery.md) own their
 physical recovery requirements.
