@@ -29,6 +29,8 @@ const mediaCommitBatchSize = 200 * positionBatchSize
 // selected versions, the directory summaries above them, the Media totals and the versions of the
 // originals whose content they cover, so every commit leaves a valid Library. A failure keeps the
 // committed batches, and a repeat of the same files continues after the copies the Media holds.
+// A new Media's ID reaches requested when its first batch commits, also when a later batch fails;
+// requested keeps no ID while nothing is committed.
 func (l *Library) CommitMedia(
 	ctx context.Context,
 	requested *Media,

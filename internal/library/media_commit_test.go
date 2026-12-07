@@ -62,10 +62,12 @@ func TestCommitMediaRollsBackPositionAndSourceFailures(t *testing.T) {
 		}
 	}))
 	t.Cleanup(func() { _ = db.Callback().Create().Remove(callback) })
-	_, err := lib.CommitMedia(ctx, testTapeMedia("ABC001"), mediaFileSource(&MediaFile{
+	requested := testTapeMedia("ABC001")
+	_, err := lib.CommitMedia(ctx, requested, mediaFileSource(&MediaFile{
 		Path: "file.txt", Size: 7, Mode: 0o644,
 	}))
 	require.ErrorContains(t, err, "injected position failure")
+	require.Zero(t, requested.ID, "no batch committed, so the requested Media names no record")
 
 	// Keep both catalog facts absent when either publication phase fails.
 	var mediaCount, positionCount int64
@@ -76,13 +78,15 @@ func TestCommitMediaRollsBackPositionAndSourceFailures(t *testing.T) {
 
 	// Propagate a streamed-source failure through the same transaction boundary.
 	sourceErr := errors.New("source failed")
-	_, err = lib.CommitMedia(ctx, testTapeMedia("ABC002"), func(_ context.Context, yield func(*MediaFile) error) error {
+	requested = testTapeMedia("ABC002")
+	_, err = lib.CommitMedia(ctx, requested, func(_ context.Context, yield func(*MediaFile) error) error {
 		if err := yield(&MediaFile{Path: "file.txt", Size: 7, Mode: 0o644}); err != nil {
 			return err
 		}
 		return sourceErr
 	})
 	require.ErrorIs(t, err, sourceErr)
+	require.Zero(t, requested.ID)
 	require.NoError(t, db.Model(ModelMedia).Count(&mediaCount).Error)
 	require.NoError(t, db.Model(&Position{}).Count(&positionCount).Error)
 	require.Zero(t, mediaCount)
@@ -290,13 +294,17 @@ func TestCommitMediaContinuesAfterAnInterruptedBatch(t *testing.T) {
 			}
 		}
 	}))
-	_, err = interrupted.lib.commitMedia(ctx, requested(), source(interrupted), batch)
+	failed := requested()
+	_, err = interrupted.lib.commitMedia(ctx, failed, source(interrupted), batch)
 	require.ErrorContains(t, err, "injected commit interruption")
 	require.NoError(t, interrupted.db.Callback().Update().Remove(callback))
 
-	// The first batch is a valid Library: its files with their summaries, totals and versions.
+	// The first batch is a valid Library: its files with their summaries, totals and versions. The
+	// requested Media carries the created record's ID although the commit failed, so its caller
+	// knows which Media holds the committed files.
 	partial := snapshot(t, interrupted)
 	require.Len(t, partial.media, 1)
+	require.Equal(t, partial.media[0].ID, failed.ID)
 	var files, written int64
 	for _, position := range partial.positions {
 		if !position.IsDir {

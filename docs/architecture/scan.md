@@ -101,7 +101,7 @@ and the final log line counts them. The rest apply in one Library transaction, o
 operator's cancellation does not interrupt. A medium without a record is created with every
 readable file as a healthy copy, unless a read that stopped early found no new file; its publication commits in batches, and a failure keeps the
 committed batches, so a later Scan of the same medium compares with the copies the new record
-holds. The record is named after the medium's identification script's suggested name
+holds. Applying stores the created record's ID in the Scan's configuration (`config.media`), also when a later batch fails, so a failed Scan still names the record it created. The record is named after the medium's identification script's suggested name
 (`ScanMedia.name`, which the Job shows as its target name), else its kind's default (a Tape's
 barcode; a Disc's or Volume's identity); a Tape's record keeps the key it was read with. For a
 recorded medium its capabilities decide what applying does:

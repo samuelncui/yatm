@@ -35,19 +35,24 @@ func (r *runner) applyResult(ctx context.Context, config *Config, stopped bool) 
 	if media.MediaId == 0 {
 		// The new record takes the name the Scan settled and keeps the key a Tape was read with; the
 		// Scan's Media record, written when the read ends, names it.
-		stored, err := r.exe.Lib().CommitMedia(ctx, &library.Media{
+		requested := &library.Media{
 			Kind: media.Profile.MediaKind(), Identity: media.Identity, Name: media.Name, Profile: media.Profile,
 			CapacityBytes: media.CapacityBytes,
-		}, r.newMediaFiles)
+		}
+		_, err := r.exe.Lib().CommitMedia(ctx, requested, r.newMediaFiles)
+		// A failure keeps the committed batches and the record they created, so the Scan names that
+		// record either way.
+		if requested.ID != 0 {
+			media = proto.Clone(media).(*entity.ScanMedia)
+			media.MediaId = requested.ID
+			if updateErr := r.db.WithContext(ctx).Model(config).Update("media", media).Error; updateErr != nil {
+				return errors.Join(err, updateErr)
+			}
+			config.Media = media
+		}
 		if err != nil {
 			return err
 		}
-		media = proto.Clone(media).(*entity.ScanMedia)
-		media.MediaId = stored.ID
-		if err := r.db.WithContext(ctx).Model(config).Update("media", media).Error; err != nil {
-			return err
-		}
-		config.Media = media
 		r.logInfo("Scan result applied", logrus.Fields{"media_id": media.MediaId, "set_aside": 0})
 		return nil
 	}
