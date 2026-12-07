@@ -113,6 +113,9 @@ import validation rejects the missing JSONL end record.
 
 Import is a quiesced operator action taken with no Job running. It validates live relationships,
 keeps imported registrations immediately usable, and imported facts cannot authorize local retries.
+An import stops and leaves the Library unchanged when its caller goes away before it finishes:
+closing or reloading the browser page that started it, interrupting the command, or reaching the
+command's `--timeout`.
 
 ## Identical Files
 

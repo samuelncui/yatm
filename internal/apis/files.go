@@ -109,10 +109,12 @@ func (api *API) Uploader() *gin.Engine {
 		}
 	})
 	r.POST("/library/_import", func(ctx *gin.Context) {
-		// A dry run validates the snapshot in a disposable staging Catalog without the writer.
+		// A dry run validates the snapshot in a disposable staging Catalog without the writer. The
+		// import runs on the request's context, which the gin context does not carry, so its one
+		// transaction stops and rolls back with its caller.
 		dryRun := ctx.Query("dryrun") == "true"
 		defer ctx.Request.Body.Close()
-		if err := api.lib.Import(ctx, ctx.Request.Body, dryRun); err != nil && !errors.Is(err, library.ErrImportDryRun) {
+		if err := api.lib.Import(ctx.Request.Context(), ctx.Request.Body, dryRun); err != nil && !errors.Is(err, library.ErrImportDryRun) {
 			logrus.WithContext(ctx).WithError(err).Error("import library failed")
 			ctx.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"reason": err.Error()})
 			return
