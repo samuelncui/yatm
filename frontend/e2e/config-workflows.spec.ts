@@ -2,8 +2,6 @@ import { expect, test, type Locator, type Page, type Route } from "@playwright/t
 import {
   DeviceSettings,
   EntryKind,
-  EstimateArchiveJobRequest,
-  EstimateArchiveJobResponse,
   EstimateRestoreJobRequest,
   EstimateRestoreJobResponse,
   FileScope,
@@ -24,6 +22,7 @@ import {
   LibrarySettings,
   ListFilesResponse,
   ListLocationsResponse,
+  ListMediaPositionsResponse,
   ListMediaResponse,
   ListScanJobEntriesResponse,
   Location,
@@ -121,6 +120,9 @@ const fixture = async (page: Page) => {
         return fulfill(route, GetLocationResponse.toBinary(GetLocationResponse.create({ location })));
       case "yatm.v1.MediaService/List":
         return fulfill(route, ListMediaResponse.toBinary(ListMediaResponse.create({ media: [media] })));
+      // Selecting a Volume asks whether it holds pending differences; this one holds none.
+      case "yatm.v1.MediaService/ListPositions":
+        return fulfill(route, ListMediaPositionsResponse.toBinary(ListMediaPositionsResponse.create()));
       case "yatm.v1.FilesService/List":
         return fulfill(
           route,
@@ -136,15 +138,6 @@ const fixture = async (page: Page) => {
             }),
           ),
         );
-      case "yatm.v1.ArchiveJobService/Estimate": {
-        const request = EstimateArchiveJobRequest.fromBinary(bytes);
-        return fulfill(
-          route,
-          EstimateArchiveJobResponse.toBinary(
-            EstimateArchiveJobResponse.create({ result: { fileCount: 1n, totalBytes: 512n, selections: request.selections } }),
-          ),
-        );
-      }
       case "yatm.v1.RestoreJobService/Estimate": {
         const request = EstimateRestoreJobRequest.fromBinary(bytes);
         return fulfill(
@@ -331,7 +324,8 @@ for (const viewport of [
     await previewFold.focus();
     await page.keyboard.press("Enter");
     await dialog.getByRole("checkbox", { name: "Recheck source hashes for previews" }).check();
-    await expect(dialog.getByText(/The Archive copy hashes content independently/)).toBeVisible();
+    // The fold's summary names the choice.
+    await expect(dialog.getByText("Source hashes will be rechecked", { exact: true })).toBeVisible();
     await expectFits(dialog);
     await page.screenshot({ animations: "disabled", path: info.outputPath(`archive-preview-${viewport.name}.png`) });
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -366,7 +360,7 @@ for (const viewport of [
     await page.screenshot({ animations: "disabled", path: info.outputPath(`library-import-${viewport.name}.png`) });
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
     await page.goto("/jobs/30");
-    await page.getByRole("button", { name: "Delete Job", exact: true }).click();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
     dialog = page.getByRole("dialog", { name: "Delete Job 30?", exact: true });
     await expect(dialog.getByText(/attachments.*older versions/)).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();

@@ -3,14 +3,16 @@
 import io
 import json
 from pathlib import Path
+import subprocess
 import tarfile
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
-from package_acceptance import check_arguments
+from package_acceptance import Acceptance, check_arguments, sha256
 from package_legacy_cases import (GROUPED_TAPE_SCRIPTS, LEGACY_FLAT_SCRIPTS, check_legacy_package, prepare_metadata,
-                                  scripts_block, snapshot_records)
+                                  run_legacy, scripts_block, snapshot_records)
 
 
 class LegacyScriptsTests(unittest.TestCase):
@@ -87,6 +89,40 @@ class LegacyFixtureTests(unittest.TestCase):
         args.ltfs = True
         with self.assertRaisesRegex(RuntimeError, "separately"):
             check_arguments(args)
+
+    def test_copied_installation_keeps_its_indexes_inside_and_a_block_configuration(self):
+        # The published v0.1.21 scripts/mount captures indexes outside any copied installation.
+        mount = ("#!/usr/bin/env bash\nset -ex;\n\nltfs -o devname=${SG_DEVICE} -o noatime -o sync_type=unmount"
+                 " -o work_directory=/opt/yatm/captured_indices -o capture_index -o eject -s ${MOUNT_POINT}\n")
+        package = self.archive([("./VERSION", b"v0.1.21\n"), ("./scripts/mount", mount.encode())],
+                               "yatm-linux-amd64-v0.1.21.tar.gz")
+        fixture = self.archive([("tapes.db", b"synthetic database"), ("captured_indices/TEST01.schema", b"<index/>")])
+        args = SimpleNamespace(host="local", out=self.root / "report", version="v1.0.0-alpha.2", commit="1" * 40,
+                               legacy_package=package, legacy_fixture=fixture)
+        controller = Acceptance(args)
+        controller.root = str(self.root / "host")
+        controller.install, controller.service = controller.root + "/install", "yatm-acceptance-test.service"
+        controller.url = "http://127.0.0.1:23456"
+        Path(controller.root).mkdir()
+        # No case is selected: only the installation every case starts from is built.
+        controller.selected_cases = set()
+
+        def remote(argv, body=None, **kwargs):
+            if argv[0] == "sha256sum":
+                return SimpleNamespace(stdout=(sha256(argv[1]) + "  " + argv[1] + "\n").encode())
+            if argv[0] == "systemctl":
+                return SimpleNamespace(returncode=3)
+            return subprocess.run(argv, input=body, capture_output=True, check=True)
+
+        with mock.patch.object(controller, "remote", side_effect=remote):
+            run_legacy(controller)
+        install = Path(controller.install)
+        # Preflight and Prepare take the index root from the configured mount script's work_directory.
+        self.assertEqual((install / "scripts/mount").read_text(),
+                         mount.replace("/opt/yatm/captured_indices", str(install / "captured_indices")))
+        self.assertTrue((install / "captured_indices/TEST01.schema").is_file())
+        # The installer's rewrite keeps the style it finds, and scripts_block reads only block YAML.
+        self.assertEqual(scripts_block((install / "config.yaml").read_text()), LEGACY_FLAT_SCRIPTS)
 
     def test_roundtrip_compares_all_metadata_except_regenerated_fields(self):
         rows = [{"type": "header", "format": "yatm-library-backup", "version": 1},

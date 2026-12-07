@@ -126,11 +126,18 @@ def run_legacy(test):
                 "Transferred legacy input checksum differs.")
         test.remote(["tar", "--no-same-owner", "--no-same-permissions", "-xzf", test.root + "/" + archive.name,
                      "-C", test.install])
-    config = {"domain": test.url, "listen": test.url.removeprefix("http://"),
-              "database": {"dialect": "sqlite", "dsn": "./tapes.db"},
-              "paths": {"work": ".", "source": "./originals", "target": "./restored", "access": [], "volumes": []},
-              "tape_devices": [], "scripts": LEGACY_FLAT_SCRIPTS}
-    test.write(test.install + "/config.yaml", json.dumps(config, indent=2).encode() + b"\n")
+    # Preflight and Prepare take the index root from the configured mount script, and the published one
+    # names an absolute LTFS work_directory outside this copy: name the copied captured_indices instead.
+    mount = test.install + "/scripts/mount"
+    script = test.remote(["cat", mount]).stdout.decode()
+    test.write(mount, re.sub(r"\bwork_directory=\S+", lambda _: "work_directory=" + test.install + "/captured_indices",
+                             script).encode())
+    # Block YAML like the v0.1.21 template: the installer's rewrite keeps the style it finds.
+    config = ["domain: " + test.url, "listen: " + test.url.removeprefix("http://"),
+              "database:", "  dialect: sqlite", "  dsn: ./tapes.db",
+              "paths:", "  work: .", "  source: ./originals", "  target: ./restored", "  access: []", "  volumes: []",
+              "tape_devices: []", "scripts:", *(f"  {key}: {path}" for key, path in LEGACY_FLAT_SCRIPTS.items())]
+    test.write(test.install + "/config.yaml", ("\n".join(config) + "\n").encode())
     test.remote(["mkdir", "-p", test.install + "/originals", test.install + "/restored"])
     unit = ("[Unit]\nDescription=YATM isolated legacy acceptance\n[Service]\nType=simple\nWorkingDirectory="
             + test.install + "\nExecStart=" + test.install + "/yatm-httpd -config " + test.install

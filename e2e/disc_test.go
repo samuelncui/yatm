@@ -251,7 +251,6 @@ func TestDiscReadingWithStubScripts(t *testing.T) {
 	progress := new(entity.GetScanJobProgressResponse)
 	cliResult(t, ctx, conn, progress, "job", "progress", decimal(otherID))
 	require.Equal(t, entity.MediaKind_MEDIA_KIND_DISC, progress.MediaKind)
-	require.Zero(t, progress.MediaId, "the disc has no Library record yet")
 	require.Equal(t, "2024-03-04-05-06-07-09", progress.MediaIdentity)
 	require.EqualValues(t, len(files), progress.AddedCount)
 	added := new(entity.ListMediaResponse)
@@ -261,6 +260,7 @@ func TestDiscReadingWithStubScripts(t *testing.T) {
 		if candidate.Id == media.Id {
 			continue
 		}
+		require.Equal(t, candidate.Id, progress.MediaId, "the Scan reports the Disc it created")
 		require.Equal(t, "2024-03-04-05-06-07-09", candidate.Identity)
 		require.Equal(t, candidate.Identity, candidate.Name)
 	}

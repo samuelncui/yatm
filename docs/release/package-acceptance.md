@@ -145,7 +145,9 @@ The metadata tar contains root-level `tapes.db`, its retained WAL if present, an
 `captured_indices`, `job-logs` or `write-reports` evidence as applicable.
 The controller copies only those data members. It rejects links and escaping paths, excludes saved
 configuration and scripts, and supplies an isolated configuration with no Tape devices or live
-Locations. The old server never starts. The exact candidate installer exercises declined Prepare,
+Locations, written as block YAML with the legacy package's flat `scripts:` keys; it points the
+packaged `scripts/mount` LTFS `work_directory` at the copied `captured_indices`. The old server
+never starts. The exact candidate installer exercises declined Prepare,
 Abort, activation, validation and cleanup; the candidate CLI performs a complete JSONL roundtrip.
 The stopped installation then exercises repeated cleanup and validation.
 

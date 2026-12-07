@@ -372,7 +372,7 @@ for (const viewport of [
     await select(page, dialog, "Tape action", "APPEND");
     await dialog.getByRole("textbox", { name: "Tape barcode", exact: true }).fill("ABC123");
     await dialog.getByRole("button", { name: "Check Tape", exact: true }).click();
-    await expect(dialog.getByText(/immutable cartridge profile/)).toBeVisible();
+    await expect(dialog.getByText(/APPEND uses tar_pax_v1\./)).toBeVisible();
     await expect(dialog.getByRole("combobox", { name: "Tape format" })).toHaveAttribute("aria-disabled", "true");
     await expect(dialog.getByRole("spinbutton", { name: "Record size (bytes)" })).toHaveCount(0);
     await dialog.getByRole("button", { name: "Start archive", exact: true }).click();
@@ -448,6 +448,9 @@ for (const viewport of [
     const rawInspections = state.inspections.length;
     await select(page, dialog, "Tape device", "drive-a");
     await expect(dialog.getByRole("button", { name: "Start restore", exact: true })).toBeEnabled();
+    // Start restore does not wait for the inspection. The matched Tape's encryption line renders from its reply, after which
+    // an LTFS Tape asks for no device details.
+    await expect(dialog.getByText("Encryption: Off.", { exact: true })).toBeVisible();
     expect(state.cartridgeInspections).toBe(2);
     expect(state.inspections).toHaveLength(rawInspections);
     await dialog.getByRole("button", { name: "Start restore", exact: true }).click();
