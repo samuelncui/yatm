@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/executor/executortest"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/stretchr/testify/require"
 )
@@ -48,6 +49,7 @@ func TestOriginalEditsCopiesAndRenamesKeepIndependentFiles(t *testing.T) {
 
 func TestMetadataOnlyOriginalCanRelocateWithoutAHash(t *testing.T) {
 	exe, source := setupAnalyze(t)
+	executortest.SkipWithoutNativeIdentity(t, source.RootPath)
 	ctx := context.Background()
 	writeAnalyzeFile(t, source, "first", "never hash during this sync")
 	run := func() {
@@ -75,6 +77,7 @@ func TestNativeRelocationRetainsTheFile(t *testing.T) {
 	// Model content observed by another supported signature producer, keeping native evidence.
 	ctx := context.Background()
 	exe, source := setupAnalyze(t)
+	executortest.SkipWithoutNativeIdentity(t, source.RootPath)
 	writeAnalyzeFile(t, source, "first", "unchanged content")
 	require.Equal(t, entity.JobPhase_JOB_PHASE_COMPLETED, runAnalyze(t, exe, source.ID, true).Phase())
 	source, err := exe.Lib().GetLocation(ctx, source.ID)
@@ -114,6 +117,7 @@ func TestKnownOnlyHashReuseComparesNativeIdentityWithinOneScope(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			exe, source := setupAnalyze(t)
+			executortest.SkipWithoutNativeIdentity(t, source.RootPath)
 			writeAnalyzeFile(t, source, "file", "recorded content")
 			run := func() {
 				reply, err := (&service{exe: exe}).Create(ctx, &entity.CreateScanJobRequest{Spec: &entity.ScanJobSpec{ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_ORIGINALS, Selections: scanLocationSelections(source.ID), SignaturePolicy: entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY}})
@@ -131,9 +135,7 @@ func TestKnownOnlyHashReuseComparesNativeIdentityWithinOneScope(t *testing.T) {
 			tracking, err := exe.Lib().ReadFileTrackingKeys(ctx, []int64{row.FileID})
 			require.NoError(t, err)
 			keys := tracking[row.FileID]
-			if len(keys) == 0 {
-				t.Skip("filesystem provides no native tracking identity")
-			}
+			require.NotEmpty(t, keys)
 
 			// Record a hash with the native evidence the next observation is compared against.
 			hash := sha256.Sum256([]byte("recorded content"))
@@ -216,6 +218,7 @@ func TestAnalyzeVisibleCopiesKeepIndependentOrganization(t *testing.T) {
 func TestAnalyzeBasicPathReplacementClearsPreviousContent(t *testing.T) {
 	// A new inode with the same size/mode/mtime retains path organization, not the old content assessment.
 	exe, source := setupAnalyze(t)
+	executortest.SkipWithoutNativeIdentity(t, source.RootPath)
 	ctx := context.Background()
 	writeAnalyzeFile(t, source, "original", "before")
 	require.Equal(t, entity.JobPhase_JOB_PHASE_COMPLETED, runAnalyze(t, exe, source.ID, true).Phase())

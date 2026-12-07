@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	// FS_IOC_GETFSUUID is _IOR(0x15, 0, struct fsuuid2) from Linux 6.5 uapi/linux/fs.h.
+	// FS_IOC_GETFSUUID is _IOR(0x15, 0, struct fsuuid2) from Linux 6.9 uapi/linux/fs.h.
 	fsIocGetFSUUID = 0x80111500
 	zfsSuperMagic  = 0x2fc12fc1
 )

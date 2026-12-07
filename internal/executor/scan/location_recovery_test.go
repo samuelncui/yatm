@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/executor/executortest"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/preview"
 	"github.com/stretchr/testify/require"
@@ -250,15 +251,15 @@ func TestAnalyzeUnreadableFilesAreSkippedAndKeepTheirOriginals(t *testing.T) {
 		require.Contains(t, row.ObservedDetail.GetFailure(), "permission denied")
 		require.False(t, row.Published)
 	}
-	// Tracking evidence still relates the relocated path to its File.
-	require.Equal(t, before["moved-from"].FileID, rows[2].MatchedFileID)
 
-	// Unreadable files keep their previous originals, including the old path of the relocated File.
+	// Unreadable files keep their previous originals, and of the new files only the readable one is published.
 	after := originals()
-	require.ElementsMatch(t, []string{"changed", "fresh", "kept", "moved-from"}, slices.Collect(maps.Keys(after)))
-	for _, name := range []string{"changed", "kept", "moved-from"} {
+	for _, name := range []string{"changed", "kept"} {
 		require.Equal(t, before[name], after[name], name)
 	}
+	require.Contains(t, after, "fresh")
+	require.NotContains(t, after, "added")
+	require.NotContains(t, after, "moved-to")
 
 	// A forced read skips the signature cache, so the content read itself reports the failures.
 	forced := runAnalyze(t, exe, source.ID, true)
@@ -267,6 +268,12 @@ func TestAnalyzeUnreadableFilesAreSkippedAndKeepTheirOriginals(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, len(unreadable), progress.UnreadableCount)
 	require.Equal(t, after, originals())
+
+	// Tracking evidence still relates the relocated path to its File, which keeps the original at its old path.
+	executortest.SkipWithoutNativeIdentity(t, source.RootPath)
+	require.Equal(t, before["moved-from"].FileID, rows[2].MatchedFileID)
+	require.ElementsMatch(t, []string{"changed", "fresh", "kept", "moved-from"}, slices.Collect(maps.Keys(after)))
+	require.Equal(t, before["moved-from"], after["moved-from"])
 }
 
 func TestAnalyzeBundlesSurviveStartupWithEmptyAndFailedManifests(t *testing.T) {

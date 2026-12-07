@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/executor/executortest"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
@@ -404,15 +405,13 @@ func TestScanDetachedMatchingRequiresEarlierObservedAbsence(t *testing.T) {
 		t.Run(fmt.Sprint(observeOld), func(t *testing.T) {
 			// Move one physical original to another Location, retaining its scoped native identity.
 			f := newInputFixture(t, 1, 2)
+			executortest.SkipWithoutNativeIdentity(t, f.locations[0].RootPath)
 			ctx := context.Background()
 			old, err := f.exe.Lib().LocationOriginalsPage(ctx, f.locations[0].ID, "", 10)
 			require.NoError(t, err)
 			tracking, err := f.exe.Lib().ReadFileTrackingKeys(ctx, []int64{old[0].FileID})
 			require.NoError(t, err)
-			keys := tracking[old[0].FileID]
-			if len(keys) == 0 {
-				t.Skip("filesystem provides no native tracking identity")
-			}
+			require.NotEmpty(t, tracking[old[0].FileID])
 			require.NoError(t, os.Rename(filepath.Join(f.locations[0].RootPath, old[0].Path),
 				filepath.Join(f.locations[1].RootPath, "selected", "moved")))
 			spec := f.spec()

@@ -5,6 +5,7 @@ package executor
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -25,6 +26,8 @@ func TestTrackerScopesNativeKeysByFilesystemOnce(t *testing.T) {
 		require.NoError(t, os.Remove(path))
 		keys := tracker.Observe(path, info)
 		if len(keys) == 0 {
+			// Only a Linux filesystem can lack a stable identity; Darwin always reports a volume UUID.
+			require.Equal(t, "linux", runtime.GOOS, "no native key where the filesystem has a stable identity")
 			t.Skip("temporary directory filesystem has no stable identity")
 		}
 		require.Len(t, keys, 1)

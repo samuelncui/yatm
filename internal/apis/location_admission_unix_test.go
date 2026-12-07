@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/executor/executortest"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
@@ -72,6 +73,7 @@ func trackingAttribute(t *testing.T, filename, value string) {
 func TestLiveAdmissionRenamePreservesTagsAndNote(t *testing.T) {
 	// Explicit collection after a pure browse follows external renames before creating new identities.
 	api, locations, dir, id := admissionLocation(t)
+	executortest.SkipWithoutNativeIdentity(t, dir)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "before.txt"), []byte("original"), 0644))
 	first := admittedPage(t, locations, id)["before.txt"]
 	require.Positive(t, first.Entry.GetAssociatedFileId())
@@ -91,6 +93,7 @@ func TestLiveAdmissionRenamePreservesTagsAndNote(t *testing.T) {
 func TestLiveAdmissionIgnoresOldUUIDAttributes(t *testing.T) {
 	// Obsolete copied markers remain untouched and cannot alter native continuity.
 	api, locations, dir, id := admissionLocation(t)
+	executortest.SkipWithoutNativeIdentity(t, dir)
 	value := uuid.NewString()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "original.txt"), []byte("original"), 0644))
 	trackingAttribute(t, filepath.Join(dir, "original.txt"), value)
@@ -108,8 +111,10 @@ func TestLiveAdmissionIgnoresOldUUIDAttributes(t *testing.T) {
 }
 
 func TestLiveAdmissionPathReplacementClearsContentAndWinsIdentity(t *testing.T) {
-	// Path continuity wins even when the previous inode survives at another path.
+	// Path continuity wins even when the previous inode survives at another path. Only native evidence
+	// shows that the path holds other content behind an unchanged size and mtime.
 	_, locations, dir, id := admissionLocation(t)
+	executortest.SkipWithoutNativeIdentity(t, dir)
 	filename := filepath.Join(dir, "original.txt")
 	require.NoError(t, os.WriteFile(filename, []byte("before"), 0644))
 	trackingAttribute(t, filename, uuid.NewString())

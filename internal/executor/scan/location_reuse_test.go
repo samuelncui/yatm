@@ -8,6 +8,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
+	"github.com/samuelncui/yatm/internal/executor/executortest"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/stretchr/testify/require"
 )
@@ -17,13 +18,12 @@ func TestScanReusesRecordedHashOfRenamedOriginal(t *testing.T) {
 	f := newInputFixture(t, 1, 1)
 	ctx := context.Background()
 	source := f.locations[0]
+	executortest.SkipWithoutNativeIdentity(t, source.RootPath)
 	var old library.FileLocation
 	require.NoError(t, f.db.First(&old).Error)
 	keys, err := f.exe.Lib().ReadFileTrackingKeys(ctx, []int64{old.FileID})
 	require.NoError(t, err)
-	if len(keys[old.FileID]) == 0 {
-		t.Skip("temporary directory filesystem has no stable identity")
-	}
+	require.NotEmpty(t, keys[old.FileID])
 	hash := make([]byte, 32)
 	hash[0] = 7
 	old.Signature = testSignature(hash, old.Size)

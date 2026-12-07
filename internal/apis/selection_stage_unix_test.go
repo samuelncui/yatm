@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/executor/executortest"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/resource"
 	"github.com/stretchr/testify/require"
@@ -34,6 +35,7 @@ func physicalSelection(locationID int64, path string) *entity.FileSelection {
 func TestLiveSelectionUsesNativeIdentityAcrossPages(t *testing.T) {
 	// Archive and Preview share this preparation path, regardless of traversal or page ordering.
 	api, service, dir, id := admissionLocation(t)
+	executortest.SkipWithoutNativeIdentity(t, dir)
 	ctx := context.Background()
 	original := filepath.Join(dir, "original.txt")
 	require.NoError(t, os.WriteFile(original, []byte("original"), 0644))
@@ -110,15 +112,18 @@ func TestLiveSelectionCopyDoesNotInheritExistingOriginal(t *testing.T) {
 	require.NotEqual(t, first.Entry.GetAssociatedFileId(), hardlink.FileID)
 	require.NotEqual(t, copy.FileID, hardlink.FileID)
 
-	// A tracked copy follows its own File without merging another live hardlink.
+	// A renamed copy does not merge another live hardlink, which keeps its File by its path.
 	require.NoError(t, os.Rename(target, filepath.Join(dir, "moved-copy.txt")))
 	require.NoError(t, api.exe.WalkLiveSelections(ctx, selectionStageDB(t), []*entity.FileSelection{physicalSelection(id, "")}, func(*library.File, string) error { return nil }))
-	moved, err := api.lib.GetFileLocationAtPath(ctx, id, "moved-copy.txt")
-	require.NoError(t, err)
-	require.Equal(t, copy.FileID, moved.FileID)
 	kept, err := api.lib.GetFileLocationAtPath(ctx, id, "hardlink.txt")
 	require.NoError(t, err)
 	require.Equal(t, hardlink.FileID, kept.FileID)
+
+	// Only native identity relates the renamed copy to its own File.
+	executortest.SkipWithoutNativeIdentity(t, dir)
+	moved, err := api.lib.GetFileLocationAtPath(ctx, id, "moved-copy.txt")
+	require.NoError(t, err)
+	require.Equal(t, copy.FileID, moved.FileID)
 }
 
 func TestLiveSelectionObeysLocationIgnore(t *testing.T) {

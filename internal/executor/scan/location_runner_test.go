@@ -12,6 +12,7 @@ import (
 	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
+	"github.com/samuelncui/yatm/internal/executor/executortest"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/resource"
 	"github.com/stretchr/testify/require"
@@ -225,6 +226,9 @@ func TestLocationChangeFollowsReadContent(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			exe, source := setupAnalyze(t)
+			if tc.native {
+				executortest.SkipWithoutNativeIdentity(t, source.RootPath)
+			}
 			writeAnalyzeFile(t, source, "file", "before")
 			spec := func(policy entity.ScanSignaturePolicy) *entity.ScanJobSpec {
 				return &entity.ScanJobSpec{ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_ORIGINALS,
@@ -238,7 +242,7 @@ func TestLocationChangeFollowsReadContent(t *testing.T) {
 				require.NoError(t, err)
 				evidence, err := exe.Lib().ReadFileTrackingKeys(ctx, []int64{original.FileID})
 				require.NoError(t, err)
-				require.NotEmpty(t, evidence[original.FileID], "this filesystem reports no native identity")
+				require.NotEmpty(t, evidence[original.FileID], "the first Scan recorded no native identity")
 			}
 			if tc.mutate != nil {
 				tc.mutate(t, source)

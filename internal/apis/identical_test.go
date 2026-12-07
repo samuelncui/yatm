@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/executor/executortest"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -181,6 +182,7 @@ func TestIdenticalKeepRejectsStaleComponent(t *testing.T) {
 func TestIdenticalMemberObservationRejectsMetadataPreservingReplacement(t *testing.T) {
 	// Native evidence detects a replaced inode without rehashing or trusting size and time alone.
 	s, scope, dir := identicalFixture(t)
+	executortest.SkipWithoutNativeIdentity(t, dir)
 	ctx := context.Background()
 	found, err := s.FindIdentical(ctx, &entity.FindIdenticalRequest{Scope: scope})
 	require.NoError(t, err)
