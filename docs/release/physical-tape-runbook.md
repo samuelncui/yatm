@@ -153,7 +153,7 @@ Require a passed report for the selected case, with both FORMAT and APPEND parti
 3. The final APPEND Index must retain every earlier file and its extents on both partitions.
    Earlier Positions and Media ID remain unchanged; new Positions match the final Index.
 4. Restore all selected files and compare actual output hashes and sizes with the sources.
-   A Media Scan reads every recorded copy, reports matching findings and, once applied, healthy observations.
+   A Media Scan reads every recorded copy, reports matching findings and, when its read ends, records healthy observations.
 
 Preview acceptance resolves the PNG through its frozen Archive content signature. An Archive
 selection can have a saved version without a known current Location signature; the saved identity

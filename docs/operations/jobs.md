@@ -29,8 +29,9 @@ a file to find out, so a new or changed file, or one whose content was never ana
 archived. Preparation leaves out files already on N or more Media; if that leaves nothing, it fails
 and says so. While writing, a file is also skipped when the chosen Media already holds its content,
 including a copy this Job just wrote there, or when the copies written so far reach N. A skipped file
-is finished: it is not written to a later Media. The Job shows both skip counts, and the review
-before preparation shows how many files already reach N.
+is finished: it is not written to a later Media. The Job shows both skip counts. Before creating
+it, `yatm-cli archive estimate --target-media N` reports how many selected files already reach N;
+the browser dialog requests no estimate.
 
 N=1 archives only content that is not archived yet, such as newly added files. One Job may add
 more than one Media for some content, for example when duplicate files land on two Tapes. To give

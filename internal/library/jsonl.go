@@ -175,8 +175,9 @@ func (l *Library) exportOriginalRelations(ctx context.Context, encoder *json.Enc
 }
 
 // Import reads released legacy JSON and the published current Library backup family.
-// ErrImportDryRun reports a validated import that was rolled back because the caller asked
-// for a report instead of a replacement. Callers treat it as success, never as data loss.
+// ErrImportDryRun reports a validated import that changed nothing: because the caller asked for a
+// report instead of a replacement, the snapshot was replayed into a disposable staging Catalog and
+// the Library was not written. Callers treat it as success, never as data loss.
 var ErrImportDryRun = errors.New("library import dry run")
 
 // Import replaces the selected catalog groups from one snapshot.

@@ -274,7 +274,8 @@ func TestLibraryInterruptedMoveKeepsSettledPrimitivesAndContinues(t *testing.T) 
 }
 
 func TestPhysicalMergeStreamsEachPrimitiveBeforeContinuing(t *testing.T) {
-	// A disconnect after the first result stops the rest of the same selected tree.
+	// The operation's context ending after the first result, as on server shutdown, stops the rest
+	// of the same selected tree; a caller's disconnect never ends that context.
 	f := setup(t)
 	f.write(t, "from/folder/a", "a")
 	f.write(t, "from/folder/b", "b")

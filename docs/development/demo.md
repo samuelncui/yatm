@@ -23,7 +23,7 @@ Job runners, made-up Hard disks of the Volume stand-in provider and scripts, and
 used for a physical Tape operation.
 
 The default fixture keeps five Locations and twelve Jobs. Setup retains only Jobs needed by current
-Location links or distinct review results; saved versions and Preview assets remain. A complete
+Location links or distinct review results; saved versions and Preview assets remain.
 The Documents Scan supplies the complete Location records while later partial Scans supply current results.
 Archive preparation collects Incoming's sources directly, and one Scan publishes their content
 observations and generates Previews. The retained examples cover these review paths:

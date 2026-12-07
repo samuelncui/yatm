@@ -13,7 +13,7 @@ func openSQLite(dsn string) gorm.Dialector {
 	return sqlite.Open(dsn)
 }
 
-// catalogCacheOptions sizes each Catalog connection's page cache (see catalogCacheKiB).
+// catalogCacheOptions sizes each Catalog connection's page cache (see catalogCacheSize).
 func catalogCacheOptions() map[string][]string {
 	return map[string][]string{"_cache_size": {catalogCacheSize}}
 }

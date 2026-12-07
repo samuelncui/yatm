@@ -38,16 +38,20 @@ nothing detects or converts that data. Install the new Alpha fresh instead; see
      `scripts.volume` with the same paths, as the
      [configuration review](migration.md#configuration-review) describes.
    - `Manual check:` lines show how each configured script differs from this release's template of
-     its kind: the Tape scripts, the Disc scripts when `disc_devices` is set and the Volume scripts
-     when Script groups are configured. Your scripts are never replaced; compare the differences with
+     its kind: every configured Tape and Disc script, with or without a device of its kind, and the
+     Volume scripts when Script groups are configured. Your scripts are never replaced; compare the differences with
      [Tape scripts](tape-scripts.md), [Disc Devices](devices.md#disc-devices) or
      [Hard disks and Script groups](devices.md#hard-disks-and-script-groups) before the next Job that
      uses them. A Disc or Volume script that still reads an input name this release no longer passes
      is named with the variable to rename; see
      [Disc and Volume Script Inputs](#disc-and-volume-script-inputs). A script that differs from the template only by
      the earlier input names `TAPE_BARCODE`, `TAPE_NAME` or `TAPE_DIR` needs no change; the report says
-     so instead of showing a diff. Installations without Disc devices need no action, and the Disc script
-     keys are optional.
+     so instead of showing a diff. The Disc script keys are optional, and an installation that sets
+     none needs no action. A configured Tape or Disc script must be inside the installation
+     directory, where the backup covers it, even without a device of its kind; once a device is
+     configured it must also be an executable file. Once a Script group is configured, the Volume
+     info script and every group's scripts must be inside the installation directory and executable
+     files too. Otherwise the check reports an `error:`.
 
 5. **Upgrade.** Run the command again without `--check` and confirm. The installer stops the
    service, writes a [backup](#installation-backups) under `.backup/<datetime>.XXXXXX/`, replaces
