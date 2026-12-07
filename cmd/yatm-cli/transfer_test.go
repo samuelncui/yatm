@@ -176,8 +176,12 @@ func TestLibraryImportChecksInputAndServiceBeforeOneUpload(t *testing.T) {
 		require.NoError(t, err)
 		_, _ = output.Write([]byte(`{"result":"ok"}`))
 	})
+	var checkDeadline bool
 	server, recorder := newGRPCWebTestServer(t, func(server *grpc.Server) {
-		entity.RegisterJobServiceServer(server, &stubJobService{})
+		entity.RegisterJobServiceServer(server, &stubJobService{list: func(ctx context.Context, _ *entity.ListJobsRequest) (*entity.ListJobsResponse, error) {
+			_, checkDeadline = ctx.Deadline()
+			return &entity.ListJobsResponse{}, nil
+		}})
 	}, files, nil)
 
 	// An unreadable local file stops before the remote status checks.
@@ -204,11 +208,12 @@ func TestLibraryImportChecksInputAndServiceBeforeOneUpload(t *testing.T) {
 	require.Equal(t, int64(1), pings.Load())
 	require.Equal(t, int64(1), imports.Load())
 	require.Equal(t, 1, recorder.count(entity.JobService_List_FullMethodName))
+	require.True(t, checkDeadline, "the status check keeps the default deadline although the import waits")
 	require.Equal(t, "application/x-ndjson", contentType)
 	require.Empty(t, importQuery, "a bare import writes")
 	require.Equal(t, []byte(snapshot), imported)
 
-	// A dry run marks the upload so the server validates and rolls it back.
+	// A dry run marks the upload so the server only validates it.
 	exit, _, stderr = executeTestCLI(server.URL, snapshot, "library", "import", "--input", "-", "--dryrun")
 	require.Equal(t, exitSuccess, exit, stderr)
 	require.Equal(t, "dryrun=true", importQuery)

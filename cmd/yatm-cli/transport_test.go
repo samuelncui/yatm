@@ -433,6 +433,27 @@ func TestTimeoutZeroHasNoDeadline(t *testing.T) {
 	require.NoError(t, ctx.Err())
 }
 
+func TestWaitContextLiftsOnlyTheDefaultDeadline(t *testing.T) {
+	// Without --timeout the command's default deadline does not bound the wait.
+	r := &runtime{options: &options{}}
+	ctx, cancel := r.context()
+	defer cancel()
+	_, bounded := ctx.Deadline()
+	require.True(t, bounded)
+	_, bounded = r.waitContext(ctx).Deadline()
+	require.False(t, bounded)
+
+	// An explicit --timeout keeps its deadline.
+	timeout := time.Hour
+	r = &runtime{options: &options{Timeout: &timeout}}
+	ctx, cancel = r.context()
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	kept, bounded := r.waitContext(ctx).Deadline()
+	require.True(t, bounded)
+	require.Equal(t, deadline, kept)
+}
+
 func TestDeviceContextAllowsTapeInspection(t *testing.T) {
 	for _, tc := range []struct {
 		timeout, want time.Duration

@@ -48,8 +48,8 @@ and `id` for `scan results` and `analyze entries`; `--order desc` walks backward
 Long work belongs to a Job, and `job wait` always has a timeout. A command that calls a write
 method waits until the server finishes unless `--timeout` is set; the server finishes an accepted
 write either way, so a deadline only stops the command waiting, and its error says so. `library
-import` also waits unless `--timeout` is set, but its single transaction stops and rolls back with
-the command. Physical
+import` also waits unless `--timeout` is set, after a status check that keeps the ordinary deadline,
+but its single transaction stops and rolls back with the command. Physical
 decisions such as choosing a device, loading Media, formatting, or continuing writes stay
 explicit rather than implicit in another command. There is no file or Preview download
 command; full archived content is obtained through Restore. The CLI has no command for an

@@ -186,7 +186,7 @@ func (c *filesListCommand) listFiles(ctx context.Context, ref *entity.FileOperat
 	)
 	stream, err := client.CallServerStream(ctx, connect.NewRequest(&entity.ListFilesRequest{Directory: ref, Scope: c.fileScope(), Include: include}))
 	if err != nil {
-		return runtimeError(connect.CodeOf(err).String(), fmt.Errorf("call RPC failed, method=%q, %w", entity.FilesService_List_FullMethodName, err))
+		return rpcError(fmt.Errorf("call RPC failed, method=%q, %w", entity.FilesService_List_FullMethodName, err))
 	}
 	defer stream.Close()
 
@@ -205,7 +205,7 @@ func (c *filesListCommand) listFiles(ctx context.Context, ref *entity.FileOperat
 
 	// A transport failure retains its own code; settled child failures report an incomplete read.
 	if err := stream.Err(); err != nil {
-		return runtimeError(connect.CodeOf(err).String(), fmt.Errorf("call RPC failed, method=%q, %w", entity.FilesService_List_FullMethodName, err))
+		return rpcError(fmt.Errorf("call RPC failed, method=%q, %w", entity.FilesService_List_FullMethodName, err))
 	}
 	if failed > 0 {
 		return runtimeError("incomplete", fmt.Errorf("directory listing contains %d unreadable entries", failed))

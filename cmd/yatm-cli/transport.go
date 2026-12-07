@@ -131,22 +131,33 @@ func (r *runtime) writeContext(ctx context.Context, method string) context.Conte
 	return context.WithoutCancel(ctx)
 }
 
-// writeError tells the caller that the server goes on with a write the command stopped waiting for
-// when the command's own deadline passed.
+// writeError tells the caller that the server goes on with a write the command stopped waiting for:
+// ctx, the context the call ran on, passed its deadline and the call ended with that error. Any other
+// error is the write's own result.
 func writeError(ctx context.Context, method string, err error) error {
-	if err == nil || !entity.WriteMethods[method] || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if !entity.WriteMethods[method] || !errors.Is(ctx.Err(), context.DeadlineExceeded) || connect.CodeOf(err) != connect.CodeDeadlineExceeded {
 		return err
 	}
 	return fmt.Errorf("%w; the server finishes the write, check its result before repeating it", err)
 }
 
-// waitContext gives a command that must not be cut off at the default deadline no deadline unless
-// --timeout is set.
-func (r *runtime) waitContext() (context.Context, context.CancelFunc) {
-	if r.options.Timeout == nil {
-		return context.Background(), func() {}
+// rpcError reports a failed call under its Connect code. The server owns request validation, so its
+// rejection is a usage error like a local one.
+func rpcError(err error) error {
+	code := connect.CodeOf(err)
+	if code == connect.CodeInvalidArgument {
+		return &commandError{code: code.String(), exit: exitUsage, err: err}
 	}
-	return r.context()
+	return runtimeError(code.String(), err)
+}
+
+// waitContext lifts the default deadline from a command that must not be cut off at it; a deadline
+// set with --timeout stays.
+func (r *runtime) waitContext(ctx context.Context) context.Context {
+	if r.options.Timeout != nil {
+		return ctx
+	}
+	return context.WithoutCancel(ctx)
 }
 
 func (r *runtime) rpcURL(method string) string {
@@ -169,18 +180,10 @@ func callRPC[Request, Reply any](
 		commandRuntime.rpcURL(method),
 		connect.WithGRPCWeb(),
 	)
-	response, err := client.CallUnary(commandRuntime.writeContext(ctx, method), connect.NewRequest(request))
-	err = writeError(ctx, method, err)
-	if connect.CodeOf(err) == connect.CodeInvalidArgument {
-		// The server owns request validation; its rejection is a usage error like a local one.
-		return nil, &commandError{code: connect.CodeInvalidArgument.String(), exit: exitUsage,
-			err: fmt.Errorf("call RPC failed, method=%q, %w", method, err)}
-	}
+	ctx = commandRuntime.writeContext(ctx, method)
+	response, err := client.CallUnary(ctx, connect.NewRequest(request))
 	if err != nil {
-		return nil, runtimeError(
-			connect.CodeOf(err).String(),
-			fmt.Errorf("call RPC failed, method=%q, %w", method, err),
-		)
+		return nil, rpcError(fmt.Errorf("call RPC failed, method=%q, %w", method, writeError(ctx, method, err)))
 	}
 	return response.Msg, nil
 }

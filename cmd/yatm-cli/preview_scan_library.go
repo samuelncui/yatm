@@ -70,7 +70,7 @@ type libraryExportCommand struct {
 type libraryImportCommand struct {
 	runtime *runtime
 	Input   string `long:"input" value-name:"FILE" required:"yes" description:"Local source or - for stdin"`
-	DryRun  bool   `long:"dryrun" description:"Validate the snapshot and roll the import back"`
+	DryRun  bool   `long:"dryrun" description:"Validate the whole snapshot in a disposable staging database, leaving the Library unchanged"`
 }
 
 type libraryTrimCommand struct {
@@ -381,15 +381,19 @@ func (c *libraryImportCommand) Execute(_ []string) error {
 		defer file.Close()
 		input = file
 	}
-	// The import replaces the Catalog in one transaction that stops with this command, so it waits
-	// until the server answers unless --timeout is set.
-	ctx, cancel := c.runtime.waitContext()
+	// Check both server paths within the ordinary command deadline.
+	ctx, cancel := c.runtime.context()
 	defer cancel()
 	if err := c.runtime.checkStatus(ctx); err != nil {
 		return err
 	}
 
-	// Stream the confirmed snapshot into the server once; a dry run rolls it back server-side.
+	// The import replaces the Catalog in one transaction that stops with this command, so it waits
+	// until the server answers unless --timeout is set.
+	ctx = c.runtime.waitContext(ctx)
+
+	// Stream the confirmed snapshot into the server once; a dry run replays it server-side into a
+	// disposable staging database instead of the Catalog.
 	target := "/library/_import"
 	if c.DryRun {
 		target += "?dryrun=true"

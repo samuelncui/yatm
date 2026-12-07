@@ -33,7 +33,7 @@ func (c *filesMeasureCommand) Execute(_ []string) error {
 		Directory: ref, Scope: c.fileScope(), Query: c.Query, Recursive: c.Recursive,
 	}))
 	if err != nil {
-		return runtimeError(connect.CodeOf(err).String(), err)
+		return rpcError(err)
 	}
 	defer stream.Close()
 
@@ -49,7 +49,7 @@ func (c *filesMeasureCommand) Execute(_ []string) error {
 		}
 	}
 	if err := stream.Err(); err != nil {
-		return runtimeError(connect.CodeOf(err).String(), err)
+		return rpcError(err)
 	}
 	if summary == nil || !summary.Complete {
 		return runtimeError("incomplete", fmt.Errorf("size measurement incomplete: %s", summary.GetError()))

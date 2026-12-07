@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/stretchr/testify/require"
@@ -159,17 +162,86 @@ func TestFileOperationCLIWaitsForAWriteUnlessGivenATimeout(t *testing.T) {
 	require.Equal(t, exitSuccess, exit, stderr)
 	require.False(t, deadline)
 
-	// An explicit timeout stops only the waiting, and says the server goes on.
+	// An explicit timeout stops only the waiting, and says the server goes on, for a streamed and a
+	// unary write alike.
 	server, _ = newGRPCWebTestServer(t, func(server *grpc.Server) {
 		entity.RegisterFilesServiceServer(server, &fileOperationStub{execute: func(_ *entity.FileOperationSpec, s operationTestStream) error {
 			<-s.Context().Done()
 			return s.Context().Err()
 		}})
+		registerTestServices(server, &stubService{mediaRename: func(ctx context.Context, _ *entity.RenameMediaRequest) (*entity.RenameMediaResponse, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}})
 	}, nil, nil)
-	exit, _, stderr = executeTestCLI(server.URL, "", "--timeout", "100ms", "mkdir", "--library", "--destination", "0", "--name", "new")
-	require.Equal(t, exitFailure, exit)
-	require.Contains(t, stderr, "deadline_exceeded")
-	require.Contains(t, stderr, "the server finishes the write")
+	for _, args := range [][]string{{"mkdir", "--library", "--destination", "0", "--name", "new"}, {"media", "rename", "7", "renamed"}} {
+		exit, _, stderr = executeTestCLI(server.URL, "", append([]string{"--timeout", "100ms"}, args...)...)
+		require.Equal(t, exitFailure, exit)
+		require.Contains(t, stderr, "deadline_exceeded")
+		require.Contains(t, stderr, "the server finishes the write")
+	}
+
+	// Without --timeout a write outlives the command's default deadline, so a failure the server
+	// returns after that deadline is the write's own result, not a write still running.
+	failed := status.Error(codes.FailedPrecondition, "boom")
+	server, _ = newGRPCWebTestServer(t, func(server *grpc.Server) {
+		entity.RegisterFilesServiceServer(server, &fileOperationStub{execute: func(*entity.FileOperationSpec, operationTestStream) error { return failed }})
+		registerTestServices(server, &stubService{libraryTrim: func(context.Context, *entity.TrimLibraryRequest) (*entity.TrimLibraryResponse, error) {
+			return nil, failed
+		}})
+	}, nil, nil)
+	rt := &runtime{options: &options{Server: server.URL}, stdout: io.Discard}
+	require.NoError(t, rt.prepare())
+	passed, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	streamErr := executeFileOperation(passed, rt, entity.FilesService_Mkdir_FullMethodName, &entity.MkdirFilesRequest{}, (*entity.MkdirFilesResponse).GetResult)
+	_, unaryErr := callRPC[entity.TrimLibraryRequest, entity.TrimLibraryResponse](passed, rt, entity.LibraryService_Trim_FullMethodName, &entity.TrimLibraryRequest{})
+	for _, err := range []error{streamErr, unaryErr} {
+		var failure *commandError
+		require.ErrorAs(t, err, &failure)
+		require.Equal(t, "failed_precondition", failure.code)
+		require.NotContains(t, err.Error(), "the server finishes the write")
+	}
+}
+
+// rejectedStreamStub rejects every streaming Files request as invalid input.
+type rejectedStreamStub struct {
+	fileOperationStub
+}
+
+var errRejectedInput = status.Error(codes.InvalidArgument, "rejected input")
+
+func (s *rejectedStreamStub) KeepIdentical(*entity.KeepIdenticalRequest, entity.FilesService_KeepIdenticalServer) error {
+	return errRejectedInput
+}
+func (s *rejectedStreamStub) List(*entity.ListFilesRequest, entity.FilesService_ListServer) error {
+	return errRejectedInput
+}
+func (s *rejectedStreamStub) Measure(*entity.MeasureFilesRequest, entity.FilesService_MeasureServer) error {
+	return errRejectedInput
+}
+
+func TestStreamingCommandsExitWithUsageWhenTheServerRejectsTheirInput(t *testing.T) {
+	// The server owns request validation; its rejection of a streamed request exits like a unary one.
+	server, _ := newGRPCWebTestServer(t, func(server *grpc.Server) {
+		entity.RegisterFilesServiceServer(server, &rejectedStreamStub{fileOperationStub{
+			execute: func(*entity.FileOperationSpec, operationTestStream) error { return errRejectedInput }}})
+	}, nil, nil)
+	for _, args := range [][]string{
+		{"mkdir", "--library", "--destination", "0", "--name", "new"},
+		{"mv", "--library", "--source", "7", "--destination", "0"},
+		{"rm", "--library", "--source", "7"},
+		{"identical", "keep", "--source", "locations", "--root", "7", "--group", "1", "--fingerprint", "group-facts",
+			"--keep-location", "7", "--keep-path", "kept.txt"},
+		{"ls", "--file-id", "7"},
+		{"du", "--file-id", "7"},
+	} {
+		exit, _, stderr := executeTestCLI(server.URL, "", args...)
+		require.Equal(t, exitUsage, exit, "%v: %s", args, stderr)
+		var output errorOutput
+		require.NoError(t, json.Unmarshal([]byte(stderr), &output))
+		require.Equal(t, "invalid_argument", output.Code, args)
+	}
 }
 func TestFileOperationCLIValidatesIntentBeforeAnyRequest(t *testing.T) {
 	// A bare invocation writes, so intent validation is the only gate left before the request.
