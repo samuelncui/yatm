@@ -177,10 +177,11 @@ func (e *Executor) deleteJob(ctx context.Context, id int64) error {
 		return fmt.Errorf("remove job bundle failed, id=%d, %w", id, err)
 	}
 
-	// Publish the tombstone and its polling revision in one statement.
+	// Publish the tombstone and its polling revision in one statement. Server shutdown does not cancel
+	// it: a row left live without its bundle would fail the bundle check of the next start.
 	if err := e.withNextJobRevision(func(revision int64) (bool, error) {
 		now := e.db.NowFunc().UnixNano()
-		updated := e.db.WithContext(ctx).Model(&jobRow{}).Where("id = ?", id).
+		updated := e.db.WithContext(context.WithoutCancel(ctx)).Model(&jobRow{}).Where("id = ?", id).
 			Updates(map[string]any{"revision": revision, "deleted_at_ns": now, "updated_at_ns": now})
 		if updated.Error != nil {
 			return false, updated.Error

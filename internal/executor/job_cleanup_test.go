@@ -8,7 +8,9 @@ import (
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/dataformat"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestFailedJobCleanupReportsRemovalFailure(t *testing.T) {
@@ -80,4 +82,26 @@ func TestDeleteJobRetainsRunnerOnCloseFailure(t *testing.T) {
 	_, err = exe.DeleteJobs(context.Background(), false, job.ID)
 	require.NoError(t, err)
 	require.NotContains(t, exe.runners, job.ID)
+}
+
+func TestDeleteJobTombstonesWhenShutdownInterruptsIt(t *testing.T) {
+	// Server shutdown cancels the delete's context once the bundle is gone, before the tombstone.
+	exe := setupTestExecutor(t)
+	job := waitJobStatus(t, exe, createTestJob(t, exe, entity.JobKind_JOB_KIND_ARCHIVE, 0).ID, entity.JobStatus_JOB_STATUS_READY)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	require.NoError(t, exe.db.Callback().Update().Before("gorm:update").Register("test:shutdown", func(*gorm.DB) {
+		if _, err := os.Lstat(exe.jobWorkPath(job.ID)); errors.Is(err, os.ErrNotExist) {
+			cancel()
+		}
+	}))
+	t.Cleanup(func() { _ = exe.db.Callback().Update().Remove("test:shutdown") })
+
+	// The row never stays live without its bundle, which the next start would refuse.
+	_, err := exe.DeleteJobs(ctx, false, job.ID)
+	require.NoError(t, err)
+	require.ErrorIs(t, ctx.Err(), context.Canceled)
+	_, err = exe.GetJob(context.Background(), job.ID)
+	require.ErrorIs(t, err, ErrJobNotFound)
+	require.NoError(t, dataformat.CheckBundles(exe.db, exe.paths.Work))
 }
