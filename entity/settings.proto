@@ -125,7 +125,6 @@ message LibrarySettings {
 message GeneralSettings {
   // false moves selected items to Trash without a confirmation.
   bool confirm_remove = 1;
-  reserved 2, 3;
 }
 // The file types Compression leaves as is, for every write. An extension has no dot and is stored
 // lowercase; the list that is set replaces the built-in value whole.

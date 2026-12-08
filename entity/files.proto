@@ -43,7 +43,6 @@ message ImportPositionsRequest {
   // Restricts the admission to one Media and supplies its top-level directories when no
   // Position is selected. Position IDs outside it reject the request instead of narrowing it.
   optional int64 media_id = 2;
-  reserved 3;
 }
 message ImportPositionsResponse {
   // Files this call created.
@@ -52,7 +51,6 @@ message ImportPositionsResponse {
   int64 directory_count = 2;
   // Unsigned regular entries below selected directories.
   int64 skipped_file_count = 3;
-  reserved 4;
   // Selected directory roots whose descendants held no recorded content.
   int64 skipped_unsigned_count = 5;
   // Copies merged into the File already at their Library path; differing content became a version.
