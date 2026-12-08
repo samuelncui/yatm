@@ -108,6 +108,7 @@ Before changing a file, read [CONTEXT](CONTEXT.md), every `README.md` in a direc
 Use existing verification entrypoints first and maintain recurring checks with the implementation under the [test maintenance policy](docs/development/testing.md#test-maintenance). Choose affected checks during development/review under [Check Scope and Reuse](docs/development/testing.md#check-scope-and-reuse) and retain unaffected evidence under [Evidence Reuse](docs/release/release.md#evidence-reuse); reserve full verification for final integration/release. Performance-sensitive changes follow [Performance Acceptance](docs/development/performance.md#performance-acceptance).
 
 - Prefer offline replay of recorded physical measurements over new physical Tape runs.
+- Start a physical acceptance listed in `TODO.md` only after the developer reports that its hardware is available; until then do not propose it or ask about it.
 - Physical Tape test briefs leave every option at its documented product default unless the test is about that option. Do not copy explicit values from earlier runs. For timed runs, avoid bulk hashing or deletion right before the timed Job and record the host's dirty-page limits and ZFS ARC size.
 
 ## Delivery and Authorization
