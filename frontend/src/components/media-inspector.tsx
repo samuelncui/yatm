@@ -63,7 +63,10 @@ export const tapeEncryption = (media: Media) => {
 
 // Users see the storage format; the stored profile identifier stays in Technical details.
 
-/** Whether a Volume holds pending differences; only a Volume read leaves any. */
+/**
+ * Whether to offer Resolve differences: a Volume holds pending differences, and only a Volume read leaves any. A failed
+ * probe offers it too, because the dialog reads the pending copies itself, reports a failure and offers Try again.
+ */
 const useHasPendingDifferences = (media: Media) => {
   const [pending, setPending] = useState(false);
   useEffect(() => {
@@ -73,7 +76,7 @@ const useHasPendingDifferences = (media: Media) => {
     mediaCli
       .listPositions({ id: media.id, directory: "", health: pendingHealth, limit: 1n })
       .response.then((reply) => current && setPending(reply.positions.length > 0))
-      .catch(() => {});
+      .catch(() => current && setPending(true));
     return () => {
       current = false;
     };

@@ -218,6 +218,16 @@ it("offers no Resolve differences action while the Volume has no pending copy", 
   expect(screen.queryByRole("button", { name: "Resolve differences…" })).not.toBeInTheDocument();
 });
 
+it("offers Resolve differences when the probe fails, and the dialog reads the pending copies itself", async () => {
+  listPositions.mockReturnValueOnce({ response: Promise.reject(new Error("unavailable")) });
+  listPositions.mockReturnValue(call({ positions: pendingPositions, hasMore: false }));
+  render(<MediaInspector selection={mediaRow} />, { wrapper: MemoryRouter });
+
+  await userEvent.click(await screen.findByRole("button", { name: "Resolve differences…" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(await within(dialog).findByText("a/edited.txt")).toBeInTheDocument();
+});
+
 it("resolves pending differences by the kinds the user chose and refreshes afterwards", async () => {
   listPositions.mockReturnValue(call({ positions: pendingPositions, hasMore: false }));
   resolveDifferences.mockReturnValue(call({ positionCount: 1n }));
