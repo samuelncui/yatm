@@ -3,12 +3,16 @@ package resource
 import (
 	"errors"
 	"fmt"
+	"io"
+	"log"
+	"os"
 	"strings"
 	"time"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 const (
@@ -65,6 +69,20 @@ func NewDBConn(dialect, dsn string) (*gorm.DB, error) {
 		}
 	}
 	return db, nil
+}
+
+func init() { logger.Default = catalogLogger(os.Stdout) }
+
+// catalogLogger is GORM's default logger except that it does not log a missing row: the caller reads
+// it as an answer, which GORM would otherwise log as an error with the whole statement. Every
+// connection opens with logger.Default, which a program may still silence before opening one.
+func catalogLogger(out io.Writer) logger.Interface {
+	return logger.New(log.New(out, "\r\n", log.LstdFlags), logger.Config{
+		SlowThreshold:             200 * time.Millisecond,
+		LogLevel:                  logger.Warn,
+		IgnoreRecordNotFoundError: true,
+		Colorful:                  true,
+	})
 }
 
 // mysqlDSN fixes the session options the Catalog depends on: MySQLCollation literals, READ COMMITTED
