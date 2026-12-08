@@ -33,7 +33,7 @@ type contentDuplicatesCommand struct {
 }
 type importPositionsCommand struct {
 	runtime *runtime
-	MediaID int64           `long:"media-id" description:"Restrict the admission to one Media; its top-level directories are used when no Position is given"`
+	MediaID int64           `long:"media-id" description:"Restrict the admission to one Media; the whole Media is admitted when no Position is given"`
 	Args    positionIDsArgs `positional-args:"yes"`
 }
 

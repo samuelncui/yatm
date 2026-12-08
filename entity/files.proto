@@ -40,8 +40,8 @@ service FilesService {
 // another entry there gives it a numbered name.
 message ImportPositionsRequest {
   repeated int64 position_ids = 1;
-  // Restricts the admission to one Media and supplies its top-level directories when no
-  // Position is selected. Position IDs outside it reject the request instead of narrowing it.
+  // Restricts the admission to one Media and admits everything recorded on it when no Position
+  // is selected. Position IDs outside it reject the request instead of narrowing it.
   optional int64 media_id = 2;
 }
 message ImportPositionsResponse {
@@ -51,7 +51,7 @@ message ImportPositionsResponse {
   int64 directory_count = 2;
   // Unsigned regular entries below selected directories.
   int64 skipped_file_count = 3;
-  // Selected directory roots whose descendants held no recorded content.
+  // Selected directory roots, or a whole Media, whose descendants held no recorded content.
   int64 skipped_unsigned_count = 5;
   // Copies merged into the File already at their Library path; differing content became a version.
   int64 merged_count = 6;

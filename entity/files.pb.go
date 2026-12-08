@@ -449,8 +449,8 @@ type ImportPositionsRequest struct {
 	unknownFields protoimpl.UnknownFields
 
 	PositionIds []int64 `protobuf:"varint,1,rep,packed,name=position_ids,json=positionIds,proto3" json:"position_ids,omitempty"`
-	// Restricts the admission to one Media and supplies its top-level directories when no
-	// Position is selected. Position IDs outside it reject the request instead of narrowing it.
+	// Restricts the admission to one Media and admits everything recorded on it when no Position
+	// is selected. Position IDs outside it reject the request instead of narrowing it.
 	MediaId *int64 `protobuf:"varint,2,opt,name=media_id,json=mediaId,proto3,oneof" json:"media_id,omitempty"`
 }
 
@@ -511,7 +511,7 @@ type ImportPositionsResponse struct {
 	DirectoryCount int64 `protobuf:"varint,2,opt,name=directory_count,json=directoryCount,proto3" json:"directory_count,omitempty"`
 	// Unsigned regular entries below selected directories.
 	SkippedFileCount int64 `protobuf:"varint,3,opt,name=skipped_file_count,json=skippedFileCount,proto3" json:"skipped_file_count,omitempty"`
-	// Selected directory roots whose descendants held no recorded content.
+	// Selected directory roots, or a whole Media, whose descendants held no recorded content.
 	SkippedUnsignedCount int64 `protobuf:"varint,5,opt,name=skipped_unsigned_count,json=skippedUnsignedCount,proto3" json:"skipped_unsigned_count,omitempty"`
 	// Copies merged into the File already at their Library path; differing content became a version.
 	MergedCount int64 `protobuf:"varint,6,opt,name=merged_count,json=mergedCount,proto3" json:"merged_count,omitempty"`

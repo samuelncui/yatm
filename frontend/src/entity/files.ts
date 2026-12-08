@@ -33,8 +33,8 @@ export interface ImportPositionsRequest {
      */
     positionIds: bigint[];
     /**
-     * Restricts the admission to one Media and supplies its top-level directories when no
-     * Position is selected. Position IDs outside it reject the request instead of narrowing it.
+     * Restricts the admission to one Media and admits everything recorded on it when no Position
+     * is selected. Position IDs outside it reject the request instead of narrowing it.
      *
      * @generated from protobuf field: optional int64 media_id = 2
      */
@@ -63,7 +63,7 @@ export interface ImportPositionsResponse {
      */
     skippedFileCount: bigint;
     /**
-     * Selected directory roots whose descendants held no recorded content.
+     * Selected directory roots, or a whole Media, whose descendants held no recorded content.
      *
      * @generated from protobuf field: int64 skipped_unsigned_count = 5
      */

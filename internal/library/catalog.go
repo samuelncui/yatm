@@ -65,7 +65,8 @@ func (l *Library) ImportArchivePositions(ctx context.Context, ids []int64) (*Arc
 }
 
 // ImportArchivePositionSelection imports explicit files and the signed regular descendants of selected directories.
-// A nil mediaID leaves the selection unrestricted; a set one rejects roots from another Media.
+// A nil mediaID leaves the selection unrestricted; a set one rejects roots from another Media, and
+// without a selection it admits every recorded copy on that Media.
 // Each copy finds its File by Library path only, never by content.
 func (l *Library) ImportArchivePositionSelection(ctx context.Context, ids []int64, mediaID *int64) (*ArchiveImportResult, error) {
 	// Check the complete request before admitting anything from it.
@@ -121,7 +122,7 @@ func loadArchiveImportMedia(tx *gorm.DB, media map[int64]*Media, root *Position)
 	return stored, nil
 }
 
-// resolveArchiveImportRoots resolves the bounded selection, or a Media's top-level directories when none is given.
+// resolveArchiveImportRoots resolves the bounded selection, or the whole Media when none is given.
 func resolveArchiveImportRoots(tx *gorm.DB, ids []int64, mediaID *int64) ([]*Position, error) {
 	ids = uniqueFileIDs(ids)
 	if mediaID != nil {
@@ -129,15 +130,8 @@ func resolveArchiveImportRoots(tx *gorm.DB, ids []int64, mediaID *int64) ([]*Pos
 			return nil, fmt.Errorf("import Media ID is invalid, value=%d", *mediaID)
 		}
 		if len(ids) == 0 {
-			var roots []*Position
-			if err := tx.Where("media_id = ? AND is_dir = ? AND parent_path = ?", *mediaID, true, "").
-				Order("path").Find(&roots).Error; err != nil {
-				return nil, fmt.Errorf("load Media import roots failed, media_id=%d, %w", *mediaID, err)
-			}
-			if len(roots) == 0 {
-				return nil, fmt.Errorf("Media %d has no recorded top-level directory to import", *mediaID)
-			}
-			return roots, nil
+			// The Media root has no Position; the empty directory path stands for the whole Media.
+			return []*Position{{MediaID: *mediaID, IsDir: true}}, nil
 		}
 	}
 	if len(ids) == 0 || len(ids) > 1000 {

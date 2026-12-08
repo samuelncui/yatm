@@ -112,6 +112,7 @@ func TestImportArchivePositionSelectionScopesByMedia(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.Create(&Position{MediaID: selected.ID, Path: "kept/", IsDir: true}).Error)
 	require.NoError(t, db.Create(&Position{MediaID: selected.ID, Path: "kept/file.txt", Signature: []byte("kept"), FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
+	require.NoError(t, db.Create(&Position{MediaID: selected.ID, Path: "root.txt", Signature: []byte("root"), FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
 	outside := &Position{MediaID: other.ID, Path: "outside.txt", Signature: []byte("outside"), FileDetail: &entity.PositionFile{Mode: 0o644}}
 	require.NoError(t, db.Create(outside).Error)
 
@@ -122,10 +123,43 @@ func TestImportArchivePositionSelectionScopesByMedia(t *testing.T) {
 	require.NoError(t, db.Model(ModelFile).Where("kind = ?", entity.FileKind_FILE_KIND_REGULAR).Count(&files).Error)
 	require.Zero(t, files)
 
-	// Without an explicit root the Media's own top-level directories supply the selection.
+	// Without an explicit root the whole Media is admitted, files at its root included.
 	applied, err := lib.ImportArchivePositionSelection(ctx, nil, &selected.ID)
 	require.NoError(t, err)
-	require.Equal(t, int64(1), applied.Files)
+	require.Equal(t, int64(2), applied.Files)
+	for _, name := range []string{"kept/file.txt", "root.txt"} {
+		file, err := lib.GetByPath(ctx, Root.ID, path.Join("Unforged", selected.Identity, name))
+		require.NoError(t, err)
+		require.NotNil(t, file, name)
+	}
+	outsideFile, err := lib.GetByPath(ctx, Root.ID, path.Join("Unforged", other.Identity, "outside.txt"))
+	require.NoError(t, err)
+	require.Nil(t, outsideFile)
+}
+
+func TestImportArchivePositionSelectionAdmitsAMediaHoldingOnlyRootFiles(t *testing.T) {
+	ctx := context.Background()
+	db, lib := newTestLibrary(t)
+	media, err := lib.CreateMedia(ctx, &Media{Kind: entity.MediaKind_MEDIA_KIND_VOLUME,
+		Identity: "2b6e9c41-7d08-4a5f-b3e2-9f1c0a8d6e57", Name: "Flat",
+		Profile: entity.NewVolumeProfile("", false)})
+	require.NoError(t, err)
+	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "a.txt", Signature: []byte("a"), FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
+	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "b.txt", Signature: []byte("b"), FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
+	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "unknown.txt", FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
+
+	// A Media with no directory is admitted like any other; its unsigned file is counted, not admitted.
+	result, err := lib.ImportArchivePositionSelection(ctx, nil, &media.ID)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), result.Files)
+	require.Equal(t, int64(1), result.SkippedFiles)
+	require.Zero(t, result.SkippedUnsigned)
+
+	// A repeat merges every copy into the File the first admission created.
+	repeated, err := lib.ImportArchivePositionSelection(ctx, nil, &media.ID)
+	require.NoError(t, err)
+	require.Zero(t, repeated.Files)
+	require.Equal(t, int64(2), repeated.Merged)
 }
 
 func TestImportArchivePositionSelectionRejectsUnusableReadyOperations(t *testing.T) {
@@ -136,14 +170,19 @@ func TestImportArchivePositionSelectionRejectsUnusableReadyOperations(t *testing
 		Profile: entity.NewVolumeProfile("", false)})
 	require.NoError(t, err)
 
-	// An invalid scope, empty selection and Media without recorded roots are all explicit errors.
-	invalid := int64(0)
+	// An invalid scope, an empty selection and an unknown Media are explicit errors.
+	invalid, unknown := int64(0), media.ID+1
 	_, err = lib.ImportArchivePositionSelection(ctx, nil, &invalid)
 	require.ErrorContains(t, err, "Media ID is invalid")
 	_, err = lib.ImportArchivePositionSelection(ctx, nil, nil)
 	require.ErrorContains(t, err, "select between 1 and 1000 archive positions")
-	_, err = lib.ImportArchivePositionSelection(ctx, nil, &media.ID)
-	require.ErrorContains(t, err, "no recorded top-level directory")
+	_, err = lib.ImportArchivePositionSelection(ctx, nil, &unknown)
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+
+	// A Media with nothing recorded admits nothing and reports it as one root without content.
+	result, err := lib.ImportArchivePositionSelection(ctx, nil, &media.ID)
+	require.NoError(t, err)
+	require.Equal(t, ArchiveImportResult{SkippedUnsigned: 1}, *result)
 	var files int64
 	require.NoError(t, db.Model(ModelFile).Count(&files).Error)
 	require.Zero(t, files)
