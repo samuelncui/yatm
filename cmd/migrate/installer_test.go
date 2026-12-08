@@ -371,6 +371,38 @@ inspect_installation
 	require.NoDirExists(t, filepath.Join(root, "installed"))
 }
 
+func TestInstallerLogOpensWithInspectionReview(t *testing.T) {
+	// The inspection runs before the attempt's log exists; its review lines are shown once and open that log.
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "release/templates/scripts"), 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "provided.yaml"), []byte("database: {}\n"), 0600))
+	output, err := installerShell(t, `
+TMP_DIRECTORY="$1"
+INSTALL_DIRECTORY="$1/installed"
+RELEASE_DIRECTORY="$1/release"
+FRESH_CONFIG="$1/provided.yaml"
+CURRENT_VERSION=none
+flock() { :; }
+run_migrator() { printf '%s\n' '{"schema":"empty","server_url":"http://127.0.0.1:8080","warnings":["replace the example script"]}'; }
+verify_service_ownership() { :; }
+inspect_installation
+begin_attempt
+echo attempt-started
+`, "", root)
+	require.NoError(t, err, output)
+	require.Equal(t, 1, strings.Count(output, "Manual check: replace the example script"), output)
+
+	reports, err := filepath.Glob(filepath.Join(root, "installed/.backup/*/upgrade.log"))
+	require.NoError(t, err)
+	require.Len(t, reports, 1)
+	data, err := os.ReadFile(reports[0])
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(string(data), "Passed: configuration"), string(data))
+	review, attempt := strings.Index(string(data), "Manual check: replace the example script"), strings.Index(string(data), "attempt-started")
+	require.GreaterOrEqual(t, review, 0, string(data))
+	require.Greater(t, attempt, review, string(data))
+}
+
 func TestInstallerPostReplacementFailureKeepsServiceStopped(t *testing.T) {
 	for _, stage := range []string{"commit", "cleanup", "replace-programs", "readiness"} {
 		// An uncertain catalog or mixed program tree must stay offline until complete-backup recovery.

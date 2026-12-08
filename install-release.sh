@@ -229,11 +229,13 @@ begin_attempt() {
   lock_installation
   ATTEMPT_DIRECTORY="$(mktemp -d "$upgrades/$(date +%Y%m%d%H%M%S).XXXXXX")"
   REPORT_DIRECTORY="$ATTEMPT_DIRECTORY"
+  REPORT_FILE="$REPORT_DIRECTORY/upgrade.log"
+  # The inspection ran before this log could exist, so the lines it asked the operator to review open it.
+  [[ ! -f "$TMP_DIRECTORY/inspection.log" ]] || cp -- "$TMP_DIRECTORY/inspection.log" "$REPORT_FILE"
   WORK_DIRECTORY="$ATTEMPT_DIRECTORY/.work"
   mkdir -m 700 "$WORK_DIRECTORY"
   TMP_DIRECTORY="$WORK_DIRECTORY"
   RELEASE_DIRECTORY="$WORK_DIRECTORY/release"
-  REPORT_FILE="$REPORT_DIRECTORY/upgrade.log"
   exec > >(tee -a "$REPORT_FILE") 2>&1
   echo "Installation report: $REPORT_FILE"
 }
@@ -424,10 +426,14 @@ inspect_installation() {
       fail 'Insufficient installation-filesystem space for the complete backup, migration and candidate.'; return 1;
     }
   fi
-  echo 'Passed: configuration, backup scope and current service activity checks.'
-  jq -r '.warnings[]? | "Manual check: " + .' "$TMP_DIRECTORY/preflight.json"
-  report_script_templates
-  echo 'Tape scripts were not executed; installation checks do not establish Tape readiness.'
+  # Kept for the attempt's log, which starts after this inspection.
+  {
+    echo 'Passed: configuration, backup scope and current service activity checks.'
+    jq -r '.warnings[]? | "Manual check: " + .' "$TMP_DIRECTORY/preflight.json"
+    report_script_templates
+    echo 'Tape scripts were not executed; installation checks do not establish Tape readiness.'
+  } > "$TMP_DIRECTORY/inspection.log"
+  cat "$TMP_DIRECTORY/inspection.log"
 }
 
 report_script_templates() {
@@ -455,7 +461,7 @@ report_script_templates() {
         continue
       fi
       echo "Manual check: configured script $script differs from bundled template templates/scripts/$template:"
-      diff -u --label "templates/scripts/$template" --label "$script" -- "$templates/$template" "$path" || true
+      diff -u --label "templates/scripts/$template" --label "$script" -- "$templates/$template" "$path" 2>&1 || true
     fi
   done < <(jq -r '.scripts[]? | [.kind, .role, .path] | @tsv' "$TMP_DIRECTORY/preflight.json")
 
