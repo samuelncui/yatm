@@ -162,7 +162,8 @@ func newIdenticalKeepPerfFixture(b *testing.B, groups int) (*executor.Executor, 
 					if err := os.WriteFile(full, content, 0o644); err != nil {
 						return err
 					}
-					info, err := os.Lstat(full)
+					// The Executor's Lstat carries the Linux birth time its tracking keys include.
+					info, err := executor.Lstat(full)
 					if err != nil {
 						return err
 					}

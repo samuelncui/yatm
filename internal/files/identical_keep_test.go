@@ -41,7 +41,8 @@ func keepFixtureNamed(t *testing.T, f *fixture, first, second string) (library.I
 		}
 		require.NoError(t, f.exe.Lib().SaveFile(ctx, file))
 		full := filepath.Join(f.root, name)
-		info, err := os.Lstat(full)
+		// The Executor's Lstat carries the Linux birth time its tracking keys include; os.Lstat does not.
+		info, err := executor.Lstat(full)
 		require.NoError(t, err)
 		require.NoError(t, f.libDB.Create(&library.FileLocation{FileID: file.ID, LocationID: f.location.ID, Path: name,
 			Size: info.Size(), Mode: uint32(info.Mode()), MtimeNS: info.ModTime().UnixNano(), Signature: signature}).Error)
