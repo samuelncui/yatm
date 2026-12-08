@@ -18,6 +18,8 @@ func installerShell(t *testing.T, script, input string, args ...string) (string,
 	installer, err := filepath.Abs("../../install-release.sh")
 	require.NoError(t, err)
 	command := exec.Command("bash", append([]string{"-c", "source \"$1\"\nshift\n" + script, "installer-test", installer}, args...)...)
+	// main creates the temporary directory before any step runs; a script may still set its own.
+	command.Env = append(os.Environ(), "TMP_DIRECTORY="+t.TempDir())
 	command.Stdin = strings.NewReader(input)
 	output, err := command.CombinedOutput()
 	return string(output), err
