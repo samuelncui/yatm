@@ -403,6 +403,40 @@ echo attempt-started
 	require.Greater(t, attempt, review, string(data))
 }
 
+func TestInstallerLogOpensWithLegacyChecksumNotice(t *testing.T) {
+	// A legacy candidate skips the inspection; its missing-checksum notice is shown once and opens the log.
+	root := t.TempDir()
+	output, err := installerShell(t, `
+TMP_DIRECTORY="$1"
+INSTALL_DIRECTORY="$1/installed"
+RELEASE_DIRECTORY="$1/release"
+RELEASE_VERSION=v0.1.21
+LEGACY=1
+mkdir -p "$INSTALL_DIRECTORY"
+flock() { :; }
+fetch() {
+  local stage="$TMP_DIRECTORY/stage" program
+  mkdir -p "$stage/frontend"
+  printf 'v0.1.21\n' > "$stage/VERSION"
+  : > "$stage/frontend/index.html"
+  for program in yatm-httpd yatm-export-library yatm-lto-info; do : > "$stage/$program"; chmod +x "$stage/$program"; done
+  tar -czf "$3" -C "$stage" .
+}
+download_release
+begin_attempt
+echo attempt-started
+`, "", root)
+	require.NoError(t, err, output)
+	require.Equal(t, 1, strings.Count(output, "Manual check: legacy release v0.1.21 has no publisher checksum"), output)
+
+	reports, err := filepath.Glob(filepath.Join(root, "installed/.backup/*/upgrade.log"))
+	require.NoError(t, err)
+	require.Len(t, reports, 1)
+	data, err := os.ReadFile(reports[0])
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(string(data), "Manual check: legacy release v0.1.21 has no publisher checksum"), string(data))
+}
+
 func TestInstallerPostReplacementFailureKeepsServiceStopped(t *testing.T) {
 	for _, stage := range []string{"commit", "cleanup", "replace-programs", "readiness"} {
 		// An uncertain catalog or mixed program tree must stay offline until complete-backup recovery.

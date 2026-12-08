@@ -295,7 +295,8 @@ download_release() {
   elif [[ "$LEGACY" == 0 ]]; then
     fetch "$url.sha256" -o "$TMP_DIRECTORY/checksum"
   else
-    echo "Manual check: legacy release $RELEASE_VERSION has no publisher checksum. Source: $url"
+    # A legacy candidate has no inspection, so this is the review line that opens the attempt's log.
+    echo "Manual check: legacy release $RELEASE_VERSION has no publisher checksum. Source: $url" | tee "$TMP_DIRECTORY/inspection.log"
   fi
   verify_archive Release "$ARCHIVE" "$TMP_DIRECTORY/checksum"
   mkdir "$RELEASE_DIRECTORY"
