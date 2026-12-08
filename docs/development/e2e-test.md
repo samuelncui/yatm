@@ -101,7 +101,7 @@ Without a helper this native integration test explicitly skips; a skip is not re
 
 ## Disc
 
-[`e2e/disc_test.go`](../../e2e/disc_test.go) reads a Disc through the real server and CLI. A disc burned by another tool exists only through Library import, so each reading test imports a snapshot holding the Disc Media whose identity matches the device, then runs the Disc device commands: `device list`, `media inspect disc`, a Scan that adds the Disc's files when its read ends, a second Scan that finds them unchanged, and Restore with byte comparison.
+[`e2e/disc_test.go`](../../e2e/disc_test.go) reads a Disc through the real server and CLI. Each reading test first records the Disc Media whose identity matches the device by importing a Library snapshot, then runs the Disc device commands: `device list`, `media inspect disc`, a Scan that adds the Disc's files when its read ends, a second Scan that finds them unchanged, and Restore with byte comparison.
 
 `TestDiscReadingWithStubScripts` runs everywhere. The device is a file holding a disc's facts, which a Disc info script stand-in reports; test stub scripts stand in for mounting by copying a fixture tree into `MOUNT_POINT` and emptying it again. It also checks that inspection runs no script, that the Scan of a disc without a Library record adds it as a new Disc named after its identity, and that a disc whose label differs from the record of its UUID is still that record's Disc.
 

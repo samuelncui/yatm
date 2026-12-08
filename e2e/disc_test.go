@@ -70,7 +70,7 @@ func readDiscFacts(t *testing.T, ctx context.Context, script, device string) dis
 	return facts
 }
 
-// importDisc creates the Disc Media for the disc's facts the way an operator would: by Library import.
+// importDisc records the Disc Media for the disc's facts through a Library import, so a test reads a recorded Disc.
 func importDisc(t *testing.T, ctx context.Context, conn *cliConnection, root string, facts discFacts) *entity.Media {
 	t.Helper()
 	identity := facts.Identity
