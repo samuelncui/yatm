@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
@@ -106,13 +107,18 @@ func TestPhysicalWalkOwnsOneDirectoryAcrossBoundedPages(t *testing.T) {
 		}
 		return len(entries)
 	}
+	// Go reads a directory on Darwin through a duplicate of its descriptor, so one open directory holds two.
+	owned := 1
+	if runtime.GOOS == "darwin" {
+		owned = 2
+	}
 	before := countDescriptors()
 	seen := make(map[string]bool)
 	err = store.WalkChildren(context.Background(), parent, func(node treeops.Node) error {
 		require.False(t, seen[node.Ref])
 		seen[node.Ref] = true
 		if before >= 0 {
-			require.Equal(t, before+1, countDescriptors(), "one owned directory remains open throughout the walk")
+			require.Equal(t, before+owned, countDescriptors(), "one owned directory remains open throughout the walk")
 		}
 		return nil
 	})
