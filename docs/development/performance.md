@@ -65,7 +65,7 @@ saved on another Media and one in a hundred sharing content with the new files. 
 statement time of the `insert`, `directories` and `coverage` phases summed over the batches, and
 `other`: the commits, the Media totals and building the batches; fixture setup is outside the timer,
 and the case fails unless every file and every covered original is published. At 1,229,751 files on
-dev, batches of 200,000 took 49 s with a 320 MB peak RSS, against 48 s and 197 MB as one
+the Linux test host, batches of 200,000 took 49 s with a 320 MB peak RSS, against 48 s and 197 MB as one
 transaction; batches of 100,000 took 58–62 s and batches of 50,000 about 100 s, because every
 commit writes again the random signature-index pages its batch changed.
 
@@ -75,7 +75,7 @@ in `YATM_ARCHIVE_IMPORT_PERF_COUNT` for a production-size run, seventy to a dire
 WAL Catalog. One file in ten has content the Library already saves elsewhere, one in a hundred repeats
 another file's content and one in a thousand is unsigned; since a File is found by path only, none of
 these change what is created. `admission-N` measures the admission of the whole Volume; fixture setup is
-outside the timer, and the case fails unless it reports the counts the fixture predicts. On dev two
+outside the timer, and the case fails unless it reports the counts the fixture predicts. On the Linux test host two
 million files took 82 s in one admission, with 5.5 GB allocated. The time per file grows with the
 Volume, from 18 µs at 25,000 files to 41 µs at two million, because new signatures land on random
 pages of `idx_file_versions_signature`, so each of the forty 50,000-copy batch commits writes nearly
@@ -92,7 +92,7 @@ a hundred to a leaf directory and a hundred leaves to a middle directory, on a W
 a saved version with one save observation, every second File an original with a tracking key and every
 tenth File a tag. `confirm` measures the dry run whose counts the confirmation shows and `delete` the
 confirmed Remove; fixture setup is outside the timer, and the case fails unless the counts match the
-fixture and the Remove deletes exactly the subtree. On dev a million Files took 1.4 s to confirm and
+fixture and the Remove deletes exactly the subtree. On the Linux test host a million Files took 1.4 s to confirm and
 16.8 s to delete.
 
 Result browsing uses `go test ./internal/executor/scan -run '^$' -bench '^BenchmarkScanListEntries$'
