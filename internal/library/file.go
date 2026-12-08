@@ -108,7 +108,7 @@ func (l *Library) mkdir(ctx context.Context, tx *gorm.DB, parentID int64, name s
 		Mode:     uint32(fs.ModeDir | (fs.ModePerm & perm)),
 		ModTime:  time.Now(),
 	}
-	createErr := createFileRow(tx, dir)
+	createErr := createFileRow(resource.ExpectUniqueViolation(tx), dir)
 	if createErr == nil {
 		return dir, nil
 	}

@@ -1,9 +1,12 @@
 package library
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -13,6 +16,7 @@ import (
 	"github.com/samuelncui/yatm/internal/treeops"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 func TestMoveFileRejectsInvalidParentWithoutLosingTree(t *testing.T) {
@@ -706,4 +710,30 @@ func TestPermanentPurgeContinuesAfterAnInterruptedBatch(t *testing.T) {
 		return nil
 	}))
 	require.Equal(t, libraryRows(t, referenceDB), libraryRows(t, interruptedDB))
+}
+
+func TestMkdirReusesADirectoryCommittedAfterItsRead(t *testing.T) {
+	// A directory another writer commits between mkdir's read and its insert is reused; the unique
+	// index rejection is that path's normal outcome and writes nothing to the database logger.
+	ctx := context.Background()
+	db, lib := newTestLibrary(t)
+	var logged bytes.Buffer
+	db.Logger = logger.New(log.New(&logged, "", 0), logger.Config{LogLevel: logger.Error})
+	callback, committed := "test:mkdir-after-read", int64(0)
+	require.NoError(t, db.Callback().Query().After("gorm:query").Register(callback, func(tx *gorm.DB) {
+		row, ok := tx.Statement.Dest.(*fileRow)
+		if !ok || row.ID != 0 || committed != 0 || !slices.Contains(tx.Statement.Vars, any("shared")) {
+			return
+		}
+		other := &fileRow{ParentID: Root.ID, Name: "shared", Kind: entity.FileKind_FILE_KIND_DIRECTORY}
+		require.NoError(t, db.Session(&gorm.Session{NewDB: true}).Create(other).Error)
+		committed = other.ID
+	}))
+	defer func() { require.NoError(t, db.Callback().Query().Remove(callback)) }()
+
+	dir, err := lib.MkdirAll(ctx, Root.ID, "shared", 0o755)
+	require.NoError(t, err)
+	require.Positive(t, committed)
+	require.Equal(t, committed, dir.ID)
+	require.Empty(t, logged.String())
 }
