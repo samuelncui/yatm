@@ -65,7 +65,8 @@ ignore every duplicate, as SQLite does.
 The automatic installer and `yatm-migrate` install, upgrade and validate backups of SQLite
 Catalogs only. Back up a MySQL Catalog with `mysqldump` while the service is stopped, together
 with the Job bundles, or keep the Library alone with a metadata export, which excludes Settings
-and Jobs.
+and Jobs. No tool moves an existing SQLite Catalog to MySQL with its Settings and Jobs; a metadata
+export imported into a new MySQL Catalog carries the Library alone.
 
 ## Paths
 
