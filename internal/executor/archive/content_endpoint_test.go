@@ -148,12 +148,17 @@ func (w *settlingEndpointWriter) Finish(cause error) error {
 	return w.archiveEndpointWriter.Finish(nil)
 }
 
+// settlingEndpointSession runs onTarget when the copy source asks for a file's target, and gives
+// that target the file's onOpen hook.
 type settlingEndpointSession struct {
 	*endpointWriteSession
-	onOpen map[string]func()
+	onTarget, onOpen map[string]func()
 }
 
 func (s *settlingEndpointSession) Target(path string, _ int64) (mediapkg.TargetRef, error) {
+	if hook := s.onTarget[path]; hook != nil {
+		hook()
+	}
 	return mediapkg.TargetRef{Content: &settlingEndpointTarget{
 		archiveEndpointTarget: &archiveEndpointTarget{session: s.endpointWriteSession, path: path}, onOpen: s.onOpen[path]}, MediaPath: path}, nil
 }
@@ -171,15 +176,23 @@ func TestArchiveEndpointSettledSourceFailureFailsOnlyItsFile(t *testing.T) {
 	}
 	runner := newItemTestRunner(t, manifest...)
 	reporter := startTestReporter(t, runner)
+	// The second original shrinks after ACP recorded its size and before it is read, so its read
+	// fails mid-member. Endpoint members run one at a time, and a.txt's holds the lane until the
+	// copy source asks for c.txt's target; with one row per page, that is after ACP indexed
+	// b-shrinks.txt.
+	open := make(chan struct{})
 	session := &settlingEndpointSession{
 		endpointWriteSession: &endpointWriteSession{opened: make(map[string]acp.ContentMetadata), bytes: make(map[string]*bytes.Buffer)},
-		// The second original shrinks after ACP recorded its size, so its read fails mid-member.
-		onOpen: map[string]func(){"a.txt": func() { require.NoError(t, os.Truncate(manifest[1].Data.SourcePath, 2)) }},
+		onOpen:               map[string]func(){"a.txt": func() { <-open }},
+		onTarget: map[string]func(){"c.txt": func() {
+			defer close(open)
+			require.NoError(t, os.Truncate(manifest[1].Data.SourcePath, 2))
+		}},
 	}
 	stream, err := acp.NewStream(context.Background(), reporter.onResults, acp.WithHashPolicy(acp.HashRead),
 		acp.SetToDevice(acp.LinearDevice(true)))
 	require.NoError(t, err)
-	source := &copySource{failures: new(executor.ReadFailures), reservations: new(mediapkg.Reservations), runner: runner, session: session, pageSize: 3}
+	source := &copySource{failures: new(executor.ReadFailures), reservations: new(mediapkg.Reservations), runner: runner, session: session, pageSize: 1}
 	require.NoError(t, source.consume(context.Background(), stream))
 	require.NoError(t, reporter.Close())
 	require.ErrorIs(t, reporter.err(), acp.ErrSourceRead)

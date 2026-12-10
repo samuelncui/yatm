@@ -179,22 +179,24 @@ func TestScanReadFailureStopsPreviewBeforeTheComparison(t *testing.T) {
 		select {
 		case <-ctx.Done():
 			stopped.Store(true)
-		case <-time.After(10 * time.Second):
+		case <-time.After(time.Minute):
 			return
 		}
 		var classified int64
 		require.NoError(t, r.db.Model(&Entry{}).Where("matched_change != ?", entity.ScanChange_SCAN_CHANGE_UNSPECIFIED).Count(&classified).Error)
 		comparedFirst.Store(classified > 0)
 	}
-	// Saving the read's results fails once Preview has started, which stops the read.
+	// Saving the read's results fails once Preview has started, which stops the read. The save
+	// waits before it opens its transaction: the Job database has one connection, and Preview
+	// needs it to find the file it starts with.
 	saveFailed := errors.New("saving read results failed")
-	require.NoError(t, r.db.Callback().Create().Before("gorm:create").Register("test:fail-read-save", func(tx *gorm.DB) {
+	require.NoError(t, r.db.Callback().Create().Before("gorm:begin_transaction").Register("test:fail-read-save", func(tx *gorm.DB) {
 		if _, upsert := tx.Statement.Clauses["ON CONFLICT"]; !upsert {
 			return
 		}
 		select {
 		case <-started:
-		case <-time.After(10 * time.Second):
+		case <-time.After(time.Minute):
 		}
 		_ = tx.AddError(saveFailed)
 	}))

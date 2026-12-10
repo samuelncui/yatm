@@ -318,29 +318,16 @@ func (i *tarStreamItem) Targets() []string                   { return []string{i
 func (i *tarStreamItem) ContentSource() acp.ContentSource    { return i.content }
 func (i *tarStreamItem) ContentTargets() []acp.ContentTarget { return []acp.ContentTarget{i.target} }
 
-// tarFinishHook runs after a member's Finish, inside the ordered lane before the next member reads.
-type tarFinishHook struct {
+// tarGatedTarget opens its member only once open is closed. Members run one at a time, so it keeps
+// every later member unread until then.
+type tarGatedTarget struct {
 	acp.ContentTarget
-	finished func()
+	open <-chan struct{}
 }
 
-type tarFinishHookWriter struct {
-	acp.ContentWriter
-	finished func()
-}
-
-func (t tarFinishHook) Open(ctx context.Context, metadata acp.ContentMetadata) (acp.ContentWriter, error) {
-	writer, err := t.ContentTarget.Open(ctx, metadata)
-	if err != nil {
-		return writer, err
-	}
-	return tarFinishHookWriter{ContentWriter: writer, finished: t.finished}, nil
-}
-
-func (w tarFinishHookWriter) Finish(cause error) error {
-	err := w.ContentWriter.Finish(cause)
-	w.finished()
-	return err
+func (t tarGatedTarget) Open(ctx context.Context, metadata acp.ContentMetadata) (acp.ContentWriter, error) {
+	<-t.open
+	return t.ContentTarget.Open(ctx, metadata)
 }
 
 func tarStreamResults(t *testing.T, engine *acp.StreamCopyer, results map[string]acp.Result, items ...*tarStreamItem) {
@@ -379,8 +366,10 @@ func TestTarWriteStreamContinuesAfterNativeSourceFailure(t *testing.T) {
 		items = append(items, &tarStreamItem{source: path, name: name, target: ref.Content})
 	}
 	second := items[1].source
-	var truncateErr error
-	items[0].target = tarFinishHook{ContentTarget: items[0].target, finished: func() { truncateErr = os.Truncate(second, 1000) }}
+	// The first member opens only after the second original shrinks, so the second cannot be read
+	// before that, while Submit has already recorded its full size.
+	open := make(chan struct{})
+	items[0].target = tarGatedTarget{ContentTarget: items[0].target, open: open}
 
 	results := make(map[string]acp.Result)
 	engine, err := acp.NewStream(ctx, func(values []acp.Result) error {
@@ -390,8 +379,13 @@ func TestTarWriteStreamContinuesAfterNativeSourceFailure(t *testing.T) {
 		return nil
 	}, acp.WithHashPolicy(acp.HashRead), acp.SetToDevice(DeviceOptions(AccessSequential)...))
 	require.NoError(t, err)
-	tarStreamResults(t, engine, results, items...)
-	require.NoError(t, truncateErr)
+	for _, item := range items {
+		require.NoError(t, engine.Submit(item))
+	}
+	require.NoError(t, os.Truncate(second, 1000))
+	close(open)
+	require.NoError(t, engine.Close())
+	require.Len(t, results, len(items))
 	require.NoError(t, tarResultErr(results[items[0].source]))
 	failed := tarResultErr(results[second])
 	require.ErrorIs(t, failed, acp.ErrSourceRead)
