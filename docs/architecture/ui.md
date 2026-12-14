@@ -170,8 +170,7 @@ APPEND summary and the read chooser: **On** when the Library keeps the Tape's ke
 [Geometry diagnostics](devices.md#device-discovery) distinguish the reported
 all-wrap command form from qualified coverage and preserve an unknown reported-wrap count
 until its observation exists. Stored Media details show format and non-secret profile facts and link to
-the Device editor and [independent recovery guide](../operations/tar-tape-recovery.md); there is no
-recovery RPC or download action.
+the Device editor; there is no recovery RPC or download action.
 
 ### Shared Interaction Patterns
 

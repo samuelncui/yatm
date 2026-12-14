@@ -134,12 +134,6 @@ const MediaContent = ({ media, onResolved }: { media: Media; onResolved?: () => 
         {tape && (
           <p>
             <Link to="/settings/devices">{t`Device settings`}</Link>
-            {format === "tar_pax_v1" && (
-              <>
-                {" "}
-                · <a href="https://github.com/samuelncui/yatm/blob/v1/docs/operations/tar-tape-recovery.md">{t`Tar recovery guide`}</a>
-              </>
-            )}
           </p>
         )}
       </section>

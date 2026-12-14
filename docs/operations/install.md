@@ -14,8 +14,7 @@ The examples install `v1.0.0-alpha.6` into `/opt/yatm` as the `yatm-httpd.servic
 
 Tape device access, raw tar protocol requirements and device diagnostics are described in
 [Device requirements](devices.md#device-requirements). Installation never runs raw preparation or
-hardware qualification, and public-tool recovery needs its own
-[reader qualification](tar-tape-recovery.md).
+hardware qualification.
 
 ## Step-by-Step Installation
 

@@ -62,11 +62,10 @@ concurrent mutations. Keep and Merge validate their current connected component 
 - Library-selected Archive: frozen File identities and logical targets -> usable originals -> verified ACP transfer -> ordinary Media publication.
 
 Accessibility, copy health, Job state, live phase and UI summaries are separate facts. Library organization never renames or removes physical
-Media files. LTFS/filesystem files and tar members use ordinary public formats;
-[Media/I/O](media-io.md) and the [recovery guide](../operations/tar-tape-recovery.md) own their
-physical recovery requirements. Reading Media without YATM is not a product requirement: the public
-formats are a current property, not a constraint, and a design may store data on Media that only
-YATM can use.
+Media files. LTFS/filesystem files and tar members use ordinary public formats, and
+[Media/I/O](media-io.md) owns their on-Media layout. Reading Media without YATM is not a product
+requirement: the public formats are a current property, not a constraint, and a design may store
+data on Media that only YATM can use.
 
 ## Source Modules and Dependency Direction
 

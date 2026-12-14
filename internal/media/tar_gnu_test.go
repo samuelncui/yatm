@@ -164,7 +164,7 @@ func TestTarGNUExtraction(t *testing.T) {
 	}
 }
 
-// decodeTarCopy decodes a compressed Tape file copy with its public tool, as the recovery guide does,
+// decodeTarCopy decodes a compressed Tape file copy with its public tool, as public-tool recovery does,
 // and returns the decoded copy's path and the tool's exit error.
 func decodeTarCopy(t *testing.T, tool, copied string) (string, error) {
 	t.Helper()
@@ -352,7 +352,7 @@ func TestTarGNUExtractionOfVoidedMember(t *testing.T) {
 			}
 			require.Equal(t, []string{"6 " + prefix + "before", "3000 " + prefix + "dir/bad", "0 " + prefix + "dir/bad", "5 " + prefix + "after"}, members)
 
-			// The recovery guide's extraction replaces the padded file with the marker's empty file and
+			// GNU tar extraction replaces the padded file with the marker's empty file and
 			// extracts the members around it normally.
 			output := filepath.Join(root, "output")
 			require.NoError(t, os.Mkdir(output, 0700))

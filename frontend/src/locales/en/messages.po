@@ -3572,9 +3572,6 @@ msgstr "Tar records {recordMode} · {recordSize}"
 msgid "Tar records {records} · capacity polling {polling}"
 msgstr "Tar records {records} · capacity polling {polling}"
 
-msgid "Tar recovery guide"
-msgstr "Tar recovery guide"
-
 msgid "Tar settings are inactive for LTFS."
 msgstr "Tar settings are inactive for LTFS."
 

@@ -268,9 +268,8 @@ and read parameters do not depend on one.
 
 The cartridge memory
 barcode selects one saved Media and therefore one key; selection never tries candidate keys. The Tape carries no key.
-Normal independent recovery uses the existing protected Library export and a compatible reader,
-as described in the [public-tool guide](../operations/tar-tape-recovery.md). Media deletion removes
-its saved profile; Job deletion removes its attachments, including old key files if present. Those
+Media deletion removes its saved profile; Job deletion removes its attachments, including old key
+files if present. Those
 are existing deletion operations, not a new key-retention or recovery workflow. [Backend sequencing](tape-formats.md#backend-sequencing) places the adapter in a Backend's order of steps.
 
 ## Position Maps

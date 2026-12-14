@@ -30,7 +30,6 @@ function fixture(t, change = () => {}) {
     ["frontend/assets/index-abcdefgh.js", "fixture"],
     ["docs/operations/index.md", "# User Guide\n"],
     ["docs/operations/devices.md", "# Devices and Tape Operations\n"],
-    ["docs/operations/tar-tape-recovery.md", "# Recover Tar Tape with Public Tools\n"],
     ["docs/operations/install.md", "# Installation\n"],
     ["docs/operations/upgrade.md", "# Upgrade a v1 Installation\n"],
     ["docs/operations/migration.md", "# Upgrade from v0.1.x to v1\n"],
@@ -114,7 +113,7 @@ test("rejects filesystem metadata hidden in PAX records", (t) => {
 
 for (const [name, change, message] of [
   ["missing executable", (files) => files.delete("yatm-cli"), "Required package file missing"],
-  ...["index", "devices", "tar-tape-recovery"].map(guide =>
+  ...["index", "devices"].map(guide =>
     [`missing ${guide} guide`, files => files.delete(`docs/operations/${guide}.md`), "Required package file missing"]),
   ["developer entry", files => files.set("docs/README.md", "private"), "Unexpected packaged documentation"],
   ["research documentation", files => files.set("docs/research/tar-tape.md", "private"), "Unexpected packaged documentation"],

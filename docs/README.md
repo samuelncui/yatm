@@ -53,7 +53,6 @@ the source it governs.
 - [Tape scripts](operations/tape-scripts.md)
 - [Faster Restores with Auto read order](operations/read-order.md)
 - [Command-line reference](operations/cli.md)
-- [Independent tar Tape recovery](operations/tar-tape-recovery.md)
 
 ## Contributing
 

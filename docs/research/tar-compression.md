@@ -21,7 +21,7 @@ Choose how Tape Media store compressed files under these confirmed requirements:
 - The Library keeps the uncompressed state. The decision does not depend on the Media kind.
 - A Device setting provides the default, and an Archive Job can override it.
 - Compression streams on multiple cores through bounded buffers, with no file size limit.
-- Tape copies need not be recoverable with standard tar tools, and a new on-tape format is acceptable. Recovery without YATM still needs a documented route.
+- Tape copies need not be recoverable with standard tar tools, and a new on-tape format is acceptable. Recovery without YATM is not required ([architecture overview](../architecture/overview.md)).
 
 Tar has no deployed Media, so its on-tape behavior may change without migration. LTFS keeps its compatibility.
 
@@ -65,7 +65,6 @@ This study evaluates these approaches:
 - Inventory emits one entry per tar member, using that member's header facts. It omits only a readable incomplete tail that ends at a clean filemark.
 
 **Recovery without YATM**
-- The [recovery guide](../operations/tar-tape-recovery.md) copies each Tape file to disk before running GNU tar.
 - The checks that cover this route are a GNU tar extraction test ([`tar_gnu_test.go`](../../internal/media/tar_gnu_test.go)) and the public-tool step of [physical tar acceptance](../release/physical-tar-acceptance.md).
 
 ## Sourced Findings
@@ -262,7 +261,6 @@ Inventory and planning:
 Recovery without YATM:
 
 - The route remains standard: copy with `dd`, decompress with `zstd -d`, then extract with GNU tar.
-- The recovery guide gains one step.
 - After damage, decoding can probably resume at a later frame start; see Hypotheses.
 
 ### YATM record format
@@ -288,7 +286,7 @@ Costs:
 - **Lost standard tools.** Standard-tool recovery goes away entirely.
 - **New format code.** A new format specification is needed, with a format identifier in the Library and either a new locator type or relaxed validation.
 - **A tool to maintain.** A standalone recovery tool must be released and kept for the life of the Tapes.
-- **Rewritten tests and documents.** The codec tests, the GNU tar test, the recovery guide and physical acceptance all need rewriting.
+- **Rewritten tests and documents.** The codec tests, the GNU tar test and physical acceptance all need rewriting.
 
 Positions, capacity, cutoff and planning need the same work as in the tar-inside-zstd approach. Its physical record offset is also unknown when a file opens while earlier files are still compressing.
 
@@ -411,9 +409,9 @@ The drive receives compressed bytes, so its feed rate is the input throughput ti
 
 ## Evaluation Criteria
 
-An approach is acceptable only when it meets every confirmed requirement in the Objective and leaves a documented route to recover without YATM. Automated checks on Tape-file images must cover:
+An approach is acceptable only when it meets every confirmed requirement in the Objective. Automated checks on Tape-file images must cover:
 
-- extraction with the recorded zstd and GNU tar versions, following the recovery guide;
+- extraction with the recorded zstd and GNU tar versions;
 - an early-warning stop inside a member and inside a frame;
 - fixed-record and variable-record files;
 - a corrupt frame and the documented salvage steps;

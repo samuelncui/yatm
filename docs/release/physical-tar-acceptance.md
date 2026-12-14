@@ -13,8 +13,7 @@ PT-01..PT-08, it drives only the installed service and `yatm-cli`, so it exercis
 logic users run; no source-level hardware test participates. Every stage identifies the Tape with
 the configured `scripts.tape.info` script and uses the configured `scripts.tape.encrypt` script, because tar has no
 plaintext path. The [public-tool reader](../../e2e/physical_tar_recovery.py)
-also generates and checks the nine-file fixture oracle; the [recovery guide](../operations/tar-tape-recovery.md)
-owns the operator commands.
+also generates and checks the nine-file fixture oracle.
 
 Assign an erasable cartridge, its exact barcode, the configured Tape device and the SCSI generic
 path that sysfs resolves for it. Besides Python 3, systemd, tmux and the installer tools, the host

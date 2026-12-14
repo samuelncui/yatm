@@ -97,8 +97,7 @@ The record policy and the key come from the Tape's Library record, or from the u
 of a Tape without one; the Tape itself carries neither.
 Members use the frozen target path, numbered by the naming function when the Tape already holds the
 name, so separate saved versions stay distinct during independent extraction and a member's Tape file
-comes from its copy record, never from its name. The [recovery guide](../operations/tar-tape-recovery.md)
-owns the public-tool procedure.
+comes from its copy record, never from its name.
 
 Every tar FORMAT, APPEND and read runs the configured encryption adapter; there is no plaintext tar
 path. Writes turn drive compression off for the attempt.

@@ -23,7 +23,7 @@ test("packaged user entry and Tape procedures stay local while developer referen
   const target = fs.mkdtempSync(path.join(os.tmpdir(), "yatm-user-guides-"));
   t.after(() => fs.rmSync(target, { recursive: true, force: true }));
   const source = path.resolve(import.meta.dirname, "../..");
-  const guides = ["index", "install", "upgrade", "migration", "locations", "library", "jobs", "devices", "tape-scripts", "read-order", "cli", "tar-tape-recovery", "offline-migration"];
+  const guides = ["index", "install", "upgrade", "migration", "locations", "library", "jobs", "devices", "tape-scripts", "read-order", "cli", "offline-migration"];
   fs.mkdirSync(path.join(target, "docs/operations"), { recursive: true });
   for (const guide of guides) {
     fs.copyFileSync(path.join(source, `docs/operations/${guide}.md`), path.join(target, `docs/operations/${guide}.md`));
@@ -42,13 +42,10 @@ test("packaged user entry and Tape procedures stay local while developer referen
     return [guide, packageDocument(fs.readFileSync(path.join(target, name), "utf8"), name, source, target, "v1.0.0-alpha.1")];
   }));
   assert.match(documents.get("index"), /\]\(devices\.md\)/);
-  assert.match(documents.get("index"), /\]\(tar-tape-recovery\.md\)/);
   assert.match(documents.get("library"), /\]\(\.\.\/\.\.\/templates\/config\.example\.yaml\)/);
   assert.match(documents.get("migration"), /\]\(\.\.\/\.\.\/templates\/scripts\/tape\/mount\)/);
   assert.match(documents.get("tape-scripts"), /\]\(\.\.\/\.\.\/templates\/scripts\/tape\/info\)/);
   assert.match(documents.get("tape-scripts"), /\]\(\.\.\/\.\.\/templates\/scripts\/tape\/umount\)/);
-  assert.match(documents.get("devices"), /\]\(tar-tape-recovery\.md\)/);
-  assert.match(documents.get("tar-tape-recovery"), /\]\(devices\.md\)/);
   assert.match(documents.get("index"), /\]\(https:\/\/github\.com\/samuelncui\/yatm\/blob\/v1\.0\.0-alpha\.1\/docs\/README\.md\)/);
   assert(!fs.existsSync(path.join(target, "docs/README.md")));
   for (const [guide, text] of documents) {

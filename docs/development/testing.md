@@ -46,8 +46,7 @@ check. Batch related fixes before expensive integration checks.
 | Installer, packaging or test tooling | The owning script tests and the affected installation/package workflow |
 | Performance-sensitive implementation | The affected native benchmarks, once per source; larger fixtures when traversal or scale behavior changes |
 
-Recovery with standard tools (`zstd`, `lz4`, GNU tar) only needs to remain possible and
-documented. Tests that call those tools run where they are installed and skip elsewhere; do not
+Tests that call `zstd`, `lz4` or GNU tar run where they are installed and skip elsewhere; do not
 install a tool or set up a host only to run them.
 
 Use runner selection (`go test PACKAGE -run PATTERN`, Vitest file filters and explicit script

@@ -14,7 +14,7 @@ export function checkRelease(archive, digest) {
   const { files } = members;
   const roots = ['yatm-httpd', 'yatm-cli', 'yatm-export-library', 'yatm-lto-info', 'yatm-migrate',
     'install-release.sh', 'VERSION', 'COMMIT', 'LICENSE', 'README.md', 'CONTEXT.md'];
-  const documents = ['index', 'install', 'upgrade', 'migration', 'locations', 'library', 'jobs', 'devices', 'tape-scripts', 'read-order', 'cli', 'tar-tape-recovery', 'offline-migration']
+  const documents = ['index', 'install', 'upgrade', 'migration', 'locations', 'library', 'jobs', 'devices', 'tape-scripts', 'read-order', 'cli', 'offline-migration']
     .map(name => `docs/operations/${name}.md`);
   const scripts = ['disc/burn', 'disc/info', 'disc/mount', 'disc/umount', 'tape/encrypt', 'tape/format', 'tape/get_device', 'tape/info', 'tape/mount', 'tape/mount.openltfs', 'tape/umount', 'volume/format', 'volume/format.btrfs-zoned', 'volume/info', 'volume/mount', 'volume/umount'].map(name => `templates/scripts/${name}`);
   const testing = ['encrypt', 'get_device', 'mkfs', 'mount', 'readinfo', 'umount', 'README.md'].map(name => `templates/testing/ltfs-file-backend/${name}`);

@@ -35,14 +35,9 @@ unchanged until it finishes. Independent Jobs and internal copying may still run
 - [Faster Restores with Auto read order](read-order.md): shorten Restores of files scattered across a
   Tape, and tune the read parameters it uses.
 - [Command-line reference](cli.md): run the same operations from scripts and agents.
-- [Independent tar Tape recovery](tar-tape-recovery.md): retain cartridge parameters and recover
-  ordinary files with public tools, including the required physical reader qualification.
 
 LTFS and raw tar use the configured encryption adapter and the existing saved Media key. Raw tar
-requires Linux; writes turn drive compression off and reads use the recorded record policy. Independent encrypted recovery uses an explicitly retained protected
-Library export and a compatible public unlock procedure. The
-[recovery guide](tar-tape-recovery.md#tested-reader-and-required-parameters) lists physically checked
-reader combinations and remaining limits. Consult the
+requires Linux; writes turn drive compression off and reads use the recorded record policy. Consult the
 [release notes](https://github.com/samuelncui/yatm/releases) for the installed version.
 
 ## Operating with an Agent

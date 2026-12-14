@@ -31,7 +31,7 @@ function fixture(t) {
     write(root, name, fs.readFileSync(path.join(repository, name)), fs.statSync(path.join(repository, name)).mode);
   }
   for (const name of ['LICENSE', 'README.md', 'CONTEXT.md', 'install-release.sh', 'config.example.yaml', 'cmd/httpd/yatm-httpd.service',
-    'docs/README.md', 'docs/architecture/media-io.md', 'docs/research/tar-tape.md', ...['index', 'install', 'upgrade', 'migration', 'locations', 'library', 'jobs', 'devices', 'tape-scripts', 'read-order', 'cli', 'tar-tape-recovery', 'offline-migration'].map(guide => `docs/operations/${guide}.md`), '.agents/skills/yatm/SKILL.md',
+    'docs/README.md', 'docs/architecture/media-io.md', 'docs/research/tar-tape.md', ...['index', 'install', 'upgrade', 'migration', 'locations', 'library', 'jobs', 'devices', 'tape-scripts', 'read-order', 'cli', 'offline-migration'].map(guide => `docs/operations/${guide}.md`), '.agents/skills/yatm/SKILL.md',
     ...['disc/burn', 'disc/info', 'disc/mount', 'disc/umount', 'tape/encrypt', 'tape/format', 'tape/get_device', 'tape/info', 'tape/mount', 'tape/mount.openltfs', 'tape/umount', 'volume/format', 'volume/format.btrfs-zoned', 'volume/info', 'volume/mount', 'volume/umount'].map(name => `scripts/${name}`),
     ...['encrypt', 'get_device', 'mkfs', 'mount', 'readinfo', 'umount', 'README.md'].map(name => `e2e/ltfs-file-backend/${name}`)]) write(root, name, 'committed fixture');
   write(root, 'e2e/ltfs-file-backend/mount.test.mjs', '// maintained local regression, not a runtime adapter');
@@ -109,7 +109,7 @@ test('main builder includes only committed runtime adapters, excluding tests and
   assert(!files.has('templates/testing/ltfs-file-backend/private.log'));
   assert(!files.has('templates/testing/ltfs-file-backend/mount.test.mjs'));
   assert.equal(files.get('COMMIT').toString().trim(), commit);
-  for (const guide of ['index', 'devices', 'tar-tape-recovery']) {
+  for (const guide of ['index', 'devices']) {
     assert.equal(files.get(`docs/operations/${guide}.md`).toString(), 'committed fixture');
   }
   assert(!files.has('docs/README.md'));

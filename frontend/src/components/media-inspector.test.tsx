@@ -198,10 +198,6 @@ it.each([
   expect(screen.queryAllByText("Off")).toHaveLength(saved ? 0 : 1);
   expect(screen.getByText("Encryption").nextElementSibling).toHaveTextContent(label);
   expect(screen.getByRole("link", { name: "Device settings" })).toHaveAttribute("href", "/settings/devices");
-  expect(screen.getByRole("link", { name: "Tar recovery guide" })).toHaveAttribute(
-    "href",
-    "https://github.com/samuelncui/yatm/blob/v1/docs/operations/tar-tape-recovery.md",
-  );
   expect(mediaList).not.toHaveBeenCalled();
 });
 

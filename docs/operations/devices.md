@@ -190,8 +190,8 @@ the device list reports configured entries and busy reasons without sending SCSI
 Device details report observed identity, readiness, record limits, the densities the drive
 supports, current encryption state when known, and feature support, availability and validation
 separately. Missing values
-remain unknown. A passive report neither positions the Tape nor proves that writing, seeking or
-independent recovery works on that hardware.
+remain unknown. A passive report neither positions the Tape nor proves that writing or seeking works on that
+hardware.
 
 Capacity diagnostics, when available, show native bytes estimated to remain before early warning,
 the observed partition and observation start/end times. Unknown error/buffer-lag allowances remain unknown.
@@ -290,8 +290,7 @@ APPEND/read uses the key saved in the Media profile. A temporary 0600 file passe
 and is removed during cleanup. Changing formats does not replace a customized encryption script.
 
 Published keys remain in the existing Media/Job profiles and Library exports. No extra persistent
-JSON or `.key` copy is created. If independent recovery is needed, retain a protected Library export
-and use the [public-tool guide](tar-tape-recovery.md). Media deletion removes its profile and key;
+JSON or `.key` copy is created. Media deletion removes its profile and key;
 Job deletion removes the Job's attachments. Diagnostics expose only non-secret facts; an unknown
 algorithm is not evidence of plaintext and a key counter is not key presence.
 
@@ -503,5 +502,4 @@ LTFS Auto preparation reads the drive's geometry before mounting and maps the LT
 convention (`I:a,D:b` is physical 0 and 1), checked against the mounted partition map; LTFS owns all
 subsequent reads. Missing partition, geometry or timing evidence retains the normal logical order.
 
-Media details display the stored format and record profile. Retain the independent
-[tar recovery parameters and guide](tar-tape-recovery.md) before relying on a cartridge.
+Media details display the stored format and record profile.
