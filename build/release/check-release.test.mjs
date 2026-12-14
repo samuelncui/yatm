@@ -75,7 +75,7 @@ test('Linux archives require pinned musl and Zig notices and the declared notice
   assert.match(check(linux).stderr, /Missing pinned musl runtime notices/);
   const complete = fixture(t, files => {
     const records = JSON.parse(files.get('licenses/dependencies.json'));
-    for (const [name, version, notices] of [['musl', 'zig-0.15.2', ['COPYRIGHT', 'NOTICE']], ['zig', '0.15.2', ['LICENSE', 'NOTICE']]]) {
+    for (const [name, version, notices] of [['musl', 'zig-0.17.1', ['COPYRIGHT', 'NOTICE']], ['zig', '0.17.1', ['LICENSE', 'NOTICE']]]) {
       records.push({ kind: 'native', name, version, notices });
       for (const notice of notices) files.set(`licenses/native/${name}@${version}/${notice}`, 'fixture');
     }

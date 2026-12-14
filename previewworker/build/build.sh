@@ -63,7 +63,7 @@ if [[ "$TARGET" != "$HOST_TARGET" ]]; then
       FFMPEG_TARGET=(--enable-cross-compile --target-os=darwin --arch=x86_64)
       ;;
     *:linux-amd64)
-      [[ "$(zig version)" == 0.15.2 ]] || { echo 'Cross compilation requires Zig 0.15.2.' >&2; exit 1; }
+      [[ "$(zig version)" == 0.17.1 ]] || { echo 'Cross compilation requires Zig 0.17.1.' >&2; exit 1; }
       command -v llvm-objcopy >/dev/null
       export CC='zig cc -target x86_64-linux-gnu.2.35' CXX='zig c++ -target x86_64-linux-gnu.2.35'
       export AR='zig ar' RANLIB='zig ranlib' LD='zig ld.lld' CHOST=x86_64-linux-gnu

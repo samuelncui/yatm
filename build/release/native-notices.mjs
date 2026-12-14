@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const zigVersion = '0.15.2';
+export const zigVersion = '0.17.1';
 
 export function sourceNotices(directory, subdirectories) {
   const notices = [];
@@ -44,7 +44,7 @@ export function copyMuslNotices(output) {
   const musl = path.join(library, 'libc/musl');
   const copyright = fs.readFileSync(path.join(musl, 'COPYRIGHT'));
   assert.equal(crypto.createHash('sha256').update(copyright).digest('hex'),
-    'f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af', 'musl notice does not match Zig 0.15.2');
+    'f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af', `musl notice does not match Zig ${zigVersion}`);
   const records = [
     { kind: 'native', name: 'musl', version: `zig-${zigVersion}`, notices: ['COPYRIGHT', 'NOTICE'] },
     { kind: 'native', name: 'zig', version: zigVersion, notices: ['LICENSE', 'NOTICE'] },

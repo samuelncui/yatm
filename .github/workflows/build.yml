@@ -222,10 +222,10 @@ jobs:
       run: |
         set -euo pipefail
         archive="$RUNNER_TEMP/zig.tar.xz"
-        curl --fail --location --output "$archive" https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz
-        echo "02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239  $archive" | sha256sum --check
+        curl --fail --location --output "$archive" https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
+        echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  $archive" | sha256sum --check
         tar -xJf "$archive" -C "$RUNNER_TEMP"
-        echo "$RUNNER_TEMP/zig-x86_64-linux-0.15.2" >> "$GITHUB_PATH"
+        echo "$RUNNER_TEMP/zig-x86_64-linux-0.17.1" >> "$GITHUB_PATH"
 
     - uses: actions/download-artifact@v4
       with:

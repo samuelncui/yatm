@@ -116,14 +116,14 @@ source review and physical acceptance retain their own explicit decisions.
 
 ## Release Backend Builds
 
-Linux backend builds require Zig **0.15.2** and always enable CGO, selecting the existing mattn C SQLite driver. `build/backend/build.sh` preserves version/commit metadata and uses external static musl linking. `build/backend/cross-linux.sh` defaults to amd64; set `GOARCH` and, for ARM, `GOARM` explicitly. Non-Linux release builds retain their existing `CGO_ENABLED=0` strategy.
+Linux backend builds require Zig **0.17.1** and always enable CGO, selecting the existing mattn C SQLite driver. `build/backend/build.sh` preserves version/commit metadata and uses external static musl linking. `build/backend/cross-linux.sh` defaults to amd64; set `GOARCH` and, for ARM, `GOARM` explicitly. Non-Linux release builds retain their existing `CGO_ENABLED=0` strategy.
 
 | Go target | Zig target | CPU selection |
 | --- | --- | --- |
 | linux/amd64 | x86_64-linux-musl | default |
 | linux/386 | x86-linux-musl | default |
 | linux/arm64 | aarch64-linux-musl | default |
-| linux/arm, GOARM=5 | unsupported | Zig 0.15.2 lacks the ARMv5 `__sync` atomics required by Go CGO |
+| linux/arm, GOARM=5 | unsupported | Zig 0.17.1 lacks the ARMv5 `__sync` atomics required by Go CGO |
 | linux/arm, GOARM=6 | arm-linux-musleabihf | arm1176jzf_s |
 | linux/arm, GOARM=7 | arm-linux-musleabihf | cortex_a7 |
 | linux/s390x | s390x-linux-musl | default |

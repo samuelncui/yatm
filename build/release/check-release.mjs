@@ -28,7 +28,7 @@ export function checkRelease(archive, digest) {
   const dependencies = JSON.parse(files.get('licenses/dependencies.json').toString());
   assert(Array.isArray(dependencies), 'Invalid dependency notices manifest');
   if (path.basename(archive).startsWith('yatm-linux-')) {
-    for (const [name, version, notices] of [['musl', 'zig-0.15.2', ['COPYRIGHT', 'NOTICE']], ['zig', '0.15.2', ['LICENSE', 'NOTICE']]]) {
+    for (const [name, version, notices] of [['musl', 'zig-0.17.1', ['COPYRIGHT', 'NOTICE']], ['zig', '0.17.1', ['LICENSE', 'NOTICE']]]) {
       const record = dependencies.find(item => item.kind === 'native' && item.name === name);
       assert(record && record.version === version && notices.every(notice => record.notices?.includes(notice)), `Missing pinned ${name} runtime notices`);
     }

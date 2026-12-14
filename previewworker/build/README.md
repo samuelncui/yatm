@@ -61,7 +61,7 @@ FFmpeg's embedded configure metadata uses that public root before library compil
 changes preserve configure flags, LGPL choices and the private libraries' runtime identities.
 Linux package libraries also discard debug sections after relocation, preserving exported symbols.
 
-`PREVIEW_TARGET=linux-amd64` permits local cross compilation with Zig 0.15.2, host patchelf and LLVM objcopy. It
+`PREVIEW_TARGET=linux-amd64` permits local cross compilation with Zig 0.17.1, host patchelf and LLVM objcopy. It
 targets glibc 2.35 and packages the same private native libraries. Cross builds compile helper tests
 but cannot run them or discover capabilities; `preview-support/VALIDATION` records that limitation.
 Validate those exact bytes on the intended isolated Linux host before accepting them.

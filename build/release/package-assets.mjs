@@ -20,7 +20,7 @@ export function dependencyFiles(files, kinds = ['go', 'node', 'native']) {
   for (const { kind, name, version, notices } of dependencies) {
     assert(kinds.includes(kind) && typeof name === 'string' && typeof version === 'string'
       && Array.isArray(notices) && notices.length, 'Invalid dependency notice ownership');
-    if (kind === 'native') assert((name === 'musl' && version === 'zig-0.15.2') || (name === 'zig' && version === '0.15.2'), 'Unowned native runtime notice');
+    if (kind === 'native') assert((name === 'musl' && version === 'zig-0.17.1') || (name === 'zig' && version === '0.17.1'), 'Unowned native runtime notice');
     const directory = `licenses/${kind}/${name}@${version}`;
     checkMemberPath(directory);
     for (const notice of notices) {
