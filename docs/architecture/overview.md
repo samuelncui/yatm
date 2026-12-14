@@ -64,7 +64,9 @@ concurrent mutations. Keep and Merge validate their current connected component 
 Accessibility, copy health, Job state, live phase and UI summaries are separate facts. Library organization never renames or removes physical
 Media files. LTFS/filesystem files and tar members use ordinary public formats;
 [Media/I/O](media-io.md) and the [recovery guide](../operations/tar-tape-recovery.md) own their
-physical recovery requirements.
+physical recovery requirements. Reading Media without YATM is not a product requirement: the public
+formats are a current property, not a constraint, and a design may store data on Media that only
+YATM can use.
 
 ## Source Modules and Dependency Direction
 
