@@ -4,7 +4,7 @@
 
 YATM is an open-source archive manager for LTFS tapes and hard-disk Volumes. It separates logical Library organization from physical archive copies, keeping ordinary files recoverable without a YATM-specific storage format.
 
-**The v1 Alpha line is intended for evaluation.** It includes live Location file management, persistent saved versions and a unified Scan workflow. See [GitHub Releases](https://github.com/samuelncui/yatm/releases) for available versions, changes and limits. [v0.1.x remains the stable release](https://github.com/samuelncui/yatm/releases/latest).
+**The v1 Alpha line is intended for evaluation.** Alpha releases are not compatible with each other, forward or backward: a newer one may not open the Library, Jobs or settings an earlier one stored, or read its tar Tapes, and nothing converts them. Files on LTFS, Disc and hard-disk Volumes stay ordinary files. Compatibility between releases starts with the first v1 Beta. The Alpha line includes live Location file management, persistent saved versions and a unified Scan workflow. See [GitHub Releases](https://github.com/samuelncui/yatm/releases) for available versions, changes and limits. [v0.1.x remains the stable release](https://github.com/samuelncui/yatm/releases/latest).
 
 ## Features
 

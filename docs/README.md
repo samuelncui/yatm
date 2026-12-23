@@ -16,12 +16,12 @@ Start with the [contributor rules](../AGENTS.md), the [domain vocabulary](../CON
 ## Pre-stable Compatibility
 
 The required compatibility baseline is the supported `v0.1.x` migration/import path. Until the first
-stable v1 release, changes to data formats, APIs, entities, schemas, Job bundles and metadata backups
-between unpublished or pre-stable v1 builds require no compatibility layers or version/revision bumps.
+v1 Beta release, changes to data formats, APIs, entities, schemas, Job bundles and metadata backups
+between unpublished or Alpha v1 builds require no compatibility layers or version/revision bumps.
 The [persistence contract](architecture/persistence.md#published-data-formats) owns the current artifact
 identities, versions and format checks independently of software release numbers.
 v1 Alpha releases are test builds with no upgrade path between them. Nothing converts the Catalog,
-Job bundles, metadata backups, Media profiles or Settings an earlier pre-stable build stored, and the
+Job bundles, metadata backups, Media profiles or Settings an earlier Alpha build stored, and the
 format checks do not detect every layout change, so such an installation is reinstalled or converted
 by hand.
 
@@ -30,8 +30,8 @@ Configured Tape scripts are outside this policy: the
 
 Data those format checks reject is retained until the operator chooses backup, migration, conversion or reinstallation; YATM never clears databases or physical
 files automatically. Disposable development fixtures are regenerated only through an explicit reset.
-Remove this temporary rule when preparing the first stable v1 release and replace it with the
-published stable upgrade policy.
+Remove this temporary rule when preparing the first v1 Beta release and replace it with the published
+upgrade policy: from that release on, a newer release opens what an earlier one stored.
 
 ## Current Architecture
 

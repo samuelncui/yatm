@@ -2,7 +2,7 @@
 
 Follow these steps to move an existing v1 installation to a newer release. A v0.1.x installation
 follows the [v0.1.x upgrade guide](migration.md) instead; a new installation follows the
-[installation guide](install.md). Until the first stable v1 release this guide has no supported use
+[installation guide](install.md). Until the first v1 Beta release this guide has no supported use
 between Alpha builds: a newer Alpha may fail to start or to read the data an earlier one stored, and
 nothing detects or converts that data. Install the new Alpha fresh instead; see
 [Pre-stable Compatibility](../README.md#pre-stable-compatibility). The examples use `v1.0.0-alpha.6` in `/opt/yatm` with the

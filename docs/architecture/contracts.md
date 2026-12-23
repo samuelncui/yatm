@@ -44,7 +44,7 @@ values carry their units or count in the name where ambiguity is possible (`size
 meaning is already explicit. Enum values use the full enum type as an `UPPER_SNAKE_CASE` prefix;
 the zero value is `<ENUM_TYPE>_UNSPECIFIED = 0`. Stable published contracts reserve removed field
 numbers and names; the [pre-stable compatibility policy](../README.md#pre-stable-compatibility)
-does not retain reservations solely for earlier v1 Alpha shapes. Until v1.0.0, a removed protobuf field or enum value is deleted outright without a `reserved` statement, because the only compatible path is the v0.1.x migration, which reads database tables directly and never these v1 messages.
+does not retain reservations solely for earlier v1 Alpha shapes. Until the first v1 Beta, a removed protobuf field or enum value is deleted outright without a `reserved` statement, because the only compatible path is the v0.1.x migration, which reads database tables directly and never these v1 messages.
 These names follow the [protobuf style guide](https://protobuf.dev/programming-guides/style/) and
 [Google API naming guidance](https://google.aip.dev/190); the [IDL check](../../dev/check-idl.go)
 enforces package, type, RPC-envelope and field syntax, plus unambiguous unit and plural cases during

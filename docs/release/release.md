@@ -270,6 +270,6 @@ belongs to candidate CI; use its run and artifact records for checks already com
 
 ## Delivery Gates
 
-The candidate preserves [independent format identities](../architecture/persistence.md#published-data-formats) and legacy migration/import. Record acceptance for the exact candidate bytes, reusing unaffected source-level evidence under [Evidence Reuse](#evidence-reuse); earlier development results alone do not certify a rebuilt release. Preserve a forward path for supported published data. Before the first stable v1 release, replace the [pre-stable compatibility policy](../README.md#pre-stable-compatibility) with the published stable API/upgrade policy.
+The candidate preserves [independent format identities](../architecture/persistence.md#published-data-formats) and legacy migration/import. Record acceptance for the exact candidate bytes, reusing unaffected source-level evidence under [Evidence Reuse](#evidence-reuse); earlier development results alone do not certify a rebuilt release. Preserve a forward path for supported published data. Before the first v1 Beta release, replace the [pre-stable compatibility policy](../README.md#pre-stable-compatibility) with the published API/upgrade policy.
 
 Branch, push and publication gates follow [Delivery and Authorization](../../AGENTS.md#delivery-and-authorization). Release packages include only the operator documents allowlisted in [Release Packages](#release-packages); development and architecture documents remain in the repository checkout.
