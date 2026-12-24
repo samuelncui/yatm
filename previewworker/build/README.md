@@ -13,8 +13,9 @@ implementation.
 ## Native Build
 
 Supported build hosts are Linux amd64, macOS amd64 and macOS arm64. Use Go 1.26.8, Node 24, a native
-C/C++ compiler, make, pkg-config, curl, tar and shasum; Linux additionally requires patchelf, and
-macOS requires the Xcode command-line tools. The helper uses go-astiav v0.42.0, FFmpeg 8.0, libwebp
+C/C++ compiler, make, pkg-config, curl, tar and shasum; Linux additionally requires patchelf,
+macOS requires the Xcode command-line tools, and every amd64 target requires nasm for FFmpeg's
+assembly. The helper uses go-astiav v0.42.0, FFmpeg 8.0, libwebp
 1.6.0, zlib 1.3.1, LibRaw 0.22.2 and IJG JPEG 9f. Native source archives are checksum-verified by
 the [build script](build.sh). Optional system-library discovery, network protocols, capture devices
 and FFmpeg command-line programs are disabled.

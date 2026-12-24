@@ -46,6 +46,8 @@ case "$GOOS-$GOARCH" in
   darwin-amd64|darwin-arm64) command -v install_name_tool >/dev/null ;;
   *) echo "Unsupported Preview target: $TARGET" >&2; exit 1 ;;
 esac
+# nasm builds FFmpeg's x86 assembly, without which it decodes and scales much slower.
+[[ "$GOARCH" != amd64 ]] || command -v nasm >/dev/null || { echo 'Preview builds for amd64 require nasm.' >&2; exit 1; }
 export GOOS GOARCH CGO_ENABLED=1
 if [[ "$GOOS" == darwin ]]; then
   export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-15.0}"
@@ -155,7 +157,7 @@ patch -p1 < "$REPOSITORY/previewworker/build/ffmpeg-sysctl-header.patch"
 ./configure ${FFMPEG_TARGET[@]+"${FFMPEG_TARGET[@]}"} --prefix="$PREFIX" --cc="$NATIVE_CC" --cxx="$NATIVE_CXX" \
   --extra-cflags="$CFLAGS" --extra-cxxflags="$CXXFLAGS" \
   --disable-autodetect --disable-programs --disable-doc --disable-debug \
-  --disable-x86asm --disable-static --enable-shared --enable-pic --enable-libwebp --enable-zlib \
+  --disable-static --enable-shared --enable-pic --enable-libwebp --enable-zlib \
   --disable-network --disable-indevs --disable-outdevs \
   --disable-encoders --enable-encoder=libwebp --disable-muxers --disable-filters
 # Public runtime metadata must be set before any library compiles; config.mak still owns real build paths.

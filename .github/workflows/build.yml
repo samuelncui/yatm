@@ -284,12 +284,12 @@ jobs:
           YATM_SOURCE_CACHE: ${{ runner.temp }}/pinned-sources
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config patchelf ccache libx264-dev libx265-dev zlib1g-dev
+          sudo apt-get install -y build-essential pkg-config patchelf ccache nasm libx264-dev libx265-dev zlib1g-dev
           bash build/release/build-test-ffmpeg.sh "$RUNNER_TEMP/preview-test-tools"
           echo "$RUNNER_TEMP/preview-test-tools/bin" >> "$GITHUB_PATH"
       - name: Install macOS native build and fixture tools
         if: runner.os == 'macOS'
-        run: brew install pkgconf ffmpeg ccache
+        run: brew install pkgconf ffmpeg ccache nasm
       - id: compiler-cache
         name: Identify native compiler cache inputs
         env:
