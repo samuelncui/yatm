@@ -37,9 +37,6 @@ func (l *Library) InspectSelection(ctx context.Context, request *entity.Selectio
 
 	// Totals read the live catalog; the service has one operator.
 	reply := &entity.SelectionInspectionResult{Selections: request.Selections}
-	if request.TargetMediaCount != nil {
-		reply.SkippedTargetReachedCount = new(int64)
-	}
 	err := func(tx *gorm.DB) error {
 		// Restore estimates include outputs excluded by the selected destination's Ignore rules.
 		view := l.transactionView(tx)
@@ -142,40 +139,56 @@ func (l *Library) InspectSelection(ctx context.Context, request *entity.Selectio
 			return countMissing()
 		}
 
-		// Backup estimates retain original availability independently of saved-version policy.
-		return view.WalkOriginalSelectionBatches(ctx, request.Selections, func(files []*File, targets []string) error {
-			// Original availability means a recorded association, not a fresh filesystem check.
-			ids := make([]int64, 0, len(files))
-			for _, file := range files {
-				ids = append(ids, file.ID)
-			}
-			facts, err := view.ReadFileFacts(ctx, ids, false, false)
-			if err != nil {
-				return err
-			}
-			for i, file := range files {
-				original := facts[file.ID].Original
-				if original == nil {
-					reply.MissingOriginalCount++
-					continue
-				}
-				if err := add(targets[i], original.Size); err != nil {
-					return err
-				}
-			}
-			if request.TargetMediaCount == nil {
-				return nil
-			}
-			originals := make([]*FileLocation, 0, len(files))
-			for _, file := range files {
-				originals = append(originals, facts[file.ID].Original)
-			}
-			skipped, err := view.CountReachedContent(ctx, originals, *request.TargetMediaCount)
-			*reply.SkippedTargetReachedCount += skipped
-			return err
-		})
+		return view.inspectOriginals(ctx, request.Selections, request.TargetMediaCount, reply)
 	}(l.readDB().WithContext(ctx))
 	return reply, err
+}
+
+// inspectOriginals adds up the recorded originals of the Library Files that an Archive of the selections would take,
+// without checking the filesystem, and those whose content at least target Media already hold. It selects the Files
+// that WalkOriginalSelections yields: each one once, none in the Trash, and in the saved scope none without a version.
+func (l *Library) inspectOriginals(ctx context.Context, selections []*entity.FileSelection, target *uint32, reply *entity.SelectionInspectionResult) error {
+	if _, _, err := l.readSelectionRoots(ctx, selections, true); err != nil {
+		return err
+	}
+	roots := make([]any, 0, 2*len(selections))
+	for _, selection := range selections {
+		if selection.GetLibrary() == nil {
+			return fmt.Errorf("the originals of a Location are inspected in its live directory")
+		}
+		roots = append(roots, selection.GetLibrary().FileId, selection.Scope == entity.FileScope_FILE_SCOPE_SAVED)
+	}
+
+	const saved = "(NOT below.saved OR EXISTS (SELECT 1 FROM file_versions WHERE file_versions.file_id = files.id))"
+	reached, arguments := "0", append(roots, entity.FileKind_FILE_KIND_DIRECTORY, TrashFileID, entity.FileKind_FILE_KIND_REGULAR, entity.FileKind_FILE_KIND_REGULAR)
+	if target != nil {
+		reached = `CASE WHEN LENGTH(original.signature) > 0 AND (SELECT COUNT(DISTINCT media_id) FROM positions
+			WHERE positions.signature = original.signature AND is_dir = ? AND health_status IN ?) >= ? THEN 1 ELSE 0 END`
+		arguments = append(arguments, false, RestoreCandidateHealth(false), *target)
+	}
+	var total struct{ Selected, Originals, Unknown, Bytes, Reached int64 }
+	if err := l.readDB().WithContext(ctx).Raw(`WITH RECURSIVE roots(id, saved) AS (VALUES `+
+		strings.TrimSuffix(strings.Repeat("(CAST(? AS bigint), CAST(? AS boolean)),", len(selections)), ",")+`),
+		below(id, saved) AS (
+			SELECT id, saved FROM roots
+			UNION SELECT files.id, below.saved FROM files JOIN below ON files.parent_id = below.id WHERE files.kind = ? AND files.id <> ?
+		),
+		selected(id) AS (
+			SELECT files.id FROM below JOIN files ON files.parent_id = below.id WHERE files.kind = ? AND `+saved+`
+			UNION SELECT files.id FROM below JOIN files ON files.id = below.id WHERE files.kind = ? AND `+saved+`
+		)
+		SELECT COUNT(*) AS selected, COUNT(file_id) AS originals, COALESCE(SUM(CASE WHEN size < 0 THEN 1 ELSE 0 END), 0) AS unknown,
+			COALESCE(SUM(CASE WHEN size > 0 THEN size ELSE 0 END), 0) AS bytes, COALESCE(SUM(reached), 0) AS reached
+		FROM (SELECT original.file_id, original.size, `+reached+` AS reached
+			FROM selected LEFT JOIN file_locations AS original ON original.file_id = selected.id) AS counted`, arguments...).Scan(&total).Error; err != nil {
+		return fmt.Errorf("inspect selected originals failed, %w", err)
+	}
+	reply.FileCount, reply.MissingOriginalCount = total.Originals, total.Selected-total.Originals
+	reply.UnknownSizeFileCount, reply.TotalBytes = total.Unknown, total.Bytes
+	if target != nil {
+		reply.SkippedTargetReachedCount = &total.Reached
+	}
+	return nil
 }
 
 // contentHasCopy reports which contents of a bounded page have a copy that condition admits.

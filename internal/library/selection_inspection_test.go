@@ -7,6 +7,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestSelectionInspectionCountsWholeTreeWithoutContentReads(t *testing.T) {
@@ -58,6 +59,96 @@ func TestSelectionInspectionCountsWholeTreeWithoutContentReads(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 125, reply.FileCount)
 	require.EqualValues(t, 1, reply.MissingOriginalCount)
+}
+
+func TestArchiveEstimateCountsTheFilesOfTheSelectionWalk(t *testing.T) {
+	// A tree of three levels in which some Files are saved, some have an original, some originals have unknown
+	// content or size, and some content is on one Media or on two of them.
+	ctx := context.Background()
+	db, lib := newTestLibrary(t)
+	location := locationTestSource(t, lib)
+	media := []*Media{createParityMedia(t, lib, entity.MediaKind_MEDIA_KIND_VOLUME, "first"), createParityMedia(t, lib, entity.MediaKind_MEDIA_KIND_VOLUME, "second")}
+	directories := []*File{{ID: Root.ID}}
+	for level, parent := range []int{0, 1, 2, 0} {
+		directory := &File{Name: fmt.Sprintf("level-%d", level), ParentID: directories[parent].ID, Kind: entity.FileKind_FILE_KIND_DIRECTORY}
+		createFileRows(t, db, directory)
+		directories = append(directories, directory)
+	}
+	var savedLeaf, unsavedLeaf int64
+	for index := range 60 {
+		file := &File{Name: fmt.Sprintf("file-%02d", index), ParentID: directories[index%len(directories)].ID}
+		createFileRows(t, db, file)
+		switch index {
+		case 57:
+			savedLeaf = file.ID
+		case 47:
+			unsavedLeaf = file.ID
+		}
+		if index%3 == 0 {
+			require.NoError(t, db.Create(&FileVersion{FileID: file.ID, Signature: []byte("saved")}).Error)
+		}
+		if index%4 == 0 {
+			continue
+		}
+		original := &FileLocation{FileID: file.ID, LocationID: location.ID, Path: file.Name, Size: int64(index), Signature: []byte(file.Name)}
+		if index%7 == 0 {
+			original.Size, original.Signature = -1, nil
+		}
+		require.NoError(t, db.Create(original).Error)
+		for copies := range index % 3 {
+			health := entity.PositionHealth_POSITION_HEALTH_HEALTHY
+			if index%10 == 5 {
+				health = entity.PositionHealth_POSITION_HEALTH_DAMAGED
+			}
+			require.NoError(t, db.Create(&Position{MediaID: media[copies].ID, Path: file.Name, Signature: []byte(file.Name), HealthStatus: health}).Error)
+		}
+	}
+	require.NoError(t, trashFiles(ctx, lib, directories[4].ID))
+	root := func(id int64, scope entity.FileScope) *entity.FileSelection {
+		return &entity.FileSelection{Target: &entity.FileSelection_Library{Library: &entity.LibrarySelection{FileId: id}}, Scope: scope}
+	}
+	const all, saved = entity.FileScope_FILE_SCOPE_ALL, entity.FileScope_FILE_SCOPE_SAVED
+	for name, roots := range map[string][]*entity.FileSelection{
+		"everything":                  {root(Root.ID, all)},
+		"everything saved":            {root(Root.ID, saved)},
+		"nested, the inner one first": {root(directories[2].ID, all), root(directories[1].ID, all)},
+		"saved inside all":            {root(directories[2].ID, saved), root(directories[1].ID, all)},
+		"all inside saved":            {root(directories[2].ID, all), root(directories[1].ID, saved)},
+		"a File in its directory":     {root(unsavedLeaf, all), root(directories[2].ID, saved)},
+		"single Files":                {root(savedLeaf, saved), root(unsavedLeaf, saved)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var ids []int64
+			require.NoError(t, lib.WalkOriginalSelections(ctx, roots, func(file *File, _ string) error {
+				ids = append(ids, file.ID)
+				return nil
+			}))
+			facts, err := lib.ReadFileFacts(ctx, ids, false, false)
+			require.NoError(t, err)
+			want := &entity.SelectionInspectionResult{Selections: roots}
+			originals := make([]*FileLocation, 0, len(ids))
+			for _, id := range ids {
+				original := facts[id].Original
+				originals = append(originals, original)
+				switch {
+				case original == nil:
+					want.MissingOriginalCount++
+				case original.Size < 0:
+					want.FileCount, want.UnknownSizeFileCount = want.FileCount+1, want.UnknownSizeFileCount+1
+				default:
+					want.FileCount, want.TotalBytes = want.FileCount+1, want.TotalBytes+original.Size
+				}
+			}
+			for _, target := range []uint32{1, 2} {
+				reached, err := lib.CountReachedContent(ctx, originals, target)
+				require.NoError(t, err)
+				want.SkippedTargetReachedCount = &reached
+				got, err := lib.InspectSelection(ctx, &entity.SelectionInspection{Selections: roots, TargetMediaCount: &target})
+				require.NoError(t, err)
+				require.True(t, proto.Equal(want, got), "want %v\ngot  %v", want, got)
+			}
+		})
+	}
 }
 
 func TestRestoreEstimateUsesHealthAndReportsIgnoredOutputs(t *testing.T) {
