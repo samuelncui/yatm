@@ -1,11 +1,14 @@
 package scan
 
 import (
+	"bytes"
 	"context"
 	"slices"
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/library"
+	"github.com/samuelncui/yatm/internal/resource"
+	"gorm.io/gorm"
 )
 
 // unpublishedFindings are the per-file read failures of original files. Publication skips such a
@@ -95,14 +98,22 @@ func (r *locationStage) recordPublished(ctx context.Context, sourceID int64) fun
 			paths = append(paths, original.Path)
 			byPath[original.Path] = original
 		}
-		var rows []*Entry
-		if err := r.db.WithContext(ctx).Where("location_id = ? AND path IN ?", sourceID, paths).Find(&rows).Error; err != nil {
+		var rows, resigned []*Entry
+		if err := r.db.WithContext(ctx).Select("id", "path", "observed_signature").Where("location_id = ? AND path IN ?", sourceID, paths).Find(&rows).Error; err != nil {
 			return err
 		}
 		for _, row := range rows {
 			original := byPath[row.Path]
-			row.MatchedFileID, row.ObservedSignature, row.Published = original.FileID, original.Signature, true
+			row.MatchedFileID, row.Published = original.FileID, true
+			if !bytes.Equal(row.ObservedSignature, original.Signature) {
+				row.ObservedSignature, resigned = original.Signature, append(resigned, row)
+			}
 		}
-		return r.saveEntries(ctx, rows)
+		return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := resource.UpdateRows(tx, resigned, "id", "observed_signature"); err != nil {
+				return err
+			}
+			return resource.UpdateRows(tx, rows, "id", "matched_file_id", "published")
+		})
 	}
 }

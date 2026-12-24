@@ -559,7 +559,7 @@ func (s *contentStream) recordReadError(ctx context.Context, row *Entry, cause e
 	if err := s.runner.recordFileFailure(row, cause); err != nil {
 		return err
 	}
-	if err := s.runner.db.WithContext(ctx).Save(row).Error; err != nil {
+	if err := s.runner.saveEntries(ctx, []*Entry{row}, failedReadColumns...); err != nil {
 		return err
 	}
 	s.lock.Lock()
@@ -623,7 +623,7 @@ func (s *contentStream) writeBatch(ctx context.Context, batch []contentWrite) er
 	if len(rows) == 0 {
 		return failure
 	}
-	if err := s.runner.saveEntries(ctx, rows); err != nil {
+	if err := s.runner.saveEntries(ctx, rows, readColumns...); err != nil {
 		if failure == nil {
 			return err
 		}

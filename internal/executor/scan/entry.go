@@ -2,24 +2,28 @@ package scan
 
 import (
 	"context"
+	"slices"
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor/observation"
 	"github.com/samuelncui/yatm/internal/library"
+	"github.com/samuelncui/yatm/internal/resource"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 const batchSize = 256
 
-// saveEntries bounds SQL parameters independently of the engine's delivery batch size.
-func (r *runner) saveEntries(ctx context.Context, rows []*Entry) error {
-	if len(rows) == 0 {
-		return nil
-	}
-	return r.db.WithContext(ctx).
-		Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).
-		CreateInBatches(rows, batchSize).Error
+// readColumns is what a content read fills and failedReadColumns what one that failed also records. Each
+// save names its own columns, so that it neither returns another writer's column to what was loaded nor
+// rewrites the indexes of unchanged ones.
+var (
+	readColumns       = []string{"observed_signature", "observed_size", "observed_unread", "observed_detail"}
+	failedReadColumns = append(slices.Clip(readColumns), "matched_finding")
+)
+
+// saveEntries writes the named columns of stored entries.
+func (r *runner) saveEntries(ctx context.Context, rows []*Entry, columns ...string) error {
+	return resource.UpdateRows(r.db.WithContext(ctx), rows, "id", columns...)
 }
 
 // Entry is the single durable manifest for inventory, original, preview and check work. Its columns

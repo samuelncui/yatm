@@ -265,7 +265,7 @@ func TestScanPartialPreparationAndCheckpointUseBoundedPathReads(t *testing.T) {
 	require.Zero(t, readRows.Load(), "settled exact paths never enumerate unrelated relocation candidates")
 	require.NoError(t, local.recordPublished(context.Background(), f.locations[0].ID)([]*library.FileLocation{published["selected/file-00000000"]}))
 	require.Zero(t, readRows.Load())
-	require.Equal(t, 1, writes.createCount())
+	require.Equal(t, 1, writes.saveCount())
 }
 
 func TestScanSavedAllOverlapAndTrashKeepSelectionSemantics(t *testing.T) {

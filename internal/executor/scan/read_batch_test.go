@@ -79,7 +79,7 @@ func flushSettings(readBatch, writeBufferMax, intervalMS int) *entity.JobExecuti
 type statementRecorder struct {
 	lock    sync.Mutex
 	queries []string
-	creates []string
+	saves   []string
 }
 
 func (s *statementRecorder) record(target *[]string, sql string) {
@@ -88,17 +88,17 @@ func (s *statementRecorder) record(target *[]string, sql string) {
 	*target = append(*target, sql)
 }
 
-// createCount and create read the recorded statements from outside the flush goroutine.
-func (s *statementRecorder) createCount() int {
+// saveCount and save read the recorded statements from outside the flush goroutine.
+func (s *statementRecorder) saveCount() int {
 	s.lock.Lock()
 	defer s.lock.Unlock()
-	return len(s.creates)
+	return len(s.saves)
 }
 
-func (s *statementRecorder) create(index int) string {
+func (s *statementRecorder) save(index int) string {
 	s.lock.Lock()
 	defer s.lock.Unlock()
-	return s.creates[index]
+	return s.saves[index]
 }
 
 func (s *statementRecorder) queryCount() int {
@@ -120,6 +120,13 @@ func (s *statementRecorder) lookupCount() int {
 	return count
 }
 
+// savesReadResults reports whether tx saves what the read of a batch of entries gave.
+func savesReadResults(tx *gorm.DB) bool {
+	columns, _ := tx.Statement.Dest.(map[string]any)
+	_, batch := tx.Statement.Clauses["FROM"]
+	return batch && columns["observed_unread"] != nil
+}
+
 func recordStatements(t *testing.T, db *gorm.DB) *statementRecorder {
 	t.Helper()
 	recorder := new(statementRecorder)
@@ -128,9 +135,9 @@ func recordStatements(t *testing.T, db *gorm.DB) *statementRecorder {
 			recorder.record(&recorder.queries, tx.Statement.SQL.String())
 		}
 	}))
-	require.NoError(t, db.Callback().Create().After("gorm:create").Register("test:record-create", func(tx *gorm.DB) {
+	require.NoError(t, db.Callback().Update().After("gorm:update").Register("test:record-save", func(tx *gorm.DB) {
 		if tx.Statement.Table == "entries" {
-			recorder.record(&recorder.creates, tx.Statement.SQL.String())
+			recorder.record(&recorder.saves, tx.Statement.SQL.String())
 		}
 	}))
 	return recorder
@@ -234,9 +241,9 @@ func TestContentFlushPersistsBatchedStatements(t *testing.T) {
 	require.NoError(t, r.readContent(ctx, config, &Scope{LocationID: 1}, locationSource(config), nil))
 
 	// The shared writer persists one statement per batch, and one batch carries at most two rows.
-	require.GreaterOrEqual(t, recorder.createCount(), (len(entries)+1)/2, "results are batched")
-	require.LessOrEqual(t, recorder.createCount(), len(entries))
-	require.LessOrEqual(t, strings.Count(recorder.create(0), "),(")+1, 2, "one statement carries one batch")
+	require.GreaterOrEqual(t, recorder.saveCount(), (len(entries)+1)/2, "results are batched")
+	require.LessOrEqual(t, recorder.saveCount(), len(entries))
+	require.LessOrEqual(t, strings.Count(recorder.save(0), "),(")+1, 2, "one statement carries one batch")
 	require.NotZero(t, recorder.queryCount(), "the manifest is paged")
 	require.Zero(t, recorder.lookupCount(), "a content result is never looked up by id")
 
@@ -284,11 +291,11 @@ func TestContentResultsFollowTheTransferFlushInterval(t *testing.T) {
 	require.NoError(t, engine.Submit(boundItem(entry)))
 
 	// The run is still open: only the interval can deliver this result.
-	require.Eventually(t, func() bool { return recorder.createCount() == 1 }, 5*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return recorder.saveCount() == 1 }, 5*time.Second, 5*time.Millisecond)
 	require.NoError(t, engine.Close())
 	require.NoError(t, engine.Wait())
 	require.NoError(t, stream.writer.Close())
-	require.Equal(t, 1, recorder.createCount(), "the closed run flushed nothing twice")
+	require.Equal(t, 1, recorder.saveCount(), "the closed run flushed nothing twice")
 }
 
 func TestContentCallbackOnlyEnqueuesAcceptedResults(t *testing.T) {
@@ -306,7 +313,7 @@ func TestContentCallbackOnlyEnqueuesAcceptedResults(t *testing.T) {
 	// Hold the one statement the writer wants to issue, so the callback's own I/O is observable.
 	released := make(chan struct{})
 	started := make(chan struct{}, 1)
-	require.NoError(t, r.db.Callback().Create().Before("gorm:create").Register("test:block-entry-write", func(tx *gorm.DB) {
+	require.NoError(t, r.db.Callback().Update().Before("gorm:update").Register("test:block-entry-write", func(tx *gorm.DB) {
 		if tx.Statement.Table != "entries" {
 			return
 		}
@@ -320,11 +327,11 @@ func TestContentCallbackOnlyEnqueuesAcceptedResults(t *testing.T) {
 	}
 	require.NoError(t, stream.onResults(results))
 	<-started
-	require.Zero(t, recorder.createCount(), "the callback returned while its batch was still unwritten")
+	require.Zero(t, recorder.saveCount(), "the callback returned while its batch was still unwritten")
 	close(released)
 
 	require.NoError(t, stream.writer.Close(), "the drain persists everything the callback accepted")
-	require.LessOrEqual(t, recorder.createCount(), len(entries), "no batch exceeds the results one callback accepted")
+	require.LessOrEqual(t, recorder.saveCount(), len(entries), "no batch exceeds the results one callback accepted")
 	var stored []*Entry
 	require.NoError(t, r.db.Order("id").Find(&stored).Error)
 	require.Len(t, stored, len(entries))
@@ -512,16 +519,9 @@ func TestContentCancellationAccountsForEveryAcceptedItem(t *testing.T) {
 	// Stop the feed as soon as the first content results are ready to be written, which is
 	// after the engine accepted them and while later items are still in flight.
 	var once sync.Once
-	require.NoError(t, r.db.Callback().Create().Before("gorm:create").Register("test:cancel-on-first-flush", func(tx *gorm.DB) {
-		rows, ok := tx.Statement.Dest.(*[]*Entry)
-		if !ok || tx.Statement.Table != "entries" {
-			return
-		}
-		for _, row := range *rows {
-			if !row.ObservedUnread {
-				once.Do(cancel)
-				return
-			}
+	require.NoError(t, r.db.Callback().Update().Before("gorm:update").Register("test:cancel-on-first-flush", func(tx *gorm.DB) {
+		if savesReadResults(tx) {
+			once.Do(cancel)
 		}
 	}))
 

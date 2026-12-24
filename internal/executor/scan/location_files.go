@@ -277,7 +277,7 @@ func (s *locationStage) recordAbsent(ctx context.Context, scope *Scope, rows []*
 		entries = append(entries, &Entry{LocationID: s.source.ID, Path: row.Path,
 			MatchedChange: entity.ScanChange_SCAN_CHANGE_REMOVED, MatchedDetail: &entity.ScanMatchedDetail{Prior: row.Observation()}})
 	}
-	if err := s.saveEntries(ctx, entries); err != nil {
+	if err := s.db.WithContext(ctx).CreateInBatches(entries, batchSize).Error; err != nil {
 		return err
 	}
 	s.advanceResults(addedResults(entries))

@@ -24,7 +24,7 @@ func TestScanPagedReadsDoNotSort(t *testing.T) {
 	for i := range rows {
 		rows[i] = &Entry{ID: int64(i + 1), LocationID: 1, Path: fmt.Sprintf("file-%d", i), ObservedUnread: true, ObservedOrder: []byte{byte(9 - i)}}
 	}
-	require.NoError(t, r.saveEntries(ctx, rows))
+	require.NoError(t, db.Create(rows).Error)
 	next := func(stream *contentStream) []int64 {
 		page, err := stream.loadPage(ctx, 2)
 		require.NoError(t, err)

@@ -190,8 +190,8 @@ func TestScanReadFailureStopsPreviewBeforeTheComparison(t *testing.T) {
 	// waits before it opens its transaction: the Job database has one connection, and Preview
 	// needs it to find the file it starts with.
 	saveFailed := errors.New("saving read results failed")
-	require.NoError(t, r.db.Callback().Create().Before("gorm:begin_transaction").Register("test:fail-read-save", func(tx *gorm.DB) {
-		if _, upsert := tx.Statement.Clauses["ON CONFLICT"]; !upsert {
+	require.NoError(t, r.db.Callback().Update().Before("gorm:begin_transaction").Register("test:fail-read-save", func(tx *gorm.DB) {
+		if !savesReadResults(tx) {
 			return
 		}
 		select {
