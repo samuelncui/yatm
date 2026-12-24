@@ -121,10 +121,12 @@ func TestImportedFilesReuseExplicitDirectoryKinds(t *testing.T) {
 	// Each admitted File is independent, but its logical ancestor directories are reused.
 	ctx := context.Background()
 	db, lib := newTestLibrary(t)
-	first, err := createImportedFile(db, "Unforged/Documents/first.txt")
+	files, err := newFileImport(db).files([]string{"Unforged/Documents/first.txt"})
 	require.NoError(t, err)
-	second, err := createImportedFile(db, "Unforged/Documents/second.txt")
+	first := files["Unforged/Documents/first.txt"]
+	files, err = newFileImport(db).files([]string{"Unforged/Documents/second.txt"})
 	require.NoError(t, err)
+	second := files["Unforged/Documents/second.txt"]
 	require.NotEqual(t, first.ID, second.ID)
 	require.Equal(t, first.ParentID, second.ParentID)
 	require.Equal(t, entity.FileKind_FILE_KIND_REGULAR, first.Kind)

@@ -33,14 +33,14 @@ func admitObservation(tx *gorm.DB, location *Location, p *ObservedEntry) (*FileL
 	if err != nil {
 		return nil, err
 	}
-	if err := facts.prepare(tx, rows); err != nil {
+	if err := facts.prepare(tx, location, rows); err != nil {
 		return nil, err
 	}
 	original, err := facts.admit(tx, location, p)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := originalTable.removeEmpty(tx, facts.vacated); err != nil {
+	if err := facts.settle(tx); err != nil {
 		return nil, err
 	}
 	if err := reconcileCoveredVersions(tx, tx.Where("file_id = ?", original.FileID)); err != nil {
@@ -55,12 +55,17 @@ func replaceTrackingKeys(tx *gorm.DB, fileID int64, keys []*FileTrackingKey) err
 	if err := tx.Where("file_id = ?", fileID).Delete(&FileTrackingKey{}).Error; err != nil {
 		return err
 	}
-	for _, key := range keys {
-		stored := *key
-		stored.FileID = fileID
-		if err := tx.Create(&stored).Error; err != nil {
-			return err
-		}
+	if len(keys) == 0 {
+		return nil
 	}
-	return nil
+	return tx.Create(trackingKeysOf(fileID, keys)).Error
+}
+
+// trackingKeysOf returns keys as the evidence of the File.
+func trackingKeysOf(fileID int64, keys []*FileTrackingKey) []*FileTrackingKey {
+	stored := make([]*FileTrackingKey, 0, len(keys))
+	for _, key := range keys {
+		stored = append(stored, &FileTrackingKey{FileID: fileID, Kind: key.Kind, Scope: key.Scope, KeyValue: key.KeyValue})
+	}
+	return stored
 }

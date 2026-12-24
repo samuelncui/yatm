@@ -275,7 +275,7 @@ func TestRepeatedImportsLogNoRejectedName(t *testing.T) {
 	admit := func() {
 		_, err := lib.ImportArchivePositionSelection(ctx, []int64{ids["dir/report.txt"]}, nil)
 		require.NoError(t, err)
-		_, err = createImportedFile(db, "Unforged/Documents/first.txt")
+		_, err = newFileImport(db).files([]string{"Unforged/Documents/first.txt"})
 		require.NoError(t, err)
 	}
 	admit()

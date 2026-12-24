@@ -37,16 +37,16 @@ type FileLocation struct {
 var originalTable = &treeTable{name: "file_locations", owner: "location_id", create: createOriginalDirectories}
 
 func createOriginalDirectories(tx *gorm.DB, locationID int64, directories []*treeRow) error {
-	// Originals are recorded one row at a time, so their directories are too. SQLite keeps what a statement may
-	// have to undo in memory; one with many rows makes it use a file instead, for every later statement of the
-	// transaction as well.
+	originals := make([]*FileLocation, 0, len(directories))
 	for _, directory := range directories {
-		original := &FileLocation{LocationID: locationID, ParentID: directory.ParentID, Name: directory.Name,
-			Path: directory.Path, IsDir: true, Mode: directoryMode}
-		if err := tx.Session(&gorm.Session{}).Create(original).Error; err != nil {
-			return err
-		}
-		directory.ID = original.ID
+		originals = append(originals, &FileLocation{LocationID: locationID, ParentID: directory.ParentID, Name: directory.Name,
+			Path: directory.Path, IsDir: true, Mode: directoryMode})
+	}
+	if err := tx.CreateInBatches(originals, positionBatchSize).Error; err != nil {
+		return err
+	}
+	for index, original := range originals {
+		directories[index].ID = original.ID
 	}
 	return nil
 }

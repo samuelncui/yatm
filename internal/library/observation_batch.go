@@ -17,8 +17,8 @@ import (
 const publicationBatch = 1000
 
 // observationBatch holds the facts the unchanged decision needs for one batch: the originals at
-// its observed paths and their retained evidence, with the Location directories admitting it has
-// resolved. It belongs to one attempt of the batch's transaction.
+// its observed paths and their retained evidence, with what admitting it has resolved and still has to
+// insert. It belongs to one attempt of the batch's transaction.
 type observationBatch struct {
 	tree     *pathTree
 	paths    map[string]*FileLocation
@@ -27,6 +27,11 @@ type observationBatch struct {
 	// they left.
 	moving  map[int64]*FileLocation
 	vacated []int64
+	// imported are the Files of the observations that match none, by path. created and evidence are the
+	// originals and the tracking evidence that settle inserts.
+	imported map[string]*File
+	created  []*FileLocation
+	evidence []*FileTrackingKey
 }
 
 func readObservationBatch(tx *gorm.DB, locationID int64, rows []*ObservedEntry) (*observationBatch, error) {
@@ -59,21 +64,35 @@ func (b *observationBatch) matches(p *ObservedEntry) bool {
 	return previous != nil && MatchesOriginalObservation(previous, p, b.tracking[previous.FileID])
 }
 
-// prepare creates the directories of the observations that admit will write and reads the originals that it
-// will move.
-func (b *observationBatch) prepare(tx *gorm.DB, rows []*ObservedEntry) error {
-	var paths []string
+// prepare creates the directories of the observations that admit will write and the Files of those that match
+// none, and reads the originals that it will move.
+func (b *observationBatch) prepare(tx *gorm.DB, location *Location, rows []*ObservedEntry) error {
+	var paths, added []string
 	var ids []int64
+	imports := newFileImport(tx)
 	for _, p := range rows {
+		// A File of this batch has no original yet when another observation looks for one to attach to.
+		if p.FileID != 0 {
+			imports.given[p.FileID] = true
+		}
 		if b.matches(p) {
 			continue
 		}
 		paths = append(paths, p.Path)
-		if p.FileID != 0 && b.paths[p.Path] == nil {
-			ids = append(ids, p.FileID)
+		if b.paths[p.Path] != nil {
+			continue
 		}
+		if p.FileID != 0 {
+			ids = append(ids, p.FileID)
+			continue
+		}
+		added = append(added, "Unforged/"+location.Name+"/"+p.Path)
 	}
 	if err := b.tree.ensure(paths); err != nil {
+		return err
+	}
+	var err error
+	if b.imported, err = imports.files(added); err != nil {
 		return err
 	}
 	for batch := range slices.Chunk(ids, batchSize) {
@@ -105,7 +124,7 @@ func (l *Library) publishObservationBatch(ctx context.Context, locationID int64,
 		if err != nil {
 			return err
 		}
-		if err := facts.prepare(tx, rows); err != nil {
+		if err := facts.prepare(tx, &location, rows); err != nil {
 			return err
 		}
 		var admitted, covered []int64
@@ -125,6 +144,10 @@ func (l *Library) publishObservationBatch(ctx context.Context, locationID int64,
 			results = append(results, original)
 			admitted = append(admitted, original.FileID)
 		}
+		if err := facts.settle(tx); err != nil {
+			return err
+		}
+
 		// Only published originals can gain coverage from this observation batch. Naming their Files too keeps
 		// PostgreSQL from reading every File while a first Scan fills the table faster than its statistics.
 		if covered = append(covered, admitted...); len(covered) != 0 {
@@ -135,9 +158,6 @@ func (l *Library) publishObservationBatch(ctx context.Context, locationID int64,
 		if len(admitted) == 0 {
 			return nil
 		}
-		if _, err := originalTable.removeEmpty(tx, facts.vacated); err != nil {
-			return err
-		}
 		return tx.Save(&location).Error
 	})
 	if err != nil {
@@ -146,9 +166,34 @@ func (l *Library) publishObservationBatch(ctx context.Context, locationID int64,
 	return &location, results, nil
 }
 
-// admit records one observation without changing it. The caller's matching chose the File: a File
-// it matched elsewhere in this Location moves its one original here, because matching assigns only
-// paths no other original holds.
+// insertOriginals inserts new originals and the tracking evidence of Files that have none.
+func insertOriginals(tx *gorm.DB, originals []*FileLocation, evidence []*FileTrackingKey) error {
+	if len(originals) != 0 {
+		if err := tx.CreateInBatches(originals, positionBatchSize).Error; err != nil {
+			return fmt.Errorf("create originals failed, %w", err)
+		}
+	}
+	if len(evidence) != 0 {
+		if err := tx.CreateInBatches(evidence, positionBatchSize).Error; err != nil {
+			return fmt.Errorf("create tracking evidence failed, %w", err)
+		}
+	}
+	return nil
+}
+
+// settle inserts the originals and evidence that admit collected and removes the directories that moved
+// originals left empty.
+func (b *observationBatch) settle(tx *gorm.DB) error {
+	if err := insertOriginals(tx, b.created, b.evidence); err != nil {
+		return err
+	}
+	_, err := originalTable.removeEmpty(tx, b.vacated)
+	return err
+}
+
+// admit records one observation without changing it; settle completes the batch. The caller's matching
+// chose the File: a File it matched elsewhere in this Location moves its one original here, because
+// matching assigns only paths no other original holds.
 func (b *observationBatch) admit(tx *gorm.DB, location *Location, p *ObservedEntry) (*FileLocation, error) {
 	if !fs.FileMode(p.Mode).IsRegular() || p.Size < 0 {
 		return nil, fmt.Errorf("invalid file observation")
@@ -167,12 +212,11 @@ func (b *observationBatch) admit(tx *gorm.DB, location *Location, p *ObservedEnt
 	if previous.FileID != 0 && previous.FileID != fileID {
 		return nil, ErrLocationConflict
 	}
-	if fileID == 0 {
-		file, err := createImportedFile(tx, "Unforged/"+location.Name+"/"+p.Path)
-		if err != nil {
-			return nil, err
-		}
-		fileID = file.ID
+	// A File the observation gets here has no original and no tracking evidence: a new one, or one at its
+	// path that nothing binds. Both are then only inserted.
+	added := fileID == 0
+	if added {
+		fileID = b.imported["Unforged/"+location.Name+"/"+p.Path].ID
 	}
 
 	// Missing or differently scoped evidence retains content; contradictory native evidence invalidates it.
@@ -191,7 +235,9 @@ func (b *observationBatch) admit(tx *gorm.DB, location *Location, p *ObservedEnt
 		return nil, err
 	}
 	if p.TrackingKeys != nil && (previous.FileID != fileID || !SameTrackingKeys(b.tracking[fileID], p.TrackingKeys)) {
-		if err := replaceTrackingKeys(tx, fileID, p.TrackingKeys); err != nil {
+		if added {
+			b.evidence = append(b.evidence, trackingKeysOf(fileID, p.TrackingKeys)...)
+		} else if err := replaceTrackingKeys(tx, fileID, p.TrackingKeys); err != nil {
 			return nil, err
 		}
 		b.tracking[fileID] = p.TrackingKeys
@@ -201,7 +247,7 @@ func (b *observationBatch) admit(tx *gorm.DB, location *Location, p *ObservedEnt
 }
 
 // write records original: over previous, the same File's original at the same path, over the File's original at
-// another path, or as a new row.
+// another path, or as a new row, which settle inserts with the others of the batch.
 func (b *observationBatch) write(tx *gorm.DB, original, previous *FileLocation) error {
 	if previous.FileID == original.FileID {
 		// A newer observation of the same original writes only the facts that changed, leaving its place and
@@ -215,7 +261,8 @@ func (b *observationBatch) write(tx *gorm.DB, original, previous *FileLocation) 
 	}
 	moving := b.moving[original.FileID]
 	if moving == nil {
-		return tx.Create(original).Error
+		b.created = append(b.created, original)
+		return nil
 	}
 
 	// Matching never offers the original of another Location, whose directories this transaction must not touch.

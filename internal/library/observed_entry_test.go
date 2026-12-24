@@ -95,3 +95,64 @@ func TestArchiveRawInputAttachesToAnUnboundFileAtItsPath(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, numbered.ID, later.ID)
 }
+
+func TestPublicationGivesEachObservationOfABatchItsOwnFile(t *testing.T) {
+	// The names of a batch are looked up together, while none of its originals is recorded yet. Another entry holds
+	// the first name, whose next numbered name is that of the second observation, and the third observation has
+	// matched the File that stands at the path of the fourth.
+	ctx := context.Background()
+	db, lib := newTestLibrary(t)
+	location := locationTestSource(t, lib)
+	standing, err := newFileImport(db).files([]string{"Unforged/Everyday/a.txt", "Unforged/Everyday/matched.txt"})
+	require.NoError(t, err)
+	require.NoError(t, db.Create(&FileTrackingKey{FileID: standing["Unforged/Everyday/a.txt"].ID, Kind: TrackingNative, Scope: "filesystem", KeyValue: []byte("elsewhere")}).Error)
+	entries := []*ObservedEntry{observedTestEntry("a.1.txt", "1"), observedTestEntry("a.txt", "2"), observedTestEntry("elsewhere.txt", "3"), observedTestEntry("matched.txt", "4")}
+	entries[2].FileID = standing["Unforged/Everyday/matched.txt"].ID
+
+	originals, err := lib.AdmitObservations(ctx, location.ID, entries)
+	require.NoError(t, err)
+	names := make(map[string]int64, len(originals))
+	for index, original := range originals {
+		require.Equal(t, entries[index].Path, original.Path)
+		file, err := lib.GetFile(ctx, original.FileID)
+		require.NoError(t, err)
+		names[file.Name] = file.ID
+	}
+	require.Len(t, names, 4)
+	require.Equal(t, entries[2].FileID, names["matched.txt"])
+	for index, name := range []string{"a.1.txt", "a.2.txt", "matched.txt", "matched.1.txt"} {
+		require.Equal(t, names[name], originals[index].FileID, name)
+	}
+}
+
+func TestPublicationResolvesSharedDirectoriesInEachAttempt(t *testing.T) {
+	// New files share directories they do not have yet, and the first attempt of their batch deadlocks
+	// after creating some of them.
+	ctx := context.Background()
+	db, lib := newTestLibrary(t)
+	location := locationTestSource(t, lib)
+	entries := []*ObservedEntry{observedTestEntry("a/b/first", "1"), observedTestEntry("a/b/second", "2"), observedTestEntry("a/third", "3")}
+	for index, entry := range entries {
+		entry.TrackingKeys = []*FileTrackingKey{{Kind: TrackingNative, Scope: "filesystem", KeyValue: []byte{byte(index)}}}
+	}
+	attempts := deadlockOnce(t, db, "file_tracking_keys")
+
+	originals, err := lib.AdmitObservations(ctx, location.ID, entries)
+	require.NoError(t, err)
+	require.Len(t, *attempts, 2, "the failed statement and its repeat")
+
+	// Each File sits in the one directory of its path, with its original and its evidence.
+	paths := []string{"Unforged/Everyday/a/b/first", "Unforged/Everyday/a/b/second", "Unforged/Everyday/a/third"}
+	for index, original := range originals {
+		file, err := lib.GetByPath(ctx, Root.ID, paths[index])
+		require.NoError(t, err)
+		require.NotNil(t, file, paths[index])
+		require.Equal(t, file.ID, original.FileID)
+	}
+	keys, err := lib.ReadFileTrackingKeys(ctx, []int64{originals[0].FileID, originals[1].FileID, originals[2].FileID})
+	require.NoError(t, err)
+	require.Len(t, keys, 3)
+	var directories int64
+	require.NoError(t, db.Model(&fileRow{}).Where("kind = ?", entity.FileKind_FILE_KIND_DIRECTORY).Count(&directories).Error)
+	require.EqualValues(t, 4, directories)
+}

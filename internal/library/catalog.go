@@ -590,5 +590,10 @@ func (l *Library) CreateArchiveFile(ctx context.Context, targetPath string) (*Fi
 	}
 	// Independent Jobs allocate names concurrently; the naming attaches to a File without an original
 	// at the path, joins a directory, or numbers past any other entry another Job or admission left.
-	return createImportedFile(l.db.WithContext(ctx), path.Join("Unforged", "Archive", targetPath))
+	target := path.Join("Unforged", "Archive", targetPath)
+	files, err := newFileImport(l.db.WithContext(ctx)).files([]string{target})
+	if err != nil {
+		return nil, err
+	}
+	return files[target], nil
 }

@@ -121,7 +121,7 @@ func trashFiles(ctx context.Context, lib *Library, ids ...int64) error {
 
 // deadlockOnce makes the first insert into table fail like a PostgreSQL deadlock after it ran, so the
 // enclosing write transaction rolls back and runs again. It returns the IDs each insert's rows
-// carried before the statement, one slice per statement.
+// carried before the statement, one slice per statement; a table without an ID column records none.
 func deadlockOnce(t *testing.T, db *gorm.DB, table string) *[][]int64 {
 	t.Helper()
 	var seen [][]int64
@@ -134,10 +134,12 @@ func deadlockOnce(t *testing.T, db *gorm.DB, table string) *[][]int64 {
 		value := reflect.Indirect(tx.Statement.ReflectValue)
 		if value.Kind() == reflect.Slice {
 			for index := range value.Len() {
-				ids = append(ids, reflect.Indirect(value.Index(index)).FieldByName("ID").Int())
+				if id := reflect.Indirect(value.Index(index)).FieldByName("ID"); id.IsValid() {
+					ids = append(ids, id.Int())
+				}
 			}
-		} else {
-			ids = append(ids, value.FieldByName("ID").Int())
+		} else if id := value.FieldByName("ID"); id.IsValid() {
+			ids = append(ids, id.Int())
 		}
 		seen = append(seen, ids)
 	}))
