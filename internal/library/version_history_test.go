@@ -230,7 +230,7 @@ func TestVersionHistoryRestoreKeepsSourceDates(t *testing.T) {
 	ctx := context.Background()
 	db, lib, _, _, publication := restorePublicationFixture(t)
 	publication.Reconnect = false
-	result, err := lib.PublishRestore(ctx, publication)
+	result, err := publishOne(ctx, lib, publication)
 	require.NoError(t, err)
 	version, err := lib.LatestFileVersion(ctx, result.ResultFileID)
 	require.NoError(t, err)

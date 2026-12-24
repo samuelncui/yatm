@@ -76,6 +76,8 @@ type copyItems struct {
 	mediaID int64
 	session media.ReadSession
 	batch   int
+	// outputs is the destination as it was checked for the current page.
+	outputs *executor.RestoreOutputs
 
 	cursorOrder []byte
 	cursorPath  string
@@ -336,7 +338,7 @@ func (s *copyItems) pendingCopies(ctx context.Context) iter.Seq2[*copyCandidate,
 			if len(page) == 0 {
 				return
 			}
-			copies, err := s.runner.copyCandidates(ctx, page)
+			copies, err := s.pageCandidates(ctx, page)
 			if err != nil {
 				yield(nil, err)
 				return
@@ -385,7 +387,7 @@ func (s *copyItems) nextCandidates(ctx context.Context, limit int) ([]*copyCandi
 		if err != nil {
 			return nil, err
 		}
-		return s.runner.copyCandidates(ctx, copies)
+		return s.pageCandidates(ctx, copies)
 	}
 
 	// Consume fixed ranks even when a prior result made an indexed candidate no longer pending.
@@ -419,9 +421,22 @@ func (s *copyItems) nextCandidates(ctx context.Context, limit int) ([]*copyCandi
 				ordered = append(ordered, copy)
 			}
 		}
-		return s.runner.copyCandidates(ctx, ordered)
+		return s.pageCandidates(ctx, ordered)
 	}
 	return nil, nil
+}
+
+// pageCandidates joins a page of candidates with their Files and checks the destination again for them.
+func (s *copyItems) pageCandidates(ctx context.Context, copies []*Copy) ([]*copyCandidate, error) {
+	if len(copies) == 0 {
+		return nil, nil
+	}
+	outputs, err := s.runner.exe.OpenRestoreOutputs(ctx, s.runner.destination)
+	if err != nil {
+		return nil, err
+	}
+	s.outputs = outputs
+	return s.runner.copyCandidates(ctx, copies)
 }
 
 func (s *copyItems) advance(copy *copyCandidate) {
@@ -434,21 +449,18 @@ func (s *copyItems) advance(copy *copyCandidate) {
 // it before assigning ranks; ordinary paging calls it during resolution. Each checks only once.
 func (s *copyItems) reuseOutput(ctx context.Context, copy *copyCandidate) (bool, error) {
 	// A ready output retains its owning Media finalization obligation.
-	var output File
-	if err := s.runner.db.WithContext(ctx).Where("item_id = ?", copy.ItemID).Limit(1).Find(&output).Error; err != nil {
-		return false, err
-	}
+	output := copy.file
 	if output.staged() {
 		if output.OutputReadMediaID != s.mediaID {
 			return false, fmt.Errorf("pending Restore output requires finalization of Media %d", output.OutputReadMediaID)
 		}
 		// Bytes this Job staged keep the metadata it applied; only a changed output is read again.
-		unchanged, err := s.runner.outputUnchanged(ctx, copy, &output)
+		unchanged, err := outputUnchanged(s.outputs, copy, output)
 		if err != nil {
 			return false, err
 		}
 		if !unchanged {
-			matched, _, err := s.runner.outputMatches(ctx, output.Path, output.ResultDetail.GetActualSignature(), output.ResultDetail.GetActualSize())
+			matched, _, err := s.runner.outputMatches(ctx, s.outputs, output.Path, output.ResultDetail.GetActualSignature(), output.ResultDetail.GetActualSize())
 			if err != nil {
 				return false, err
 			}
@@ -460,7 +472,7 @@ func (s *copyItems) reuseOutput(ctx context.Context, copy *copyCandidate) (bool,
 	}
 
 	// Reuse only verified native outputs without reading Media again.
-	matched, exists, err := s.runner.outputMatches(ctx, copy.TargetPath, copy.Signature, copy.Size)
+	matched, exists, err := s.runner.outputMatches(ctx, s.outputs, copy.TargetPath, copy.Signature, copy.Size)
 	if err != nil {
 		return false, err
 	}
@@ -504,7 +516,7 @@ func (s *copyItems) resolve(ctx context.Context, copy *copyCandidate) (transfer.
 		return nil, &restoreItemError{fmt.Errorf("resolve Restore Media source failed, path=%q, %w", copy.MediaPath, err)}
 	}
 	// Create and record the output before the engine enters its transfer lifecycle.
-	if err := s.runner.claimOutput(ctx, copy); err != nil {
+	if err := s.runner.claimOutput(ctx, s.outputs, copy); err != nil {
 		return nil, err
 	}
 	if err := s.runner.beginOutput(ctx, copy); err != nil {

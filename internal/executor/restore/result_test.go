@@ -125,9 +125,12 @@ func TestRestoreJobCheckpointFailureRequiresExplicitHandling(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, original)
 	// A failed Job checkpoint is reported, never repaired from a permanent receipt.
-	require.ErrorContains(t, runner.completeOutput(ctx, candidate, candidate.Signature, candidate.Size, false), "already linked")
 	var output File
 	require.NoError(t, runner.db.First(&output, copy.ItemID).Error)
+	refused, err := runner.completeOutputs(ctx, []*finishedOutput{{copy: candidate, signature: candidate.Signature, size: candidate.Size}})
+	require.NoError(t, err)
+	require.Len(t, refused, 1)
+	require.ErrorContains(t, refused[0], "already linked")
 	require.False(t, output.ResultCompleted)
 	require.FileExists(t, runner.restoreTarget(candidate.TargetPath))
 
@@ -274,7 +277,7 @@ func TestRestoreMaintainedSummaryMatchesManifestAggregation(t *testing.T) {
 	require.EqualValues(t, 1, requireSummary(runner, 1).DamagedFiles)
 
 	// A repeated checkpoint replaces the completed item's earlier output facts.
-	require.NoError(t, runner.checkpointResult(ctx, candidate(versions[0]), &library.RestoreResult{Outcome: library.RestoreDamaged}))
+	require.NoError(t, runner.checkpointResults(ctx, []*finishedOutput{{copy: candidate(versions[0]), result: &library.RestoreResult{Outcome: library.RestoreDamaged}}}))
 	require.EqualValues(t, 2, requireSummary(runner, 1).DamagedFiles)
 
 	// A reopened idle runner counts its unchanging manifest once.

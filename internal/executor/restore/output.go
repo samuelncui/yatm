@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/executor"
 )
 
 // outputTaken reports whether another selected version or a Library original owns the output path.
@@ -73,13 +74,10 @@ func (a *jobRestoreRunner) chooseOutput(
 // claimOutput creates the item's output exclusively before the engine replaces it with transferred bytes.
 // The filesystem reports any existing entry, including a case- or normalization-equivalent name,
 // as EEXIST; the next conflict name is then tried. A path this Job already claimed is kept.
-func (a *jobRestoreRunner) claimOutput(ctx context.Context, copy *copyCandidate) error {
-	var output File
-	if err := a.db.WithContext(ctx).First(&output, "item_id = ?", copy.ItemID).Error; err != nil {
-		return err
-	}
+func (a *jobRestoreRunner) claimOutput(ctx context.Context, outputs *executor.RestoreOutputs, copy *copyCandidate) error {
+	output := copy.file
 	if output.OutputReadMediaID != 0 {
-		created, err := a.createOutput(ctx, copy.TargetPath)
+		created, err := createOutput(outputs, copy.TargetPath)
 		if err != nil || created {
 			return err
 		}
@@ -96,7 +94,7 @@ func (a *jobRestoreRunner) claimOutput(ctx context.Context, copy *copyCandidate)
 			return err
 		}
 		if !taken {
-			created, err := a.createOutput(ctx, output.Path)
+			created, err := createOutput(outputs, output.Path)
 			if err != nil {
 				return err
 			}
@@ -107,7 +105,7 @@ func (a *jobRestoreRunner) claimOutput(ctx context.Context, copy *copyCandidate)
 		}
 	}
 	target, err := a.chooseOutput(ctx, copy.ItemID, output.Selected.GetDesiredPath(), nil, func(candidate string) (bool, error) {
-		return a.createOutput(ctx, candidate)
+		return createOutput(outputs, candidate)
 	})
 	if err != nil {
 		return err
@@ -117,8 +115,8 @@ func (a *jobRestoreRunner) claimOutput(ctx context.Context, copy *copyCandidate)
 }
 
 // createOutput reuses existing directories and creates an empty output only when its name is free.
-func (a *jobRestoreRunner) createOutput(ctx context.Context, relative string) (bool, error) {
-	filename, err := a.exe.RestoreOutputPath(ctx, a.destination, relative)
+func createOutput(outputs *executor.RestoreOutputs, relative string) (bool, error) {
+	filename, err := outputs.Path(relative)
 	if err != nil {
 		return false, err
 	}
@@ -152,9 +150,14 @@ func (a *jobRestoreRunner) releaseOutput(ctx context.Context, copy *copyCandidat
 	}
 }
 
-func (a *jobRestoreRunner) outputMatches(ctx context.Context, relative string, signature []byte, size int64) (matched, exists bool, err error) {
-	// Invalid destination configuration or unsafe paths stop the attempt before any file-local work.
-	filename, err := a.exe.RestoreOutputPath(ctx, a.destination, relative)
+func (a *jobRestoreRunner) outputMatches(
+	ctx context.Context, outputs *executor.RestoreOutputs, relative string, signature []byte, size int64,
+) (matched, exists bool, err error) {
+	// Cancellation and an unsafe path stop the attempt before any file-local work.
+	if err := ctx.Err(); err != nil {
+		return false, false, err
+	}
+	filename, err := outputs.Path(relative)
 	if err != nil {
 		return false, false, err
 	}
@@ -188,11 +191,11 @@ func (a *jobRestoreRunner) outputMatches(ctx context.Context, relative string, s
 // outputUnchanged trusts an output staged by this Job without reading it: verified bytes received
 // the selected version's mode/mtime before staging, so an unchanged size, mode and mtime suffice.
 // Damaged bytes keep no version metadata and are always verified by content.
-func (a *jobRestoreRunner) outputUnchanged(ctx context.Context, copy *copyCandidate, output *File) (bool, error) {
+func outputUnchanged(outputs *executor.RestoreOutputs, copy *copyCandidate, output *File) (bool, error) {
 	if output.ResultDamaged || copy.FileVersionID == 0 {
 		return false, nil
 	}
-	filename, err := a.exe.RestoreOutputPath(ctx, a.destination, output.Path)
+	filename, err := outputs.Path(output.Path)
 	if err != nil {
 		return false, err
 	}

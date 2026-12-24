@@ -97,7 +97,9 @@ func TestRestoreOutputVerificationKeepsAttemptFailuresFatal(t *testing.T) {
 	// Neither an unsafe output path nor cancellation is a per-file read failure.
 	runner, _, copies := setupVolumeRestore(t, "verification-boundary", map[string][]byte{"file.txt": []byte("saved")})
 	copy := copies[0]
-	_, _, err := runner.outputMatches(context.Background(), "../outside.txt", copy.Signature, copy.Size)
+	outputs, err := runner.exe.OpenRestoreOutputs(context.Background(), runner.destination)
+	require.NoError(t, err)
+	_, _, err = runner.outputMatches(context.Background(), outputs, "../outside.txt", copy.Signature, copy.Size)
 	require.Error(t, err)
 	var local *restoreItemError
 	require.False(t, errors.As(err, &local))
@@ -105,7 +107,7 @@ func TestRestoreOutputVerificationKeepsAttemptFailuresFatal(t *testing.T) {
 	// A stopped attempt must not turn into a pending item and continue the feed.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, _, err = runner.outputMatches(ctx, copy.TargetPath, copy.Signature, copy.Size)
+	_, _, err = runner.outputMatches(ctx, outputs, copy.TargetPath, copy.Signature, copy.Size)
 	require.ErrorIs(t, err, context.Canceled)
 	require.False(t, errors.As(err, &local))
 }

@@ -33,6 +33,7 @@ func newCopyCandidate(copy *Copy, file *File) *copyCandidate {
 		Mode:            selected.GetMode(),
 		MtimeNS:         selected.GetMtimeNs(),
 		TargetPath:      file.Path,
+		file:            file,
 	}
 }
 

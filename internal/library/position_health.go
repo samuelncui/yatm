@@ -6,6 +6,8 @@ import (
 	"slices"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/resource"
+	"gorm.io/gorm"
 )
 
 // PositionHealthObservation is a completed physical observation of archive inventory.
@@ -16,8 +18,27 @@ type PositionHealthObservation struct {
 	JobID       int64
 }
 
-// PublishPositionHealth records one completed physical check for a regular Position.
-func (l *Library) PublishPositionHealth(ctx context.Context, observation *PositionHealthObservation) error {
+// PublishPositionHealth records completed physical checks of regular Positions, all or none, in one write.
+func (l *Library) PublishPositionHealth(ctx context.Context, observations ...*PositionHealthObservation) error {
+	for _, observation := range observations {
+		if err := validatePositionHealth(observation); err != nil {
+			return err
+		}
+	}
+	if len(observations) == 0 {
+		return nil
+	}
+	return resource.WriteTransaction(l.db.WithContext(ctx), func(tx *gorm.DB) error {
+		for _, observation := range observations {
+			if err := publishPositionHealth(tx, observation); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func validatePositionHealth(observation *PositionHealthObservation) error {
 	// Inventory edits and imports cannot manufacture verification.
 	if observation == nil || observation.PositionID <= 0 {
 		return fmt.Errorf("Position health observation is invalid")
@@ -31,9 +52,12 @@ func (l *Library) PublishPositionHealth(ctx context.Context, observation *Positi
 	default:
 		return fmt.Errorf("Position health observation is unsupported, health=%s", observation.Health)
 	}
+	return nil
+}
 
+func publishPositionHealth(tx *gorm.DB, observation *PositionHealthObservation) error {
 	// Update only observation columns; the expected content facts remain untouched.
-	result := l.db.WithContext(ctx).Model(&Position{}).Where("id = ? AND is_dir = ?", observation.PositionID, false).
+	result := tx.Model(&Position{}).Where("id = ? AND is_dir = ?", observation.PositionID, false).
 		Updates(map[string]any{
 			"health_status": observation.Health,
 			"health_detail": &entity.PositionHealthDetail{CheckedAtNs: observation.CheckedAtNS, JobId: observation.JobID},

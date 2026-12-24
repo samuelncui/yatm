@@ -5,13 +5,13 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/resource/resourcetest"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 )
 
 func TestPositionHealthPublishesCompletedObservations(t *testing.T) {
@@ -32,66 +32,41 @@ func TestPositionHealthPublishesCompletedObservations(t *testing.T) {
 	require.Equal(t, []byte("opaque"), stored.Signature)
 }
 
-func TestPositionHealthConcurrentIndependentPublications(t *testing.T) {
-	// A concurrent-capable GORM handle lets independent checks reach write callbacks together.
+func TestPositionHealthConcurrentPublicationsAreAllOrNone(t *testing.T) {
 	ctx := context.Background()
-	db, lib := newTestLibrary(t)
-	const checks = 8
-	positions := make([]*Position, checks)
-	for i := range positions {
-		positions[i] = &Position{MediaID: 1, Path: fmt.Sprintf("file-%d", i)}
-		require.NoError(t, lib.db.Create(positions[i]).Error)
+	_, lib := newTestLibrary(t)
+	const pages, checks = 8, 5
+	observations := make([][]*PositionHealthObservation, pages)
+	for page := range observations {
+		for check := range checks {
+			position := &Position{MediaID: 1, Path: fmt.Sprintf("file-%d-%d", page, check)}
+			require.NoError(t, lib.db.Create(position).Error)
+			observations[page] = append(observations[page], &PositionHealthObservation{PositionID: position.ID,
+				Health: entity.PositionHealth_POSITION_HEALTH_DAMAGED, CheckedAtNS: 100, JobID: 2})
+		}
 	}
-	lib = New(db.Session(&gorm.Session{SkipDefaultTransaction: true}))
-	publicationCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	arrived := make(chan struct{}, checks)
-	release := make(chan struct{})
-	released := false
-	defer func() {
-		if !released {
-			close(release)
-		}
-	}()
-	require.NoError(t, db.Callback().Update().Before("gorm:before_update").Register("test:position_health_concurrent", func(tx *gorm.DB) {
-		if tx.Statement.Schema != nil && tx.Statement.Schema.Table == "positions" {
-			arrived <- struct{}{}
-			<-release
-		}
-	}))
 
-	// Release all updates together, then check each independently published result.
-	errors := make(chan error, checks)
-	for _, position := range positions {
-		go func() {
-			errors <- lib.PublishPositionHealth(publicationCtx, &PositionHealthObservation{
-				PositionID: position.ID, Health: entity.PositionHealth_POSITION_HEALTH_HEALTHY,
-				CheckedAtNS: 100, JobID: 2,
-			})
-		}()
+	// The last page ends with a copy that is gone, so none of it counts.
+	observations[pages-1][checks-1] = &PositionHealthObservation{PositionID: 1 << 40, Health: entity.PositionHealth_POSITION_HEALTH_DAMAGED, CheckedAtNS: 100}
+	failures := make([]error, pages)
+	var group sync.WaitGroup
+	for page := range observations {
+		group.Go(func() { failures[page] = lib.PublishPositionHealth(ctx, observations[page]...) })
 	}
-	for range positions {
-		select {
-		case <-arrived:
-		case <-publicationCtx.Done():
-			t.Fatal("concurrent Position updates did not reach the GORM callback")
+	group.Wait()
+	for page := range observations {
+		if page == pages-1 {
+			require.ErrorContains(t, failures[page], "is missing")
+		} else {
+			require.NoError(t, failures[page])
 		}
-	}
-	close(release)
-	released = true
-	for range positions {
-		select {
-		case err := <-errors:
+		for _, observation := range observations[page][:checks-1] {
+			stored, err := readTestPosition(lib, observation.PositionID)
 			require.NoError(t, err)
-		case <-publicationCtx.Done():
-			t.Fatal("concurrent Position updates did not finish")
+			require.Equal(t, page != pages-1, stored.HealthStatus == entity.PositionHealth_POSITION_HEALTH_DAMAGED)
 		}
 	}
-	for _, position := range positions {
-		stored, err := readTestPosition(lib, position.ID)
-		require.NoError(t, err)
-		require.Equal(t, entity.PositionHealth_POSITION_HEALTH_HEALTHY, stored.HealthStatus)
-	}
+	require.NoError(t, lib.PublishPositionHealth(ctx))
 }
 
 func TestScanPreservesHealthOnlyForUnchangedContent(t *testing.T) {

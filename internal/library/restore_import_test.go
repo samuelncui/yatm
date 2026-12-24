@@ -16,11 +16,11 @@ func restoreImportFixture(t *testing.T) (*Library, *RestoreResult, *RestoreResul
 	// Publish both linked outcomes through the same boundary used by successful Restore Jobs.
 	ctx := context.Background()
 	db, lib, _, _, publication := restorePublicationFixture(t)
-	reconnected, err := lib.PublishRestore(ctx, publication)
+	reconnected, err := publishOne(ctx, lib, publication)
 	require.NoError(t, err)
 	publication.Result.Path = "copies/photo.jpg"
 	publication.Reconnect = false
-	independent, err := lib.PublishRestore(ctx, publication)
+	independent, err := publishOne(ctx, lib, publication)
 	require.NoError(t, err)
 	unversioned := &File{Name: "unversioned.txt", Kind: entity.FileKind_FILE_KIND_REGULAR}
 	createFileRows(t, db, unversioned)

@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/resource"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -78,6 +79,67 @@ func createFileRow(tx *gorm.DB, file *File) error {
 		return err
 	}
 	row.apply(file)
+	return nil
+}
+
+// createNumberedFiles inserts Files, each under the first of its numbered names that neither a stored File nor one
+// before it holds. The first two names of all of them are looked up together, any further one by itself.
+func createNumberedFiles(tx *gorm.DB, files []*File) error {
+	type place struct {
+		parentID int64
+		name     string
+	}
+	taken := make(map[place]bool) // of the names looked up
+	lookUp := func(parents []int64, names []string) error {
+		for index, name := range names {
+			if at := (place{parents[index], name}); !taken[at] {
+				taken[at] = false
+			}
+		}
+		for source := range resource.Pairs(tx, 0, parents, names) {
+			var stored []*fileRow
+			if err := tx.Raw("SELECT files.parent_id, files.name FROM ? CROSS JOIN files WHERE files.parent_id = pairs.id AND files.name = pairs.name", source).Scan(&stored).Error; err != nil {
+				return fmt.Errorf("read File names failed, %w", err)
+			}
+			for _, row := range stored {
+				taken[place{row.ParentID, row.Name}] = true
+			}
+		}
+		return nil
+	}
+	for number := range 2 {
+		parents, names := make([]int64, 0, len(files)), make([]string, 0, len(files))
+		for _, file := range files {
+			parents, names = append(parents, file.ParentID), append(names, entity.NumberedName(file.Name, number))
+		}
+		if err := lookUp(parents, names); err != nil {
+			return err
+		}
+	}
+
+	rows := make([]*fileRow, 0, len(files))
+	for _, file := range files {
+		name, err := entity.ResolveName(file.Name, func(candidate string) (bool, error) {
+			at := place{file.ParentID, candidate}
+			if _, known := taken[at]; !known {
+				if err := lookUp([]int64{at.parentID}, []string{at.name}); err != nil {
+					return false, err
+				}
+			}
+			return taken[at], nil
+		})
+		if err != nil {
+			return err
+		}
+		file.Name, taken[place{file.ParentID, name}] = name, true
+		rows = append(rows, fileRowFromFile(file))
+	}
+	if err := tx.CreateInBatches(rows, positionBatchSize).Error; err != nil {
+		return fmt.Errorf("create Files failed, %w", err)
+	}
+	for index, row := range rows {
+		row.apply(files[index])
+	}
 	return nil
 }
 

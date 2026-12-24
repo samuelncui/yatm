@@ -252,19 +252,22 @@ func (a *jobRestoreRunner) publishHealth(ctx context.Context, mediaID int64) err
 		if len(copies) == 0 {
 			return nil
 		}
-		for _, copy := range copies {
+		var observations []*library.PositionHealthObservation
+		ids := make([]int64, len(copies))
+		for index, copy := range copies {
+			ids[index], after = copy.ID, copy.ID
 			if positionID := copy.PlacementDetail.GetPositionId(); positionID != 0 {
-				if err := a.exe.Lib().PublishPositionHealth(ctx, &library.PositionHealthObservation{
+				observations = append(observations, &library.PositionHealthObservation{
 					PositionID: positionID, Health: copy.HealthDetail.GetStatus(),
 					CheckedAtNS: copy.HealthDetail.GetCheckedAtNs(), JobID: a.job.ID,
-				}); err != nil {
-					return err
-				}
+				})
 			}
-			if err := a.db.WithContext(ctx).Model(&Copy{}).Where("id = ?", copy.ID).Update("health_pending", false).Error; err != nil {
-				return err
-			}
-			after = copy.ID
+		}
+		if err := a.exe.Lib().PublishPositionHealth(ctx, observations...); err != nil {
+			return err
+		}
+		if err := a.db.WithContext(ctx).Model(&Copy{}).Where("id IN ?", ids).Update("health_pending", false).Error; err != nil {
+			return err
 		}
 	}
 }

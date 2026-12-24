@@ -117,12 +117,12 @@ func TestNewRestoredFilePreservesLiteralUTF8(t *testing.T) {
 	// A separately restored File keeps the source spelling when its name is free.
 	lib := newJSONLTestLibrary(t)
 	for _, name := range []string{`back\slash.txt`, " leading", "trailing ", " \t\n", `quotes'"`, "照片"} {
-		file, err := newRestoredFile(lib.db, 0, name)
+		file, err := (&restorePage{tx: lib.db}).newFile(0, name)
 		require.NoError(t, err)
 		require.Equal(t, name, file.Name)
 	}
 	for _, name := range []string{"invalid\xff", "nul\x00", "a/b", ".."} {
-		_, err := newRestoredFile(lib.db, 0, name)
+		_, err := (&restorePage{tx: lib.db}).newFile(0, name)
 		require.Error(t, err)
 	}
 }

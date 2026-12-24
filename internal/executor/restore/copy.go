@@ -53,6 +53,8 @@ type copyCandidate struct {
 	Mode          uint32
 	MtimeNS       int64 `json:"mtime_ns,string"`
 	TargetPath    string
+	// file is the selected File's row as the candidate's page read it.
+	file *File
 }
 
 // readRequest names the copy's place on its Media as the row froze it.

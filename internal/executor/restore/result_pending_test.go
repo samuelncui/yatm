@@ -53,7 +53,7 @@ func TestRestoreCheckpointUsesBoundedPendingExistence(t *testing.T) {
 			}))
 
 			// Completing an item satisfies every replica, but another pending item prevents completion.
-			require.NoError(t, runner.checkpointResult(ctx, &copyCandidate{ItemID: 1, TargetPath: "one"}, &library.RestoreResult{}))
+			require.NoError(t, runner.checkpointResults(ctx, []*finishedOutput{{copy: &copyCandidate{ItemID: 1, TargetPath: "one"}, result: &library.RestoreResult{}}}))
 			require.NoError(t, db.Callback().Query().Remove(callback))
 			var copies []Copy
 			require.NoError(t, db.Order("id").Find(&copies).Error)
@@ -66,7 +66,7 @@ func TestRestoreCheckpointUsesBoundedPendingExistence(t *testing.T) {
 			require.Equal(t, status, job.Checkpoint)
 
 			// Only READY can advance when the last pending item becomes satisfied; indexing retains its state.
-			require.NoError(t, runner.checkpointResult(ctx, &copyCandidate{ItemID: 2, TargetPath: "two"}, &library.RestoreResult{}))
+			require.NoError(t, runner.checkpointResults(ctx, []*finishedOutput{{copy: &copyCandidate{ItemID: 2, TargetPath: "two"}, result: &library.RestoreResult{}}}))
 			require.NoError(t, db.First(&job, 1).Error)
 			want := status
 			if status == entity.JobStatus_JOB_STATUS_READY {
@@ -114,9 +114,9 @@ func TestRestorePendingObservationFailureRollsBackCheckpoint(t *testing.T) {
 			tx.AddError(failure)
 		}
 	}))
-	err = runner.checkpointResult(ctx, &copyCandidate{ItemID: 1, TargetPath: "one"}, &library.RestoreResult{
+	err = runner.checkpointResults(ctx, []*finishedOutput{{copy: &copyCandidate{ItemID: 1, TargetPath: "one"}, result: &library.RestoreResult{
 		ResultFileID: 99, ActualSignature: []byte("observed"), ActualSize: 8,
-	})
+	}}})
 	require.ErrorIs(t, err, failure)
 	require.NoError(t, db.Callback().Query().Remove(callback))
 

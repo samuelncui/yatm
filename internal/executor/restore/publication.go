@@ -2,6 +2,8 @@ package restore
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	"github.com/samuelncui/yatm/entity"
 	"gorm.io/gorm/clause"
@@ -34,32 +36,71 @@ func (a *jobRestoreRunner) finalizeOutputs(ctx context.Context, mediaID int64) e
 		Update("output_stage", entity.RestoreOutputStage_RESTORE_OUTPUT_STAGE_FINALIZED).Error; err != nil {
 		return err
 	}
-	return a.publishReadyOutputs(ctx, mediaID)
+
+	// The attempt reports what could not be published after every other output has its result.
+	refused, failure, err := a.publishReadyOutputs(ctx, mediaID)
+	if refused > 1 {
+		failure = fmt.Errorf("%d restored files were not published, first %w", refused, failure)
+	}
+	return errors.Join(failure, err)
 }
 
-func (a *jobRestoreRunner) publishReadyOutputs(ctx context.Context, mediaID int64) error {
+// publishReadyOutputs gives the finalized outputs of a Media their results. It returns how many could not be
+// published, which leaves the others alone, with the failure of the first one; err ended it early.
+func (a *jobRestoreRunner) publishReadyOutputs(ctx context.Context, mediaID int64) (refused int, failure, err error) {
+	// Each page looks up the pending copies of its own files alone; listing them all for every page would
+	// read the whole Job again.
+	pending := a.db.Model(&Copy{}).Select("1").Where("copies.item_id = files.item_id AND copies.status = ?", entity.CopyStatus_COPY_STATUS_PENDING)
 	var after int64
 	for {
-		items := a.db.Model(&Copy{}).Select("item_id").Where("status = ?", entity.CopyStatus_COPY_STATUS_PENDING).Group("item_id")
 		var outputs []File
-		if err := a.db.WithContext(ctx).Where("output_stage = ? AND result_completed = ? AND output_read_media_id = ? AND item_id > ? AND item_id IN (?)",
-			entity.RestoreOutputStage_RESTORE_OUTPUT_STAGE_FINALIZED, false, mediaID, after, items).
-			Order("item_id").Limit(batchSize).Find(&outputs).Error; err != nil {
-			return err
+		if err := a.db.WithContext(ctx).Where("output_stage = ? AND result_completed = ? AND output_read_media_id = ? AND item_id > ? AND EXISTS (?)",
+			entity.RestoreOutputStage_RESTORE_OUTPUT_STAGE_FINALIZED, false, mediaID, after, pending).
+			Order("item_id").Limit(publicationPage).Find(&outputs).Error; err != nil {
+			return refused, failure, err
 		}
 		if len(outputs) == 0 {
-			return nil
+			return refused, failure, nil
 		}
-		for _, output := range outputs {
-			var copy Copy
-			if err := a.db.WithContext(ctx).Where("item_id = ? AND media_id = ?", output.ItemID, output.OutputReadMediaID).First(&copy).Error; err != nil {
-				return err
-			}
-			candidate := newCopyCandidate(&copy, &output)
-			if err := a.completeOutput(ctx, candidate, output.ResultDetail.GetActualSignature(), output.ResultDetail.GetActualSize(), output.ResultDamaged); err != nil {
-				return err
-			}
-			after = output.ItemID
+		ids := make([]int64, len(outputs))
+		for index := range outputs {
+			ids[index] = outputs[index].ItemID
 		}
+		source := a.db.WithContext(ctx).Where("item_id IN ? AND media_id = ?", ids, mediaID)
+		var copies []Copy
+		if err := source.Find(&copies).Error; err != nil {
+			return refused, failure, err
+		}
+		first := make(map[int64]*Copy, len(outputs))
+		for index := range copies {
+			copy := &copies[index]
+			if known := first[copy.ItemID]; known == nil || copy.ID < known.ID {
+				first[copy.ItemID] = copy
+			}
+		}
+
+		page := make([]*finishedOutput, len(outputs))
+		for index := range outputs {
+			output := &outputs[index]
+			copy := first[output.ItemID]
+			if copy == nil {
+				return refused, failure, fmt.Errorf("Restore output has no copy, item_id=%d", output.ItemID)
+			}
+			page[index] = &finishedOutput{copy: newCopyCandidate(copy, output), signature: output.ResultDetail.GetActualSignature(),
+				size: output.ResultDetail.GetActualSize(), damaged: output.ResultDamaged}
+		}
+		failures, err := a.completeOutputs(ctx, page)
+		if refused == 0 && len(failures) > 0 {
+			failure = failures[0]
+		}
+		refused += len(failures)
+		if err != nil {
+			return refused, failure, err
+		}
+		after = ids[len(ids)-1]
 	}
 }
+
+// publicationPage is how many outputs get their results together. It spreads two commits over that many
+// files, and is also the most that a stop between the two leaves published without a result.
+const publicationPage = 64

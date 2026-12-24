@@ -3,6 +3,7 @@ package library
 import (
 	"context"
 	"crypto/sha256"
+	"fmt"
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
@@ -31,10 +32,19 @@ func restorePublicationFixture(t *testing.T) (*gorm.DB, *Library, *Location, *Fi
 	return db, lib, location, file, publication
 }
 
+// publishOne publishes one restored output.
+func publishOne(ctx context.Context, lib *Library, publication *RestorePublication) (*RestoreResult, error) {
+	results, err := lib.PublishRestore(ctx, publication)
+	if err != nil {
+		return nil, err
+	}
+	return results[0], nil
+}
+
 func TestRestorePublicationReconnectsOneObservationWithoutClaimingFullScan(t *testing.T) {
 	ctx := context.Background()
 	db, lib, location, file, publication := restorePublicationFixture(t)
-	result, err := lib.PublishRestore(ctx, publication)
+	result, err := publishOne(ctx, lib, publication)
 	require.NoError(t, err)
 	require.Equal(t, RestoreReconnected, result.Outcome)
 	require.Equal(t, file.ID, result.ResultFileID)
@@ -49,7 +59,7 @@ func TestRestorePublicationReconnectsOneObservationWithoutClaimingFullScan(t *te
 	require.False(t, db.Migrator().HasTable("location_directories"))
 
 	// Repeating a publication reports the actual occupied target, without a receipt table.
-	_, err = lib.PublishRestore(ctx, publication)
+	_, err = publishOne(ctx, lib, publication)
 	require.ErrorContains(t, err, "already linked")
 	require.False(t, db.Migrator().HasTable("restore_results"))
 	var count int64
@@ -63,7 +73,7 @@ func TestRestorePublicationExistingBindingCreatesIndependentFile(t *testing.T) {
 	db, lib, location, file, publication := restorePublicationFixture(t)
 	// Even an old, unverified observation prevents replacing the File's existing original.
 	require.NoError(t, db.Create(&FileLocation{FileID: file.ID, LocationID: location.ID, Path: "old/photo.jpg", Size: 9, Mode: 0644}).Error)
-	result, err := lib.PublishRestore(ctx, publication)
+	result, err := publishOne(ctx, lib, publication)
 	require.NoError(t, err)
 	require.Equal(t, RestoreNewFile, result.Outcome)
 	require.NotEqual(t, file.ID, result.ResultFileID)
@@ -110,7 +120,7 @@ func TestRestorePublicationKeepsIgnoredAndDamagedOutputsUnlinked(t *testing.T) {
 				publication.Result.Outcome = RestoreDamaged
 			}
 			publication.Original = nil // These outcomes require no executable file observation.
-			result, err := lib.PublishRestore(ctx, publication)
+			result, err := publishOne(ctx, lib, publication)
 			require.NoError(t, err)
 			require.Equal(t, test.outcome, result.Outcome)
 			require.Zero(t, result.ResultFileID)
@@ -128,11 +138,112 @@ func TestRestorePublicationRejectsOwnedOutputAtomically(t *testing.T) {
 	ctx := context.Background()
 	db, lib, location, file, publication := restorePublicationFixture(t)
 	require.NoError(t, db.Create(&FileLocation{FileID: file.ID, LocationID: location.ID, Path: publication.Result.Path, Mode: 0644}).Error)
-	_, err := lib.PublishRestore(ctx, publication)
+	_, err := publishOne(ctx, lib, publication)
 	require.ErrorContains(t, err, "already linked")
+	require.ErrorIs(t, err, ErrRestoreRefused)
 	var count int64
 	require.NoError(t, db.Model(ModelFile).Count(&count).Error)
 	require.EqualValues(t, 1, count)
+}
+
+func TestRestorePublicationNumbersNamesInOrder(t *testing.T) {
+	// The outputs of a page take their names one after the other, also those whose own name looks like a numbered one.
+	ctx := context.Background()
+	db, lib, _, _, publication := restorePublicationFixture(t)
+	for _, name := range []string{"a.txt", "a.1.1.txt"} {
+		require.NoError(t, createFileRow(db, &File{ParentID: publication.ParentID, Name: name}))
+	}
+	var page []*RestorePublication
+	for index, name := range []string{"a.txt", "a.1.txt", "a.1.txt", "A.txt"} {
+		one := *publication
+		one.Reconnect, one.Name, one.Tracking, one.Result.Path = false, name, nil, fmt.Sprintf("output%d", index)
+		page = append(page, &one)
+	}
+	results, err := lib.PublishRestore(ctx, page...)
+	require.NoError(t, err)
+	var names []string
+	for _, result := range results {
+		file, err := lib.GetFile(ctx, result.ResultFileID)
+		require.NoError(t, err)
+		names = append(names, file.Name)
+	}
+	require.Equal(t, []string{"a.1.txt", "a.1.2.txt", "a.1.3.txt", "A.txt"}, names)
+}
+
+func TestRestorePublicationOfAPageSeesWhatItPublishedBefore(t *testing.T) {
+	// One statement answers for all outputs of a page, so each has to see the ones ahead of it: the first takes the
+	// File back, and the others become new Files with numbered names and their own evidence.
+	ctx := context.Background()
+	db, lib, location, file, publication := restorePublicationFixture(t)
+	at := func(path string) *RestorePublication {
+		one := *publication
+		one.Result.Path = path
+		one.Tracking = []*FileTrackingKey{{Kind: TrackingNative, Scope: "filesystem", KeyValue: []byte(path)}}
+		return &one
+	}
+	require.NoError(t, db.Create(&FileTrackingKey{FileID: file.ID, Kind: TrackingNative, Scope: "filesystem", KeyValue: []byte("before")}).Error)
+	statements := 0
+	require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:count", func(*gorm.DB) { statements++ }))
+	results, err := lib.PublishRestore(ctx, at("a/b/one"), at("a/b/two"), at("a/three"))
+	require.NoError(t, err)
+	page := statements
+	require.Equal(t, []RestoreOutcome{RestoreReconnected, RestoreNewFile, RestoreNewFile}, []RestoreOutcome{results[0].Outcome, results[1].Outcome, results[2].Outcome})
+	for index, name := range []string{"photo.jpg", "photo.1.jpg", "photo.2.jpg"} {
+		restored, err := lib.GetFile(ctx, results[index].ResultFileID)
+		require.NoError(t, err)
+		require.Equal(t, name, restored.Name)
+		original, err := readOriginal(ctx, lib, restored.ID)
+		require.NoError(t, err)
+		require.Equal(t, results[index].Path, original.Path)
+		keys, err := lib.ReadFileTrackingKeys(ctx, []int64{restored.ID})
+		require.NoError(t, err)
+		require.Len(t, keys[restored.ID], 1)
+		require.Equal(t, results[index].Path, string(keys[restored.ID][0].KeyValue))
+		versions, _, err := lib.ListFileVersions(ctx, restored.ID, 0, 10)
+		require.NoError(t, err)
+		require.Len(t, versions, 1)
+		require.EqualValues(t, 1234, *versions[0].FirstArchivedAtNS)
+	}
+	librarytest.RequirePathTrees(t, db)
+
+	// Neither the path of another output nor one below it is free, and then nothing of the page is published.
+	for _, second := range []string{"b/file", "b/file/below"} {
+		_, err := lib.PublishRestore(ctx, at("b/file"), at(second))
+		require.ErrorIs(t, err, ErrRestoreRefused, second)
+	}
+	var originals int64
+	require.NoError(t, db.Model(&FileLocation{}).Where("location_id = ? AND is_dir = ?", location.ID, false).Count(&originals).Error)
+	require.EqualValues(t, 3, originals)
+
+	// A longer page asks for more names of new Files, and for nothing else.
+	statements = 0
+	longer := make([]*RestorePublication, 0, 20)
+	for index := range cap(longer) {
+		one := at(fmt.Sprintf("c/%02d", index))
+		one.Name = fmt.Sprintf("new-%02d", index)
+		longer = append(longer, one)
+	}
+	_, err = lib.PublishRestore(ctx, longer...)
+	require.NoError(t, err)
+	require.LessOrEqual(t, statements, page+len(longer))
+}
+
+func TestRestorePublicationRefusesAFileWithoutItsLogicalDirectory(t *testing.T) {
+	// The File and its directory were removed after the Job froze them, so nothing says where the new one goes.
+	ctx := context.Background()
+	db, lib, _, file, publication := restorePublicationFixture(t)
+	publication.ParentID = file.ID + 100
+	publication.Version = &FileVersion{ID: publication.Result.SourceVersionID, FileID: file.ID, Signature: publication.Result.Signature, Size: 5, Mode: 0640}
+	require.NoError(t, db.Where("file_id = ?", file.ID).Delete(&FileVersion{}).Error)
+	_, err := publishOne(ctx, lib, publication)
+	require.ErrorIs(t, err, ErrRestoreRefused)
+
+	// The Library itself failing is not a refusal of this output.
+	ctx, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = publishOne(ctx, lib, publication)
+	require.ErrorIs(t, err, context.Canceled)
+	require.NotErrorIs(t, err, ErrRestoreRefused)
 }
 
 func testSignature(t *testing.T, hash []byte, size int64) []byte {

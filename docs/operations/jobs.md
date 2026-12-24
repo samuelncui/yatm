@@ -73,6 +73,10 @@ blocking. Creation prepares a frozen Job; later waitlist/policy changes do not
 change that Job's selected content. [Restore execution](../architecture/restore.md)
 owns output and retry rules.
 
+A restored file that the Library cannot link, for example because a Scan linked it to another File before the
+Restore ended, stays pending with the reason, and the other files complete. Remove the cause and load the
+same Media again; the file itself is not read again.
+
 A Restore leaves the files it wrote last to the operating system to write to the disk. If the power fails or
 the system crashes during a Restore or within about a minute of its end, files written just before can lack
 their content although the Job counts them as restored, also after you continue it. A Scan of their Location

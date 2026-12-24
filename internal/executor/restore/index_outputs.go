@@ -48,6 +48,10 @@ func (a *jobRestoreRunner) prepareOutputs(ctx context.Context) error {
 		if len(files) == 0 {
 			return nil
 		}
+		outputs, err := a.exe.OpenRestoreOutputs(ctx, a.destination)
+		if err != nil {
+			return err
+		}
 		for _, file := range files {
 			after = file.ItemID
 			target, err := a.chooseOutput(ctx, file.ItemID, file.Selected.GetDesiredPath(), numbers, nil)
@@ -62,7 +66,7 @@ func (a *jobRestoreRunner) prepareOutputs(ctx context.Context) error {
 
 			// Adopt equal existing content only after reading it; other content is left in place, and
 			// an item-local inspection failure is reported by the Media attempt.
-			matched, _, err := a.outputMatches(ctx, target, file.Selected.GetSignature(), file.Size)
+			matched, _, err := a.outputMatches(ctx, outputs, target, file.Selected.GetSignature(), file.Size)
 			var local *restoreItemError
 			if errors.As(err, &local) || (err == nil && !matched) {
 				continue
@@ -76,7 +80,8 @@ func (a *jobRestoreRunner) prepareOutputs(ctx context.Context) error {
 			}
 			file.Path = target
 			candidate := newCopyCandidate(&copy, &file)
-			if err := a.completeOutput(ctx, candidate, candidate.Signature, candidate.Size, false); err != nil {
+			// Content that cannot be published now stays pending with the reason, for a Media operation.
+			if _, err := a.completeOutputs(ctx, []*finishedOutput{{copy: candidate, signature: candidate.Signature, size: candidate.Size}}); err != nil {
 				return err
 			}
 		}

@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"testing"
 	"time"
@@ -15,6 +17,162 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+// TestRestorePublishesAroundOutputsThatFail finishes more outputs than one page holds. The user deleted one of
+// the first page and the Library refuses one of each page; every other output gets its result.
+func TestRestorePublishesAroundOutputsThatFail(t *testing.T) {
+	const count, deleted = publicationPage + 20, 3
+	refused := []int{5, publicationPage + 7}
+	ctx := context.Background()
+	exe, lib, db := setupTestExecutorWithLibraryDB(t)
+	stored, err := lib.CommitMedia(ctx, newTapeMedia("PAGES1"), func(_ context.Context, yield func(*library.MediaFile) error) error {
+		for index := range count {
+			content := fmt.Appendf(nil, "content %d", index)
+			hash := sha256.Sum256(content)
+			if err := yield(&library.MediaFile{Path: fmt.Sprintf("file%03d.txt", index), Size: int64(len(content)), Mode: 0o644,
+				ModTime: time.Unix(1, 0), WriteTime: time.Unix(2, 0), Hash: hash[:]}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	positions, err := lib.ListMediaFilePositions(ctx, stored.ID, "", count)
+	require.NoError(t, err)
+	var positionIDs, ids []int64
+	for _, position := range positions {
+		positionIDs = append(positionIDs, position.ID)
+	}
+	_, err = lib.ImportArchivePositions(ctx, positionIDs)
+	require.NoError(t, err)
+	require.NoError(t, db.Model(&library.FileVersion{}).Order("file_id").Pluck("file_id", &ids).Error)
+	require.Len(t, ids, count)
+	job := createRestoreJob(t, exe, ids...)
+	waitIndexed(t, exe, job.ID)
+	value, err := exe.GetJobRunner(ctx, job.ID)
+	require.NoError(t, err)
+	runner := value.(*jobRestoreRunner)
+
+	// Every output is complete and waits for its result.
+	var copies []Copy
+	require.NoError(t, runner.db.Order("item_id").Find(&copies).Error)
+	require.Len(t, copies, count)
+	candidates := loadTestCopyCandidates(t, runner, copies)
+	for _, candidate := range candidates {
+		target := runner.restoreTarget(candidate.TargetPath)
+		require.NoError(t, os.MkdirAll(path.Dir(target), 0o755))
+		require.NoError(t, os.WriteFile(target, make([]byte, candidate.Size), 0o600))
+		require.NoError(t, runner.beginOutput(ctx, candidate))
+		require.NoError(t, runner.stageOutput(ctx, candidate, candidate.Signature, candidate.Size, false))
+	}
+
+	// Another File's original has the paths of two outputs.
+	var occupied []*library.FileLocation
+	for index, position := range refused {
+		other := &library.File{Name: fmt.Sprintf("other%d", index), Kind: entity.FileKind_FILE_KIND_REGULAR}
+		require.NoError(t, lib.SaveFile(ctx, other))
+		occupied = append(occupied, &library.FileLocation{FileID: other.ID, LocationID: 1, Path: candidates[position].TargetPath, Mode: 0o644})
+	}
+	require.NoError(t, db.Create(&occupied).Error)
+	gone := runner.restoreTarget(candidates[deleted].TargetPath)
+	require.NoError(t, os.Remove(gone))
+	err = runner.finalizeOutputs(ctx, candidates[0].MediaID)
+	require.ErrorContains(t, err, "3 restored files")
+	require.ErrorContains(t, err, candidates[deleted].TargetPath)
+	unfinished := func() map[int64]string {
+		var files []File
+		require.NoError(t, runner.db.Where("result_completed = ?", false).Find(&files).Error)
+		reasons := make(map[int64]string)
+		for _, file := range files {
+			require.Equal(t, entity.RestoreOutputStage_RESTORE_OUTPUT_STAGE_FINALIZED, file.OutputStage)
+			reasons[file.ItemID] = file.ResultDetail.GetMessage()
+		}
+		return reasons
+	}
+	reasons := unfinished()
+	require.Len(t, reasons, 3)
+	require.Contains(t, reasons[candidates[deleted].ItemID], "no such file")
+	for _, position := range refused {
+		require.Contains(t, reasons[candidates[position].ItemID], "already linked")
+	}
+
+	// Once the obstacles are gone, those outputs follow.
+	require.NoError(t, db.Delete(&occupied).Error)
+	require.NoError(t, os.WriteFile(gone, make([]byte, candidates[deleted].Size), 0o600))
+	require.NoError(t, runner.finalizeOutputs(ctx, candidates[0].MediaID))
+	require.Empty(t, unfinished())
+	for _, id := range ids {
+		original, err := readOriginal(ctx, lib, id)
+		require.NoError(t, err)
+		require.NotNil(t, original)
+	}
+}
+
+// TestRestorePublicationEndsWithoutTheLibraryOrTheDestination takes away what every output needs: the
+// attempt ends with that error, and no output is blamed for it.
+func TestRestorePublicationEndsWithoutTheLibraryOrTheDestination(t *testing.T) {
+	exe, lib, db := setupTestExecutorWithLibraryDB(t)
+	media, file := createMediaFile(t, lib, newTapeMedia("UNAVAILABLE"), ".", "file.txt", []byte("saved"), nil)
+	job := createRestoreJob(t, exe, file.ID)
+	waitIndexed(t, exe, job.ID)
+	value, err := exe.GetJobRunner(t.Context(), job.ID)
+	require.NoError(t, err)
+	runner := value.(*jobRestoreRunner)
+	var copy Copy
+	require.NoError(t, runner.db.First(&copy).Error)
+	stageTestOutputs(t, runner, []*copyCandidate{loadTestCopyCandidate(t, runner, &copy)}, map[string][]byte{"file.txt": []byte("saved")})
+	requirePending := func() {
+		var output File
+		require.NoError(t, runner.db.First(&output).Error)
+		require.False(t, output.ResultCompleted)
+		require.Empty(t, output.ResultDetail.GetMessage())
+	}
+
+	unavailable := errors.New("the Library is unavailable")
+	const callback = "test:library-unavailable"
+	require.NoError(t, db.Callback().Create().Before("gorm:create").Register(callback, func(tx *gorm.DB) { _ = tx.AddError(unavailable) }))
+	require.ErrorIs(t, runner.finalizeOutputs(t.Context(), media.ID), unavailable)
+	require.NoError(t, db.Callback().Create().Remove(callback))
+	requirePending()
+
+	root := runner.destination.RootPath
+	require.NoError(t, os.Rename(root, root+"-away"))
+	require.Error(t, runner.finalizeOutputs(t.Context(), media.ID))
+	requirePending()
+
+	require.NoError(t, os.Rename(root+"-away", root))
+	require.NoError(t, runner.finalizeOutputs(t.Context(), media.ID))
+}
+
+// TestRestorePreparationKeepsARefusedOutputPending finds the content of one of two files at its path already,
+// below a directory that the Library still knows as another File's original.
+func TestRestorePreparationKeepsARefusedOutputPending(t *testing.T) {
+	exe, lib, db := setupTestExecutorWithLibraryDB(t)
+	_, refused := createMediaFile(t, lib, newTapeMedia("REFUSED"), ".", "file.txt", []byte("refused"), nil)
+	_, taken := createMediaFile(t, lib, newTapeMedia("TAKEN"), ".", "file.txt", []byte("taken"), nil)
+	for directory, content := range map[string]string{"REFUSED": "refused", "TAKEN": "taken"} {
+		target := filepath.Join(exe.Paths().Target, "Unforged", directory, "file.txt")
+		require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o755))
+		require.NoError(t, os.WriteFile(target, []byte(content), 0o600))
+	}
+	other := &library.File{Name: "other", Kind: entity.FileKind_FILE_KIND_REGULAR}
+	require.NoError(t, lib.SaveFile(t.Context(), other))
+	require.NoError(t, db.Create(&library.FileLocation{FileID: other.ID, LocationID: 1, Path: "Unforged/REFUSED", Mode: 0o644}).Error)
+
+	job := createRestoreJob(t, exe, refused.ID, taken.ID)
+	waitIndexed(t, exe, job.ID)
+	value, err := exe.GetJobRunner(t.Context(), job.ID)
+	require.NoError(t, err)
+	var files []File
+	require.NoError(t, value.(*jobRestoreRunner).db.Find(&files).Error)
+	require.Len(t, files, 2)
+	for _, file := range files {
+		require.Equal(t, file.FileID == taken.ID, file.ResultCompleted)
+		if file.FileID == refused.ID {
+			require.Contains(t, file.ResultDetail.GetMessage(), "indexed file")
+		}
+	}
+}
 
 func TestRestoreResultCheckpointFailureRetainsPendingOutputForRetry(t *testing.T) {
 	ctx := context.Background()

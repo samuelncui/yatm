@@ -187,7 +187,7 @@ func TestRestoreReusedReadyOutputRetainsDamage(t *testing.T) {
 
 	// A later explicit Media attempt verifies and reuses these bytes without promoting them.
 	source := &copyItems{failures: new(mediapkg.ReadFailures), runner: runner, mediaID: copy.MediaID, session: &testReadSession{root: "/media"}, batch: 1}
-	item, err := source.resolve(ctx, copy)
+	item, err := source.resolve(ctx, pageOf(t, source, copy))
 	require.NoError(t, err)
 	require.Nil(t, item)
 	var output File
@@ -195,6 +195,16 @@ func TestRestoreReusedReadyOutputRetainsDamage(t *testing.T) {
 	require.True(t, output.staged())
 	require.True(t, output.ResultDamaged)
 	require.Equal(t, signature, output.ResultDetail.GetActualSignature())
+}
+
+// pageOf reads the candidate again as the next page would.
+func pageOf(t *testing.T, source *copyItems, copy *copyCandidate) *copyCandidate {
+	t.Helper()
+	row := new(Copy)
+	require.NoError(t, source.runner.db.First(row, copy.ID).Error)
+	page, err := source.pageCandidates(t.Context(), []*Copy{row})
+	require.NoError(t, err)
+	return page[0]
 }
 
 // writeOutput stands in for the bytes the engine writes before it reports a completed target.
@@ -229,14 +239,14 @@ func TestRestoreRetryTrustsUnchangedStagedOutput(t *testing.T) {
 	modified := time.Unix(0, copy.MtimeNS)
 	require.NoError(t, os.Chtimes(target, modified, modified))
 	source := &copyItems{failures: new(mediapkg.ReadFailures), runner: runner, mediaID: copy.MediaID, session: &testReadSession{root: "/media"}, batch: 1}
-	reused, err := source.reuseOutput(ctx, copy)
+	reused, err := source.reuseOutput(ctx, pageOf(t, source, copy))
 	require.NoError(t, err)
 	require.True(t, reused)
 
 	// A changed mtime is not trusted: content verification rejects the different bytes.
 	changed := modified.Add(time.Second)
 	require.NoError(t, os.Chtimes(target, changed, changed))
-	_, err = source.reuseOutput(ctx, copy)
+	_, err = source.reuseOutput(ctx, pageOf(t, source, copy))
 	var local *restoreItemError
 	require.ErrorAs(t, err, &local)
 	require.ErrorContains(t, err, "pending Restore output changed")
@@ -244,11 +254,11 @@ func TestRestoreRetryTrustsUnchangedStagedOutput(t *testing.T) {
 	// A changed size is not trusted either, while verified original bytes are still reused.
 	require.NoError(t, os.WriteFile(target, []byte("longer"), 0o600))
 	require.NoError(t, os.Chtimes(target, modified, modified))
-	_, err = source.reuseOutput(ctx, copy)
+	_, err = source.reuseOutput(ctx, pageOf(t, source, copy))
 	require.ErrorContains(t, err, "pending Restore output changed")
 	require.NoError(t, os.WriteFile(target, []byte("saved"), 0o600))
 	require.NoError(t, os.Chtimes(target, changed, changed))
-	reused, err = source.reuseOutput(ctx, copy)
+	reused, err = source.reuseOutput(ctx, pageOf(t, source, copy))
 	require.NoError(t, err)
 	require.True(t, reused)
 }

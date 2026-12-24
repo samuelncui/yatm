@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/ignore"
 	"github.com/samuelncui/yatm/internal/library"
 )
 
@@ -28,11 +29,34 @@ func (e *Executor) FreezeRestoreDestination(ctx context.Context, requested *enti
 	return destination, nil
 }
 
-// RestoreOutputPath revalidates a frozen destination and rejects symlinks, storage overlap and denied descendants.
+// RestoreOutputPath checks a frozen destination and returns the path of one output below it.
 func (e *Executor) RestoreOutputPath(ctx context.Context, destination *entity.RestoreDestination, relative string) (string, error) {
+	outputs, err := e.OpenRestoreOutputs(ctx, destination)
+	if err != nil {
+		return "", err
+	}
+	return outputs.Path(relative)
+}
+
+// RestoreOutputs is a frozen destination whose Location, root and access rules were checked. A caller with
+// many outputs opens it again for every page of them.
+type RestoreOutputs struct {
+	root   string // the Location's root
+	path   string // the destination directory below root
+	access []restoreAccess
+}
+
+// restoreAccess is one administrator range by its canonical root.
+type restoreAccess struct {
+	base    string
+	matcher *ignore.Matcher
+}
+
+// OpenRestoreOutputs checks a frozen destination against the current registration and configuration.
+func (e *Executor) OpenRestoreOutputs(ctx context.Context, destination *entity.RestoreDestination) (*RestoreOutputs, error) {
 	// Configuration changes may invalidate a Job, but never redirect its output.
 	if destination == nil {
-		return "", fmt.Errorf("Restore destination is missing")
+		return nil, fmt.Errorf("Restore destination is missing")
 	}
 	// A migrated legacy manifest has an explicit frozen root but no registration identity.
 	location := &library.Location{RootPath: destination.RootPath, ExecutorID: destination.ExecutorId, RestoreTarget: true}
@@ -40,38 +64,51 @@ func (e *Executor) RestoreOutputPath(ctx context.Context, destination *entity.Re
 		var err error
 		location, err = e.lib.GetLocation(ctx, destination.LocationId)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 	}
 	if location.RootPath == "" {
-		return "", fmt.Errorf("Restore output root is missing")
+		return nil, fmt.Errorf("Restore output root is missing")
 	}
 	if location.RootPath != destination.RootPath || location.ExecutorID != destination.ExecutorId {
-		return "", library.ErrLocationConflict
+		return nil, library.ErrLocationConflict
 	}
 	root, err := e.restoreLocationRoot(location, destination.LocationId == 0)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	for _, value := range []string{destination.Path, relative} {
-		if value != "" {
-			if err := entity.ValidateRelativePath(value); err != nil {
-				return "", err
-			}
+	if destination.Path != "" {
+		if err := entity.ValidateRelativePath(destination.Path); err != nil {
+			return nil, err
 		}
 	}
-	joined := filepath.Join(destination.Path, filepath.FromSlash(relative))
+
+	// Resolve the administrator ranges once for all outputs.
+	outputs := &RestoreOutputs{root: root, path: destination.Path}
+	for _, access := range e.access {
+		if base, err := CanonicalConfiguredPath(access.root); err == nil {
+			outputs.access = append(outputs.access, restoreAccess{base, access.matcher})
+		}
+	}
+	return outputs, nil
+}
+
+// Path returns the path of one output, or of the destination directory for an empty relative path. It rejects
+// symlinks, storage overlap and denied descendants.
+func (o *RestoreOutputs) Path(relative string) (string, error) {
+	if relative != "" {
+		if err := entity.ValidateRelativePath(relative); err != nil {
+			return "", err
+		}
+	}
+	joined := filepath.Join(o.path, filepath.FromSlash(relative))
 	if library.IsLocationTrashPath(filepath.ToSlash(joined)) {
 		return "", fmt.Errorf("Restore output cannot be inside Trash")
 	}
-	full := filepath.Join(root, joined)
+	full := filepath.Join(o.root, joined)
 	allowed := false
-	for _, access := range e.access {
-		base, err := CanonicalConfiguredPath(access.root)
-		if err != nil {
-			continue
-		}
-		rel, err := filepath.Rel(base, full)
+	for _, access := range o.access {
+		rel, err := filepath.Rel(access.base, full)
 		if err != nil || !filepath.IsLocal(rel) {
 			continue
 		}
@@ -86,10 +123,10 @@ func (e *Executor) RestoreOutputPath(ctx context.Context, destination *entity.Re
 
 	// Missing descendants may be created by the transfer, but existing components must be real paths.
 	if joined == "." {
-		return root, nil
+		return o.root, nil
 	}
 	parts := strings.Split(joined, string(filepath.Separator))
-	current := root
+	current := o.root
 	for index, part := range parts {
 		current = filepath.Join(current, part)
 		info, err := os.Lstat(current)

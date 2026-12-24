@@ -77,13 +77,13 @@ func TestFrozenRestoreAndFileImportAfterVersionRemoval(t *testing.T) {
 	require.NoError(t, err)
 
 	// Frozen version facts let recovery create an independent File.
-	result, err := lib.PublishRestore(ctx, publication)
+	result, err := publishOne(ctx, lib, publication)
 	require.NoError(t, err)
 	require.Equal(t, RestoreNewFile, result.Outcome)
 	require.NotEqual(t, file.ID, result.ResultFileID)
 	require.Equal(t, file.ID, result.SourceFileID)
 	require.Equal(t, version.ID, result.SourceVersionID)
-	_, err = lib.PublishRestore(ctx, publication)
+	_, err = publishOne(ctx, lib, publication)
 	require.ErrorContains(t, err, "already linked")
 	var restored FileVersion
 	require.NoError(t, db.Where("file_id = ?", result.ResultFileID).First(&restored).Error)
