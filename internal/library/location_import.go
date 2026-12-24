@@ -47,7 +47,7 @@ func validateCatalogImport(ctx context.Context, tx *gorm.DB) error {
 	}{
 		{&FileVersion{}, "LEFT JOIN files ON files.id = file_versions.file_id", "files.id IS NULL OR files.kind != ?", "FileVersion owner", []any{entity.FileKind_FILE_KIND_REGULAR}},
 		{&FileVersionArchive{}, "LEFT JOIN file_versions ON file_versions.id = file_version_archives.version_id", "file_versions.id IS NULL", "archive observation version", nil},
-		{&FileLocation{}, "LEFT JOIN files ON files.id = file_locations.file_id LEFT JOIN locations ON locations.id = file_locations.location_id", "files.id IS NULL OR files.kind != ? OR locations.id IS NULL", "original reference", []any{entity.FileKind_FILE_KIND_REGULAR}},
+		{&FileLocation{}, "LEFT JOIN files ON files.id = file_locations.file_id LEFT JOIN locations ON locations.id = file_locations.location_id", "locations.id IS NULL OR NOT file_locations.is_dir AND (files.id IS NULL OR files.kind != ?)", "original reference", []any{entity.FileKind_FILE_KIND_REGULAR}},
 		{&FileTrackingKey{}, "LEFT JOIN files ON files.id = file_tracking_keys.file_id", "files.id IS NULL OR files.kind != ?", "tracking reference", []any{entity.FileKind_FILE_KIND_REGULAR}},
 		{&Position{}, "LEFT JOIN media ON media.id = positions.media_id", "media.id IS NULL", "Position Media reference", nil},
 	}
@@ -61,7 +61,7 @@ func validateCatalogImport(ctx context.Context, tx *gorm.DB) error {
 		}
 	}
 
-	// Original facts and physical ancestor relationships must remain internally consistent.
+	// Original facts must be those of a file.
 	var after int64
 	for {
 		var originals []*FileLocation
@@ -75,19 +75,8 @@ func validateCatalogImport(ctx context.Context, tx *gorm.DB) error {
 			if original.Size < 0 || !fs.FileMode(original.Mode).IsRegular() {
 				return fmt.Errorf("invalid original facts for File %d", original.FileID)
 			}
-			// A file cannot also be a physical ancestor, even in a malformed imported index.
-			parts := strings.Split(original.Path, "/")
-			if len(parts) > 256 {
+			if strings.Count(original.Path, "/") >= entity.MaxPathDepth {
 				return fmt.Errorf("original path is too deep")
-			}
-			for depth := 1; depth < len(parts); depth++ {
-				var count int64
-				if err := tx.Model(&FileLocation{}).Where("location_id = ? AND path = ?", original.LocationID, strings.Join(parts[:depth], "/")).Count(&count).Error; err != nil {
-					return err
-				}
-				if count != 0 {
-					return fmt.Errorf("original parent is another file")
-				}
 			}
 		}
 		after = originals[len(originals)-1].FileID

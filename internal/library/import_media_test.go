@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/library/librarytest"
 	"github.com/stretchr/testify/require"
 )
 
@@ -19,7 +21,7 @@ func TestMediaOnlyImportRejectsRebindingRetainedPositions(t *testing.T) {
 		Identity: "ORIGINAL", Profile: entity.NewTapeProfile(nil, "")})
 	require.NoError(t, err)
 	require.NoError(t, target.db.Create(&Position{ID: 1, MediaID: 1, Path: "saved.txt",
-		Signature: []byte("saved-content"), FileDetail: &entity.PositionFile{Mode: 0o644}, Size: 10}).Error)
+		Signature: []byte("saved-content"), Mode: 0o644, Size: 10}).Error)
 
 	// A valid Media-only snapshot from another catalog happens to reuse that numeric ID.
 	source := newJSONLTestLibrary(t)
@@ -149,4 +151,51 @@ func TestLegacyTapeOnlyImportPreservesRetainedOwners(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestImportsWithoutFilesKeepTheOriginalsOfALocation(t *testing.T) {
+	// The originals of a Location, some below directories, stay when a backup replaces only Media.
+	ctx := context.Background()
+	source := newJSONLTestLibrary(t)
+	_, err := source.CreateMedia(ctx, &Media{ID: 1, Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: "REPLACED", Profile: entity.NewTapeProfile(nil, "")})
+	require.NoError(t, err)
+	var snapshot bytes.Buffer
+	require.NoError(t, source.Export(ctx, &snapshot, []entity.LibraryEntityType{
+		entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_MEDIA, entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_POSITION}))
+	legacy, err := json.Marshal(map[string]any{"tapes": []*legacyLibraryTape{{ID: 1, Barcode: "REPLACED"}}, "positions": []*legacyLibraryPosition{}})
+	require.NoError(t, err)
+	for name, backup := range map[string][]byte{"JSONL": snapshot.Bytes(), "legacy JSON": legacy} {
+		t.Run(name, func(t *testing.T) {
+			db, lib := newTestLibrary(t)
+			location := locationTestSource(t, lib)
+			observe(t, lib, location.ID, "top", "a/b/deep")
+			require.ErrorIs(t, lib.Import(ctx, bytes.NewReader(backup), true), ErrImportDryRun)
+			require.NoError(t, lib.Import(ctx, bytes.NewReader(backup), false))
+			librarytest.RequirePathTrees(t, db)
+			require.Equal(t, []string{"a/b/deep", "top"}, originalPaths(t, lib, location.ID))
+			media, err := lib.GetMedia(ctx, 1)
+			require.NoError(t, err)
+			require.Equal(t, "REPLACED", media.Identity)
+		})
+	}
+}
+
+func TestImportsRefuseImpossibleCopies(t *testing.T) {
+	// A copy without a place of its own, or with less than no content, comes from a damaged backup.
+	ctx := context.Background()
+	lib := newJSONLTestLibrary(t)
+	legacy, err := json.Marshal(map[string]any{"tapes": []*legacyLibraryTape{{ID: 1, Barcode: "TAPE01"}},
+		"positions": []*legacyLibraryPosition{{ID: -5, TapeID: 1, Path: "a/b"}}})
+	require.NoError(t, err)
+	require.ErrorContains(t, lib.Import(ctx, bytes.NewReader(legacy), false), "invalid legacy Position identity")
+
+	_, err = lib.CreateMedia(ctx, &Media{ID: 1, Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: "TAPE01", Profile: entity.NewTapeProfile(nil, "")})
+	require.NoError(t, err)
+	require.NoError(t, lib.db.Create(&Position{MediaID: 1, Path: "a/b", Size: 7}).Error)
+	var backup bytes.Buffer
+	require.NoError(t, lib.Export(ctx, &backup, []entity.LibraryEntityType{
+		entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_MEDIA, entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_POSITION}))
+	require.Contains(t, backup.String(), `"size":7`)
+	damaged := strings.Replace(backup.String(), `"size":7`, `"size":-7`, 1)
+	require.ErrorContains(t, lib.Import(ctx, strings.NewReader(damaged), false), "invalid imported Position size")
 }

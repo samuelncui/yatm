@@ -51,7 +51,7 @@ func TestCatalogPathUniquenessCoversTheFullPath(t *testing.T) {
 	}
 	require.Error(t, db.Create(&FileLocation{FileID: 4, LocationID: 1, Path: shared + "a"}).Error)
 
-	// Positions are unique per Media, and an ignored conflict on the path index writes nothing.
+	// Positions are unique per Media, and an ignored conflict on their unique index writes nothing.
 	position := func(path string, size int64) *Position {
 		return &Position{MediaID: 1, Path: path, Size: size}
 	}
@@ -62,7 +62,7 @@ func TestCatalogPathUniquenessCoversTheFullPath(t *testing.T) {
 	require.NoError(t, ignored.Error)
 	require.Zero(t, ignored.RowsAffected)
 	var stored []Position
-	require.NoError(t, db.Order("path").Find(&stored).Error)
+	require.NoError(t, db.Where("is_dir = ?", false).Order("path").Find(&stored).Error)
 	require.Len(t, stored, 2)
 	require.Equal(t, shared+"a", stored[0].Path)
 	require.EqualValues(t, 1, stored[0].Size)
@@ -77,27 +77,27 @@ func TestCatalogPathUniquenessCoversTheFullPath(t *testing.T) {
 		RootPath: "/" + strings.Repeat("r", entity.MaxPathBytes)}), "invalid Location root path")
 }
 
-func TestCatalogPathPagesFollowByteOrder(t *testing.T) {
-	// Keyset pages over paths visit every row once, in the byte order Go sorts strings in.
+func TestCatalogNamePagesFollowByteOrder(t *testing.T) {
+	// Keyset pages over names visit every row once, in the byte order Go sorts strings in.
 	db, _ := newTestLibrary(t)
-	paths := []string{"b", "B", "a", "a b", "a-b", "a/b", "a0", "Z", "e", "é", "é", "照片", "_x", "~x"}
-	for index, value := range paths {
-		require.NoError(t, db.Create(&FileLocation{FileID: int64(index + 1), LocationID: 1, Path: value}).Error)
+	names := []string{"b", "B", "a", "a b", "a-b", "a0", "Z", "e", "é", "é", "照片", "_x", "~x"}
+	for index, name := range names {
+		require.NoError(t, db.Create(&FileLocation{FileID: int64(index + 1), LocationID: 1, Path: name}).Error)
 	}
 	var listed []string
 	after := ""
 	for {
 		var page []string
-		require.NoError(t, db.Model(&FileLocation{}).Where("location_id = ? AND path > ?", 1, after).
-			Order("path").Limit(3).Pluck("path", &page).Error)
+		require.NoError(t, db.Model(&FileLocation{}).Where("location_id = ? AND parent_id = ? AND name > ?", 1, 0, after).
+			Order("name").Limit(3).Pluck("name", &page).Error)
 		if len(page) == 0 {
 			break
 		}
 		listed = append(listed, page...)
 		after = page[len(page)-1]
 	}
-	slices.Sort(paths)
-	require.Equal(t, paths, listed)
+	slices.Sort(names)
+	require.Equal(t, names, listed)
 }
 
 func TestConcurrentMkdirCreatesOneDirectory(t *testing.T) {

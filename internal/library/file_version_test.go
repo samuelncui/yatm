@@ -68,7 +68,7 @@ func TestOriginalIdentityIsExplicitAndNullable(t *testing.T) {
 	location, err := lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(
 		&ObservedEntry{Path: "a", Mode: 0644}, &ObservedEntry{Path: "b", Mode: 0644}), nil, nil)
 	require.NoError(t, err)
-	rows, err := lib.LocationOriginalsPage(ctx, location.ID, "", 10)
+	rows, err := lib.LocationOriginalsPage(ctx, location.ID, nil, 10)
 	require.NoError(t, err)
 	require.Len(t, rows, 2)
 	require.NotEqual(t, rows[0].FileID, rows[1].FileID)

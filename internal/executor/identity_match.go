@@ -61,6 +61,7 @@ func (e *Executor) MatchLocationObservations(ctx context.Context, location *libr
 // matchingFileIDs collects, in File-ID order, the identities relevant to the pending observations.
 func (e *Executor) matchingFileIDs(ctx context.Context, location *library.Location, store observation.MatchStore) ([]int64, error) {
 	var ids []int64
+	recorded := e.lib.OriginalPaths(location.ID)
 	after := ""
 	for {
 		pending, err := store.Pending(ctx, after, observation.BatchSize)
@@ -80,7 +81,7 @@ func (e *Executor) matchingFileIDs(ctx context.Context, location *library.Locati
 			}
 			keys = append(keys, row.Evidence.Keys()...)
 		}
-		originals, err := e.lib.ReadFileOriginalsAt(ctx, location.ID, paths)
+		originals, err := recorded.Read(ctx, paths)
 		if err != nil {
 			return nil, err
 		}

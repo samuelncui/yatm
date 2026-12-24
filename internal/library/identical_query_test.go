@@ -113,7 +113,7 @@ func TestIdenticalLocationPaginationAndStaleCursors(t *testing.T) {
 	require.Greater(t, next.Members[0].FileID, page.Members[1].FileID)
 	original := *page.Members[0].Original
 	original.Path = original.Path + "-relocated"
-	require.NoError(t, db.Save(&original).Error)
+	saveTestOriginal(t, db, &original)
 	changed, err := lib.OpenIdenticalSnapshot(ctx, scope)
 	require.NoError(t, err)
 	defer changed.Close()
@@ -275,7 +275,7 @@ func TestIdenticalGroupFingerprintOnlyTracksRelatedIdentity(t *testing.T) {
 
 			// Unrelated content changes invalidate overall pagination, but not this group's operation.
 			originals[3].Signature = []byte("different")
-			require.NoError(t, db.Save(&originals[3]).Error)
+			saveTestOriginal(t, db, &originals[3])
 			unrelated := open()
 			fingerprint, err := groupFingerprint(unrelated, group.ID)
 			require.NoError(t, err)
@@ -286,7 +286,7 @@ func TestIdenticalGroupFingerprintOnlyTracksRelatedIdentity(t *testing.T) {
 			version.Size, version.Mode, version.MtimeNS = 99, 0600, 123
 			require.NoError(t, db.Save(&version).Error)
 			originals[0].Size, originals[0].Mode, originals[0].MtimeNS = 99, 0600, 123
-			require.NoError(t, db.Save(&originals[0]).Error)
+			saveTestOriginal(t, db, &originals[0])
 			require.NoError(t, db.Model(ModelFile).Where("id = ?", files[0].ID).Update("name", "renamed").Error)
 			metadata := open()
 			fingerprint, err = groupFingerprint(metadata, group.ID)
@@ -295,13 +295,13 @@ func TestIdenticalGroupFingerprintOnlyTracksRelatedIdentity(t *testing.T) {
 
 			// Relocating a member or changing its signature changes the authoritative group token.
 			originals[0].Path = originals[0].Path + "-relocated"
-			require.NoError(t, db.Save(&originals[0]).Error)
+			saveTestOriginal(t, db, &originals[0])
 			rebound := open()
 			fingerprint, err = groupFingerprint(rebound, group.ID)
 			require.NoError(t, err)
 			require.NotEqual(t, group.Fingerprint, fingerprint)
 			originals[0].Signature = []byte("new-content")
-			require.NoError(t, db.Save(&originals[0]).Error)
+			saveTestOriginal(t, db, &originals[0])
 			changed := open()
 			changedFingerprint, err := groupFingerprint(changed, group.ID)
 			if source == IdenticalLocations {

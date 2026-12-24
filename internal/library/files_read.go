@@ -222,21 +222,6 @@ const factsBatch = 1000
 // copyFacts tells which copies of one content the Media hold.
 type copyFacts struct{ any, healthy, bad bool }
 
-// ReadFileOriginalsAt resolves one live page's optional associations with one query per batch.
-func (l *Library) ReadFileOriginalsAt(ctx context.Context, locationID int64, paths []string) (map[string]*FileLocation, error) {
-	result := make(map[string]*FileLocation, len(paths))
-	for batch := range slices.Chunk(paths, batchSize) {
-		var rows []*FileLocation
-		if err := l.readDB().WithContext(ctx).Where("location_id = ? AND path IN ?", locationID, batch).Find(&rows).Error; err != nil {
-			return nil, fmt.Errorf("read live associations failed, %w", err)
-		}
-		for _, row := range rows {
-			result[row.Path] = row
-		}
-	}
-	return result, nil
-}
-
 // ReadFileFacts fetches only requested attribute/status dependencies in bounded batches.
 func (l *Library) ReadFileFacts(ctx context.Context, ids []int64, attributes, status bool) (map[int64]*FileReadFacts, error) {
 	// Original associations serve attributes and live status; they never assert current existence.

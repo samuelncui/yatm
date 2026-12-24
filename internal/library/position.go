@@ -3,44 +3,66 @@ package library
 import (
 	"context"
 	"fmt"
-	"io/fs"
-	"path"
-	"strings"
 
 	"github.com/samuelncui/yatm/entity"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 var (
 	ModelPosition = new(Position)
 )
 
+// Position is a file copy on a Media, or a directory above one (treeTable).
 type Position struct {
-	ID          int64  `gorm:"primaryKey;autoIncrement" json:"id,omitempty"`
-	MediaID     int64  `gorm:"index:idx_positions_media_parent,priority:1;index:idx_positions_media_files,priority:1;index:idx_positions_media_path,unique,priority:1" json:"media_id,omitempty"`
-	Path        string `gorm:"type:varchar(4096);index:idx_positions_media_parent,priority:3;index:idx_positions_media_path,unique,priority:2" json:"path,omitempty"`
-	IsDir       bool   `gorm:"not null;default:false;index:idx_positions_media_files,priority:2" json:"is_dir,omitempty"`
-	WrittenAtNS int64  `gorm:"index:idx_positions_media_files,priority:3" json:"written_at_ns,string"`
+	ID      int64 `gorm:"primaryKey;autoIncrement" json:"id,omitempty"`
+	MediaID int64 `gorm:"not null;index:idx_positions_parent_name,unique,priority:1;index:idx_positions_media_state,priority:1" json:"media_id,omitempty"`
 
-	// ParentPath is derived from Path on save for the directory index; it is not exported.
-	ParentPath string `gorm:"type:varchar(4096);index:idx_positions_media_parent,priority:2" json:"-"`
+	// ParentID, Name and Path place the row, and change only together. A backup holds the path alone, from
+	// which an import derives the rest with the directories.
+	ParentID int64  `gorm:"not null;default:0;index:idx_positions_parent_name,unique,priority:2" json:"-"`
+	Name     string `gorm:"type:varchar(255);not null;index:idx_positions_parent_name,unique,priority:3" json:"-"`
+	Path     string `gorm:"type:varchar(4096);not null" json:"path,omitempty"`
+	IsDir    bool   `gorm:"not null;default:false;index:idx_positions_parent_name,unique,priority:4;index:idx_positions_media_state,priority:2" json:"-"`
 
-	// Content: the signature identifies it, and Size is the content size SQL sums.
+	// The content and file attributes of the copy, in the same columns as an original's and a version's: the
+	// signature identifies the content, and SQL sums Size.
 	Signature []byte `gorm:"type:varbinary(256);index:idx_positions_signature" json:"signature,omitempty"`
 	Size      int64  `json:"size,omitempty"`
+	Mode      uint32 `json:"mode,omitempty"`
+	MtimeNS   int64  `json:"mtime_ns,string"`
 	// StoredSize is the bytes a copy YATM compressed, or any tar copy, occupies on Media; nil means the
 	// copy occupies its size.
-	StoredSize *int64 `json:"stored_size,omitempty"`
+	StoredSize  *int64 `json:"stored_size,omitempty"`
+	WrittenAtNS int64  `gorm:"index:idx_positions_media_state,priority:4" json:"written_at_ns,string"`
 
-	// FileDetail holds the file attributes of the copy on its Media.
-	FileDetail *entity.PositionFile `gorm:"type:bytes" json:"file_detail,omitempty"`
 	// StorageMetadata holds where and how the copy sits on its Media; the read order derives from it.
 	StorageMetadata *entity.StorageMetadata `gorm:"type:bytes" json:"storage_metadata,omitempty"`
 
 	// Health is the latest read of the copy's content; only its status is filtered by SQL.
-	HealthStatus entity.PositionHealth        `gorm:"not null;default:1;index:idx_positions_health" json:"health_status,omitempty"`
+	HealthStatus entity.PositionHealth        `gorm:"not null;default:1;index:idx_positions_media_state,priority:3" json:"health_status,omitempty"`
 	HealthDetail *entity.PositionHealthDetail `gorm:"type:bytes" json:"health_detail,omitempty"`
+}
+
+// positionTable places the Positions of a Media.
+var positionTable = &treeTable{name: "positions", owner: "media_id", create: createPositionDirectories}
+
+func createPositionDirectories(tx *gorm.DB, mediaID int64, directories []*treeRow) error {
+	positions := make([]*Position, 0, len(directories))
+	for _, directory := range directories {
+		positions = append(positions, &Position{MediaID: mediaID, ParentID: directory.ParentID, Name: directory.Name,
+			Path: directory.Path, IsDir: true, Mode: directoryMode})
+	}
+	if err := tx.CreateInBatches(positions, positionBatchSize).Error; err != nil {
+		return err
+	}
+	for index, position := range positions {
+		directories[index].ID = position.ID
+	}
+	return nil
+}
+
+func (position *Position) treeRow() treeRow {
+	return treeRow{ID: position.ID, ParentID: position.ParentID, Name: position.Name, Path: position.Path, IsDir: position.IsDir}
 }
 
 func (position *Position) BeforeSave(*gorm.DB) error {
@@ -48,32 +70,45 @@ func (position *Position) BeforeSave(*gorm.DB) error {
 	if position.HealthStatus == entity.PositionHealth_POSITION_HEALTH_UNSPECIFIED {
 		position.HealthStatus = entity.PositionHealth_POSITION_HEALTH_HEALTHY
 	}
-	position.ParentPath = positionParentPath(position.Path)
 	position.Signature = nullableSignature(position.Signature)
 	return nil
 }
 
-// positionParentPath derives the directory index key of a Position: the parent directory's path with
-// its trailing slash, or empty for a top-level entry. Directory Paths end with a slash.
-func positionParentPath(value string) string {
-	value = strings.TrimSuffix(value, "/")
-	if index := strings.LastIndexByte(value, '/'); index >= 0 {
-		return value[:index+1]
+// BeforeCreate places a copy that is created by its path alone, with the directories above it. Work on many
+// copies places them together before it creates them.
+func (position *Position) BeforeCreate(tx *gorm.DB) error {
+	if position.Name != "" {
+		return nil
 	}
-	return ""
+	tree := newPathTree(tx.Session(&gorm.Session{NewDB: true}), positionTable, position.MediaID)
+	if err := tree.ensure([]string{position.Path}); err != nil {
+		return err
+	}
+	position.ParentID, position.Name = tree.place(position.Path)
+	return nil
+}
+
+// AwaitPlace marks a copy that is written with its own ID before the directories above it, which
+// PlacePositions then makes.
+func (position *Position) AwaitPlace() {
+	position.ParentID, position.Name = awaitPlace(position.ID, position.Path)
+}
+
+// PlacePositions creates the directories above the copies of table that await their place and puts the copies
+// below them.
+func PlacePositions(tx *gorm.DB, table string) error {
+	return (&treeTable{name: table, owner: positionTable.owner, create: positionTable.create}).placeFiles(tx)
 }
 
 // StorageOrder derives the key that orders the read of this copy on its Media.
 func (position *Position) StorageOrder() []byte { return entity.StorageOrder(position.StorageMetadata) }
 
-// PositionSource yields physical file positions in path order.
-type PositionSource func(context.Context, func(*Position) error) error
-
-// ListPositionsPage returns immediate children using a stable path cursor.
+// ListPositionsPage returns the children of a directory by name, after the path of one of them. A directory
+// stands behind a file of its name.
 func (l *Library) ListPositionsPage(
 	ctx context.Context,
 	mediaID int64,
-	parentPath string,
+	directory string,
 	after string,
 	limit int,
 ) ([]*Position, bool, error) {
@@ -81,14 +116,24 @@ func (l *Library) ListPositionsPage(
 		return nil, false, fmt.Errorf("list Media positions failed, limit=%d", limit)
 	}
 
-	// Read one sentinel row from the composite parent-and-path index.
+	// A path without a row has no children.
+	db := l.readDB().WithContext(ctx)
+	parentID, found, err := newPathTree(db, positionTable, mediaID).directoryAt(directory)
+	if err != nil || !found {
+		return nil, false, err
+	}
+
+	// Read one sentinel row in the order of the unique index.
+	query := db.Where("media_id = ? AND parent_id = ?", mediaID, parentID)
+	if after != "" {
+		_, name := splitPlace(after)
+		query = query.Where("(name, is_dir) > (?, ?)", name, isDirectoryPath(after))
+	}
 	positions := make([]*Position, 0, limit+1)
-	if err := l.readDB().WithContext(ctx).
-		Where("media_id = ? AND parent_path = ? AND path > ?", mediaID, parentPath, after).
-		Order("path ASC").Limit(limit + 1).Find(&positions).Error; err != nil {
+	if err := query.Order("name, is_dir").Limit(limit + 1).Find(&positions).Error; err != nil {
 		return nil, false, fmt.Errorf(
 			"list Media positions failed, media_id=%d parent=%q after=%q, %w",
-			mediaID, parentPath, after, err,
+			mediaID, directory, after, err,
 		)
 	}
 	hasMore := len(positions) > limit
@@ -98,7 +143,8 @@ func (l *Library) ListPositionsPage(
 	return positions, hasMore, nil
 }
 
-// ListMediaFilePositions returns one physical Position page in path order.
+// ListMediaFilePositions returns one page of the file copies of a Media after the path of one of them. Copies
+// of one directory stand together, by name.
 func (l *Library) ListMediaFilePositions(
 	ctx context.Context,
 	mediaID int64,
@@ -108,19 +154,16 @@ func (l *Library) ListMediaFilePositions(
 	if limit <= 0 {
 		return nil, fmt.Errorf("list Media file positions failed, limit=%d", limit)
 	}
-	positions := make([]*Position, 0, limit)
-	if err := l.readDB().WithContext(ctx).
-		Where("media_id = ? AND is_dir = ? AND path > ?", mediaID, false, after).
-		Order("path").Limit(limit).Find(&positions).Error; err != nil {
-		return nil, fmt.Errorf(
-			"list Media file positions failed, media_id=%d after=%q, %w", mediaID, after, err,
-		)
+	tree := newPathTree(l.readDB().WithContext(ctx), positionTable, mediaID)
+	cursor, err := tree.cursor(after)
+	if err != nil {
+		return nil, err
 	}
-	return positions, nil
+	return filesAfter[Position](tree, cursor, limit)
 }
 
-// ListMediaPositionsByHealth returns one page of the Media's file copies whose health is one of
-// health, in path order after a path cursor.
+// ListMediaPositionsByHealth returns one page of the Media's file copies whose health is one of health,
+// ordered and continued like ListMediaFilePositions.
 func (l *Library) ListMediaPositionsByHealth(
 	ctx context.Context,
 	mediaID int64,
@@ -131,15 +174,18 @@ func (l *Library) ListMediaPositionsByHealth(
 	if limit <= 0 {
 		return nil, false, fmt.Errorf("list Media positions by health failed, limit=%d", limit)
 	}
+	tree := newPathTree(l.readDB().WithContext(ctx), positionTable, mediaID)
+	cursor, err := tree.cursor(after)
+	if err != nil {
+		return nil, false, err
+	}
 
 	// Read one sentinel row to report whether another page follows.
-	positions := make([]*Position, 0, limit+1)
-	if err := l.readDB().WithContext(ctx).
-		Where("media_id = ? AND is_dir = ? AND health_status IN ? AND path > ?", mediaID, false, health, after).
-		Order("path").Limit(limit + 1).Find(&positions).Error; err != nil {
-		return nil, false, fmt.Errorf(
-			"list Media positions by health failed, media_id=%d after=%q, %w", mediaID, after, err,
-		)
+	positions, err := filesAfter[Position](tree, cursor, limit+1, func(db *gorm.DB) *gorm.DB {
+		return db.Where("health_status IN ?", health)
+	})
+	if err != nil {
+		return nil, false, err
 	}
 	hasMore := len(positions) > limit
 	if hasMore {
@@ -148,197 +194,21 @@ func (l *Library) ListMediaPositionsByHealth(
 	return positions, hasMore, nil
 }
 
-// BuildPositionTree adds directly queryable parent paths and derived directory rows to a sorted manifest.
-func BuildPositionTree(ctx context.Context, source PositionSource, yield func(*Position) error) error {
-	if source == nil {
-		return fmt.Errorf("build Position tree failed, source is nil")
-	}
-	if yield == nil {
-		return fmt.Errorf("build Position tree failed, yield is nil")
-	}
-
-	// Close completed directories deepest-first and propagate their aggregate to their parent.
-	stack := make([]*Position, 0, 8)
-	closeDirectories := func(keep int) error {
-		for len(stack) > keep {
-			directory := stack[len(stack)-1]
-			stack = stack[:len(stack)-1]
-			if len(stack) > 0 {
-				addPositionSummary(stack[len(stack)-1], directory)
-			}
-			if err := yield(directory); err != nil {
-				return err
-			}
+// MediaPaths returns a lookup of what a path of the Media is in its record: a copy, a directory above one or
+// nothing. The record of a copy that is gone may stand beside a directory of its path, and then the path is
+// the copy's. The lookup remembers the directories it found, for a write that asks about every file while it
+// holds the Media.
+func (l *Library) MediaPaths(ctx context.Context, mediaID int64) func(path string) (exists, directory bool, err error) {
+	tree := newPathTree(l.readDB().WithContext(ctx), positionTable, mediaID)
+	return func(path string) (exists, directory bool, err error) {
+		entries, err := entriesAt[treeRow](tree, "entry.id, entry.is_dir", []string{path}, true)
+		if err != nil || len(entries) == 0 {
+			return false, false, err
 		}
-		return nil
-	}
-
-	// Stream files while retaining only the currently open directory chain.
-	if err := source(ctx, func(position *Position) error {
-		if position == nil {
-			return fmt.Errorf("build Position tree failed, position is nil")
+		directory = true
+		for _, entry := range entries {
+			directory = directory && entry.IsDir
 		}
-		if err := entity.ValidateRelativePath(position.Path); err != nil {
-			return fmt.Errorf("build Position tree failed, %w", err)
-		}
-
-		directoryPaths := make([]string, 0, 8)
-		if directory := path.Dir(position.Path); directory != "." {
-			var current string
-			for _, name := range strings.Split(directory, "/") {
-				current += name + "/"
-				directoryPaths = append(directoryPaths, current)
-			}
-		}
-
-		common := 0
-		for common < len(stack) && common < len(directoryPaths) && stack[common].Path == directoryPaths[common] {
-			common++
-		}
-		if err := closeDirectories(common); err != nil {
-			return err
-		}
-		for index := common; index < len(directoryPaths); index++ {
-			parentPath := ""
-			if index > 0 {
-				parentPath = directoryPaths[index-1]
-			}
-			stack = append(stack, &Position{
-				MediaID: position.MediaID, Path: directoryPaths[index], ParentPath: parentPath,
-				IsDir: true, FileDetail: &entity.PositionFile{Mode: uint32(fs.ModeDir | fs.ModePerm)},
-			})
-		}
-
-		position.IsDir = false
-		if len(stack) == 0 {
-			position.ParentPath = ""
-		} else {
-			position.ParentPath = stack[len(stack)-1].Path
-			addPositionSummary(stack[len(stack)-1], position)
-		}
-		return yield(position)
-	}); err != nil {
-		return err
+		return true, directory, nil
 	}
-	return closeDirectories(0)
-}
-
-func addPositionSummary(target, child *Position) {
-	// Unknown zero values must not hide known pre-epoch child times.
-	target.Size += child.Size
-	if mtime := child.FileDetail.GetMtimeNs(); mtime != 0 && (target.FileDetail.GetMtimeNs() == 0 || target.FileDetail.GetMtimeNs() < mtime) {
-		target.FileDetail.MtimeNs = mtime
-	}
-	if child.WrittenAtNS != 0 && (target.WrittenAtNS == 0 || target.WrittenAtNS < child.WrittenAtNS) {
-		target.WrittenAtNS = child.WrittenAtNS
-	}
-}
-
-// rebuildPositionIndex rebuilds every Media's derived directories inside the caller's import
-// transaction, which publishes the rebuilt trees together with the imported Positions.
-func rebuildPositionIndex(ctx context.Context, tx *gorm.DB) error {
-	// Rebuild one Media at a time, each from its own physical Positions.
-	tx = tx.WithContext(ctx)
-	var mediaIDs []int64
-	if err := tx.Model(&Position{}).Distinct("media_id").Order("media_id").Pluck("media_id", &mediaIDs).Error; err != nil {
-		return fmt.Errorf("list Position Media failed, %w", err)
-	}
-	for _, mediaID := range mediaIDs {
-		if err := rebuildMediaPositionIndex(ctx, tx, mediaID); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// mergeMediaDirectories adds summaries derived from newly appended files to the Media's directory index.
-// The appended paths are new, so combining each partial summary with the stored one equals a full rebuild.
-func mergeMediaDirectories(tx *gorm.DB, mediaID int64, directories []*Position) error {
-	paths := make([]string, 0, len(directories))
-	for _, directory := range directories {
-		paths = append(paths, directory.Path)
-	}
-	var stored []*Position
-	if err := tx.Where("media_id = ? AND is_dir = ? AND path IN ?", mediaID, true, paths).Find(&stored).Error; err != nil {
-		return fmt.Errorf("read Position directories failed, media_id=%d, %w", mediaID, err)
-	}
-	byPath := make(map[string]*Position, len(stored))
-	for _, directory := range stored {
-		byPath[directory.Path] = directory
-	}
-
-	// Update existing summaries in place and insert directories first reached by this append.
-	created := make([]*Position, 0, len(directories))
-	for _, directory := range directories {
-		existing, ok := byPath[directory.Path]
-		if !ok {
-			created = append(created, directory)
-			continue
-		}
-		addPositionSummary(existing, directory)
-	}
-	if len(stored) > 0 {
-		if err := tx.Clauses(clause.OnConflict{
-			Columns: []clause.Column{{Name: "id"}}, UpdateAll: true,
-		}).CreateInBatches(stored, batchSize).Error; err != nil {
-			return fmt.Errorf("update Position directories failed, media_id=%d, %w", mediaID, err)
-		}
-	}
-	if len(created) > 0 {
-		if err := tx.CreateInBatches(created, batchSize).Error; err != nil {
-			return fmt.Errorf("create Position directories failed, media_id=%d, %w", mediaID, err)
-		}
-	}
-	return nil
-}
-
-func rebuildMediaPositionIndex(ctx context.Context, tx *gorm.DB, mediaID int64) error {
-	if err := tx.Where("media_id = ? AND is_dir = ?", mediaID, true).Delete(&Position{}).Error; err != nil {
-		return fmt.Errorf("clear derived Position directories failed, media_id=%d, %w", mediaID, err)
-	}
-
-	positions := make([]*Position, 0, batchSize)
-	flush := func() error {
-		if len(positions) == 0 {
-			return nil
-		}
-		if err := tx.CreateInBatches(positions, batchSize).Error; err != nil {
-			return fmt.Errorf("write Position index failed, media_id=%d, %w", mediaID, err)
-		}
-		positions = positions[:0]
-		return nil
-	}
-	yield := func(position *Position) error {
-		// A file's row already holds the parent path its own path gives, so only the directories are written.
-		if !position.IsDir {
-			return nil
-		}
-		positions = append(positions, position)
-		if len(positions) == batchSize {
-			return flush()
-		}
-		return nil
-	}
-
-	// The tree is built in path order, which is listed once, so that no page by path depends on the
-	// database reading that order from an index.
-	source := func(_ context.Context, emit func(*Position) error) error {
-		var ids []int64
-		if err := tx.Model(ModelPosition).Where("media_id = ? AND is_dir = ?", mediaID, false).
-			Order("path").Pluck("id", &ids).Error; err != nil {
-			return fmt.Errorf("list physical Positions failed, media_id=%d, %w", mediaID, err)
-		}
-		return readListedPositions(tx, ids, emit)
-	}
-	if err := BuildPositionTree(ctx, source, yield); err != nil {
-		return err
-	}
-	return flush()
-}
-
-// MediaPathEntry reports whether a Position, a derived directory included, holds path on the Media.
-func (l *Library) MediaPathEntry(ctx context.Context, mediaID int64, path string) (exists, directory bool, err error) {
-	var position Position
-	result := l.readDB().WithContext(ctx).Select("id", "is_dir").Where("media_id = ? AND path = ?", mediaID, path).Limit(1).Find(&position)
-	return result.RowsAffected > 0, position.IsDir, result.Error
 }

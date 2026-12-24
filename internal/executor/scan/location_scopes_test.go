@@ -42,7 +42,7 @@ func TestAnalyzeBasicSelectedScopesDoNotReadUnselectedContent(t *testing.T) {
 	require.Equal(t, source.Name, job.TargetName)
 
 	// Unknown content remains unknown; basic collection does not invent saved versions or hash evidence.
-	rows, err := exe.Lib().LocationOriginalsPage(context.Background(), source.ID, "", 100)
+	rows, err := exe.Lib().LocationOriginalsPage(context.Background(), source.ID, nil, 100)
 	require.NoError(t, err)
 	require.Len(t, rows, 2)
 	for _, row := range rows {
@@ -62,7 +62,7 @@ func TestAnalyzeFailedRangeRequiresNewJobForAllSelections(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, failed.Error, "missing")
 
-	rows, err := exe.Lib().LocationOriginalsPage(context.Background(), source.ID, "", 100)
+	rows, err := exe.Lib().LocationOriginalsPage(context.Background(), source.ID, nil, 100)
 	require.NoError(t, err)
 	require.Empty(t, rows)
 
@@ -71,7 +71,7 @@ func TestAnalyzeFailedRangeRequiresNewJobForAllSelections(t *testing.T) {
 	writeAnalyzeFile(t, source, "missing/file", "now available")
 	fresh, _ := runAnalysis(t, exe, &entity.ScanJobSpec{ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_ORIGINALS, Selections: scanLocationSelections(source.ID, "available", "missing")})
 	require.Equal(t, entity.JobPhase_JOB_PHASE_COMPLETED, fresh.Phase())
-	rows, err = exe.Lib().LocationOriginalsPage(context.Background(), source.ID, "", 100)
+	rows, err = exe.Lib().LocationOriginalsPage(context.Background(), source.ID, nil, 100)
 	require.NoError(t, err)
 	require.Len(t, rows, 2)
 }
@@ -82,7 +82,7 @@ func TestAnalyzeExplicitFileObeysIgnore(t *testing.T) {
 	writeAnalyzeFile(t, source, "excluded/file", "explicitly selected")
 	r, _ := runAnalysis(t, exe, &entity.ScanJobSpec{ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_ORIGINALS, Selections: scanLocationSelections(source.ID, "excluded/file")})
 	require.Equal(t, entity.JobPhase_JOB_PHASE_COMPLETED, r.Phase())
-	rows, err := exe.Lib().LocationOriginalsPage(context.Background(), source.ID, "", 100)
+	rows, err := exe.Lib().LocationOriginalsPage(context.Background(), source.ID, nil, 100)
 	require.NoError(t, err)
 	require.Empty(t, rows)
 }
@@ -124,7 +124,7 @@ func TestAnalyzeSelectionsPublishMultipleLocationsIndependently(t *testing.T) {
 	require.Empty(t, job.TargetName)
 
 	for _, source := range []*library.Location{first, second} {
-		rows, err := exe.Lib().LocationOriginalsPage(context.Background(), source.ID, "", 10)
+		rows, err := exe.Lib().LocationOriginalsPage(context.Background(), source.ID, nil, 10)
 		require.NoError(t, err)
 		require.Len(t, rows, 1)
 		require.Equal(t, "shared/name.txt", rows[0].Path)
@@ -137,7 +137,7 @@ func TestAnalyzeSelectionsPublishMultipleLocationsIndependently(t *testing.T) {
 	require.NotEqual(t, entries[0].MatchedFileID, entries[1].MatchedFileID)
 
 	// A Library root can contribute another Location without creating a misleading primary target.
-	firstRows, err := exe.Lib().LocationOriginalsPage(context.Background(), first.ID, "", 10)
+	firstRows, err := exe.Lib().LocationOriginalsPage(context.Background(), first.ID, nil, 10)
 	require.NoError(t, err)
 	mixed, _ := runAnalysis(t, exe, &entity.ScanJobSpec{Selections: []*entity.FileSelection{
 		{Target: &entity.FileSelection_Location{Location: &entity.LocationSelection{LocationId: second.ID, Path: "shared"}}},
@@ -218,11 +218,11 @@ func TestScanPreparationFailurePublishesNoLocation(t *testing.T) {
 	}
 	r, _ := runAnalysis(t, exe, &entity.ScanJobSpec{Selections: []*entity.FileSelection{selectPath(first), selectPath(second), selectPath(third)}, ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_ORIGINALS})
 	require.Equal(t, entity.JobPhase_JOB_PHASE_UNSPECIFIED, r.Phase())
-	firstRows, err := exe.Lib().LocationOriginalsPage(ctx, first.ID, "", 10)
+	firstRows, err := exe.Lib().LocationOriginalsPage(ctx, first.ID, nil, 10)
 	require.NoError(t, err)
 	require.Empty(t, firstRows)
 	for _, source := range []*library.Location{second, third} {
-		rows, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, "", 10)
+		rows, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, nil, 10)
 		require.NoError(t, err)
 		require.Empty(t, rows)
 	}
@@ -232,7 +232,7 @@ func TestScanPreparationFailurePublishesNoLocation(t *testing.T) {
 	writeAnalyzeFile(t, second, "selected/b", "second")
 	fresh, _ := runAnalysis(t, exe, &entity.ScanJobSpec{Selections: []*entity.FileSelection{selectPath(first), selectPath(second), selectPath(third)}, ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_ORIGINALS})
 	require.Equal(t, entity.JobPhase_JOB_PHASE_COMPLETED, fresh.Phase())
-	firstRows, err = exe.Lib().LocationOriginalsPage(ctx, first.ID, "", 10)
+	firstRows, err = exe.Lib().LocationOriginalsPage(ctx, first.ID, nil, 10)
 	require.NoError(t, err)
 	require.Len(t, firstRows, 2)
 }

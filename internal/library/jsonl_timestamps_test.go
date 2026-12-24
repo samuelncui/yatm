@@ -104,7 +104,7 @@ func TestLibraryNanosecondLegacyImport(t *testing.T) {
 			require.Equal(t, want, media.CreatedAtNS)
 			position, err := readTestPosition(lib, 11)
 			require.NoError(t, err)
-			require.Equal(t, want, position.FileDetail.GetMtimeNs())
+			require.Equal(t, want, position.MtimeNS)
 			require.Equal(t, want, position.WrittenAtNS)
 			version, err := lib.LatestFileVersion(context.Background(), 7)
 			require.NoError(t, err)

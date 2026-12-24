@@ -84,7 +84,7 @@ func TestMixedPhysicalAndLogicalSelectionsDeduplicateWithFrozenRevision(t *testi
 	location, err := lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(
 		observedTestEntry("dir/a.txt", "same"), observedTestEntry("dir/b.txt", "same")), nil, nil)
 	require.NoError(t, err)
-	files, err := lib.LocationOriginalsPage(ctx, location.ID, "", 10)
+	files, err := lib.LocationOriginalsPage(ctx, location.ID, nil, 10)
 	require.NoError(t, err)
 	require.Len(t, files, 2)
 	require.NoError(t, db.Create(&FileVersion{FileID: files[0].FileID, Signature: []byte("saved-other-content")}).Error)

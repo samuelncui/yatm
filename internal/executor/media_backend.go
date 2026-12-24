@@ -42,9 +42,12 @@ func (e *Executor) newAttempt(jobID int64, logger *logrus.Logger, mediaWait func
 			stored, err := e.Lib().GetMediaByIdentity(ctx, kind, identity)
 			return descriptorOf(stored), err
 		},
-		Recorded: func(ctx context.Context, mediaID int64, path string) (mediapkg.PathEntry, error) {
-			exists, directory, err := e.Lib().MediaPathEntry(ctx, mediaID, path)
-			return mediapkg.PathEntry{Exists: exists, Directory: directory}, err
+		Recorded: func(ctx context.Context, mediaID int64) func(string) (mediapkg.PathEntry, error) {
+			recorded := e.Lib().MediaPaths(ctx, mediaID)
+			return func(path string) (mediapkg.PathEntry, error) {
+				exists, directory, err := recorded(path)
+				return mediapkg.PathEntry{Exists: exists, Directory: directory}, err
+			}
 		},
 		TapeDir: func(ctx context.Context, barcode string) (string, error) {
 			return e.EnsureTapeWorkPath(ctx, jobID, barcode)

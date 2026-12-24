@@ -12,7 +12,6 @@ import (
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 type legacyLibraryFile struct {
@@ -102,6 +101,10 @@ type stagedLibraryPosition struct {
 
 func (stagedLibraryPosition) TableName() string { return "positions_staging" }
 
+// stagedPathIndex finds a staged copy by its path. finishLibraryStaging drops it, since the current model has no
+// index over a path.
+const stagedPathIndex = "idx_positions_staging_path"
+
 type stagedLibraryVersion library.FileVersion
 
 func (stagedLibraryVersion) TableName() string { return "file_versions_staging" }
@@ -117,6 +120,10 @@ func prepareLibrary(ctx context.Context, db *gorm.DB, indexRoot string, report *
 		&stagedLibraryFile{}, &stagedLibraryMedia{}, &stagedLibraryPosition{}, &stagedLibraryVersion{},
 	); err != nil {
 		return fmt.Errorf("create current Library staging tables failed, %w", err)
+	}
+	// The captured indexes name copies by path, before the copies stand below their directories.
+	if err := db.WithContext(ctx).Exec("CREATE UNIQUE INDEX IF NOT EXISTS " + stagedPathIndex + " ON positions_staging (media_id, path)").Error; err != nil {
+		return fmt.Errorf("create Library staging index failed, %w", err)
 	}
 
 	// Copy the legacy catalog without retaining complete tables in memory.
@@ -137,7 +144,9 @@ func prepareLibrary(ctx context.Context, db *gorm.DB, indexRoot string, report *
 	if err != nil {
 		return err
 	}
-	if err := rebuildStagedPositionIndex(ctx, db); err != nil {
+	if err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return library.PlacePositions(tx, stagedLibraryPosition{}.TableName())
+	}); err != nil {
 		return err
 	}
 	if err := prepareArchivedVersions(ctx, db, report); err != nil {
@@ -325,98 +334,6 @@ func indexLibraryTape(
 	return int(indexed), warnings, nil
 }
 
-func rebuildStagedPositionIndex(ctx context.Context, db *gorm.DB) error {
-	// Rebuild one reconciled Tape tree at a time without retaining its manifest.
-	var tapeCursor int64
-	for {
-		var tapes []*stagedLibraryMedia
-		if err := db.WithContext(ctx).Where("id > ?", tapeCursor).Order("id").Limit(256).Find(&tapes).Error; err != nil {
-			return fmt.Errorf("read migrated Tapes for Position indexing failed, cursor=%d, %w", tapeCursor, err)
-		}
-		if len(tapes) == 0 {
-			return nil
-		}
-		for _, tape := range tapes {
-			if err := rebuildStagedTapePositionIndex(ctx, db, tape.ID); err != nil {
-				return err
-			}
-			tapeCursor = tape.ID
-		}
-	}
-}
-
-func rebuildStagedTapePositionIndex(ctx context.Context, db *gorm.DB, tapeID int64) error {
-	// Replace every derived directory and parent field atomically for this Tape.
-	if err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Reconciled physical rows are authoritative; discard only their derived directories.
-		if err := tx.Where("media_id = ? AND is_dir = ?", tapeID, true).
-			Delete(&stagedLibraryPosition{}).Error; err != nil {
-			return fmt.Errorf("clear migrated Position directories failed, tape_id=%d, %w", tapeID, err)
-		}
-
-		// Bound target writes while the tree builder streams the physical inventory.
-		positions := make([]*stagedLibraryPosition, 0, 256)
-		flush := func() error {
-			if len(positions) == 0 {
-				return nil
-			}
-			// Physical rows already hold every other fact; only derived directories are new rows.
-			result := tx.Clauses(clause.OnConflict{
-				Columns: []clause.Column{{Name: "id"}}, DoUpdates: clause.AssignmentColumns([]string{"parent_path"}),
-			}).CreateInBatches(positions, 256)
-			if result.Error != nil {
-				return fmt.Errorf("write migrated Position index failed, tape_id=%d, %w", tapeID, result.Error)
-			}
-			positions = positions[:0]
-			return nil
-		}
-
-		yield := func(position *library.Position) error {
-			positions = append(positions, &stagedLibraryPosition{Position: *position})
-			if len(positions) == cap(positions) {
-				return flush()
-			}
-			return nil
-		}
-
-		// Rebuild from checked staging values in the tree builder's required path order.
-		var cursorPath string
-		var cursorID int64
-		source := func(_ context.Context, emit func(*library.Position) error) error {
-			for {
-				var files []*stagedLibraryPosition
-				if err := tx.Where(
-					"media_id = ? AND is_dir = ? AND (path > ? OR (path = ? AND id > ?))",
-					tapeID,
-					false,
-					cursorPath,
-					cursorPath,
-					cursorID,
-				).Order("path, id").Limit(256).Find(&files).Error; err != nil {
-					return fmt.Errorf("read migrated physical Positions failed, tape_id=%d, %w", tapeID, err)
-				}
-				if len(files) == 0 {
-					return nil
-				}
-				for _, file := range files {
-					if err := emit(&file.Position); err != nil {
-						return err
-					}
-					cursorPath = file.Path
-					cursorID = file.ID
-				}
-			}
-		}
-		if err := library.BuildPositionTree(ctx, source, yield); err != nil {
-			return err
-		}
-		return flush()
-	}); err != nil {
-		return err
-	}
-	return nil
-}
-
 func copyLibraryFiles(ctx context.Context, db *gorm.DB) (int, error) {
 	// Page legacy rows without changing their source timestamp representation.
 	var cursor int64
@@ -516,7 +433,7 @@ func copyLibraryTapes(ctx context.Context, db *gorm.DB) (int, error) {
 }
 
 func copyLibraryPositions(ctx context.Context, db *gorm.DB) error {
-	// Copy physical rows only; rebuildStagedPositionIndex derives parents and directories after reconciliation.
+	// Copy physical rows only; they get their directories after reconciliation.
 	var cursor int64
 	for {
 		var source []*legacyLibraryPosition
@@ -541,13 +458,15 @@ func copyLibraryPositions(ctx context.Context, db *gorm.DB) error {
 			if err != nil {
 				return fmt.Errorf("convert legacy Position %d write time failed, %w", position.ID, err)
 			}
-			rows = append(rows, &stagedLibraryPosition{
+			row := &stagedLibraryPosition{
 				Position: library.Position{
 					ID: position.ID, MediaID: position.TapeID, Path: position.Path, WrittenAtNS: writtenAtNS,
-					Size: position.Size, FileDetail: &entity.PositionFile{Mode: position.Mode, MtimeNs: mtimeNS},
+					Size: position.Size, Mode: position.Mode, MtimeNS: mtimeNS,
 				},
 				FileID: position.FileID, Hash: position.Hash,
-			})
+			}
+			row.AwaitPlace()
+			rows = append(rows, row)
 		}
 		if err := db.WithContext(ctx).CreateInBatches(rows, 256).Error; err != nil {
 			return fmt.Errorf("write current Positions failed, cursor=%d, %w", cursor, err)

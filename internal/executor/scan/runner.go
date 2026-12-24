@@ -59,9 +59,11 @@ func init() {
 }
 
 type runner struct {
-	scopes       []*Scope
-	locations    []int64
-	sources      map[int64]*library.Location
+	scopes    []*Scope
+	locations []int64
+	sources   map[int64]*library.Location
+	// recorded looks up the originals of each source while its observations are saved.
+	recorded     map[int64]*library.OriginalPaths
 	lock         sync.Mutex
 	phase        entity.JobPhase
 	phaseStarted time.Time

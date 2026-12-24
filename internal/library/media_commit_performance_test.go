@@ -210,7 +210,7 @@ func newCommitMediaPerfFixture(b *testing.B, count int) (*Library, *commitMediaP
 				}
 				versions = append(versions, &FileVersion{FileID: file.ID, Signature: signature, Size: size, Mode: 0o644, MtimeNS: int64(index)})
 				copies = append(copies, &Position{MediaID: archive.ID, Path: fmt.Sprintf("a/%07d", index), WrittenAtNS: int64(index),
-					Signature: signature, Size: size, FileDetail: &entity.PositionFile{Mode: 0o644, MtimeNs: int64(index)}})
+					Signature: signature, Size: size, Mode: 0o644, MtimeNS: int64(index)})
 			}
 			if err := tx.CreateInBatches(originals, seed).Error; err != nil {
 				return err

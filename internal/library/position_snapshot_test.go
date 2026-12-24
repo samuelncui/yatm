@@ -19,9 +19,9 @@ func TestMediaCopyPagesKeepTheirOrderAcrossPages(t *testing.T) {
 		stored[index] = &Position{MediaID: 1, Path: fmt.Sprintf("files/%04d", copies-index)}
 	}
 	require.NoError(t, db.CreateInBatches(stored, batchSize).Error)
-	directory := &Position{MediaID: 1, Path: "files/", IsDir: true}
+	directory := new(Position)
+	require.NoError(t, db.Where("is_dir = ?", true).Take(directory).Error)
 	other := &Position{MediaID: 2, Path: "files/0001"}
-	require.NoError(t, db.Create(directory).Error)
 	require.NoError(t, db.Create(other).Error)
 
 	// The inventory yields every copy once in ID order. A copy removed after the listing is left out.

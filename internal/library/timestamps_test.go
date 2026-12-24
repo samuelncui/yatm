@@ -30,7 +30,7 @@ func timestampSnapshot(t *testing.T, stamp int64) (*Library, []byte) {
 	media.ID, media.CreatedAtNS = 3, stamp
 	require.NoError(t, insert.Create(media).Error)
 	require.NoError(t, insert.Create(&Position{ID: 11, MediaID: media.ID, Path: file.Name,
-		FileDetail: &entity.PositionFile{MtimeNs: stamp}, HealthDetail: &entity.PositionHealthDetail{CheckedAtNs: stamp}, WrittenAtNS: stamp}).Error)
+		MtimeNS: stamp, HealthDetail: &entity.PositionHealthDetail{CheckedAtNs: stamp}, WrittenAtNS: stamp}).Error)
 	require.NoError(t, insert.Create(&FileLocation{FileID: file.ID, LocationID: location.ID,
 		Path: file.Name, Mode: 0644, MtimeNS: stamp}).Error)
 	require.NoError(t, insert.Create(&FileTrackingKey{FileID: file.ID,
@@ -272,15 +272,11 @@ func TestLibraryNanosecondHealthAndUnknownTimes(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, math.MinInt64, stored.HealthDetail.GetCheckedAtNs())
 
-	// Unknown zero siblings do not replace known negative times in aggregates or derived directories.
+	// Unknown zero siblings do not replace known negative times in aggregates.
 	stats, err := lib.GetMediaStats(context.Background(), media.ID)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, stats.FileCount)
 	require.EqualValues(t, -1, *stats.LastWrittenAtNS)
-	var directory Position
-	require.NoError(t, db.Where("path = ?", "directory/").First(&directory).Error)
-	require.EqualValues(t, -1, directory.FileDetail.GetMtimeNs())
-	require.EqualValues(t, -1, directory.WrittenAtNS)
 }
 
 func TestLibraryNanosecondMediaOrderAndOptionalJSON(t *testing.T) {
@@ -332,7 +328,13 @@ func TestLibraryNanosecondMediaTimeBoundary(t *testing.T) {
 			require.NoError(t, lib.db.Where("media_id = ?", media.ID).Find(&positions).Error)
 			require.Len(t, positions, 2)
 			for _, position := range positions {
-				require.Equal(t, want, position.FileDetail.GetMtimeNs())
+				// The directory of the file holds no times.
+				if position.IsDir {
+					require.Zero(t, position.MtimeNS)
+					require.Zero(t, position.WrittenAtNS)
+					continue
+				}
+				require.Equal(t, want, position.MtimeNS)
 				require.Equal(t, want, position.WrittenAtNS)
 			}
 		})

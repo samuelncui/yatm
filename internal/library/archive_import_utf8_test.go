@@ -20,7 +20,7 @@ func TestArchiveImportPreservesLiteralUTF8Names(t *testing.T) {
 	for _, name := range []string{`back\slash`, " leading", "trailing ", " \t\n", "quotes'\"\n照片"} {
 		t.Run(fmt.Sprintf("%q", name), func(t *testing.T) {
 			// Admit the recorded copy.
-			position := &Position{MediaID: media.ID, Path: " parent /" + name, Signature: []byte(name), FileDetail: &entity.PositionFile{Mode: 0o644}}
+			position := &Position{MediaID: media.ID, Path: " parent /" + name, Signature: []byte(name), Mode: 0o644}
 			require.NoError(t, db.Create(position).Error)
 			applied, err := lib.ImportArchivePositionSelection(ctx, []int64{position.ID}, nil)
 			require.NoError(t, err)

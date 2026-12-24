@@ -65,6 +65,6 @@ describe("convertPositions", () => {
     expect(linkedFile).toMatchObject({ position: linked, detailsAvailable: true, openable: true });
     expect(unlinkedFile).toMatchObject({ detailsAvailable: true, openable: true });
     expect(unlinkedFile).not.toHaveProperty("libraryFileId");
-    expect(directoryFile).toMatchObject({ detailsAvailable: false, openable: true });
+    expect(directoryFile).toMatchObject({ detailsAvailable: false, openable: true, size: undefined, modDate: undefined, modDateNs: undefined });
   });
 });

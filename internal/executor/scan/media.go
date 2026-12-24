@@ -291,8 +291,8 @@ func (r *runner) matchRecordedCopies(ctx context.Context, mediaID int64, listed 
 		err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			var absent []*Entry
 			for _, position := range page {
-				prior := &entity.ObservedEntry{Path: position.Path, SizeBytes: position.Size, Mode: position.FileDetail.GetMode(),
-					MtimeNs: position.FileDetail.GetMtimeNs(), Signature: position.Signature}
+				prior := &entity.ObservedEntry{Path: position.Path, SizeBytes: position.Size, Mode: position.Mode,
+					MtimeNs: position.MtimeNS, Signature: position.Signature}
 				if row, ok := observed[position.Path]; ok {
 					updates := map[string]any{}
 					prior = comparedAsStored(position, prior, row, updates)

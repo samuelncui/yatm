@@ -27,8 +27,8 @@ type Attempt struct {
 	Buffer int64
 	// Media looks up the Library record of the Backend's kind by identity; it returns nil for none.
 	Media func(ctx context.Context, identity string) (*Descriptor, error)
-	// Recorded looks up the path a Library record of a Media holds.
-	Recorded func(ctx context.Context, mediaID int64, path string) (PathEntry, error)
+	// Recorded returns the lookup of the paths that the Library record of a Media holds.
+	Recorded func(ctx context.Context, mediaID int64) func(path string) (PathEntry, error)
 	// TapeDir makes and returns the directory the Tape scripts of one Tape receive as WORK_DIR.
 	TapeDir func(ctx context.Context, barcode string) (string, error)
 	// TapeSettings reads the Device settings of a Tape drive as the attempt froze them at admission.
@@ -56,8 +56,7 @@ func (a *Attempt) RecordedPaths(ctx context.Context, media *Descriptor) func(str
 	if media == nil || media.ID == 0 || a.Recorded == nil {
 		return nil
 	}
-	ctx = context.WithoutCancel(ctx)
-	return func(path string) (PathEntry, error) { return a.Recorded(ctx, media.ID, path) }
+	return a.Recorded(context.WithoutCancel(ctx), media.ID)
 }
 
 // Backends picks the Backend of a Media kind and Tape format. It is the only place that switches on

@@ -171,9 +171,10 @@ export function convertPositions(positions: Array<Position>): MediaPositionFileD
       selectable: true,
       draggable: false,
       droppable: false,
-      size: Number(posi.sizeBytes),
-      modDate: dateFromNs(posi.writtenAtNs),
-      modDateNs: posi.writtenAtNs,
+      // A directory on Media holds no size and no time.
+      size: isDir ? undefined : Number(posi.sizeBytes),
+      modDate: isDir ? undefined : dateFromNs(posi.writtenAtNs),
+      modDateNs: isDir ? undefined : posi.writtenAtNs,
       detailsAvailable,
       position: posi,
     };

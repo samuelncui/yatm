@@ -54,7 +54,7 @@ func (e *Executor) AdmitLocationEntries(ctx context.Context, refs []*entity.Loca
 		item.ID = int64(index + 1)
 		items = append(items, item)
 	}
-	if err := e.enrichSelectedFiles(ctx, location, items); err != nil {
+	if err := e.enrichSelectedFiles(ctx, e.lib.OriginalPaths(location.ID), items); err != nil {
 		return nil, err
 	}
 	if err := e.MatchLocationObservations(ctx, location, observation.NewSliceStore(items), nil); err != nil {

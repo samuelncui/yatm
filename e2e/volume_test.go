@@ -3,9 +3,11 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"os"
 	"path"
@@ -23,13 +25,18 @@ import (
 	_ "github.com/samuelncui/yatm/internal/executor/scan"
 	"github.com/samuelncui/yatm/internal/fileio/signature"
 	"github.com/samuelncui/yatm/internal/library"
+	"github.com/samuelncui/yatm/internal/library/librarytest"
 	"github.com/samuelncui/yatm/internal/resource"
+	"github.com/samuelncui/yatm/internal/resource/resourcetest"
 	settingspkg "github.com/samuelncui/yatm/internal/settings"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/proto"
+	"gorm.io/gorm"
 )
 
 type volumeE2EFixture struct {
+	db         *gorm.DB
 	cli        *cliConnection
 	paths      executor.Paths
 	volumeRoot string
@@ -311,8 +318,7 @@ func newVolumeE2EFixture(t *testing.T, ctx context.Context) *volumeE2EFixture {
 	root := t.TempDir()
 	executorDB, err := resource.OpenSQLite(filepath.Join(root, "executor.db"))
 	require.NoError(t, err)
-	libraryDB, err := resource.OpenSQLite(filepath.Join(root, "library.db"))
-	require.NoError(t, err)
+	libraryDB := resourcetest.OpenCatalog(t)
 	appSettings := settingspkg.New(libraryDB, settingspkg.PreviewDefinition{})
 	lib := library.NewWithSettings(libraryDB, appSettings.LibraryReader)
 	require.NoError(t, lib.AutoMigrate())
@@ -338,11 +344,120 @@ func newVolumeE2EFixture(t *testing.T, ctx context.Context) *volumeE2EFixture {
 	conn.volumes, conn.lib = volumes, lib
 	// Expose only generated clients to the E2E flow.
 	return &volumeE2EFixture{
-		paths: paths, volumeRoot: volumeRoot, device: device, identity: identity, filesURL: conn.url + "/files", cli: conn, exe: exe, lib: lib,
+		db: libraryDB, paths: paths, volumeRoot: volumeRoot, device: device, identity: identity, filesURL: conn.url + "/files", cli: conn, exe: exe, lib: lib,
 		job: entity.NewJobServiceClient(conn), media: entity.NewMediaServiceClient(conn),
 		archive: entity.NewArchiveJobServiceClient(conn), restore: entity.NewRestoreJobServiceClient(conn),
 		scan:  entity.NewScanJobServiceClient(conn),
 		files: entity.NewFilesServiceClient(conn), locations: entity.NewLocationServiceClient(conn),
+	}
+}
+
+func TestVolumeKeepsLongPaths(t *testing.T) {
+	// Two files have the longest paths that every directory of the workflow lets the operating system open,
+	// in random three-byte characters, and differ in their last byte alone.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	fixture := newVolumeE2EFixture(t, ctx)
+	const restored, spare = "Unforged/Archive/", 128
+	longest := 0
+	for _, root := range []string{fixture.paths.Source, fixture.volumeRoot, fixture.paths.Target, fixture.paths.Work} {
+		root, err := filepath.EvalSymlinks(filepath.Dir(root))
+		require.NoError(t, err)
+		longest = max(longest, len(root))
+	}
+	random := rand.New(rand.NewPCG(1, 2))
+	var name strings.Builder
+	for limit := unix.PathMax - longest - len(restored) - spare; name.Len() < limit-255; {
+		for range 80 {
+			name.WriteRune(rune(0x4e00 + random.IntN(0x5000)))
+		}
+		name.WriteByte('/')
+	}
+	names := []string{name.String() + "leaf1", name.String() + "leaf2"}
+	contents := make(map[string][]byte, len(names))
+	for index, name := range names {
+		contents[name] = fmt.Appendf(nil, "content %d", index)
+		filename := filepath.Join(fixture.paths.Source, filepath.FromSlash(name))
+		require.NoError(t, os.MkdirAll(filepath.Dir(filename), 0o755))
+		require.NoError(t, os.WriteFile(filename, contents[name], 0o644))
+	}
+
+	// A Location Scan records the originals, and an Archive of the whole Location their copies.
+	created, err := fixture.archive.Create(ctx, &entity.CreateArchiveJobRequest{
+		Spec: &entity.ArchiveJobSpec{Selections: indexedSelections(t, ctx, fixture.cli, fixture.paths.Source, "")},
+	})
+	require.NoError(t, err)
+	waitForVolumeJobReady(t, ctx, fixture, created.Job.Id)
+	_, err = fixture.archive.WriteMedia(ctx, &entity.WriteArchiveMediaRequest{
+		Id: created.Job.Id, Target: &entity.ArchiveMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Device: fixture.device,
+			Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_APPEND, Name: "Long paths", Compression: offCompression()},
+	})
+	require.NoError(t, err)
+	waitForVolumeJobCompleted(t, ctx, fixture, created.Job.Id)
+	librarytest.RequirePathTrees(t, fixture.db)
+	media, err := fixture.lib.GetMediaByIdentity(ctx, entity.MediaKind_MEDIA_KIND_VOLUME, fixture.identity)
+	require.NoError(t, err)
+	require.NotNil(t, media)
+	copies, err := fixture.lib.ListMediaFilePositions(ctx, media.ID, "", 10)
+	require.NoError(t, err)
+	require.Len(t, copies, len(names))
+
+	// A Media Scan reads both copies at their paths and finds them unchanged.
+	_, entries := createVolumeScan(t, ctx, fixture, true)
+	scanned := make(map[string]entity.ScanChange)
+	for _, entry := range entries {
+		scanned[entry.Path] = entry.Change
+	}
+	require.Equal(t, map[string]entity.ScanChange{copies[0].Path: entity.ScanChange_SCAN_CHANGE_UNCHANGED,
+		copies[1].Path: entity.ScanChange_SCAN_CHANGE_UNCHANGED}, scanned)
+
+	// A Restore writes both files again, each with its own content.
+	archived, err := fixture.archive.ListFiles(ctx, &entity.ListArchiveJobFilesRequest{Id: created.Job.Id, Limit: 10})
+	require.NoError(t, err)
+	var fileIDs []int64
+	for _, item := range archived.Items {
+		fileIDs = append(fileIDs, item.File.Expected.FileId)
+	}
+	restore, err := fixture.restore.Create(ctx, &entity.CreateRestoreJobRequest{
+		Spec: &entity.RestoreJobSpec{Destination: restoreDestination(t, ctx, fixture.cli, fixture.paths.Target), Selections: librarySelections(fileIDs...)},
+	})
+	require.NoError(t, err)
+	waitForVolumeJobReady(t, ctx, fixture, restore.Job.Id)
+	_, err = fixture.restore.RestoreMedia(ctx, &entity.RestoreMediaRequest{
+		Id: restore.Job.Id, Target: &entity.ReadMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Device: fixture.device},
+	})
+	require.NoError(t, err)
+	waitForVolumeJobCompleted(t, ctx, fixture, restore.Job.Id)
+	found := make(map[string]bool)
+	require.NoError(t, filepath.WalkDir(fixture.paths.Target, func(filename string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		content, err := os.ReadFile(filename)
+		found[string(content)] = true
+		return err
+	}))
+	require.Equal(t, map[string]bool{"content 0": true, "content 1": true}, found)
+	librarytest.RequirePathTrees(t, fixture.db)
+
+	// A backup makes the same copies and originals in another Library.
+	var backup bytes.Buffer
+	types := []entity.LibraryEntityType{entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_FILE, entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_MEDIA,
+		entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_POSITION, entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_LOCATION,
+		entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_FILE_LOCATION}
+	require.NoError(t, fixture.lib.Export(ctx, &backup, types))
+	otherDB := resourcetest.OpenCatalog(t)
+	other := library.New(otherDB)
+	require.NoError(t, other.AutoMigrate())
+	require.NoError(t, other.Import(ctx, &backup, false))
+	librarytest.RequirePathTrees(t, otherDB)
+	paths := func(db *gorm.DB, table string) []string {
+		var result []string
+		require.NoError(t, db.Table(table).Order("path").Pluck("path", &result).Error)
+		return result
+	}
+	for _, table := range []string{"positions", "file_locations"} {
+		require.Equal(t, paths(fixture.db, table), paths(otherDB, table))
 	}
 }
 

@@ -298,7 +298,7 @@ func TestFileMergeFailsWhenTheTargetGainedAnOriginalAfterPlanning(t *testing.T) 
 	require.NoError(t, db.Model(&FileVersion{}).Where("file_id = ?", source.ID).Count(&versions).Error)
 	require.EqualValues(t, 1, versions)
 	var originals []FileLocation
-	require.NoError(t, db.Order("file_id").Find(&originals).Error)
+	require.NoError(t, db.Where("is_dir = ?", false).Order("file_id").Find(&originals).Error)
 	require.Len(t, originals, 2)
 	require.Equal(t, []string{"source.txt", "target.txt"}, []string{originals[0].Path, originals[1].Path})
 }

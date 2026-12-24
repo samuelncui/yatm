@@ -31,15 +31,15 @@ func TestImportArchivePositionSelectionExpandsDirectoriesInPages(t *testing.T) {
 	var selectedChild *Position
 	for index := 0; index < batchSize+2; index++ {
 		position := &Position{MediaID: media.ID, Path: fmt.Sprintf("folder_/%04d.txt", index),
-			Signature: []byte(fmt.Sprintf("signature-%04d", index)), Size: int64(index), FileDetail: &entity.PositionFile{Mode: 0o644}}
+			Signature: []byte(fmt.Sprintf("signature-%04d", index)), Size: int64(index), Mode: 0o644}
 		require.NoError(t, db.Create(position).Error)
 		if index == 0 {
 			selectedChild = position
 		}
 	}
-	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "folder_/unknown.txt", FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
-	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "folderX/outside.txt", Signature: []byte("outside"), FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
-	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "folder_extra/outside.txt", Signature: []byte("outside-prefix"), FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
+	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "folder_/unknown.txt", Mode: 0o644}).Error)
+	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "folderX/outside.txt", Signature: []byte("outside"), Mode: 0o644}).Error)
+	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "folder_extra/outside.txt", Signature: []byte("outside-prefix"), Mode: 0o644}).Error)
 
 	// The selected child is covered by the directory root and must not be imported twice, and shared
 	// parents count once across pages.
@@ -66,9 +66,9 @@ func TestImportArchivePositionSelectionTreatsDirectoryPathsAsSegments(t *testing
 	require.NoError(t, err)
 	directory := &Position{MediaID: media.ID, Path: "foo", IsDir: true}
 	require.NoError(t, db.Create(directory).Error)
-	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "foo/inside.txt", Signature: []byte("inside"), FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
-	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "foobar/outside.txt", Signature: []byte("outside"), FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
-	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "FOO/other-case.txt", Signature: []byte("other-case"), FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
+	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "foo/inside.txt", Signature: []byte("inside"), Mode: 0o644}).Error)
+	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "foobar/outside.txt", Signature: []byte("outside"), Mode: 0o644}).Error)
+	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "FOO/other-case.txt", Signature: []byte("other-case"), Mode: 0o644}).Error)
 
 	result, err := lib.ImportArchivePositionSelection(ctx, []int64{directory.ID}, nil)
 	require.NoError(t, err)
@@ -86,8 +86,8 @@ func TestImportArchivePositionSelectionRejectsUnsignedExplicitFileAtomically(t *
 		Identity: "961b2cf8-902b-48f7-b0b2-44df82124fda", Name: "Archive",
 		Profile: entity.NewVolumeProfile("", false)})
 	require.NoError(t, err)
-	valid := &Position{MediaID: media.ID, Path: "valid.txt", Signature: []byte("valid"), FileDetail: &entity.PositionFile{Mode: 0o644}}
-	unknown := &Position{MediaID: media.ID, Path: "unknown.txt", FileDetail: &entity.PositionFile{Mode: 0o644}}
+	valid := &Position{MediaID: media.ID, Path: "valid.txt", Signature: []byte("valid"), Mode: 0o644}
+	unknown := &Position{MediaID: media.ID, Path: "unknown.txt", Mode: 0o644}
 	require.NoError(t, db.Create(valid).Error)
 	require.NoError(t, db.Create(unknown).Error)
 
@@ -111,9 +111,9 @@ func TestImportArchivePositionSelectionScopesByMedia(t *testing.T) {
 		Profile: entity.NewVolumeProfile("", false)})
 	require.NoError(t, err)
 	require.NoError(t, db.Create(&Position{MediaID: selected.ID, Path: "kept/", IsDir: true}).Error)
-	require.NoError(t, db.Create(&Position{MediaID: selected.ID, Path: "kept/file.txt", Signature: []byte("kept"), FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
-	require.NoError(t, db.Create(&Position{MediaID: selected.ID, Path: "root.txt", Signature: []byte("root"), FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
-	outside := &Position{MediaID: other.ID, Path: "outside.txt", Signature: []byte("outside"), FileDetail: &entity.PositionFile{Mode: 0o644}}
+	require.NoError(t, db.Create(&Position{MediaID: selected.ID, Path: "kept/file.txt", Signature: []byte("kept"), Mode: 0o644}).Error)
+	require.NoError(t, db.Create(&Position{MediaID: selected.ID, Path: "root.txt", Signature: []byte("root"), Mode: 0o644}).Error)
+	outside := &Position{MediaID: other.ID, Path: "outside.txt", Signature: []byte("outside"), Mode: 0o644}
 	require.NoError(t, db.Create(outside).Error)
 
 	// A root from another Media rejects the request instead of silently narrowing the selection.
@@ -144,9 +144,9 @@ func TestImportArchivePositionSelectionAdmitsAMediaHoldingOnlyRootFiles(t *testi
 		Identity: "2b6e9c41-7d08-4a5f-b3e2-9f1c0a8d6e57", Name: "Flat",
 		Profile: entity.NewVolumeProfile("", false)})
 	require.NoError(t, err)
-	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "a.txt", Signature: []byte("a"), FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
-	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "b.txt", Signature: []byte("b"), FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
-	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "unknown.txt", FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
+	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "a.txt", Signature: []byte("a"), Mode: 0o644}).Error)
+	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "b.txt", Signature: []byte("b"), Mode: 0o644}).Error)
+	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "unknown.txt", Mode: 0o644}).Error)
 
 	// A Media with no directory is admitted like any other; its unsigned file is counted, not admitted.
 	result, err := lib.ImportArchivePositionSelection(ctx, nil, &media.ID)
@@ -196,9 +196,9 @@ func TestImportArchivePositionSelectionMergesExplicitlyAdmittedContent(t *testin
 		Profile: entity.NewVolumeProfile("", false)})
 	require.NoError(t, err)
 	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "manual/", IsDir: true}).Error)
-	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "manual/added.txt", Signature: []byte("added"), Size: 5, FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
+	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "manual/added.txt", Signature: []byte("added"), Size: 5, Mode: 0o644}).Error)
 	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "dataset/", IsDir: true}).Error)
-	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "dataset/changed.txt", Signature: []byte("changed"), Size: 6, FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
+	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "dataset/changed.txt", Signature: []byte("changed"), Size: 6, Mode: 0o644}).Error)
 	manualRoot := new(Position)
 	require.NoError(t, db.Where("media_id = ? AND path = ?", media.ID, "manual/").First(manualRoot).Error)
 
@@ -240,7 +240,7 @@ func TestImportArchivePositionSelectionMergesARepeatedAdmission(t *testing.T) {
 				require.NoError(t, lib.SaveFile(ctx, &File{ParentID: parent.ID, Name: "folder", Kind: entity.FileKind_FILE_KIND_REGULAR}))
 				physicalPath, logicalPath, directories = "folder/saved.txt", "Unforged/"+media.Identity+"/folder.1/saved.txt", 1
 			}
-			copy := &Position{MediaID: media.ID, Path: physicalPath, Signature: []byte("saved"), Size: 5, FileDetail: &entity.PositionFile{Mode: 0644}}
+			copy := &Position{MediaID: media.ID, Path: physicalPath, Signature: []byte("saved"), Size: 5, Mode: 0644}
 			require.NoError(t, db.Create(copy).Error)
 			applied, err := lib.ImportArchivePositionSelection(ctx, []int64{copy.ID}, nil)
 			require.NoError(t, err)
@@ -339,17 +339,17 @@ func TestImportArchivePositionSelectionNumbersPastADirectoryAtThePath(t *testing
 	require.Equal(t, []string{"saved.1.txt", "saved.txt"}, names)
 }
 
-func TestImportArchivePositionSelectionMergesACopySelectedTwice(t *testing.T) {
-	// The Media root directory and a file beneath it both select the file; its second occurrence
-	// merges into the File the first one created in the same statement.
+func TestImportArchivePositionSelectionMergesCopiesOfOneLibraryPath(t *testing.T) {
+	// A Volume and a Disc of one identity hold the same file; the second copy merges into the File the
+	// first one created in the same statement.
 	ctx := context.Background()
 	db, lib := newTestLibrary(t)
-	media := createParityMedia(t, lib, entity.MediaKind_MEDIA_KIND_VOLUME, "overlap")
-	root := &Position{MediaID: media.ID, Path: "", IsDir: true}
-	require.NoError(t, db.Create(root).Error)
-	ids := recordParityCopies(t, db, media, parityCopy{"dir/a.txt", "A"}, parityCopy{"dir/b.txt", "B"})
+	volume := createParityMedia(t, lib, entity.MediaKind_MEDIA_KIND_VOLUME, "overlap")
+	disc := createParityMedia(t, lib, entity.MediaKind_MEDIA_KIND_DISC, "overlap")
+	onVolume := recordParityCopies(t, db, volume, parityCopy{"dir/a.txt", "A"}, parityCopy{"dir/b.txt", "B"})
+	onDisc := recordParityCopies(t, db, disc, parityCopy{"dir/a.txt", "A"})
 
-	result, err := lib.ImportArchivePositionSelection(ctx, []int64{root.ID, ids["dir/a.txt"]}, nil)
+	result, err := lib.ImportArchivePositionSelection(ctx, []int64{onVolume["dir/"], onDisc["dir/a.txt"]}, nil)
 	require.NoError(t, err)
 	require.Equal(t, [5]int64{2, 3, 0, 1, 0}, archiveImportCounts(result))
 	var regular, versions int64
@@ -467,8 +467,8 @@ func TestImportArchivePositionSelectionPrunesDescendantsAfterInterleavedSiblings
 		Profile: entity.NewVolumeProfile("", false)})
 	require.NoError(t, err)
 	directory := &Position{MediaID: media.ID, Path: "a", IsDir: true}
-	sibling := &Position{MediaID: media.ID, Path: "a-b", Signature: []byte("sibling"), FileDetail: &entity.PositionFile{Mode: 0o644}}
-	nested := &Position{MediaID: media.ID, Path: "a/c", Signature: []byte("nested"), FileDetail: &entity.PositionFile{Mode: 0o644}}
+	sibling := &Position{MediaID: media.ID, Path: "a-b", Signature: []byte("sibling"), Mode: 0o644}
+	nested := &Position{MediaID: media.ID, Path: "a/c", Signature: []byte("nested"), Mode: 0o644}
 	for _, row := range []*Position{directory, sibling, nested} {
 		require.NoError(t, db.Create(row).Error)
 	}
@@ -490,9 +490,9 @@ func TestImportArchivePositionSelectionKeepsTheStoredNameOfEveryCopy(t *testing.
 	require.NoError(t, err)
 	stored := int64(1200)
 	compressed := &Position{MediaID: media.ID, Path: "set/report.txt.yatm.zst", StoredSize: &stored, StorageMetadata: &entity.StorageMetadata{Compression: "zstd"},
-		Signature: []byte("report"), Size: 8192, FileDetail: &entity.PositionFile{Mode: 0o644}}
+		Signature: []byte("report"), Size: 8192, Mode: 0o644}
 	unmarked := &Position{MediaID: media.ID, Path: "set/original.yatm.lz4", Signature: []byte("original"), Size: 64,
-		FileDetail: &entity.PositionFile{Mode: 0o644}}
+		Mode: 0o644}
 	require.NoError(t, db.Create(compressed).Error)
 	require.NoError(t, db.Create(unmarked).Error)
 
@@ -525,8 +525,8 @@ func TestImportArchivePositionSelectionIgnoresContentHeldElsewhere(t *testing.T)
 		Identity: "7c1d5e0a-3b52-4f0b-8f16-0d5a3f7a9e21", Name: "Display",
 		Profile: entity.NewVolumeProfile("", false)})
 	require.NoError(t, err)
-	held := &Position{MediaID: media.ID, Path: "dir/held.txt", Signature: []byte("held"), Size: 4, FileDetail: &entity.PositionFile{Mode: 0644}}
-	fresh := &Position{MediaID: media.ID, Path: "dir/fresh.txt", Signature: []byte("fresh"), Size: 5, FileDetail: &entity.PositionFile{Mode: 0644}}
+	held := &Position{MediaID: media.ID, Path: "dir/held.txt", Signature: []byte("held"), Size: 4, Mode: 0644}
+	fresh := &Position{MediaID: media.ID, Path: "dir/fresh.txt", Signature: []byte("fresh"), Size: 5, Mode: 0644}
 	for _, row := range []*Position{{MediaID: media.ID, Path: "dir", IsDir: true}, held, fresh} {
 		require.NoError(t, db.Create(row).Error)
 	}
@@ -561,7 +561,7 @@ func TestImportArchivePositionSelectionCreatesAFileForEachPathOfEqualContent(t *
 	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "dir", IsDir: true}).Error)
 	for _, path := range []string{"dir/first.txt", "dir/second.txt"} {
 		require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: path, Signature: []byte("same"), Size: 4,
-			FileDetail: &entity.PositionFile{Mode: 0644}}).Error)
+			Mode: 0644}).Error)
 	}
 
 	// Copies of equal content at two paths become two Files, each with its own version.
@@ -579,28 +579,23 @@ func TestImportArchivePositionSelectionCreatesAFileForEachPathOfEqualContent(t *
 // parityCopy is a regular copy to record; an empty signature leaves it unsigned.
 type parityCopy struct{ path, signature string }
 
-// recordParityCopies records regular copies with their derived directories, as a Media commit
-// does, and returns every recorded Position ID by path.
+// recordParityCopies records regular copies and returns the ID of every Position of their Media by path, the
+// directories above them included.
 func recordParityCopies(t *testing.T, db *gorm.DB, media *Media, copies ...parityCopy) map[string]int64 {
 	t.Helper()
-	directories := make(map[string]bool)
 	positions := make([]*Position, 0, len(copies))
 	for _, copy := range copies {
-		position := &Position{MediaID: media.ID, Path: copy.path, Size: int64(len(copy.signature)), FileDetail: &entity.PositionFile{Mode: 0o644}}
+		position := &Position{MediaID: media.ID, Path: copy.path, Size: int64(len(copy.signature)), Mode: 0o644}
 		if copy.signature != "" {
 			position.Signature = []byte(copy.signature)
 		}
 		positions = append(positions, position)
-		for directory := path.Dir(copy.path); directory != "."; directory = path.Dir(directory) {
-			directories[directory+"/"] = true
-		}
-	}
-	for directory := range directories {
-		positions = append(positions, &Position{MediaID: media.ID, Path: directory, IsDir: true})
 	}
 	require.NoError(t, db.CreateInBatches(positions, positionBatchSize).Error)
-	ids := make(map[string]int64, len(positions))
-	for _, position := range positions {
+	var stored []*Position
+	require.NoError(t, db.Select("id", "path").Where("media_id = ?", media.ID).Find(&stored).Error)
+	ids := make(map[string]int64, len(stored))
+	for _, position := range stored {
 		ids[position.Path] = position.ID
 	}
 	return ids

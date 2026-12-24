@@ -42,7 +42,7 @@ func TestLiveAdmissionAttachesToAnUnboundFileAtItsPath(t *testing.T) {
 		observedTestEntry("dir/free.txt", "f"), observedTestEntry("dir/tracked.txt", "t"), observedTestEntry("dir/next.txt", "n")}
 	media := createParityMedia(t, lib, entity.MediaKind_MEDIA_KIND_VOLUME, "copies")
 	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "free.txt", Signature: entries[2].Signature, Size: entries[2].Size,
-		FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
+		Mode: 0o644}).Error)
 	before, err := lib.GetLocation(ctx, location.ID)
 	require.NoError(t, err)
 

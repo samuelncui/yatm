@@ -25,7 +25,7 @@ func TestScanPreservesLiteralUTF8(t *testing.T) {
 	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, job.Status, job.Error)
 
 	// Stored originals and logical names retain each byte of the enumerated identity.
-	rows, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, "", 100)
+	rows, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, nil, 100)
 	require.NoError(t, err)
 	actual := make([]string, 0, len(rows))
 	ids := make(map[int64]bool)

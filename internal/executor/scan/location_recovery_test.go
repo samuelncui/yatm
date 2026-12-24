@@ -17,6 +17,7 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor/executortest"
 	"github.com/samuelncui/yatm/internal/library"
+	"github.com/samuelncui/yatm/internal/library/librarytest"
 	"github.com/samuelncui/yatm/internal/preview"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -51,7 +52,7 @@ func TestAnalyzeJobCheckpointFailureKeepsPublishedLibrary(t *testing.T) {
 	require.Contains(t, failed.Error, "injected Job checkpoint failure")
 	_, err = exe.Lib().GetLocation(ctx, source.ID)
 	require.NoError(t, err)
-	rows, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, "", 10)
+	rows, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, nil, 10)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 
@@ -61,7 +62,7 @@ func TestAnalyzeJobCheckpointFailureKeepsPublishedLibrary(t *testing.T) {
 	rerun, rerunProgress := runAnalysis(t, exe, &entity.ScanJobSpec{ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_ORIGINALS, Selections: scanLocationSelections(source.ID)})
 	require.Equal(t, entity.JobPhase_JOB_PHASE_COMPLETED, rerun.Phase())
 	_ = rerunProgress
-	rows, err = exe.Lib().LocationOriginalsPage(ctx, source.ID, "", 10)
+	rows, err = exe.Lib().LocationOriginalsPage(ctx, source.ID, nil, 10)
 	require.NoError(t, err)
 	require.Empty(t, rows)
 	require.EqualValues(t, 1, rerunProgress.RemovedCount)
@@ -126,7 +127,7 @@ func TestAnalyzeOptionalPreviewUsesOnlyPublishedDeduplicatedManifest(t *testing.
 				require.EqualValues(t, 2, progress.PreviewsReadyCount)
 			}
 			require.EqualValues(t, 1, progress.PreviewsSkippedCount)
-			rows, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, "", 10)
+			rows, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, nil, 10)
 			require.NoError(t, err)
 			require.Len(t, rows, 3)
 
@@ -170,7 +171,7 @@ func TestAnalyzeCancellationRetainsOldIndexAndReleasesSource(t *testing.T) {
 	failed, err := exe.GetJob(ctx, job.Id)
 	require.NoError(t, err)
 	require.Equal(t, entity.JobStatus_JOB_STATUS_FAILED, failed.Status)
-	rows, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, "", 10)
+	rows, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, nil, 10)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.Equal(t, "old", rows[0].Path)
@@ -181,7 +182,7 @@ func TestAnalyzeCancellationRetainsOldIndexAndReleasesSource(t *testing.T) {
 	// the canceled partial manifest.
 	rerun, _ := runAnalysis(t, exe, &entity.ScanJobSpec{ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_ORIGINALS, Selections: scanLocationSelections(source.ID)})
 	require.Equal(t, entity.JobPhase_JOB_PHASE_COMPLETED, rerun.Phase())
-	rows, err = exe.Lib().LocationOriginalsPage(ctx, source.ID, "", 10)
+	rows, err = exe.Lib().LocationOriginalsPage(ctx, source.ID, nil, 10)
 	require.NoError(t, err)
 	require.Len(t, rows, 2)
 }
@@ -198,7 +199,7 @@ func TestAnalyzePermissionFailureIsNotRemoval(t *testing.T) {
 	require.NoError(t, os.Chmod(directory, 0))
 	t.Cleanup(func() { require.NoError(t, os.Chmod(directory, 0755)) })
 	require.Equal(t, entity.JobPhase_JOB_PHASE_UNSPECIFIED, runAnalyze(t, exe, source.ID, false).Phase())
-	rows, err := exe.Lib().LocationOriginalsPage(context.Background(), source.ID, "", 10)
+	rows, err := exe.Lib().LocationOriginalsPage(context.Background(), source.ID, nil, 10)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 }
@@ -215,7 +216,7 @@ func TestAnalyzeUnreadableFilesAreSkippedAndKeepTheirOriginals(t *testing.T) {
 	writeAnalyzeFile(t, source, "moved-from", "moved")
 	require.Equal(t, entity.JobPhase_JOB_PHASE_COMPLETED, runAnalyze(t, exe, source.ID, false).Phase())
 	originals := func() map[string]*library.FileLocation {
-		rows, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, "", 10)
+		rows, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, nil, 10)
 		require.NoError(t, err)
 		byPath := make(map[string]*library.FileLocation, len(rows))
 		for _, row := range rows {
@@ -349,13 +350,14 @@ func interruptedAnalysisCatalog(t *testing.T, interrupt bool) ([]string, bool) {
 		require.Contains(t, failed.Error, "injected publication failure")
 		var files, held int64
 		require.NoError(t, catalog.Table("files").Where("kind = ?", entity.FileKind_FILE_KIND_REGULAR).Count(&files).Error)
-		require.NoError(t, catalog.Model(&library.FileLocation{}).Count(&held).Error)
+		require.NoError(t, catalog.Model(&library.FileLocation{}).Where("is_dir = ?", false).Count(&held).Error)
 		kept = held == files-15
 	}
 	require.Equal(t, entity.JobPhase_JOB_PHASE_COMPLETED, runAnalyze(t, exe, source.ID, false).Phase())
 
 	var originals []*library.FileLocation
-	require.NoError(t, catalog.Order("path").Find(&originals).Error)
+	librarytest.RequirePathTrees(t, catalog)
+	require.NoError(t, catalog.Where("is_dir = ?", false).Order("path").Find(&originals).Error)
 	ids := make([]int64, 0, len(originals))
 	for _, original := range originals {
 		ids = append(ids, original.FileID)

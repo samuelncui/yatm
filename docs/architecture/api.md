@@ -105,8 +105,11 @@ longer retains it.
 
 MediaService.Rename takes a Media `id` and a `name` and returns the updated Media. It trims the name, refuses an empty name or one that is not a valid path component (`InvalidArgument`), reports an unknown id as `NotFound`, and changes only the Library record's name: identity, profile and the medium stay as they are. Job target names are read from the stored name, so they follow a rename.
 
-MediaService.ListPositions with `health` lists a Media's file copies of those health values in path
-order with the `after_path` cursor, and refuses a `directory` beside it. MediaService.ResolveDifferences
+MediaService.ListPositions lists the children of a `directory` by name; a file stands before a directory
+of its name. With `health` it lists a Media's file copies of those health values instead, those of one
+directory together and by name, and refuses a `directory` beside it. Both page with the `after_path`
+cursor, the path of the last Position of the previous page. A `health` page whose cursor names a directory
+that is gone meanwhile is `InvalidArgument`: the list starts again. MediaService.ResolveDifferences
 takes a Media `id` and one choice per kind of [pending difference](library.md#copy-health); an
 unspecified choice leaves that kind pending, a request with neither or with an unknown value is
 `InvalidArgument`, and the reply counts the copies it resolved.

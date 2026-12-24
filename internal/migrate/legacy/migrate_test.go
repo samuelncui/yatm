@@ -17,8 +17,10 @@ import (
 	"github.com/samuelncui/yatm/internal/executor/archive"
 	"github.com/samuelncui/yatm/internal/executor/restore"
 	"github.com/samuelncui/yatm/internal/library"
+	"github.com/samuelncui/yatm/internal/library/librarytest"
 	legacypb "github.com/samuelncui/yatm/internal/migrate/legacy/pb"
 	"github.com/samuelncui/yatm/internal/resource"
+	"github.com/samuelncui/yatm/internal/resource/resourcetest"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -175,12 +177,16 @@ func TestPrepareCommitAndCleanup(t *testing.T) {
 	require.True(t, db.Migrator().HasTable("positions_legacy"))
 	indexes, err := db.Migrator().GetIndexes(library.ModelPosition)
 	require.NoError(t, err)
-	require.True(t, db.Migrator().HasIndex(library.ModelPosition, "idx_positions_media_parent"), "%v", indexes)
+	columns := make(map[string][]string, len(indexes))
 	for _, index := range indexes {
-		if index.Name() == "idx_positions_media_parent" {
-			require.Equal(t, []string{"media_id", "parent_path", "path"}, index.Columns())
-		}
+		columns[index.Name()] = index.Columns()
 	}
+	require.Equal(t, map[string][]string{
+		"idx_positions_parent_name": {"media_id", "parent_id", "name", "is_dir"},
+		"idx_positions_media_state": {"media_id", "is_dir", "health_status", "written_at_ns"},
+		"idx_positions_signature":   {"signature"},
+	}, columns)
+	librarytest.RequirePathTree(t, db, "positions", "media_id")
 	require.DirExists(t, filepath.Join(root, "jobs"))
 	var catalogs []*catalogJob
 	require.NoError(t, db.Table("jobs").Order("id").Find(&catalogs).Error)
@@ -354,7 +360,8 @@ func TestPrepareMigratesLibraryAcrossBatches(t *testing.T) {
 	rootPositions, _, err := lib.ListPositionsPage(ctx, 1, "", "", 1000)
 	require.NoError(t, err)
 	require.Len(t, rootPositions, 1)
-	require.Equal(t, int64(physicalCount*(physicalCount+1)/2), rootPositions[0].Size)
+	require.True(t, rootPositions[0].IsDir)
+	require.Zero(t, rootPositions[0].Size)
 	children, _, err := lib.ListPositionsPage(ctx, 1, "directory/", "", 1000)
 	require.NoError(t, err)
 	require.Len(t, children, physicalCount)
@@ -708,6 +715,10 @@ func openLegacyTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db, err := resource.OpenSQLite(filepath.Join(t.TempDir(), "main.db"))
 	require.NoError(t, err)
+	resourcetest.CheckNarrowReads(t, db, []resourcetest.OwnedTable{{Name: "positions_staging", Columns: []string{"media_id", "is_dir"}}},
+		resourcetest.WholeRead{SQL: "SELECT count(*) FROM `positions_staging` WHERE is_dir = ?", Reason: "the report counts every copy and directory"},
+		resourcetest.WholeRead{SQL: "SELECT COALESCE(SUM(size), 0) FROM `positions_staging`", Reason: "a Tape's written bytes add up all of its copies"},
+		resourcetest.WholeRead{SQL: "AND storage_metadata IS NULL AND id > ?", Reason: "every copy of a Tape is checked against its captured index"})
 	t.Cleanup(func() { _ = resource.CloseDB(db) })
 	return db
 }

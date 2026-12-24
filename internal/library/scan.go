@@ -2,7 +2,6 @@ package library
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io/fs"
 	"time"
@@ -47,7 +46,8 @@ type ScanApplication struct {
 }
 
 // ScanApplications yields a Scan's decided changes. ApplyScan reads it twice: first without
-// additions and then with only additions, so a path a move or removal frees can take a new copy.
+// additions and then with only additions, so a path a move or removal frees can take a new copy. Changes are
+// read a page at a time, so each is a value of its own.
 type ScanApplications func(ctx context.Context, additions bool, yield func(*ScanApplication) error) error
 
 // ApplyScan atomically applies one Media Scan's decided changes to a recorded Media.
@@ -62,27 +62,40 @@ func (l *Library) ApplyScan(ctx context.Context, mediaID, jobID int64, source Sc
 type scanEffect int
 
 const (
-	// scanEffectRecord changed at most the copy's own health and placement.
+	// scanEffectRecord changed at most the copy's own health, placement, mode and mtime.
 	scanEffectRecord scanEffect = iota
-	// scanEffectInventory changed which copies the Media has, or a path, content, size or file attribute of
-	// one, from which the derived directories, version coverage and written bytes follow.
+	// scanEffectInventory changed which copies the Media has, or a path, content or size of one, from which
+	// the directories, version coverage and written bytes follow.
 	scanEffectInventory
 	// scanEffectHealthy found a copy healthy and nothing else; its health is still to be written.
 	scanEffectHealthy
 )
 
+// scanApply is the transaction that applies one Media Scan's changes.
+type scanApply struct {
+	tx    *gorm.DB
+	media *Media
+	// checked is the health detail of a copy this apply checks.
+	checked *entity.PositionHealthDetail
+	tree    *pathTree
+	// vacated are the directories that copies left.
+	vacated []int64
+}
+
 // applyScan applies the changes source decides on the transaction it is given, which a source that
-// reads the Library reads through. Unless a change alters the inventory, the derived index, version
-// coverage and written bytes stay.
+// reads the Library reads through. Unless a change alters the inventory, version coverage and written
+// bytes stay.
 func (l *Library) applyScan(ctx context.Context, mediaID, jobID int64, source func(tx *gorm.DB) ScanApplications) (*Media, error) {
-	// Keep the record changes, their health and the derived index atomic without touching the Media.
+	// Keep the record changes, their health and the directories atomic without touching the Media.
 	checked := &entity.PositionHealthDetail{CheckedAtNs: time.Now().UnixNano(), JobId: jobID}
 	var applied *Media
 	if err := resource.WriteTransaction(l.db.WithContext(ctx), func(tx *gorm.DB) error {
 		stored := new(Media)
-		if err := tx.First(stored, mediaID).Error; err != nil {
+		if err := lockRow(tx).First(stored, mediaID).Error; err != nil {
 			return fmt.Errorf("read scanned Media failed, media_id=%d, %w", mediaID, err)
 		}
+		apply := &scanApply{tx: tx, media: stored, checked: checked, tree: newPathTree(tx, positionTable, mediaID)}
+
 		// A copy that is only found healthy takes the same values as every other one, so they are written
 		// together, one page of copies at a time.
 		var healthy []int64
@@ -102,11 +115,8 @@ func (l *Library) applyScan(ctx context.Context, mediaID, jobID int64, source fu
 		changed := false
 		changes := source(tx)
 		for _, additions := range []bool{false, true} {
-			if err := changes(ctx, additions, func(application *ScanApplication) error {
-				if (application.Action == ScanAdd) != additions {
-					return fmt.Errorf("Scan application is out of its pass, action=%d", application.Action)
-				}
-				effect, err := applyScanAction(tx, stored, checked, application)
+			if err := eachScanChange(ctx, tx, mediaID, changes, additions, func(application *ScanApplication, recorded *Position) error {
+				effect, err := apply.apply(application, recorded)
 				if err != nil {
 					return err
 				}
@@ -134,9 +144,9 @@ func (l *Library) applyScan(ctx context.Context, mediaID, jobID int64, source fu
 			return nil
 		}
 
-		// Rebuild the physical browsing index and derive capacity from the same committed Positions; a copy
-		// with a stored size occupies it and any other its size.
-		if err := rebuildMediaPositionIndex(ctx, tx, mediaID); err != nil {
+		// Drop the directories that nothing is below any more, and derive the written bytes from the same
+		// Positions; a copy with a stored size occupies it and any other its size.
+		if _, err := positionTable.removeEmpty(tx, apply.vacated); err != nil {
 			return err
 		}
 		if err := reconcileCoveredVersions(tx, tx.Where("file_locations.signature IN (?)",
@@ -157,7 +167,9 @@ func (l *Library) applyScan(ctx context.Context, mediaID, jobID int64, source fu
 	return applied, nil
 }
 
-func applyScanAction(tx *gorm.DB, media *Media, checked *entity.PositionHealthDetail, application *ScanApplication) (scanEffect, error) {
+// apply applies one change to the recorded copy it aims at.
+func (a *scanApply) apply(application *ScanApplication, stored *Position) (scanEffect, error) {
+	tx, media, checked := a.tx, a.media, a.checked
 	if application.Detail != nil {
 		checked = application.Detail
 	}
@@ -166,14 +178,11 @@ func applyScanAction(tx *gorm.DB, media *Media, checked *entity.PositionHealthDe
 		if err := validateScanEntry(media, entry); err != nil {
 			return scanEffectRecord, err
 		}
-		var existing int64
-		if err := tx.Model(ModelPosition).Where("media_id = ? AND path = ?", media.ID, entry.Path).Count(&existing).Error; err != nil {
-			return scanEffectRecord, fmt.Errorf("read scanned Media Position failed, path=%q, %w", entry.Path, err)
-		}
-		if existing > 0 {
-			return scanEffectRecord, fmt.Errorf("added Scan path already exists, path=%q", entry.Path)
+		if err := a.tree.ensure([]string{entry.Path}); err != nil {
+			return scanEffectRecord, err
 		}
 		position := positionFromScan(media.ID, checked, entry)
+		position.ParentID, position.Name = a.tree.place(position.Path)
 		if err := tx.Create(position).Error; err != nil {
 			return scanEffectRecord, fmt.Errorf("create scanned Media Position failed, path=%q, %w", entry.Path, err)
 		}
@@ -181,9 +190,8 @@ func applyScanAction(tx *gorm.DB, media *Media, checked *entity.PositionHealthDe
 	}
 
 	// Every other action changes one recorded regular copy of this Media.
-	stored, err := loadScanPosition(tx, media.ID, application.PositionID)
-	if err != nil {
-		return scanEffectRecord, err
+	if stored == nil {
+		return scanEffectRecord, missingScanPosition(application)
 	}
 	if err := validateScanApplication(media, stored, application); err != nil {
 		return scanEffectRecord, err
@@ -209,19 +217,25 @@ func applyScanAction(tx *gorm.DB, media *Media, checked *entity.PositionHealthDe
 			// and keeps its extents, as an unchanged copy does. Changed content has none to keep.
 			observed.StorageMetadata = keepRecordedExtents(observed.StorageMetadata, stored.StorageMetadata)
 		}
-		updates["signature"], updates["file_detail"], updates["size"] = observed.Signature, observed.FileDetail, observed.Size
+		updates["signature"], updates["size"] = observed.Signature, observed.Size
+		updates["mode"], updates["mtime_ns"] = observed.Mode, observed.MtimeNS
 		updates["stored_size"], updates["storage_metadata"] = observed.StoredSize, observed.StorageMetadata
 		if application.Action == ScanMove {
-			updates["path"], updates["parent_path"] = observed.Path, positionParentPath(observed.Path)
+			if err := a.tree.ensure([]string{observed.Path}); err != nil {
+				return scanEffectRecord, err
+			}
+			updates["path"] = observed.Path
+			updates["parent_id"], updates["name"] = a.tree.place(observed.Path)
+			a.vacated = append(a.vacated, stored.ParentID)
 		} else {
 			updates["written_at_ns"] = observed.WrittenAtNS
 			updates["health_status"], updates["health_detail"] = observed.HealthStatus, observed.HealthDetail
 		}
 	case ScanUpdate, ScanCheck:
 		if application.Action == ScanUpdate {
-			detail := &entity.PositionFile{Mode: application.Entry.GetMode(), MtimeNs: application.Entry.GetMtimeNs()}
-			if !proto.Equal(detail, stored.FileDetail) {
-				updates["file_detail"], effect = detail, scanEffectInventory
+			mode, mtimeNS := application.Entry.GetMode(), application.Entry.GetMtimeNs()
+			if mode != stored.Mode || mtimeNS != stored.MtimeNS {
+				updates["mode"], updates["mtime_ns"] = mode, mtimeNS
 			}
 		}
 		if entry := application.Entry; entry != nil {
@@ -237,6 +251,7 @@ func applyScanAction(tx *gorm.DB, media *Media, checked *entity.PositionHealthDe
 		if err := tx.Delete(stored).Error; err != nil {
 			return scanEffectRecord, fmt.Errorf("delete scanned Media Position failed, path=%q, %w", stored.Path, err)
 		}
+		a.vacated = append(a.vacated, stored.ParentID)
 		return scanEffectInventory, nil
 	default:
 		return scanEffectRecord, fmt.Errorf("unsupported Scan action, action=%d", application.Action)
@@ -264,20 +279,60 @@ func applyScanAction(tx *gorm.DB, media *Media, checked *entity.PositionHealthDe
 	return effect, nil
 }
 
-// errScanPositionMissing marks a change aimed at a copy this Media does not record.
-var errScanPositionMissing = errors.New("scanned Position is missing")
+// eachScanChange yields the changes of one pass with the recorded copy each aims at, which it reads one page of
+// changes at a time. An addition has none, and neither has a change to a copy the Media does not record.
+func eachScanChange(ctx context.Context, db *gorm.DB, mediaID int64, source ScanApplications, additions bool,
+	yield func(application *ScanApplication, stored *Position) error) error {
+	page := make([]*ScanApplication, 0, positionBatchSize)
+	flush := func() error {
+		// The IDs alone are the condition, because an index of the Media could be read for all of its copies.
+		ids := make([]int64, 0, len(page))
+		for _, application := range page {
+			ids = append(ids, application.PositionID)
+		}
+		var positions []*Position
+		if err := db.Where("id IN ?", ids).Find(&positions).Error; err != nil {
+			return fmt.Errorf("read scanned Positions failed, media_id=%d, %w", mediaID, err)
+		}
+		stored := make(map[int64]*Position, len(positions))
+		for _, position := range positions {
+			if position.MediaID == mediaID && !position.IsDir {
+				stored[position.ID] = position
+			}
+		}
 
-// loadScanPosition reads the recorded regular copy one change applies to.
-func loadScanPosition(tx *gorm.DB, mediaID, positionID int64) (*Position, error) {
-	stored := new(Position)
-	err := tx.Where("id = ? AND media_id = ? AND is_dir = ?", positionID, mediaID, false).First(stored).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, fmt.Errorf("%w, position_id=%d", errScanPositionMissing, positionID)
+		for _, application := range page {
+			if err := yield(application, stored[application.PositionID]); err != nil {
+				return err
+			}
+		}
+		page = page[:0]
+		return nil
 	}
-	if err != nil {
-		return nil, fmt.Errorf("read scanned Position failed, position_id=%d, %w", positionID, err)
+
+	if err := source(ctx, additions, func(application *ScanApplication) error {
+		if (application.Action == ScanAdd) != additions {
+			return fmt.Errorf("Scan application is out of its pass, action=%d", application.Action)
+		}
+		if additions {
+			return yield(application, nil)
+		}
+		if page = append(page, application); len(page) < positionBatchSize {
+			return nil
+		}
+		return flush()
+	}); err != nil {
+		return err
 	}
-	return stored, nil
+	if len(page) == 0 {
+		return nil
+	}
+	return flush()
+}
+
+// missingScanPosition is the error of a change to a copy the Media does not record.
+func missingScanPosition(application *ScanApplication) error {
+	return fmt.Errorf("scanned Position is missing, position_id=%d", application.PositionID)
 }
 
 // validateScanApplication checks the observed facts a change to a recorded copy would write,
@@ -331,11 +386,8 @@ func (l *Library) CheckScan(ctx context.Context, mediaID int64, source ScanAppli
 	skipped := [2]map[int]struct{}{{}, {}}
 	for pass, additions := range []bool{false, true} {
 		index := -1
-		if err := source(ctx, additions, func(application *ScanApplication) error {
+		if err := eachScanChange(ctx, db, mediaID, source, additions, func(application *ScanApplication, stored *Position) error {
 			index++
-			if (application.Action == ScanAdd) != additions {
-				return fmt.Errorf("Scan application is out of its pass, action=%d", application.Action)
-			}
 			setAside := func(path string, reason error) {
 				skipped[pass][index] = struct{}{}
 				aside = append(aside, ScanSetAside{Path: path, Reason: reason.Error()})
@@ -353,11 +405,10 @@ func (l *Library) CheckScan(ctx context.Context, mediaID int64, source ScanAppli
 				held[entry.Path] = struct{}{}
 				return nil
 			}
-			stored, err := loadScanPosition(db, mediaID, application.PositionID)
-			if err != nil && !errors.Is(err, errScanPositionMissing) {
-				return err
-			}
-			if err == nil {
+			var err error
+			if stored == nil {
+				err = missingScanPosition(application)
+			} else {
 				err = validateScanApplication(media, stored, application)
 			}
 			if _, exists := held[application.Entry.GetPath()]; err == nil && application.Action == ScanMove &&
@@ -445,7 +496,7 @@ func validateScanEntry(media *Media, entry *entity.ScanEntry) error {
 	if !fs.FileMode(entry.Mode).IsRegular() {
 		return fmt.Errorf("Scan entry is not a regular file, path=%q mode=%#o", entry.Path, entry.Mode)
 	}
-	return validateStorageMetadata(media.Profile.GetTape(), entry.Storage.GetMetadata(), entry.StoredSizeBytes, false)
+	return validateStorageMetadata(media.Profile.GetTape(), entry.Storage.GetMetadata(), entry.StoredSizeBytes)
 }
 
 // observedEntry is the Scan entry a pending changed copy's observation states at the copy's path.
@@ -463,7 +514,7 @@ func positionFromScan(mediaID int64, checked *entity.PositionHealthDetail, entry
 	return &Position{
 		MediaID: mediaID, Path: entry.Path, WrittenAtNS: entry.MtimeNs,
 		Size: entry.SizeBytes, StoredSize: entry.StoredSizeBytes, Signature: append([]byte(nil), entry.Signature...),
-		FileDetail:      &entity.PositionFile{Mode: entry.Mode, MtimeNs: entry.MtimeNs},
+		Mode: entry.Mode, MtimeNS: entry.MtimeNs,
 		StorageMetadata: entry.Storage.GetMetadata(),
 		HealthStatus:    entity.PositionHealth_POSITION_HEALTH_HEALTHY, HealthDetail: checked,
 	}

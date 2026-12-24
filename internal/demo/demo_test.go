@@ -151,7 +151,7 @@ func TestPrepareCreatesOperableReviewFixture(t *testing.T) {
 	require.NoError(t, db.Where("name = ?", "Restored files").First(&destination).Error)
 	require.True(t, destination.RestoreTarget)
 	var recovered library.FileLocation
-	require.NoError(t, db.Where("location_id = ?", destination.ID).First(&recovered).Error)
+	require.NoError(t, db.Where("location_id = ? AND is_dir = ?", destination.ID, false).First(&recovered).Error)
 	require.Equal(t, "Recovered sample/Research/query-examples.txt", recovered.Path)
 	recoveryDB := openReviewJobDB(t, db, root, entity.JobKind_JOB_KIND_RESTORE, entity.JobStatus_JOB_STATUS_COMPLETED)
 	var recovery restorejob.File
@@ -248,7 +248,7 @@ func TestPrepareCreatesOperableReviewFixture(t *testing.T) {
 	var failedRecord executor.JobRecord
 	require.NoError(t, failedDB.First(&failedRecord, 1).Error)
 	require.Contains(t, failedRecord.Error, "reconnected.txt")
-	retainedRows, err := lib.LocationOriginalsPage(context.Background(), documents.ID, "", 100)
+	retainedRows, err := lib.LocationOriginalsPage(context.Background(), documents.ID, nil, 100)
 	require.NoError(t, err)
 	for _, row := range retainedRows {
 		require.NotEqual(t, "ready.txt", row.Path)
@@ -261,7 +261,7 @@ func TestPrepareCreatesOperableReviewFixture(t *testing.T) {
 	}
 
 	// Live browsing adds neither a new arrival nor an empty directory to the Library.
-	indexed, err := lib.LocationOriginalsPage(context.Background(), documents.ID, "", 100)
+	indexed, err := lib.LocationOriginalsPage(context.Background(), documents.ID, nil, 100)
 	require.NoError(t, err)
 	require.Len(t, indexed, 6)
 	require.FileExists(t, filepath.Join(documents.RootPath, "new-arrival.txt"))

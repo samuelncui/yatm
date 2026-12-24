@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/library/librarytest"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
+	"gorm.io/gorm"
 )
 
 // scanApplications yields fixed applications in the two passes ApplyScan reads.
@@ -97,13 +99,13 @@ func TestApplyScanAppliesDecidedChangesAtomically(t *testing.T) {
 	require.Len(t, byPath, 5)
 	changed := sha256.Sum256([]byte("new changed"))
 	require.Equal(t, changed[:], contentHash(byPath["changed.txt"].Signature))
-	require.Equal(t, uint32(0o600), byPath["changed.txt"].FileDetail.GetMode())
+	require.Equal(t, uint32(0o600), byPath["changed.txt"].Mode)
 	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_HEALTHY, byPath["changed.txt"].HealthStatus)
 	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_DAMAGED, byPath["stable.txt"].HealthStatus)
 	require.Equal(t, int64(7), byPath["stable.txt"].HealthDetail.GetJobId())
 	require.Equal(t, stable[:], contentHash(byPath["stable.txt"].Signature), "health never rewrites recorded content")
 	require.Equal(t, ids["moved.txt"], byPath["dir/moved.txt"].ID, "a move keeps the copy's record")
-	require.Equal(t, "dir/", byPath["dir/moved.txt"].ParentPath)
+	librarytest.RequirePathTrees(t, db)
 	require.NotEqual(t, ids["moved.txt"], byPath["moved.txt"].ID)
 	newFile, err := lib.GetByPath(ctx, Root.ID, "Unforged/"+media.Identity+"/changed.txt")
 	require.NoError(t, err)
@@ -156,8 +158,8 @@ func TestApplyScanKeepsRecordsWithTheObservedPlacement(t *testing.T) {
 	require.Equal(t, proto.Int64(4), byPath["kept.txt"].StoredSize)
 	require.Equal(t, proto.Int64(6), byPath["recompressed.txt"].StoredSize)
 	require.Equal(t, "lz4", byPath["recompressed.txt"].StorageMetadata.GetCompression())
-	require.Equal(t, uint32(0o600), byPath["touched.txt"].FileDetail.GetMode())
-	require.Equal(t, int64(42), byPath["touched.txt"].FileDetail.GetMtimeNs())
+	require.Equal(t, uint32(0o600), byPath["touched.txt"].Mode)
+	require.Equal(t, int64(42), byPath["touched.txt"].MtimeNS)
 }
 
 func TestApplyScanKeepsRecordedLTFSExtentsWhenTheReadObservedNone(t *testing.T) {
@@ -206,7 +208,7 @@ func TestApplyScanKeepsRecordedLTFSExtentsWhenTheReadObservedNone(t *testing.T) 
 	}
 	require.True(t, proto.Equal(extents(10), byPath["checked.txt"].StorageMetadata))
 	require.True(t, proto.Equal(extents(20), byPath["touched.txt"].StorageMetadata))
-	require.Equal(t, uint32(0o600), byPath["touched.txt"].FileDetail.GetMode())
+	require.Equal(t, uint32(0o600), byPath["touched.txt"].Mode)
 	require.True(t, proto.Equal(compressed, byPath["notes.txt.yatm.zst"].StorageMetadata))
 	require.Nil(t, byPath["elsewhere.txt"].StorageMetadata.GetLtfs())
 	require.True(t, proto.Equal(extents(50), byPath["blank.txt"].StorageMetadata))
@@ -243,7 +245,7 @@ func TestApplyScanRollsBackInvalidApplication(t *testing.T) {
 		Health: entity.PositionHealth_POSITION_HEALTH_DAMAGED}))
 	require.ErrorContains(t, err, "scanned Position is missing")
 	_, err = lib.ApplyScan(ctx, media.ID, 1, scanApplications(&ScanApplication{Action: ScanAdd, Entry: scanEntry("file.txt", 7, 0o644, time.Unix(1, 0), []byte("fixture"))}))
-	require.ErrorContains(t, err, "already exists")
+	require.ErrorContains(t, err, `create scanned Media Position failed, path="file.txt"`)
 }
 
 func TestCheckScanSetsAsideTheEntriesApplyingWouldRefuse(t *testing.T) {
@@ -353,7 +355,7 @@ func TestCheckScanSetsAsideMovesOntoHeldPathsAndDuplicateAdditions(t *testing.T)
 	require.Empty(t, setAside)
 }
 
-func TestApplyScanRebuildsOnlyWhenTheInventoryChanged(t *testing.T) {
+func TestApplyScanTouchesDirectoriesOnlyWithTheInventory(t *testing.T) {
 	// A Volume holds more copies than one write of their health takes.
 	ctx := context.Background()
 	db, lib := newTestLibrary(t)
@@ -401,9 +403,52 @@ func TestApplyScanRebuildsOnlyWhenTheInventoryChanged(t *testing.T) {
 	require.Equal(t, before.ID, directory().ID)
 	require.Equal(t, media.WrittenBytes, applied.WrittenBytes)
 
-	// A later mtime changes what the directory derives from its copies.
+	// A later mtime changes the copies alone; a directory holds no size and no times.
 	later := modified.Add(time.Hour)
 	_, err = lib.ApplyScan(ctx, media.ID, 8, scanApplications(unchanged(later)...))
 	require.NoError(t, err)
-	require.Equal(t, later.UnixNano(), directory().FileDetail.GetMtimeNs())
+	var touched int64
+	require.NoError(t, db.Model(ModelPosition).Where("media_id = ? AND mtime_ns = ?", media.ID, later.UnixNano()).Count(&touched).Error)
+	require.EqualValues(t, len(files), touched)
+	require.Equal(t, before, directory())
+	require.Equal(t, &Position{ID: before.ID, MediaID: media.ID, Name: "dir", Path: "dir/", IsDir: true, Mode: directoryMode,
+		HealthStatus: entity.PositionHealth_POSITION_HEALTH_HEALTHY}, before)
+}
+
+func TestApplyScanReadsAndRecordsHealthyCopiesInPages(t *testing.T) {
+	// A Media Scan finds each of 300 copies as recorded.
+	ctx := context.Background()
+	db, lib := newTestLibrary(t)
+	files := make([]*MediaFile, 0, 300)
+	for index := range cap(files) {
+		files = append(files, treeFile(fmt.Sprintf("%02d/%03d", index/10, index)))
+	}
+	media := treeVolume(t, lib, files...)
+	var applications []*ScanApplication
+	for path, id := range positionIDs(t, lib, media.ID) {
+		applications = append(applications, &ScanApplication{Action: ScanUpdate, PositionID: id, Health: entity.PositionHealth_POSITION_HEALTH_HEALTHY,
+			Entry: scanEntry(path, 1, 0o644, time.Unix(1, 0), []byte(path))})
+	}
+
+	// Checking and applying take a few statements for all of them.
+	var statements int
+	count := func(*gorm.DB) { statements++ }
+	require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:count", count))
+	require.NoError(t, db.Callback().Update().After("gorm:update").Register("test:count", count))
+	source, aside, err := lib.CheckScan(ctx, media.ID, scanApplications(applications...))
+	require.NoError(t, err)
+	require.Empty(t, aside)
+	_, err = lib.ApplyScan(ctx, media.ID, 7, source)
+	require.NoError(t, err)
+	require.LessOrEqual(t, statements, 10)
+
+	var checked int64
+	positions, err := lib.ListMediaFilePositions(ctx, media.ID, "", len(applications))
+	require.NoError(t, err)
+	for _, position := range positions {
+		if position.HealthDetail.GetJobId() == 7 {
+			checked++
+		}
+	}
+	require.EqualValues(t, len(applications), checked)
 }

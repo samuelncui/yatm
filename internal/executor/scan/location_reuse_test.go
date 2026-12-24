@@ -20,7 +20,7 @@ func TestScanReusesRecordedHashOfRenamedOriginal(t *testing.T) {
 	source := f.locations[0]
 	executortest.SkipWithoutNativeIdentity(t, source.RootPath)
 	var old library.FileLocation
-	require.NoError(t, f.db.First(&old).Error)
+	require.NoError(t, f.db.Where("is_dir = ?", false).First(&old).Error)
 	keys, err := f.exe.Lib().ReadFileTrackingKeys(ctx, []int64{old.FileID})
 	require.NoError(t, err)
 	require.NotEmpty(t, keys[old.FileID])

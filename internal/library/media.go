@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/resource"
 	"google.golang.org/protobuf/encoding/protojson"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -237,9 +239,9 @@ type MediaDeleteResult struct {
 }
 
 // DeleteMedia removes Library metadata without changing physical Media files. Each Media loses its
-// file Positions and then its directory Positions in bounded writes before its own row, so an
-// interruption leaves that Media with the rest of its Positions under their directories and deleting
-// it again continues. A dry run counts the same rows without deleting them.
+// copies, with the directories they leave empty, in bounded writes before its own row, so an
+// interruption leaves that Media with the rest of its copies under their directories and deleting it
+// again continues. A dry run counts the same rows without deleting them.
 func (l *Library) DeleteMedia(ctx context.Context, dryRun bool, ids ...int64) (*MediaDeleteResult, error) {
 	result := new(MediaDeleteResult)
 	if len(ids) == 0 {
@@ -266,40 +268,57 @@ func (l *Library) DeleteMedia(ctx context.Context, dryRun bool, ids ...int64) (*
 		return nil, fmt.Errorf("resolve Media deletion failed, %w", err)
 	}
 
-	// Page each Media's file Positions and then its directories in path order, deleting every page by
-	// ID, then the Media row; an interruption never leaves a file without its directories.
+	// Delete each Media's copies in pages, each with the directories it leaves empty, then the Media row; an
+	// interruption never leaves a copy without its directories, nor a directory without a copy.
 	write := l.db.WithContext(ctx)
 	for _, mediaID := range found {
-		for _, directories := range []bool{false, true} {
-			var after string
-			for {
-				var page []*Position
-				if err := read.Select("id", "path").Where("media_id = ? AND is_dir = ? AND path > ?", mediaID, directories, after).
-					Order("path").Limit(positionBatchSize).Find(&page).Error; err != nil {
-					return nil, fmt.Errorf("list Media positions failed, media_id=%d after=%q, %w", mediaID, after, err)
+		var after treeRow
+		for more := true; more; {
+			var copies []*Position
+			var removed int64
+			if err := resource.WriteTransaction(write, func(tx *gorm.DB) (err error) {
+				if err := lockRow(tx).Select("id").First(&Media{}, mediaID).Error; err != nil {
+					return err
 				}
-				if len(page) == 0 {
-					break
+				copies, err = filesAfter[Position](newPathTree(tx, positionTable, mediaID), after, positionBatchSize,
+					func(db *gorm.DB) *gorm.DB { return db.Select("id", "parent_id", "name") })
+				if err != nil {
+					return err
 				}
-				positions := make([]int64, 0, len(page))
-				for _, position := range page {
-					positions = append(positions, position.ID)
-				}
-				deleted := write.Where("id IN ?", positions).Delete(ModelPosition)
-				if deleted.Error != nil {
-					return nil, fmt.Errorf("delete Media positions failed, media_id=%d, %w", mediaID, deleted.Error)
-				}
-				result.Positions += deleted.RowsAffected
-				after = page[len(page)-1].Path
+				removed, err = deletePositions(tx, copies)
+				return err
+			}); err != nil {
+				return nil, fmt.Errorf("delete Media positions failed, media_id=%d, %w", mediaID, err)
+			}
+			result.Positions += removed
+			if more = len(copies) == positionBatchSize; more {
+				after = copies[len(copies)-1].treeRow()
 			}
 		}
-		deleted := write.Where("id = ?", mediaID).Delete(ModelMedia)
-		if deleted.Error != nil {
-			return nil, fmt.Errorf("delete Media failed, media_id=%d, %w", mediaID, deleted.Error)
+		removed := write.Where("id = ?", mediaID).Delete(ModelMedia)
+		if removed.Error != nil {
+			return nil, fmt.Errorf("delete Media failed, media_id=%d, %w", mediaID, removed.Error)
 		}
-		result.Media += deleted.RowsAffected
+		result.Media += removed.RowsAffected
 	}
 	return result, nil
+}
+
+// deletePositions deletes copies, read with their directories, and the directories this leaves empty, and
+// returns the number of rows.
+func deletePositions(tx *gorm.DB, copies []*Position) (int64, error) {
+	if len(copies) == 0 {
+		return 0, nil
+	}
+	ids, directories := make([]int64, 0, len(copies)), make([]int64, 0, len(copies))
+	for _, position := range copies {
+		ids, directories = append(ids, position.ID), append(directories, position.ParentID)
+	}
+	if err := tx.Where("id IN ?", ids).Delete(ModelPosition).Error; err != nil {
+		return 0, err
+	}
+	removed, err := positionTable.removeEmpty(tx, directories)
+	return int64(len(ids)) + removed, err
 }
 
 // GetMediaStats returns bounded aggregates for one Media.

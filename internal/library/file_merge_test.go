@@ -107,7 +107,7 @@ func TestTrimAndMediaDeleteDryRunsReportWithoutRemoving(t *testing.T) {
 		Identity: "8d0f4c22-9b31-4a6e-8f5d-2c7e1a9b3d40", Name: "Reported",
 		Profile: entity.NewVolumeProfile("", false)})
 	require.NoError(t, err)
-	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "saved.txt", Signature: []byte("saved"), FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
+	require.NoError(t, db.Create(&Position{MediaID: media.ID, Path: "saved.txt", Signature: []byte("saved"), Mode: 0o644}).Error)
 	createFileRows(t, db, &File{Name: "orphan.txt", Kind: entity.FileKind_FILE_KIND_REGULAR})
 
 	// The trim report counts the same rows the real trim removes.

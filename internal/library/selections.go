@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/samuelncui/yatm/entity"
-	"gorm.io/gorm"
 )
 
 // FreezeSelections resolves presentation defaults before Create returns.
@@ -396,74 +395,51 @@ func (l *Library) walkSelectionTree(ctx context.Context, file *File, target stri
 }
 
 func (l *Library) walkPhysicalSelection(ctx context.Context, root selectionRoot, earlier []selectionRoot, yield func(*File, string) error) error {
-	// The published path index supplies descendants; no live filesystem traversal participates.
-	base := l.readDB().WithContext(ctx).Where("location_id = ?", root.locationID)
-	if root.path != "" {
-		base = base.Where("path = ? OR (path >= ? AND path < ?)", root.path, root.path+"/", root.path+"0")
-	}
-	base = base.Session(&gorm.Session{})
+	// The recorded originals supply descendants; no live filesystem traversal participates.
+	tree := newPathTree(l.readDB().WithContext(ctx), originalTable, root.locationID)
+	covered := make(map[string]bool)
 	for _, previous := range earlier {
-		if previous.locationID != root.locationID || !underSelection(root.path, previous.path) {
+		if previous.locationID != root.locationID {
+			continue
+		}
+		if !underSelection(root.path, previous.path) {
+			covered[previous.path] = true
 			continue
 		}
 		// Preserve the explicit missing-path error without loading a covered subtree again.
 		if root.path == "" {
 			return nil
 		}
-		var exists []int64
-		if err := base.Model(&FileLocation{}).Limit(1).Pluck("file_id", &exists).Error; err != nil {
+		entries, err := entriesAt[treeRow](tree, "entry.id", []string{root.path}, true)
+		if err != nil {
 			return err
 		}
-		if len(exists) == 0 {
+		if len(entries) == 0 {
 			return fmt.Errorf("selected Location path has no indexed files: %q", root.path)
 		}
 		return nil
 	}
 
-	after, inclusive, found := "", false, false
-	for {
-		query := base.Where("path > ?", after)
-		if inclusive {
-			query = base.Where("path >= ?", after)
-		}
-		var originals []*FileLocation
-		if err := query.Order("path").Limit(batchSize).Find(&originals).Error; err != nil {
-			return err
-		}
-		if len(originals) == 0 {
-			break
-		}
+	// An earlier nested root ends the walk at its own row, whether that is a file or a directory.
+	found := false
+	taken := func(original *FileLocation) bool {
 		found = true
-		// Jump beyond an earlier nested root using the binary path index, not prefix rescans.
-		next, nextInclusive := originals[len(originals)-1].Path, false
-		remaining := originals[:0]
-		for _, original := range originals {
-			covered := false
-			for _, previous := range earlier {
-				if previous.locationID != root.locationID || !underSelection(original.Path, previous.path) {
-					continue
-				}
-				covered = true
-				if end := previous.path + "0"; original.Path != previous.path && end > next {
-					next, nextInclusive = end, true
-				}
-				break
-			}
-			if !covered {
-				remaining = append(remaining, original)
-			}
-		}
-		originals = remaining
+		return covered[strings.TrimSuffix(original.Path, "/")]
+	}
+	if err := walkOriginals(tree, root.path, taken, func(originals []*FileLocation) error {
+		remaining := make([]*FileLocation, 0, len(originals))
 		ids := make([]int64, 0, len(originals))
 		for _, original := range originals {
-			ids = append(ids, original.FileID)
+			if !taken(original) {
+				remaining, ids = append(remaining, original), append(ids, original.FileID)
+			}
 		}
 		byID, err := l.ReadFileRows(ctx, ids)
 		if err != nil {
 			return err
 		}
-		files := make([]*File, 0, len(originals))
-		for _, original := range originals {
+		files := make([]*File, 0, len(remaining))
+		for _, original := range remaining {
 			file := byID[original.FileID]
 			if file == nil {
 				return fmt.Errorf("Location references missing File %d", original.FileID)
@@ -479,9 +455,10 @@ func (l *Library) walkPhysicalSelection(ctx context.Context, root selectionRoot,
 				return err
 			}
 		}
-		after, inclusive = next, nextInclusive
+		return nil
+	}); err != nil {
+		return err
 	}
-
 	if !found && root.path != "" {
 		return fmt.Errorf("selected Location path has no indexed files: %q", root.path)
 	}

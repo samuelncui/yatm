@@ -23,7 +23,6 @@ func TestWriteTargetsNumberPathsTheLibraryRecordsForTheMedia(t *testing.T) {
 		Profile: entity.NewVolumeProfile("", false)})
 	require.NoError(t, err)
 	require.NoError(t, db.Create(&library.Position{MediaID: media.ID, Path: "docs/gone.txt"}).Error)
-	require.NoError(t, db.Create(&library.Position{MediaID: media.ID, Path: "docs", IsDir: true}).Error)
 
 	root := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(root, "docs"), 0o755))

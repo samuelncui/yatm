@@ -114,7 +114,7 @@ func TestAnalyzePublishesBoundedCompleteIndex(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, generatedFiles+3, progress.AddedCount)
 	var rows []*library.FileLocation
-	var after string
+	var after *library.FileLocation
 	for {
 		page, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, after, 1000)
 		require.NoError(t, err)
@@ -122,7 +122,7 @@ func TestAnalyzePublishesBoundedCompleteIndex(t *testing.T) {
 		if len(page) < 1000 {
 			break
 		}
-		after = page[len(page)-1].Path
+		after = page[len(page)-1]
 	}
 	require.Len(t, rows, generatedFiles+3)
 	fileIDs := map[string]int64{}
@@ -150,7 +150,7 @@ func TestAnalyzeUnavailableEmptyAndTypeReplacement(t *testing.T) {
 	require.NoError(t, os.Rename(source.RootPath, source.RootPath+"-offline"))
 	failed := runAnalyze(t, exe, source.ID, false)
 	require.Equal(t, entity.JobPhase_JOB_PHASE_UNSPECIFIED, failed.Phase())
-	rows, err := exe.Lib().LocationOriginalsPage(context.Background(), source.ID, "", 100)
+	rows, err := exe.Lib().LocationOriginalsPage(context.Background(), source.ID, nil, 100)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 
@@ -161,7 +161,7 @@ func TestAnalyzeUnavailableEmptyAndTypeReplacement(t *testing.T) {
 	require.NoError(t, os.Symlink("missing", filepath.Join(source.RootPath, "old")))
 	fresh := runAnalyze(t, exe, source.ID, false)
 	require.Equal(t, entity.JobPhase_JOB_PHASE_COMPLETED, fresh.Phase())
-	rows, err = exe.Lib().LocationOriginalsPage(context.Background(), source.ID, "", 100)
+	rows, err = exe.Lib().LocationOriginalsPage(context.Background(), source.ID, nil, 100)
 	require.NoError(t, err)
 	require.Empty(t, rows)
 }
@@ -183,7 +183,7 @@ func TestAnalyzeForceRehashesMetadataStableContent(t *testing.T) {
 	require.EqualValues(t, 1, result.ChangedCount)
 
 	// Force-read publication records the content examined during the operation.
-	rows, err := exe.Lib().LocationOriginalsPage(context.Background(), source.ID, "", 100)
+	rows, err := exe.Lib().LocationOriginalsPage(context.Background(), source.ID, nil, 100)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.EqualValues(t, 6, rows[0].Size)
@@ -237,7 +237,7 @@ func scanLogBeingWritten(t *testing.T) bool {
 
 	// No hash it could compute describes the size it saw, so neither the Library nor the file itself keeps a
 	// signature of the log. The file beside it is recorded.
-	rows, err := exe.Lib().LocationOriginalsPage(context.Background(), source.ID, "", 10)
+	rows, err := exe.Lib().LocationOriginalsPage(context.Background(), source.ID, nil, 10)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.Equal(t, "steady.txt", rows[0].Path)
@@ -343,7 +343,7 @@ func TestScanSignatureCacheFollowsTheJobChoice(t *testing.T) {
 				}})
 				require.NoError(t, err)
 				require.Eventually(t, func() bool { return !exe.IsRunning(reply.Job.Id) }, 30*time.Second, 10*time.Millisecond)
-				rows, err := exe.Lib().LocationOriginalsPage(context.Background(), source.ID, "", 10)
+				rows, err := exe.Lib().LocationOriginalsPage(context.Background(), source.ID, nil, 10)
 				require.NoError(t, err)
 				require.Len(t, rows, 1)
 				require.NotEmpty(t, signatureHash(rows[0].Signature), "the Scan read the original either way")

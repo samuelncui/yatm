@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"sync"
@@ -101,7 +102,8 @@ func commitVerifyFile(t *testing.T, exe *executor.Executor, volume *diskVolume, 
 // readVerifyPosition rereads one committed Position through the Media inventory listing.
 func readVerifyPosition(t *testing.T, exe *executor.Executor, position *library.Position) *library.Position {
 	t.Helper()
-	positions, _, err := exe.Lib().ListPositionsPage(context.Background(), position.MediaID, position.ParentPath, "", 1000)
+	directory, _ := path.Split(position.Path)
+	positions, _, err := exe.Lib().ListPositionsPage(context.Background(), position.MediaID, directory, "", 1000)
 	require.NoError(t, err)
 	for _, stored := range positions {
 		if stored.ID == position.ID {
@@ -198,7 +200,7 @@ func TestMediaScanFindingsNeverRewriteRecordedContent(t *testing.T) {
 	require.NoError(t, os.Chtimes(filepath.Join(volume.Root, damaged.Path), time.Unix(5, 0), time.Unix(5, 0)))
 	likelyFile := filepath.Join(volume.Root, likely.Path)
 	require.NoError(t, os.WriteFile(likelyFile, []byte("flip!!"), 0644))
-	mtime := time.Unix(0, likely.FileDetail.GetMtimeNs())
+	mtime := time.Unix(0, likely.MtimeNS)
 	require.NoError(t, os.Chtimes(likelyFile, mtime, mtime))
 	require.NoError(t, os.Remove(filepath.Join(volume.Root, missing.Path)))
 	require.NoError(t, os.Remove(filepath.Join(volume.Root, unreadable.Path)))
@@ -313,7 +315,7 @@ func TestMediaScanRecordsTheModeAndMtimeOfUnchangedCopies(t *testing.T) {
 	touched := saveVerifyFile(t, exe, volume, media, "touched", []byte("touched"))
 	filename := filepath.Join(volume.Root, touched.Path)
 	require.NoError(t, os.Chmod(filename, 0o600))
-	mtime := time.Unix(0, touched.FileDetail.GetMtimeNs()).Add(time.Hour)
+	mtime := time.Unix(0, touched.MtimeNS).Add(time.Hour)
 	require.NoError(t, os.Chtimes(filename, mtime, mtime))
 
 	id, run := createVerifyJob(t, exe, volume)
@@ -327,8 +329,8 @@ func TestMediaScanRecordsTheModeAndMtimeOfUnchangedCopies(t *testing.T) {
 	stored := readVerifyPosition(t, exe, touched)
 	info, err := os.Stat(filename)
 	require.NoError(t, err)
-	require.Equal(t, uint32(info.Mode()), stored.FileDetail.GetMode())
-	require.Equal(t, mtime.UnixNano(), stored.FileDetail.GetMtimeNs())
+	require.Equal(t, uint32(info.Mode()), stored.Mode)
+	require.Equal(t, mtime.UnixNano(), stored.MtimeNS)
 	require.Equal(t, touched.Signature, stored.Signature)
 	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_HEALTHY, stored.HealthStatus)
 }
@@ -347,7 +349,7 @@ func TestMediaScanForcedReadIgnoresValidSignatureCache(t *testing.T) {
 
 	// Keep cache-key metadata unchanged while replacing the real bytes.
 	require.NoError(t, os.WriteFile(filename, []byte("change"), 0644))
-	require.NoError(t, os.Chtimes(filename, time.Unix(0, position.FileDetail.GetMtimeNs()), time.Unix(0, position.FileDetail.GetMtimeNs())))
+	require.NoError(t, os.Chtimes(filename, time.Unix(0, position.MtimeNS), time.Unix(0, position.MtimeNS)))
 	_, valid, err = signature.ReadCached(filename)
 	require.NoError(t, err)
 	require.True(t, valid)

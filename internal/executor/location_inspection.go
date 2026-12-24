@@ -77,6 +77,7 @@ func (e *Executor) InspectSelections(ctx context.Context, req *entity.SelectionI
 		ref := entry.Reference
 		// Resolve associations and logical overlap once per physical batch.
 		batch := make([]*entity.LocationEntryRef, 0, 256)
+		recorded := e.lib.OriginalPaths(location.ID)
 		flush := func() error {
 			if len(batch) == 0 {
 				return nil
@@ -85,7 +86,7 @@ func (e *Executor) InspectSelections(ctx context.Context, req *entity.SelectionI
 			for _, row := range batch {
 				paths = append(paths, row.Path)
 			}
-			originals, err := e.lib.ReadFileOriginalsAt(ctx, location.ID, paths)
+			originals, err := recorded.Read(ctx, paths)
 			if err != nil {
 				return err
 			}

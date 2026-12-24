@@ -1130,12 +1130,13 @@ type ListMediaPositionsRequest struct {
 	unknownFields protoimpl.UnknownFields
 
 	Id int64 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Immediate children of this directory; must be empty when health is set.
-	Directory string  `protobuf:"bytes,2,opt,name=directory,proto3" json:"directory,omitempty"`
-	Limit     *int64  `protobuf:"varint,33,opt,name=limit,proto3,oneof" json:"limit,omitempty"`
+	// Immediate children of this directory, by name; must be empty when health is set.
+	Directory string `protobuf:"bytes,2,opt,name=directory,proto3" json:"directory,omitempty"`
+	Limit     *int64 `protobuf:"varint,33,opt,name=limit,proto3,oneof" json:"limit,omitempty"`
+	// The path of the last Position of the previous page.
 	AfterPath *string `protobuf:"bytes,34,opt,name=after_path,json=afterPath,proto3,oneof" json:"after_path,omitempty"`
-	// Lists, in path order and without directories, the Media's file copies whose health is one of
-	// these.
+	// Lists, without directories, the Media's file copies whose health is one of these. The copies of
+	// one directory stand together, by name; the directories have no order of their own.
 	Health []PositionHealth `protobuf:"varint,35,rep,packed,name=health,proto3,enum=yatm.v1.PositionHealth" json:"health,omitempty"`
 }
 

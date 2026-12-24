@@ -153,7 +153,7 @@ func TestExportLibrarySelectionsRoundTrip(t *testing.T) {
 	require.NoError(t, db.Create(&media).Error)
 	for _, medium := range media {
 		require.NoError(t, db.Create(&library.Position{
-			ID: medium.ID, MediaID: medium.ID, Path: "saved.txt", FileDetail: &entity.PositionFile{Mode: 0644}, Size: 7,
+			ID: medium.ID, MediaID: medium.ID, Path: "saved.txt", Mode: 0644, Size: 7,
 		}).Error)
 	}
 

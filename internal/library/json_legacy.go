@@ -135,6 +135,12 @@ func (l *Library) importLegacyJSON(ctx context.Context, r io.Reader, dryRun bool
 		// Rebuild physical inventory and record only the historical content supported by it.
 		if _, selected := included[recordTypePosition]; selected {
 			if err := eachLegacyRow(ctx, stage, func(v *legacyLibraryPosition) error {
+				if v.ID <= 0 {
+					return fmt.Errorf("invalid legacy Position identity, position_id=%d", v.ID)
+				}
+				if v.Size < 0 {
+					return fmt.Errorf("invalid legacy Position size, position_id=%d size=%d", v.ID, v.Size)
+				}
 				if err := entity.ValidateRelativePath(v.Path); err != nil {
 					return err
 				}
@@ -147,7 +153,7 @@ func (l *Library) importLegacyJSON(ctx context.Context, r io.Reader, dryRun bool
 					return fmt.Errorf("convert legacy Position write time, position_id=%d: %w", v.ID, err)
 				}
 				position := &Position{ID: v.ID, MediaID: v.TapeID, Path: v.Path,
-					FileDetail: &entity.PositionFile{Mode: v.Mode, MtimeNs: modified}, WrittenAtNS: written, Size: v.Size}
+					Mode: v.Mode, MtimeNS: modified, WrittenAtNS: written, Size: v.Size}
 				var file legacyLibraryFile
 				if v.FileID > 0 {
 					if err := stage.Where("id = ?", v.FileID).Limit(1).Find(&file).Error; err != nil {
@@ -161,6 +167,7 @@ func (l *Library) importLegacyJSON(ctx context.Context, r io.Reader, dryRun bool
 					signature, _ = entity.NewFileSignature(v.Hash, v.Size)
 				}
 				position.Signature = signature
+				position.AwaitPlace()
 				if err := tx.Create(position).Error; err != nil {
 					return err
 				}
@@ -181,12 +188,12 @@ func (l *Library) importLegacyJSON(ctx context.Context, r io.Reader, dryRun bool
 			}
 		}
 
-		// The derived directory rows take IDs behind the imported ones.
+		// The directories take IDs behind the imported ones.
 		if err := resource.ContinueSequences(tx, sequencedTables...); err != nil {
 			return err
 		}
 		if _, selected := included[recordTypePosition]; selected {
-			if err := rebuildPositionIndex(ctx, tx); err != nil {
+			if err := positionTable.placeFiles(tx.WithContext(ctx)); err != nil {
 				return err
 			}
 		}

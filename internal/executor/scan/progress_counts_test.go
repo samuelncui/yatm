@@ -124,7 +124,7 @@ func TestScanMaintainedResultsMatchManifestAggregation(t *testing.T) {
 		missing := saveVerifyFile(t, exe, volume, media, "missing", []byte("gone"))
 		saveUnverifiableFile(t, exe, volume, media, "unknown", []byte("unverified"))
 		require.NoError(t, os.WriteFile(filepath.Join(volume.Root, damaged.Path), []byte("damage"), 0644))
-		mtime := time.Unix(0, damaged.FileDetail.GetMtimeNs())
+		mtime := time.Unix(0, damaged.MtimeNS)
 		require.NoError(t, os.Chtimes(filepath.Join(volume.Root, damaged.Path), mtime, mtime))
 		require.NoError(t, os.Remove(filepath.Join(volume.Root, missing.Path)))
 		id, run := createVerifyJob(t, exe, volume)

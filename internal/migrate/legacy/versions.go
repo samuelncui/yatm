@@ -71,7 +71,7 @@ func prepareArchivedVersions(ctx context.Context, db *gorm.DB, report *Report) e
 				continue
 			}
 			version := &stagedLibraryVersion{
-				FileID: file.ID, Signature: signature, Size: copy.Size, Mode: copy.FileDetail.GetMode(), MtimeNS: copy.FileDetail.GetMtimeNs(),
+				FileID: file.ID, Signature: signature, Size: copy.Size, Mode: copy.Mode, MtimeNS: copy.MtimeNS,
 			}
 			if matches {
 				version.Mode, version.MtimeNS = file.Mode, file.MtimeNS
@@ -81,7 +81,7 @@ func prepareArchivedVersions(ctx context.Context, db *gorm.DB, report *Report) e
 		}
 
 		// Commit bounded batches instead of syncing the database once per physical copy.
-		if err := db.WithContext(ctx).Select("id", "signature").Clauses(clause.OnConflict{
+		if err := db.WithContext(ctx).Clauses(clause.OnConflict{
 			Columns: []clause.Column{{Name: "id"}}, DoUpdates: clause.AssignmentColumns([]string{"signature"}),
 		}).CreateInBatches(copies, 256).Error; err != nil {
 			return fmt.Errorf("write migrated Position signatures failed, %w", err)
@@ -117,8 +117,11 @@ func finishLibraryStaging(ctx context.Context, db *gorm.DB) error {
 			}
 		}
 	}
-	if db.Migrator().HasIndex(&stagedLibraryPosition{}, "idx_positions_file_id") {
-		if err := db.Migrator().DropIndex(&stagedLibraryPosition{}, "idx_positions_file_id"); err != nil {
+	for _, name := range []string{"idx_positions_file_id", stagedPathIndex} {
+		if !db.Migrator().HasIndex(&stagedLibraryPosition{}, name) {
+			continue
+		}
+		if err := db.Migrator().DropIndex(&stagedLibraryPosition{}, name); err != nil {
 			return err
 		}
 	}
@@ -131,10 +134,7 @@ func finishLibraryStaging(ctx context.Context, db *gorm.DB) error {
 	}
 
 	// SQLite rebuilds the staging table for a column drop and discards its indexes.
-	for _, name := range []string{
-		"idx_positions_signature", "idx_positions_media_parent", "idx_positions_media_files", "idx_positions_health",
-		"idx_positions_media_path",
-	} {
+	for _, name := range []string{"idx_positions_parent_name", "idx_positions_signature", "idx_positions_media_state"} {
 		if db.Migrator().HasIndex(&stagedLibraryPosition{}, name) {
 			continue
 		}

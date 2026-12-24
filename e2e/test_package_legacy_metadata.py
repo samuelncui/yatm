@@ -169,8 +169,8 @@ class MetadataAuditTest(unittest.TestCase):
         with contextlib.closing(sqlite3.connect(self.catalog)) as db, db:
             db.executescript("""
                 CREATE TABLE files (id INTEGER PRIMARY KEY, parent_id, name, kind, updated_at_ns);
-                CREATE TABLE positions (id INTEGER PRIMARY KEY, media_id, path, parent_path, is_dir,
-                    size, signature, written_at_ns, file_detail, health_detail, storage_metadata);
+                CREATE TABLE positions (id INTEGER PRIMARY KEY, media_id, path, parent_id, name, is_dir,
+                    size, signature, written_at_ns, mode, mtime_ns, health_detail, storage_metadata);
                 CREATE TABLE file_versions (file_id, signature, size, mode, mtime_ns);
                 CREATE TABLE media (id INTEGER PRIMARY KEY, identity, name, created_at_ns,
                     capacity_bytes, written_bytes, profile);
@@ -178,12 +178,10 @@ class MetadataAuditTest(unittest.TestCase):
                 INSERT INTO files VALUES (-1, 0, '.trash', 2, -1), (1, 0, 'folder', 2, -1), (2, 1, 'sample', 1, -1);
                 INSERT INTO jobs VALUES (1, 1, 3000000004, 3000000004, 1);
             """)
-            # PositionFile: mode is field 1, mtime_ns field 2 (-1 is a ten-byte varint).
-            detail = lambda mode: b"\x08" + varint(mode) + b"\x10" + varint((1 << 64) - 1)
-            db.executemany("INSERT INTO positions VALUES (?,?,?,?,?,?,?,?,?,?,?)", [
-                (1, 1, "folder/sample", "folder/", 0, 3, signature,
-                 1_000_000_002, detail(420), None, b"synthetic extents"),
-                (9, 1, "folder/", "", 1, 3, None, 1_000_000_002, detail(1 << 31), None, None),
+            db.executemany("INSERT INTO positions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", [
+                (1, 1, "folder/sample", 9, "sample", 0, 3, signature,
+                 1_000_000_002, 420, -1, None, b"synthetic extents"),
+                (9, 1, "folder/", 0, "folder", 1, 0, None, 0, 1 << 31, 0, None, None),
             ])
             db.execute("INSERT INTO file_versions VALUES (?,?,?,?,?)", (
                 2, signature, 3, 420, -1,
@@ -231,7 +229,8 @@ class MetadataAuditTest(unittest.TestCase):
             ("UPDATE positions SET id=7 WHERE id=1", "Position IDs differ"),
             ("UPDATE positions SET signature=X'00' WHERE id=1", "Position signature differs"),
             ("UPDATE file_versions SET mtime_ns=0", "FileVersion attributes differ"),
-            ("UPDATE positions SET size=4 WHERE is_dir=1", "Directory summary differs"),
+            ("UPDATE positions SET size=4 WHERE is_dir=1", "Directory facts differ"),
+            ("UPDATE positions SET parent_id=0 WHERE id=1", "Position place differs"),
             ("UPDATE media SET written_bytes=99", "Media written bytes differ"),
             ("UPDATE jobs SET revision=2", "Job revision differs"),
         ]
@@ -256,6 +255,7 @@ class MetadataAuditTest(unittest.TestCase):
 
     def test_derived_directory_ids_may_change_after_import(self):
         self.sql(self.catalog, "UPDATE positions SET id=100 WHERE is_dir=1")
+        self.sql(self.catalog, "UPDATE positions SET parent_id=100 WHERE parent_id=9")
         self.assertEqual(audit.check(self.original, self.migrated)["directories"], 1)
 
     def test_staging_and_revision_override(self):
@@ -324,8 +324,8 @@ class MetadataAuditTest(unittest.TestCase):
             SELECT 2,'SECOND',name,created_at_ns,capacity_bytes,written_bytes,profile FROM media WHERE id=1""")
         for source, target in ((1, 4), (9, 10)):
             self.sql(self.catalog, """INSERT INTO positions
-                SELECT ?,2,path,parent_path,is_dir,size,signature,written_at_ns,
-                file_detail,health_detail,storage_metadata FROM positions WHERE id=?""", (target, source))
+                SELECT ?,2,path,parent_id+(parent_id>0),name,is_dir,size,signature,written_at_ns,
+                mode,mtime_ns,health_detail,storage_metadata FROM positions WHERE id=?""", (target, source))
         self.assertEqual(audit.check(self.original, self.migrated)["media"], 2)
         self.sql(self.state_db, "UPDATE items SET media_id=2")
         with self.assertRaisesRegex(AssertionError, "no unique matching logged Position"):

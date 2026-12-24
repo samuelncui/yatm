@@ -31,11 +31,11 @@ func (l *Library) RelocateOriginal(ctx context.Context, fileID int64, locationID
 	if err := db.First(&Location{}, locationID).Error; err != nil {
 		return err
 	}
-	var occupied FileLocation
-	if err := db.Where("location_id = ? AND path = ?", locationID, observation.Path).Limit(1).Find(&occupied).Error; err != nil {
+	occupied, err := l.GetFileLocationAtPath(ctx, locationID, observation.Path)
+	if err != nil {
 		return err
 	}
-	if occupied.FileID != 0 && occupied.FileID != fileID {
+	if occupied != nil && occupied.FileID != fileID {
 		return fmt.Errorf("selected path belongs to another File: %w", ErrLocationConflict)
 	}
 	if dryRun {
@@ -47,25 +47,33 @@ func (l *Library) RelocateOriginal(ctx context.Context, fileID int64, locationID
 	// leaves the File with neither. Organization and history stay.
 	observation.FileID = fileID
 	return resource.WriteTransaction(l.db.WithContext(ctx), func(tx *gorm.DB) error {
-		var location Location
-		if err := tx.First(&location, locationID).Error; err != nil {
+		// Both Locations are locked in the order of their IDs.
+		var locations []*Location
+		if err := lockRow(tx).Where("id IN ?", []int64{locationID, old.LocationID}).Order("id").Find(&locations).Error; err != nil {
 			return err
+		}
+		var location, previousLocation *Location
+		for _, locked := range locations {
+			if locked.ID == locationID {
+				location = locked
+			} else {
+				previousLocation = locked
+			}
+		}
+		if location == nil {
+			return gorm.ErrRecordNotFound
 		}
 		if err := retireOriginals(tx, []int64{fileID}); err != nil {
 			return err
 		}
-		if _, err := admitObservation(tx, &location, observation); err != nil {
+		if _, err := admitObservation(tx, location, observation); err != nil {
 			return err
 		}
-		if old.FileID != 0 && old.LocationID != location.ID {
-			var previousLocation Location
-			if err := tx.First(&previousLocation, old.LocationID).Error; err != nil {
-				return err
-			}
-			if err := tx.Save(&previousLocation).Error; err != nil {
+		if previousLocation != nil {
+			if err := tx.Save(previousLocation).Error; err != nil {
 				return err
 			}
 		}
-		return tx.Save(&location).Error
+		return tx.Save(location).Error
 	})
 }

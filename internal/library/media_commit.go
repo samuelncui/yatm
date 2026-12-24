@@ -14,7 +14,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// positionBatchSize bounds the Positions one publication INSERT writes. Its 12 columns per row stay
+// positionBatchSize bounds the Positions one publication INSERT writes. Its 14 columns per row stay
 // well below the bound parameters SQLite (32,766) and PostgreSQL (65,535) accept in one statement.
 const positionBatchSize = 1000
 
@@ -26,7 +26,7 @@ const mediaCommitBatchSize = 200 * positionBatchSize
 
 // CommitMedia publishes one ordered set of new physical files, creating the Media when requested has
 // no ID. It commits the files in batches of mediaCommitBatchSize, each with the files' Positions and
-// selected versions, the directory summaries above them, the Media totals and the versions of the
+// selected versions, the directories above them, the Media totals and the versions of the
 // originals whose content they cover, so every commit leaves a valid Library. A failure keeps the
 // committed batches, and a repeat of the same files continues after the copies the Media holds.
 // A new Media's ID reaches requested when its first batch commits, also when a later batch fails;
@@ -78,8 +78,6 @@ type mediaCommit struct {
 type mediaCommitState struct {
 	// media is the published Media with its totals, nil before the first commit.
 	media *Media
-	// fresh reports a Media the current batch created, which holds no directory summary to merge yet.
-	fresh bool
 	// repeating reports that the Media may hold copies of these files from an interrupted commit; the
 	// first file it does not hold ends the check.
 	repeating bool
@@ -114,7 +112,7 @@ func (f *mediaCommitFile) position(mediaID int64) *Position {
 	return &Position{
 		Signature: f.signature,
 		MediaID:   mediaID, Path: f.path, WrittenAtNS: f.writtenAtNS, Size: f.size, StoredSize: f.storedSize,
-		FileDetail:      &entity.PositionFile{Mode: f.mode, MtimeNs: f.mtimeNS},
+		Mode: f.mode, MtimeNS: f.mtimeNS,
 		StorageMetadata: f.storage,
 		HealthStatus:    entity.PositionHealth_POSITION_HEALTH_HEALTHY,
 		HealthDetail:    &entity.PositionHealthDetail{CheckedAtNs: f.checkedAtNS, JobId: f.healthJob},
@@ -147,6 +145,8 @@ func (c *mediaCommit) flush() error {
 			if adopted, err = next.resolve(tx, c.requested); err != nil {
 				return err
 			}
+		} else if err := lockRow(tx).Select("id").First(&Media{}, next.media.ID).Error; err != nil {
+			return fmt.Errorf("lock Media for commit failed, media_id=%d, %w", next.media.ID, err)
 		}
 
 		// A repeat continues after the copies an interrupted commit published. A new Media whose
@@ -164,7 +164,7 @@ func (c *mediaCommit) flush() error {
 		}
 
 		// Publish the batch with the totals it adds.
-		written, err := publishMediaFiles(tx, next.media.ID, next.fresh, files)
+		written, err := publishMediaFiles(tx, next.media.ID, files)
 		if err != nil {
 			return err
 		}
@@ -172,7 +172,6 @@ func (c *mediaCommit) flush() error {
 		if err != nil {
 			return err
 		}
-		next.fresh = false
 		return nil
 	}); err != nil {
 		return err
@@ -194,7 +193,7 @@ func (s *mediaCommitState) resolve(tx *gorm.DB, requested *Media) (bool, error) 
 	// Read the current totals of an existing Media; every later batch keeps them in memory.
 	if requested.ID != 0 {
 		stored := new(Media)
-		if err := tx.First(stored, requested.ID).Error; err != nil {
+		if err := lockRow(tx).First(stored, requested.ID).Error; err != nil {
 			return false, fmt.Errorf("read Media for commit failed, media_id=%d, %w", requested.ID, err)
 		}
 		s.media, s.repeating = stored, true
@@ -203,7 +202,7 @@ func (s *mediaCommitState) resolve(tx *gorm.DB, requested *Media) (bool, error) 
 
 	// A registered identity is either this publication's own or taken by another Media.
 	stored := new(Media)
-	found := tx.Where("kind = ? AND identity = ?", requested.Kind, requested.Identity).Limit(1).Find(stored)
+	found := lockRow(tx).Where("kind = ? AND identity = ?", requested.Kind, requested.Identity).Limit(1).Find(stored)
 	if found.Error != nil {
 		return false, fmt.Errorf("read Media for commit failed, identity=%q, %w", requested.Identity, found.Error)
 	}
@@ -223,7 +222,7 @@ func (s *mediaCommitState) resolve(tx *gorm.DB, requested *Media) (bool, error) 
 	if err := tx.Create(&created).Error; err != nil {
 		return false, fmt.Errorf("create Media for commit failed, identity=%q, %w", requested.Identity, err)
 	}
-	s.media, s.fresh = &created, true
+	s.media = &created
 	return false, nil
 }
 
@@ -232,16 +231,16 @@ func (s *mediaCommitState) resolve(tx *gorm.DB, requested *Media) (bool, error) 
 // published are a prefix of the same ordered files. A held path with other content is another copy,
 // which this publication cannot replace.
 func publishedMediaFiles(tx *gorm.DB, mediaID int64, files []mediaCommitFile) (int, bool, error) {
+	tree := newPathTree(tx, positionTable, mediaID)
 	for start := 0; start < len(files); start += positionBatchSize {
 		chunk := files[start:min(start+positionBatchSize, len(files))]
 		paths := make([]string, 0, len(chunk))
 		for _, file := range chunk {
 			paths = append(paths, file.path)
 		}
-		var held []*Position
-		if err := tx.Select("path", "signature", "size").Where("media_id = ? AND path IN ?", mediaID, paths).
-			Find(&held).Error; err != nil {
-			return 0, false, fmt.Errorf("read published Media copies failed, media_id=%d, %w", mediaID, err)
+		held, err := entriesAt[Position](tree, "entry.path, entry.signature, entry.size", paths, false)
+		if err != nil {
+			return 0, false, fmt.Errorf("read published Media copies failed, %w", err)
 		}
 		byPath := make(map[string]*Position, len(held))
 		for _, position := range held {
@@ -261,9 +260,9 @@ func publishedMediaFiles(tx *gorm.DB, mediaID int64, files []mediaCommitFile) (i
 }
 
 // publishMediaFiles writes one batch of new files and returns the bytes they occupy: their
-// Positions, the directory summaries above them, the versions an Archive selected and the versions of
-// the originals whose content they cover.
-func publishMediaFiles(tx *gorm.DB, mediaID int64, fresh bool, files []mediaCommitFile) (int64, error) {
+// Positions, the directories above them, the versions an Archive selected and the versions of the
+// originals whose content they cover.
+func publishMediaFiles(tx *gorm.DB, mediaID int64, files []mediaCommitFile) (int64, error) {
 	if len(files) == 0 {
 		return 0, nil
 	}
@@ -271,18 +270,28 @@ func publishMediaFiles(tx *gorm.DB, mediaID int64, fresh bool, files []mediaComm
 		return 0, err
 	}
 
-	// Insert the files in bounded statements as the directory tree yields them, and the directories as
-	// they close. A Media this commit created has no summary to merge; on any other the batch's paths
-	// are new, so merging each partial summary into the stored one equals a full rebuild.
+	// Create the directories that the Media does not have yet, since the files refer to them.
+	paths := make([]string, 0, len(files))
+	for index := range files {
+		paths = append(paths, files[index].path)
+	}
+	tree := newPathTree(tx, positionTable, mediaID)
+	if err := tree.ensure(paths); err != nil {
+		return 0, err
+	}
+
+	// Insert the files in bounded statements.
 	var written, first, last int64
-	positions := make([]*Position, 0, positionBatchSize)
-	directories := make([]*Position, 0, positionBatchSize)
-	flush := func() error {
-		if len(positions) == 0 {
-			return nil
+	for chunk := range slices.Chunk(files, positionBatchSize) {
+		positions := make([]*Position, 0, len(chunk))
+		for index := range chunk {
+			written += chunk[index].occupied()
+			position := chunk[index].position(mediaID)
+			position.ParentID, position.Name = tree.place(position.Path)
+			positions = append(positions, position)
 		}
-		if err := tx.CreateInBatches(positions, positionBatchSize).Error; err != nil {
-			return fmt.Errorf("create Media positions failed, media_id=%d, %w", mediaID, err)
+		if err := tx.Create(positions).Error; err != nil {
+			return 0, fmt.Errorf("create Media positions failed, media_id=%d, %w", mediaID, err)
 		}
 		for _, position := range positions {
 			if first == 0 || position.ID < first {
@@ -290,51 +299,6 @@ func publishMediaFiles(tx *gorm.DB, mediaID int64, fresh bool, files []mediaComm
 			}
 			last = max(last, position.ID)
 		}
-		positions = positions[:0]
-		return nil
-	}
-	flushDirectories := func() error {
-		if len(directories) == 0 {
-			return nil
-		}
-		if !fresh {
-			if err := mergeMediaDirectories(tx, mediaID, directories); err != nil {
-				return err
-			}
-		} else if err := tx.CreateInBatches(directories, positionBatchSize).Error; err != nil {
-			return fmt.Errorf("create Position directories failed, media_id=%d, %w", mediaID, err)
-		}
-		directories = directories[:0]
-		return nil
-	}
-	source := func(_ context.Context, emit func(*Position) error) error {
-		for index := range files {
-			written += files[index].occupied()
-			if err := emit(files[index].position(mediaID)); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	if err := BuildPositionTree(tx.Statement.Context, source, func(position *Position) error {
-		if position.IsDir {
-			if directories = append(directories, position); len(directories) == positionBatchSize {
-				return flushDirectories()
-			}
-			return nil
-		}
-		if positions = append(positions, position); len(positions) == positionBatchSize {
-			return flush()
-		}
-		return nil
-	}); err != nil {
-		return 0, err
-	}
-	if err := flush(); err != nil {
-		return 0, err
-	}
-	if err := flushDirectories(); err != nil {
-		return 0, err
 	}
 
 	// Record each selected File's version before covered originals, so an Archive keeps the facts it chose.
@@ -348,9 +312,9 @@ func publishMediaFiles(tx *gorm.DB, mediaID int64, fresh bool, files []mediaComm
 		return 0, err
 	}
 
-	// The batch's own copies, the IDs it just inserted, scope the covered originals.
-	copies := tx.Model(ModelPosition).Select("signature").
-		Where("media_id = ? AND is_dir = ? AND id BETWEEN ? AND ?", mediaID, false, first, last)
+	// The batch's own copies, the IDs it just inserted, scope the covered originals. The Media is no condition,
+	// because an index of the Media could be read for all of its copies.
+	copies := tx.Model(ModelPosition).Select("signature").Where("id BETWEEN ? AND ?", first, last)
 	if err := reconcileCoveredVersions(tx, tx.Where("file_locations.signature IN (?)", copies)); err != nil {
 		return 0, err
 	}
@@ -472,7 +436,7 @@ func validateMediaFile(media *Media, file *MediaFile, previous string) error {
 
 	// Immutable cartridge facts select the required physical placement representation.
 	tape := media.Profile.GetTape()
-	if err := validateStorageMetadata(tape, file.StorageMetadata, file.StoredSize, false); err != nil {
+	if err := validateStorageMetadata(tape, file.StorageMetadata, file.StoredSize); err != nil {
 		return fmt.Errorf("Media storage position is invalid, path=%q, %w", file.Path, err)
 	}
 	return nil

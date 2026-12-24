@@ -34,7 +34,7 @@ func TestSharedFilesPureBrowseFilterAndExplicitCollection(t *testing.T) {
 	require.Nil(t, page.Entries[0].Status)
 	require.Nil(t, page.Entries[0].SizeBytes)
 	require.Empty(t, page.Entries[0].Operations)
-	originals, err := api.lib.LocationOriginalsPage(ctx, created.Location.Id, "", 10)
+	originals, err := api.lib.LocationOriginalsPage(ctx, created.Location.Id, nil, 10)
 	require.NoError(t, err)
 	require.Empty(t, originals)
 	next, err := service.Search(ctx, &entity.SearchFilesRequest{Directory: directory, Query: "name:file-* AND size:4", Cursor: page.NextCursor, Limit: 2})

@@ -167,7 +167,7 @@ func tapeScanConfig() *Config {
 	return frozenLimits(&Config{Spec: &entity.ScanJobSpec{Target: tapeDevice()}})
 }
 
-func TestScanManifestPagesAndInventoryGlobalPathOrder(t *testing.T) {
+func TestScanManifestPagesAndInventoryHoldEveryPath(t *testing.T) {
 	ctx := context.Background()
 	exe, volume, media := setupScanExecutor(t)
 	paths := []string{"a/x", "a.txt", "a-/x", "a0/x", "z"}
@@ -203,6 +203,7 @@ func TestScanManifestPagesAndInventoryGlobalPathOrder(t *testing.T) {
 	for _, position := range positions {
 		published = append(published, position.Path)
 	}
+	sort.Strings(published)
 	require.Equal(t, paths, published)
 }
 

@@ -220,7 +220,7 @@ export interface ListMediaPositionsRequest {
      */
     id: bigint;
     /**
-     * Immediate children of this directory; must be empty when health is set.
+     * Immediate children of this directory, by name; must be empty when health is set.
      *
      * @generated from protobuf field: string directory = 2
      */
@@ -230,12 +230,14 @@ export interface ListMediaPositionsRequest {
      */
     limit?: bigint;
     /**
+     * The path of the last Position of the previous page.
+     *
      * @generated from protobuf field: optional string after_path = 34
      */
     afterPath?: string;
     /**
-     * Lists, in path order and without directories, the Media's file copies whose health is one of
-     * these.
+     * Lists, without directories, the Media's file copies whose health is one of these. The copies of
+     * one directory stand together, by name; the directories have no order of their own.
      *
      * @generated from protobuf field: repeated yatm.v1.PositionHealth health = 35
      */

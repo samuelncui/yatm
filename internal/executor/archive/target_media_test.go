@@ -37,7 +37,7 @@ func publishUnknownOriginal(t *testing.T, exe *executor.Executor, name string, c
 		return yield(&library.ObservedEntry{Path: "original.txt", Size: info.Size(), Mode: uint32(info.Mode()), MtimeNS: info.ModTime().UnixNano()})
 	}, nil, nil)
 	require.NoError(t, err)
-	rows, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, "", 10)
+	rows, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, nil, 10)
 	require.NoError(t, err)
 	require.Empty(t, rows[0].Signature)
 	file, err := exe.Lib().GetFile(ctx, rows[0].FileID)

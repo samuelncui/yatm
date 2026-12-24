@@ -99,7 +99,7 @@ func TestSelectionStageAndCaptureReuseBatchFacts(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, staged.Close()) })
 	require.NoError(t, staged.DB.AutoMigrate(&observation.Item{}))
-	require.NoError(t, exe.stageSelectedFiles(ctx, staged.DB, location, items))
+	require.NoError(t, exe.stageSelectedFiles(ctx, staged.DB, exe.lib.OriginalPaths(location.ID), items))
 	require.LessOrEqual(t, queries, 6, "association and tracking reads are bounded batches")
 	for _, item := range items {
 		require.Equal(t, testSignature(hash[:], item.Size), item.Signature)

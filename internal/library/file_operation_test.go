@@ -10,37 +10,32 @@ import (
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/library/librarytest"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
-// TestPublishFileOperationRepeatAfterPartialFailureConverges stops a primitive's publication inside
-// its second batch of originals: the first batch stays published, and publishing the same operation
-// again moves or retires only the originals still below the source, ending with one run's Catalog.
+// TestPublishFileOperationRepeatAfterPartialFailureConverges stops a primitive's publication. A removal stops in
+// its second batch of originals, and the first one stays published; a move is one transaction and publishes
+// nothing. Publishing the same operation again moves or retires the originals still below the source, ending
+// with one run's Catalog.
 func TestPublishFileOperationRepeatAfterPartialFailureConverges(t *testing.T) {
 	for _, test := range []struct {
 		kind   entity.FileOperationKind
 		target string
-		// fail selects the statement that stops the second batch.
-		fail func(tx *gorm.DB, statement string, deletes int64) bool
-		// published counts the originals the first batch settled.
-		published func(originals map[string]int64) int
+		// fail selects the statement on originals that stops the publication.
+		fail func(statement string, deletes int64) bool
+		// published counts the originals the stopped publication settled.
+		published int
 	}{
 		{entity.FileOperationKind_FILE_OPERATION_KIND_MOVE, "moved",
-			func(tx *gorm.DB, statement string, _ int64) bool {
-				original, ok := tx.Statement.Dest.(*FileLocation)
-				return statement == "update" && ok && original.Path == "moved/01500"
-			},
-			func(originals map[string]int64) int { return countPrefix(originals, "moved/0") }},
+			func(statement string, _ int64) bool { return statement == "update" }, 0},
+		// Each batch retires its originals with one statement.
 		{entity.FileOperationKind_FILE_OPERATION_KIND_REMOVE, ".trash/batch/dir",
-			// Each batch retires its originals in chunks of batchSize; the eleventh chunk opens the second.
-			func(_ *gorm.DB, statement string, deletes int64) bool {
-				return statement == "delete" && deletes == publicationBatch/batchSize+1
-			},
-			func(originals map[string]int64) int { return 2300 - countPrefix(originals, "dir/") }},
+			func(statement string, deletes int64) bool { return statement == "delete" && deletes == 2 }, publicationBatch},
 	} {
 		t.Run(test.kind.String(), func(t *testing.T) {
-			want := fileOperationScenario(t, test.kind, test.target, nil, nil)
+			want := fileOperationScenario(t, test.kind, test.target, nil, 0)
 			got := fileOperationScenario(t, test.kind, test.target, test.fail, test.published)
 			require.Equal(t, want, got)
 		})
@@ -61,7 +56,7 @@ func countPrefix(originals map[string]int64, prefix string) int {
 // unrelated dirx/ original, a stale association at one target path and an untouched neighbour at
 // another; with fail set, the first attempt stops and a second one repeats it.
 func fileOperationScenario(t *testing.T, kind entity.FileOperationKind, target string,
-	fail func(*gorm.DB, string, int64) bool, published func(map[string]int64) int) []string {
+	fail func(string, int64) bool, published int) []string {
 	t.Helper()
 	ctx := context.Background()
 	db, lib := newTestLibrary(t)
@@ -91,7 +86,7 @@ func fileOperationScenario(t *testing.T, kind entity.FileOperationKind, target s
 				if statement == "delete" {
 					count = deletes.Add(1)
 				}
-				if fail(tx, statement, count) {
+				if fail(statement, count) {
 					tx.AddError(injected)
 				}
 			}
@@ -101,9 +96,11 @@ func fileOperationScenario(t *testing.T, kind entity.FileOperationKind, target s
 		armed.Store(true)
 		require.ErrorIs(t, lib.PublishFileOperation(ctx, operation), injected)
 		armed.Store(false)
-		require.Equal(t, publicationBatch, published(locationOriginals(t, db)), "the first batch stays published")
+		require.Equal(t, published, 2300-countPrefix(locationOriginals(t, db), "dir/"))
+		librarytest.RequirePathTrees(t, db)
 	}
 	require.NoError(t, lib.PublishFileOperation(ctx, operation))
+	librarytest.RequirePathTrees(t, db)
 
 	var result []string
 	for name, id := range locationOriginals(t, db) {
@@ -121,7 +118,7 @@ func fileOperationScenario(t *testing.T, kind entity.FileOperationKind, target s
 func locationOriginals(t *testing.T, db *gorm.DB) map[string]int64 {
 	t.Helper()
 	var originals []*FileLocation
-	require.NoError(t, db.Find(&originals).Error)
+	require.NoError(t, db.Where("is_dir = ?", false).Find(&originals).Error)
 	result := make(map[string]int64, len(originals))
 	for _, original := range originals {
 		result[original.Path] = original.FileID

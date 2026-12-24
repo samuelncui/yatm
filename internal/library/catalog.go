@@ -93,7 +93,7 @@ func (l *Library) ImportArchivePositionSelection(ctx context.Context, ids []int6
 			}
 			continue
 		}
-		if err := admission.addDirectory(read, media[root.MediaID], root.Path); err != nil {
+		if err := admission.addDirectory(read, media[root.MediaID], root.ID); err != nil {
 			return nil, err
 		}
 	}
@@ -131,7 +131,7 @@ func resolveArchiveImportRoots(tx *gorm.DB, ids []int64, mediaID *int64) ([]*Pos
 			return nil, fmt.Errorf("import Media ID is invalid, value=%d", *mediaID)
 		}
 		if len(ids) == 0 {
-			// The Media root has no Position; the empty directory path stands for the whole Media.
+			// The Media root has no Position; a directory without an ID stands for the whole Media.
 			return []*Position{{MediaID: *mediaID, IsDir: true}}, nil
 		}
 	}
@@ -223,19 +223,12 @@ type archiveImportParent struct {
 	id   int64
 }
 
-// addDirectory adds the regular descendants of directory in path pages. A selected directory
-// without a signed descendant admits nothing and is reported, not mirrored.
-func (a *archiveAdmission) addDirectory(read *gorm.DB, media *Media, directory string) error {
-	signed, after := false, ""
-	for {
-		var copies []*Position
-		query := archiveDirectoryRange(read.Where("media_id = ? AND is_dir = ? AND path > ?", media.ID, false, after), directory)
-		if err := query.Order("path").Limit(positionBatchSize).Find(&copies).Error; err != nil {
-			return fmt.Errorf("list archive directory failed, media_id=%d path=%q, %w", media.ID, directory, err)
-		}
-		if len(copies) == 0 {
-			break
-		}
+// addDirectory adds the files below a directory, 0 for the whole Media, in bounded pages that hold each
+// directory's files together. A selected directory without a signed file admits nothing and is reported, not
+// mirrored.
+func (a *archiveAdmission) addDirectory(read *gorm.DB, media *Media, directory int64) error {
+	signed := false
+	if err := walkBelow(newPathTree(read, positionTable, media.ID), directory, nil, func(copies []*Position) error {
 		for _, copy := range copies {
 			if len(copy.Signature) == 0 {
 				a.result.SkippedFiles++
@@ -246,7 +239,9 @@ func (a *archiveAdmission) addDirectory(read *gorm.DB, media *Media, directory s
 				return err
 			}
 		}
-		after = copies[len(copies)-1].Path
+		return nil
+	}); err != nil {
+		return fmt.Errorf("list archive directory failed, media_id=%d id=%d, %w", media.ID, directory, err)
 	}
 	if !signed {
 		a.result.SkippedUnsigned++
@@ -320,7 +315,7 @@ func (a *archiveAdmission) admit(batch *archiveImportBatch) error {
 			batch.counted.Files++
 		}
 		versions = append(versions, &FileVersion{FileID: fileID, Signature: file.copy.Signature, Size: file.copy.Size,
-			Mode: file.copy.FileDetail.GetMode(), MtimeNS: file.copy.FileDetail.GetMtimeNs()})
+			Mode: file.copy.Mode, MtimeNS: file.copy.MtimeNS})
 	}
 	return recordRegularVersions(batch.tx, versions...)
 }
@@ -579,25 +574,6 @@ func (b *archiveImportBatch) learn(row *fileRow) {
 	if names := b.names[row.ParentID]; names != nil {
 		names[row.Name] = row
 	}
-}
-
-// archiveDirectoryRange restricts a Position query to the paths beneath directory.
-func archiveDirectoryRange(query *gorm.DB, directory string) *gorm.DB {
-	low, high := archiveDirectoryBounds(directory)
-	if high == "" {
-		return query
-	}
-	return query.Where("path >= ? AND path < ?", low, high)
-}
-
-// archiveDirectoryBounds are the paths beneath directory as a byte range from low up to high,
-// excluded; SQLite LIKE would ignore ASCII case. An empty high means the whole Media.
-func archiveDirectoryBounds(directory string) (string, string) {
-	prefix := archiveDirectoryPrefix(directory)
-	if prefix == "" {
-		return "", ""
-	}
-	return prefix, strings.TrimSuffix(prefix, "/") + "0"
 }
 
 func archiveDirectoryPrefix(directory string) string {

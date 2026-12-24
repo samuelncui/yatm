@@ -129,11 +129,11 @@ func TestIdenticalUnsignedOriginalChangesLibraryFingerprint(t *testing.T) {
 
 	// Moving the unsigned original within a Location, then to another Location, invalidates the old token.
 	original.Path = "after/source"
-	require.NoError(t, db.Save(&original).Error)
+	saveTestOriginal(t, db, &original)
 	_, _, moved := read()
 	require.NotEqual(t, initial.Fingerprint, moved.Fingerprint)
 	original.LocationID = two.ID
-	require.NoError(t, db.Save(&original).Error)
+	saveTestOriginal(t, db, &original)
 	_, _, relocated := read()
 	require.NotEqual(t, moved.Fingerprint, relocated.Fingerprint)
 }

@@ -115,7 +115,8 @@ func (l *Library) exportSnapshot(ctx context.Context, w io.Writer, types []entit
 		case recordTypeMedia:
 			err = exportJSONLRows(ctx, l.db, encoder, name, func(v *Media) int64 { return v.ID })
 		case recordTypePosition:
-			err = exportJSONLRows(ctx, l.db, encoder, name, func(v *Position) int64 { return v.ID })
+			// The path of a copy says which directories are above it, so an import makes them again.
+			err = exportJSONLRows(ctx, l.db.Where("is_dir = ?", false), encoder, name, func(v *Position) int64 { return v.ID })
 		case recordTypeFileVersion:
 			err = exportJSONLRows(ctx, l.db, encoder, name, func(v *FileVersion) int64 { return v.ID })
 		case recordTypeFileVersionArchive:
@@ -245,11 +246,16 @@ func (l *Library) importJSONL(ctx context.Context, input io.Reader, dryRun bool)
 				if err := validateCatalogImport(ctx, tx); err != nil {
 					return err
 				}
+				if _, included := included[recordTypeFileLocation]; included {
+					if err := originalTable.placeFiles(tx.WithContext(ctx)); err != nil {
+						return err
+					}
+				}
 				if _, included := included[recordTypePosition]; included {
 					if err := validateImportedPositionStorage(ctx, tx); err != nil {
 						return err
 					}
-					if err := rebuildPositionIndex(ctx, tx); err != nil {
+					if err := positionTable.placeFiles(tx.WithContext(ctx)); err != nil {
 						return err
 					}
 				}
@@ -355,7 +361,7 @@ func importCatalogRecord(ctx context.Context, tx *gorm.DB, record *jsonlInputRec
 		return tx.Session(&gorm.Session{NowFunc: func() time.Time { return time.Unix(0, 0) }}).Create(source).Error
 	case recordTypePosition:
 		value = new(Position)
-		required = []string{"written_at_ns"}
+		required = []string{"written_at_ns", "mtime_ns"}
 	case recordTypeFileVersion:
 		value = new(FileVersion)
 		required = []string{"mtime_ns"}
@@ -380,15 +386,21 @@ func importCatalogRecord(ctx context.Context, tx *gorm.DB, record *jsonlInputRec
 		if row.ID <= 0 || row.MediaID <= 0 {
 			return fmt.Errorf("invalid Position identity")
 		}
-		if err := entity.ValidateRelativePath(strings.TrimSuffix(row.Path, "/")); err != nil {
+		if err := entity.ValidateRelativePath(row.Path); err != nil {
 			return err
 		}
+		if row.Size < 0 {
+			return fmt.Errorf("invalid imported Position size, path=%q size=%d", row.Path, row.Size)
+		}
+		row.AwaitPlace()
 		if _, ok := entity.PositionHealth_name[int32(row.HealthStatus)]; !ok {
 			return fmt.Errorf("invalid imported Position health")
 		}
 		if row.HealthDetail != nil {
 			row.HealthDetail.JobId = 0
 		}
+	case *FileLocation:
+		row.ParentID, row.Name = awaitPlace(row.FileID, row.Path)
 	case *FileVersion:
 		if row.ID <= 0 {
 			return fmt.Errorf("FileVersion ID is required")
@@ -413,7 +425,7 @@ func validateImportedPositionStorage(ctx context.Context, tx *gorm.DB) error {
 		}
 		if err := tx.WithContext(ctx).Model(&Position{}).
 			Select("positions.id, positions.path, positions.storage_metadata, "+
-				"positions.stored_size, positions.is_dir, media.profile AS media_profile").
+				"positions.stored_size, media.profile AS media_profile").
 			Joins("JOIN media ON media.id = positions.media_id").
 			Where("positions.id > ?", after).Order("positions.id").Limit(batchSize).Scan(&rows).Error; err != nil {
 			return fmt.Errorf("read imported Position storage failed, %w", err)
@@ -425,7 +437,7 @@ func validateImportedPositionStorage(ctx context.Context, tx *gorm.DB) error {
 		// The completed relationship check guarantees every row has its immutable Media profile.
 		for _, row := range rows {
 			if err := validateStorageMetadata(
-				row.MediaProfile.GetTape(), row.StorageMetadata, row.StoredSize, row.IsDir,
+				row.MediaProfile.GetTape(), row.StorageMetadata, row.StoredSize,
 			); err != nil {
 				return fmt.Errorf("invalid imported Position storage, id=%d, %w", row.ID, err)
 			}

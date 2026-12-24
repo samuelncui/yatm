@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/resource/resourcetest"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -16,7 +18,7 @@ func TestPositionHealthPublishesCompletedObservations(t *testing.T) {
 	// Store one inventory entry; a later observation changes its health, never its content.
 	ctx := context.Background()
 	_, lib := newTestLibrary(t)
-	position := &Position{MediaID: 1, Path: "file", Signature: []byte("opaque"), FileDetail: &entity.PositionFile{Mode: 0644}, Size: 7}
+	position := &Position{MediaID: 1, Path: "file", Signature: []byte("opaque"), Mode: 0644, Size: 7}
 	require.NoError(t, lib.db.Create(position).Error)
 	observation := &PositionHealthObservation{PositionID: position.ID, Health: entity.PositionHealth_POSITION_HEALTH_HEALTHY, CheckedAtNS: 100, JobID: 2}
 
@@ -211,4 +213,67 @@ func TestContentMediaCountsDistinctRestoreCandidateMedia(t *testing.T) {
 	empty, err := lib.ContentMedia(ctx, nil)
 	require.NoError(t, err)
 	require.Empty(t, empty)
+}
+
+func TestReadsOfAContentUseItsIndex(t *testing.T) {
+	// Nearly all copies are healthy, so an index that starts with the Media or the health names nearly all of them.
+	ctx := context.Background()
+	db, lib := newTestLibrary(t)
+	const count = 3000
+	files := make([]*MediaFile, 0, count)
+	for index := range count {
+		hash := sha256.Sum256(fmt.Append(nil, index))
+		files = append(files, &MediaFile{Path: fmt.Sprintf("album %02d/file %04d", index/100, index), Size: 1, Mode: 0o644, Hash: hash[:]})
+	}
+	var signatures [][]byte
+	var missing []byte
+	for index := range 3 {
+		stored, err := lib.CommitMedia(ctx, &Media{Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: fmt.Sprintf("00000000-0000-0000-0000-%012d", index+1),
+			Profile: entity.NewVolumeProfile("", false)}, mediaFileSource(files...))
+		require.NoError(t, err)
+		if index > 0 {
+			continue
+		}
+		page, err := lib.ListMediaFilePositions(ctx, stored.ID, "", 101)
+		require.NoError(t, err)
+		for _, position := range page[:100] {
+			signatures = append(signatures, position.Signature)
+		}
+		missing = page[100].Signature
+		_, err = lib.ImportArchivePositions(ctx, []int64{page[0].ID, page[100].ID})
+		require.NoError(t, err)
+	}
+	require.NoError(t, db.Model(&Position{}).Where("signature = ?", missing).
+		Update("health_status", entity.PositionHealth_POSITION_HEALTH_MISSING).Error)
+
+	// The statistics of the table must not change the choice.
+	plans := resourcetest.RecordPlans(t, db)
+	for _, analyzed := range []bool{false, true} {
+		if analyzed {
+			require.NoError(t, db.Exec("ANALYZE").Error)
+		}
+		media, err := lib.ContentMedia(ctx, signatures)
+		require.NoError(t, err)
+		require.Len(t, media, len(signatures))
+		require.Len(t, media[string(signatures[0])], 3)
+		copies, _, err := lib.ListContentCopies(ctx, signatures[0], 0, 10)
+		require.NoError(t, err)
+		require.Len(t, copies, 3)
+		inspected, err := lib.InspectSelection(ctx, &entity.SelectionInspection{Restore: true, Selections: []*entity.FileSelection{{
+			Target: &entity.FileSelection_Library{Library: &entity.LibrarySelection{}}, Scope: entity.FileScope_FILE_SCOPE_ALL}}})
+		require.NoError(t, err)
+		require.EqualValues(t, 2, inspected.FileCount)
+		require.EqualValues(t, 1, inspected.MissingCopyCount)
+
+		reads := 0
+		for _, step := range strings.Split(strings.Join(plans(), "\n"), "\n") {
+			if strings.Contains(step, " positions") || strings.Contains(step, " p ") {
+				reads++
+				require.Contains(t, step, "idx_positions_signature (signature=?", "analyzed=%t", analyzed)
+			}
+		}
+		if db.Dialector.Name() == "sqlite" {
+			require.GreaterOrEqual(t, reads, 3)
+		}
+	}
 }

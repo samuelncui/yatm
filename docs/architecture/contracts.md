@@ -71,12 +71,11 @@ The IDL check rejects older instant-unit suffixes and unsigned or narrower `_ns`
 ## Path limits
 
 Every surface accepts relative paths of at most 4096 bytes, names of at most 255 bytes and
-Location roots of at most 4096 bytes, on every Catalog dialect; a PostgreSQL Catalog's
-[path indexes](persistence.md#paths) refuse the longest of them. The [shared path
+Location roots of at most 4096 bytes, on every Catalog dialect. The [shared path
 validators](../../entity/job.go) reject a longer path with an error naming it at every entry:
 Location registration, Scan, Archive, Restore, Position import, file operations and the v0.1.x
-import. A Scan entry with a longer path fails the Scan as an invalid name does. The
-[path indexes](persistence.md#paths) rely on these limits.
+import. A Scan entry with a longer path fails the Scan as an invalid name does. No index of the
+Catalog holds the path of a file ([Paths](persistence.md#paths)).
 
 Ordinary names and paths preserve legal UTF-8 text exactly, including literal backslashes,
 spaces, tabs and newlines. Slash separates components; NUL, dot/dot-dot components and root

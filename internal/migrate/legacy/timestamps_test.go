@@ -41,7 +41,7 @@ func TestPreparePreservesNanosecondInstants(t *testing.T) {
 	require.Equal(t, legacyTimestampNS, media.CreatedAtNS)
 	var position library.Position
 	require.NoError(t, db.First(&position, 1).Error)
-	require.Equal(t, int64(-17), position.FileDetail.GetMtimeNs())
+	require.Equal(t, int64(-17), position.MtimeNS)
 	require.Equal(t, legacyTimestampNS+2, position.WrittenAtNS)
 	require.Zero(t, position.HealthDetail.GetCheckedAtNs())
 	var version library.FileVersion
@@ -118,7 +118,7 @@ func TestPreparePreservesZeroTime(t *testing.T) {
 	require.Zero(t, media[0].CreatedAtNS)
 	var position stagedLibraryPosition
 	require.NoError(t, db.First(&position, 1).Error)
-	require.Zero(t, position.FileDetail.GetMtimeNs())
+	require.Zero(t, position.MtimeNS)
 	require.Zero(t, position.WrittenAtNS)
 	require.Zero(t, position.HealthDetail.GetCheckedAtNs())
 }

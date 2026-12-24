@@ -78,11 +78,15 @@ The Volume tests serve the executor in the test process with the [stand-in provi
 6. Metadata-only Media deletion without changing the physical files.
 7. An explicit Scan of the unrecorded disk that rebuilds the record and its Positions.
 
+`TestVolumeKeepsLongPaths` takes two files, whose paths are as long as the operating system can open below the test directory and differ in the last byte alone, through a Location Scan, an Archive, a Media Scan, a Restore and a metadata backup with its import.
+
 Run it on macOS or Linux with the matching optional helper extracted alongside its private libraries:
 
 ```bash
-go test -tags=e2e -v ./e2e -run TestVolumeArchiveRestoreScan
+go test -tags=e2e -v ./e2e -run TestVolume
 ```
+
+With `YATM_TEST_POSTGRES_DSN` set, their Library is on PostgreSQL.
 
 All files, databases, and Job directories live under the test temporary directory and are removed after the test.
 

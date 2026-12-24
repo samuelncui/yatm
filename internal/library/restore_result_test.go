@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/library/librarytest"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -43,7 +44,8 @@ func TestRestorePublicationReconnectsOneObservationWithoutClaimingFullScan(t *te
 	require.NoError(t, err)
 	require.Equal(t, location.ID, original.LocationID)
 	require.Greater(t, current.Revision, location.Revision)
-	require.Equal(t, "recovered/", original.ParentPath)
+	require.Equal(t, "recovered/photo.jpg", original.Path)
+	librarytest.RequirePathTrees(t, db)
 	require.False(t, db.Migrator().HasTable("location_directories"))
 
 	// Repeating a publication reports the actual occupied target, without a receipt table.

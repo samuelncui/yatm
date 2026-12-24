@@ -492,10 +492,12 @@ func reconcileMigratedArchive(
 		for _, item := range items {
 			paths = append(paths, item.MediaPath)
 		}
+		// The path of a file finds no directory, whose path ends with a slash. Asking for the kind as well would
+		// make SQLite read every copy of these Media through another index.
 		var positions []positionFact
 		if err := libraryDB.WithContext(ctx).Model(&stagedLibraryPosition{}).
 			Select("media_id", "path", "size").
-			Where("media_id IN ? AND is_dir = ? AND path IN ?", mediaIDs, false, paths).
+			Where("media_id IN ? AND path IN ?", mediaIDs, paths).
 			Find(&positions).Error; err != nil {
 			return nil, fmt.Errorf("read migrated Archive Positions failed, media_ids=%v, %w", mediaIDs, err)
 		}

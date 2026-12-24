@@ -9,15 +9,8 @@ import (
 
 // validateStorageMetadata checks a Position's physical placement and stored size against its Media.
 func validateStorageMetadata(tape *entity.TapeProfile, metadata *entity.StorageMetadata,
-	storedSize *int64, directory bool,
+	storedSize *int64,
 ) error {
-	// Derived directories have no independent physical member address.
-	if directory {
-		if metadata != nil {
-			return fmt.Errorf("directory Position has physical storage metadata")
-		}
-		return nil
-	}
 	// A copy YATM compressed names its algorithm and records its stored size and, when it hashed them,
 	// the signature of its stored bytes; any other copy has none of them, except that every tar copy
 	// records its stored size.

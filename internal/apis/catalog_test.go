@@ -70,9 +70,9 @@ func TestImportArchiveDirectoryReportsBoundedResults(t *testing.T) {
 	require.NoError(t, err)
 	directory := &library.Position{MediaID: media.ID, Path: "folder/", IsDir: true}
 	require.NoError(t, db.Create(directory).Error)
-	require.NoError(t, db.Create(&library.Position{MediaID: media.ID, Path: "folder/saved.txt", Signature: []byte("saved"), FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
-	require.NoError(t, db.Create(&library.Position{MediaID: media.ID, Path: "folder/second.txt", Signature: []byte("second"), FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
-	require.NoError(t, db.Create(&library.Position{MediaID: media.ID, Path: "folder/unknown.txt", FileDetail: &entity.PositionFile{Mode: 0o644}}).Error)
+	require.NoError(t, db.Create(&library.Position{MediaID: media.ID, Path: "folder/saved.txt", Signature: []byte("saved"), Mode: 0o644}).Error)
+	require.NoError(t, db.Create(&library.Position{MediaID: media.ID, Path: "folder/second.txt", Signature: []byte("second"), Mode: 0o644}).Error)
+	require.NoError(t, db.Create(&library.Position{MediaID: media.ID, Path: "folder/unknown.txt", Mode: 0o644}).Error)
 
 	// Shared logical parents count once, and the unsigned entry is skipped.
 	service := &filesService{api: New(lib, executor.New(db, lib, nil, nil, executor.Paths{Work: root}, executor.Scripts{}, nil), nil)}

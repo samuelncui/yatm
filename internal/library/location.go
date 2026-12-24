@@ -301,40 +301,44 @@ func (l *Library) DeleteLocation(ctx context.Context, id int64, dryRun bool) (*L
 			return nil, err
 		}
 		result.Locations = 1
-		if err := db.Model(&FileLocation{}).Where("location_id = ?", id).Count(&result.Originals).Error; err != nil {
+		if err := db.Model(&FileLocation{}).Where("location_id = ? AND is_dir = ?", id, false).Count(&result.Originals).Error; err != nil {
 			return nil, err
 		}
 		return result, nil
 	}
-	// Tracking keys and originals go in bounded batches, each one write, then the Location; every
-	// batch leaves a valid state, so a repeat after a failure continues from it.
+	// Tracking keys and originals go in bounded batches, each one write with the directories it leaves empty,
+	// then the Location; every batch leaves a valid state, so a repeat after a failure continues from it.
 	db := l.db.WithContext(ctx)
 	var stored Location
 	if err := db.First(&stored, id).Error; err != nil {
 		return nil, err
 	}
-	for {
-		var removed int64
-		if err := resource.WriteTransaction(db, func(tx *gorm.DB) error {
-			var fileIDs []int64
-			if err := tx.Model(&FileLocation{}).Where("location_id = ?", id).Limit(deleteBatch).Pluck("file_id", &fileIDs).Error; err != nil {
+	var after treeRow
+	for more := true; more; {
+		var originals []*FileLocation
+		if err := resource.WriteTransaction(db, func(tx *gorm.DB) (err error) {
+			if err := lockRow(tx).Select("id").First(&Location{}, id).Error; err != nil {
 				return err
 			}
-			removed = int64(len(fileIDs))
-			if removed == 0 {
-				return nil
+			originals, err = filesAfter[FileLocation](newPathTree(tx, originalTable, id), after, deleteBatch)
+			if err != nil || len(originals) == 0 {
+				return err
+			}
+			fileIDs := make([]int64, 0, len(originals))
+			for _, original := range originals {
+				fileIDs = append(fileIDs, original.FileID)
 			}
 			if err := tx.Where("file_id IN ?", fileIDs).Delete(&FileTrackingKey{}).Error; err != nil {
 				return err
 			}
-			return tx.Where("location_id = ? AND file_id IN ?", id, fileIDs).Delete(&FileLocation{}).Error
+			return deleteOriginals(tx, originals)
 		}); err != nil {
 			return nil, err
 		}
-		if removed == 0 {
-			break
+		result.Originals += int64(len(originals))
+		if more = len(originals) == deleteBatch; more {
+			after = originals[len(originals)-1].treeRow()
 		}
-		result.Originals += removed
 	}
 	if err := db.Delete(&stored).Error; err != nil {
 		return nil, err

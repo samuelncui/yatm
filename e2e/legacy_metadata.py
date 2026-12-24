@@ -105,14 +105,6 @@ def _fields(data):
     return result
 
 
-def _file_detail(blob):
-    """Return (mode, mtime_ns) from a Position's file_detail protobuf; absent fields are zero."""
-    fields = _fields(blob)
-    mode = fields[1][0] if fields.get(1) else 0
-    mtime = fields[2][0] if fields.get(2) else 0
-    return mode, mtime - (1 << 64) if mtime >= 1 << 63 else mtime
-
-
 def _indexes(original, original_directory):
     result = {}
     for tape in original.execute("SELECT id,barcode FROM tapes"):
@@ -185,7 +177,7 @@ def check(original_directory, migrated_directory, *, staged=False, revisions=Non
             assert (row["media_id"], row["path"], row["size"]) == (
                 source["tape_id"], source["path"], source["size"]
             ), "Position attributes differ"
-            assert _file_detail(row["file_detail"]) == (source["mode"], _stamp(source["mod_time"])), "Position file attributes differ"
+            assert (row["mode"], row["mtime_ns"]) == (source["mode"], _stamp(source["mod_time"])), "Position file attributes differ"
             assert row["written_at_ns"] == _stamp(source["write_time"]), "Position write time differs"
             assert not row["health_detail"], "Position health differs"
             has_index = source["tape_id"] in inventory
@@ -211,25 +203,23 @@ def check(original_directory, migrated_directory, *, staged=False, revisions=Non
             assert (row["size"], row["mode"], row["mtime_ns"]) == expected_versions.pop(key), "FileVersion attributes differ"
         result.update(positions=len(observed), omitted_positions=omitted, indexed_positions=indexed, versions=len(observed_versions))
 
-        directories = {}
+        directories = set()
         for source in positions.values():
             parts = source["path"].split("/")
-            for length in range(1, len(parts)):
-                key = (source["tape_id"], "/".join(parts[:length]) + "/")
-                summary = directories.setdefault(key, [0, 0, 0])
-                summary[0] += source["size"]
-                for offset, name in ((1, "mod_time"), (2, "write_time")):
-                    value = _stamp(source[name])
-                    if value and (not summary[offset] or value > summary[offset]):
-                        summary[offset] = value
+            directories.update((source["tape_id"], "/".join(parts[:length]) + "/") for length in range(1, len(parts)))
         observed_dirs = list(current.execute("SELECT * FROM positions" + suffix + " WHERE is_dir=1"))
         assert len(observed_dirs) == len(directories), "Directory count differs"
         for row in observed_dirs:
             key = (row["media_id"], row["path"])
             assert key in directories, "Unexpected directory Position"
-            assert [row["size"], _file_detail(row["file_detail"])[1], row["written_at_ns"]] == directories.pop(key), "Directory summary differs"
-            parts = row["path"].rstrip("/").split("/")
-            assert row["parent_path"] == ("/".join(parts[:-1]) + "/" if len(parts) > 1 else ""), "Directory parent differs"
+            directories.remove(key)
+            assert (row["mode"], row["size"], row["mtime_ns"], row["written_at_ns"]) == (1 << 31, 0, 0, 0), "Directory facts differ"
+        # Every row stands below the row of its directory, whose IDs are not those of the legacy catalog.
+        places = {row["id"]: (row["media_id"], row["path"]) for row in observed_dirs}
+        for row in observed + observed_dirs:
+            parent, _, name = row["path"].rstrip("/").rpartition("/")
+            expected = (row["media_id"], parent + "/") if parent else None
+            assert (places.get(row["parent_id"]), row["name"]) == (expected, name), "Position place differs"
         result["directories"] = len(observed_dirs)
 
         source_media = {row["id"]: row for row in old.execute("SELECT * FROM tapes")}

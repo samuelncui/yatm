@@ -28,12 +28,19 @@ func matchesObservationContent(previous *FileLocation, p *ObservedEntry) bool {
 }
 
 func admitObservation(tx *gorm.DB, location *Location, p *ObservedEntry) (*FileLocation, error) {
-	facts, err := readObservationBatch(tx, location.ID, []*ObservedEntry{p})
+	rows := []*ObservedEntry{p}
+	facts, err := readObservationBatch(tx, location.ID, rows)
 	if err != nil {
+		return nil, err
+	}
+	if err := facts.prepare(tx, rows); err != nil {
 		return nil, err
 	}
 	original, err := facts.admit(tx, location, p)
 	if err != nil {
+		return nil, err
+	}
+	if _, err := originalTable.removeEmpty(tx, facts.vacated); err != nil {
 		return nil, err
 	}
 	if err := reconcileCoveredVersions(tx, tx.Where("file_id = ?", original.FileID)); err != nil {

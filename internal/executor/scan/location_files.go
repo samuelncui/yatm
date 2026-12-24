@@ -125,7 +125,7 @@ func (s *locationStage) saveObservations(ctx context.Context, rows []*Entry, ori
 			paths = append(paths, row.Path)
 		}
 	}
-	found, err := s.exe.Lib().ReadFileOriginalsAt(ctx, s.source.ID, paths)
+	found, err := s.recorded[s.source.ID].Read(ctx, paths)
 	if err != nil {
 		return err
 	}
@@ -226,43 +226,15 @@ func (s *locationStage) reconcile(ctx context.Context) error {
 		if scope.LocationID != s.source.ID {
 			continue
 		}
-		if scope.Path != "" {
-			old, err := s.exe.Lib().ReadFileOriginalsAt(ctx, s.source.ID, []string{scope.Path})
-			if err != nil {
-				return err
-			}
-			if row := old[scope.Path]; row != nil {
-				if err := s.recordAbsent(ctx, scope, []*library.FileLocation{row}); err != nil {
+		if err := s.exe.Lib().WalkLocationOriginals(ctx, s.source.ID, scope.Path, func(originals []*library.FileLocation) error {
+			for rows := range slices.Chunk(originals, batchSize) {
+				if err := s.recordAbsent(ctx, scope, rows); err != nil {
 					return err
 				}
 			}
-		}
-
-		// Seek directly to each descendant prefix and stop on the first page beyond its range.
-		prefix := ""
-		if scope.Path != "" {
-			prefix = scope.Path + "/"
-		}
-		after := prefix
-		for {
-			rows, err := s.exe.Lib().LocationOriginalsPage(ctx, s.source.ID, after, batchSize)
-			if err != nil {
-				return err
-			}
-			end := len(rows)
-			for i, row := range rows {
-				if !strings.HasPrefix(row.Path, prefix) {
-					end = i
-					break
-				}
-			}
-			if err := s.recordAbsent(ctx, scope, rows[:end]); err != nil {
-				return err
-			}
-			if end < len(rows) || len(rows) < batchSize {
-				break
-			}
-			after = rows[len(rows)-1].Path
+			return nil
+		}); err != nil {
+			return err
 		}
 	}
 	return nil

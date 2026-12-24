@@ -35,7 +35,7 @@ func publishArchiveOriginal(t *testing.T, exe *executor.Executor, name string, c
 			Signature: testSignature(hash[:], info.Size())})
 	}, nil, nil)
 	require.NoError(t, err)
-	rows, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, "", 10)
+	rows, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, nil, 10)
 	require.NoError(t, err)
 	file, err := exe.Lib().GetFile(ctx, rows[0].FileID)
 	require.NoError(t, err)
@@ -92,7 +92,7 @@ func TestLibraryArchiveFreezesIdentityAndFollowsOnlyItsOriginal(t *testing.T) {
 	require.NoError(t, err)
 	// The source is unavailable: its complete observation contains nothing, so every recorded
 	// original is retired (the absent manifest a Scan publishes for REMOVED rows).
-	retired, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, "", 100)
+	retired, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, nil, 100)
 	require.NoError(t, err)
 	_, err = exe.Lib().PublishAnalyzed(ctx, source.ID,
 		func(context.Context, func(*library.ObservedEntry) error) error { return nil },
@@ -192,7 +192,7 @@ func TestArchiveCapacityRefusalStillRecordsRelocatedLocation(t *testing.T) {
 	movedRoot, err = exe.LocationRoot(movedRoot)
 	require.NoError(t, err)
 	require.NoError(t, os.Rename(first, filepath.Join(movedRoot, "relocated.txt")))
-	retired, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, "", 100)
+	retired, err := exe.Lib().LocationOriginalsPage(ctx, source.ID, nil, 100)
 	require.NoError(t, err)
 	_, err = exe.Lib().PublishAnalyzed(ctx, source.ID,
 		func(context.Context, func(*library.ObservedEntry) error) error { return nil },

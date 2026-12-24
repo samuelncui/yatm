@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/library/librarytest"
 	"github.com/stretchr/testify/require"
 )
 
@@ -35,7 +36,7 @@ func restoreImportFixture(t *testing.T) (*Library, *RestoreResult, *RestoreResul
 		entity.PositionHealth_POSITION_HEALTH_DAMAGED, entity.PositionHealth_POSITION_HEALTH_MISSING, entity.PositionHealth_POSITION_HEALTH_UNREADABLE,
 	} {
 		require.NoError(t, db.Create(&Position{
-			MediaID: media.ID, Path: fmt.Sprintf("copy-%d.jpg", index), FileDetail: &entity.PositionFile{Mode: 0640}, HealthStatus: health, HealthDetail: &entity.PositionHealthDetail{CheckedAtNs: int64(1000 + index), JobId: int64(70 + index)},
+			MediaID: media.ID, Path: fmt.Sprintf("copy-%d.jpg", index), Mode: 0640, HealthStatus: health, HealthDetail: &entity.PositionHealthDetail{CheckedAtNs: int64(1000 + index), JobId: int64(70 + index)},
 			Signature: reconnected.Signature, Size: reconnected.ExpectedSize,
 		}).Error)
 	}
@@ -78,8 +79,9 @@ func TestRestoreContentAndOriginalsRoundTripAcrossPages(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, reconnected.LocationID, location.ID)
 	var originals []*FileLocation
-	require.NoError(t, db.Find(&originals).Error)
+	require.NoError(t, db.Where("is_dir = ?", false).Find(&originals).Error)
 	require.Len(t, originals, 2)
+	librarytest.RequirePathTrees(t, db)
 	// Copy health remains historical evidence, while numeric Job links are installation-local.
 	var previous, imported []*Position
 	require.NoError(t, source.db.Where("is_dir = ?", false).Order("id").Find(&previous).Error)

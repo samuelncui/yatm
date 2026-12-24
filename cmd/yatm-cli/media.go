@@ -26,7 +26,7 @@ type mediaGetCommand struct {
 type mediaPositionsCommand struct {
 	runtime   *runtime
 	Directory string     `long:"directory" description:"Immediate-child directory path"`
-	Health    []string   `long:"health" choice:"healthy" choice:"damaged" choice:"missing" choice:"unreadable" choice:"pending-changed" choice:"pending-vanished" description:"List only file copies with this health, in path order; repeatable; exclusive with --directory"`
+	Health    []string   `long:"health" choice:"healthy" choice:"damaged" choice:"missing" choice:"unreadable" choice:"pending-changed" choice:"pending-vanished" description:"List only file copies with this health, grouped by directory; repeatable; exclusive with --directory"`
 	Limit     *int64     `long:"limit" description:"Maximum results in this page"`
 	AfterPath *string    `long:"after-path" description:"Stable physical path cursor"`
 	Args      fileIDArgs `positional-args:"yes"`

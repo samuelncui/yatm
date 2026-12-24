@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"slices"
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/resource"
@@ -16,10 +17,16 @@ import (
 const publicationBatch = 1000
 
 // observationBatch holds the facts the unchanged decision needs for one batch: the originals at
-// its observed paths and their retained evidence.
+// its observed paths and their retained evidence, with the Location directories admitting it has
+// resolved. It belongs to one attempt of the batch's transaction.
 type observationBatch struct {
+	tree     *pathTree
 	paths    map[string]*FileLocation
 	tracking map[int64][]*FileTrackingKey
+	// moving are the originals of Files observed at another path, by File ID, and vacated the directories
+	// they left.
+	moving  map[int64]*FileLocation
+	vacated []int64
 }
 
 func readObservationBatch(tx *gorm.DB, locationID int64, rows []*ObservedEntry) (*observationBatch, error) {
@@ -30,8 +37,8 @@ func readObservationBatch(tx *gorm.DB, locationID int64, rows []*ObservedEntry) 
 		}
 		paths = append(paths, row.Path)
 	}
-	local := &Library{db: tx}
-	originals, err := local.ReadFileOriginalsAt(tx.Statement.Context, locationID, paths)
+	tree := newPathTree(tx, originalTable, locationID)
+	originals, err := originalsAt(tree, paths)
 	if err != nil {
 		return nil, err
 	}
@@ -39,11 +46,46 @@ func readObservationBatch(tx *gorm.DB, locationID int64, rows []*ObservedEntry) 
 	for _, original := range originals {
 		ids = append(ids, original.FileID)
 	}
-	keys, err := local.ReadFileTrackingKeys(tx.Statement.Context, ids)
+	keys, err := (&Library{db: tx}).ReadFileTrackingKeys(tx.Statement.Context, ids)
 	if err != nil {
 		return nil, err
 	}
-	return &observationBatch{paths: originals, tracking: keys}, nil
+	return &observationBatch{tree: tree, paths: originals, tracking: keys, moving: map[int64]*FileLocation{}}, nil
+}
+
+// matches reports whether p observes what the Library holds at its path.
+func (b *observationBatch) matches(p *ObservedEntry) bool {
+	previous := b.paths[p.Path]
+	return previous != nil && MatchesOriginalObservation(previous, p, b.tracking[previous.FileID])
+}
+
+// prepare creates the directories of the observations that admit will write and reads the originals that it
+// will move.
+func (b *observationBatch) prepare(tx *gorm.DB, rows []*ObservedEntry) error {
+	var paths []string
+	var ids []int64
+	for _, p := range rows {
+		if b.matches(p) {
+			continue
+		}
+		paths = append(paths, p.Path)
+		if p.FileID != 0 && b.paths[p.Path] == nil {
+			ids = append(ids, p.FileID)
+		}
+	}
+	if err := b.tree.ensure(paths); err != nil {
+		return err
+	}
+	for batch := range slices.Chunk(ids, batchSize) {
+		var moving []*FileLocation
+		if err := tx.Where("file_id IN ?", batch).Find(&moving).Error; err != nil {
+			return fmt.Errorf("read moving originals failed, %w", err)
+		}
+		for _, original := range moving {
+			b.moving[original.FileID] = original
+		}
+	}
+	return nil
 }
 
 // publishObservationBatch records one bounded batch of observations of one Location in its own
@@ -56,21 +98,20 @@ func (l *Library) publishObservationBatch(ctx context.Context, locationID int64,
 	results := make([]*FileLocation, 0, len(rows))
 	err := resource.WriteTransaction(l.db.WithContext(ctx), func(tx *gorm.DB) error {
 		results = results[:0]
-		if err := tx.First(&location, locationID).Error; err != nil {
+		if err := lockRow(tx).First(&location, locationID).Error; err != nil {
 			return err
 		}
 		facts, err := readObservationBatch(tx, locationID, rows)
 		if err != nil {
 			return err
 		}
+		if err := facts.prepare(tx, rows); err != nil {
+			return err
+		}
 		var admitted, covered []int64
 		for _, p := range rows {
-			previous := facts.paths[p.Path]
-			var keys []*FileTrackingKey
-			if previous != nil {
-				keys = facts.tracking[previous.FileID]
-			}
-			if MatchesOriginalObservation(previous, p, keys) {
+			if facts.matches(p) {
+				previous := facts.paths[p.Path]
 				results = append(results, previous)
 				if everyOriginal {
 					covered = append(covered, previous.FileID)
@@ -93,6 +134,9 @@ func (l *Library) publishObservationBatch(ctx context.Context, locationID int64,
 		}
 		if len(admitted) == 0 {
 			return nil
+		}
+		if _, err := originalTable.removeEmpty(tx, facts.vacated); err != nil {
+			return err
 		}
 		return tx.Save(&location).Error
 	})
@@ -139,12 +183,11 @@ func (b *observationBatch) admit(tx *gorm.DB, location *Location, p *ObservedEnt
 		signature = previous.Signature
 	}
 
-	// Original and tracking changes settle together in the caller's transaction. A newer observation
-	// of the same original writes only the facts that changed, leaving its path and signature index
-	// entries alone, because every committed batch pays for each index page it touches.
-	original := &FileLocation{FileID: fileID, LocationID: location.ID, Path: p.Path, Size: p.Size, Mode: p.Mode,
+	// Original and tracking changes settle together in the caller's transaction.
+	original := &FileLocation{LocationID: location.ID, Path: p.Path, FileID: fileID, Size: p.Size, Mode: p.Mode,
 		MtimeNS: p.MtimeNS, Signature: signature}
-	if err := saveObservedOriginal(tx, original, previous).Error; err != nil {
+	original.ParentID, original.Name = b.tree.place(p.Path)
+	if err := b.write(tx, original, previous); err != nil {
 		return nil, err
 	}
 	if p.TrackingKeys != nil && (previous.FileID != fileID || !SameTrackingKeys(b.tracking[fileID], p.TrackingKeys)) {
@@ -157,15 +200,29 @@ func (b *observationBatch) admit(tx *gorm.DB, location *Location, p *ObservedEnt
 	return original, nil
 }
 
-// saveObservedOriginal records original, which replaces previous when that is the same File's
-// original at the same path, and creates or moves it otherwise.
-func saveObservedOriginal(tx *gorm.DB, original, previous *FileLocation) *gorm.DB {
-	if previous.FileID != original.FileID {
-		return tx.Save(original)
+// write records original: over previous, the same File's original at the same path, over the File's original at
+// another path, or as a new row.
+func (b *observationBatch) write(tx *gorm.DB, original, previous *FileLocation) error {
+	if previous.FileID == original.FileID {
+		// A newer observation of the same original writes only the facts that changed, leaving its place and
+		// its signature's index entry alone, because every committed batch pays for each index page it touches.
+		original.ID = previous.ID
+		columns := []string{"size", "mode", "mtime_ns"}
+		if !bytes.Equal(original.Signature, previous.Signature) {
+			columns = append(columns, "signature")
+		}
+		return tx.Model(original).Select(columns).Updates(original).Error
 	}
-	columns := []string{"size", "mode", "mtime_ns"}
-	if !bytes.Equal(original.Signature, previous.Signature) {
-		columns = append(columns, "signature")
+	moving := b.moving[original.FileID]
+	if moving == nil {
+		return tx.Create(original).Error
 	}
-	return tx.Model(original).Select(columns).Updates(original)
+
+	// Matching never offers the original of another Location, whose directories this transaction must not touch.
+	if moving.LocationID != original.LocationID {
+		return ErrLocationConflict
+	}
+	original.ID = moving.ID
+	b.vacated = append(b.vacated, moving.ParentID)
+	return tx.Model(original).Select("parent_id", "name", "path", "size", "mode", "mtime_ns", "signature").Updates(original).Error
 }

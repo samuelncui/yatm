@@ -24,7 +24,7 @@ func TestPublishAnalyzedPartialRangeRetainsCompleteScanMarkers(t *testing.T) {
 		observedTestEntry("selected/kept.txt", "old"),
 		observedTestEntry("selected/removed.txt", "removed")), nil, nil)
 	require.NoError(t, err)
-	before, err := lib.LocationOriginalsPage(ctx, location.ID, "", 10)
+	before, err := lib.LocationOriginalsPage(ctx, location.ID, nil, 10)
 	require.NoError(t, err)
 	require.Len(t, before, 3)
 
@@ -33,7 +33,7 @@ func TestPublishAnalyzedPartialRangeRetainsCompleteScanMarkers(t *testing.T) {
 		FileID: before[1].FileID, Path: before[1].Path, Size: 19, Mode: 0644, MtimeNS: 2000000001,
 	}), observedTestManifest(&ObservedEntry{FileID: before[2].FileID, Path: before[2].Path}), nil)
 	require.NoError(t, err)
-	after, err := lib.LocationOriginalsPage(ctx, location.ID, "", 10)
+	after, err := lib.LocationOriginalsPage(ctx, location.ID, nil, 10)
 	require.NoError(t, err)
 	require.Len(t, after, 2)
 	require.Equal(t, before[0], after[0])
@@ -213,7 +213,7 @@ func publishRepeatScenario(t *testing.T, fail func(*gorm.DB, *repeatScenario, st
 			removed[entry.FileID] = true
 		}
 		var held []int64
-		require.NoError(t, db.Model(&FileLocation{}).Pluck("file_id", &held).Error)
+		require.NoError(t, db.Model(&FileLocation{}).Where("is_dir = ?", false).Pluck("file_id", &held).Error)
 		for _, id := range ids {
 			if !removed[id] {
 				require.Contains(t, held, id, "an incomplete publication never detaches a File it keeps")

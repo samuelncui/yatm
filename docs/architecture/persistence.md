@@ -50,7 +50,7 @@ the whole transaction after a deadlock (40P01) or a serialization failure (40001
 times; a nested transaction never repeats alone. Each body derives its results from its own reads. A
 JSON Lines import, which consumes its input stream, runs once and reports such an error; file-tree
 organization repeats only one primitive's short transaction and records its outcome in the temporary
-manifest after the commit.
+manifest after the commit. A change of a [tree of paths](#paths) locks the row of its owner.
 
 No foreign key ties a row to the File or the saved version it refers to, so a transaction that deletes one
 of these runs beside no other write transaction, as every transaction does on SQLite: on PostgreSQL an
@@ -81,14 +81,35 @@ imported into a new PostgreSQL Catalog carries the Library alone.
 
 ## Paths
 
-The [path limits](contracts.md#path-limits) bound every stored path; they are the common `PATH_MAX` and `NAME_MAX`, and the indexes below rely on them.
+The [path limits](contracts.md#path-limits) bound every stored path; they are the common `PATH_MAX` and `NAME_MAX`.
 
-`file_locations(location_id, path)` and `positions(media_id, path)` are unique over the complete path.
-SQLite and PostgreSQL use unique indexes over the full value. PostgreSQL limits an index entry to about
-2,700 bytes, and a longer path is refused. A Location's root path is unique among those of its Executor
-without an index, so it may take the whole path limit; [Library](library.md#registered-originals) owns
-that check. Prefix matches use byte ranges (`path >= 'dir/' AND path < 'dir0'`), never `LIKE` or
-`substr`, whose case and length semantics differ between dialects.
+`positions` and `file_locations` are trees in their own tables, one for each Media and one for each
+Location, and [one implementation](../../internal/library/path_tree.go) finds, places and removes the rows
+of both:
+
+- Every directory above a copy or an original is a row. `parent_id` is the row of the directory above, 0 at
+  the top, and `name` one path component. The owner (`media_id` or `location_id`) with `parent_id`, `name`
+  and `is_dir` is unique, so a file and a directory may have one path: the record of a file that is gone
+  stays beside a directory that took its place.
+- `path` is the whole path, on every row, and a directory's ends with a slash. It always agrees with
+  `parent_id` and `name`, because one function derives them from it. No index holds a whole path:
+  PostgreSQL limits an index entry to about 2,700 bytes. A condition on `path` therefore stands only beside
+  one that already selects few rows through an index.
+- An exact path is resolved from the top, a level at a time, with pairs of `parent_id` and `name`; the
+  directories of a batch are resolved once. Everything below a directory is read by walking its
+  directory rows down in bounded pages. Pages over a whole Media or Location follow `(parent_id, name)`, so
+  the files of one directory stand together, while the directories have no order of their own.
+- Moving a directory changes the place of its row and the `path` of every row below it.
+- A directory row exists exactly while something is below it: it is created before the first row in it
+  and removed with the last, and nothing removes one while a row can be added below it. A transaction that
+  adds, moves or removes rows therefore locks the row of the Media or Location before any of them, two
+  Locations in the order of their IDs, unless it runs beside no other writer, as one that deletes Files does.
+
+A row of `file_locations` has its own `id`, by which it is written once that is known. `file_id` is unique and
+finds the original of a File; it is NULL on a directory.
+
+A Location's root path is unique among those of its Executor without an index, so it may take the whole path
+limit; [Library](library.md#registered-originals) owns that check.
 
 ## Derived Tape Data
 
@@ -158,11 +179,11 @@ they are independent of the `v0.1.x` and v1 software release names.
 - Application reads and writes use GORM so hooks, nullable signature handling, and timestamp semantics remain active. Job catalog timestamps and soft deletion follow the shared nanosecond storage contract.
 - Library catalog updates use operation-local GORM model values because update callbacks and save hooks can mutate the model passed to a write.
 - Current Job mutations use the Executor's `withNextJobRevision` allocator and explicit GORM writes/transactions, not Job-model revision hooks. Every mutated row gets a distinct revision; polling orders by `(revision, id)` but exposes a revision-only cursor because those revisions are unique. Initial/older pages use the snapshot revision and Job ID; tombstones remain visible to change polling. High-frequency progress is not a catalog fact.
-- Explicit transactions are avoided by default: an existing operation boundary or a single statement carries ordinary writes. A transaction is introduced only for a concrete consistency requirement that nothing else satisfies; the invariant that requires it is documented, its scope stays minimal, and it never substitutes for operation admission, validation or recovery. Catalog transactions never span physical I/O or long-running work. The supported operating model has one service process and one operator, so a transaction is not a guard against concurrent writers, and code does not re-read or re-check a fact it has just written or validated. Bulk work commits in bounded batches, each leaving a valid state on its own, so a crash or cancellation keeps the finished batches and a repeat continues from them; atomicity across a whole bulk operation is not a requirement unless the owning document states the invariant that needs it.
-- Separately queried or indexed values are columns. Location's unindexed Ignore and mmap settings share one Protobuf `config` column; its separately queried Restore preference remains a column. Typed protobuf blobs hold cohesive specification/results or backend metadata; Scanner/Valuer implementations handle their encoding.
+- Explicit transactions are avoided by default: an existing operation boundary or a single statement carries ordinary writes. A transaction is introduced only for a concrete consistency requirement that nothing else satisfies; the invariant that requires it is documented, its scope stays minimal, and it never substitutes for operation admission, validation or recovery. Catalog transactions never span physical I/O or long-running work. The supported operating model has one service process and one operator, so a transaction is not a guard against concurrent writers, and code does not re-read or re-check a fact it has just written or validated. Bulk work commits in bounded batches, each leaving a valid state on its own, so a crash or cancellation keeps the finished batches and a repeat continues from them; atomicity across a whole bulk operation is not a requirement unless the owning document states the invariant that needs it. Moving a directory of originals has one: the directory's row and every path below it name the same place, so the move is one transaction, which rewrites the paths with one statement for up to 100 directories of a level.
+- Separately queried or indexed values are columns, and so are the facts a file has in every table: `signature`, `size`, `mode` and `mtime_ns` are the same columns in `positions`, `file_locations` and `file_versions`. Location's unindexed Ignore and mmap settings share one Protobuf `config` column; its separately queried Restore preference remains a column. Typed protobuf blobs hold cohesive specification/results or backend metadata; Scanner/Valuer implementations handle their encoding.
 - Location revisions advance through GORM save hooks for configuration and successful publication changes. A live Search cursor binds the Location, path, query and lexical continuation, not a directory snapshot. Request references name the Location and relative path; an operation resolves the current object once for the action it is performing.
 - Global configuration uses `settings(key, value)`; the [Settings module](settings.md#groups-and-storage) owns its typed groups, defaults and table rules.
-- Large manifests and Positions use ordered, indexed pages or streams. `parent_path` indexes direct physical children. Query aggregates from authoritative rows instead of adding duplicate counters when the query is bounded and indexed.
+- Large manifests and Positions use ordered, indexed pages or streams. Query aggregates from authoritative rows instead of adding duplicate counters when the query is bounded and indexed.
 - Restore's optional complete read plan is a disposable execution index under `work/temporary/`, not part of the Job bundle or Library. It maps computed ranks to existing Copy IDs, retains physical locators unchanged and is rebuilt for a new explicit attempt. The [read-order owner](read-planning.md#software-read-ordering) defines its bounded planning and cleanup; no retained schema migration or automatic resume is involved.
 - File, Tag, duplicate-group and duplicate-member cursors have distinct centrally declared operation kinds as well as query bindings. A cursor from another operation cannot be reused as a directory continuation.
 - Keep Library transactions metadata-only and limited to their publication work; perform source reads, transfers, mount operations, and validation before opening them.
@@ -175,9 +196,9 @@ The [Job lifecycle](jobs.md#shared-lifecycle) owns durable states, live phases a
 
 Library and Job commits are separate. A successful Library commit remains authoritative even if the following Job checkpoint fails; there is no distributed transaction, mid-operation attempt journal, or extra SIGKILL/power-loss recovery protocol. Archive initialization resets leftover STAGED rows. Unexpected Volume files can be examined through explicit Scan.
 
-[Media publication](../../internal/library/media_commit.go), which ends an Archive and applies a Media Scan of a medium without a record, reads and validates its ordered files outside the Catalog and commits them in batches of 200,000. The first batch creates a new Media record. Each batch commits its files' Positions with the versions and save times an Archive selected, the directory summaries above them, the Media's written bytes and capacity, and the versions of the originals whose content its copies hold, so every committed batch is a valid Library: each Position is a verified copy, and the totals and summaries count exactly the committed files. A failure or crash keeps the committed batches. Repeating the same publication skips the leading files whose path the Media already holds with the same signature and size, and ends with the Catalog one uninterrupted publication produces; a held path with other content fails it. A new Media whose identity and profile are already registered continues only when it holds the publication's first copy; otherwise the identity is taken. A new Scan of a medium whose publication failed compares with the copies the committed batches recorded. An Archive does not repeat a publication: its next Media attempt resets the STAGED rows and copies those files again, so the copies the committed batches published stay as valid additional copies. A Tape or Volume record the first batch created is written again only by APPEND, and a Disc is never written again.
+[Media publication](../../internal/library/media_commit.go), which ends an Archive and applies a Media Scan of a medium without a record, reads and validates its ordered files outside the Catalog and commits them in batches of 200,000. The first batch creates a new Media record. Each batch commits its files' Positions with the versions and save times an Archive selected, the directories above them, the Media's written bytes and capacity, and the versions of the originals whose content its copies hold, so every committed batch is a valid Library: each Position is a verified copy, and the totals count exactly the committed files. A failure or crash keeps the committed batches. Repeating the same publication skips the leading files whose path the Media already holds with the same signature and size, and ends with the Catalog one uninterrupted publication produces; a held path with other content fails it. A new Media whose identity and profile are already registered continues only when it holds the publication's first copy; otherwise the identity is taken. A new Scan of a medium whose publication failed compares with the copies the committed batches recorded. An Archive does not repeat a publication: its next Media attempt resets the STAGED rows and copies those files again, so the copies the committed batches published stay as valid additional copies. A Tape or Volume record the first batch created is written again only by APPEND, and a Disc is never written again.
 
-Media deletion removes each Media's file Positions and then its directory Positions in path pages of 1,000, each its own write, and then the Media row; an interruption leaves that Media with the rest of its Positions, every remaining file under its directories, and deleting it again continues. Its dry run counts on the reader pool. Unregistering a Location likewise removes its originals with their tracking keys in batches of 1,000, each one write, and then the Location row, and [Trim](library.md#trim) deletes each batch of 1,000 as one write.
+Media deletion removes each Media's copies in pages of 1,000, each its own write together with the directories it leaves empty, and then the Media row; an interruption leaves that Media with the rest of its copies under their directories, and deleting it again continues. Its dry run counts on the reader pool. Unregistering a Location likewise removes its originals with their tracking keys and the directories they leave empty in batches of 1,000, each one write, and then the Location row, and [Trim](library.md#trim) deletes each batch of 1,000 as one write.
 
 [Restore](restore.md#restore-outcomes) publishes Library associations before its Job checkpoint, and a [Media Scan](scan.md#media-scans) applies the copy health its read observed once Session Finalize confirms the medium. Detailed per-item results remain in each Job bundle.
 

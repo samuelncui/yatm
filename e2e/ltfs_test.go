@@ -489,7 +489,7 @@ func TestLTFSArchiveRestore(t *testing.T) {
 		require.Len(t, owners, 1, "the legacy fixture uses unambiguous distinct contents")
 		legacyPositions = append(legacyPositions, legacyPosition{
 			ID: position.ID, FileID: owners[0].ID, TapeID: position.MediaID, Path: position.Path,
-			Mode: position.FileDetail.GetMode(), ModTime: legacyFixtureTime(position.FileDetail.GetMtimeNs()),
+			Mode: position.Mode, ModTime: legacyFixtureTime(position.MtimeNS),
 			WriteTime: legacyFixtureTime(position.WrittenAtNS),
 			Size:      position.Size, Hash: positionSHA256(position.Signature),
 		})

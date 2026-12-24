@@ -65,7 +65,7 @@ func BenchmarkPublishObservations(b *testing.B) {
 		return err
 	})
 	// Later cases carry the File IDs a Scan's matching would supply.
-	for after := ""; ; {
+	for after := (*FileLocation)(nil); ; {
 		page, err := lib.LocationOriginalsPage(ctx, location.ID, after, 1000)
 		require.NoError(b, err)
 		for _, original := range page {
@@ -74,7 +74,7 @@ func BenchmarkPublishObservations(b *testing.B) {
 		if len(page) < 1000 {
 			break
 		}
-		after = page[len(page)-1].Path
+		after = page[len(page)-1]
 	}
 	require.Len(b, ids, count)
 	run("unchanged", func() error {

@@ -30,8 +30,9 @@ func (e *Executor) stageLiveSelections(ctx context.Context, db *gorm.DB, locatio
 	}
 	// Persist directory and file observations in bounded writes; catalog facts are joined per batch.
 	batch := make([]*observation.Item, 0, observation.BatchSize)
+	recorded := e.lib.OriginalPaths(location.ID)
 	flush := func() error {
-		if err := e.stageSelectedFiles(ctx, db, location, batch); err != nil {
+		if err := e.stageSelectedFiles(ctx, db, recorded, batch); err != nil {
 			return err
 		}
 		batch = batch[:0]
@@ -114,25 +115,25 @@ func selectedFileObservation(tracker *Tracker, location *library.Location, ref *
 	return item, nil
 }
 
-func (e *Executor) stageSelectedFiles(ctx context.Context, db *gorm.DB, location *library.Location, rows []*observation.Item) error {
+func (e *Executor) stageSelectedFiles(ctx context.Context, db *gorm.DB, recorded *library.OriginalPaths, rows []*observation.Item) error {
 	if len(rows) == 0 {
 		return nil
 	}
-	if err := e.enrichSelectedFiles(ctx, location, rows); err != nil {
+	if err := e.enrichSelectedFiles(ctx, recorded, rows); err != nil {
 		return err
 	}
 	return db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
 }
 
 // enrichSelectedFiles keeps the recorded content facts of an original observed unchanged at its path.
-func (e *Executor) enrichSelectedFiles(ctx context.Context, location *library.Location, rows []*observation.Item) error {
+func (e *Executor) enrichSelectedFiles(ctx context.Context, recorded *library.OriginalPaths, rows []*observation.Item) error {
 	paths := make([]string, 0, len(rows))
 	for _, item := range rows {
 		if !item.Directory {
 			paths = append(paths, item.Path)
 		}
 	}
-	originals, err := e.lib.ReadFileOriginalsAt(ctx, location.ID, paths)
+	originals, err := recorded.Read(ctx, paths)
 	if err != nil {
 		return err
 	}

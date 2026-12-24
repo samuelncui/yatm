@@ -12,6 +12,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/dataformat"
+	"github.com/samuelncui/yatm/internal/library/librarytest"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -147,11 +148,8 @@ func TestDeleteMediaContinuesAfterAnInterruptedWrite(t *testing.T) {
 	require.NoError(t, db.Callback().Delete().Remove(callback))
 	require.EqualValues(t, count+1-positionBatchSize, positions(media[0].ID))
 	require.NoError(t, db.First(new(Media), media[0].ID).Error)
-	var orphans, directories int64
-	parent := db.Table("positions AS parents").Select("1").Where("parents.media_id = positions.media_id AND parents.path = positions.parent_path")
-	require.NoError(t, db.Model(ModelPosition).Where("media_id = ? AND parent_path <> ?", media[0].ID, "").
-		Where("NOT EXISTS (?)", parent).Count(&orphans).Error)
-	require.Zero(t, orphans)
+	librarytest.RequirePathTrees(t, db)
+	var directories int64
 	require.NoError(t, db.Model(ModelPosition).Where("media_id = ? AND is_dir = ?", media[0].ID, true).Count(&directories).Error)
 	require.EqualValues(t, 1, directories, "the directory stays while its files remain")
 

@@ -24,6 +24,9 @@ export interface Position {
      */
     mediaId: bigint;
     /**
+     * The path of a directory ends with a slash. Its mode says only that it is a directory; it has no
+     * size, content or times.
+     *
      * @generated from protobuf field: string path = 4
      */
     path: string;
@@ -70,21 +73,6 @@ export interface Position {
      * @generated from protobuf field: optional int64 stored_size_bytes = 26
      */
     storedSizeBytes?: bigint;
-}
-/**
- * PositionFile is the file attributes of a copy on its Media, stored in positions.file_detail.
- *
- * @generated from protobuf message yatm.v1.PositionFile
- */
-export interface PositionFile {
-    /**
-     * @generated from protobuf field: uint32 mode = 1
-     */
-    mode: number;
-    /**
-     * @generated from protobuf field: int64 mtime_ns = 2
-     */
-    mtimeNs: bigint;
 }
 /**
  * PositionHealthDetail accompanies positions.health_status, stored in positions.health_detail.
@@ -366,61 +354,6 @@ class Position$Type extends MessageType<Position> {
  * @generated MessageType for protobuf message yatm.v1.Position
  */
 export const Position = new Position$Type();
-// @generated message type with reflection information, may provide speed optimized methods
-class PositionFile$Type extends MessageType<PositionFile> {
-    constructor() {
-        super("yatm.v1.PositionFile", [
-            { no: 1, name: "mode", kind: "scalar", T: 13 /*ScalarType.UINT32*/ },
-            { no: 2, name: "mtime_ns", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
-        ]);
-    }
-    create(value?: PartialMessage<PositionFile>): PositionFile {
-        const message = globalThis.Object.create((this.messagePrototype!));
-        message.mode = 0;
-        message.mtimeNs = 0n;
-        if (value !== undefined)
-            reflectionMergePartial<PositionFile>(this, message, value);
-        return message;
-    }
-    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: PositionFile): PositionFile {
-        let message = target ?? this.create(), end = reader.pos + length;
-        while (reader.pos < end) {
-            let [fieldNo, wireType] = reader.tag();
-            switch (fieldNo) {
-                case /* uint32 mode */ 1:
-                    message.mode = reader.uint32();
-                    break;
-                case /* int64 mtime_ns */ 2:
-                    message.mtimeNs = reader.int64().toBigInt();
-                    break;
-                default:
-                    let u = options.readUnknownField;
-                    if (u === "throw")
-                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
-                    let d = reader.skip(wireType);
-                    if (u !== false)
-                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
-            }
-        }
-        return message;
-    }
-    internalBinaryWrite(message: PositionFile, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
-        /* uint32 mode = 1; */
-        if (message.mode !== 0)
-            writer.tag(1, WireType.Varint).uint32(message.mode);
-        /* int64 mtime_ns = 2; */
-        if (message.mtimeNs !== 0n)
-            writer.tag(2, WireType.Varint).int64(message.mtimeNs);
-        let u = options.writeUnknownFields;
-        if (u !== false)
-            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
-        return writer;
-    }
-}
-/**
- * @generated MessageType for protobuf message yatm.v1.PositionFile
- */
-export const PositionFile = new PositionFile$Type();
 // @generated message type with reflection information, may provide speed optimized methods
 class PositionHealthDetail$Type extends MessageType<PositionHealthDetail> {
     constructor() {

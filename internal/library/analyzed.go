@@ -3,6 +3,8 @@ package library
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/samuelncui/yatm/internal/resource"
 	"gorm.io/gorm"
@@ -41,21 +43,33 @@ func (l *Library) publishObservations(ctx context.Context, locationID int64, man
 	// Only a completely observed range can establish absence; organization and tracking survive.
 	if absent != nil {
 		if err := eachObservationBatch(ctx, absent, func(rows []*ObservedEntry) error {
-			pairs := make([][]any, 0, len(rows))
+			paths := make(map[int64]string, len(rows))
 			for _, p := range rows {
 				if p.FileID <= 0 {
 					return fmt.Errorf("absent original identity is missing")
 				}
-				pairs = append(pairs, []any{p.FileID, p.Path})
+				paths[p.FileID] = p.Path
 			}
+			ids := slices.Sorted(maps.Keys(paths))
 			return resource.WriteTransaction(db, func(tx *gorm.DB) error {
 				var current Location
-				if err := tx.First(&current, locationID).Error; err != nil {
+				if err := lockRow(tx).First(&current, locationID).Error; err != nil {
 					return err
 				}
-				deleted := tx.Where("location_id = ? AND (file_id, path) IN ?", locationID, pairs).Delete(&FileLocation{})
-				if deleted.Error != nil || deleted.RowsAffected == 0 {
-					return deleted.Error
+
+				// Only an original still recorded at the path where it is absent goes.
+				var originals []*FileLocation
+				if err := tx.Select("id", "location_id", "parent_id", "path", "file_id").Where("file_id IN ?", ids).Find(&originals).Error; err != nil {
+					return err
+				}
+				originals = slices.DeleteFunc(originals, func(original *FileLocation) bool {
+					return original.LocationID != locationID || original.Path != paths[original.FileID]
+				})
+				if len(originals) == 0 {
+					return nil
+				}
+				if err := deleteOriginals(tx, originals); err != nil {
+					return err
 				}
 				if err := tx.Save(&current).Error; err != nil {
 					return err

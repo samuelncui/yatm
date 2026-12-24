@@ -112,7 +112,7 @@ func TestScanUnreadableOriginalDoesNotStopLaterLocations(t *testing.T) {
 		require.Len(t, signatureHash(row.ObservedSignature), 32)
 	}
 	for i, source := range f.locations {
-		originals, err := f.exe.Lib().LocationOriginalsPage(ctx, source.ID, "", 10)
+		originals, err := f.exe.Lib().LocationOriginalsPage(ctx, source.ID, nil, 10)
 		require.NoError(t, err)
 		require.Len(t, originals, 1)
 		if i == 1 {
@@ -210,7 +210,7 @@ func TestScanSavedAllOverlapAndTrashKeepSelectionSemantics(t *testing.T) {
 	f := newInputFixture(t, 6, 3)
 	ctx := context.Background()
 	var originals []*library.FileLocation
-	require.NoError(t, f.db.Order("file_id").Find(&originals).Error)
+	require.NoError(t, f.db.Where("is_dir = ?", false).Order("file_id").Find(&originals).Error)
 	for _, old := range originals[:2] {
 		require.NoError(t, f.db.Create(&library.FileVersion{FileID: old.FileID, Signature: []byte("saved")}).Error)
 	}
@@ -246,7 +246,7 @@ func TestScanInvalidUTF8StopsAllLocationPreparation(t *testing.T) {
 	f := newInputFixture(t, 2, 2)
 	ctx := context.Background()
 	first := f.locations[0]
-	before, err := f.exe.Lib().LocationOriginalsPage(ctx, first.ID, "", 10)
+	before, err := f.exe.Lib().LocationOriginalsPage(ctx, first.ID, nil, 10)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(first.RootPath, before[0].Path), []byte("changed content"), 0644))
 	invalid := string([]byte{'b', 'a', 'd', '-', 0xff})
@@ -265,7 +265,7 @@ func TestScanInvalidUTF8StopsAllLocationPreparation(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, entity.JobStatus_JOB_STATUS_FAILED, job.Status)
 	require.Contains(t, job.Error, "UTF-8")
-	after, err := f.exe.Lib().LocationOriginalsPage(ctx, first.ID, "", 10)
+	after, err := f.exe.Lib().LocationOriginalsPage(ctx, first.ID, nil, 10)
 	require.NoError(t, err)
 	require.Equal(t, before, after)
 	var rows []*Entry
@@ -300,7 +300,7 @@ func TestScanIgnoredExplicitPathDoesNotPublishAbsence(t *testing.T) {
 	f := newInputFixture(t, 1, 1)
 	ctx := context.Background()
 	source := f.locations[0]
-	before, err := f.exe.Lib().LocationOriginalsPage(ctx, source.ID, "", 10)
+	before, err := f.exe.Lib().LocationOriginalsPage(ctx, source.ID, nil, 10)
 	require.NoError(t, err)
 	source.Config = &entity.LocationConfig{Ignore: &entity.IgnoreRules{Format: "gitignore", Text: "/selected/file-00000000"}}
 	_, err = f.exe.Lib().UpdateLocation(ctx, source)
@@ -314,7 +314,7 @@ func TestScanIgnoredExplicitPathDoesNotPublishAbsence(t *testing.T) {
 	job, err := f.exe.GetJob(ctx, r.job.ID)
 	require.NoError(t, err)
 	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, job.Status, job.Error)
-	after, err := f.exe.Lib().LocationOriginalsPage(ctx, source.ID, "", 10)
+	after, err := f.exe.Lib().LocationOriginalsPage(ctx, source.ID, nil, 10)
 	require.NoError(t, err)
 	require.Equal(t, before, after)
 	_, err = f.exe.Lib().GetLocation(ctx, source.ID)
@@ -369,7 +369,7 @@ func TestScanExactPathsWinBeforeRelocation(t *testing.T) {
 	ctx := context.Background()
 	source := f.locations[0]
 	var old []*library.FileLocation
-	require.NoError(t, f.db.Order("file_id").Find(&old).Error)
+	require.NoError(t, f.db.Where("is_dir = ?", false).Order("file_id").Find(&old).Error)
 	hash := sha256.Sum256([]byte("content"))
 	signature, err := entity.NewFileSignature(hash[:], 7)
 	require.NoError(t, err)
@@ -407,7 +407,7 @@ func TestScanDetachedMatchingRequiresEarlierObservedAbsence(t *testing.T) {
 			f := newInputFixture(t, 1, 2)
 			executortest.SkipWithoutNativeIdentity(t, f.locations[0].RootPath)
 			ctx := context.Background()
-			old, err := f.exe.Lib().LocationOriginalsPage(ctx, f.locations[0].ID, "", 10)
+			old, err := f.exe.Lib().LocationOriginalsPage(ctx, f.locations[0].ID, nil, 10)
 			require.NoError(t, err)
 			tracking, err := f.exe.Lib().ReadFileTrackingKeys(ctx, []int64{old[0].FileID})
 			require.NoError(t, err)

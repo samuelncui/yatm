@@ -25,7 +25,7 @@ func (r *runner) prepareInputs(ctx context.Context, config *Config) error {
 		}
 		return nil
 	}
-	r.scopes, r.locations, r.sources = nil, nil, make(map[int64]*library.Location)
+	r.scopes, r.locations, r.sources, r.recorded = nil, nil, make(map[int64]*library.Location), make(map[int64]*library.OriginalPaths)
 	if err := r.db.WithContext(ctx).Where("1 = 1").Delete(&Entry{}).Error; err != nil {
 		return err
 	}
@@ -198,7 +198,7 @@ func (r *runner) openLocation(ctx context.Context, scope *Scope) (*locationStage
 	if _, err := r.exe.CheckLocation(source); err != nil {
 		return nil, err
 	}
-	r.sources[source.ID] = source
+	r.sources[source.ID], r.recorded[source.ID] = source, r.exe.Lib().OriginalPaths(source.ID)
 	r.locations = append(r.locations, source.ID)
 	return &locationStage{runner: r, source: source}, nil
 }

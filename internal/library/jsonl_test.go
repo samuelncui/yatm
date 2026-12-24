@@ -53,7 +53,7 @@ func TestLibraryJSONLRoundTrip(t *testing.T) {
 		Profile: entity.NewTapeProfile(nil, ""), CreatedAtNS: recordedAt.UnixNano(),
 	}).Error)
 	require.NoError(t, source.db.Create(&Position{
-		ID: 9, MediaID: 7, Path: "file-001", FileDetail: &entity.PositionFile{Mode: 0o644}, Size: 1, Signature: positionSignature(t, hash, 1), WrittenAtNS: recordedAt.UnixNano(),
+		ID: 9, MediaID: 7, Path: "file-001", Mode: 0o644, Size: 1, Signature: positionSignature(t, hash, 1), WrittenAtNS: recordedAt.UnixNano(),
 
 		StorageMetadata: (&entity.LtfsMetadata{Extents: []*entity.LtfsExtent{{
 			Partition: "b", StartBlock: 7, ByteCount: 1,
@@ -63,7 +63,7 @@ func TestLibraryJSONLRoundTrip(t *testing.T) {
 		ID: 10, MediaID: 7, Path: "directory/", IsDir: true,
 	}).Error)
 	require.NoError(t, source.db.Create(&Position{
-		ID: 11, MediaID: 7, Path: "directory/file-002", FileDetail: &entity.PositionFile{Mode: 0o644}, Size: 2, StoredSize: proto.Int64(1),
+		ID: 11, MediaID: 7, Path: "directory/file-002", Mode: 0o644, Size: 2, StoredSize: proto.Int64(1),
 		StorageMetadata: &entity.StorageMetadata{Compression: "zstd", StoredSignature: positionSignature(t, hash, 1)},
 		WrittenAtNS:     recordedAt.UnixNano(),
 	}).Error)
@@ -285,7 +285,7 @@ func TestLibraryImportsLegacyJSONBackupAndReindexesPositions(t *testing.T) {
 	require.Len(t, root, 2)
 	require.Equal(t, "directory/", root[0].Path)
 	require.True(t, root[0].IsDir)
-	require.Equal(t, int64(7), root[0].Size)
+	require.Zero(t, root[0].Size)
 	require.Equal(t, "root-copy.txt", root[1].Path)
 	children, _, err := lib.ListPositionsPage(ctx, 2, "directory/", "", 1000)
 	require.NoError(t, err)
@@ -353,15 +353,20 @@ func TestLibraryLegacyJSONImportRollsBackInvalidPositionIndex(t *testing.T) {
 		ID: 1, MediaID: 1, Path: "existing.txt",
 	}).Error)
 
-	// Import a syntactically valid legacy snapshot whose Position cannot be indexed safely.
-	backup, err := json.Marshal(map[string]any{
-		"files":     []*legacyLibraryFile{{ID: 2, Name: "replacement.txt", Mode: 0o644}},
-		"tapes":     []*legacyLibraryTape{{ID: 2, Barcode: "ABC002", CreateTime: recordedAt}},
-		"positions": []*legacyLibraryPosition{{ID: 2, FileID: 2, TapeID: 2, Path: "../replacement.txt"}},
-	})
-	require.NoError(t, err)
-	err = lib.Import(ctx, bytes.NewReader(backup), false)
-	require.ErrorContains(t, err, "path")
+	// Import syntactically valid legacy snapshots whose Position cannot be indexed safely, or would make a
+	// backup of the Library that no import accepts.
+	for want, position := range map[string]*legacyLibraryPosition{
+		"path": {ID: 2, FileID: 2, TapeID: 2, Path: "../replacement.txt"},
+		"size": {ID: 2, FileID: 2, TapeID: 2, Path: "replacement.txt", Size: -7},
+	} {
+		backup, err := json.Marshal(map[string]any{
+			"files":     []*legacyLibraryFile{{ID: 2, Name: "replacement.txt", Mode: 0o644}},
+			"tapes":     []*legacyLibraryTape{{ID: 2, Barcode: "ABC002", CreateTime: recordedAt}},
+			"positions": []*legacyLibraryPosition{position},
+		})
+		require.NoError(t, err)
+		require.ErrorContains(t, lib.Import(ctx, bytes.NewReader(backup), false), want)
+	}
 
 	// The import transaction must restore every original entity after reindexing fails.
 	var files []*fileRow

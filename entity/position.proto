@@ -36,6 +36,8 @@ enum ScanVanishedChoice {
 message Position {
     int64 id = 1;
     int64 media_id = 3;
+    // The path of a directory ends with a slash. Its mode says only that it is a directory; it has no
+    // size, content or times.
     string path = 4;
 
     int64 mode = 17;
@@ -50,12 +52,6 @@ message Position {
     // Bytes the copy occupies on Media when YATM compressed it, and of every tar copy, its tar header
     // and trailer included. Absent means the copy occupies size_bytes.
     optional int64 stored_size_bytes = 26;
-}
-
-// PositionFile is the file attributes of a copy on its Media, stored in positions.file_detail.
-message PositionFile {
-    uint32 mode = 1;
-    int64 mtime_ns = 2;
 }
 
 // PositionHealthDetail accompanies positions.health_status, stored in positions.health_detail.

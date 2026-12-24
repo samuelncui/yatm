@@ -35,7 +35,7 @@ func archivedVersionFixture(t testing.TB, count int) *gorm.DB {
 			copies = append(copies, &stagedLibraryPosition{
 				Position: library.Position{
 					ID: int64((medium-1)*count + index), MediaID: int64(medium), Path: name, Size: int64(index),
-					FileDetail: &entity.PositionFile{Mode: 0o644, MtimeNs: 1234567890000000000},
+					Mode: 0o644, MtimeNS: 1234567890000000000,
 				},
 				FileID: int64(index), Hash: hash[:],
 			})
@@ -51,7 +51,7 @@ func TestPrepareArchivedVersionsAcrossPages(t *testing.T) {
 	db := archivedVersionFixture(t, 257)
 	hash := sha256.Sum256([]byte("older content"))
 	require.NoError(t, db.Create([]*stagedLibraryPosition{
-		{Position: library.Position{ID: 600, MediaID: 3, Path: "old", Size: 13, FileDetail: &entity.PositionFile{Mode: 0o600, MtimeNs: 123}}, FileID: 1, Hash: hash[:]},
+		{Position: library.Position{ID: 600, MediaID: 3, Path: "old", Size: 13, Mode: 0o600, MtimeNS: 123}, FileID: 1, Hash: hash[:]},
 		{Position: library.Position{ID: 601, MediaID: 3, Path: "unowned", Size: 13}, Hash: hash[:]},
 	}).Error)
 	var before []*stagedLibraryFile

@@ -58,3 +58,26 @@ func TestCheckPagedReadsReportsSortedPages(t *testing.T) {
 		})
 	}
 }
+
+func TestWholeReadTellsReadsThatNothingNarrows(t *testing.T) {
+	tables := []OwnedTable{{Name: "plan_rows", Columns: []string{"owner", "is_dir"}}}
+	for step, expected := range map[string]string{
+		"SCAN plan_rows": "plan_rows",
+		"SCAN entry":     "plan_rows",
+		"SCAN plan_rows USING COVERING INDEX idx_name":                               "plan_rows",
+		"SEARCH plan_rows USING INDEX idx_owner (owner=?)":                           "plan_rows",
+		"SEARCH entry USING COVERING INDEX idx_state (owner=? AND is_dir=?)":         "plan_rows",
+		"SEARCH entry USING INDEX idx_name (owner=? AND parent_id=? AND name=?)":     "",
+		"SEARCH plan_rows USING INDEX idx_name (owner=? AND (parent_id,name)>(?,?))": "",
+		"SEARCH plan_rows USING INTEGER PRIMARY KEY (rowid=?)":                       "",
+		"SCAN pairs":                   "",
+		"SCAN others":                  "",
+		"USE TEMP B-TREE FOR ORDER BY": "",
+	} {
+		require.Equal(t, expected, wholeRead("SELECT * FROM pairs CROSS JOIN plan_rows AS entry", step, tables), step)
+	}
+
+	// An insert that selects its rows reads as well.
+	require.True(t, rowStatement.MatchString("INSERT INTO plan_rows (id, name) SELECT id, name FROM others"))
+	require.False(t, rowStatement.MatchString("INSERT INTO `plan_rows` (`id`) VALUES (?)"))
+}

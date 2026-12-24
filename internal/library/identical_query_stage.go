@@ -77,7 +77,7 @@ func (scope IdenticalScope) includes(original *FileLocation) bool {
 // index it would look up every row on its own, all over the table.
 func groupIdentical(tx *gorm.DB, scope IdenticalScope) (*identicalGroups, error) {
 	signatures := scope.inScope(tx.Model(&FileLocation{})).Select("signature, file_id").
-		Where("signature IS NOT NULL").Order("COALESCE(signature, signature), file_id")
+		Where("is_dir = ? AND signature IS NOT NULL", false).Order("COALESCE(signature, signature), file_id")
 	trashed := make(map[int64]struct{})
 	if scope.Source == IdenticalLibrary {
 		// A File in the Trash connects no others, so it is left out before grouping.
@@ -93,9 +93,9 @@ func groupIdentical(tx *gorm.DB, scope IdenticalScope) (*identicalGroups, error)
 
 		// Saved versions are content of their File beside its original.
 		signatures = tx.Raw(`SELECT signature, file_id FROM (
-			SELECT signature, file_id FROM file_locations WHERE signature IS NOT NULL
+			SELECT signature, file_id FROM file_locations WHERE is_dir = ? AND signature IS NOT NULL
 			UNION ALL SELECT signature, file_id FROM file_versions
-		) AS content ORDER BY COALESCE(signature, signature), file_id`)
+		) AS content ORDER BY COALESCE(signature, signature), file_id`, false)
 	}
 	rows, err := signatures.Rows()
 	if err != nil {

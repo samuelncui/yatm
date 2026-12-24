@@ -126,10 +126,11 @@ an LTFS Scan without a captured Index observes no extents, so the copy keeps the
 holds. A recorded signature is never replaced by bytes a read found until the user takes a pending
 difference's current content.
 
-Applying records each change and the health of each checked copy. It rebuilds the Media's derived
-directories, covered versions and written bytes only when a copy is added, removed, moved or
-replaced, or its mode, mtime or stored size changes, so a Scan that finds the Media as recorded
-writes only the health and placement of its copies.
+Applying records each change and the health of each checked copy. It creates the directories above an
+added or moved copy, removes those that a moved or removed one leaves empty, and derives the covered
+versions and written bytes again only when a copy is added, removed, moved or replaced or its stored
+size changes, so a Scan that finds the Media as recorded writes only the health, attributes and
+placement of its copies.
 
 On a Volume a changed or gone copy becomes a [pending difference](library.md#copy-health) that keeps its record until the user resolves it. A later Scan classifies every Volume copy by what it finds, whatever its health: a copy found unchanged or moved clears a pending difference, read or answered from a signature cache entry, a still-changed one
 refreshes what was found, and a copy resolved as damaged or missing that is still changed in size or

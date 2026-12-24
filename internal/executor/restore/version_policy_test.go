@@ -48,7 +48,7 @@ func archivePolicyVersion(t *testing.T, db *gorm.DB, lib *library.Library, media
 		Size: int64(len(content)), Mode: 0644, FirstArchivedAtNS: &archivedAt, LastArchivedAtNS: &archivedAt}
 	require.NoError(t, db.Create(version).Error)
 	require.NoError(t, db.Create(&library.Position{MediaID: media.ID, Path: content + ".txt",
-		Signature: version.Signature, FileDetail: &entity.PositionFile{Mode: version.Mode}, Size: version.Size}).Error)
+		Signature: version.Signature, Mode: version.Mode, Size: version.Size}).Error)
 	return media, version
 }
 

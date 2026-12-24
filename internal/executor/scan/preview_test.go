@@ -75,7 +75,7 @@ func TestScanKnownOnlyDoesNotHashUnknownPreviewSources(t *testing.T) {
 			require.Equal(t, entity.JobPhase_JOB_PHASE_COMPLETED, r.Phase())
 
 			// The unsigned original is admitted, but no Preview or disposable hash cache is manufactured.
-			rows, err := exe.Lib().LocationOriginalsPage(context.Background(), location.ID, "", 10)
+			rows, err := exe.Lib().LocationOriginalsPage(context.Background(), location.ID, nil, 10)
 			require.NoError(t, err)
 			require.Len(t, rows, 1)
 			require.Empty(t, rows[0].Signature)
@@ -195,9 +195,9 @@ func TestMediaScanPreviewsFollowTheContentRead(t *testing.T) {
 	bad := saveVerifyFile(t, exe, volume, media, "bad.jpg", []byte("before"))
 	saveUnverifiableFile(t, exe, volume, media, "unknown.jpg", []byte("unknown"))
 	require.NoError(t, os.WriteFile(filepath.Join(volume.Root, bad.Path), []byte("damage"), 0o644))
-	require.NoError(t, os.Chtimes(filepath.Join(volume.Root, bad.Path), time.Unix(0, bad.FileDetail.GetMtimeNs()), time.Unix(0, bad.FileDetail.GetMtimeNs())))
+	require.NoError(t, os.Chtimes(filepath.Join(volume.Root, bad.Path), time.Unix(0, bad.MtimeNS), time.Unix(0, bad.MtimeNS)))
 	// Unchanged content with a different physical timestamp is unchanged.
-	require.NoError(t, os.Chtimes(filepath.Join(volume.Root, good.Path), time.Unix(0, good.FileDetail.GetMtimeNs()).Add(time.Hour), time.Unix(0, good.FileDetail.GetMtimeNs()).Add(time.Hour)))
+	require.NoError(t, os.Chtimes(filepath.Join(volume.Root, good.Path), time.Unix(0, good.MtimeNS).Add(time.Hour), time.Unix(0, good.MtimeNS).Add(time.Hour)))
 	spec := volumeScanSpec(volume.Identity, entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ)
 	spec.PreviewPolicy = entity.PreviewPolicy_PREVIEW_POLICY_MISSING_ONLY
 	reply, err := Create(ctx, exe, &entity.CreateScanJobRequest{Spec: spec})
@@ -238,7 +238,7 @@ func TestScanKnownOnlyUsesValidXattrWithoutHashFallback(t *testing.T) {
 	require.Equal(t, entity.JobPhase_JOB_PHASE_COMPLETED, r.Phase())
 	require.Len(t, previews.hashes, 1)
 	require.Equal(t, cache.SHA256[:], previews.hashes[0])
-	rows, err := exe.Lib().LocationOriginalsPage(context.Background(), location.ID, "", 10)
+	rows, err := exe.Lib().LocationOriginalsPage(context.Background(), location.ID, nil, 10)
 	require.NoError(t, err)
 	require.Empty(t, rows, "report-only cannot admit originals")
 }
@@ -257,7 +257,7 @@ func TestScanPreviewSharesSelectionPublicationAndContentDeduplication(t *testing
 				Location: &entity.LocationSelection{LocationId: location.ID, Path: "images"}}}}, ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_ORIGINALS,
 				PreviewPolicy: entity.PreviewPolicy_PREVIEW_POLICY_REGENERATE_ALL})
 			require.Equal(t, entity.JobPhase_JOB_PHASE_COMPLETED, r.Phase())
-			rows, err := exe.Lib().LocationOriginalsPage(context.Background(), location.ID, "", 10)
+			rows, err := exe.Lib().LocationOriginalsPage(context.Background(), location.ID, nil, 10)
 			require.NoError(t, err)
 			require.Len(t, rows, 4)
 			if !fail {

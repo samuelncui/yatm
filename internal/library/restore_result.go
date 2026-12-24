@@ -70,9 +70,10 @@ func (l *Library) PublishRestore(ctx context.Context, publication *RestorePublic
 	err := resource.WriteTransaction(l.db.WithContext(ctx), func(tx *gorm.DB) error {
 		result = initial
 		var location Location
-		if err := tx.First(&location, result.LocationID).Error; err != nil {
+		if err := lockRow(tx).First(&location, result.LocationID).Error; err != nil {
 			return err
 		}
+		tree := newPathTree(tx, originalTable, location.ID)
 
 		// A frozen Job remains authoritative after catalog history is merged or removed.
 		// Saved content facts are immutable, and the Job froze this version's identity; only its presence is read.
@@ -107,19 +108,19 @@ func (l *Library) PublishRestore(ctx context.Context, publication *RestorePublic
 		}
 
 		// Even a stale index owns its path; content equality does not authorize taking another File's slot.
-		var owner FileLocation
-		if err := tx.Where("location_id = ? AND path = ?", location.ID, result.Path).Limit(1).Find(&owner).Error; err != nil {
+		paths := []string{result.Path}
+		for parent := path.Dir(result.Path); parent != "."; parent = path.Dir(parent) {
+			paths = append(paths, parent)
+		}
+		owners, err := originalsAt(tree, paths)
+		if err != nil {
 			return err
 		}
-		if owner.FileID != 0 {
+		if owner := owners[result.Path]; owner != nil {
 			return fmt.Errorf("Restore output is already linked to File %d", owner.FileID)
 		}
-		for parent := path.Dir(result.Path); parent != "."; parent = path.Dir(parent) {
-			var count int64
-			if err := tx.Model(&FileLocation{}).Where("location_id = ? AND path = ?", location.ID, parent).Count(&count).Error; err != nil {
-				return err
-			}
-			if count != 0 {
+		for _, parent := range paths[1:] {
+			if owners[parent] != nil {
 				return fmt.Errorf("Restore output parent is an indexed file: %q", parent)
 			}
 		}
@@ -140,10 +141,14 @@ func (l *Library) PublishRestore(ctx context.Context, publication *RestorePublic
 			}
 		}
 
-		// Publish only this output; a Restore never creates cached physical directory rows.
+		// Publish only this output, with the directories above it.
+		if err := tree.ensure([]string{result.Path}); err != nil {
+			return err
+		}
 		observation := *publication.Original
 		observation.FileID, observation.LocationID = result.ResultFileID, location.ID
 		observation.Path = result.Path
+		observation.ParentID, observation.Name = tree.place(result.Path)
 		observation.Signature = result.Signature
 		if err := tx.Create(&observation).Error; err != nil {
 			return err

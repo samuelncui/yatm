@@ -88,12 +88,13 @@ message DeleteMediaResponse {
 
 message ListMediaPositionsRequest {
   int64 id = 1;
-  // Immediate children of this directory; must be empty when health is set.
+  // Immediate children of this directory, by name; must be empty when health is set.
   string directory = 2;
   optional int64 limit = 33;
+  // The path of the last Position of the previous page.
   optional string after_path = 34;
-  // Lists, in path order and without directories, the Media's file copies whose health is one of
-  // these.
+  // Lists, without directories, the Media's file copies whose health is one of these. The copies of
+  // one directory stand together, by name; the directories have no order of their own.
   repeated PositionHealth health = 35;
 }
 

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/library/librarytest"
 	"github.com/samuelncui/yatm/internal/resource/resourcetest"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -129,7 +130,7 @@ func TestCommitMediaStreamsLTFSInventoryAndAppendsIt(t *testing.T) {
 	require.Equal(t, secondWrite.UnixNano(), *stats.LastWrittenAtNS)
 }
 
-func TestCommitMediaAppendMatchesFullPositionIndexRebuild(t *testing.T) {
+func TestCommitMediaAppendsBelowExistingDirectories(t *testing.T) {
 	ctx := context.Background()
 	db, lib := newTestLibrary(t)
 	file := func(path string, size int64, mtime, written int64) *MediaFile {
@@ -154,25 +155,11 @@ func TestCommitMediaAppendMatchesFullPositionIndexRebuild(t *testing.T) {
 	))
 	require.NoError(t, err)
 
-	// Directory IDs are derived; compare every other column against a full rebuild.
-	snapshot := func() []Position {
-		var rows []Position
-		require.NoError(t, db.Where("media_id = ?", media.ID).Order("path").Find(&rows).Error)
-		for index := range rows {
-			if rows[index].IsDir {
-				rows[index].ID = 0
-			}
-		}
-		return rows
-	}
-	appended := snapshot()
-	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
-		return rebuildMediaPositionIndex(ctx, tx, media.ID)
-	}))
-	require.Equal(t, snapshot(), appended)
-	var directories int64
-	require.NoError(t, db.Model(&Position{}).Where("media_id = ? AND is_dir = ?", media.ID, true).Count(&directories).Error)
-	require.Equal(t, int64(7), directories)
+	// Each directory has one row, whichever commit reached it first.
+	librarytest.RequirePathTrees(t, db)
+	var directories []string
+	require.NoError(t, db.Model(&Position{}).Where("media_id = ? AND is_dir = ?", media.ID, true).Order("path").Pluck("path", &directories).Error)
+	require.Equal(t, []string{"a/", "a/b-x/", "a/b/", "a/b/c/", "a/c/", "d/", "d/e/"}, directories)
 }
 
 func TestCommitMediaContinuesAfterAnInterruptedBatch(t *testing.T) {
@@ -249,21 +236,15 @@ func TestCommitMediaContinuesAfterAnInterruptedBatch(t *testing.T) {
 		require.NoError(t, value.db.Order("media_id, path").Find(&result.positions).Error)
 		require.NoError(t, value.db.Order("file_id, signature").Find(&result.versions).Error)
 		require.NoError(t, value.db.Model(&FileVersionArchive{}).Count(&result.archives).Error)
+		// IDs differ between two Libraries, and so do the directories that parent_id names.
+		librarytest.RequirePathTrees(t, value.db)
 		for index := range result.positions {
-			result.positions[index].ID = 0
+			result.positions[index].ID, result.positions[index].ParentID = 0, 0
 		}
 		for index := range result.versions {
 			result.versions[index].ID = 0
 		}
 		return result
-	}
-	// Derived directories must equal a rebuild from the physical Positions alone.
-	requireRebuiltDirectories := func(t *testing.T, value fixture) {
-		before := snapshot(t, value)
-		require.NoError(t, value.db.Transaction(func(tx *gorm.DB) error {
-			return rebuildMediaPositionIndex(ctx, tx, before.media[0].ID)
-		}))
-		require.Equal(t, before.positions, snapshot(t, value).positions)
 	}
 	versionFiles := func(t *testing.T, value fixture) map[int64]bool {
 		var ids []int64
@@ -280,7 +261,6 @@ func TestCommitMediaContinuesAfterAnInterruptedBatch(t *testing.T) {
 	_, err := whole.lib.commitMedia(ctx, requested(), source(whole), batch)
 	require.NoError(t, err)
 	want := snapshot(t, whole)
-	requireRebuiltDirectories(t, whole)
 	require.Len(t, want.versions, 4)
 
 	// Fail the second batch at its last statement, the Media totals, after the first batch committed.
@@ -312,7 +292,6 @@ func TestCommitMediaContinuesAfterAnInterruptedBatch(t *testing.T) {
 	}
 	require.EqualValues(t, batch, files)
 	require.Equal(t, written, partial.media[0].WrittenBytes)
-	requireRebuiltDirectories(t, interrupted)
 	saved := versionFiles(t, interrupted)
 	require.Equal(t, map[int64]bool{interrupted.selected[0]: true, interrupted.covered[0]: true}, saved)
 
@@ -457,36 +436,35 @@ func TestCommitMediaAcceptsLTFSV1FilesWithoutAStorageOrder(t *testing.T) {
 	require.Len(t, positions, 1)
 }
 
-func TestPositionMediaIndexes(t *testing.T) {
+func TestPositionIndexes(t *testing.T) {
 	db, _ := newTestLibrary(t)
 
 	// The PostgreSQL driver reports the columns of an index without their order, so read the definitions.
 	if db.Dialector.Name() == "postgres" {
 		var definitions []string
-		require.NoError(t, db.Raw("SELECT indexdef FROM pg_indexes WHERE tablename = 'positions' AND indexname LIKE 'idx_positions_media_%' "+
-			"ORDER BY indexname").Scan(&definitions).Error)
-		require.Len(t, definitions, 3)
-		require.Contains(t, definitions[0], "(media_id, is_dir, written_at_ns)")
-		require.Contains(t, definitions[1], "(media_id, parent_path, path)")
-		require.Contains(t, definitions[2], "UNIQUE INDEX idx_positions_media_path")
-		require.Contains(t, definitions[2], "(media_id, path)")
+		require.NoError(t, db.Raw("SELECT indexdef FROM pg_indexes WHERE tablename = 'positions' ORDER BY indexname").Scan(&definitions).Error)
+		require.Len(t, definitions, 4)
+		require.Contains(t, definitions[0], "(media_id, is_dir, health_status, written_at_ns)")
+		require.Contains(t, definitions[1], "UNIQUE INDEX idx_positions_parent_name")
+		require.Contains(t, definitions[1], "(media_id, parent_id, name, is_dir)")
+		require.Contains(t, definitions[2], "(signature)")
 		return
 	}
 
-	// Keep path and bounded file scans on the durable Media-owned indexes.
+	// No index holds a whole path.
 	indexes, err := db.Migrator().GetIndexes(&Position{})
 	require.NoError(t, err)
 	columns := make(map[string][]string, len(indexes))
-	unique := make(map[string]bool, len(indexes))
 	for _, index := range indexes {
 		columns[index.Name()] = index.Columns()
-		unique[index.Name()], _ = index.Unique()
+		unique, _ := index.Unique()
+		require.Equal(t, index.Name() == "idx_positions_parent_name", unique, index.Name())
 	}
-	require.Equal(t, []string{"media_id", "parent_path", "path"}, columns["idx_positions_media_parent"])
-	require.Equal(t, []string{"media_id", "is_dir", "written_at_ns"}, columns["idx_positions_media_files"])
-	require.True(t, unique["idx_positions_media_path"])
-
-	require.Equal(t, []string{"media_id", "path"}, columns["idx_positions_media_path"])
+	require.Equal(t, map[string][]string{
+		"idx_positions_parent_name": {"media_id", "parent_id", "name", "is_dir"},
+		"idx_positions_media_state": {"media_id", "is_dir", "health_status", "written_at_ns"},
+		"idx_positions_signature":   {"signature"},
+	}, columns)
 }
 
 func BenchmarkCommitMediaAppend(b *testing.B) {

@@ -136,7 +136,7 @@ func TestMeasureLocationExcludesIgnoredContentsWithoutFollowingLinks(t *testing.
 	require.Len(t, stream.updates, 2)
 	require.True(t, stream.updates[1].GetSummary().Complete)
 	require.EqualValues(t, 3, stream.updates[1].GetSummary().KnownBytes)
-	originals, err := api.lib.LocationOriginalsPage(context.Background(), created.Location.Id, "", 10)
+	originals, err := api.lib.LocationOriginalsPage(context.Background(), created.Location.Id, nil, 10)
 	require.NoError(t, err)
 	require.Empty(t, originals)
 
