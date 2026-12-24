@@ -2,8 +2,11 @@ package framedtar
 
 import (
 	"errors"
+	"hash"
 	"io"
+	"sync"
 
+	"github.com/minio/sha256-simd"
 	"github.com/samuelncui/yatm/internal/compression"
 )
 
@@ -16,6 +19,9 @@ type WalkedMember struct {
 	// shrink, as one stored Raw.
 	Compression compression.Algorithm
 	Trailer     Trailer
+	// SHA256 is the hash of the content, set when the walk was asked to read the content and every frame
+	// of the member verified.
+	SHA256 []byte
 	// Damage is the first damaged frame among those the walk decoded, nil when it found none. The frame
 	// that holds the header leaves Header unverified, and the one that holds the trailer leaves Trailer
 	// empty.
@@ -27,13 +33,15 @@ type WalkedMember struct {
 // walk without an error, and the member it cuts is not emitted.
 //
 // The walk decodes each member's first frame, which holds its header, and its frames from the end of the
-// content on, which hold its trailer. It passes over the frames between undecoded, so damage there goes
-// unseen. A damaged frame ends the walk with a *DamageError only when it hides a member's header or where
-// a member ends.
-func Walk(src io.Reader, emit func(*WalkedMember) error) (complete bool, err error) {
+// content on, which hold its trailer. With content it decodes the frames between too, hashes the content
+// and reports each number of bytes of it that it read; without, it passes over them undecoded. Damage to
+// them is in no member's Damage: a member that has such a frame has no SHA256, and a read of it finds the
+// damage. A damaged frame ends the walk with a *DamageError only when it hides a member's header or where a
+// member ends.
+func Walk(src io.Reader, content func(read int), emit func(*WalkedMember) error) (complete bool, err error) {
 	s := newFrameStream(src)
 	for {
-		member, err := s.walkMember()
+		member, err := s.walkMember(content)
 		switch {
 		case err == errEnd:
 			return true, s.walkEnd()
@@ -49,16 +57,22 @@ func Walk(src io.Reader, emit func(*WalkedMember) error) (complete bool, err err
 }
 
 // walkMember reads the next member's facts.
-func (s *frameStream) walkMember() (*WalkedMember, error) {
+func (s *frameStream) walkMember(content func(read int)) (*WalkedMember, error) {
 	start, err := s.begin()
 	if err != nil {
 		return nil, err
 	}
 	member := &WalkedMember{Header: start.header, Extent: Extent{Start: start.offset}}
 	format := s.frame.Algorithm
+	// A failure to read the content is handled below, as one of a walk that passes over it.
+	if content != nil {
+		member.SHA256, err = s.hashContent(&start, content)
+	}
 	for {
 		// The rest of the header's frame verifies the header; the trailer follows the content.
-		err := s.pass(start.end())
+		if err == nil {
+			err = s.pass(start.end())
+		}
 		if err == nil {
 			member.Trailer, err = s.trailer(&start)
 		}
@@ -78,6 +92,12 @@ func (s *frameStream) walkMember() (*WalkedMember, error) {
 			}
 			return nil, err
 		}
+		// The header's frame and one that reaches past the content are decoded by every walk. Damage to a
+		// frame between them is for the content's reader to find.
+		err = nil
+		if s.frame.PlainOffset >= start.content && s.frameEnd() <= start.end() {
+			continue
+		}
 		if member.Damage == nil {
 			member.Damage = damage
 		}
@@ -96,6 +116,9 @@ func (s *frameStream) walkMember() (*WalkedMember, error) {
 		}
 		break
 	}
+	if member.Damage != nil {
+		member.SHA256 = nil
+	}
 	member.Extent.End = s.frames.Offset()
 	member.Compression = compressedBy(format, member.Extent, s.pos-start.plain)
 	return member, nil
@@ -112,6 +135,72 @@ func (s *frameStream) walkEnd() error {
 		return errors.New("frames follow the tar end-of-archive blocks")
 	case err != io.EOF && !errors.Is(err, compression.ErrTruncated):
 		return err
+	}
+	return nil
+}
+
+// contentChunks keeps the buffers that carry content to its hash.
+var contentChunks = sync.Pool{New: func() any { return new([contentChunkBytes]byte) }}
+
+const (
+	contentChunkBytes = 1 << 20
+	// contentChunkQueue bounds the chunks that wait for the hash.
+	contentChunkQueue = 4
+)
+
+// hashContent reads a member's content and padding and returns the content's SHA-256, or nil when the
+// padding is not zero, which a read of the member reports.
+func (s *frameStream) hashContent(member *memberStart, content func(read int)) ([]byte, error) {
+	// Content that fits one chunk is hashed where it is; the hash of more runs beside the read, so that
+	// it does not hold up the source.
+	sum := sha256.New()
+	chunk := contentChunks.Get().(*[contentChunkBytes]byte)
+	defer contentChunks.Put(chunk)
+	if size := member.contentEnd() - s.pos; size <= contentChunkBytes {
+		if err := s.full(chunk[:size]); err != nil {
+			return nil, err
+		}
+		sum.Write(chunk[:size])
+		content(int(size))
+	} else if err := s.hashBeside(sum, member.contentEnd(), content); err != nil {
+		return nil, err
+	}
+
+	padding := chunk[:member.end()-s.pos]
+	if err := s.full(padding); err != nil {
+		return nil, err
+	}
+	if !zeroBytes(padding) {
+		return nil, nil
+	}
+	return sum.Sum(nil), nil
+}
+
+// hashBeside reads up to the plaintext offset end while another goroutine writes what was read into sum.
+// It returns once sum has all of it.
+func (s *frameStream) hashBeside(sum hash.Hash, end uint64, content func(read int)) error {
+	read, done := make(chan []byte, contentChunkQueue), make(chan struct{})
+	go func() {
+		defer close(done)
+		for part := range read {
+			sum.Write(part)
+			contentChunks.Put((*[contentChunkBytes]byte)(part[:contentChunkBytes]))
+		}
+	}()
+	defer func() {
+		close(read)
+		<-done
+	}()
+
+	for s.pos < end {
+		chunk := contentChunks.Get().(*[contentChunkBytes]byte)
+		part := chunk[:min(contentChunkBytes, end-s.pos)]
+		if err := s.full(part); err != nil {
+			contentChunks.Put(chunk)
+			return err
+		}
+		content(len(part))
+		read <- part
 	}
 	return nil
 }

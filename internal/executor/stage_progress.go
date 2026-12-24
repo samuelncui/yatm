@@ -64,6 +64,11 @@ func RuleFor(phase entity.JobPhase, denominator *Counts) StageRule {
 		return StageRule{Unit: entity.ProgressUnit_PROGRESS_UNIT_ITEMS, Ratio: true, Estimate: true}
 	case entity.JobPhase_JOB_PHASE_COPYING_TO_MEDIA, entity.JobPhase_JOB_PHASE_COPYING_FROM_MEDIA:
 		return StageRule{Unit: stageUnit(denominator), Ratio: true, Estimate: true}
+	case entity.JobPhase_JOB_PHASE_INDEXING:
+		// Discovery has no total of its own. Only a listing that also reads the content of a recorded Media
+		// brings one, what the Library records on it.
+		known := denominator.Denominated()
+		return StageRule{Unit: stageUnit(denominator), Ratio: known, Estimate: known}
 	case entity.JobPhase_JOB_PHASE_COMPLETED:
 		return StageRule{Unit: stageUnit(denominator), Ratio: true}
 	default:

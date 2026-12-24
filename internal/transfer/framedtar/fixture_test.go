@@ -228,7 +228,7 @@ func requireObject(t testing.TB, object []byte, extents []Extent, files []testFi
 
 // walk returns the members a walk finds.
 func walk(object []byte) (members []*WalkedMember, complete bool, err error) {
-	complete, err = Walk(bytes.NewReader(object), func(m *WalkedMember) error {
+	complete, err = Walk(bytes.NewReader(object), nil, func(m *WalkedMember) error {
 		members = append(members, m)
 		return nil
 	})

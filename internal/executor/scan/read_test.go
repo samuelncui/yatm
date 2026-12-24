@@ -61,7 +61,7 @@ type orderedInventorySession struct {
 	orders map[string][]byte
 }
 
-func (s *orderedInventorySession) WalkInventory(ctx context.Context, yield func(*mediapkg.InventoryEntry) error) error {
+func (s *orderedInventorySession) WalkInventory(ctx context.Context, content func(read int), yield func(*mediapkg.InventoryEntry) error) error {
 	paths := make([]string, 0, len(s.orders))
 	for path := range s.orders {
 		paths = append(paths, path)
@@ -82,7 +82,7 @@ func (s *orderedInventorySession) WalkInventory(ctx context.Context, yield func(
 // mustWalkInventory lists the session into the manifest and fails unless the whole Media was listed.
 func mustWalkInventory(t *testing.T, r *runner, session mediapkg.ReadSession, choose func(*Entry, *mediapkg.InventoryEntry) error) {
 	t.Helper()
-	skipped, err := r.walkInventory(context.Background(), session, choose)
+	skipped, err := r.walkInventory(context.Background(), session, false, choose)
 	require.NoError(t, err)
 	require.Empty(t, skipped)
 }

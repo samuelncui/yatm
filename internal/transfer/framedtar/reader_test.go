@@ -327,7 +327,7 @@ func TestSourceFailure(t *testing.T) {
 	errRead := errors.New("injected read failure")
 	for cut := 0; cut < len(object); cut += 1 + len(object)/50 {
 		source := func() io.Reader { return io.MultiReader(bytes.NewReader(object[:cut]), iotest.ErrReader(errRead)) }
-		_, err := Walk(source(), func(*WalkedMember) error { return nil })
+		_, err := Walk(source(), nil, func(*WalkedMember) error { return nil })
 		check := func(err error) {
 			require.ErrorIs(t, err, errRead, cut)
 			require.NotErrorIs(t, err, compression.ErrCorrupt, cut)
@@ -345,7 +345,7 @@ func TestSourceFailure(t *testing.T) {
 
 	// The callback's failure ends the walk.
 	calls := 0
-	_, err := Walk(bytes.NewReader(object), func(*WalkedMember) error { calls++; return errRead })
+	_, err := Walk(bytes.NewReader(object), nil, func(*WalkedMember) error { calls++; return errRead })
 	require.ErrorIs(t, err, errRead)
 	require.Equal(t, 1, calls)
 }
@@ -487,6 +487,12 @@ func TestHostileObjects(t *testing.T) {
 	padding := frame(t, slices.Concat(file("a", "abc")[:4*blockBytes-1], []byte{1}, comment(signed)))
 	_, err := openAll(padding, int64(len(padding)))
 	require.ErrorContains(t, err, "padding is not zero")
+	var listed []*WalkedMember
+	_, err = Walk(bytes.NewReader(padding), func(int) {}, func(m *WalkedMember) error { listed = append(listed, m); return nil })
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	require.Nil(t, listed[0].Damage)
+	require.Nil(t, listed[0].SHA256, "a walk that reads the content leaves this member to a read of it")
 
 	// Nothing but skippable frames may follow the end blocks, and they share their frame with nothing.
 	for _, object := range [][]byte{frame(t, valid, end, valid), frame(t, valid, end, end), frame(t, valid, append(zeroes(1024), 1))} {

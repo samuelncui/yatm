@@ -37,6 +37,8 @@ type listingEvent struct {
 	walkErr error
 	// modTime replaces the file's modification time when it is not zero.
 	modTime time.Time
+	// read reports the hash of the file's content, as a listing of packed files that reads it does.
+	read bool
 }
 
 // timedInfo reports another modification time than its file has.
@@ -62,7 +64,7 @@ func (s *eventListing) Source(request mediapkg.ReadRequest) (mediapkg.SourceRef,
 	return s.checkSession.Source(request)
 }
 
-func (s *eventListing) WalkInventory(ctx context.Context, yield func(*mediapkg.InventoryEntry) error) error {
+func (s *eventListing) WalkInventory(ctx context.Context, content func(read int), yield func(*mediapkg.InventoryEntry) error) error {
 	for _, event := range s.events {
 		if event.walkErr != nil {
 			return event.walkErr
@@ -84,6 +86,14 @@ func (s *eventListing) WalkInventory(ctx context.Context, yield func(*mediapkg.I
 			entry.Signature = mediapkg.SignatureRead{Err: event.signatureErr}
 		}
 		entry.Err = event.startErr
+		if event.read {
+			content, err := os.ReadFile(filename)
+			if err != nil {
+				return err
+			}
+			sum := sha256.Sum256(content)
+			entry.SHA256 = sum[:]
+		}
 		if !event.modTime.IsZero() {
 			entry.Info = timedInfo{FileInfo: entry.Info, modTime: event.modTime}
 		}
@@ -554,6 +564,18 @@ func TestMediaScanStopWithoutASkippedEntryIsCarriedByTheRoot(t *testing.T) {
 	l.withoutRecord()
 	l.runStopped(append(eventFiles("a.txt"), listingEvent{path: "sub", dirErr: &os.PathError{Op: "readdir", Path: "sub", Err: syscall.ENODEV}}))
 	require.NotContains(t, l.rows(), ".")
+}
+
+func TestMediaScanAppliesContentTheStoppedListingRead(t *testing.T) {
+	// A stopped listing skips the content read, so only what the listing itself read is checked.
+	l := newListingRun(t, "a.txt", "b.txt", "c.txt")
+	l.runStopped([]listingEvent{{path: "a.txt", read: true}, {path: "b.txt"}, {walkErr: syscall.ENODEV}})
+	rows := l.rows()
+	requireRead(t, rows["a.txt"])
+	require.NotZero(t, rows["a.txt"].ObservedDetail.GetCheckedAtNs())
+	for _, name := range []string{"b.txt", "c.txt"} {
+		require.True(t, unreadResult(rows[name].MatchedChange, rows[name].MatchedFinding), name)
+	}
 }
 
 func TestMediaScanSkippedEntryKeepsItsReasonAtARecordedPath(t *testing.T) {

@@ -100,7 +100,7 @@ func TestDiscReadSessionWalksAndUnmounts(t *testing.T) {
 	require.Equal(t, mediapkg.AccessSequential, session.Capabilities().Write)
 
 	var paths []string
-	require.NoError(t, session.WalkInventory(ctx, func(entry *mediapkg.InventoryEntry) error {
+	require.NoError(t, session.WalkInventory(ctx, nil, func(entry *mediapkg.InventoryEntry) error {
 		paths = append(paths, entry.Path)
 		return nil
 	}))

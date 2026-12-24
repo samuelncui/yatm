@@ -522,7 +522,7 @@ type inventoryFixture struct {
 }
 
 // WalkInventory reports a marked compressed copy as a Volume inventory does and any other file as is.
-func (s *inventoryFixture) WalkInventory(ctx context.Context, yield func(*mediapkg.InventoryEntry) error) error {
+func (s *inventoryFixture) WalkInventory(ctx context.Context, content func(read int), yield func(*mediapkg.InventoryEntry) error) error {
 	for _, name := range s.paths {
 		filename := filepath.Join(s.root, name)
 		info, err := os.Stat(filename)

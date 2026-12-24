@@ -19,7 +19,7 @@ func TestMountedFilesListsOrdinaryFilesAndResolvesSources(t *testing.T) {
 
 	files := MountedFiles{Root: root}
 	listed := map[string]int64{}
-	require.NoError(t, files.WalkInventory(t.Context(), func(entry *InventoryEntry) error {
+	require.NoError(t, files.WalkInventory(t.Context(), nil, func(entry *InventoryEntry) error {
 		listed[entry.Path] = entry.Info.Size()
 		return nil
 	}))
@@ -49,7 +49,7 @@ func TestMountedFilesReportsAnUnreadableDirectoryAndContinues(t *testing.T) {
 	// The walk reports the directory it could not open and lists the files after it.
 	files := MountedFiles{Root: root}
 	var listed, failed []string
-	require.NoError(t, files.WalkInventory(t.Context(), func(entry *InventoryEntry) error {
+	require.NoError(t, files.WalkInventory(t.Context(), nil, func(entry *InventoryEntry) error {
 		if entry.Err != nil {
 			require.ErrorIs(t, entry.Err, os.ErrPermission)
 			failed = append(failed, entry.Path)
@@ -62,7 +62,7 @@ func TestMountedFilesReportsAnUnreadableDirectoryAndContinues(t *testing.T) {
 	require.Equal(t, []string{"z.txt"}, listed)
 
 	// The callback stops the walk by returning an error.
-	require.ErrorIs(t, files.WalkInventory(t.Context(), func(*InventoryEntry) error { return os.ErrDeadlineExceeded }), os.ErrDeadlineExceeded)
+	require.ErrorIs(t, files.WalkInventory(t.Context(), nil, func(*InventoryEntry) error { return os.ErrDeadlineExceeded }), os.ErrDeadlineExceeded)
 }
 
 func TestFileWriterAdmitsFilesAndReservesCompressedBounds(t *testing.T) {

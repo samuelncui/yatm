@@ -20,7 +20,7 @@ func TestVolumeInventoryCancellationStopsCurrentPage(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	accepted := 0
-	err := session.WalkInventory(ctx, func(*InventoryEntry) error {
+	err := session.WalkInventory(ctx, nil, func(*InventoryEntry) error {
 		accepted++
 		cancel()
 		return nil
@@ -44,7 +44,7 @@ func TestVolumeInventoryReleasesDirectoriesAfterYieldFailure(t *testing.T) {
 	session := &volumeReadSession{MountedFiles: MountedFiles{Root: root}}
 	failure := errors.New("item failed")
 	for range 8 {
-		err := session.WalkInventory(context.Background(), func(*InventoryEntry) error { return failure })
+		err := session.WalkInventory(context.Background(), nil, func(*InventoryEntry) error { return failure })
 		require.ErrorIs(t, err, failure)
 	}
 

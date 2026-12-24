@@ -177,7 +177,11 @@ func (r *runner) readMediaScope(ctx context.Context, config *Config, scope *Scop
 // comparison failure.
 func (r *runner) readMedia(ctx context.Context, config *Config, scope *Scope, session mediapkg.ReadSession) (readErr, previewErr, err error) {
 	r.setPhase(entity.JobPhase_JOB_PHASE_INDEXING)
-	scope.Skipped, err = r.walkInventory(ctx, session, chooseMediaRead(config, session))
+	if err := r.startListing(ctx, config); err != nil {
+		return err, nil, nil
+	}
+	scope.Skipped, err = r.walkInventory(ctx, session, readsContent(config), chooseMediaRead(config, session))
+	r.finishListing()
 	// A listing that skipped an entry or stopped, however it ended, leaves the recorded copies it
 	// did not report unread, never gone. A skipped entry does not stop the content read of the
 	// files that were listed.
@@ -278,18 +282,23 @@ func keepsIncompleteRead(ctx context.Context, err error) bool {
 		errors.Is(err, mediapkg.ErrReadFailureLimit)
 }
 
+// readsContent reports whether the Job reads content; under KNOWN_ONLY it takes what it already knows.
+func readsContent(config *Config) bool {
+	return config.Spec.SignaturePolicy != entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY
+}
+
 // walkInventory is the read core's enumeration. It records every file the Media lists, with its
 // metadata, stored size, storage and source path, or that file's own read failure, and knows no
 // Job kind or Library record: an observation enters the manifest unclassified until the Job compares
 // it after the read. choose is the Job's step that decides, per observation, what the content read
-// must still learn.
+// must still learn. With readContent the listing of packed files also reads their content.
 //
 // An I/O error on one file, directory or child is that item's own failure: a file gets its finding
 // and a directory is skipped with its subtree, or a child that cannot be inspected is skipped, which
 // the skipped entries report. The listing stops after ReadFailureLimit such failures in a row, or on
 // any error that shows the device is gone or is not an I/O error.
 func (r *runner) walkInventory(
-	ctx context.Context, session mediapkg.ReadSession, choose func(row *Entry, file *mediapkg.InventoryEntry) error,
+	ctx context.Context, session mediapkg.ReadSession, readContent bool, choose func(row *Entry, file *mediapkg.InventoryEntry) error,
 ) (skipped []SkippedEntry, _ error) {
 	var failures mediapkg.ReadFailures
 	var stoppedAtSkipped bool
@@ -314,7 +323,11 @@ func (r *runner) walkInventory(
 		rows, flushed = nil, time.Now()
 		return nil
 	}
-	err := session.WalkInventory(ctx, func(file *mediapkg.InventoryEntry) error {
+	var content func(read int)
+	if readContent {
+		content = r.readListed
+	}
+	err := session.WalkInventory(ctx, content, func(file *mediapkg.InventoryEntry) error {
 		// An entry the listing could not read is skipped, and the entry that stops the listing is
 		// skipped too, so the result knows where the listing ended.
 		if file.Err != nil && file.Info == nil {
@@ -337,6 +350,9 @@ func (r *runner) walkInventory(
 		}
 		if err == nil {
 			err = r.resolveListed(session, row, file, choose)
+		}
+		if err == nil && file.SHA256 != nil {
+			r.logInfo("Scan content file finished", logrus.Fields{"path": row.Path, "location_id": row.LocationID, "bytes": row.ObservedSize})
 		}
 
 		// A failure of this file alone is its finding; the comparison classifies it as unreadable.
@@ -416,14 +432,19 @@ func skippedPath(file *mediapkg.InventoryEntry) string {
 }
 
 // chooseMediaRead is a Media Scan's step between observing an entry and reading its content, and
-// it reads no Library record. Media without a signature cache are read completely; on Media with
-// one, a valid cache entry is reused unless the user asked to read everything, and KNOWN_ONLY reads
-// nothing else.
+// it reads no Library record. Content that the listing read is recorded here, which leaves the content
+// read nothing of that file. Media without a signature cache are read completely; on Media with one, a
+// valid cache entry is reused unless the user asked to read everything. KNOWN_ONLY reads no content.
 func chooseMediaRead(config *Config, session mediapkg.ReadSession) func(row *Entry, file *mediapkg.InventoryEntry) error {
 	policy := config.Spec.SignaturePolicy
 	cache := session.Capabilities().SignatureCache
 	return func(row *Entry, file *mediapkg.InventoryEntry) error {
-		row.ObservedUnread = true
+		if file.SHA256 != nil {
+			recordHash(row, file.SHA256)
+			row.ObservedDetail.CheckedAtNs = time.Now().UnixNano()
+			return nil
+		}
+		row.ObservedUnread = readsContent(config)
 		if !cache || policy == entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ {
 			return nil
 		}

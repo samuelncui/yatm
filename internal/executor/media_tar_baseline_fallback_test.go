@@ -126,7 +126,7 @@ func TestTarFactoryBaselineFormatAppendSelectedTransferReadWithoutOptionalFeatur
 			require.Equal(t, source, status.ParametersSource)
 			require.Equal(t, entity.TapeReadOrder_TAPE_READ_ORDER_LOGICAL.String(), status.EffectiveOrder)
 			var inventory []*mediapkg.InventoryEntry
-			require.NoError(t, read.WalkInventory(ctx, func(entry *mediapkg.InventoryEntry) error {
+			require.NoError(t, read.WalkInventory(ctx, nil, func(entry *mediapkg.InventoryEntry) error {
 				inventory = append(inventory, entry)
 				return nil
 			}))

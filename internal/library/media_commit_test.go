@@ -128,6 +128,10 @@ func TestCommitMediaStreamsLTFSInventoryAndAppendsIt(t *testing.T) {
 	require.Equal(t, files, stats.FileCount)
 	require.NotNil(t, stats.LastWrittenAtNS)
 	require.Equal(t, secondWrite.UnixNano(), *stats.LastWrittenAtNS)
+	count, size, err := lib.MediaContent(ctx, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, files, count)
+	require.Equal(t, appended.WrittenBytes, size)
 }
 
 func TestCommitMediaAppendsBelowExistingDirectories(t *testing.T) {

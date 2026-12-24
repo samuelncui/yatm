@@ -432,8 +432,8 @@ func (s *checkSession) Source(request mediapkg.ReadRequest) (mediapkg.SourceRef,
 	filename, err := mediapkg.ResolveSourcePath(s.root, name)
 	return mediapkg.SourceRef{Path: filename}, err
 }
-func (s *checkSession) WalkInventory(ctx context.Context, yield func(*mediapkg.InventoryEntry) error) error {
-	return mediapkg.MountedFiles{Root: s.root}.WalkInventory(ctx, yield)
+func (s *checkSession) WalkInventory(ctx context.Context, content func(read int), yield func(*mediapkg.InventoryEntry) error) error {
+	return mediapkg.MountedFiles{Root: s.root}.WalkInventory(ctx, content, yield)
 }
 func (s *checkSession) Finalize(ctx context.Context, _ error) (mediapkg.FinalInventory, error) {
 	if s.finalize == nil {

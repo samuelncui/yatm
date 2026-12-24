@@ -11,8 +11,8 @@ manifest order, eligible member seek and the same per-member cost decisions as A
 all selected pending reads on the loaded Media after identification and Session preparation, before
 feeding the transfer engine. Verified local Restore outputs are excluded first. Other cartridges and explicit Media
 attempts get their own plan; Library edits do not retarget a Job's frozen content or locators.
-A Media Scan plans its complete content read after its inventory walk; a Location Scan keeps its
-enumeration/read flow. `read_batch` controls delivery to the transfer engine,
+A Media Scan plans, after its inventory walk, the content read of what the walk left unread; a Location
+Scan keeps its enumeration/read flow. `read_batch` controls delivery to the transfer engine,
 not optimization scope. Native source paths remain native transfer inputs.
 Native paths can still supply Media extents for planning.
 

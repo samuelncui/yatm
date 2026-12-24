@@ -161,7 +161,7 @@ func TestMediaStopOnlyEndsTheReadForUnsettledEndpointFailures(t *testing.T) {
 // panickingInventory fails its listing with a panic.
 type panickingInventory struct{ inventoryFixture }
 
-func (*panickingInventory) WalkInventory(context.Context, func(*mediapkg.InventoryEntry) error) error {
+func (*panickingInventory) WalkInventory(context.Context, func(int), func(*mediapkg.InventoryEntry) error) error {
 	panic("listing panicked")
 }
 

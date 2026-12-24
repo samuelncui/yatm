@@ -3,6 +3,8 @@ package scan
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
+	"time"
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
@@ -46,9 +48,9 @@ func (r *runner) progressSnapshot(ctx context.Context) (*entity.Progress, error)
 	if manifest != nil {
 		result.TotalFileCount, result.TotalBytes = manifest.Files, manifest.Bytes
 	}
-	// Throughput is meaningful only where the engine is transferring, so every other phase reports none of
-	// it even though the same Progress object keeps the attempt's history.
-	if phase == entity.JobPhase_JOB_PHASE_PROCESSING_CONTENT {
+	// Throughput is meaningful only where content is read, so every other phase reports none of it even
+	// though the same Progress object keeps the attempt's history.
+	if phase == entity.JobPhase_JOB_PHASE_PROCESSING_CONTENT || phase == entity.JobPhase_JOB_PHASE_INDEXING && r.listing != nil {
 		result.SpeedBytesPerSecond, result.AverageSpeedBytesPerSecond = live.SpeedBytesPerSecond, live.AverageSpeedBytesPerSecond
 	} else {
 		result.SpeedBytesPerSecond, result.AverageSpeedBytesPerSecond = 0, 0
@@ -306,6 +308,11 @@ func (r *runner) stageInput(ctx context.Context, phase entity.JobPhase) (executo
 		in := denominated(phase, found, found)
 		in.TotalKnown = true
 		return in, nil
+	case entity.JobPhase_JOB_PHASE_INDEXING:
+		if in := r.listingStageInput(); in != nil {
+			return *in, nil
+		}
+		return executor.StageInput{Phase: phase, Completed: found}, nil
 	case entity.JobPhase_JOB_PHASE_QUEUED:
 		// A Media Scan waits for its device before it observes anything.
 		return executor.StageInput{Phase: phase}, nil
@@ -343,6 +350,74 @@ func (r *runner) contentStageInput() *executor.StageInput {
 	// moving; the displayed counter clamps that amount inside the range.
 	return &executor.StageInput{Key: r.stageKey(stream.scope), Phase: r.phase, Completed: completed,
 		Total: &totals.scope, Work: completed, Manifest: &totals.manifest}
+}
+
+// contentListing is a listing that also reads the content of packed files. What the Library records on the
+// Media is its total: the listing itself learns how much there is only at its end.
+type contentListing struct {
+	total   executor.Counts
+	read    atomic.Int64
+	sampled time.Time
+}
+
+// startListing gives the listing of a recorded Media the total it is measured against. The listing of any
+// other Media, or one that does not read content, has none and reports what it found.
+func (r *runner) startListing(ctx context.Context, config *Config) error {
+	profile := config.Media.GetProfile()
+	packed := profile.GetTape().GetTar() != nil
+	if !packed || !readsContent(config) || config.Media.GetMediaId() == 0 {
+		return nil
+	}
+	files, size, err := r.exe.Lib().MediaContent(ctx, config.Media.GetMediaId())
+	if err != nil {
+		return err
+	}
+	r.lock.Lock()
+	defer r.lock.Unlock()
+	r.listing = &contentListing{total: executor.Counts{Files: files, Bytes: size}, sampled: time.Now()}
+	r.progress.StartSession()
+	return nil
+}
+
+// finishListing ends the listing's own progress; the manifest holds what it found.
+func (r *runner) finishListing() {
+	r.lock.Lock()
+	defer r.lock.Unlock()
+	if r.listing != nil {
+		r.listing = nil
+		r.progress.CommitSession()
+	}
+}
+
+// readListed counts content the running listing read. Only the listing calls it, so a large file moves the
+// progress on before it is listed.
+func (r *runner) readListed(read int) {
+	listing := r.listing
+	if listing == nil {
+		return
+	}
+	listing.read.Add(int64(read))
+	if time.Since(listing.sampled) < time.Second {
+		return
+	}
+	listing.sampled = time.Now()
+	r.lock.Lock()
+	defer r.lock.Unlock()
+	in := r.listingStageInput()
+	r.progress.UpdateSessionCurrent(in.Work.Bytes, in.Work.Files)
+	r.progress.ObserveStage(*in)
+}
+
+// listingStageInput measures the running listing against what the Library records on the Media. It is called
+// under the runner lock.
+func (r *runner) listingStageInput() *executor.StageInput {
+	if r.listing == nil {
+		return nil
+	}
+	read := executor.Counts{Files: r.counts.found.Files, Bytes: r.listing.read.Load()}
+	// The manifest has no total before the listing ends.
+	return &executor.StageInput{Key: r.stageKey(nil), Phase: r.phase, Completed: read, Total: &r.listing.total, Work: read,
+		Manifest: new(executor.Counts)}
 }
 
 // readContentTotals reads the durable denominator and completed base of one content attempt.

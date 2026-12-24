@@ -190,7 +190,7 @@ func TestTarScriptFailureAndWrongKeyDoNotWrite(t *testing.T) {
 					if failure == "wrong key" {
 						// No label is read at open, so the Tape's own records are the first to refuse the wrong key.
 						require.NoError(t, err)
-						err = read.WalkInventory(ctx, func(*mediapkg.InventoryEntry) error { return nil })
+						err = read.WalkInventory(ctx, nil, func(*mediapkg.InventoryEntry) error { return nil })
 						_, _ = read.Finalize(ctx, err)
 					}
 				case "APPEND":

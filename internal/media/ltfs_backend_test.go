@@ -504,7 +504,7 @@ func TestLTFSInventoryListsAFreshMountWithoutAnIndex(t *testing.T) {
 	session := &ltfsReadSession{sessionInfo: sessionInfo{Descriptor: &Descriptor{Identity: "ABC001"}}, device: "fixture-device",
 		tape: f.hold(t), MountedFiles: MountedFiles{Root: root}, tapeDir: tapeDir, recycleKey: func() {}}
 	var entries []*InventoryEntry
-	require.NoError(t, session.WalkInventory(t.Context(), func(entry *InventoryEntry) error {
+	require.NoError(t, session.WalkInventory(t.Context(), nil, func(entry *InventoryEntry) error {
 		entries = append(entries, entry)
 		return nil
 	}))
@@ -560,7 +560,7 @@ func TestLTFSInventoryFailsWithoutAnLTFSStart(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "file.txt"), []byte("content"), 0o600))
 	called := false
-	err := (&ltfsReadSession{MountedFiles: MountedFiles{Root: root}}).WalkInventory(t.Context(), func(*InventoryEntry) error {
+	err := (&ltfsReadSession{MountedFiles: MountedFiles{Root: root}}).WalkInventory(t.Context(), nil, func(*InventoryEntry) error {
 		called = true
 		return nil
 	})
@@ -608,7 +608,7 @@ func TestLTFSStartFailureOfOneFileIsItsOwn(t *testing.T) {
 	require.ErrorContains(t, err, filename)
 	failed := map[string]error{}
 	var listed []string
-	require.NoError(t, (&ltfsReadSession{MountedFiles: MountedFiles{Root: root}}).WalkInventory(t.Context(), func(entry *InventoryEntry) error {
+	require.NoError(t, (&ltfsReadSession{MountedFiles: MountedFiles{Root: root}}).WalkInventory(t.Context(), nil, func(entry *InventoryEntry) error {
 		if entry.Err != nil {
 			require.NotNil(t, entry.Info, "a file keeps its facts")
 			failed[entry.Path] = entry.Err

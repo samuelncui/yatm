@@ -241,8 +241,10 @@ func (r TargetRef) Suffix() string {
 type ReadSession interface {
 	Session
 	Source(ReadRequest) (SourceRef, error)
-	// WalkInventory enumerates the files the Media lists now, in bounded pages.
-	WalkInventory(context.Context, func(*InventoryEntry) error) error
+	// WalkInventory enumerates the files the Media lists now, in bounded pages. With content the
+	// listing of packed files, which passes over their content, also reads and hashes it, and reports to
+	// content each number of bytes it read.
+	WalkInventory(ctx context.Context, content func(read int), yield func(*InventoryEntry) error) error
 	// ReadOrder returns the provider that prices the Media's read order and the reason it has none.
 	ReadOrder(context.Context) (ReadOrderProvider, string, error)
 	// ReadOrderPlanned reports the effective order and reason after planning or its fallback.
@@ -273,6 +275,9 @@ type InventoryEntry struct {
 	// Signature is the file's signature entry, which a backend over a mounted filesystem reads
 	// once while it lists the file; any other backend leaves it empty.
 	Signature SignatureRead
+	// SHA256 is the hash of the content of a packed file that the listing was asked to read and verified
+	// whole; any other listing leaves it empty.
+	SHA256 []byte
 }
 
 // SignatureRead is one read of a file's signature entry: the entry, whether it describes the

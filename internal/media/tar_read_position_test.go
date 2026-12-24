@@ -461,7 +461,7 @@ func TestTarOffsetsCountEarlierTapeFilesFromBOT(t *testing.T) {
 	session, err := newTarTestReadSession(d, options)
 	require.NoError(t, err)
 	var entries []*InventoryEntry
-	require.NoError(t, session.WalkInventory(context.Background(), func(entry *InventoryEntry) error { entries = append(entries, entry); return nil }))
+	require.NoError(t, session.WalkInventory(context.Background(), nil, func(entry *InventoryEntry) error { entries = append(entries, entry); return nil }))
 	require.Len(t, entries, 2)
 	for index, entry := range entries {
 		require.True(t, proto.Equal(tarStorage(1, 2048+members[index].start).Metadata.GetTar(), entry.Storage.Metadata.GetTar()))
@@ -799,7 +799,7 @@ func TestTarReadPositionInventoryCountsOffsets(t *testing.T) {
 			session, err := newTarTestReadSession(d, options)
 			require.NoError(t, err)
 			var entries []*InventoryEntry
-			require.NoError(t, session.WalkInventory(context.Background(), func(entry *InventoryEntry) error { entries = append(entries, entry); return nil }))
+			require.NoError(t, session.WalkInventory(context.Background(), nil, func(entry *InventoryEntry) error { entries = append(entries, entry); return nil }))
 			require.Len(t, entries, len(members))
 			for index, entry := range entries {
 				require.NoError(t, entity.ValidateTarMember(entry.Storage.Metadata.GetTar(), entry.StoredSize))

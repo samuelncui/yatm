@@ -170,7 +170,7 @@ func (r *runner) readContent(ctx context.Context, config *Config, scope *Scope, 
 	r.sampleContentStage()
 
 	// Cache-only misses remain unknown; they must never reach the engine's hashing fallback.
-	if config.Spec.SignaturePolicy == entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY {
+	if !readsContent(config) {
 		return nil
 	}
 	options := []transfer.Option{

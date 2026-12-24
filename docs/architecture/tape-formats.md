@@ -330,8 +330,10 @@ positioning ladder, never by walking on from the damaged frame. A Restore record
 ([Restore outcomes](restore.md#restore-outcomes)), and no stored bytes are saved. Read cleanup remains a separate publication gate for
 previously successful reads.
 Fresh inventory rewinds and walks every Tape file from BOT, counting
-bytes from BOT to record the same locators, stored sizes and algorithms as the writer. It decodes the
-frames that hold each member's header and trailer and passes over the content frames between undecoded.
+bytes from BOT to record the same locators, stored sizes and algorithms as the writer. Where the Scan
+reads content, it decodes every frame and hashes each member's content ([Scan](scan.md#one-read-of-packed-media));
+otherwise it decodes the frames that hold each member's header and trailer and passes over the content
+frames between undecoded.
 It omits every voided member and a readable incomplete tail at a clean
 filemark; this is not an interrupted-write recovery workflow. After the end blocks only skippable
 frames may follow. A member with a damaged frame among those that hold its header or trailer is listed

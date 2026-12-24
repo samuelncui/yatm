@@ -245,7 +245,7 @@ func TestTarFactoryFormatAppendInventoryAndSelectedTransferRead(t *testing.T) {
 			read, err := openRead(ctx, backend, target)
 			require.NoError(t, err)
 			var observed []string
-			require.NoError(t, read.WalkInventory(ctx, func(value *mediapkg.InventoryEntry) error {
+			require.NoError(t, read.WalkInventory(ctx, nil, func(value *mediapkg.InventoryEntry) error {
 				if value.Path == member.Path {
 					require.True(t, proto.Equal(member.Storage.Metadata.GetTar(), value.Storage.Metadata.GetTar()))
 				}
@@ -591,7 +591,7 @@ func TestTarFactoryInterruptedWriteKeepsConfirmedMembers(t *testing.T) {
 			for _, record := range fixture.Records {
 				archive = append(archive, record.Data...)
 			}
-			complete, err := framedtar.Walk(bytes.NewReader(archive), func(*framedtar.WalkedMember) error { return nil })
+			complete, err := framedtar.Walk(bytes.NewReader(archive), nil, func(*framedtar.WalkedMember) error { return nil })
 			require.NoError(t, err)
 			require.False(t, complete)
 			require.Equal(t, 1, fixture.Filemarks)
@@ -631,7 +631,7 @@ func TestTarFactoryInterruptedWriteKeepsConfirmedMembers(t *testing.T) {
 			read, err := openRead(ctx, backend, tarEncryptedReadTarget(stored))
 			require.NoError(t, err)
 			var observed []string
-			require.NoError(t, read.WalkInventory(ctx, func(value *mediapkg.InventoryEntry) error {
+			require.NoError(t, read.WalkInventory(ctx, nil, func(value *mediapkg.InventoryEntry) error {
 				observed = append(observed, value.Path)
 				return nil
 			}))
@@ -858,7 +858,7 @@ func TestTarFactoryCompressedFormatInventoryAndRead(t *testing.T) {
 				read, err := openRead(ctx, backend, target)
 				require.NoError(t, err)
 				var entries []*mediapkg.InventoryEntry
-				require.NoError(t, read.WalkInventory(ctx, func(value *mediapkg.InventoryEntry) error {
+				require.NoError(t, read.WalkInventory(ctx, nil, func(value *mediapkg.InventoryEntry) error {
 					entries = append(entries, value)
 					return nil
 				}))
@@ -918,7 +918,7 @@ func TestTarReadOfATapeWithoutARecordUsesTheGivenPolicy(t *testing.T) {
 		return target
 	}
 	walk := func(session mediapkg.ReadSession) (count int, err error) {
-		err = session.WalkInventory(ctx, func(*mediapkg.InventoryEntry) error { count++; return nil })
+		err = session.WalkInventory(ctx, nil, func(*mediapkg.InventoryEntry) error { count++; return nil })
 		return count, err
 	}
 	target := given(4096)

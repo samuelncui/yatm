@@ -586,7 +586,7 @@ func (s *tarReadSession) Finalize(ctx context.Context, cause error) (FinalInvent
 	return nil, s.options.Release(ctx)
 }
 
-func (s *tarReadSession) WalkInventory(ctx context.Context, emit func(*InventoryEntry) error) (inventoryErr error) {
+func (s *tarReadSession) WalkInventory(ctx context.Context, content func(read int), emit func(*InventoryEntry) error) (inventoryErr error) {
 	// A complete fresh inventory counts bytes from BOT and includes every physical file.
 	if s.failed != nil {
 		return errors.Join(ErrReadUnavailable, s.failed)
@@ -605,7 +605,7 @@ func (s *tarReadSession) WalkInventory(ctx context.Context, emit func(*Inventory
 	for {
 		// Only a readable incomplete tail ending at a clean filemark may be omitted.
 		start := s.records.next
-		if err := s.walkTapeFile(emit); err != nil {
+		if err := s.walkTapeFile(content, emit); err != nil {
 			return err
 		}
 		if s.records.boundary.EOD {
@@ -623,9 +623,9 @@ func (s *tarReadSession) WalkInventory(ctx context.Context, emit func(*Inventory
 
 // walkTapeFile passes the complete members of the Tape file the reader stands before to emit, voided
 // ones excepted, and reads it through its boundary.
-func (s *tarReadSession) walkTapeFile(emit func(*InventoryEntry) error) error {
+func (s *tarReadSession) walkTapeFile(content func(read int), emit func(*InventoryEntry) error) error {
 	file, start := s.records.file, s.records.offset
-	_, err := framedtar.Walk(s.records, func(member *framedtar.WalkedMember) error {
+	_, err := framedtar.Walk(s.records, content, func(member *framedtar.WalkedMember) error {
 		if member.Trailer.Void {
 			return nil
 		}
@@ -633,6 +633,7 @@ func (s *tarReadSession) walkTapeFile(emit func(*InventoryEntry) error) error {
 		entry := &InventoryEntry{Path: member.Header.Name, Info: member.Header.Info,
 			Storage: tarStorage(file, start+member.Extent.Start), StoredSize: &stored}
 		entry.Storage.Metadata.Compression = string(member.Compression)
+		entry.SHA256 = member.SHA256
 		if member.Damage != nil {
 			// The frames around the damaged one stay readable, so only this copy is unreadable.
 			entry.Err = tarSettled(member.Damage)

@@ -280,8 +280,8 @@ func (s *ltfsReadSession) Finalize(ctx context.Context, _ error) (FinalInventory
 // captures, as Archive does. A file whose start cannot be read, as Restore finds for the same copy,
 // fails alone and is reported with that error; only an unavailable read ends the walk. A compressed
 // copy reports its uncompressed size, its algorithm and its stored size.
-func (s *ltfsReadSession) WalkInventory(ctx context.Context, yield func(*InventoryEntry) error) error {
-	return s.MountedFiles.WalkInventory(ctx, func(entry *InventoryEntry) error {
+func (s *ltfsReadSession) WalkInventory(ctx context.Context, content func(read int), yield func(*InventoryEntry) error) error {
+	return s.MountedFiles.WalkInventory(ctx, content, func(entry *InventoryEntry) error {
 		if entry.Err != nil {
 			return yield(entry)
 		}

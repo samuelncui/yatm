@@ -25,8 +25,8 @@ type stoppedInventory struct {
 	err error
 }
 
-func (s *stoppedInventory) WalkInventory(ctx context.Context, yield func(*mediapkg.InventoryEntry) error) error {
-	if err := s.inventoryFixture.WalkInventory(ctx, yield); err != nil {
+func (s *stoppedInventory) WalkInventory(ctx context.Context, content func(read int), yield func(*mediapkg.InventoryEntry) error) error {
+	if err := s.inventoryFixture.WalkInventory(ctx, content, yield); err != nil {
 		return err
 	}
 	return s.err
@@ -183,8 +183,8 @@ type cancelingInventory struct {
 	cancel context.CancelFunc
 }
 
-func (s *cancelingInventory) WalkInventory(ctx context.Context, yield func(*mediapkg.InventoryEntry) error) error {
-	if err := s.inventoryFixture.WalkInventory(ctx, yield); err != nil {
+func (s *cancelingInventory) WalkInventory(ctx context.Context, content func(read int), yield func(*mediapkg.InventoryEntry) error) error {
+	if err := s.inventoryFixture.WalkInventory(ctx, content, yield); err != nil {
 		return err
 	}
 	s.cancel()

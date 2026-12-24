@@ -20,7 +20,7 @@ import (
 func tarInventoryPaths(t *testing.T, session ReadSession) []string {
 	t.Helper()
 	var paths []string
-	require.NoError(t, session.WalkInventory(context.Background(), func(entry *InventoryEntry) error {
+	require.NoError(t, session.WalkInventory(context.Background(), nil, func(entry *InventoryEntry) error {
 		paths = append(paths, entry.Path)
 		return nil
 	}))

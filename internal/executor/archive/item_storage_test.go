@@ -560,7 +560,7 @@ func testArchiveTarVoidedMember(t *testing.T, size int64) {
 	defer device.lock.Unlock()
 	require.Equal(t, 1, device.marks)
 	var walked []string
-	complete, err := framedtar.Walk(bytes.NewReader(device.data), func(member *framedtar.WalkedMember) error {
+	complete, err := framedtar.Walk(bytes.NewReader(device.data), nil, func(member *framedtar.WalkedMember) error {
 		walked = append(walked, fmt.Sprintf("%s void=%t", member.Header.Name, member.Trailer.Void))
 		return nil
 	})

@@ -97,7 +97,7 @@ func fillCompressedInventory(t *testing.T, root string) (plain []byte, stored in
 func requireCompressedInventory(t *testing.T, session ReadSession, plain []byte, stored int64) {
 	t.Helper()
 	entries := make(map[string]*InventoryEntry)
-	require.NoError(t, session.WalkInventory(t.Context(), func(entry *InventoryEntry) error {
+	require.NoError(t, session.WalkInventory(t.Context(), nil, func(entry *InventoryEntry) error {
 		entries[entry.Path] = entry
 		return nil
 	}))

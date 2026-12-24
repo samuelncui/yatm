@@ -332,6 +332,18 @@ func (l *Library) GetMediaStats(ctx context.Context, mediaID int64) (*MediaStats
 	return result, nil
 }
 
+// MediaContent returns the number and the total size of the file copies recorded on one Media, without those
+// known to be missing.
+func (l *Library) MediaContent(ctx context.Context, mediaID int64) (files, size int64, _ error) {
+	var row struct{ Files, Size int64 }
+	if err := l.readDB().WithContext(ctx).Model(ModelPosition).
+		Where("media_id = ? AND is_dir = ? AND health_status <> ?", mediaID, false, entity.PositionHealth_POSITION_HEALTH_MISSING).
+		Select("COUNT(*) AS files, COALESCE(SUM(size), 0) AS size").Scan(&row).Error; err != nil {
+		return 0, 0, fmt.Errorf("read Media content failed, media_id=%d, %w", mediaID, err)
+	}
+	return row.Files, row.Size, nil
+}
+
 func validateMedia(value *Media) error {
 	// Normalize the backend identity before validating its immutable profile.
 	if value == nil {

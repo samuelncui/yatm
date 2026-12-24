@@ -263,7 +263,7 @@ func TestVolumeDiskReadMountsAndUnmounts(t *testing.T) {
 	require.NoError(t, err, "the stand-in links the mount point to the disk's data")
 
 	var paths []string
-	require.NoError(t, session.WalkInventory(ctx, func(entry *InventoryEntry) error {
+	require.NoError(t, session.WalkInventory(ctx, nil, func(entry *InventoryEntry) error {
 		paths = append(paths, entry.Path)
 		return nil
 	}))

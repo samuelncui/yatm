@@ -3,6 +3,7 @@ package media
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -47,7 +48,7 @@ func writeTarTestFile(t *testing.T, d *tarTestDevice, file uint64, recordBytes i
 func tarInventory(t *testing.T, session ReadSession) []*InventoryEntry {
 	t.Helper()
 	var entries []*InventoryEntry
-	require.NoError(t, session.WalkInventory(context.Background(), func(entry *InventoryEntry) error {
+	require.NoError(t, session.WalkInventory(context.Background(), nil, func(entry *InventoryEntry) error {
 		entries = append(entries, entry)
 		return nil
 	}))
@@ -457,6 +458,23 @@ func TestTarInventoryListsAroundDamagedFrames(t *testing.T) {
 					require.ErrorIs(t, entry.Err, compression.ErrCorrupt)
 					require.True(t, IsDecodeFailure(entry.Err))
 					require.False(t, IsReadUnavailable(entry.Err) || IsReadIOError(entry.Err))
+				}
+
+				// A listing that reads content lists the same and hashes the whole members only.
+				var read []*InventoryEntry
+				require.NoError(t, session.WalkInventory(context.Background(), func(int) {}, func(entry *InventoryEntry) error {
+					read = append(read, entry)
+					return nil
+				}))
+				require.Len(t, read, 3)
+				for i, entry := range read {
+					require.Equal(t, entries[i].Err == nil, entry.Err == nil)
+					if i == 1 {
+						require.Nil(t, entry.SHA256, "a damaged member is left to a read of it")
+						continue
+					}
+					sum := sha256.Sum256(members[i].data)
+					require.Equal(t, sum[:], entry.SHA256)
 				}
 
 				// A read of the damaged member finds the damage wherever it lies, and the others still read.

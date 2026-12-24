@@ -114,10 +114,9 @@ func TestStageMeterSkippedItemsUnknownWorkAndIndeterminatePhases(t *testing.T) {
 }
 
 func TestStageRuleNeverShowsAPercentageWithoutADenominator(t *testing.T) {
-	// A known business total is not a stage denominator: waiting for Media, discovery, validation
-	// and publication report counters and a unit, but no total a card could turn into 0%.
+	// A known business total is not a stage denominator: waiting for Media, validation and publication
+	// report counters and a unit, but no total a card could turn into 0%.
 	for _, phase := range []entity.JobPhase{
-		entity.JobPhase_JOB_PHASE_INDEXING,
 		entity.JobPhase_JOB_PHASE_QUEUED, entity.JobPhase_JOB_PHASE_PREPARING_MEDIA,
 		entity.JobPhase_JOB_PHASE_FINALIZING_MEDIA,
 		entity.JobPhase_JOB_PHASE_PUBLISHING_SOURCE, entity.JobPhase_JOB_PHASE_UNSPECIFIED,
@@ -139,6 +138,43 @@ func TestStageRuleNeverShowsAPercentageWithoutADenominator(t *testing.T) {
 		require.Equal(t, entity.EstimateState_ESTIMATE_STATE_NOT_APPLICABLE, value.EstimateState)
 		require.EqualValues(t, 3, value.Completed, "counters stay visible in every phase")
 	}
+}
+
+func TestDiscoveryMeasuresOnlyAgainstAKnownTotal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// Discovery without a total reports what it found, like every phase that has none.
+		p := NewProgress()
+		for _, total := range []*Counts{nil, {}} {
+			in := StageInput{Key: "listing", Phase: entity.JobPhase_JOB_PHASE_INDEXING, Completed: Counts{Files: 3, Bytes: 30}, Total: total, Work: Counts{Files: 3, Bytes: 30}}
+			p.ObserveStage(in)
+			value := p.StageReport(in).Stage
+			require.Nil(t, value.Total)
+			require.Equal(t, entity.ProgressUnit_PROGRESS_UNIT_ITEMS, value.Unit)
+			require.EqualValues(t, 3, value.Completed)
+			require.Equal(t, entity.EstimateState_ESTIMATE_STATE_NOT_APPLICABLE, value.EstimateState)
+		}
+
+		// With one it has a percentage, a rate and a remaining time, and stops at the total when there is more.
+		total := &Counts{Files: 10, Bytes: 1000}
+		var value *entity.StageProgress
+		for read := int64(0); read <= 400; read += 100 {
+			in := StageInput{Key: "content", Phase: entity.JobPhase_JOB_PHASE_INDEXING, Completed: Counts{Bytes: read}, Total: total, Work: Counts{Bytes: read}}
+			p.ObserveStage(in)
+			value = p.StageReport(in).Stage
+			time.Sleep(5 * time.Second)
+		}
+		require.Equal(t, entity.ProgressUnit_PROGRESS_UNIT_BYTES, value.Unit)
+		require.EqualValues(t, 400, value.Completed)
+		require.EqualValues(t, 1000, *value.Total)
+		require.Equal(t, entity.EstimateState_ESTIMATE_STATE_ESTIMATED, value.EstimateState)
+		require.InDelta(t, 20, *value.RatePerSecond, 0.01)
+		require.EqualValues(t, 30, *value.RemainingSeconds)
+		more := StageInput{Key: "content", Phase: entity.JobPhase_JOB_PHASE_INDEXING, Completed: Counts{Bytes: 1200}, Total: total, Work: Counts{Bytes: 1200}}
+		p.ObserveStage(more)
+		value = p.StageReport(more).Stage
+		require.Equal(t, *value.Total, value.Completed)
+		require.Nil(t, value.RemainingSeconds)
+	})
 }
 
 func TestStageRuleZeroByteDenominatorUsesItems(t *testing.T) {

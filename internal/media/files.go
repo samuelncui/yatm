@@ -58,7 +58,7 @@ func (RandomAccessOrder) OrderKey(ReadRequest) ([]byte, error) { return nil, nil
 // continues past it unless yield returns an error. A compressed copy reports its plaintext size and
 // stored size. A filesystem that keeps no signature entries, such as ISO 9660, reports every file as
 // is.
-func (f MountedFiles) WalkInventory(ctx context.Context, yield func(*InventoryEntry) error) error {
+func (f MountedFiles) WalkInventory(ctx context.Context, content func(read int), yield func(*InventoryEntry) error) error {
 	return walkFiles(ctx, f.Root, func(entry *InventoryEntry) error {
 		if entry.Err != nil {
 			return yield(entry)

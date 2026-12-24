@@ -70,7 +70,9 @@ type runner struct {
 	contentScope *Scope
 	// content is the attempt whose durable snapshot and counters the content phases report; it is
 	// published before those phases become observable and replaced for the next source scope.
-	content       *contentStream
+	content *contentStream
+	// listing is the running listing that reads the content of a recorded Media; nil otherwise.
+	listing       *contentListing
 	previewTiming previewTiming
 	// counts are the manifest counters the work path maintains; countsKnown is false until an
 	// attempt or the first request counted them.

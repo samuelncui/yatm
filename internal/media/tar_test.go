@@ -513,7 +513,7 @@ func TestTarPackedRoundTrip(t *testing.T) {
 
 			// Fresh inventory enumerates the physical files, including observed placement.
 			var inventory []*InventoryEntry
-			if err := read.WalkInventory(context.Background(), func(entry *InventoryEntry) error { inventory = append(inventory, entry); return nil }); err != nil {
+			if err := read.WalkInventory(context.Background(), nil, func(entry *InventoryEntry) error { inventory = append(inventory, entry); return nil }); err != nil {
 				t.Fatal(err)
 			}
 			if len(inventory) != 2 {
@@ -638,14 +638,14 @@ func TestTarInventoryTruncatedTailAndReadError(t *testing.T) {
 	// Clean truncation excludes only the damaged tail; actual I/O failure invalidates enumeration.
 	read, _ := newTarTestReadSession(d, tarTestOptions(t, false, 4096))
 	count := 0
-	if err := read.WalkInventory(context.Background(), func(*InventoryEntry) error { count++; return nil }); err != nil {
+	if err := read.WalkInventory(context.Background(), nil, func(*InventoryEntry) error { count++; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if count != 1 {
 		t.Fatalf("incomplete member was inventoried, count=%d", count)
 	}
 	d.readErrorAt = 2
-	if err := read.WalkInventory(context.Background(), func(*InventoryEntry) error { return nil }); err == nil {
+	if err := read.WalkInventory(context.Background(), nil, func(*InventoryEntry) error { return nil }); err == nil {
 		t.Fatal("actual read error accepted as truncation")
 	}
 }
@@ -696,7 +696,7 @@ func TestTarMetadataAndForeignTapeFiles(t *testing.T) {
 		"link": framed(archive(tar.TypeSymlink)), "no trailer": framed(archive(tar.TypeReg))} {
 		d := &tarTestDevice{records: []tarTestRecord{{mark: true}, {data: record}, {mark: true}}}
 		read, _ := newTarTestReadSession(d, tarTestOptions(t, false, 16<<10))
-		if err := read.WalkInventory(context.Background(), func(*InventoryEntry) error { return nil }); err == nil {
+		if err := read.WalkInventory(context.Background(), nil, func(*InventoryEntry) error { return nil }); err == nil {
 			t.Fatalf("%s archive accepted", name)
 		}
 	}
