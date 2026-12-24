@@ -1,5 +1,6 @@
 export const FileBrowserType = "file";
 export const MediaType = "media";
+export const MediaSeriesType = "media/series";
 export const LocationsType = "settings/locations";
 export const JobsType = "jobs";
 export const jobListPath = (returnTo: unknown): string => (typeof returnTo === "string" && returnTo.startsWith("/jobs?") ? returnTo : "/jobs");

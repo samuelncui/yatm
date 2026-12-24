@@ -20,7 +20,7 @@ msgid "{0} items/s"
 msgstr "{0} 项/秒"
 
 #. placeholder {0}: formatFilesize(progress.averageSpeedBytesPerSecond)
-#. placeholder {0}: formatFilesize(progress.speedBytesPerSecond)
+#. placeholder {0}: formatFilesize(speed)
 msgid "{0}/s"
 msgstr "{0}/秒"
 
@@ -109,6 +109,9 @@ msgstr "{label}：{message}"
 msgid "{label}: {value}"
 msgstr "{label}：{value}"
 
+msgid "{lost, plural, one {# selected Media belongs to a Media series whose other members stay. It is kept and marked lost, together with its copies and parity shards.} other {# selected Media belong to a Media series whose other members stay. They are kept and marked lost, together with their copies and parity shards.}}"
+msgstr "{lost, plural, other {所选介质中有 # 个属于介质序列，且该序列的其他成员仍保留。这些介质会保留记录，并连同其副本和冗余分片标记为丢失。}}"
+
 msgid "{mediaName} · {mediaKind}"
 msgstr "{mediaName} · {mediaKind}"
 
@@ -123,6 +126,9 @@ msgstr "{megabytes} MB"
 
 msgid "{name} · index {index} · key {keyBytes} bytes"
 msgstr "{name} · 索引 {index} · 密钥 {keyBytes} 字节"
+
+msgid "{name} (series number {number}) is not sealed. This write seals it, and it takes no more writes."
+msgstr "{name}（序号 {number}）尚未封存。本次写入会将其封存，之后不能再写入。"
 
 msgctxt "file browser"
 msgid "{name} actions"
@@ -197,14 +203,23 @@ msgstr "{selectedCount, plural, other {# 个项目将移入资料库回收站。
 msgid "{selectedCount} selected files"
 msgstr "已选择 {selectedCount} 个文件"
 
+msgid "{shards} · shard size {size}"
+msgstr "{shards} · 分片大小 {size}"
+
 msgid "{space} available"
 msgstr "可用 {space}"
+
+msgid "{stageDone} of {stageTotal}"
+msgstr "{stageDone} / {stageTotal}"
 
 msgid "{targetReached} skipped: target Media count reached"
 msgstr "{targetReached} 个已跳过：已达到目标介质数量"
 
 msgid "{title} details"
 msgstr "{title}详情"
+
+msgid "{unhealthy, plural, one {# damaged, missing or unreadable parity shard} other {# damaged, missing or unreadable parity shards}}"
+msgstr "{unhealthy, plural, other {# 个已损坏、缺失或无法读取的冗余分片}}"
 
 msgid "{unlinked} not linked"
 msgstr "{unlinked} 个未关联"
@@ -263,6 +278,9 @@ msgstr "此分组已有文件操作正在进行。"
 msgid "A Hard disk that is a member of a storage pool, a RAID or LVM, or that holds LUKS data is refused, and so is one whose filesystem is registered in the Library."
 msgstr "属于存储池、RAID 或 LVM 成员，或含有 LUKS 数据的硬盘会被拒绝，文件系统已登记在资料库中的硬盘也会被拒绝。"
 
+msgid "A Media labeled 1 TB holds about 931 GiB. The series keeps the shard size this gives."
+msgstr "标称 1 TB 的介质约为 931 GiB。由此得出的分片大小在序列中固定不变。"
+
 msgid "A new key is generated for FORMAT."
 msgstr "FORMAT 会生成新的密钥。"
 
@@ -275,6 +293,9 @@ msgstr "磁带无法生成预览。请选择其他设备，或关闭预览。"
 #. placeholder {0}: format(Number(stage.remainingSeconds) * 1000)
 msgid "About {0}"
 msgstr "约 {0}"
+
+msgid "About {duration}"
+msgstr "约 {duration}"
 
 msgid "Access"
 msgstr "访问"
@@ -788,11 +809,37 @@ msgstr "清除选择"
 msgid "Close"
 msgstr "关闭"
 
+msgid "Close a Media series"
+msgstr "结束介质序列"
+
+msgid "Close a Media series…"
+msgstr "结束介质序列…"
+
 msgid "Close details"
 msgstr "关闭详情"
 
 msgid "Close search failed"
 msgstr "关闭搜索失败"
+
+msgid "Close the series…"
+msgstr "结束序列…"
+
+msgid "Closed"
+msgstr "结束时间"
+
+msgctxt "Media series state"
+msgid "Closed"
+msgstr "已结束"
+
+msgctxt "Scratch space"
+msgid "Closing"
+msgstr "结束序列"
+
+msgid "Closing Media"
+msgstr "结束盘"
+
+msgid "closing Media {closingMedia}"
+msgstr "结束盘 {closingMedia}"
 
 msgid "Complete all required fields."
 msgstr "请填写所有必填字段。"
@@ -816,6 +863,19 @@ msgstr "压缩文件"
 
 msgid "Compression"
 msgstr "压缩"
+
+msgid "Computing parity"
+msgstr "正在计算冗余"
+
+msgctxt "Job phase"
+msgid "Computing parity"
+msgstr "正在计算冗余"
+
+msgid "Computing parity for this series failed: {reason}. The next write to the series tries again; a damaged local data shard refuses it."
+msgstr "为此序列计算冗余失败：{reason}。下一次写入此序列时会重试；若本地数据分片已损坏，写入会被拒绝。"
+
+msgid "Computing parity group {group} failed: {reason}. The next write to the series tries again; a damaged local data shard refuses it."
+msgstr "计算冗余组 {group} 失败：{reason}。下一次写入此序列时会重试；若本地数据分片已损坏，写入会被拒绝。"
 
 msgid "Concurrency"
 msgstr "并发数"
@@ -904,6 +964,9 @@ msgstr "无法检查访问状态"
 msgid "Could not check Preview generation"
 msgstr "无法检查预览生成"
 
+msgid "Could not check the selected Media"
+msgstr "无法检查所选介质"
+
 msgid "Could not check this version"
 msgstr "无法检查此版本"
 
@@ -919,6 +982,9 @@ msgstr "无法创建任务"
 
 msgid "Could not create scan"
 msgstr "无法创建扫描"
+
+msgid "Could not create the Media series"
+msgstr "无法创建介质序列"
 
 msgid "Could not find identical files"
 msgstr "无法查找相同文件"
@@ -1061,6 +1127,12 @@ msgstr "无法读取介质"
 msgid "Could not read the destination"
 msgstr "无法读取目标位置"
 
+msgid "Could not read the Media series"
+msgstr "无法读取介质序列"
+
+msgid "Could not read the Media series of this Job"
+msgstr "无法读取此任务的介质序列"
+
 msgid "Could not read the other hidden-file view. Find again."
 msgstr "无法读取另一个隐藏文件视图。请重新查找。"
 
@@ -1094,6 +1166,9 @@ msgstr "无法保存设置"
 msgid "Could not search Media"
 msgstr "无法搜索介质"
 
+msgid "Could not search Media series"
+msgstr "无法搜索介质序列"
+
 msgid "Could not search tags"
 msgstr "无法搜索标签"
 
@@ -1119,6 +1194,12 @@ msgstr "新建文件夹"
 msgctxt "file action"
 msgid "Create folder"
 msgstr "新建文件夹"
+
+msgid "Create Media series"
+msgstr "创建介质序列"
+
+msgid "Create…"
+msgstr "创建…"
 
 msgid "Created"
 msgstr "创建时间"
@@ -1167,12 +1248,27 @@ msgstr "允许损坏副本"
 msgid "Damaged copies allowed. Complete damaged output may be retained for recovery. It is not a verified saved version."
 msgstr "已允许损坏副本。完整的损坏输出可能会保留以供恢复，它不是经过校验的已保存版本。"
 
+msgid "Damaged, missing or unreadable parity shards"
+msgstr "已损坏、缺失或无法读取的冗余分片"
+
+msgid "Data and parity shards"
+msgstr "数据分片与冗余分片"
+
+msgid "Data shards per parity group (k)"
+msgstr "每个冗余组的数据分片数 (k)"
+
 msgctxt "file action"
 msgid "Data Usage"
 msgstr "数据用量"
 
 msgid "Data usage for all matching items"
 msgstr "所有匹配项目的数据用量"
+
+msgid "Data-shard directory"
+msgstr "数据分片目录"
+
+msgid "Data-shard scratch in use"
+msgstr "数据分片暂存占用"
 
 msgid "Date not recorded"
 msgstr "日期未记录"
@@ -1202,6 +1298,9 @@ msgstr "删除"
 msgctxt "file action"
 msgid "Delete"
 msgstr "删除"
+
+msgid "Delete {name}?"
+msgstr "删除 {name}？"
 
 msgid "Delete failed"
 msgstr "删除失败"
@@ -1399,6 +1498,9 @@ msgstr "请输入非负的十进制数。"
 msgid "Enter a valid file extension."
 msgstr "请输入有效的文件扩展名。"
 
+msgid "Enter a whole number from 1 to 255."
+msgstr "请输入 1 到 255 之间的整数。"
+
 msgid "Enter a whole number of at least 1, or leave it empty."
 msgstr "请输入不小于 1 的整数，或留空。"
 
@@ -1420,8 +1522,14 @@ msgstr "整个存储位置"
 msgid "Estimate"
 msgstr "估算"
 
+msgid "Estimated capacity of one Media (GiB)"
+msgstr "单个介质的预计容量 (GiB)"
+
 msgid "Estimating…"
 msgstr "估算中…"
+
+msgid "Every member of a Media series is selected. They are removed with the parity shards and scratch files of that series."
+msgstr "已选中某个介质序列的全部成员。它们会连同该序列的冗余分片和暂存文件一起移除。"
 
 msgid "Evidence: {evidence}"
 msgstr "依据：{evidence}"
@@ -1823,6 +1931,9 @@ msgstr "任务 ID 无效。"
 msgid "Invalid Location"
 msgstr "无效的存储位置"
 
+msgid "Invalid Media series"
+msgstr "无效的介质序列"
+
 msgid "Invalid Scan options. Choose the source again."
 msgstr "扫描选项无效。请重新选择来源。"
 
@@ -1861,6 +1972,9 @@ msgstr "未返回任务。重试前请先查看任务列表。"
 
 msgid "Jobs"
 msgstr "任务"
+
+msgid "k + m must not exceed 256."
+msgstr "k + m 不能超过 256。"
 
 msgid "Keep {keptName} and delete all other {otherCount} members, including members not loaded here."
 msgstr "保留 {keptName}，并删除其余 {otherCount} 个成员，包括未在此处加载的成员。"
@@ -2062,6 +2176,9 @@ msgstr "正在加载设置"
 msgid "Loading source…"
 msgstr "正在加载来源…"
 
+msgid "Loading…"
+msgstr "正在加载…"
+
 msgctxt "file browser"
 msgid "Loading…"
 msgstr "正在加载…"
@@ -2127,6 +2244,9 @@ msgstr "日志 · 任务 {jobNumber}"
 
 msgid "Logical"
 msgstr "逻辑"
+
+msgid "Lost"
+msgstr "已丢失"
 
 msgid "LTFS · unsupported"
 msgstr "LTFS · 不支持"
@@ -2220,9 +2340,24 @@ msgstr "介质头"
 msgid "Media reading started, but the Job list could not refresh"
 msgstr "已开始读取介质，但任务列表无法刷新"
 
+msgid "Media series"
+msgstr "介质序列"
+
+msgid "Media series {name}, series number {number}."
+msgstr "介质序列 {name}，序号 {number}。"
+
+msgid "Media series member"
+msgstr "介质序列成员"
+
+msgid "Media series member, series number {number}."
+msgstr "介质序列成员，序号 {number}。"
+
 msgctxt "Device field"
 msgid "Medium present"
 msgstr "已装入介质"
+
+msgid "Members"
+msgstr "成员"
 
 msgid "Memory for file content per running operation. More of it keeps a Tape moving through longer pauses of a disk."
 msgstr "每个运行中的操作用来缓冲文件内容的内存。越大，磁盘停顿时磁带能撑得越久。"
@@ -2432,12 +2567,21 @@ msgstr "没有匹配的标签"
 msgid "No Media identity detected"
 msgstr "未检测到介质标识"
 
+msgid "No Media series yet. Create one when an Archive writes a new Media."
+msgstr "还没有介质序列。可在归档写入新介质时创建。"
+
 msgid "No Media yet"
 msgstr "还没有介质"
+
+msgid "No Media yet. An Archive adds a member when it writes a new Media."
+msgstr "还没有介质。归档写入新介质时会加入成员。"
 
 msgctxt "Device report"
 msgid "no medium"
 msgstr "无介质"
+
+msgid "No open Media series"
+msgstr "没有未结束的介质序列"
 
 msgid "No other matching files on this page."
 msgstr "此页没有其他匹配的文件。"
@@ -2502,6 +2646,9 @@ msgstr "无"
 msgid "Not checked"
 msgstr "未检查"
 
+msgid "Not configured or unreadable"
+msgstr "未配置或无法读取"
+
 msgctxt "Device report"
 msgid "not implemented"
 msgstr "未实现"
@@ -2521,6 +2668,9 @@ msgstr "未记录"
 
 msgid "Not restored"
 msgstr "未恢复"
+
+msgid "Not sealed"
+msgstr "未封存"
 
 msgid "Not supported on Tape"
 msgstr "磁带不支持"
@@ -2554,6 +2704,9 @@ msgstr "实测"
 msgid "Observed: {observed}"
 msgstr "观测时间：{observed}"
 
+msgid "Of any {consecutive} consecutive Media, {losses} can be lost."
+msgstr "任意连续 {consecutive} 个介质中，可以丢失 {losses} 个。"
+
 msgid "Off"
 msgstr "关闭"
 
@@ -2566,8 +2719,15 @@ msgstr "开启"
 msgid "On · {algorithm} · {level} · {workers} workers"
 msgstr "开启 · {algorithm} · {level} · {workers} 个线程"
 
+msgid "One shared directory"
+msgstr "共用一个目录"
+
 msgid "Only-compress extensions"
 msgstr "只压缩的扩展名"
+
+msgctxt "Media series state"
+msgid "Open"
+msgstr "未结束"
 
 msgid "Open in Library"
 msgstr "在资料库中打开"
@@ -2599,6 +2759,9 @@ msgstr "操作已成功，但刷新失败：{message}"
 
 msgid "Optional. Content already on this many Media or more is skipped. Files whose current content is not confirmed are archived normally."
 msgstr "可选。已存在于这么多个或更多介质上的内容会被跳过。当前内容未确认的文件仍会正常归档。"
+
+msgid "Optional. Parity lets the Media of a series replace a lost one."
+msgstr "可选。同一序列的介质可凭冗余恢复丢失的介质。"
 
 msgctxt "file action group"
 msgid "Options"
@@ -2645,11 +2808,29 @@ msgstr "参数：{parametersSource}"
 msgid "Parent directory"
 msgstr "上级目录"
 
+msgid "Parity group {group} · {done} of {total} · Remaining: {remaining}"
+msgstr "冗余组 {group} · {done} / {total} · 剩余：{remaining}"
+
 msgid "Parity group {group} · parity shard {index}"
 msgstr "冗余组 {group} · 冗余分片 {index}"
 
+msgid "Parity on Media"
+msgstr "介质上的冗余"
+
+msgid "parity on Media {parity}"
+msgstr "介质上的冗余 {parity}"
+
 msgid "Parity shards passed"
 msgstr "校验通过的冗余分片"
+
+msgid "Parity shards per parity group (m)"
+msgstr "每个冗余组的冗余分片数 (m)"
+
+msgid "Parity-shard directory"
+msgstr "冗余分片目录"
+
+msgid "Parity-shard scratch in use"
+msgstr "冗余分片暂存占用"
 
 msgctxt "Device report"
 msgid "partial"
@@ -2931,6 +3112,9 @@ msgstr "正在读取介质…"
 
 msgid "Reading speed in decimal megabytes per second; it also prices a read-speed locate."
 msgstr "以十进制 MB/s 表示的读取速度；同时用于计算读速定位的代价。"
+
+msgid "Reading the Media series"
+msgstr "正在读取介质序列"
 
 msgid "Reading this folder…"
 msgstr "正在读取此文件夹…"
@@ -3273,8 +3457,14 @@ msgstr "范围"
 msgid "Scope · {field}: {value}"
 msgstr "范围 · {field}：{value}"
 
+msgid "Scratch space"
+msgstr "暂存空间"
+
 msgid "Script group"
 msgstr "脚本组"
+
+msgid "Sealed"
+msgstr "已封存"
 
 msgid "Search"
 msgstr "搜索"
@@ -3314,6 +3504,9 @@ msgstr "正在搜索日志…"
 
 msgid "Searching Media"
 msgstr "正在搜索介质"
+
+msgid "Searching Media series"
+msgstr "正在搜索介质序列"
 
 msgid "Searching tags…"
 msgstr "正在搜索标签…"
@@ -3406,6 +3599,12 @@ msgstr "序列号"
 msgid "Serial number: {serialNumber}"
 msgstr "序列号：{serialNumber}"
 
+msgid "Series number"
+msgstr "序号"
+
+msgid "series number {number}"
+msgstr "序号 {number}"
+
 msgid "Server command path or name. Leave empty to use yatm-preview beside the server, then PATH."
 msgstr "服务器上的命令路径或名称。留空则依次使用服务器旁的 yatm-preview 和 PATH 中的命令。"
 
@@ -3423,6 +3622,12 @@ msgstr "设置已保存。"
 
 msgid "Settings views"
 msgstr "设置视图"
+
+msgid "Shard size"
+msgstr "分片大小"
+
+msgid "Shard size: {size}"
+msgstr "分片大小：{size}"
 
 msgid "Shared tags are shown. Tags unique to individual files are kept."
 msgstr "显示共有标签；各文件独有的标签会保留。"
@@ -3513,6 +3718,9 @@ msgstr "来源说明"
 msgid "Special file"
 msgstr "特殊文件"
 
+msgid "Stage Bytes"
+msgstr "阶段字节数"
+
 msgid "Stage Remaining"
 msgstr "阶段剩余"
 
@@ -3531,6 +3739,9 @@ msgstr "开始恢复"
 
 msgid "Start scan"
 msgstr "开始扫描"
+
+msgid "State"
+msgstr "状态"
 
 msgid "Stop job"
 msgstr "停止任务"
@@ -3677,6 +3888,15 @@ msgstr "资料库没有这盘磁带的记录。请使用资料库导出内容中
 msgid "The most content in one frame. A tar Tape uses it with Compression off, too. Compressing holds up to (workers + 3) × 2 × this size in memory."
 msgstr "一帧最多容纳的内容量。关闭压缩时，tar 磁带仍使用帧大小。压缩时最多占用（线程数 + 3）× 2 × 帧大小的内存。"
 
+msgid "The most scratch space the series needs:"
+msgstr "该序列最多需要的暂存空间："
+
+msgid "The new Media gets series number {next}."
+msgstr "新介质的序号为 {next}。"
+
+msgid "The new Media series was not returned. Search for it before creating it again."
+msgstr "服务器未返回新的介质序列。请先搜索它，再决定是否重新创建。"
+
 msgid "The original Archive inputs are unavailable."
 msgstr "原始归档输入不可用。"
 
@@ -3706,6 +3926,9 @@ msgstr "结果已记录到介质 {mediaName}。"
 
 msgid "The saved version record is removed. Archive copies and other versions are kept. A later Scan or Archive may establish this version again."
 msgstr "该已保存版本记录将被移除。归档副本和其他版本会保留。之后的扫描或归档可能会重新建立此版本。"
+
+msgid "The scratch directories of Media series are not configured or cannot be read. Writing a series needs both: set paths.data_shard_scratch and paths.parity_shard_scratch in config.yaml and restart the service."
+msgstr "介质序列的暂存目录未配置或无法读取。写入序列需要两者都可用：请在 config.yaml 中设置 paths.data_shard_scratch 和 paths.parity_shard_scratch，然后重启服务。"
 
 msgid "The selected files are invalid. Return to Files and select them again."
 msgstr "所选文件无效。请返回文件页面重新选择。"
@@ -3812,6 +4035,12 @@ msgstr "此项目已在归档列表中。"
 msgid "This item is already in the Restore list."
 msgstr "此项目已在恢复列表中。"
 
+msgid "This Job closes the Media series {name}."
+msgstr "此任务结束介质序列 {name}。"
+
+msgid "This Job closes the Media series {name}. Next is closing Media {number} of {total}, a new Media that holds up to {size} of parity shards."
+msgstr "此任务结束介质序列 {name}。接下来是第 {number} 个结束盘（共 {total} 个），须为新介质，最多存放 {size} 冗余分片。"
+
 msgid "This Job has no pending Media."
 msgstr "此任务没有待处理的介质。"
 
@@ -3833,8 +4062,29 @@ msgstr "此存储位置已不存在。"
 msgid "This Media carries data of a Media series that the Library does not record. The Scan covers only its files."
 msgstr "此介质带有资料库中没有记录的介质序列数据。扫描只处理其中的文件。"
 
+msgid "This Media is {kindName}, and the series has {kindNames}. All members share one shard size, so their capacities should match."
+msgstr "此介质是{kindName}，而序列中有{kindNames}。所有成员使用同一分片大小，因此容量应当一致。"
+
+msgid "This Media is a closing Media and holds only parity shards."
+msgstr "此介质是结束盘，只存放冗余分片。"
+
+msgid "This Media is marked lost and takes no more data."
+msgstr "此介质已标记为丢失，不能再写入数据。"
+
+msgid "This Media is not encrypted. It exposes data that the encrypted Tapes of this series protect."
+msgstr "此介质未加密，会暴露该序列中加密磁带所保护的数据。"
+
 msgid "This Media is not registered in the Library."
 msgstr "此介质尚未登记到资料库中。"
+
+msgid "This Media is registered in the Library. A closing Media must be new."
+msgstr "此介质已登记到资料库中。结束盘必须是新介质。"
+
+msgid "This Media is sealed and takes no more data."
+msgstr "此介质已封存，不能再写入数据。"
+
+msgid "This Media series has no members. Its record and its scratch files are removed."
+msgstr "此介质序列没有成员。其记录和暂存文件将被移除。"
 
 msgid "This observation alone does not guarantee that a file will fit. Actual early warning and write errors remain authoritative."
 msgstr "仅凭此观测不保证文件一定能写入。以实际的提前预警和写入错误为准。"
@@ -3872,6 +4122,18 @@ msgstr "此所选项目不可用。"
 msgid "This selection has no directory reference."
 msgstr "此选择没有目录引用。"
 
+msgid "This series has no members, so there is no parity to write."
+msgstr "该序列没有成员，因此没有可写入的冗余。"
+
+msgid "This series is already closed."
+msgstr "该序列已结束。"
+
+msgid "This series is being closed and accepts no more members."
+msgstr "该序列正在结束，不再接受新成员。"
+
+msgid "This series is closed and accepts no more Media."
+msgstr "该序列已结束，不再接受介质。"
+
 msgid "This version cannot currently be restored: no copies available."
 msgstr "此版本目前无法恢复：没有可用的副本。"
 
@@ -3907,6 +4169,9 @@ msgstr "总字节数"
 
 msgid "Total Files"
 msgstr "文件总数"
+
+msgid "Total Parity Shards"
+msgstr "冗余分片总数"
 
 msgctxt "Device field"
 msgid "Transport"
@@ -4086,6 +4351,9 @@ msgstr "查看预览任务"
 msgid "View results only"
 msgstr "仅查看结果"
 
+msgid "View series"
+msgstr "查看序列"
+
 msgid "Volume"
 msgstr "卷"
 
@@ -4100,6 +4368,10 @@ msgstr "请等待排序完成后再合并文件。"
 
 msgid "Wait for the current operation to finish before sorting."
 msgstr "请等待当前操作完成后再排序。"
+
+msgctxt "Job phase"
+msgid "Waiting for parity"
+msgstr "等待冗余计算"
 
 msgid "What one file reads or writes on a disk before another file's turn."
 msgstr "一个文件在一块磁盘上连续读写多少后，轮到下一个文件。"
@@ -4162,12 +4434,29 @@ msgstr "写入一个扩展属性；文件内容不变。"
 msgid "Writes an extended attribute; file content is unchanged. A Restore from a Tape or Disc leaves the Media unchanged."
 msgstr "写入一个扩展属性；文件内容不变。从磁带或光盘恢复不会改动介质。"
 
+msgid "Writes the remaining parity shards to at most {closingMedia} closing Media, each a new one. After the first, the series accepts no more members. The parity-shard scratch directory needs up to {space}."
+msgstr "将剩余的冗余分片写入最多 {closingMedia} 个结束盘，每个都须为新介质。写入第一个之后，该序列不再接受新成员。冗余分片暂存目录最多需要 {space}。"
+
+msgctxt "Scratch space"
+msgid "Writing"
+msgstr "写入成员"
+
+msgctxt "Job phase"
+msgid "Writing parity shards"
+msgstr "正在写入冗余分片"
+
 msgid "Written"
 msgstr "写入时间"
 
 msgctxt "Media bytes"
 msgid "Written"
 msgstr "已写入"
+
+msgid "Written Bytes"
+msgstr "已写入字节数"
+
+msgid "Written Parity Shards"
+msgstr "已写入冗余分片"
 
 msgid "YATM modules"
 msgstr "YATM 模块"

@@ -28,6 +28,7 @@ import {
   jobListPath,
   type LibraryLayout,
   libraryLayouts,
+  MediaSeriesType,
   MediaType,
   LocationsType,
   RestoreType,
@@ -46,6 +47,7 @@ const ArchiveBrowser = lazy(async () => ({ default: (await import("@/pages/archi
 const RestoreBrowser = lazy(async () => ({ default: (await import("@/pages/restore")).RestoreBrowser }));
 const ScanBrowser = lazy(async () => ({ default: (await import("@/pages/scan")).ScanBrowser }));
 const MediaBrowser = lazy(async () => ({ default: (await import("@/pages/media")).MediaBrowser }));
+const MediaSeriesBrowser = lazy(async () => ({ default: (await import("@/pages/media-series")).MediaSeriesBrowser }));
 const LocationsBrowser = lazy(async () => ({ default: (await import("@/pages/locations")).LocationsBrowser }));
 const JobsBrowser = lazy(async () => ({ default: (await import("@/pages/jobs")).JobsBrowser }));
 const GeneralSettingsBrowser = lazy(async () => ({ default: (await import("@/pages/settings-general")).GeneralSettingsBrowser }));
@@ -138,9 +140,10 @@ const ModuleNavigation = ({
 
     return (
       <PageNavigation label={t`Library views`}>
-        <PageTabs placement="module" value={page} onChange={openPage}>
-          <Tab label={t`Files`} value={FileBrowserType} />
-          <Tab label={t`Media`} value={MediaType} />
+        <PageTabs placement="module" value={location.pathname.startsWith("/" + MediaSeriesType) ? MediaSeriesType : page}>
+          <Tab component={Link} to={"/" + FileBrowserType} label={t`Files`} value={FileBrowserType} />
+          <Tab component={Link} to={"/" + MediaType} label={t`Media`} value={MediaType} />
+          <Tab component={Link} to={"/" + MediaSeriesType} label={t`Media series`} value={MediaSeriesType} />
         </PageTabs>
         {page === FileBrowserType && (
           <LibraryLayoutToggle className="library-layout-toggle" value={libraryLayout} exclusive onChange={changeLayout} aria-label={t`File browser layout`}>
@@ -263,6 +266,7 @@ const App = () => {
                   <Route path={RestoreType} element={<RestoreBrowser />} />
                   <Route path={ScanType} element={<ScanBrowser />} />
                   <Route path={MediaType} element={<MediaBrowser />} />
+                  <Route path={MediaSeriesType + "/*"} element={<MediaSeriesBrowser />} />
                   <Route path={LocationsType + "/*"} element={<LocationsBrowser />} />
                   <Route path={JobsType} element={<JobsBrowser />} />
                   <Route path={JobsType + "/:id"} element={<JobsBrowser />} />

@@ -323,6 +323,42 @@ describe("Job card phase rules", () => {
     expect(snapshot.stage!.remainingSeconds).toBe(30n);
   });
 
+  it.each([
+    { phase: JobPhase.WAITING_FOR_PARITY, label: "Waiting for parity" },
+    { phase: JobPhase.COMPUTING_PARITY, label: "Computing parity" },
+    { phase: JobPhase.WRITING_PARITY, label: "Writing parity shards" },
+  ])("reports the stage of $label apart from the Job's own counters", ({ phase, label }) => {
+    const value = job({ kind: JobKind.ARCHIVE, status: JobStatus.READY, phase });
+    const gib = 1n << 30n;
+    const snapshot = progress({
+      totalKnown: true,
+      copiedFileCount: 3n,
+      totalFileCount: 12n,
+      totalBytes: 2048n,
+      stage: stage({
+        phase,
+        unit: ProgressUnit.BYTES,
+        completed: 150n * gib,
+        total: 600n * gib,
+        estimateState: EstimateState.ESTIMATED,
+        remainingSeconds: 2700n,
+        ratePerSecond: Number(gib) / 4,
+      }),
+    });
+    expect(jobStatusLabel(value)).toBe(label);
+    expect(isJobRunning(value)).toBe(true);
+    const view = stageView(value, snapshot);
+    expect(view.activity).toBe("active");
+    expect(view.percentage).toBe(25);
+    const rows = counterRows(view, snapshot);
+    const row = (name: string) => rows.find((entry) => entry.name === name)?.value;
+    expect(row("Stage Remaining")).toBe("About 45:00");
+    expect(row("Stage Bytes")).toBe("150 GB of 600 GB");
+    expect(row("Current Speed")).toBe("256 MB/s");
+    expect(row("Copied Files")).toBe(3);
+    expect(row("Total Files")).toBe(12);
+  });
+
   it("counts generated previews without reporting the bytes of their source", () => {
     // A live Preview stage reports decoder items. The byte counter beside a copy stage's items
     // describes the content it moved; here it would describe the source of the previews, so the

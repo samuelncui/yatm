@@ -212,6 +212,9 @@ const fixture = async (page: Page) => {
           ),
         );
       }
+      // The write dialog reads whether its Job closes a Media series; this one archives files.
+      case "yatm.v1.ArchiveJobService/GetCreation":
+        return fulfill(route, new Uint8Array());
       case "yatm.v1.ArchiveJobService/GetProgress":
         return fulfill(
           route,

@@ -27,7 +27,8 @@ import {
   MediaKind,
 } from "@/entity";
 
-const { deviceList, mediaInspect, mediaList, writeMedia, settingsGet, deviceInspect } = vi.hoisted(() => ({
+const { deviceList, mediaInspect, mediaList, writeMedia, settingsGet, deviceInspect, getProgress } = vi.hoisted(() => ({
+  getProgress: vi.fn(),
   deviceList: vi.fn(),
   settingsGet: vi.fn(),
   deviceInspect: vi.fn(),
@@ -40,7 +41,7 @@ vi.mock("@/api", async (importOriginal) => ({
   volumeSpaceLabel: (await importOriginal<typeof import("@/api")>()).volumeSpaceLabel,
   mediaCli: { listDevices: deviceList, inspect: mediaInspect, list: mediaList, inspectDevice: deviceInspect },
   settingsCli: { get: settingsGet },
-  archiveJobCli: { writeMedia },
+  archiveJobCli: { writeMedia, getProgress },
 }));
 
 vi.mock("react-router", () => ({
@@ -110,6 +111,8 @@ beforeEach(() => {
   mediaInspect.mockReset();
   mediaList.mockReset();
   writeMedia.mockReset();
+  // These Jobs archive files and have no default Media series.
+  getProgress.mockReset().mockReturnValue(call({}));
   deviceList.mockReturnValue(call({ scriptGroups: [], devices: [{ device: "/dev/nst0", busy: false, detail: "", kind: 1 }] }));
   mediaList.mockReturnValue(call({ media: [] }));
   writeMedia.mockReturnValue(call({}));

@@ -9,8 +9,10 @@ import { Media, MediaAccess, MediaKind, Position, PositionHealth, PreviewAvailab
 import { formatFilesize } from "@/tools";
 import { MediaInspector } from "./media-inspector";
 import { tapeProfile } from "@/test/media-profile";
+import { seriesMember, seriesReply } from "@/test/media-series";
 
-const { copies, mediaList, listPositions, resolveDifferences, preview } = vi.hoisted(() => ({
+const { copies, mediaList, listPositions, resolveDifferences, preview, inspectSeries } = vi.hoisted(() => ({
+  inspectSeries: vi.fn(),
   copies: vi.fn(),
   mediaList: vi.fn(),
   listPositions: vi.fn(),
@@ -20,7 +22,7 @@ const { copies, mediaList, listPositions, resolveDifferences, preview } = vi.hoi
 vi.mock("@/api", async (original) => ({
   ...(await original<typeof import("@/api")>()),
   filesCli: { listCopies: copies },
-  mediaCli: { list: mediaList, listPositions, resolveDifferences },
+  mediaCli: { list: mediaList, listPositions, resolveDifferences, inspectSeries },
   previewCli: { get: preview },
 }));
 const call = (value: unknown) => ({ response: Promise.resolve(value) });
@@ -127,6 +129,40 @@ it("details the selected Media", () => {
   // A Media has no content of its own, so nothing asks for a Preview or copies.
   expect(preview).not.toHaveBeenCalled();
   expect(copies).not.toHaveBeenCalled();
+});
+
+it("details a member's Media series and links to it", async () => {
+  inspectSeries.mockReturnValue(call(seriesReply()));
+  const member = seriesMember(2, { closing: true, lost: true }).media!;
+  const page = render(<MediaInspector selection={{ ...mediaRow, id: "12", name: member.name, media: member }} />, { wrapper: MemoryRouter });
+  const section = screen.getByRole("region", { name: "Media series" });
+  expect(await within(section).findByRole("link", { name: "Photos 2026" })).toHaveAttribute("href", "/media/series/5");
+  expect(fact("Series number")).toHaveTextContent("2");
+  expect(fact("State")).toHaveTextContent("Sealed · Closing Media · Lost");
+  expect(fact("Parity on Media")).toHaveTextContent("1/2");
+  expect(fact("Damaged, missing or unreadable parity shards")).toHaveTextContent("0");
+  page.unmount();
+  // A shard that a Media Scan found damaged shows on the Media that holds it.
+  inspectSeries.mockReturnValue(call(seriesReply({ members: [seriesMember(2, {}, 2, 1)] })));
+  const holder = render(<MediaInspector selection={{ ...mediaRow, id: "12", name: member.name, media: member }} />, { wrapper: MemoryRouter });
+  await waitFor(() => expect(fact("Damaged, missing or unreadable parity shards")).toHaveTextContent("1"));
+  holder.unmount();
+  // A Media outside a series reads none.
+  inspectSeries.mockClear();
+  render(<MediaInspector selection={mediaRow} />, { wrapper: MemoryRouter });
+  expect(screen.queryByRole("region", { name: "Media series" })).not.toBeInTheDocument();
+  expect(inspectSeries).not.toHaveBeenCalled();
+});
+
+it("keeps a member's own facts while its series cannot be read", async () => {
+  inspectSeries.mockImplementationOnce(() => ({ response: Promise.reject(new Error("Series offline")) })).mockReturnValue(call(seriesReply()));
+  const member = seriesMember(1).media!;
+  render(<MediaInspector selection={{ ...mediaRow, id: "11", name: member.name, media: member }} />, { wrapper: MemoryRouter });
+  expect(await screen.findByText("Series offline")).toBeInTheDocument();
+  expect(fact("Series number")).toHaveTextContent("1");
+  expect(fact("Parity on Media")).toHaveTextContent("—");
+  await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(fact("Parity on Media")).toHaveTextContent("2/2"));
 });
 
 it("warns about a copy normal Restore will not use", () => {

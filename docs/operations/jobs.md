@@ -60,8 +60,10 @@ They must exist, may be one directory, as here, or two on separate disks, and ne
 archived data unencrypted. Choose places outside the installation directory, because a backup or an upgrade
 copies all of that.
 
-A new Media of any kind (FORMAT) joins the series that `--series` names, as the commands below show, and is an
-ordinary Media without it. The capacity a series is created with should be that of the Media you will use. Then:
+In **Choose archive storage**, a new Media of any kind (FORMAT) has a **Media series** field. It starts
+with the series of the Media this Job wrote last, or with the open series written most recently; clear
+it to write an ordinary Media, or use **Create…** for a new series, whose estimated capacity should be
+that of the Media you will use. Then:
 
 - Starting a member seals the one before it, which takes no more data after that. To fill a Tape or
   Volume member first, choose APPEND for it instead; a series needs no choice there. A Disc is closed
@@ -83,7 +85,9 @@ and the next Media follows it. If the Media turns up again, run a Media Scan of 
 and what the Scan reads well can be used again. Removing every member at once cannot be undone: it also
 deletes the series' scratch files, which the newest members depend on, and a later Media Scan records each
 Media outside any series. Keep the scratch directories until the series is closed; the newest members are
-protected only by what is in them.
+protected only by what is in them. The series' page and the Media page show how many parity shards on a
+member are damaged, missing or unreadable, as a Media Scan found or because the member is lost. **Parity on
+Media** counts the damaged ones like the others, but none on a lost member.
 
     yatm-cli media series create --name Yearly --capacity-bytes 1500000000000
     yatm-cli archive write tape format JOB_ID --device /dev/nst0 --barcode ABC123 \
@@ -106,9 +110,10 @@ by them.
 ### Close a Series
 
 Closing writes the parity that no member carries yet to m more Media, two for 4+2, protects the last
-members with it and frees the scratch directories. It is optional. Create an
-Archive with `--close-series`; it takes no files. Then choose a new Media for it, of any kind, once for
-each closing Media. The Job computes what is missing first, shown as **Computing parity**.
+members with it and frees the scratch directories. It is optional. Choose **Close a Media series…** in
+the Archive list, or **Close the series…** on the series' page, and prepare the Job; it takes no files.
+Then choose a new Media for it, of any kind, once for each closing Media. The Job computes what is
+missing first, shown as **Computing parity**.
 
 Until the first closing Media is started you can still add members. Starting it computes the parity of
 the last members without further data, and the series then accepts no more data, even when that write is

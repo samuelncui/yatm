@@ -41,6 +41,7 @@ import { errorMessage, runUIAction } from "@/tools";
 import { libraryDirectoryReference } from "@/components/files-browser";
 
 import { useSelections } from "@/state/react";
+import { CloseSeriesFields, useCloseSeries } from "./close-series-fields";
 import { SelectionJobRecreate, type SelectionCreation } from "./selection-job-recreate";
 import { parseTargetMediaCount } from "./archive-preferences";
 import { useLatestCreation } from "./latest-creation";
@@ -53,13 +54,15 @@ const RestoreTimePicker = lazy(() => import("@/components/restore-time-picker"))
 
 export const SelectionJobPage = ({ kind }: { kind: SelectionKind }) => {
   const route = useLocation();
-  const id = new URLSearchParams(route.search).get("recreate");
+  const params = new URLSearchParams(route.search);
+  const id = params.get("recreate");
+  const closing = params.get("close_series") ?? "";
   return id !== null ? (
     <SelectionJobRecreate key={route.key} kind={kind} id={id}>
       {(initial) => <SelectionJobForm kind={kind} initial={initial} />}
     </SelectionJobRecreate>
   ) : (
-    <NewSelectionJob key={kind} kind={kind} />
+    <NewSelectionJob key={`${kind}:${closing}`} kind={kind} />
   );
 };
 
@@ -88,13 +91,19 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
   const navigate = useNavigate();
   const location = useLocation();
   const [params] = useSearchParams();
+  // An Archive can close a Media series instead of archiving the selection: the series page and Recreate open it that way.
+  const closeParam = params.get("close_series") ?? "";
+  const closeInitial =
+    initial?.kind === "archive" ? initial.request.spec?.closeSeriesId : kind === "archive" && /^[1-9]\d*$/.test(closeParam) ? BigInt(closeParam) : undefined;
+  const closeSeries = useCloseSeries(closeInitial);
+  const [closing, setClosing] = useState(closeInitial !== undefined);
   const { entries, revision, setEntries, versionPolicy, setVersionPolicy, merge, submitted } = useSelections(kind);
   const consentKey = JSON.stringify([entries.map((entry) => entry.key), versionPolicy, revision]);
   const [skipConsent, setSkipConsent] = useState(initial?.kind === "restore" && initial.request.spec?.skipUnmatchedVersions ? consentKey : "");
   const cutoff = restoreCutoff(versionPolicy);
   const validPolicy = kind !== "restore" || versionPolicy.mode === "latest" || cutoff !== undefined;
   const [busy, setBusy] = useState(false);
-  const [configuring, setConfiguring] = useState(false);
+  const [configuring, setConfiguring] = useState(closeInitial !== undefined);
   const creationTitleID = useId();
   const submitting = useRef(false);
   const [error, setError] = useState("");
@@ -103,7 +112,7 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
     initial?.kind === "archive" ? initial.request.previewPolicy : lastArchive?.previewPolicy || PreviewPolicy.NONE,
   );
   const validPreview = [PreviewPolicy.NONE, PreviewPolicy.MISSING_ONLY, PreviewPolicy.REGENERATE_ALL].includes(previewPolicy);
-  const generation = usePreviewGeneration(kind === "archive" && configuring);
+  const generation = usePreviewGeneration(kind === "archive" && configuring && !closing);
   const [force, setForce] = useState(initial?.kind === "archive" ? initial.request.forceRehash : !!lastArchive?.forceRehash);
   const [writeSignatureCache, setWriteSignatureCache] = useState(
     (initial?.kind === "archive" ? initial.request.spec : lastArchive?.spec)?.writeSignatureCache ?? true,
@@ -233,14 +242,17 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
     setError("");
     try {
       const selections = entries.flatMap((entry) => (entry.selection ? [entry.selection] : []));
+      const archiveRequest = closing
+        ? { priority, spec: ArchiveJobSpec.create({ closeSeriesId: closeSeries.seriesID }), previewPolicy: PreviewPolicy.NONE, forceRehash: false }
+        : {
+            priority,
+            spec: ArchiveJobSpec.create({ selections, writeSignatureCache, targetMediaCount }),
+            previewPolicy,
+            forceRehash: previewPolicy !== PreviewPolicy.NONE && force,
+          };
       const reply =
         kind === "archive"
-          ? await archiveJobCli.create({
-              priority,
-              spec: ArchiveJobSpec.create({ selections, writeSignatureCache, targetMediaCount }),
-              previewPolicy,
-              forceRehash: previewPolicy !== PreviewPolicy.NONE && force,
-            }).response
+          ? await archiveJobCli.create(archiveRequest).response
           : await restoreJobCli.create({
               priority,
               spec: RestoreJobSpec.create({
@@ -255,7 +267,8 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
               }),
             }).response;
       if (!reply.job) throw new Error(t`Job was not returned. Check Jobs before retrying.`);
-      submitted(revision);
+      // Closing a series uses no file, so the selection stays for the next Archive.
+      if (!closing) submitted(revision);
       navigate(`/jobs/${reply.job.id}`);
     } catch (error) {
       setError(errorMessage(error, t`Could not create job`));
@@ -264,14 +277,19 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
       submitting.current = false;
     }
   };
-  const canCreate =
+  const selectionReady =
     validPolicy &&
     validTarget &&
     entries.length > 0 &&
     (kind !== "archive" || (validPreview && (previewPolicy === PreviewPolicy.NONE || generation.available))) &&
     !unavailable &&
-    !busy &&
     (kind !== "restore" || !!destinationID);
+  const canCreate = !busy && (closing ? closeSeries.seriesID !== undefined : selectionReady);
+  const configure = (closeOne: boolean) => {
+    setClosing(closeOne);
+    setError("");
+    setConfiguring(true);
+  };
   const canAdd = (file: FileData | null) => canAddFileToSelection(kind, file);
   return (
     <Box className="browser-box selection-job-page">
@@ -315,9 +333,14 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
             onChooseVersion={(entry, version) => setChoosing({ ...entry, resolvedVersion: version })}
             footer={
               <div className="selection-submit">
-                <Button variant="contained" disabled={busy || !entries.length} onClick={() => setConfiguring(true)}>
+                <Button variant="contained" disabled={busy || !entries.length} onClick={() => configure(false)}>
                   {kindLabel(kind)}…
                 </Button>
+                {kind === "archive" && (
+                  <Button disabled={busy} onClick={() => configure(true)}>
+                    {t`Close a Media series…`}
+                  </Button>
+                )}
               </div>
             }
           />
@@ -333,10 +356,12 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
           if (!submitting.current) setConfiguring(false);
         }}
       >
-        <DialogTitle id={creationTitleID}>{kindLabel(kind)}</DialogTitle>
+        <DialogTitle id={creationTitleID}>{closing ? t`Close a Media series` : kindLabel(kind)}</DialogTitle>
         <DialogContent dividers>
           <Stack spacing={2}>
-            {kind === "restore" ? (
+            {closing ? (
+              <CloseSeriesFields close={closeSeries} disabled={busy} />
+            ) : kind === "restore" ? (
               <>
                 <TextField
                   select
@@ -459,7 +484,7 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
               </Stack>
             )}
             {error && <Feedback severity="error">{error}</Feedback>}
-            {unavailable && (
+            {unavailable && !closing && (
               <Feedback severity="error">{t`Some selected entries are unavailable. Remove them or select them again before preparing.`}</Feedback>
             )}
           </Stack>

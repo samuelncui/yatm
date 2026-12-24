@@ -16,11 +16,13 @@ import {
   FileVersion,
   Location,
   MediaKind,
+  type MediaSeries,
   PreviewPolicy,
   ScanResultPolicy,
   ScanSignaturePolicy,
   type FileOperationRef,
 } from "@/entity";
+import { seriesReply } from "@/test/media-series";
 import { createAppStore } from "@/state/store";
 import { addSelectionEntries, restorePolicyCodec, restorePolicyKey, selectionActions, type SelectionEntry } from "@/state/selections";
 import { minUnixNs, maxUnixNs } from "@/tools/time";
@@ -44,6 +46,7 @@ const mocks = vi.hoisted(() => ({
   location: vi.fn(),
   media: vi.fn(),
   devices: vi.fn(),
+  series: vi.fn(),
 }));
 vi.mock("@/api", () => ({
   archiveJobCli: { getCreation: mocks.archiveRead, create: mocks.archiveCreate, estimate: mocks.archiveEstimate },
@@ -51,7 +54,7 @@ vi.mock("@/api", () => ({
   scanJobCli: { getCreation: mocks.scanRead, create: mocks.scanCreate },
   filesCli: { get: mocks.get, getVersion: mocks.version },
   locationCli: { get: mocks.location },
-  mediaCli: { list: mocks.media, listDevices: mocks.devices },
+  mediaCli: { list: mocks.media, listDevices: mocks.devices, inspectSeries: mocks.series },
 }));
 vi.mock("@/components/use-file-browser", () => ({
   useFileBrowser: () => ({ refresh: async () => {}, scope: FileScope.ALL, files: [], selector: null, browserProps: { onFileAction: vi.fn() } }),
@@ -89,7 +92,11 @@ vi.mock("./restore-time-picker", () => ({
     <input aria-label="Restore time" value={value} onChange={(event) => onChange(event.target.value)} />
   ),
 }));
-vi.mock("./catalog-search-select", () => ({ LocationSearchSelect: () => null, MediaSearchSelect: () => null }));
+vi.mock("./catalog-search-select", () => ({
+  LocationSearchSelect: () => null,
+  MediaSearchSelect: () => null,
+  SeriesSearchSelect: ({ value }: { value: MediaSeries | null }) => <output aria-label="Media series">{value?.name}</output>,
+}));
 vi.mock("./scan-selection-dialog", () => ({ ScanSelectionDialog: () => null }));
 
 const call = (value: unknown) => ({ response: Promise.resolve(value) });
@@ -212,6 +219,23 @@ it.each([1700000000789123456n, -1n, 0n, minUnixNs, maxUnixNs])(
     expect(mocks.restoreCreate).toHaveBeenCalledExactlyOnceWith(request);
   },
 );
+
+it("recreates a Job that closes a Media series without touching the unsent selections", async () => {
+  mocks.archiveRead.mockReturnValue(call({ request: CreateArchiveJobRequest.create({ priority: 3n, spec: { closeSeriesId: 5n } }), unavailableReason: "" }));
+  mocks.series.mockReturnValue(call(seriesReply()));
+  const store = createAppStore();
+  addSelectionEntries(store, "archive", [{ key: "old", name: "Old", path: "Old", selection: selection(3n) }]);
+  show("/archive?recreate=1", store);
+  // It opens on the series, without asking to replace the selections it does not use.
+  expect(await screen.findByRole("dialog", { name: "Close a Media series" })).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("status", { name: "Media series" })).toHaveTextContent("Photos 2026"));
+  await userEvent.click(screen.getByRole("button", { name: "Prepare archive" }));
+  await screen.findByText("Jobs");
+  expect(mocks.archiveCreate).toHaveBeenCalledExactlyOnceWith(
+    CreateArchiveJobRequest.create({ priority: 3n, spec: { closeSeriesId: 5n }, previewPolicy: PreviewPolicy.NONE }),
+  );
+  expect(store.getState().selections.archive.entries).toHaveLength(1);
+});
 
 it("keeps unavailable roots and explicit version IDs visible and blocks creation until removed", async () => {
   mocks.restoreRead.mockReturnValue(

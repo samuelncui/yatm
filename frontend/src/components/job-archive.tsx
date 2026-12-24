@@ -3,7 +3,7 @@ import { Fragment, useCallback, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 
 import { archiveJobCli } from "@/api";
-import { ArchiveItem, GetArchiveJobProgressResponse, Job, JobStatus } from "@/entity";
+import { ArchiveItem, GetArchiveJobProgressResponse, Job, JobStatus, type ArchiveParityShard } from "@/entity";
 import { WriteMediaDialog } from "@/components/archive-media-dialog";
 import { Feedback } from "@/components/feedback";
 import { CancelJobButton, JobProgressCard, isJobRunning } from "@/components/job-progress";
@@ -26,6 +26,7 @@ export const ArchiveCard = ({ job }: { job: Job }) => {
     <JobProgressCard
       job={job}
       progress={progress}
+      items={archive.closeSeriesId === undefined ? "files" : "parity-shards"}
       onVisibilityChange={setVisible}
       extras={
         <>
@@ -62,8 +63,29 @@ export const archiveExtras = (reply: GetArchiveJobProgressResponse): ReactNode =
 const archiveResultView = (): JobItemView => ({
   emptyLabel: t`No archive results yet.`,
   listing: "archive-files",
+  // A parity shard has no path, so the pages after its row continue by offset.
   cursorOf: (item: ArchiveItem) => item.file?.targetPath ?? "",
-  render: (item: ArchiveItem) => (
-    <FileRow src={{ path: item.file?.mediaPath || item.file?.targetPath || t`Unknown file`, size: item.sizeBytes, status: item.status }} />
-  ),
+  render: (item: ArchiveItem) =>
+    item.parityShard ? (
+      <ParityShardRow item={item} shard={item.parityShard} />
+    ) : (
+      <FileRow src={{ path: item.file?.mediaPath || item.file?.targetPath || t`Unknown file`, size: item.sizeBytes, status: item.status }} />
+    ),
 });
+
+/** One parity shard that a Job closing a Media series writes. */
+const ParityShardRow = ({ item, shard }: { item: ArchiveItem; shard: ArchiveParityShard }) => {
+  const group = String(shard.group);
+  const index = String(shard.index);
+  const closingMedia = String(shard.closingMedia);
+  return (
+    <FileRow
+      src={{
+        path: t`Parity group ${group} · parity shard ${index}`,
+        size: item.sizeBytes,
+        status: item.status,
+        resultMessage: t`closing Media ${closingMedia}`,
+      }}
+    />
+  );
+};

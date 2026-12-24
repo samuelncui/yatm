@@ -11,11 +11,14 @@ import { accessLabel, isArchivePosition, mediaCli, isMediaFile, type MediaFileDa
 import { mediaKindLabel } from "@/media-kind";
 import { formatFilesize } from "@/tools";
 import { DetailSurface } from "./detail-surface";
+import { Feedback } from "./feedback";
+import { memberStates, parityOnMedia, unhealthyParityShards, useSeries } from "./media-series";
 import { ResolveDifferencesDialog, pendingHealth } from "./resolve-differences-dialog";
 
 /**
  * The Media page's panel: it details whichever row the browser selected - a Media, or one Position
- * on it - from facts the row already carries; selecting a Volume only probes for pending differences. A Position also shows
+ * on it - from facts the row already carries; selecting a Volume only probes for pending differences, and a Media series
+ * member reads its series once for the series' name and its own parity on Media. A Position also shows
  * the Archived copies of its content and, when it records a Signature, that content's Preview.
  */
 export const MediaInspector = ({
@@ -137,6 +140,7 @@ const MediaContent = ({ media, onResolved }: { media: Media; onResolved?: () => 
           </p>
         )}
       </section>
+      {media.seriesId > 0n && <SeriesContent media={media} />}
       {pending && (
         <section className="file-detail-facts-section">
           <Button size="small" onClick={() => setResolving(true)}>
@@ -175,6 +179,35 @@ const MediaContent = ({ media, onResolved }: { media: Media; onResolved?: () => 
         </dl>
       </details>
     </div>
+  );
+};
+
+/** A member's place in its Media series. */
+const SeriesContent = ({ media }: { media: Media }) => {
+  const { reply, loading, error, refresh } = useSeries(media.seriesId);
+  const member = reply?.members.find((value) => value.media?.id === media.id);
+  return (
+    <section className="file-detail-facts-section" aria-label={t`Media series`}>
+      <dl className="file-detail-summary">
+        <dt>{t`Media series`}</dt>
+        <dd>
+          <Link to={`/media/series/${media.seriesId}`}>{reply?.series?.name ?? t`View series`}</Link>
+        </dd>
+        <dt>{t`Series number`}</dt>
+        <dd>{String(media.seriesNumber)}</dd>
+        <dt>{t`State`}</dt>
+        <dd>{memberStates(media).join(" · ")}</dd>
+        <dt>{t`Parity on Media`}</dt>
+        <dd>{loading && !reply ? t`Loading…` : parityOnMedia(member, reply?.series?.m)}</dd>
+        <dt>{t`Damaged, missing or unreadable parity shards`}</dt>
+        <dd>{loading && !reply ? t`Loading…` : unhealthyParityShards(member)}</dd>
+      </dl>
+      {error && (
+        <Feedback severity="error" action={<Button onClick={refresh}>{t`Retry`}</Button>}>
+          {error}
+        </Feedback>
+      )}
+    </section>
   );
 };
 

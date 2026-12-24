@@ -5,11 +5,11 @@ import { createAppStore } from "@/state/store";
 import { loadLocations, saveLocation } from "@/state/locations";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Location, Media, MediaKind } from "@/entity";
+import { Location, Media, MediaKind, MediaSeries } from "@/entity";
 
-const { mediaList, locations } = vi.hoisted(() => ({ mediaList: vi.fn(), locations: vi.fn() }));
-vi.mock("@/api", () => ({ mediaCli: { list: mediaList }, locationCli: { list: locations } }));
-import { LocationSearchSelect, MediaSearchSelect } from "./catalog-search-select";
+const { mediaList, listSeries, locations } = vi.hoisted(() => ({ mediaList: vi.fn(), listSeries: vi.fn(), locations: vi.fn() }));
+vi.mock("@/api", () => ({ mediaCli: { list: mediaList, listSeries }, locationCli: { list: locations } }));
+import { LocationSearchSelect, MediaSearchSelect, SeriesSearchSelect } from "./catalog-search-select";
 
 const media = (id: number, name = `Archive ${id}`) => Media.create({ id: BigInt(id), name, identity: `VOLUME-${id}`, kind: MediaKind.VOLUME });
 const call = (value: unknown) => ({ response: Promise.resolve(value) });
@@ -43,6 +43,30 @@ beforeEach(() => {
   vi.resetAllMocks();
   mediaList.mockReturnValue(call({ media: [media(1)], hasMore: false }));
   locations.mockReturnValue(call({ locations: [], hasMore: false }));
+});
+
+describe("Media series selection", () => {
+  const series = (id: number) => MediaSeries.create({ id: BigInt(id), name: `Series ${id}`, k: 4, m: 2, shardSizeBytes: 1n << 30n });
+
+  it("asks for open series and pages them by ID", async () => {
+    listSeries.mockReturnValueOnce(call({ series: Array.from({ length: 30 }, (_, index) => series(70 - index)), hasMore: true }));
+    listSeries.mockReturnValue(call({ series: [series(39)], hasMore: false }));
+    render(<SeriesSearchSelect optional value={null} onChange={() => {}} />);
+    await userEvent.type(screen.getByRole("combobox", { name: "Media series" }), " ser ");
+    expect(await screen.findByRole("option", { name: "Series 70 4+2 · shard size 1 GB" })).toBeInTheDocument();
+    expect(listSeries.mock.calls.map(([request]) => request)).toEqual([{ query: "ser", limit: 30n, beforeId: undefined, openOnly: true }]);
+    await userEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByRole("option", { name: /^Series 39/ })).toBeInTheDocument();
+    expect(listSeries).toHaveBeenLastCalledWith({ query: "ser", limit: 30n, beforeId: 41n, openOnly: true }, { abort: expect.any(AbortSignal) });
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+  });
+
+  it("states that no open series matches", async () => {
+    listSeries.mockReturnValue(call({ series: [], hasMore: false }));
+    render(<SeriesSearchSelect optional value={null} onChange={() => {}} />);
+    await userEvent.click(screen.getByRole("combobox", { name: "Media series" }));
+    expect(await screen.findByText("No open Media series")).toBeInTheDocument();
+  });
 });
 
 describe("Catalog selection", () => {

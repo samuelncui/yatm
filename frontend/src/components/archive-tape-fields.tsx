@@ -1,4 +1,5 @@
 import { t } from "@lingui/core/macro";
+import type { ReactNode } from "react";
 import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
 import MenuItem from "@mui/material/MenuItem";
@@ -9,6 +10,7 @@ import { ArchiveCompressionSection } from "@/components/compression-options";
 import { Feedback } from "@/components/feedback";
 import { MediaInspectResult } from "@/components/media-inspect";
 import { tapeEncryption } from "@/components/media-inspector";
+import { closingMediaRegistered } from "@/components/media-series";
 import { SettingsSection } from "@/components/settings-page";
 import { DeviceInspectionResult, TapeDeviceChoice } from "@/components/tape-device-choice";
 import { isWritableTapeFormat, ltfsUnsupported, ltfsUnsupportedReason, tapeFormatOf, tapeProfileOf, tapeTarOf } from "@/components/tape-format";
@@ -17,7 +19,7 @@ import { TarFormatFields } from "@/components/tar-format";
 import type { ArchiveTape } from "@/components/use-archive-tape";
 
 /** The Tape choice of the Archive Media dialog; `useArchiveTape` owns its state and checks. */
-export const ArchiveTapeFields = ({ tape, submitting }: { tape: ArchiveTape; submitting: boolean }) => {
+export const ArchiveTapeFields = ({ tape, submitting, seriesFields }: { tape: ArchiveTape; submitting: boolean; seriesFields: ReactNode }) => {
   const { form, tar, inspection } = tape;
   // A drive known to lack an LTO-5 or later density offers only Tar.
   const noLtfs = ltfsUnsupported(tape.deviceReport);
@@ -64,7 +66,7 @@ export const ArchiveTapeFields = ({ tape, submitting }: { tape: ArchiveTape; sub
                 {t`Select Tape action`}
               </MenuItem>
               <MenuItem value={ArchiveWriteMode.FORMAT}>{t({ message: "FORMAT", context: "Tape action" })}</MenuItem>
-              <MenuItem value={ArchiveWriteMode.APPEND}>{t({ message: "APPEND", context: "Tape action" })}</MenuItem>
+              {!tape.formatOnly && <MenuItem value={ArchiveWriteMode.APPEND}>{t({ message: "APPEND", context: "Tape action" })}</MenuItem>}
             </TextField>
           )}
           <TapeBarcodeFields tape={tape} submitting={submitting} />
@@ -75,6 +77,7 @@ export const ArchiveTapeFields = ({ tape, submitting }: { tape: ArchiveTape; sub
           {tar && tape.writeDetail && <Feedback severity="warning">{tape.writeDetail}</Feedback>}
           <TapeProfileNotes tape={tape} />
           {tape.formatMode && <FormatFields tape={tape} submitting={submitting} />}
+          {seriesFields}
           <ArchiveCompressionSection value={form.compression} disabled={submitting} onChange={tape.changeCompression} />
           {tar && tape.deviceReport && (
             <SettingsSection title={t`Device details`} collapsible>
@@ -143,7 +146,8 @@ const FormatFields = ({ tape, submitting }: { tape: ArchiveTape; submitting: boo
   const recordSize = effectiveOptions.recordBytes === undefined ? t`size unresolved` : t`${recordBytes} bytes`;
   return (
     <>
-      {!tape.tar && tape.existing && (
+      {tape.formatOnly && tape.existing && <Feedback severity="error">{closingMediaRegistered()}</Feedback>}
+      {!tape.formatOnly && !tape.tar && tape.existing && (
         <Feedback severity="error">{t`This barcode is registered. Choose APPEND, or delete its Media metadata explicitly before FORMAT.`}</Feedback>
       )}
       <Alert severity="warning">{t`FORMAT erases the Tape. Confirm its barcode before starting.`}</Alert>

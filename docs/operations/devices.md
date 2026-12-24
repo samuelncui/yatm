@@ -467,8 +467,9 @@ carries the concrete choice. In the web interface's
 change applies to that burn only; the CLI sends the device's setting unless it takes `--read-back` or `--no-read-back`. A disc that is
 not blank stops before anything is copied.
 
-A new Disc can join a [Media series](jobs.md#media-series): `--series SERIES_ID`. Its files
-are then packed into `.yatm/` on the disc instead of lying there as ordinary files.
+A new Disc can join a [Media series](jobs.md#media-series): `--series SERIES_ID`, or the dialog's
+**Media series** field. Its files are then packed into `.yatm/` on the disc instead of lying there as
+ordinary files.
 
 Compression is a choice of each burn, off with the built-in values unless it is changed: the dialog
 has the same **Compression** group as a Volume, and the CLI the `--compression`, `--compression-algorithm`,

@@ -137,11 +137,16 @@ export const SelectionJobRecreate = ({ kind, id, children }: { kind: SelectionKi
   const [startingRevision] = useState(() => store.getState().selections[kind].revision);
   return (
     <JobCreationLoader id={id} load={kind === "archive" ? loadArchive : loadRestore} cancelTo={`/${kind}`}>
-      {(creation) => (
-        <ApplyCreation creation={creation} startingRevision={startingRevision}>
-          {children}
-        </ApplyCreation>
-      )}
+      {(creation) =>
+        // A Job that closes a Media series has no selections, so the unsent ones stay.
+        creation.kind === "archive" && creation.request.spec?.closeSeriesId !== undefined ? (
+          children(creation)
+        ) : (
+          <ApplyCreation creation={creation} startingRevision={startingRevision}>
+            {children}
+          </ApplyCreation>
+        )
+      }
     </JobCreationLoader>
   );
 };

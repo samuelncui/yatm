@@ -20,7 +20,7 @@ msgid "{0} items/s"
 msgstr "{0} items/s"
 
 #. placeholder {0}: formatFilesize(progress.averageSpeedBytesPerSecond)
-#. placeholder {0}: formatFilesize(progress.speedBytesPerSecond)
+#. placeholder {0}: formatFilesize(speed)
 msgid "{0}/s"
 msgstr "{0}/s"
 
@@ -109,6 +109,9 @@ msgstr "{label}: {message}"
 msgid "{label}: {value}"
 msgstr "{label}: {value}"
 
+msgid "{lost, plural, one {# selected Media belongs to a Media series whose other members stay. It is kept and marked lost, together with its copies and parity shards.} other {# selected Media belong to a Media series whose other members stay. They are kept and marked lost, together with their copies and parity shards.}}"
+msgstr "{lost, plural, one {# selected Media belongs to a Media series whose other members stay. It is kept and marked lost, together with its copies and parity shards.} other {# selected Media belong to a Media series whose other members stay. They are kept and marked lost, together with their copies and parity shards.}}"
+
 msgid "{mediaName} · {mediaKind}"
 msgstr "{mediaName} · {mediaKind}"
 
@@ -123,6 +126,9 @@ msgstr "{megabytes} MB"
 
 msgid "{name} · index {index} · key {keyBytes} bytes"
 msgstr "{name} · index {index} · key {keyBytes} bytes"
+
+msgid "{name} (series number {number}) is not sealed. This write seals it, and it takes no more writes."
+msgstr "{name} (series number {number}) is not sealed. This write seals it, and it takes no more writes."
 
 msgctxt "file browser"
 msgid "{name} actions"
@@ -197,14 +203,23 @@ msgstr "{selectedCount, plural, one {# item will move to Library Trash.} other {
 msgid "{selectedCount} selected files"
 msgstr "{selectedCount} selected files"
 
+msgid "{shards} · shard size {size}"
+msgstr "{shards} · shard size {size}"
+
 msgid "{space} available"
 msgstr "{space} available"
+
+msgid "{stageDone} of {stageTotal}"
+msgstr "{stageDone} of {stageTotal}"
 
 msgid "{targetReached} skipped: target Media count reached"
 msgstr "{targetReached} skipped: target Media count reached"
 
 msgid "{title} details"
 msgstr "{title} details"
+
+msgid "{unhealthy, plural, one {# damaged, missing or unreadable parity shard} other {# damaged, missing or unreadable parity shards}}"
+msgstr "{unhealthy, plural, one {# damaged, missing or unreadable parity shard} other {# damaged, missing or unreadable parity shards}}"
 
 msgid "{unlinked} not linked"
 msgstr "{unlinked} not linked"
@@ -263,6 +278,9 @@ msgstr "A file operation is already in progress for this group."
 msgid "A Hard disk that is a member of a storage pool, a RAID or LVM, or that holds LUKS data is refused, and so is one whose filesystem is registered in the Library."
 msgstr "A Hard disk that is a member of a storage pool, a RAID or LVM, or that holds LUKS data is refused, and so is one whose filesystem is registered in the Library."
 
+msgid "A Media labeled 1 TB holds about 931 GiB. The series keeps the shard size this gives."
+msgstr "A Media labeled 1 TB holds about 931 GiB. The series keeps the shard size this gives."
+
 msgid "A new key is generated for FORMAT."
 msgstr "A new key is generated for FORMAT."
 
@@ -275,6 +293,9 @@ msgstr "A Tape cannot generate Previews. Choose another device or turn Previews 
 #. placeholder {0}: format(Number(stage.remainingSeconds) * 1000)
 msgid "About {0}"
 msgstr "About {0}"
+
+msgid "About {duration}"
+msgstr "About {duration}"
 
 msgid "Access"
 msgstr "Access"
@@ -788,11 +809,37 @@ msgstr "Clear selection"
 msgid "Close"
 msgstr "Close"
 
+msgid "Close a Media series"
+msgstr "Close a Media series"
+
+msgid "Close a Media series…"
+msgstr "Close a Media series…"
+
 msgid "Close details"
 msgstr "Close details"
 
 msgid "Close search failed"
 msgstr "Close search failed"
+
+msgid "Close the series…"
+msgstr "Close the series…"
+
+msgid "Closed"
+msgstr "Closed"
+
+msgctxt "Media series state"
+msgid "Closed"
+msgstr "Closed"
+
+msgctxt "Scratch space"
+msgid "Closing"
+msgstr "Closing"
+
+msgid "Closing Media"
+msgstr "Closing Media"
+
+msgid "closing Media {closingMedia}"
+msgstr "closing Media {closingMedia}"
 
 msgid "Complete all required fields."
 msgstr "Complete all required fields."
@@ -816,6 +863,19 @@ msgstr "Compress files"
 
 msgid "Compression"
 msgstr "Compression"
+
+msgid "Computing parity"
+msgstr "Computing parity"
+
+msgctxt "Job phase"
+msgid "Computing parity"
+msgstr "Computing parity"
+
+msgid "Computing parity for this series failed: {reason}. The next write to the series tries again; a damaged local data shard refuses it."
+msgstr "Computing parity for this series failed: {reason}. The next write to the series tries again; a damaged local data shard refuses it."
+
+msgid "Computing parity group {group} failed: {reason}. The next write to the series tries again; a damaged local data shard refuses it."
+msgstr "Computing parity group {group} failed: {reason}. The next write to the series tries again; a damaged local data shard refuses it."
 
 msgid "Concurrency"
 msgstr "Concurrency"
@@ -904,6 +964,9 @@ msgstr "Could not check access"
 msgid "Could not check Preview generation"
 msgstr "Could not check Preview generation"
 
+msgid "Could not check the selected Media"
+msgstr "Could not check the selected Media"
+
 msgid "Could not check this version"
 msgstr "Could not check this version"
 
@@ -919,6 +982,9 @@ msgstr "Could not create job"
 
 msgid "Could not create scan"
 msgstr "Could not create scan"
+
+msgid "Could not create the Media series"
+msgstr "Could not create the Media series"
 
 msgid "Could not find identical files"
 msgstr "Could not find identical files"
@@ -1061,6 +1127,12 @@ msgstr "Could not read Media"
 msgid "Could not read the destination"
 msgstr "Could not read the destination"
 
+msgid "Could not read the Media series"
+msgstr "Could not read the Media series"
+
+msgid "Could not read the Media series of this Job"
+msgstr "Could not read the Media series of this Job"
+
 msgid "Could not read the other hidden-file view. Find again."
 msgstr "Could not read the other hidden-file view. Find again."
 
@@ -1094,6 +1166,9 @@ msgstr "Could not save settings"
 msgid "Could not search Media"
 msgstr "Could not search Media"
 
+msgid "Could not search Media series"
+msgstr "Could not search Media series"
+
 msgid "Could not search tags"
 msgstr "Could not search tags"
 
@@ -1119,6 +1194,12 @@ msgstr "Create a folder"
 msgctxt "file action"
 msgid "Create folder"
 msgstr "Create folder"
+
+msgid "Create Media series"
+msgstr "Create Media series"
+
+msgid "Create…"
+msgstr "Create…"
 
 msgid "Created"
 msgstr "Created"
@@ -1167,12 +1248,27 @@ msgstr "Damaged copies allowed"
 msgid "Damaged copies allowed. Complete damaged output may be retained for recovery. It is not a verified saved version."
 msgstr "Damaged copies allowed. Complete damaged output may be retained for recovery. It is not a verified saved version."
 
+msgid "Damaged, missing or unreadable parity shards"
+msgstr "Damaged, missing or unreadable parity shards"
+
+msgid "Data and parity shards"
+msgstr "Data and parity shards"
+
+msgid "Data shards per parity group (k)"
+msgstr "Data shards per parity group (k)"
+
 msgctxt "file action"
 msgid "Data Usage"
 msgstr "Data Usage"
 
 msgid "Data usage for all matching items"
 msgstr "Data usage for all matching items"
+
+msgid "Data-shard directory"
+msgstr "Data-shard directory"
+
+msgid "Data-shard scratch in use"
+msgstr "Data-shard scratch in use"
 
 msgid "Date not recorded"
 msgstr "Date not recorded"
@@ -1202,6 +1298,9 @@ msgstr "Delete"
 msgctxt "file action"
 msgid "Delete"
 msgstr "Delete"
+
+msgid "Delete {name}?"
+msgstr "Delete {name}?"
 
 msgid "Delete failed"
 msgstr "Delete failed"
@@ -1399,6 +1498,9 @@ msgstr "Enter a nonnegative decimal number."
 msgid "Enter a valid file extension."
 msgstr "Enter a valid file extension."
 
+msgid "Enter a whole number from 1 to 255."
+msgstr "Enter a whole number from 1 to 255."
+
 msgid "Enter a whole number of at least 1, or leave it empty."
 msgstr "Enter a whole number of at least 1, or leave it empty."
 
@@ -1420,8 +1522,14 @@ msgstr "Entire Location"
 msgid "Estimate"
 msgstr "Estimate"
 
+msgid "Estimated capacity of one Media (GiB)"
+msgstr "Estimated capacity of one Media (GiB)"
+
 msgid "Estimating…"
 msgstr "Estimating…"
+
+msgid "Every member of a Media series is selected. They are removed with the parity shards and scratch files of that series."
+msgstr "Every member of a Media series is selected. They are removed with the parity shards and scratch files of that series."
 
 msgid "Evidence: {evidence}"
 msgstr "Evidence: {evidence}"
@@ -1823,6 +1931,9 @@ msgstr "Invalid Job ID."
 msgid "Invalid Location"
 msgstr "Invalid Location"
 
+msgid "Invalid Media series"
+msgstr "Invalid Media series"
+
 msgid "Invalid Scan options. Choose the source again."
 msgstr "Invalid Scan options. Choose the source again."
 
@@ -1861,6 +1972,9 @@ msgstr "Job was not returned. Check Jobs before retrying."
 
 msgid "Jobs"
 msgstr "Jobs"
+
+msgid "k + m must not exceed 256."
+msgstr "k + m must not exceed 256."
 
 msgid "Keep {keptName} and delete all other {otherCount} members, including members not loaded here."
 msgstr "Keep {keptName} and delete all other {otherCount} members, including members not loaded here."
@@ -2062,6 +2176,9 @@ msgstr "Loading settings"
 msgid "Loading source…"
 msgstr "Loading source…"
 
+msgid "Loading…"
+msgstr "Loading…"
+
 msgctxt "file browser"
 msgid "Loading…"
 msgstr "Loading…"
@@ -2127,6 +2244,9 @@ msgstr "Log · Job {jobNumber}"
 
 msgid "Logical"
 msgstr "Logical"
+
+msgid "Lost"
+msgstr "Lost"
 
 msgid "LTFS · unsupported"
 msgstr "LTFS · unsupported"
@@ -2220,9 +2340,24 @@ msgstr "Media header"
 msgid "Media reading started, but the Job list could not refresh"
 msgstr "Media reading started, but the Job list could not refresh"
 
+msgid "Media series"
+msgstr "Media series"
+
+msgid "Media series {name}, series number {number}."
+msgstr "Media series {name}, series number {number}."
+
+msgid "Media series member"
+msgstr "Media series member"
+
+msgid "Media series member, series number {number}."
+msgstr "Media series member, series number {number}."
+
 msgctxt "Device field"
 msgid "Medium present"
 msgstr "Medium present"
+
+msgid "Members"
+msgstr "Members"
 
 msgid "Memory for file content per running operation. More of it keeps a Tape moving through longer pauses of a disk."
 msgstr "Memory for file content per running operation. More of it keeps a Tape moving through longer pauses of a disk."
@@ -2432,12 +2567,21 @@ msgstr "No matching tags"
 msgid "No Media identity detected"
 msgstr "No Media identity detected"
 
+msgid "No Media series yet. Create one when an Archive writes a new Media."
+msgstr "No Media series yet. Create one when an Archive writes a new Media."
+
 msgid "No Media yet"
 msgstr "No Media yet"
+
+msgid "No Media yet. An Archive adds a member when it writes a new Media."
+msgstr "No Media yet. An Archive adds a member when it writes a new Media."
 
 msgctxt "Device report"
 msgid "no medium"
 msgstr "no medium"
+
+msgid "No open Media series"
+msgstr "No open Media series"
 
 msgid "No other matching files on this page."
 msgstr "No other matching files on this page."
@@ -2502,6 +2646,9 @@ msgstr "None"
 msgid "Not checked"
 msgstr "Not checked"
 
+msgid "Not configured or unreadable"
+msgstr "Not configured or unreadable"
+
 msgctxt "Device report"
 msgid "not implemented"
 msgstr "not implemented"
@@ -2521,6 +2668,9 @@ msgstr "Not recorded"
 
 msgid "Not restored"
 msgstr "Not restored"
+
+msgid "Not sealed"
+msgstr "Not sealed"
 
 msgid "Not supported on Tape"
 msgstr "Not supported on Tape"
@@ -2554,6 +2704,9 @@ msgstr "observed"
 msgid "Observed: {observed}"
 msgstr "Observed: {observed}"
 
+msgid "Of any {consecutive} consecutive Media, {losses} can be lost."
+msgstr "Of any {consecutive} consecutive Media, {losses} can be lost."
+
 msgid "Off"
 msgstr "Off"
 
@@ -2566,8 +2719,15 @@ msgstr "On"
 msgid "On · {algorithm} · {level} · {workers} workers"
 msgstr "On · {algorithm} · {level} · {workers} workers"
 
+msgid "One shared directory"
+msgstr "One shared directory"
+
 msgid "Only-compress extensions"
 msgstr "Only-compress extensions"
+
+msgctxt "Media series state"
+msgid "Open"
+msgstr "Open"
 
 msgid "Open in Library"
 msgstr "Open in Library"
@@ -2599,6 +2759,9 @@ msgstr "Operation succeeded, but refresh failed: {message}"
 
 msgid "Optional. Content already on this many Media or more is skipped. Files whose current content is not confirmed are archived normally."
 msgstr "Optional. Content already on this many Media or more is skipped. Files whose current content is not confirmed are archived normally."
+
+msgid "Optional. Parity lets the Media of a series replace a lost one."
+msgstr "Optional. Parity lets the Media of a series replace a lost one."
 
 msgctxt "file action group"
 msgid "Options"
@@ -2645,11 +2808,29 @@ msgstr "Parameters: {parametersSource}"
 msgid "Parent directory"
 msgstr "Parent directory"
 
+msgid "Parity group {group} · {done} of {total} · Remaining: {remaining}"
+msgstr "Parity group {group} · {done} of {total} · Remaining: {remaining}"
+
 msgid "Parity group {group} · parity shard {index}"
 msgstr "Parity group {group} · parity shard {index}"
 
+msgid "Parity on Media"
+msgstr "Parity on Media"
+
+msgid "parity on Media {parity}"
+msgstr "parity on Media {parity}"
+
 msgid "Parity shards passed"
 msgstr "Parity shards passed"
+
+msgid "Parity shards per parity group (m)"
+msgstr "Parity shards per parity group (m)"
+
+msgid "Parity-shard directory"
+msgstr "Parity-shard directory"
+
+msgid "Parity-shard scratch in use"
+msgstr "Parity-shard scratch in use"
 
 msgctxt "Device report"
 msgid "partial"
@@ -2931,6 +3112,9 @@ msgstr "Reading Media…"
 
 msgid "Reading speed in decimal megabytes per second; it also prices a read-speed locate."
 msgstr "Reading speed in decimal megabytes per second; it also prices a read-speed locate."
+
+msgid "Reading the Media series"
+msgstr "Reading the Media series"
 
 msgid "Reading this folder…"
 msgstr "Reading this folder…"
@@ -3273,8 +3457,14 @@ msgstr "Scope"
 msgid "Scope · {field}: {value}"
 msgstr "Scope · {field}: {value}"
 
+msgid "Scratch space"
+msgstr "Scratch space"
+
 msgid "Script group"
 msgstr "Script group"
+
+msgid "Sealed"
+msgstr "Sealed"
 
 msgid "Search"
 msgstr "Search"
@@ -3314,6 +3504,9 @@ msgstr "Searching log…"
 
 msgid "Searching Media"
 msgstr "Searching Media"
+
+msgid "Searching Media series"
+msgstr "Searching Media series"
 
 msgid "Searching tags…"
 msgstr "Searching tags…"
@@ -3406,6 +3599,12 @@ msgstr "Serial number"
 msgid "Serial number: {serialNumber}"
 msgstr "Serial number: {serialNumber}"
 
+msgid "Series number"
+msgstr "Series number"
+
+msgid "series number {number}"
+msgstr "series number {number}"
+
 msgid "Server command path or name. Leave empty to use yatm-preview beside the server, then PATH."
 msgstr "Server command path or name. Leave empty to use yatm-preview beside the server, then PATH."
 
@@ -3423,6 +3622,12 @@ msgstr "Settings saved."
 
 msgid "Settings views"
 msgstr "Settings views"
+
+msgid "Shard size"
+msgstr "Shard size"
+
+msgid "Shard size: {size}"
+msgstr "Shard size: {size}"
 
 msgid "Shared tags are shown. Tags unique to individual files are kept."
 msgstr "Shared tags are shown. Tags unique to individual files are kept."
@@ -3513,6 +3718,9 @@ msgstr "Source reference"
 msgid "Special file"
 msgstr "Special file"
 
+msgid "Stage Bytes"
+msgstr "Stage Bytes"
+
 msgid "Stage Remaining"
 msgstr "Stage Remaining"
 
@@ -3531,6 +3739,9 @@ msgstr "Start restore"
 
 msgid "Start scan"
 msgstr "Start scan"
+
+msgid "State"
+msgstr "State"
 
 msgid "Stop job"
 msgstr "Stop job"
@@ -3677,6 +3888,15 @@ msgstr "The Library has no record of this Tape. Take these values from your Libr
 msgid "The most content in one frame. A tar Tape uses it with Compression off, too. Compressing holds up to (workers + 3) × 2 × this size in memory."
 msgstr "The most content in one frame. A tar Tape uses it with Compression off, too. Compressing holds up to (workers + 3) × 2 × this size in memory."
 
+msgid "The most scratch space the series needs:"
+msgstr "The most scratch space the series needs:"
+
+msgid "The new Media gets series number {next}."
+msgstr "The new Media gets series number {next}."
+
+msgid "The new Media series was not returned. Search for it before creating it again."
+msgstr "The new Media series was not returned. Search for it before creating it again."
+
 msgid "The original Archive inputs are unavailable."
 msgstr "The original Archive inputs are unavailable."
 
@@ -3706,6 +3926,9 @@ msgstr "The result was recorded to the Media {mediaName}."
 
 msgid "The saved version record is removed. Archive copies and other versions are kept. A later Scan or Archive may establish this version again."
 msgstr "The saved version record is removed. Archive copies and other versions are kept. A later Scan or Archive may establish this version again."
+
+msgid "The scratch directories of Media series are not configured or cannot be read. Writing a series needs both: set paths.data_shard_scratch and paths.parity_shard_scratch in config.yaml and restart the service."
+msgstr "The scratch directories of Media series are not configured or cannot be read. Writing a series needs both: set paths.data_shard_scratch and paths.parity_shard_scratch in config.yaml and restart the service."
 
 msgid "The selected files are invalid. Return to Files and select them again."
 msgstr "The selected files are invalid. Return to Files and select them again."
@@ -3812,6 +4035,12 @@ msgstr "This item is already in the Archive list."
 msgid "This item is already in the Restore list."
 msgstr "This item is already in the Restore list."
 
+msgid "This Job closes the Media series {name}."
+msgstr "This Job closes the Media series {name}."
+
+msgid "This Job closes the Media series {name}. Next is closing Media {number} of {total}, a new Media that holds up to {size} of parity shards."
+msgstr "This Job closes the Media series {name}. Next is closing Media {number} of {total}, a new Media that holds up to {size} of parity shards."
+
 msgid "This Job has no pending Media."
 msgstr "This Job has no pending Media."
 
@@ -3833,8 +4062,29 @@ msgstr "This Location no longer exists."
 msgid "This Media carries data of a Media series that the Library does not record. The Scan covers only its files."
 msgstr "This Media carries data of a Media series that the Library does not record. The Scan covers only its files."
 
+msgid "This Media is {kindName}, and the series has {kindNames}. All members share one shard size, so their capacities should match."
+msgstr "This Media is {kindName}, and the series has {kindNames}. All members share one shard size, so their capacities should match."
+
+msgid "This Media is a closing Media and holds only parity shards."
+msgstr "This Media is a closing Media and holds only parity shards."
+
+msgid "This Media is marked lost and takes no more data."
+msgstr "This Media is marked lost and takes no more data."
+
+msgid "This Media is not encrypted. It exposes data that the encrypted Tapes of this series protect."
+msgstr "This Media is not encrypted. It exposes data that the encrypted Tapes of this series protect."
+
 msgid "This Media is not registered in the Library."
 msgstr "This Media is not registered in the Library."
+
+msgid "This Media is registered in the Library. A closing Media must be new."
+msgstr "This Media is registered in the Library. A closing Media must be new."
+
+msgid "This Media is sealed and takes no more data."
+msgstr "This Media is sealed and takes no more data."
+
+msgid "This Media series has no members. Its record and its scratch files are removed."
+msgstr "This Media series has no members. Its record and its scratch files are removed."
 
 msgid "This observation alone does not guarantee that a file will fit. Actual early warning and write errors remain authoritative."
 msgstr "This observation alone does not guarantee that a file will fit. Actual early warning and write errors remain authoritative."
@@ -3872,6 +4122,18 @@ msgstr "This selected entry is unavailable."
 msgid "This selection has no directory reference."
 msgstr "This selection has no directory reference."
 
+msgid "This series has no members, so there is no parity to write."
+msgstr "This series has no members, so there is no parity to write."
+
+msgid "This series is already closed."
+msgstr "This series is already closed."
+
+msgid "This series is being closed and accepts no more members."
+msgstr "This series is being closed and accepts no more members."
+
+msgid "This series is closed and accepts no more Media."
+msgstr "This series is closed and accepts no more Media."
+
 msgid "This version cannot currently be restored: no copies available."
 msgstr "This version cannot currently be restored: no copies available."
 
@@ -3907,6 +4169,9 @@ msgstr "Total Bytes"
 
 msgid "Total Files"
 msgstr "Total Files"
+
+msgid "Total Parity Shards"
+msgstr "Total Parity Shards"
 
 msgctxt "Device field"
 msgid "Transport"
@@ -4086,6 +4351,9 @@ msgstr "View preview job"
 msgid "View results only"
 msgstr "View results only"
 
+msgid "View series"
+msgstr "View series"
+
 msgid "Volume"
 msgstr "Volume"
 
@@ -4100,6 +4368,10 @@ msgstr "Wait for sorting to finish before merging files."
 
 msgid "Wait for the current operation to finish before sorting."
 msgstr "Wait for the current operation to finish before sorting."
+
+msgctxt "Job phase"
+msgid "Waiting for parity"
+msgstr "Waiting for parity"
 
 msgid "What one file reads or writes on a disk before another file's turn."
 msgstr "What one file reads or writes on a disk before another file's turn."
@@ -4162,12 +4434,29 @@ msgstr "Writes an extended attribute; file content is unchanged."
 msgid "Writes an extended attribute; file content is unchanged. A Restore from a Tape or Disc leaves the Media unchanged."
 msgstr "Writes an extended attribute; file content is unchanged. A Restore from a Tape or Disc leaves the Media unchanged."
 
+msgid "Writes the remaining parity shards to at most {closingMedia} closing Media, each a new one. After the first, the series accepts no more members. The parity-shard scratch directory needs up to {space}."
+msgstr "Writes the remaining parity shards to at most {closingMedia} closing Media, each a new one. After the first, the series accepts no more members. The parity-shard scratch directory needs up to {space}."
+
+msgctxt "Scratch space"
+msgid "Writing"
+msgstr "Writing"
+
+msgctxt "Job phase"
+msgid "Writing parity shards"
+msgstr "Writing parity shards"
+
 msgid "Written"
 msgstr "Written"
 
 msgctxt "Media bytes"
 msgid "Written"
 msgstr "Written"
+
+msgid "Written Bytes"
+msgstr "Written Bytes"
+
+msgid "Written Parity Shards"
+msgstr "Written Parity Shards"
 
 msgid "YATM modules"
 msgstr "YATM modules"

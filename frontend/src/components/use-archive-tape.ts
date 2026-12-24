@@ -47,8 +47,9 @@ export type ArchiveTape = ReturnType<typeof useArchiveTape>;
  * The Tape choice of the Archive Media dialog: devices with their saved write defaults, the drive
  * and cartridge inspections, the form and whether it can start a write. `opening` is the dialog's
  * initial read, which also blocks the Tape choice; `onError` reports to the dialog's shared error.
+ * `formatOnly` (a Job that closes a Media series) writes only an unregistered Tape, by FORMAT.
  */
-export const useArchiveTape = ({ opening, onError }: { opening: boolean; onError: (message: string) => void }) => {
+export const useArchiveTape = ({ opening, onError, formatOnly }: { opening: boolean; onError: (message: string) => void; formatOnly: boolean }) => {
   const devicesFailure = t`Could not load Tape devices or defaults`;
   const tapeDevices = useTapeDevices(devicesFailure);
   const [defaults, setDefaults] = useState<DeviceSettings | null>(null);
@@ -91,19 +92,20 @@ export const useArchiveTape = ({ opening, onError }: { opening: boolean; onError
     }
     setRegistered(reply.media);
     const existingFormat = tapeFormatOf(reply.media);
+    const continued = reply.media && !formatOnly;
     setForm((current) => ({
       ...current,
       device,
       barcode: reply.identity || identity || "",
       name: reply.media?.name ?? current.name,
-      mode: reply.media
+      mode: continued
         ? existingFormat === "ltfs_v1"
           ? ArchiveWriteMode.APPEND
           : ArchiveWriteMode.UNSPECIFIED
         : reply.identity || identity
           ? ArchiveWriteMode.FORMAT
           : ArchiveWriteMode.UNSPECIFIED,
-      format: reply.media ? existingFormat : current.format,
+      format: continued ? existingFormat : current.format,
     }));
   };
   const findRegistered = async (barcode: string) => {
@@ -322,6 +324,7 @@ export const useArchiveTape = ({ opening, onError }: { opening: boolean; onError
     (tar ? !formatMode || !optionError : form.format === "ltfs_v1") &&
     form.mode !== ArchiveWriteMode.UNSPECIFIED &&
     !compressionIssue &&
+    (!formatOnly || (formatMode && !existing)) &&
     (!formatMode || confirmation === barcode);
   // FORMAT states the format; APPEND takes the stored one.
   const target = (): ArchiveMediaTarget =>
@@ -348,6 +351,7 @@ export const useArchiveTape = ({ opening, onError }: { opening: boolean; onError
     defaultName,
     tar,
     formatMode,
+    formatOnly,
     checking,
     confirmation,
     effectiveOptions,

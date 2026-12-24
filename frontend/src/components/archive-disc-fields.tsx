@@ -1,5 +1,5 @@
 import { t } from "@lingui/core/macro";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import Checkbox from "@mui/material/Checkbox";
 import TextField from "@mui/material/TextField";
@@ -78,7 +78,7 @@ export function useArchiveDisc({
 
 export type ArchiveDisc = ReturnType<typeof useArchiveDisc>;
 
-export const ArchiveDiscFields = ({ disc, submitting }: { disc: ArchiveDisc; submitting: boolean }) => (
+export const ArchiveDiscFields = ({ disc, submitting, seriesFields }: { disc: ArchiveDisc; submitting: boolean; seriesFields: ReactNode }) => (
   <>
     <TapeDeviceChoice
       disc
@@ -118,6 +118,7 @@ export const ArchiveDiscFields = ({ disc, submitting }: { disc: ArchiveDisc; sub
         />
       }
     />
+    {seriesFields}
     {disc.device && <ArchiveCompressionSection value={disc.compression} disabled={submitting} onChange={disc.setCompression} />}
   </>
 );

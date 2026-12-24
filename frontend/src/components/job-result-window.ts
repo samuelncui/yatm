@@ -37,10 +37,13 @@ export const mergeWindow = (windows: ResultWindow[], incoming: ResultWindow, vis
   return merged;
 };
 
+/** Continues from a nearby loaded edge by its row's cursor, else jumps by offset; a row without a cursor is no edge. */
 export const planAnchor = (cursorOf: (row: any) => string, windows: ResultWindow[], index: number) => {
   const after = windows.find((window) => windowEnd(window) <= index && index - windowEnd(window) < resultPageSize);
-  if (after) return { cursor: cursorOf(after.rows.at(-1)), backwards: false, start: () => windowEnd(after) };
+  const next = after && cursorOf(after.rows.at(-1));
+  if (after && next) return { cursor: next, backwards: false, start: () => windowEnd(after) };
   const before = windows.find((window) => window.start > index && window.start - index <= resultPageSize);
-  if (before) return { cursor: cursorOf(before.rows[0]), backwards: true, start: (rows: number) => before.start - rows };
+  const previous = before && cursorOf(before.rows[0]);
+  if (before && previous) return { cursor: previous, backwards: true, start: (rows: number) => before.start - rows };
   return { cursor: "", backwards: false, offset: index === 0 ? undefined : BigInt(index), start: () => index };
 };

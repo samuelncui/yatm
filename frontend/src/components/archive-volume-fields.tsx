@@ -1,5 +1,5 @@
 import { t } from "@lingui/core/macro";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import Alert from "@mui/material/Alert";
 import DialogContentText from "@mui/material/DialogContentText";
@@ -17,6 +17,7 @@ import { Feedback } from "@/components/feedback";
 import { HardDiskInspection, useHardDiskChoice } from "@/components/hard-disk-choice";
 import { ScriptGroupSelect } from "@/components/script-group-select";
 import { TapeDeviceChoice } from "@/components/tape-device-choice";
+import { closingMediaRegistered } from "@/components/media-series";
 import { useTapeDevices } from "@/components/use-tape-devices";
 
 /**
@@ -24,11 +25,12 @@ import { useTapeDevices } from "@/components/use-tape-devices";
  * Script group that mounts it, the name of the Volume's new Library record (asked only for a disk
  * without one, and cleared when another disk is chosen) and its Compression. A disk with a filesystem
  * is appended to by default; a disk without one can only be formatted, and an unregistered one may
- * be formatted too, after its device name is typed again. A registered disk offers no FORMAT.
+ * be formatted too, after its device name is typed again. A registered disk offers no FORMAT, and
+ * `formatOnly` (a Job that closes a Media series) offers nothing else.
  * Compression starts off with the built-in values and the user's edits stay on top; while the Device
  * settings are unknown the write waits.
  */
-export function useArchiveVolume({ settings, opening }: { settings: DeviceSettings | null; opening: boolean }) {
+export function useArchiveVolume({ settings, opening, formatOnly }: { settings: DeviceSettings | null; opening: boolean; formatOnly: boolean }) {
   const disks = useTapeDevices(undefined, "volume");
   const [name, setName] = useState("");
   const [compressionEdits, setCompressionEdits] = useState<CompressionOptions>({});
@@ -53,7 +55,7 @@ export function useArchiveVolume({ settings, opening }: { settings: DeviceSettin
   const hasFilesystem = inspected && !!inspection.reply?.identity;
   const registered = inspected && !!inspection.reply?.media;
   const formatAllowed = inspected && !registered;
-  const format = formatAllowed && (!hasFilesystem || wantFormat);
+  const format = formatAllowed && (formatOnly || !hasFilesystem || wantFormat);
   // The server formats only with a group that has a format script and lists the disk's type.
   const diskType = inspection.reply?.profile?.type ?? "";
   const formatGroups = disks.scriptGroups.filter((group) => group.canFormat && group.types.includes(diskType));
@@ -75,7 +77,7 @@ export function useArchiveVolume({ settings, opening }: { settings: DeviceSettin
       scriptGroup: format ? formatGroup : scriptGroup.value,
     });
   const ready = !!device && !!settings && !concreteCompressionError(compression);
-  const canSubmit = ready && (format ? !!formatGroup && confirmation === device : hasFilesystem && !!scriptGroup.value);
+  const canSubmit = ready && (format ? !!formatGroup && confirmation === device : !formatOnly && hasFilesystem && !!scriptGroup.value);
   const settingsMissing = !opening && !!device && !settings;
   return {
     disks,
@@ -87,6 +89,9 @@ export function useArchiveVolume({ settings, opening }: { settings: DeviceSettin
     setCompression,
     scriptGroup,
     registered,
+    existing: inspection.reply?.media,
+    capacityBytes: disks.devices?.find((value) => value.device === device)?.capacityBytes,
+    formatOnly,
     hasFilesystem,
     formatAllowed,
     format,
@@ -108,7 +113,7 @@ export function useArchiveVolume({ settings, opening }: { settings: DeviceSettin
 
 export type ArchiveVolume = ReturnType<typeof useArchiveVolume>;
 
-export const ArchiveVolumeFields = ({ volume, submitting }: { volume: ArchiveVolume; submitting: boolean }) => {
+export const ArchiveVolumeFields = ({ volume, submitting, seriesFields }: { volume: ArchiveVolume; submitting: boolean; seriesFields: ReactNode }) => {
   const { inspection } = volume;
   const { registered, format } = volume;
   // Inspect falls back to the current identity for defaultName; FORMAT gives the record a new identity, so only a real suggestion is shown there.
@@ -130,8 +135,9 @@ export const ArchiveVolumeFields = ({ volume, submitting }: { volume: ArchiveVol
       {volume.device && (
         <>
           <HardDiskInspection choice={volume} disabled={submitting} />
+          {volume.formatOnly && registered && <Feedback severity="error">{closingMediaRegistered()}</Feedback>}
           {volume.formatAllowed && !volume.hasFilesystem && <Alert severity="info">{t`This Hard disk has no filesystem, so it can only be formatted.`}</Alert>}
-          {volume.formatAllowed && volume.hasFilesystem && (
+          {volume.formatAllowed && volume.hasFilesystem && !volume.formatOnly && (
             <TextField
               select
               fullWidth
@@ -175,6 +181,7 @@ export const ArchiveVolumeFields = ({ volume, submitting }: { volume: ArchiveVol
             />
           )}
           {volume.settingsMissing && <Feedback severity="error">{t`Device defaults are unavailable. Refresh devices to try again.`}</Feedback>}
+          {seriesFields}
           <ArchiveCompressionSection value={volume.compression} disabled={submitting} onChange={volume.setCompression} />
         </>
       )}

@@ -1,11 +1,11 @@
 import { t } from "@lingui/core/macro";
 import { Feedback } from "@/components/feedback";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Autocomplete, Box, Button, CircularProgress, Stack, TextField, Typography } from "@mui/material";
 import { mediaCli } from "@/api";
 import { mediaKindLabel } from "@/media-kind";
-import { Location, Media, MediaKind } from "@/entity";
-import { errorMessage } from "@/tools";
+import { Location, Media, MediaKind, type MediaSeries } from "@/entity";
+import { errorMessage, formatFilesize } from "@/tools";
 import { SearchPaper, type SearchPaperProps } from "./search-paper";
 import { useLocationChoices } from "./use-location-choices";
 
@@ -14,6 +14,9 @@ const pageSize = 30;
 type SelectionProps<T> = { value: T | null; onChange: (item: T | null) => void; disabled?: boolean };
 type SearchProps<T> = SelectionProps<T> & {
   label: string;
+  /** An optional choice; every other select marks its field required. */
+  optional?: boolean;
+  helperText?: string;
   noMatchText: string;
   searchingLabel: string;
   placeholder: string;
@@ -30,12 +33,14 @@ type SearchProps<T> = SelectionProps<T> & {
   paging?: { page: number; hasMore: boolean; previous: () => void; next: () => void };
 };
 
-/** One popup presentation for the configured Location catalog and paged Media searches. */
+/** One popup presentation for the configured Location catalog and the paged Media and Media series searches. */
 const CatalogSearchSelect = <T extends { id: bigint }>({
   value,
   onChange,
   disabled = false,
   label,
+  optional = false,
+  helperText,
   noMatchText,
   searchingLabel,
   placeholder,
@@ -168,8 +173,9 @@ const CatalogSearchSelect = <T extends { id: bigint }>({
         <TextField
           {...params}
           inputRef={input}
-          required
+          required={!optional}
           label={label}
+          helperText={helperText}
           placeholder={placeholder}
           slotProps={{
             ...params.slotProps,
@@ -189,48 +195,44 @@ const CatalogSearchSelect = <T extends { id: bigint }>({
   );
 };
 
-const allMediaKinds = [MediaKind.VOLUME, MediaKind.TAPE, MediaKind.DISC];
+type SearchPage<T> = { items: T[]; next?: bigint };
 
-/** Searches registered Media; `kinds` must be a stable array, restricting the search to those kinds. */
-export const MediaSearchSelect = ({ kinds = allMediaKinds, ...props }: SelectionProps<Media> & { kinds?: MediaKind[] }) => {
+/** One debounced search that pages by ID cursor; `load` must be stable, and its first page has no cursor. */
+const usePagedSearch = <T,>(
+  load: (query: string, cursor: bigint | undefined, signal: AbortSignal) => Promise<SearchPage<T>>,
+  { disabled, failure }: { disabled?: boolean; failure: string },
+) => {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [options, setOptions] = useState<Media[]>([]);
-  const [cursors, setCursors] = useState([0n]);
-  const [hasMore, setHasMore] = useState(false);
+  const [page, setPage] = useState<SearchPage<T>>({ items: [] });
+  const [cursors, setCursors] = useState<(bigint | undefined)[]>([undefined]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   const request = useRef(0);
   const failed = useRef(false);
-  const loaded = useRef<{ query: string; afterId: bigint } | undefined>(undefined);
-  const afterId = cursors.at(-1) ?? 0n;
-  const { disabled } = props;
+  const loaded = useRef<{ query: string; cursor?: bigint } | undefined>(undefined);
+  const cursor = cursors.at(-1);
   useEffect(() => {
     const pending = request;
     const generation = ++pending.current;
     if (!open || disabled || failed.current) return;
-    if (loaded.current?.query === query && loaded.current.afterId === afterId) return;
+    if (loaded.current?.query === query && loaded.current.cursor === cursor) return;
     loaded.current = undefined;
     const controller = new AbortController();
     setLoading(true);
     setError("");
-    setOptions([]);
-    setHasMore(false);
+    setPage({ items: [] });
     const timer = window.setTimeout(async () => {
       try {
-        const reply = await mediaCli.list(
-          { param: { oneofKind: "list", list: { kinds, query: query.trim(), afterId, limit: BigInt(pageSize) } } },
-          { abort: controller.signal },
-        ).response;
+        const reply = await load(query.trim(), cursor, controller.signal);
         if (pending.current !== generation) return;
-        loaded.current = { query, afterId };
-        setOptions(reply.media);
-        setHasMore(reply.hasMore);
+        loaded.current = { query, cursor };
+        setPage(reply);
       } catch (error) {
         if (pending.current !== generation) return;
         failed.current = true;
-        setError(errorMessage(error, t`Could not search Media`));
+        setError(errorMessage(error, failure));
       } finally {
         if (pending.current === generation) setLoading(false);
       }
@@ -240,42 +242,86 @@ export const MediaSearchSelect = ({ kinds = allMediaKinds, ...props }: Selection
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [open, disabled, query, afterId, retry, kinds]);
+  }, [open, disabled, query, cursor, retry, load, failure]);
+  const { next } = page;
+  return {
+    open,
+    onOpenChange: setOpen,
+    query,
+    onQueryChange: (text: string) => {
+      // The search effect replaces the options for the new query or first page.
+      if (text !== query || cursor !== undefined) failed.current = false;
+      setCursors([undefined]);
+      setQuery(text);
+    },
+    options: page.items,
+    loading,
+    error,
+    onRetry: () => {
+      failed.current = false;
+      setRetry((current) => current + 1);
+    },
+    paging:
+      cursors.length > 1 || next !== undefined
+        ? {
+            page: cursors.length,
+            hasMore: next !== undefined,
+            previous: () => setCursors((current) => current.slice(0, -1)),
+            next: () => setCursors((current) => [...current, next]),
+          }
+        : undefined,
+  };
+};
+
+const allMediaKinds = [MediaKind.VOLUME, MediaKind.TAPE, MediaKind.DISC];
+
+/** Searches registered Media; `kinds` must be a stable array, restricting the search to those kinds. */
+export const MediaSearchSelect = ({ kinds = allMediaKinds, ...props }: SelectionProps<Media> & { kinds?: MediaKind[] }) => {
+  const load = useCallback(
+    async (query: string, cursor: bigint | undefined, abort: AbortSignal) => {
+      const reply = await mediaCli.list({ param: { oneofKind: "list", list: { kinds, query, afterId: cursor ?? 0n, limit: BigInt(pageSize) } } }, { abort })
+        .response;
+      return { items: reply.media, next: reply.hasMore ? reply.media.at(-1)?.id : undefined };
+    },
+    [kinds],
+  );
+  const search = usePagedSearch(load, { disabled: props.disabled, failure: t`Could not search Media` });
   return (
     <CatalogSearchSelect
       {...props}
+      {...search}
       label={t`Media`}
       noMatchText={t`No matching Media`}
       searchingLabel={t`Searching Media`}
       placeholder={t`Search by name or identity`}
-      open={open}
-      onOpenChange={setOpen}
-      query={query}
-      onQueryChange={(text) => {
-        // The search effect replaces the options for the new query or first page.
-        if (text !== query || afterId !== 0n) failed.current = false;
-        setCursors([0n]);
-        setQuery(text);
-      }}
-      options={options}
-      loading={loading}
-      error={error}
-      onRetry={() => {
-        failed.current = false;
-        setRetry((current) => current + 1);
-      }}
-      paging={
-        cursors.length > 1 || hasMore
-          ? {
-              page: cursors.length,
-              hasMore,
-              previous: () => setCursors((current) => current.slice(0, -1)),
-              next: () => setCursors((current) => [...current, options.at(-1)!.id]),
-            }
-          : undefined
-      }
       name={(item) => item.name || item.identity || `#${item.id}`}
       detail={(item) => [mediaKindLabel(item.kind), item.name && item.name !== item.identity ? item.identity || `#${item.id}` : ""].filter(Boolean).join(" · ")}
+    />
+  );
+};
+
+const loadOpenSeries = async (query: string, cursor: bigint | undefined, abort: AbortSignal): Promise<SearchPage<MediaSeries>> => {
+  const { series, hasMore } = await mediaCli.listSeries({ query, limit: BigInt(pageSize), beforeId: cursor, openOnly: true }, { abort }).response;
+  return { items: series, next: hasMore ? series.at(-1)?.id : undefined };
+};
+
+/** Searches the open Media series; a closed one accepts no Media and is not offered. */
+export const SeriesSearchSelect = (props: SelectionProps<MediaSeries> & { optional?: boolean; helperText?: string }) => {
+  const search = usePagedSearch(loadOpenSeries, { disabled: props.disabled, failure: t`Could not search Media series` });
+  return (
+    <CatalogSearchSelect
+      {...props}
+      {...search}
+      label={t`Media series`}
+      noMatchText={t`No open Media series`}
+      searchingLabel={t`Searching Media series`}
+      placeholder={t`Search by name`}
+      name={(item) => item.name}
+      detail={(item) => {
+        const shards = `${item.k}+${item.m}`;
+        const size = formatFilesize(item.shardSizeBytes);
+        return t`${shards} · shard size ${size}`;
+      }}
     />
   );
 };

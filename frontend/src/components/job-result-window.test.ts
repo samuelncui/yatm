@@ -42,4 +42,10 @@ describe("Job result windows", () => {
     expect(after.start(200)).toBe(50_200);
     expect(planAnchor(String, windows, 80_000).offset).toBe(80_000n);
   });
+
+  it("continues by offset from rows without a cursor, such as parity shards", () => {
+    const windows = [windowAt(200)];
+    expect(planAnchor(() => "", windows, 400)).toMatchObject({ cursor: "", backwards: false, offset: 400n });
+    expect(planAnchor(() => "", windows, 100)).toMatchObject({ cursor: "", backwards: false, offset: 100n });
+  });
 });

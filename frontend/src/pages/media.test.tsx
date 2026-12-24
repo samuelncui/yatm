@@ -16,6 +16,7 @@ const {
   mediaList,
   mediaDelete,
   mediaRename,
+  inspectSeries,
   libraryTrim,
   importPositions,
   createScan,
@@ -29,6 +30,7 @@ const {
   mediaList: vi.fn(),
   mediaDelete: vi.fn(),
   mediaRename: vi.fn(),
+  inspectSeries: vi.fn(),
   libraryTrim: vi.fn(),
   importPositions: vi.fn(),
   createScan: vi.fn(),
@@ -46,11 +48,12 @@ vi.mock("@/api", async (original) => ({
     list: mediaList,
     delete: mediaDelete,
     rename: mediaRename,
+    inspectSeries,
   },
   cli: { trim: libraryTrim },
   filesCli: { importPositions },
   scanJobCli: { create: createScan },
-  convertMedia: (values: Array<{ id: bigint; name: string }>) =>
+  convertMedia: (values: Media[]) =>
     values.map((value) => ({
       id: String(value.id),
       name: value.name,
@@ -62,6 +65,10 @@ vi.mock("@/api", async (original) => ({
         kind: MediaKind.VOLUME,
         identity: `identity-${value.id}`,
         capabilities: { read: MediaAccess.CONCURRENT_RANDOM, write: MediaAccess.CONCURRENT_RANDOM },
+        seriesId: value.seriesId,
+        seriesNumber: value.seriesNumber,
+        writeState: value.writeState,
+        lost: value.lost,
       }),
     })),
   convertPositions: (values: Array<{ id?: bigint; fileId: bigint; mediaId: bigint; path: string }>) =>
@@ -110,6 +117,7 @@ vi.mock("@samuelncui/chonky", async (original) => {
 
 import { InspectMediaDialog, MediaBrowser, useMediaBrowser } from "@/pages/media";
 import { tapeProfile } from "@/test/media-profile";
+import { seriesMember, seriesReply } from "@/test/media-series";
 
 const call = <T,>(response: T) => ({ response: Promise.resolve(response) });
 const inventoryEntry = {
@@ -172,6 +180,90 @@ beforeEach(() => {
   libraryTrim.mockReturnValue(call({}));
   importPositions.mockReturnValue(call({ fileCount: 1n, directoryCount: 0n, skippedFileCount: 0n, mergedCount: 0n }));
   createScan.mockReturnValue(call({ job: { id: 20n } }));
+});
+
+describe("Media series members", () => {
+  /** The hook with its rows' details listed and a removal of the given rows. */
+  const Harness = ({ selected = [] }: { selected?: FileData[] }) => {
+    const browser = useMediaBrowser(
+      () => {},
+      () => {},
+      () => {},
+    );
+    return (
+      <>
+        <button onClick={() => browser.browserProps.onFileAction({ id: DeleteMediaAction.id, state: { selectedFilesForAction: selected } } as any)}>
+          Request
+        </button>
+        <ul aria-label="Listed Media">
+          {(browser.browserProps.files as (FileData | null)[]).map((file) => (
+            <li key={file?.id}>{[file?.name, ...((file?.details as string[]) ?? [])].join(" | ")}</li>
+          ))}
+        </ul>
+        {browser.dialog}
+      </>
+    );
+  };
+  const listed = async () => within(await screen.findByRole("list", { name: "Listed Media" }));
+  const row = (media: Media) => ({ id: String(media.id), name: media.name, isMedia: true as const, media }) as unknown as FileData;
+  const plain = Media.create({ id: 30n, name: "Plain disk", kind: MediaKind.VOLUME });
+
+  it("adds each member's series, number, state and parity to its row with one read per series", async () => {
+    mediaList.mockReturnValue(call({ media: [plain, seriesMember(2, { lost: true }).media, seriesMember(1).media], hasMore: false }));
+    // The second member holds one parity shard that failed its check; the first holds none.
+    inspectSeries.mockReturnValue(call(seriesReply({ members: [seriesMember(1, {}, 2), seriesMember(2, {}, 1, 1)] })));
+    render(<Harness />);
+    expect(
+      await (
+        await listed()
+      ).findByText("Photos tape 2 | Photos 2026 · series number 2 · Sealed · Lost · parity on Media 1/2 · 1 damaged, missing or unreadable parity shard"),
+    ).toBeInTheDocument();
+    expect((await listed()).getByText("Photos tape 1 | Photos 2026 · series number 1 · Sealed · parity on Media 2/2")).toBeInTheDocument();
+    expect((await listed()).getByText("Plain disk")).toBeInTheDocument();
+    expect(inspectSeries).toHaveBeenCalledExactlyOnceWith({ id: 5n });
+  });
+
+  it("keeps the facts of the list when the series cannot be read", async () => {
+    mediaList.mockReturnValue(call({ media: [seriesMember(1).media], hasMore: false }));
+    inspectSeries.mockImplementation(() => ({ response: Promise.reject(new Error("offline")) }));
+    render(<Harness />);
+    expect(await (await listed()).findByText("Photos tape 1 | Media series member · series number 1 · Sealed")).toBeInTheDocument();
+  });
+
+  const removal = async (selected: Media[], lostMediaCount: bigint) => {
+    mediaList.mockReturnValue(call({ media: [], hasMore: false }));
+    mediaDelete.mockReturnValue(call({ mediaCount: BigInt(selected.length) - lostMediaCount, positionCount: 0n, lostMediaCount }));
+    render(<Harness selected={selected.map(row)} />);
+    await userEvent.click(screen.getByRole("button", { name: "Request" }));
+    return screen.findByRole("dialog", { name: "Remove Media from Library?" });
+  };
+  const keptLost = /belongs to a Media series whose other members stay\. It is kept and marked lost, together with its copies and parity shards\./;
+  const wholeSeries = /^Every member of a Media series is selected\./;
+  const removed = /^Archive files are kept\. Their inventory records/;
+
+  it("warns that some members of a series are kept as lost", async () => {
+    const dialog = await removal([seriesMember(1).media!], 1n);
+    expect(mediaDelete).toHaveBeenCalledExactlyOnceWith({ ids: [11n], dryrun: true });
+    expect(within(dialog).getByText(keptLost)).toBeVisible();
+    expect(within(dialog).queryByText(wholeSeries)).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(removed)).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(mediaDelete).toHaveBeenLastCalledWith({ ids: [11n], dryrun: false }));
+  });
+
+  it("says that selecting every member removes them", async () => {
+    const dialog = await removal([seriesMember(1).media!, seriesMember(2).media!], 0n);
+    expect(within(dialog).getByText(wholeSeries)).toBeVisible();
+    expect(within(dialog).getByText(removed)).toBeVisible();
+    expect(within(dialog).queryByText(keptLost)).not.toBeInTheDocument();
+  });
+
+  it("asks at once for Media outside a series", async () => {
+    const dialog = await removal([plain], 0n);
+    expect(mediaDelete).not.toHaveBeenCalled();
+    expect(within(dialog).queryByText(/Media series/)).not.toBeInTheDocument();
+    expect(within(dialog).getByText(removed)).toBeVisible();
+  });
 });
 
 describe("Media page", () => {

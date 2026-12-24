@@ -1,6 +1,6 @@
-import { t } from "@lingui/core/macro";
+import { plural, t } from "@lingui/core/macro";
 import { FileBrowser } from "@/components/file-browser";
-import { Fragment, useCallback, useEffect, useId, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import { useNavigate } from "react-router";
 
@@ -24,10 +24,11 @@ import { TapeDeviceChoice, diskUsable, soleAvailableDevice } from "@/components/
 import { useTapeDevices } from "@/components/use-tape-devices";
 import { useMediaInspect } from "@/components/media-inspect";
 import { HardDiskInspection } from "@/components/hard-disk-choice";
-import { MediaKind } from "@/entity";
+import { MediaKind, type InspectSeriesResponse } from "@/entity";
 import { chonkyI18n, errorMessage, runUIAction } from "@/tools";
 import { DirectoryReadError } from "@/components/directory-read-error";
 import { MediaInspector } from "@/components/media-inspector";
+import { memberStates, parityOnMedia } from "@/components/media-series";
 import { DetailDialog, DetailSurface } from "@/components/detail-surface";
 import { ListPlaceholder } from "@/components/list-placeholder";
 import { useActionDialog } from "@/components/action-dialog";
@@ -61,6 +62,50 @@ const readBrowserPage = async (page: BrowserPage): Promise<{ converted: FileArra
 };
 // The most the server returns at once.
 const positionPageSize = 1000n;
+
+const isSeriesMember = (file: MediaFileData) => !!file.media.seriesId;
+
+/** What removing the selection does; `lost` of its Media series members are kept and marked lost instead. */
+const MediaRemovalNotes = ({ media, lost }: { media: MediaFileData[]; lost: number }) => {
+  const removed = media.length > lost;
+  const wholeSeries = media.filter(isSeriesMember).length > lost;
+  return (
+    <>
+      <p>{media.map((value) => value.name).join(", ")}</p>
+      {removed && <p>{t`Archive files are kept. Their inventory records and Media profiles will be removed.`}</p>}
+      {lost > 0 && (
+        <p>
+          {t`${plural(lost, {
+            one: "# selected Media belongs to a Media series whose other members stay. It is kept and marked lost, together with its copies and parity shards.",
+            other:
+              "# selected Media belong to a Media series whose other members stay. They are kept and marked lost, together with their copies and parity shards.",
+          })}`}
+        </p>
+      )}
+      {wholeSeries && <p>{t`Every member of a Media series is selected. They are removed with the parity shards and scratch files of that series.`}</p>}
+      {removed && media.some((value) => value.media.encryptionKeySaved) && (
+        <p>{t`Keys stored in Tape profiles will also be removed. Reading encrypted Tape will depend on a key copy you keep outside YATM.`}</p>
+      )}
+    </>
+  );
+};
+
+/** What a listed series member adds to its row: its series, number, state and parity on Media. */
+const seriesDetail = ({ media }: MediaFileData, reply?: InspectSeriesResponse): string => {
+  const number = String(media.seriesNumber);
+  const member = reply?.members.find((value) => value.media?.id === media.id);
+  const parity = parityOnMedia(member, reply?.series?.m);
+  const unhealthy = member?.unhealthyParityShardCount ?? 0;
+  return [
+    reply?.series?.name ?? t`Media series member`,
+    t`series number ${number}`,
+    ...memberStates(media),
+    ...(member?.parityOnMedia === undefined ? [] : [t`parity on Media ${parity}`]),
+    ...(unhealthy > 0
+      ? [t`${plural(unhealthy, { one: "# damaged, missing or unreadable parity shard", other: "# damaged, missing or unreadable parity shards" })}`]
+      : []),
+  ].join(" · ");
+};
 const mediaSortActionIds = [ChonkyActions.SortFilesByName.id, ChonkyActions.SortFilesBySize.id, ChonkyActions.SortFilesByDate.id];
 
 const mediaRootID = "0";
@@ -83,6 +128,7 @@ export const useMediaBrowser = (
   const [folderChain, setFolderChain] = useState<FileArray>(() => [mediaRoot()]);
   const [panelLoading, setPanelLoading] = useState<"initial" | "refreshing" | "more" | undefined>("initial");
   const [loadError, setLoadError] = useState("");
+  const [series, setSeries] = useState<Record<string, InspectSeriesResponse>>({});
   const loading = useRef(false);
   const request = useRef(0);
   const retryPage = useRef<BrowserPage>({ kind: "media" });
@@ -98,6 +144,7 @@ export const useMediaBrowser = (
     retryPage.current = first;
     setLoadError("");
     setPanelLoading(initial ? "initial" : "refreshing");
+    const seriesIDs = new Set<bigint>();
     let page: BrowserPage | null = first;
     let append = false;
     let unpublished: FileArray = [];
@@ -117,7 +164,16 @@ export const useMediaBrowser = (
         }
         if (next) setPanelLoading("more");
         page = next;
+        for (const file of converted) if (isMediaFile(file) && isSeriesMember(file)) seriesIDs.add(file.media.seriesId);
       }
+      // One read per series, not per member; a failed one leaves its rows with what the list reported.
+      void (async () => {
+        for (const id of seriesIDs) {
+          const reply = await mediaCli.inspectSeries({ id }).response.catch(() => undefined);
+          if (sequence !== request.current) return;
+          if (reply) setSeries((current) => ({ ...current, [String(id)]: reply }));
+        }
+      })();
     } catch (error) {
       if (sequence !== request.current) return;
       const message = errorMessage(error, t`Could not read Media`);
@@ -206,25 +262,25 @@ export const useMediaBrowser = (
         case DeleteMediaAction.id: {
           const media = data.state.selectedFilesForAction.filter(isMediaFile);
           if (media.length === 0) return;
-          ask({
-            title: t`Remove Media from Library?`,
-            confirmLabel: t`Remove`,
-            danger: true,
-            children: (
-              <>
-                <p>{media.map((value) => value.name).join(", ")}</p>
-                <p>{t`Archive files are kept. Their inventory records and Media profiles will be removed.`}</p>
-                {media.some((value) => value.media.encryptionKeySaved) && (
-                  <p>{t`Keys stored in Tape profiles will also be removed. Reading encrypted Tape will depend on a key copy you keep outside YATM.`}</p>
-                )}
-              </>
-            ),
-            onConfirm: async () => {
-              await mediaCli.delete({ ids: media.map((value) => BigInt(value.id)), dryrun: false }).response;
-              selectFile(null);
-              void openFolder(mediaRoot());
+          const ids = media.map((value) => BigInt(value.id));
+          runUIAction(
+            async () => {
+              // Only the server knows whether the selection holds every member of a series.
+              const lost = media.some(isSeriesMember) ? Number((await mediaCli.delete({ ids, dryrun: true }).response).lostMediaCount) : 0;
+              ask({
+                title: t`Remove Media from Library?`,
+                confirmLabel: t`Remove`,
+                danger: true,
+                children: <MediaRemovalNotes media={media} lost={lost} />,
+                onConfirm: async () => {
+                  await mediaCli.delete({ ids, dryrun: false }).response;
+                  selectFile(null);
+                  void openFolder(mediaRoot());
+                },
+              });
             },
-          });
+            t`Could not check the selected Media`,
+          );
           return;
         }
         case InspectMediaAction.id:
@@ -269,6 +325,16 @@ export const useMediaBrowser = (
     [inspectMedia, openFolder, scanMedia, selectFile, ask, addToLibrary, folderChain],
   );
 
+  const rows = useMemo(
+    () =>
+      files.map((file) =>
+        isMediaFile(file) && isSeriesMember(file)
+          ? { ...file, details: [...(file.details ?? []), seriesDetail(file, series[String(file.media.seriesId)])] }
+          : file,
+      ),
+    [files, series],
+  );
+
   // The Media whose rows the list currently shows: the row under the Media root, which stays the
   // Position's Media however deep the list browsed.
   const media = folderChain.length > 1 ? (folderChain[1] as MediaFileData | undefined) : undefined;
@@ -284,7 +350,7 @@ export const useMediaBrowser = (
   return {
     medium: media,
     browserProps: {
-      files,
+      files: rows,
       folderChain,
       onFileAction,
       fileActions: [

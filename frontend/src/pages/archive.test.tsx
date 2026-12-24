@@ -7,9 +7,12 @@ import { addSelectionEntries } from "@/state/selections";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Navigate, Routes, Route, useParams } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { photosSeries, seriesReply } from "@/test/media-series";
 import { ArchiveJobSpec, CreateArchiveJobRequest, File, FileScope, FileOperationKind, FileKind, EntryKind, PreviewPolicy, FileSelection } from "@/entity";
 
-const { archiveCreate, latest, parents, estimate, capabilities, previewSettings } = vi.hoisted(() => ({
+const { archiveCreate, latest, parents, estimate, capabilities, previewSettings, listSeries, inspectSeries } = vi.hoisted(() => ({
+  listSeries: vi.fn(),
+  inspectSeries: vi.fn(),
   archiveCreate: vi.fn(),
   latest: vi.fn(),
   parents: vi.fn(),
@@ -24,6 +27,7 @@ vi.mock("@/api", async (original) => ({
     getCreation: latest,
     estimate,
   },
+  mediaCli: { listSeries, inspectSeries },
   previewCli: { getCapabilities: capabilities },
   // The Preview policy select reads the generation group, not the Library group.
   settingsCli: { get: previewSettings },
@@ -183,9 +187,9 @@ const Destination = () => <div>Job {useParams().id}</div>;
 const settled = async () => {
   await screen.findByRole("button", { name: "Archive…" });
 };
-const show = async (store?: AppStore) => {
+const show = async (store?: AppStore, path = "/archive") => {
   const page = render(
-    <MemoryRouter initialEntries={["/archive"]}>
+    <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route path="/archive" element={<ArchiveBrowser />} />
         <Route path="/jobs/:id" element={<Destination />} />
@@ -193,7 +197,8 @@ const show = async (store?: AppStore) => {
     </MemoryRouter>,
     { store },
   );
-  await settled();
+  // A form opened to close a series starts with its dialog, which hides the page behind it.
+  if (path === "/archive") await settled();
   return page;
 };
 const configure = () => userEvent.click(screen.getByRole("button", { name: "Archive…" }));
@@ -215,6 +220,104 @@ beforeEach(() => {
     }),
   );
 });
+describe("closing a Media series instead of archiving files", () => {
+  const closing = () => screen.findByRole("dialog", { name: "Close a Media series" });
+  const prepare = () => screen.getByRole("button", { name: "Prepare archive" });
+  const submitted = () => archiveCreate.mock.calls[0][0] as CreateArchiveJobRequest;
+  beforeEach(() => {
+    listSeries.mockReturnValue(call({ series: [photosSeries], hasMore: false }));
+    inspectSeries.mockReturnValue(call(seriesReply()));
+  });
+
+  it("chooses an open series without a file selection and hides the file options", async () => {
+    await show();
+    expect(screen.getByRole("button", { name: "Archive…" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Close a Media series…" }));
+    const dialog = await closing();
+    expect(prepare()).toBeDisabled();
+    expect(within(dialog).queryByRole("textbox", { name: "Target Media count" })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("combobox", { name: "Previews" })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: /^Advanced/ })).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("combobox", { name: "Media series" }));
+    await userEvent.click(await screen.findByRole("option", { name: /^Photos 2026/ }));
+    // 9 shards of 100 GiB at the closing peak of a 4+2 series.
+    expect(
+      await within(dialog).findByText(
+        "Writes the remaining parity shards to at most 2 closing Media, each a new one. After the first, the series accepts no more members. The parity-shard scratch directory needs up to 900 GB.",
+      ),
+    ).toBeVisible();
+    await userEvent.click(prepare());
+    expect(await screen.findByText("Job 42")).toBeInTheDocument();
+    expect(submitted()).toEqual({ priority: 1n, spec: ArchiveJobSpec.create({ closeSeriesId: 5n }), previewPolicy: PreviewPolicy.NONE, forceRehash: false });
+    expect(submitted().spec).not.toHaveProperty("targetMediaCount");
+  });
+
+  it("opens prefilled from the series page and keeps the unsent file selection", async () => {
+    // The latest Archive's file options do not carry into closing a series.
+    latest.mockReturnValue(
+      call({
+        request: CreateArchiveJobRequest.create({ previewPolicy: PreviewPolicy.MISSING_ONLY, spec: { targetMediaCount: 3, writeSignatureCache: false } }),
+      }),
+    );
+    const store = createAppStore();
+    addSelectionEntries(store, "archive", [
+      {
+        key: "7",
+        name: "photo.jpg",
+        path: "Trips/photo.jpg",
+        selection: FileSelection.create({ target: { oneofKind: "library", library: { fileId: 7n } }, scope: FileScope.ALL }),
+      },
+    ]);
+    await show(store, "/archive?close_series=5");
+    const dialog = await closing();
+    await waitFor(() => expect(within(dialog).getByRole("combobox", { name: "Media series" })).toHaveValue("Photos 2026 · 4+2 · shard size 100 GB"));
+    expect(inspectSeries).toHaveBeenCalledWith({ id: 5n }, { abort: expect.any(AbortSignal) });
+    await userEvent.click(prepare());
+    expect(await screen.findByText("Job 42")).toBeInTheDocument();
+    expect(submitted()).toEqual({ priority: 1n, spec: ArchiveJobSpec.create({ closeSeriesId: 5n }), previewPolicy: PreviewPolicy.NONE, forceRehash: false });
+    expect(store.getState().selections.archive.entries).toHaveLength(1);
+  });
+
+  it("returns to the file options when the dialog opens for the selection", async () => {
+    await show();
+    await userEvent.click(screen.getByRole("button", { name: "Add two files" }));
+    await screen.findByText("Selected · 2");
+    await userEvent.click(screen.getByRole("button", { name: "Close a Media series…" }));
+    await userEvent.click(within(await closing()).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Archive…" })).toBeVisible());
+    await configure();
+    expect(await screen.findByRole("dialog", { name: "Archive" })).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Target Media count" })).toBeVisible();
+    await userEvent.click(prepare());
+    expect(await screen.findByText("Job 42")).toBeInTheDocument();
+    expect(submitted().spec?.closeSeriesId).toBeUndefined();
+    expect(submitted().spec?.selections).toHaveLength(2);
+  });
+
+  it.each([
+    { name: "a closed series", reply: { series: { ...photosSeries, closedAtNs: 1n } }, reason: "This series is already closed." },
+    { name: "a series without members", reply: { members: [] }, reason: "This series has no members, so there is no parity to write." },
+  ])("does not submit $name", async ({ reply, reason }) => {
+    inspectSeries.mockReturnValue(call(seriesReply(reply)));
+    await show(undefined, "/archive?close_series=5");
+    expect(await within(await closing()).findByText(reason)).toBeVisible();
+    expect(prepare()).toBeDisabled();
+  });
+
+  it("says what to configure while a scratch directory is not configured and retries a failed read", async () => {
+    inspectSeries.mockImplementationOnce(() => ({ response: Promise.reject(new Error("Library offline")) }));
+    inspectSeries.mockReturnValue(call(seriesReply({ parityShardScratchBytes: undefined })));
+    await show(undefined, "/archive?close_series=5");
+    const dialog = await closing();
+    expect(await within(dialog).findByText("Library offline")).toBeVisible();
+    expect(prepare()).toBeDisabled();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Retry" }));
+    expect(
+      await within(dialog).findByText(/set paths\.data_shard_scratch and paths\.parity_shard_scratch in config\.yaml and restart the service/),
+    ).toBeVisible();
+  });
+});
+
 describe("Unified Archive selection", () => {
   it("retains folder browsing for a selection opened from the Files page", async () => {
     parents.mockReturnValue(call({ parents: [File.create({ id: 9n, name: "Plans", kind: FileKind.DIRECTORY })] }));

@@ -12,6 +12,7 @@ vi.mock("@/pages/scan", () => ({ ScanBrowser: () => <div>Scan creation page</div
 vi.mock("@/pages/locations", () => ({ LocationsBrowser: () => <div>Locations page</div> }));
 vi.mock("@/pages/file", () => ({ FileBrowser: () => <div>Library files page</div> }));
 vi.mock("@/pages/media", () => ({ MediaBrowser: () => <div>Library media page</div> }));
+vi.mock("@/pages/media-series", () => ({ MediaSeriesBrowser: () => <div>Media series page</div> }));
 vi.mock("@/pages/jobs", () => ({ JobsBrowser: () => <div>Jobs page</div> }));
 vi.mock("@/pages/settings-general", () => ({ GeneralSettingsBrowser: () => <div>General settings page</div> }));
 vi.mock("@/pages/settings", () => ({ SettingsBrowser: () => <div>Settings page</div> }));
@@ -88,4 +89,35 @@ it("returns from a Location detail through the already-selected Locations tab", 
   expect(tab).toHaveAttribute("aria-selected", "true");
   await userEvent.click(tab);
   expect(screen.getByLabelText("Current route")).toHaveTextContent(/^\/settings\/locations$/);
+});
+
+it("reaches the Media series beside Media and returns from one series to the list", async () => {
+  render(
+    <MemoryRouter initialEntries={["/media"]}>
+      <App />
+      <CurrentRoute />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByText("Library media page")).toBeInTheDocument();
+  const views = within(screen.getByRole("navigation", { name: "Library views" }));
+  expect(views.getByRole("tab", { name: "Media" })).toHaveAttribute("aria-selected", "true");
+  await userEvent.click(views.getByRole("tab", { name: "Media series" }));
+  expect(await screen.findByText("Media series page")).toBeInTheDocument();
+  expect(screen.getByLabelText("Current route")).toHaveTextContent(/^\/media\/series$/);
+  await userEvent.click(views.getByRole("tab", { name: "Files" }));
+  expect(await screen.findByText("Library files page")).toBeInTheDocument();
+});
+
+it("keeps the Media series tab selected on one series", async () => {
+  render(
+    <MemoryRouter initialEntries={["/media/series/5"]}>
+      <App />
+      <CurrentRoute />
+    </MemoryRouter>,
+  );
+  await screen.findByText("Media series page");
+  const tab = screen.getByRole("tab", { name: "Media series" });
+  expect(tab).toHaveAttribute("aria-selected", "true");
+  await userEvent.click(tab);
+  expect(screen.getByLabelText("Current route")).toHaveTextContent(/^\/media\/series$/);
 });

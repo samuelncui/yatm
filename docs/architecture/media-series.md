@@ -277,13 +277,14 @@ typed fields, and derivable facts are not stored.
 
 ## Writing Members
 
-- Each new Media (FORMAT) can join a series. The default is the previous Media's series, and for a
-  Job's first Media the series written most recently; one that is closed or has a closing Media is never the default, while one whose
+- Each new Media (FORMAT) chooses its series in a searchable, clearable select with a create button;
+  empty means none. The default is the previous Media's series, and for a Job's first Media the series
+  written most recently; one that is closed or has a closing Media is never the default, while one whose
   [closing](#closing-a-series) has only begun can be, and refuses the write. Creating asks for the name, k, m and
   estimated capacity. A series without members can be deleted.
 - An APPEND continues only the unsealed last member of a series, which needs no series choice; a
   sealed, lost or closing member refuses it with that reason. Starting a new member after one that is
-  not full seals that member.
+  not full seals that member, and the dialog says so.
 - One Job writes to a series at a time, closing included; another one is refused at once and names the
   writer. A member is written one file at a time, because its data area follows write order.
 - A file whose frames can exceed k·S bytes fits no member. As the first file to write it refuses the
@@ -305,7 +306,8 @@ typed fields, and derivable facts are not stored.
 ## Closing a Series
 
 Closing is optional. It gives the last members full protection on Media, ends the series' scratch use,
-or retires a series, for example at a new Tape generation. It is an Archive without files, not a new Job kind.
+or retires a series, for example at a new Tape generation. The Archive creation form offers it instead
+of a file selection, and the series page opens that form prefilled; it is not a new Job kind.
 
 The [Archive Job](archive.md#closing-a-media-series) writes every unwritten parity shard and computes
 unfinished groups with their absent data shards as zeros. All first parity shards go to the first

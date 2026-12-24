@@ -48,7 +48,11 @@ export type StageView = {
   loading: boolean;
 };
 
+/** The phases of a Media series write that work on parity shards; their bytes are in the stage, not in the Job's counters. */
+const parityPhases = new Set([JobPhase.WAITING_FOR_PARITY, JobPhase.COMPUTING_PARITY, JobPhase.WRITING_PARITY]);
+
 const activePhases = new Set([
+  ...parityPhases,
   JobPhase.INDEXING,
   JobPhase.PREPARING_MEDIA,
   JobPhase.COPYING_TO_MEDIA,
@@ -96,6 +100,9 @@ const phaseLabels: Partial<Record<JobPhase, MessageDescriptor>> = {
   [JobPhase.PUBLISHING_SOURCE]: msg({ message: "publishing source", context: "Job phase" }),
   [JobPhase.PROCESSING_CONTENT]: msg({ message: "processing content", context: "Job phase" }),
   [JobPhase.CALIBRATING]: msg({ message: "calibrating", context: "Job phase" }),
+  [JobPhase.WAITING_FOR_PARITY]: msg({ message: "Waiting for parity", context: "Job phase" }),
+  [JobPhase.COMPUTING_PARITY]: msg({ message: "Computing parity", context: "Job phase" }),
+  [JobPhase.WRITING_PARITY]: msg({ message: "Writing parity shards", context: "Job phase" }),
 };
 
 const phaseLabel = (phase: JobPhase) => {
@@ -243,6 +250,9 @@ export const JobCard = ({
   );
 };
 
+/** What a Job's manifest counts. */
+export type JobItems = "files" | "parity-shards";
+
 // The counter a phase displays, in the words the card uses for it.
 const counterLabel = (job: Job, phase: JobPhase): string => {
   switch (phase) {
@@ -291,11 +301,18 @@ export function stageView(job: Job, progress: Progress | null): StageView {
   };
 }
 
-// The counter rows of the frame: completed/total in the stage's own unit, plus elapsed and speed.
-export function counterRows(view: StageView, progress: Progress | null): ProgressRow[] {
+// The counter rows of the frame: completed/total in the stage's own unit, plus elapsed and speed. The
+// Job's items are files, or the parity shards of a Job that closes a Media series.
+export function counterRows(view: StageView, progress: Progress | null, items: JobItems = "files"): ProgressRow[] {
+  const shards = items === "parity-shards";
   const bytes = view.unit === ProgressUnit.BYTES;
   const totalKnown = progress?.totalKnown === true;
-  const rate = progress?.stage?.ratePerSecond;
+  const stage = progress?.stage;
+  const rate = stage?.ratePerSecond;
+  const parity = parityPhases.has(view.phase);
+  const speed = parity ? rate : progress?.speedBytesPerSecond;
+  const stageDone = formatFilesize(stage?.completed ?? 0n);
+  const stageTotal = stage?.total === undefined ? "--" : formatFilesize(stage.total);
   const counter = view.counterLabel;
   const completed = Number(progress?.copiedFileCount ?? 0n);
   const totalFileCount = Number(progress?.totalFileCount ?? 0n);
@@ -307,13 +324,7 @@ export function counterRows(view: StageView, progress: Progress | null): Progres
     },
     {
       name: t`Current Speed`,
-      value: bytes
-        ? progress?.speedBytesPerSecond
-          ? t`${formatFilesize(progress.speedBytesPerSecond)}/s`
-          : "--"
-        : rate !== undefined
-          ? t`${rate.toFixed(1)} items/s`
-          : "--",
+      value: bytes ? (speed ? t`${formatFilesize(speed)}/s` : "--") : rate !== undefined ? t`${rate.toFixed(1)} items/s` : "--",
     },
     {
       name: t`Average Speed`,
@@ -321,13 +332,14 @@ export function counterRows(view: StageView, progress: Progress | null): Progres
       help: t`Average throughput in the active read or copy session.`,
     },
     { name: t`Stage Remaining`, value: view.eta, help: t`Approximate time for the current work stage. Later stages are excluded.` },
-    { name: t`${counter} Files`, value: view.loading ? "--" : completed },
+    ...(parity && bytes ? [{ name: t`Stage Bytes`, value: t`${stageDone} of ${stageTotal}` }] : []),
+    { name: shards ? t`Written Parity Shards` : t`${counter} Files`, value: view.loading ? "--" : completed },
     // Preview counts decoder items, so the bytes beside that counter describe the source content
     // rather than the work this stage performed.
     ...(view.phase === JobPhase.GENERATING_PREVIEWS
       ? []
-      : [{ name: t`${counter} Bytes`, value: view.loading ? "--" : formatFilesize(progress?.copiedBytes ?? 0n) }]),
-    { name: t`Total Files`, value: totalKnown ? totalFileCount : "--" },
+      : [{ name: shards ? t`Written Bytes` : t`${counter} Bytes`, value: view.loading ? "--" : formatFilesize(progress?.copiedBytes ?? 0n) }]),
+    { name: shards ? t`Total Parity Shards` : t`Total Files`, value: totalKnown ? totalFileCount : "--" },
     { name: t`Total Bytes`, value: totalKnown ? formatFilesize(progress?.totalBytes ?? 0n) : "--" },
   ];
 }
@@ -364,6 +376,7 @@ export const JobProgressFrame = ({ view, rows }: { view: StageView; rows: Progre
 export const JobProgressCard = ({
   job,
   progress,
+  items,
   rows,
   extras,
   buttons,
@@ -371,6 +384,7 @@ export const JobProgressCard = ({
 }: {
   job: Job;
   progress: Progress | null;
+  items?: JobItems;
   rows?: ProgressRow[];
   extras?: ReactNode;
   buttons?: ReactNode;
@@ -383,7 +397,7 @@ export const JobProgressCard = ({
       onVisibilityChange={onVisibilityChange}
       detail={
         <>
-          <JobProgressFrame view={view} rows={[...counterRows(view, progress), ...(rows ?? [])]} />
+          <JobProgressFrame view={view} rows={[...counterRows(view, progress, items), ...(rows ?? [])]} />
           {extras}
         </>
       }

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -146,6 +146,38 @@ describe("ArchiveCard", () => {
       { id: 20n, limit: 200, cursor: "", order: JobResultOrder.ASCENDING, includeTotal: true, filterStatus: [] },
       { abort: expect.any(AbortSignal) },
     );
+  });
+
+  it("counts the parity shards of a Job that closes a Media series instead of files", async () => {
+    getProgress.mockReturnValue(
+      call({ progress: Progress.create({ totalKnown: true, copiedFileCount: 5n, totalFileCount: 11n }), closeSeriesId: 5n, nextClosingMedia: 2 }),
+    );
+    render(<ArchiveCard job={job} />);
+    const total = await screen.findByText("Total Parity Shards");
+    expect(within(total.closest<HTMLElement>(".job-metric")!).getByText("11")).toBeInTheDocument();
+    const written = screen.getByText("Written Parity Shards");
+    expect(within(written.closest<HTMLElement>(".job-metric")!).getByText("5")).toBeInTheDocument();
+    expect(screen.queryByText("Total Files")).not.toBeInTheDocument();
+  });
+
+  it("lists the parity shards of a Job that closes a Media series instead of files", async () => {
+    listFiles.mockReturnValue(
+      call({
+        items: [
+          ArchiveItem.create({ id: 5n, sizeBytes: 7n, status: CopyStatus.PENDING, parityShard: { group: 3n, index: 2, closingMedia: 1 } }),
+          ArchiveItem.create({ id: 6n, sizeBytes: 7n, status: CopyStatus.COMPLETED, parityShard: { group: 4n, index: 1, closingMedia: 2 } }),
+        ],
+        hasMore: false,
+        totalFileCount: 2n,
+      }),
+    );
+    render(<ArchiveCard job={job} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Results" }));
+    expect(await screen.findByText("Parity group 3 · parity shard 2")).toBeInTheDocument();
+    expect(screen.getByText("7 B · pending · closing Media 1")).toBeInTheDocument();
+    expect(screen.getByText("Parity group 4 · parity shard 1")).toBeInTheDocument();
+    expect(screen.getByText("7 B · closing Media 2")).toBeInTheDocument();
+    expect(screen.queryByText("Unknown file")).not.toBeInTheDocument();
   });
 
   it("shows the companion Preview Job or its preparation failure independently of archive progress", async () => {
