@@ -14,15 +14,15 @@ export enum CopyStatus {
      */
     PENDING = 1,
     /**
-     * @generated from protobuf enum value: COPY_STATUS_STAGED = 3;
+     * @generated from protobuf enum value: COPY_STATUS_STAGED = 2;
      */
-    STAGED = 3,
+    STAGED = 2,
     /**
-     * @generated from protobuf enum value: COPY_STATUS_SUBMITTED = 4;
+     * @generated from protobuf enum value: COPY_STATUS_SUBMITTED = 3;
      */
-    SUBMITTED = 4,
+    SUBMITTED = 3,
     /**
-     * @generated from protobuf enum value: COPY_STATUS_COMPLETED = 5;
+     * @generated from protobuf enum value: COPY_STATUS_COMPLETED = 4;
      */
-    COMPLETED = 5
+    COMPLETED = 4
 }

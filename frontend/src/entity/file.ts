@@ -240,21 +240,21 @@ export enum OriginalAvailability {
      */
     UNSPECIFIED = 0,
     /**
-     * @generated from protobuf enum value: ORIGINAL_AVAILABILITY_PRESENT = 2;
+     * @generated from protobuf enum value: ORIGINAL_AVAILABILITY_PRESENT = 1;
      */
-    PRESENT = 2,
+    PRESENT = 1,
     /**
-     * @generated from protobuf enum value: ORIGINAL_AVAILABILITY_MISSING = 3;
+     * @generated from protobuf enum value: ORIGINAL_AVAILABILITY_MISSING = 2;
      */
-    MISSING = 3,
+    MISSING = 2,
+    /**
+     * @generated from protobuf enum value: ORIGINAL_AVAILABILITY_UNAVAILABLE = 3;
+     */
+    UNAVAILABLE = 3,
     /**
      * @generated from protobuf enum value: ORIGINAL_AVAILABILITY_UNLINKED = 4;
      */
-    UNLINKED = 4,
-    /**
-     * @generated from protobuf enum value: ORIGINAL_AVAILABILITY_UNAVAILABLE = 5;
-     */
-    UNAVAILABLE = 5
+    UNLINKED = 4
 }
 // @generated message type with reflection information, may provide speed optimized methods
 class LocationSelection$Type extends MessageType<LocationSelection> {

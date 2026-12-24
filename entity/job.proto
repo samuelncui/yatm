@@ -17,20 +17,19 @@ service JobService {
 // failures return to their pre-Media state with that reason and published results retained.
 // Current execution is a live observation reported through JobPhase, not durable state.
 enum JobStatus {
-
     JOB_STATUS_UNSPECIFIED = 0;
     JOB_STATUS_PREPARING = 1;
     JOB_STATUS_READY = 2;
-    JOB_STATUS_COMPLETED = 4;
-    JOB_STATUS_FAILED = 5;
+    JOB_STATUS_COMPLETED = 3;
+    JOB_STATUS_FAILED = 4;
 }
 
 enum JobKind {
     JOB_KIND_UNSPECIFIED = 0;
     JOB_KIND_ARCHIVE = 1;
     JOB_KIND_RESTORE = 2;
-    JOB_KIND_SCAN = 4;
-    JOB_KIND_CALIBRATION = 5;
+    JOB_KIND_SCAN = 3;
+    JOB_KIND_CALIBRATION = 4;
 }
 
 // JobPhase is the live stage of an active Job attempt. QUEUED waits for its Media resource;
@@ -38,17 +37,17 @@ enum JobKind {
 // resumes a former live phase or automatically starts a former queued attempt.
 enum JobPhase {
     JOB_PHASE_UNSPECIFIED = 0;
-    JOB_PHASE_INDEXING = 2;
-    JOB_PHASE_QUEUED = 3;
-    JOB_PHASE_PREPARING_MEDIA = 4;
-    JOB_PHASE_COPYING_TO_MEDIA = 5;
-    JOB_PHASE_COPYING_FROM_MEDIA = 6;
-    JOB_PHASE_FINALIZING_MEDIA = 7;
-    JOB_PHASE_COMPLETED = 8;
-    JOB_PHASE_GENERATING_PREVIEWS = 9;
-    JOB_PHASE_PUBLISHING_SOURCE = 13;
-    JOB_PHASE_PROCESSING_CONTENT = 15;
-    JOB_PHASE_CALIBRATING = 17;
+    JOB_PHASE_INDEXING = 1;
+    JOB_PHASE_QUEUED = 2;
+    JOB_PHASE_PREPARING_MEDIA = 3;
+    JOB_PHASE_COPYING_TO_MEDIA = 7;
+    JOB_PHASE_COPYING_FROM_MEDIA = 8;
+    JOB_PHASE_FINALIZING_MEDIA = 9;
+    JOB_PHASE_PUBLISHING_SOURCE = 10;
+    JOB_PHASE_PROCESSING_CONTENT = 11;
+    JOB_PHASE_GENERATING_PREVIEWS = 12;
+    JOB_PHASE_CALIBRATING = 13;
+    JOB_PHASE_COMPLETED = 14;
 }
 
 // JobResultOrder selects the direction of one Job manifest result page.

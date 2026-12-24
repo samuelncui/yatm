@@ -194,10 +194,10 @@ class MetadataAuditTest(unittest.TestCase):
         with contextlib.closing(sqlite3.connect(self.state_db)) as db, db:
             db.executescript("""
                 CREATE TABLE job (status, priority);
-                INSERT INTO job VALUES (4, 3);
+                INSERT INTO job VALUES (3, 3);
                 CREATE TABLE items (id INTEGER PRIMARY KEY, size, target_path, media_path, status, media_id, data);
             """)
-            db.execute("INSERT INTO items VALUES (1,3,'folder/sample','folder/sample',4,1,?)", (
+            db.execute("INSERT INTO items VALUES (1,3,'folder/sample','folder/sample',3,1,?)", (
                 b"\x0a\x14source/folder/sample",
             ))
 
@@ -302,8 +302,8 @@ class MetadataAuditTest(unittest.TestCase):
                       b"\x0a\x20\x12\x1e\x0a\x18\x0a\x06source\x12\x06folder\x12\x06sample\x10\x03\x18\x02"):
             with self.subTest(state=state):
                 self.sql(self.original / "tapes.db", "UPDATE jobs SET state=? WHERE id=1", (state,))
-                self.sql(self.state_db, "UPDATE job SET status=4")
-                self.sql(self.state_db, "UPDATE items SET status=4, media_path='folder/sample', media_id=1")
+                self.sql(self.state_db, "UPDATE job SET status=3")
+                self.sql(self.state_db, "UPDATE items SET status=3, media_path='folder/sample', media_id=1")
                 with self.assertRaisesRegex(AssertionError, "Unwritten Archive item differs"):
                     audit.check(self.original, self.migrated)
                 # An unwritten source migrates as a pending item of a READY Job.
@@ -346,7 +346,7 @@ class MetadataAuditTest(unittest.TestCase):
     def test_unsupported_migrated_kinds_and_states_precede_item_assumptions(self):
         # A missing Archive items table must not obscure an unsupported Job boundary.
         self.sql(self.state_db, "DROP TABLE items")
-        for kind, status in ((2, 4), (4, 4), (1, 1), (1, 5)):
+        for kind, status in ((2, 3), (3, 3), (1, 1), (1, 4)):
             with self.subTest(kind=kind, status=status):
                 self.sql(self.catalog, "UPDATE jobs SET kind=?", (kind,))
                 self.sql(self.state_db, "UPDATE job SET status=?", (status,))

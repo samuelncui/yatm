@@ -232,7 +232,7 @@ func TestOrganizationCopyIsRejected(t *testing.T) {
 	f.write(t, "source", "untouched")
 	stream := &operationStream{ctx: context.Background()}
 	err := (&service{exe: f.exe}).executeRequest(&operationRequest{Spec: &entity.FileOperationSpec{
-		Kind: entity.FileOperationKind(2), Sources: []*entity.FileOperationRef{f.ref(t, "source")}, Destination: f.ref(t, ""), Name: "copy"}}, stream)
+		Kind: entity.FileOperationKind(99), Sources: []*entity.FileOperationRef{f.ref(t, "source")}, Destination: f.ref(t, ""), Name: "copy"}}, stream)
 	require.ErrorContains(t, err, "unsupported")
 	require.Empty(t, stream.updates)
 	require.NoFileExists(t, filepath.Join(f.root, "copy"))

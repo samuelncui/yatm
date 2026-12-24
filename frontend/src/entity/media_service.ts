@@ -857,33 +857,33 @@ export enum DeviceFeatureKind {
      */
     SEQUENTIAL_WRITE = 3,
     /**
-     * @generated from protobuf enum value: DEVICE_FEATURE_KIND_LOCATE = 6;
+     * @generated from protobuf enum value: DEVICE_FEATURE_KIND_LOCATE = 4;
      */
-    LOCATE = 6,
+    LOCATE = 4,
     /**
-     * @generated from protobuf enum value: DEVICE_FEATURE_KIND_READ_POSITION = 7;
+     * @generated from protobuf enum value: DEVICE_FEATURE_KIND_READ_POSITION = 5;
      */
-    READ_POSITION = 7,
+    READ_POSITION = 5,
     /**
-     * @generated from protobuf enum value: DEVICE_FEATURE_KIND_EARLY_WARNING = 8;
+     * @generated from protobuf enum value: DEVICE_FEATURE_KIND_EARLY_WARNING = 6;
      */
-    EARLY_WARNING = 8,
+    EARLY_WARNING = 6,
     /**
-     * @generated from protobuf enum value: DEVICE_FEATURE_KIND_HARDWARE_ENCRYPTION = 11;
+     * @generated from protobuf enum value: DEVICE_FEATURE_KIND_HARDWARE_ENCRYPTION = 7;
      */
-    HARDWARE_ENCRYPTION = 11,
+    HARDWARE_ENCRYPTION = 7,
     /**
-     * @generated from protobuf enum value: DEVICE_FEATURE_KIND_END_OF_WRAP_POSITION = 12;
+     * @generated from protobuf enum value: DEVICE_FEATURE_KIND_END_OF_WRAP_POSITION = 8;
      */
-    END_OF_WRAP_POSITION = 12,
+    END_OF_WRAP_POSITION = 8,
     /**
-     * @generated from protobuf enum value: DEVICE_FEATURE_KIND_CAPACITY_TO_WARNING = 13;
+     * @generated from protobuf enum value: DEVICE_FEATURE_KIND_CAPACITY_TO_WARNING = 9;
      */
-    CAPACITY_TO_WARNING = 13,
+    CAPACITY_TO_WARNING = 9,
     /**
-     * @generated from protobuf enum value: DEVICE_FEATURE_KIND_SOFTWARE_READ_ORDER = 15;
+     * @generated from protobuf enum value: DEVICE_FEATURE_KIND_SOFTWARE_READ_ORDER = 10;
      */
-    SOFTWARE_READ_ORDER = 15
+    SOFTWARE_READ_ORDER = 10
 }
 /**
  * @generated from protobuf enum yatm.v1.DeviceFeatureSupport
@@ -993,13 +993,13 @@ export enum DeviceFeatureEvidence {
      */
     UNSPECIFIED = 0,
     /**
-     * @generated from protobuf enum value: DEVICE_FEATURE_EVIDENCE_REPORTED = 2;
+     * @generated from protobuf enum value: DEVICE_FEATURE_EVIDENCE_REPORTED = 1;
      */
-    REPORTED = 2,
+    REPORTED = 1,
     /**
-     * @generated from protobuf enum value: DEVICE_FEATURE_EVIDENCE_OBSERVED = 3;
+     * @generated from protobuf enum value: DEVICE_FEATURE_EVIDENCE_OBSERVED = 2;
      */
-    OBSERVED = 3
+    OBSERVED = 2
 }
 /**
  * @generated from protobuf enum yatm.v1.TapeCapacityQuality

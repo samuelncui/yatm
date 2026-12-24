@@ -282,7 +282,7 @@ def check(original_directory, migrated_directory, *, staged=False, revisions=Non
                 sources = _fields(state[1][0])[2]
                 # Archive items the migration cannot place on one logged Media return to pending, and
                 # their Job to READY for another Media choice.
-                if row["kind"] != 1 or job["status"] not in (2, 4):
+                if row["kind"] != 1 or job["status"] not in (2, 3):
                     raise NotImplementedError(
                         f"Unsupported Job kind/state for Job ID {source['id']} "
                         f"(kind {row['kind']}, state {job['status']}); "
@@ -321,9 +321,9 @@ def check(original_directory, migrated_directory, *, staged=False, revisions=Non
                         assert reset or not written, "Archive item has no unique matching logged Position but was not reset"
                         assert reset, "Unwritten Archive item differs"
                         continue
-                    assert item["target_path"] == item["media_path"] == path and item["status"] == 4, "Archive item path or status differs"
+                    assert item["target_path"] == item["media_path"] == path and item["status"] == 3, "Archive item path or status differs"
                     assert matching == {item["media_id"]}, "Archive item has no unique matching logged Position"
-                assert job["status"] == (2 if pending else 4), "Archive Job status differs from its items"
+                assert job["status"] == (2 if pending else 3), "Archive Job status differs from its items"
                 ready += bool(pending)
             result["jobs"].append({
                 "id": source["id"], "items": len(items),

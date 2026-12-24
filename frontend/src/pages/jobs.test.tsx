@@ -201,7 +201,7 @@ describe("JobsBrowser", () => {
     expect(screen.getByTestId("job-card")).toHaveTextContent("job-1-1-2");
     await act(async () => vi.advanceTimersByTimeAsync(2000));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.getByTestId("job-card")).toHaveTextContent("job-1-2-4");
+    expect(screen.getByTestId("job-card")).toHaveTextContent(`job-1-2-${JobStatus.COMPLETED}`);
   });
 
   it.each([false, true])("does not overwrite a newer change with an in-flight snapshot page (deleted=%s)", async (deleted) => {
@@ -227,7 +227,7 @@ describe("JobsBrowser", () => {
     await act(async () => vi.advanceTimersByTimeAsync(2000));
     await act(async () => resolvePage({ jobs: [job(1n, 100n, 8n)], revision: 10n, hasMore: false }));
     expect(screen.queryByText("job-1-8-2")).not.toBeInTheDocument();
-    if (!deleted) expect(screen.getByText("job-1-11-4")).toBeInTheDocument();
+    if (!deleted) expect(screen.getByText(`job-1-11-${JobStatus.COMPLETED}`)).toBeInTheDocument();
   });
 
   it.each([false, true])("removes a focused job's stale card once deletion is confirmed (rpc=%s)", async (rpc) => {
@@ -263,7 +263,7 @@ describe("JobsBrowser", () => {
       </MemoryRouter>,
     );
     await act(async () => Promise.resolve());
-    expect(screen.getByText("job-42-9-4")).toBeInTheDocument();
+    expect(screen.getByText(`job-42-9-${JobStatus.COMPLETED}`)).toBeInTheDocument();
     await act(async () => vi.advanceTimersByTimeAsync(6000));
     expect(getJob).toHaveBeenCalledTimes(1);
   });
@@ -440,7 +440,7 @@ describe("JobsBrowser", () => {
     await act(async () => vi.advanceTimersByTimeAsync(2000));
 
     expect(screen.queryByText("job-2-9-2")).not.toBeInTheDocument();
-    expect(screen.getAllByTestId("job-card").map((element) => element.textContent)).toEqual(["job-3-13-2", "job-1-11-4"]);
+    expect(screen.getAllByTestId("job-card").map((element) => element.textContent)).toEqual(["job-3-13-2", `job-1-11-${JobStatus.COMPLETED}`]);
     expect((listJobs.mock.calls[1][0] as ListJobsRequest).filter?.changedAfterRevision).toBe(10n);
     expect((listJobs.mock.calls[2][0] as ListJobsRequest).filter?.changedAfterRevision).toBe(12n);
   });

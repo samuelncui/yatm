@@ -4,10 +4,9 @@ package yatm.v1;
 option go_package = "github.com/samuelncui/yatm/entity;entity";
 
 enum CopyStatus {
-
     COPY_STATUS_UNSPECIFIED = 0;
     COPY_STATUS_PENDING = 1;
-    COPY_STATUS_STAGED = 3;
-    COPY_STATUS_SUBMITTED = 4;
-    COPY_STATUS_COMPLETED = 5;
+    COPY_STATUS_STAGED = 2;
+    COPY_STATUS_SUBMITTED = 3;
+    COPY_STATUS_COMPLETED = 4;
 }

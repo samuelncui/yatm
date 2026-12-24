@@ -383,13 +383,13 @@ class TarWorkflowTests(unittest.TestCase):
         with closing(sqlite3.connect(database)) as db:
             db.execute("CREATE TABLE items (id INTEGER, status INTEGER, size INTEGER, media_id INTEGER, "
                        "target_path TEXT, media_path TEXT, result BLOB)")
-            db.execute("INSERT INTO items VALUES (7,4,1,9,'format/one','archive/one',NULL)")
+            db.execute("INSERT INTO items VALUES (7,3,1,9,'format/one','archive/one',NULL)")
             db.commit()
         items = {"format/one": {"id": "7", "status": "COPY_STATUS_SUBMITTED", "size_bytes": "1", "media_id": "9",
                   "file": {"target_path": "format/one", "media_path": "archive/one"}}}
         self.assertEqual(self.cases.check_submitted_manifest(captured, items),
                          {"members": 1, "pending": 0, "submitted_results_cleared": True})
-        for column, value in (("status", 3), ("size", 2), ("media_id", 10), ("target_path", "other"),
+        for column, value in (("status", 2), ("size", 2), ("media_id", 10), ("target_path", "other"),
                               ("media_path", "other"), ("result", b"staged-storage")):
             with self.subTest(column=column), closing(sqlite3.connect(database)) as db:
                 db.execute("BEGIN")
@@ -398,7 +398,7 @@ class TarWorkflowTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "submitted Item"):
                     self.cases.check_submitted_manifest(captured, items)
                 db.execute("DELETE FROM items")
-                db.execute("INSERT INTO items VALUES (7,4,1,9,'format/one','archive/one',NULL)")
+                db.execute("INSERT INTO items VALUES (7,3,1,9,'format/one','archive/one',NULL)")
                 db.commit()
         with self.assertRaisesRegex(RuntimeError, "manifest membership"):
             self.cases.check_submitted_manifest(captured, {})
@@ -411,7 +411,7 @@ class TarWorkflowTests(unittest.TestCase):
         with closing(sqlite3.connect(database)) as db:
             db.execute("CREATE TABLE items (id INTEGER, status INTEGER, size INTEGER, media_id INTEGER, "
                        "target_path TEXT, media_path TEXT, result BLOB)")
-            db.execute("INSERT INTO items VALUES (1,4,0,9,'short/empty','recorded/empty',NULL)")
+            db.execute("INSERT INTO items VALUES (1,3,0,9,'short/empty','recorded/empty',NULL)")
             db.commit()
         # ProtoJSON omits scalar zero; absence must mean zero rather than an unknown file size.
         items = {"short/empty": {"id": "1", "status": "COPY_STATUS_SUBMITTED", "media_id": "9",

@@ -270,13 +270,13 @@ export enum JobStatus {
      */
     READY = 2,
     /**
-     * @generated from protobuf enum value: JOB_STATUS_COMPLETED = 4;
+     * @generated from protobuf enum value: JOB_STATUS_COMPLETED = 3;
      */
-    COMPLETED = 4,
+    COMPLETED = 3,
     /**
-     * @generated from protobuf enum value: JOB_STATUS_FAILED = 5;
+     * @generated from protobuf enum value: JOB_STATUS_FAILED = 4;
      */
-    FAILED = 5
+    FAILED = 4
 }
 /**
  * @generated from protobuf enum yatm.v1.JobKind
@@ -295,13 +295,13 @@ export enum JobKind {
      */
     RESTORE = 2,
     /**
-     * @generated from protobuf enum value: JOB_KIND_SCAN = 4;
+     * @generated from protobuf enum value: JOB_KIND_SCAN = 3;
      */
-    SCAN = 4,
+    SCAN = 3,
     /**
-     * @generated from protobuf enum value: JOB_KIND_CALIBRATION = 5;
+     * @generated from protobuf enum value: JOB_KIND_CALIBRATION = 4;
      */
-    CALIBRATION = 5
+    CALIBRATION = 4
 }
 /**
  * JobPhase is the live stage of an active Job attempt. QUEUED waits for its Media resource;
@@ -316,49 +316,49 @@ export enum JobPhase {
      */
     UNSPECIFIED = 0,
     /**
-     * @generated from protobuf enum value: JOB_PHASE_INDEXING = 2;
+     * @generated from protobuf enum value: JOB_PHASE_INDEXING = 1;
      */
-    INDEXING = 2,
+    INDEXING = 1,
     /**
-     * @generated from protobuf enum value: JOB_PHASE_QUEUED = 3;
+     * @generated from protobuf enum value: JOB_PHASE_QUEUED = 2;
      */
-    QUEUED = 3,
+    QUEUED = 2,
     /**
-     * @generated from protobuf enum value: JOB_PHASE_PREPARING_MEDIA = 4;
+     * @generated from protobuf enum value: JOB_PHASE_PREPARING_MEDIA = 3;
      */
-    PREPARING_MEDIA = 4,
+    PREPARING_MEDIA = 3,
     /**
-     * @generated from protobuf enum value: JOB_PHASE_COPYING_TO_MEDIA = 5;
+     * @generated from protobuf enum value: JOB_PHASE_COPYING_TO_MEDIA = 7;
      */
-    COPYING_TO_MEDIA = 5,
+    COPYING_TO_MEDIA = 7,
     /**
-     * @generated from protobuf enum value: JOB_PHASE_COPYING_FROM_MEDIA = 6;
+     * @generated from protobuf enum value: JOB_PHASE_COPYING_FROM_MEDIA = 8;
      */
-    COPYING_FROM_MEDIA = 6,
+    COPYING_FROM_MEDIA = 8,
     /**
-     * @generated from protobuf enum value: JOB_PHASE_FINALIZING_MEDIA = 7;
+     * @generated from protobuf enum value: JOB_PHASE_FINALIZING_MEDIA = 9;
      */
-    FINALIZING_MEDIA = 7,
+    FINALIZING_MEDIA = 9,
     /**
-     * @generated from protobuf enum value: JOB_PHASE_COMPLETED = 8;
+     * @generated from protobuf enum value: JOB_PHASE_PUBLISHING_SOURCE = 10;
      */
-    COMPLETED = 8,
+    PUBLISHING_SOURCE = 10,
     /**
-     * @generated from protobuf enum value: JOB_PHASE_GENERATING_PREVIEWS = 9;
+     * @generated from protobuf enum value: JOB_PHASE_PROCESSING_CONTENT = 11;
      */
-    GENERATING_PREVIEWS = 9,
+    PROCESSING_CONTENT = 11,
     /**
-     * @generated from protobuf enum value: JOB_PHASE_PUBLISHING_SOURCE = 13;
+     * @generated from protobuf enum value: JOB_PHASE_GENERATING_PREVIEWS = 12;
      */
-    PUBLISHING_SOURCE = 13,
+    GENERATING_PREVIEWS = 12,
     /**
-     * @generated from protobuf enum value: JOB_PHASE_PROCESSING_CONTENT = 15;
+     * @generated from protobuf enum value: JOB_PHASE_CALIBRATING = 13;
      */
-    PROCESSING_CONTENT = 15,
+    CALIBRATING = 13,
     /**
-     * @generated from protobuf enum value: JOB_PHASE_CALIBRATING = 17;
+     * @generated from protobuf enum value: JOB_PHASE_COMPLETED = 14;
      */
-    CALIBRATING = 17
+    COMPLETED = 14
 }
 /**
  * JobResultOrder selects the direction of one Job manifest result page.

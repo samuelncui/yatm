@@ -338,7 +338,7 @@ class TarCases(PhysicalEvidence):
                         "Captured pending Item retains staged or published storage")
                 continue
             item = expected[identifier]
-            require(status == 4 and item["status"] == "COPY_STATUS_SUBMITTED"
+            require(status == 3 and item["status"] == "COPY_STATUS_SUBMITTED"
                     and size == int(item.get("size_bytes", 0)) and media_id == int(item["media_id"])
                     and target == item["file"]["target_path"] and path == item["file"]["media_path"] and result is None,
                     "Captured submitted Item differs or retains provisional storage after publication")

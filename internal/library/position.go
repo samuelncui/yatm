@@ -39,7 +39,7 @@ type Position struct {
 	StorageMetadata *entity.StorageMetadata `gorm:"type:bytes" json:"storage_metadata,omitempty"`
 
 	// Health is the latest read of the copy's content; only its status is filtered by SQL.
-	HealthStatus entity.PositionHealth        `gorm:"not null;default:2;index:idx_positions_health" json:"health_status,omitempty"`
+	HealthStatus entity.PositionHealth        `gorm:"not null;default:1;index:idx_positions_health" json:"health_status,omitempty"`
 	HealthDetail *entity.PositionHealthDetail `gorm:"type:bytes" json:"health_detail,omitempty"`
 }
 

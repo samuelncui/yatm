@@ -154,35 +154,35 @@ export enum PositionHealth {
      */
     UNSPECIFIED = 0,
     /**
-     * @generated from protobuf enum value: POSITION_HEALTH_HEALTHY = 2;
+     * @generated from protobuf enum value: POSITION_HEALTH_HEALTHY = 1;
      */
-    HEALTHY = 2,
-    /**
-     * @generated from protobuf enum value: POSITION_HEALTH_DAMAGED = 3;
-     */
-    DAMAGED = 3,
-    /**
-     * @generated from protobuf enum value: POSITION_HEALTH_MISSING = 4;
-     */
-    MISSING = 4,
-    /**
-     * @generated from protobuf enum value: POSITION_HEALTH_UNREADABLE = 5;
-     */
-    UNREADABLE = 5,
+    HEALTHY = 1,
     /**
      * A pending difference on Media that can change in place: a read found other content. The copy
      * keeps its record, and its health detail holds what the read found.
      *
-     * @generated from protobuf enum value: POSITION_HEALTH_PENDING_CHANGED = 6;
+     * @generated from protobuf enum value: POSITION_HEALTH_PENDING_CHANGED = 2;
      */
-    PENDING_CHANGED = 6,
+    PENDING_CHANGED = 2,
     /**
      * A pending difference on Media that can change in place: a read found the file gone. The copy
      * keeps its record.
      *
-     * @generated from protobuf enum value: POSITION_HEALTH_PENDING_VANISHED = 7;
+     * @generated from protobuf enum value: POSITION_HEALTH_PENDING_VANISHED = 3;
      */
-    PENDING_VANISHED = 7
+    PENDING_VANISHED = 3,
+    /**
+     * @generated from protobuf enum value: POSITION_HEALTH_DAMAGED = 4;
+     */
+    DAMAGED = 4,
+    /**
+     * @generated from protobuf enum value: POSITION_HEALTH_MISSING = 5;
+     */
+    MISSING = 5,
+    /**
+     * @generated from protobuf enum value: POSITION_HEALTH_UNREADABLE = 6;
+     */
+    UNREADABLE = 6
 }
 /**
  * How resolving a pending changed copy treats it.

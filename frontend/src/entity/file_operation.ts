@@ -180,33 +180,33 @@ export enum FileOperationKind {
      */
     UNSPECIFIED = 0,
     /**
-     * @generated from protobuf enum value: FILE_OPERATION_KIND_MOVE = 1;
+     * @generated from protobuf enum value: FILE_OPERATION_KIND_MKDIR = 1;
      */
-    MOVE = 1,
+    MKDIR = 1,
     /**
-     * @generated from protobuf enum value: FILE_OPERATION_KIND_MKDIR = 3;
+     * @generated from protobuf enum value: FILE_OPERATION_KIND_MOVE = 2;
      */
-    MKDIR = 3,
+    MOVE = 2,
     /**
      * @generated from protobuf enum value: FILE_OPERATION_KIND_REMOVE = 4;
      */
     REMOVE = 4,
     /**
-     * @generated from protobuf enum value: FILE_OPERATION_KIND_SCAN = 5;
+     * @generated from protobuf enum value: FILE_OPERATION_KIND_UPDATE_METADATA = 5;
      */
-    SCAN = 5,
+    UPDATE_METADATA = 5,
     /**
-     * @generated from protobuf enum value: FILE_OPERATION_KIND_ARCHIVE = 6;
+     * @generated from protobuf enum value: FILE_OPERATION_KIND_ADMIT = 6;
      */
-    ARCHIVE = 6,
+    ADMIT = 6,
     /**
-     * @generated from protobuf enum value: FILE_OPERATION_KIND_UPDATE_METADATA = 7;
+     * @generated from protobuf enum value: FILE_OPERATION_KIND_SCAN = 7;
      */
-    UPDATE_METADATA = 7,
+    SCAN = 7,
     /**
-     * @generated from protobuf enum value: FILE_OPERATION_KIND_ADMIT = 8;
+     * @generated from protobuf enum value: FILE_OPERATION_KIND_ARCHIVE = 8;
      */
-    ADMIT = 8
+    ARCHIVE = 8
 }
 /**
  * @generated from protobuf enum yatm.v1.FileOperationOutcome
