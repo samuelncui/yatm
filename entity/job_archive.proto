@@ -33,12 +33,22 @@ message ArchiveFile {
     ExpectedFile expected = 4;
 }
 
+// A parity shard that a Job closing a Media series writes.
+message ArchiveParityShard {
+    int64 group = 1;
+    uint32 index = 2;
+    // Which closing Media holds it, from 1 to m.
+    uint32 closing_media = 3;
+}
+
 message ArchiveItem {
     int64 id = 1;
     CopyStatus status = 2;
     int64 size_bytes = 3;
     optional int64 media_id = 4;
     ArchiveFile file = 5;
+    // Set for a parity shard of a Job that closes a Media series, which has no file.
+    ArchiveParityShard parity_shard = 6;
 }
 
 message CreateArchiveJobRequest {
@@ -84,6 +94,13 @@ message GetArchiveJobProgressResponse {
     // already reached it, and Files left out because the chosen Media already held their content.
     optional int64 skipped_target_reached_count = 4;
     optional int64 skipped_already_on_media_count = 5;
+    // The Media series the write dialog preselects for the next new Media; absent when there is none.
+    optional int64 default_series_id = 6;
+    // The Media series this Job closes; absent for a Job that archives files. Such a Job counts parity
+    // shards where any other counts files.
+    optional int64 close_series_id = 7;
+    // Which closing Media the Job writes next, from 1 to m; 0 when none is left and for any other Job.
+    uint32 next_closing_media = 8;
 }
 
 message ListArchiveJobFilesRequest {

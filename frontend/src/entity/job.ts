@@ -328,6 +328,18 @@ export enum JobPhase {
      */
     PREPARING_MEDIA = 3,
     /**
+     * @generated from protobuf enum value: JOB_PHASE_WAITING_FOR_PARITY = 4;
+     */
+    WAITING_FOR_PARITY = 4,
+    /**
+     * @generated from protobuf enum value: JOB_PHASE_COMPUTING_PARITY = 5;
+     */
+    COMPUTING_PARITY = 5,
+    /**
+     * @generated from protobuf enum value: JOB_PHASE_WRITING_PARITY = 6;
+     */
+    WRITING_PARITY = 6,
+    /**
      * @generated from protobuf enum value: JOB_PHASE_COPYING_TO_MEDIA = 7;
      */
     COPYING_TO_MEDIA = 7,

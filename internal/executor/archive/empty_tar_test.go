@@ -102,7 +102,7 @@ func TestEmptyTarFormatRegistersNoMedia(t *testing.T) {
 					outcome <- err
 					return err
 				}
-				err := runner.archivePreparedMedia(attempt, target, session)
+				err := runner.archivePreparedMedia(attempt, target, session, nil)
 				err = errors.Join(err, runner.state.Transition(executor.MediaOperationWaitingForMedia))
 				outcome <- err
 				return err

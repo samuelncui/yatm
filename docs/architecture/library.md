@@ -73,6 +73,13 @@ a Tape file on a tar Tape and otherwise a path under `.yatm/data/` for a data ob
 for a parity shard; a closing Media holds no data object or data shard. Media responses report the
 series columns, the write state and the closing and lost flags, never the data object list.
 
+[Writes of a series](../../internal/library/media_series_write.go) change a member in three ways, each
+one transaction: registering it as the next series number of an open series whose last data member is
+sealed, together with the parity shards it holds; appending a data object, which a sealed or lost member
+refuses, and sealing it in the same write when it is full; and sealing it. A series is recorded as
+closed only while closing Media hold every parity shard that no data member carries. Publishing the
+copies of a member's data object never changes its series facts.
+
 [ParityShard](../../internal/library/parity_shard.go) holds one row per parity shard written to Media,
 unique by series, group and index (1 to m): the holding member and the shard's place on it, the payload
 length and SHA-256, its health with check time and Job, and, in a typed field, the group's data shards

@@ -51,18 +51,18 @@ func (a *jobArchiveRunner) queryFiles(ctx context.Context, param *entity.ListArc
 	// Translate storage-only protobufs into the public RPC view.
 	results := make([]*entity.ArchiveItem, 0, len(items))
 	for _, item := range items {
-		results = append(results, &entity.ArchiveItem{
-			Id:        item.ID,
-			Status:    item.Status,
-			SizeBytes: item.Size,
-			MediaId:   item.MediaID,
-			File: &entity.ArchiveFile{
+		result := &entity.ArchiveItem{
+			Id: item.ID, Status: item.Status, SizeBytes: item.Size, MediaId: item.MediaID, ParityShard: item.ParityShard,
+		}
+		if item.ParityShard == nil {
+			result.File = &entity.ArchiveFile{
 				SourcePath: item.Data.SourcePath,
 				MediaPath:  item.MediaPath,
 				TargetPath: item.TargetPath,
 				Expected:   item.expected(),
-			},
-		})
+			}
+		}
+		results = append(results, result)
 	}
 	reply.Items = results
 	return reply, nil

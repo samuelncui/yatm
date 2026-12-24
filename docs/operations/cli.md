@@ -204,10 +204,23 @@ capacity divided by k + m, rounded down to a whole MiB. `media series list` matc
 series names, leaves out closed series with `--open` and continues its newest-first order with
 `--before-id`. `media series show ID` prints the series, its members in series-number order with each
 one's `parity_on_media` and `unhealthy_parity_shard_count`, and the bytes in the series' files in the
-[scratch directories](../architecture/media-series.md#scratch-directories) of the server's configuration. `media series delete ID` deletes a series without members. `media delete` keeps a series member
+[scratch directories](jobs.md#media-series) of the server's configuration. `media series delete ID` deletes a series without members. `media delete` keeps a series member
 and marks it lost unless every member of its series is selected, and reports the members it keeps as
 `lost_media_count`. Selecting every member deletes the series' scratch files without asking, which cannot
 be undone: a later Media Scan records each Media outside any series.
+`--series ID` on `archive write tape format`, `archive write volume format` and `archive write disc`
+makes the new Media the next member of that open series, which seals the member before it. An `append`
+to a member continues its series and takes no option. `job progress` prints the web form's default as
+`default_series_id`; the CLI applies none by itself. While a write waits for parity or writes it, the
+Job's phase is `JOB_PHASE_WAITING_FOR_PARITY` or `JOB_PHASE_WRITING_PARITY`, with bytes and the
+remaining time in `stage`.
+
+`archive create --close-series ID` creates the Job that closes a series. It takes no selection and no
+file option. `archive files` lists its `parity_shard` items (`group`, `index` and `closing_media`) without
+a `file`; page them with `--offset`, as they have no path to continue from. `job progress` prints
+`close_series_id` and `next_closing_media`, and its file counters count parity shards. Write each closing
+Media with a FORMAT command without `--series`; the phase `JOB_PHASE_COMPUTING_PARITY` precedes the first.
+The [Jobs guide](jobs.md#close-a-series) explains when the series stops accepting data.
 
 ## Tape Commands
 

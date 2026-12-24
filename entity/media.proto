@@ -306,6 +306,9 @@ message ArchiveMediaTarget {
     // Volume: the Script group to mount (and format) with; empty takes the group recommended for the
     // disk's type, else the only configured group. Refused for other kinds.
     string script_group = 9;
+    // FORMAT only: the open Media series the new Media joins as its next member; absent joins none. A
+    // Job that closes a series leaves it absent, because the Job names the series.
+    optional int64 series_id = 10;
 }
 
 message ReadMediaTarget {

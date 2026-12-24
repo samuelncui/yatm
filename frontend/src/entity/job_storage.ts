@@ -33,6 +33,13 @@ export interface ArchiveJobSpec {
      * @generated from protobuf field: optional uint32 target_media_count = 5
      */
     targetMediaCount?: number;
+    /**
+     * Set closes this Media series instead of archiving files: the Job writes the series' remaining parity
+     * shards to closing Media. Exclusive with selections and target_media_count.
+     *
+     * @generated from protobuf field: optional int64 close_series_id = 6
+     */
+    closeSeriesId?: bigint;
 }
 /**
  * @generated from protobuf message yatm.v1.RestoreJobSpec
@@ -401,7 +408,8 @@ class ArchiveJobSpec$Type extends MessageType<ArchiveJobSpec> {
         super("yatm.v1.ArchiveJobSpec", [
             { no: 3, name: "selections", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => FileSelection },
             { no: 4, name: "write_signature_cache", kind: "scalar", opt: true, T: 8 /*ScalarType.BOOL*/ },
-            { no: 5, name: "target_media_count", kind: "scalar", opt: true, T: 13 /*ScalarType.UINT32*/ }
+            { no: 5, name: "target_media_count", kind: "scalar", opt: true, T: 13 /*ScalarType.UINT32*/ },
+            { no: 6, name: "close_series_id", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
         ]);
     }
     create(value?: PartialMessage<ArchiveJobSpec>): ArchiveJobSpec {
@@ -425,6 +433,9 @@ class ArchiveJobSpec$Type extends MessageType<ArchiveJobSpec> {
                 case /* optional uint32 target_media_count */ 5:
                     message.targetMediaCount = reader.uint32();
                     break;
+                case /* optional int64 close_series_id */ 6:
+                    message.closeSeriesId = reader.int64().toBigInt();
+                    break;
                 default:
                     let u = options.readUnknownField;
                     if (u === "throw")
@@ -446,6 +457,9 @@ class ArchiveJobSpec$Type extends MessageType<ArchiveJobSpec> {
         /* optional uint32 target_media_count = 5; */
         if (message.targetMediaCount !== undefined)
             writer.tag(5, WireType.Varint).uint32(message.targetMediaCount);
+        /* optional int64 close_series_id = 6; */
+        if (message.closeSeriesId !== undefined)
+            writer.tag(6, WireType.Varint).int64(message.closeSeriesId);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);

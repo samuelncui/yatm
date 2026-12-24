@@ -66,6 +66,27 @@ export interface ArchiveFile {
     expected?: ExpectedFile;
 }
 /**
+ * A parity shard that a Job closing a Media series writes.
+ *
+ * @generated from protobuf message yatm.v1.ArchiveParityShard
+ */
+export interface ArchiveParityShard {
+    /**
+     * @generated from protobuf field: int64 group = 1
+     */
+    group: bigint;
+    /**
+     * @generated from protobuf field: uint32 index = 2
+     */
+    index: number;
+    /**
+     * Which closing Media holds it, from 1 to m.
+     *
+     * @generated from protobuf field: uint32 closing_media = 3
+     */
+    closingMedia: number;
+}
+/**
  * @generated from protobuf message yatm.v1.ArchiveItem
  */
 export interface ArchiveItem {
@@ -89,6 +110,12 @@ export interface ArchiveItem {
      * @generated from protobuf field: yatm.v1.ArchiveFile file = 5
      */
     file?: ArchiveFile;
+    /**
+     * Set for a parity shard of a Job that closes a Media series, which has no file.
+     *
+     * @generated from protobuf field: yatm.v1.ArchiveParityShard parity_shard = 6
+     */
+    parityShard?: ArchiveParityShard;
 }
 /**
  * @generated from protobuf message yatm.v1.CreateArchiveJobRequest
@@ -205,6 +232,25 @@ export interface GetArchiveJobProgressResponse {
      * @generated from protobuf field: optional int64 skipped_already_on_media_count = 5
      */
     skippedAlreadyOnMediaCount?: bigint;
+    /**
+     * The Media series the write dialog preselects for the next new Media; absent when there is none.
+     *
+     * @generated from protobuf field: optional int64 default_series_id = 6
+     */
+    defaultSeriesId?: bigint;
+    /**
+     * The Media series this Job closes; absent for a Job that archives files. Such a Job counts parity
+     * shards where any other counts files.
+     *
+     * @generated from protobuf field: optional int64 close_series_id = 7
+     */
+    closeSeriesId?: bigint;
+    /**
+     * Which closing Media the Job writes next, from 1 to m; 0 when none is left and for any other Job.
+     *
+     * @generated from protobuf field: uint32 next_closing_media = 8
+     */
+    nextClosingMedia: number;
 }
 /**
  * @generated from protobuf message yatm.v1.ListArchiveJobFilesRequest
@@ -448,6 +494,69 @@ class ArchiveFile$Type extends MessageType<ArchiveFile> {
  */
 export const ArchiveFile = new ArchiveFile$Type();
 // @generated message type with reflection information, may provide speed optimized methods
+class ArchiveParityShard$Type extends MessageType<ArchiveParityShard> {
+    constructor() {
+        super("yatm.v1.ArchiveParityShard", [
+            { no: 1, name: "group", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 2, name: "index", kind: "scalar", T: 13 /*ScalarType.UINT32*/ },
+            { no: 3, name: "closing_media", kind: "scalar", T: 13 /*ScalarType.UINT32*/ }
+        ]);
+    }
+    create(value?: PartialMessage<ArchiveParityShard>): ArchiveParityShard {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.group = 0n;
+        message.index = 0;
+        message.closingMedia = 0;
+        if (value !== undefined)
+            reflectionMergePartial<ArchiveParityShard>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ArchiveParityShard): ArchiveParityShard {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* int64 group */ 1:
+                    message.group = reader.int64().toBigInt();
+                    break;
+                case /* uint32 index */ 2:
+                    message.index = reader.uint32();
+                    break;
+                case /* uint32 closing_media */ 3:
+                    message.closingMedia = reader.uint32();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: ArchiveParityShard, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* int64 group = 1; */
+        if (message.group !== 0n)
+            writer.tag(1, WireType.Varint).int64(message.group);
+        /* uint32 index = 2; */
+        if (message.index !== 0)
+            writer.tag(2, WireType.Varint).uint32(message.index);
+        /* uint32 closing_media = 3; */
+        if (message.closingMedia !== 0)
+            writer.tag(3, WireType.Varint).uint32(message.closingMedia);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.ArchiveParityShard
+ */
+export const ArchiveParityShard = new ArchiveParityShard$Type();
+// @generated message type with reflection information, may provide speed optimized methods
 class ArchiveItem$Type extends MessageType<ArchiveItem> {
     constructor() {
         super("yatm.v1.ArchiveItem", [
@@ -455,7 +564,8 @@ class ArchiveItem$Type extends MessageType<ArchiveItem> {
             { no: 2, name: "status", kind: "enum", T: () => ["yatm.v1.CopyStatus", CopyStatus, "COPY_STATUS_"] },
             { no: 3, name: "size_bytes", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 4, name: "media_id", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 5, name: "file", kind: "message", T: () => ArchiveFile }
+            { no: 5, name: "file", kind: "message", T: () => ArchiveFile },
+            { no: 6, name: "parity_shard", kind: "message", T: () => ArchiveParityShard }
         ]);
     }
     create(value?: PartialMessage<ArchiveItem>): ArchiveItem {
@@ -487,6 +597,9 @@ class ArchiveItem$Type extends MessageType<ArchiveItem> {
                 case /* yatm.v1.ArchiveFile file */ 5:
                     message.file = ArchiveFile.internalBinaryRead(reader, reader.uint32(), options, message.file);
                     break;
+                case /* yatm.v1.ArchiveParityShard parity_shard */ 6:
+                    message.parityShard = ArchiveParityShard.internalBinaryRead(reader, reader.uint32(), options, message.parityShard);
+                    break;
                 default:
                     let u = options.readUnknownField;
                     if (u === "throw")
@@ -514,6 +627,9 @@ class ArchiveItem$Type extends MessageType<ArchiveItem> {
         /* yatm.v1.ArchiveFile file = 5; */
         if (message.file)
             ArchiveFile.internalBinaryWrite(message.file, writer.tag(5, WireType.LengthDelimited).fork(), options).join();
+        /* yatm.v1.ArchiveParityShard parity_shard = 6; */
+        if (message.parityShard)
+            ArchiveParityShard.internalBinaryWrite(message.parityShard, writer.tag(6, WireType.LengthDelimited).fork(), options).join();
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -896,13 +1012,17 @@ class GetArchiveJobProgressResponse$Type extends MessageType<GetArchiveJobProgre
             { no: 2, name: "preview_job_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 3, name: "preview_error", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
             { no: 4, name: "skipped_target_reached_count", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 5, name: "skipped_already_on_media_count", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
+            { no: 5, name: "skipped_already_on_media_count", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 6, name: "default_series_id", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 7, name: "close_series_id", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 8, name: "next_closing_media", kind: "scalar", T: 13 /*ScalarType.UINT32*/ }
         ]);
     }
     create(value?: PartialMessage<GetArchiveJobProgressResponse>): GetArchiveJobProgressResponse {
         const message = globalThis.Object.create((this.messagePrototype!));
         message.previewJobId = 0n;
         message.previewError = "";
+        message.nextClosingMedia = 0;
         if (value !== undefined)
             reflectionMergePartial<GetArchiveJobProgressResponse>(this, message, value);
         return message;
@@ -926,6 +1046,15 @@ class GetArchiveJobProgressResponse$Type extends MessageType<GetArchiveJobProgre
                     break;
                 case /* optional int64 skipped_already_on_media_count */ 5:
                     message.skippedAlreadyOnMediaCount = reader.int64().toBigInt();
+                    break;
+                case /* optional int64 default_series_id */ 6:
+                    message.defaultSeriesId = reader.int64().toBigInt();
+                    break;
+                case /* optional int64 close_series_id */ 7:
+                    message.closeSeriesId = reader.int64().toBigInt();
+                    break;
+                case /* uint32 next_closing_media */ 8:
+                    message.nextClosingMedia = reader.uint32();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -954,6 +1083,15 @@ class GetArchiveJobProgressResponse$Type extends MessageType<GetArchiveJobProgre
         /* optional int64 skipped_already_on_media_count = 5; */
         if (message.skippedAlreadyOnMediaCount !== undefined)
             writer.tag(5, WireType.Varint).int64(message.skippedAlreadyOnMediaCount);
+        /* optional int64 default_series_id = 6; */
+        if (message.defaultSeriesId !== undefined)
+            writer.tag(6, WireType.Varint).int64(message.defaultSeriesId);
+        /* optional int64 close_series_id = 7; */
+        if (message.closeSeriesId !== undefined)
+            writer.tag(7, WireType.Varint).int64(message.closeSeriesId);
+        /* uint32 next_closing_media = 8; */
+        if (message.nextClosingMedia !== 0)
+            writer.tag(8, WireType.Varint).uint32(message.nextClosingMedia);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);

@@ -2,7 +2,9 @@ package executor
 
 import (
 	"fmt"
+	"strconv"
 	"sync"
+	"time"
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/sirupsen/logrus"
@@ -21,6 +23,12 @@ const (
 	MediaOperationCopying
 	MediaOperationFinalizingMedia
 	MediaOperationCompleted
+
+	// An Archive that writes a Media series member waits for the parity it carries or computes it before
+	// it holds a device, and then writes it ahead of any file.
+	MediaOperationWaitingForParity
+	MediaOperationComputingParity
+	MediaOperationWritingParity
 )
 
 // MediaOperationParams is what one kind's state machine differs by.
@@ -43,11 +51,21 @@ var mediaOperationTransitions = map[[2]MediaOperationState]struct{}{
 	{MediaOperationPreparingMedia, MediaOperationCopying}:         {},
 	{MediaOperationPreparingMedia, MediaOperationWaitingForMedia}: {},
 	// A Media operation can complete the Job before it opens the Media.
-	{MediaOperationPreparingMedia, MediaOperationCompleted}:        {},
-	{MediaOperationCopying, MediaOperationFinalizingMedia}:         {},
-	{MediaOperationCopying, MediaOperationWaitingForMedia}:         {},
-	{MediaOperationFinalizingMedia, MediaOperationWaitingForMedia}: {},
-	{MediaOperationFinalizingMedia, MediaOperationCompleted}:       {},
+	{MediaOperationPreparingMedia, MediaOperationCompleted}:         {},
+	{MediaOperationPreparingMedia, MediaOperationWaitingForParity}:  {},
+	{MediaOperationWaitingForParity, MediaOperationPreparingMedia}:  {},
+	{MediaOperationWaitingForParity, MediaOperationWaitingForMedia}: {},
+	{MediaOperationPreparingMedia, MediaOperationComputingParity}:   {},
+	{MediaOperationComputingParity, MediaOperationPreparingMedia}:   {},
+	{MediaOperationComputingParity, MediaOperationWaitingForMedia}:  {},
+	{MediaOperationPreparingMedia, MediaOperationWritingParity}:     {},
+	{MediaOperationWritingParity, MediaOperationCopying}:            {},
+	{MediaOperationWritingParity, MediaOperationFinalizingMedia}:    {},
+	{MediaOperationWritingParity, MediaOperationWaitingForMedia}:    {},
+	{MediaOperationCopying, MediaOperationFinalizingMedia}:          {},
+	{MediaOperationCopying, MediaOperationWaitingForMedia}:          {},
+	{MediaOperationFinalizingMedia, MediaOperationWaitingForMedia}:  {},
+	{MediaOperationFinalizingMedia, MediaOperationCompleted}:        {},
 }
 
 // MediaOperationMachine is the state machine of one Archive or Restore runner. The runner's lock
@@ -111,6 +129,12 @@ func (m *MediaOperationMachine) PhaseLocked() entity.JobPhase {
 		return entity.JobPhase_JOB_PHASE_QUEUED
 	case MediaOperationPreparingMedia:
 		return entity.JobPhase_JOB_PHASE_PREPARING_MEDIA
+	case MediaOperationWaitingForParity:
+		return entity.JobPhase_JOB_PHASE_WAITING_FOR_PARITY
+	case MediaOperationComputingParity:
+		return entity.JobPhase_JOB_PHASE_COMPUTING_PARITY
+	case MediaOperationWritingParity:
+		return entity.JobPhase_JOB_PHASE_WRITING_PARITY
 	case MediaOperationCopying:
 		return m.params.CopyPhase
 	case MediaOperationFinalizingMedia:
@@ -146,6 +170,8 @@ type MediaOperationProgress struct {
 	lock     *sync.Mutex
 	totals   func() (total, copied Counts)
 	progress *Progress
+	// stage is the work of the current phase when that is not the manifest's.
+	stage StageInput
 }
 
 // NewMediaOperationProgress reads the manifest's totals and its durably completed work through totals.
@@ -182,7 +208,27 @@ func (p *MediaOperationProgress) Drop() {
 // holding the runner's lock.
 func (p *MediaOperationProgress) ReportLocked(phase entity.JobPhase, stageKey string) *entity.Progress {
 	progress := p.locked()
+	if parityPhase(phase) {
+		stage := p.stage
+		if stage.Phase != phase {
+			stage = StageInput{Phase: phase} // the phase has reported no work yet
+		}
+		return progress.StageReport(stage)
+	}
 	return progress.StageReport(progress.CopyStageInput(phase, stageKey))
+}
+
+// SampleParity records how many bytes of total a parity phase has read and written, and one sample of
+// that work. A phase that begins again starts a new window.
+func (p *MediaOperationProgress) SampleParity(phase entity.JobPhase, done, total int64) {
+	p.lock.Lock()
+	if p.stage.Phase != phase || done < p.stage.Completed.Bytes {
+		p.stage = StageInput{Key: phase.String() + "/" + strconv.FormatInt(time.Now().UnixNano(), 10), Phase: phase}
+	}
+	p.stage.Completed, p.stage.Work, p.stage.Total = Counts{Bytes: done}, Counts{Bytes: done}, &Counts{Bytes: total}
+	stage, progress := p.stage, p.locked()
+	p.lock.Unlock()
+	progress.ObserveStage(stage)
 }
 
 // Sample records one copy work sample for the phase this attempt is in. The engine work path calls it

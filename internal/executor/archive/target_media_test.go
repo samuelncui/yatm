@@ -339,7 +339,7 @@ func TestArchiveTargetMediaCountAcrossMedia(t *testing.T) {
 				if err == nil {
 					var session mediapkg.WriteSession
 					if session, err = exe.OpenWriteSession(attempt, job.ID, runner.logger, runner.state.MediaWait, target); err == nil {
-						err = runner.archivePreparedMedia(attempt, target, &firstFileSession{WriteSession: session})
+						err = runner.archivePreparedMedia(attempt, target, &firstFileSession{WriteSession: session}, nil)
 					}
 				}
 				err = errors.Join(err, runner.state.Transition(executor.MediaOperationWaitingForMedia))

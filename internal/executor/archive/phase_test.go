@@ -18,13 +18,14 @@ import (
 	"gorm.io/gorm"
 )
 
-// TestArchiveMediaOperationParams pins what Archive's state machine differs by: indexing never
-// completes the Job, and copying reports COPYING_TO_MEDIA.
+// TestArchiveMediaOperationParams pins what Archive's state machine differs by: indexing can complete
+// the Job, which closing a fully written Media series does, and copying reports COPYING_TO_MEDIA.
 func TestArchiveMediaOperationParams(t *testing.T) {
 	machine := executor.NewMediaOperationMachine(archiveOperation, new(sync.Mutex), entity.JobStatus_JOB_STATUS_PREPARING, func() {}, logrus.New())
 	require.NoError(t, machine.Transition(executor.MediaOperationIndexing))
-	require.EqualError(t, machine.Transition(executor.MediaOperationCompleted), "invalid archive state transition, from=1 to=7")
-	require.NoError(t, machine.Transition(executor.MediaOperationWaitingForMedia))
+	require.NoError(t, machine.Transition(executor.MediaOperationCompleted))
+
+	machine = executor.NewMediaOperationMachine(archiveOperation, new(sync.Mutex), entity.JobStatus_JOB_STATUS_READY, func() {}, logrus.New())
 	require.NoError(t, machine.Transition(executor.MediaOperationPreparingMedia))
 	require.NoError(t, machine.Transition(executor.MediaOperationCopying))
 	require.Equal(t, entity.JobPhase_JOB_PHASE_COPYING_TO_MEDIA, machine.Phase())

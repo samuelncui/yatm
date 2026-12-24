@@ -2,7 +2,7 @@
 
 What the Archive Job kind decides: how a selection becomes an item manifest, how one Media operation copies and publishes it, and the optional target Media count. [Jobs](jobs.md) owns the lifecycle, Media admission and result writer every kind shares.
 
-[Archive indexing](../../internal/executor/archive/init.go) expands registered Library/Location `selections` and records each selected File and target in a durable [item manifest](../../internal/executor/archive/item.go). `target_path` is immutable input identity and unique for deduplication. `media_path` is empty while pending; only the transfer engine's actual successful relative target populates it, with a compressed LTFS, Volume or Disc copy's [suffix](media-io.md#compressed-streams). Indexes on `(status, target_path)` and `(status, media_path)` serve copying and finalization respectively. Staging is on each item row, with no separate staging table. The v0.1.x migrator writes historical items directly into their frozen manifest. The Archive manifest listing orders by the frozen logical target path under the shared [paging request](jobs.md#manifest-paging).
+[Archive indexing](../../internal/executor/archive/init.go) expands registered Library/Location `selections` and records each selected File and target in a durable [item manifest](../../internal/executor/archive/item.go). `target_path` is immutable input identity and unique for deduplication. `media_path` is empty while pending; only the transfer engine's actual successful relative target populates it, with a compressed LTFS, Volume or Disc copy's [suffix](media-io.md#compressed-streams). Indexes on `(status, target_path)` and `(status, media_path)` serve copying and finalization respectively. A Job that [closes a Media series](#closing-a-media-series) has parity shards as items instead. Staging is on each item row, with no separate staging table. The v0.1.x migrator writes historical items directly into their frozen manifest. The Archive manifest listing orders by the frozen logical target path under the shared [paging request](jobs.md#manifest-paging).
 
 [Selected input](../../internal/executor/location_selections.go) combines Library visibility with live Location roots and observed file facts. Location files need neither a File ID nor prior Analyze; the shared admission path creates or updates their associations. Bounded expansion applies Ignore, including an explicitly named path, and deduplicates overlapping selections during preparation; administrator authorization is never bypassed. Library selections use recorded associations and are independent of Location Ignore. Indexing records the File identity, its current content facts, and the Library-root-relative target path, including when selected through Location browsing. A selected directory may include Files without an original association; these are omitted from the prepared manifest. Preparation fails if no eligible regular Files remain. Later logical edits do not change a prepared target. [Content capture](../../internal/executor/content.go) reads original associations and validates Locations in bounded batches, observes each eligible original once without reading its content. Content facts that are not already recorded stay unknown until the copy reads the file; preparation never reads an original only to hash it. The existing Archive manifest rejects conflicting targets and removes repeated selections before capture, including overlaps across batches; completed batches are recorded before proceeding. Capture preserves selection order and shares the admission path used by individual original reads. Copying resolves the selected File's current original once; the actual transfer result owns the archived bytes and publication facts. Failure to observe an associated original is an error, not an automatic Restore request. [Selection inspection](jobs.md#location-observation-and-tracking) is a review, not the executable manifest.
 
@@ -46,13 +46,78 @@ leftover space with later files would spread such a group over more Tapes than n
 
 An error or operator cancellation [returns the Job to READY](jobs.md#shared-lifecycle); another explicit load-Media operation processes the remaining items.
 
-A FORMAT that publishes no file registers no Media, Job property or report; the stop reason and remaining work stay in `READY`.
+A FORMAT that publishes no file registers no Media, Job property or report, except a [Media series member](#media-series-writes); the stop reason and remaining work stay in `READY`.
 
 [Media finalization](media-io.md) defines which candidates survive normal completion, cancellation, target-full conditions, or validation failure; a sequential [tar Tape](tape-formats.md#sequential-tar-tape) and a [Disc burn](media-io.md#disc) add their own rules. Archive creates no directory of its own on Media; each file takes its target path, numbered by the [naming function](contracts.md#numbered-names) when the Media already holds the name.
 
 On a Volume, when the Media refuses a file while [compressed-copy reservations](media-io.md#volume) are still open, the [stream](../../internal/executor/archive/stream.go) hands over the files admitted so far without stopping, waits until those copies have settled (a copy that ends without its encoder closing returns its whole reservation when its result arrives), and offers the refused file again; it stops the Media only when no reservation is open.
 
-With a Disc's read-back, [the read-back loop](../../internal/executor/archive/read_back.go) reads each staged file through its `Source` in Media path order, as a hash-only transfer run that reads every file in full, and keeps a file only when its size and SHA-256 equal the transferred ones, returning the rest to pending. A compressed copy is decoded for that comparison and its stored bytes must also have the stored signature recorded at the copy. Failures follow the [read failure rules](jobs.md#read-failures): a failure that shows the device is gone, or ten I/O failures in a row, stops the read-back, and the files it did not read, which are still staged, return to pending, including the files of a page the engine rejected. After an engine hard stop, which can lose the results of files already read, every staged file returns to pending. A file whose path the Session cannot resolve (a Disc Source inspects every path component) follows the same rules in read order; either way, that file alone returns to pending. A copy whose stored bytes do not decode is unconfirmed like any other mismatch and, as in Restore and Scan, does not count toward or reset that run; a file whose content was read but differs resets it. Kept files are published with a Healthy check at the time the read-back ended.
+With a Disc's read-back, [the read-back loop](../../internal/executor/archive/read_back.go) reads each staged file through its `Source`, with the storage facts its transfer reported, in Media path order, as a hash-only transfer run that reads every file in full, and keeps a file only when its size and SHA-256 equal the transferred ones, returning the rest to pending. A compressed copy is decoded for that comparison and its stored bytes must also have the stored signature recorded at the copy. Failures follow the [read failure rules](jobs.md#read-failures): a failure that shows the device is gone, or ten I/O failures in a row, stops the read-back, and the files it did not read, which are still staged, return to pending, including the files of a page the engine rejected. After an engine hard stop, which can lose the results of files already read, every staged file returns to pending. A file whose path the Session cannot resolve (a Disc Source inspects every path component) follows the same rules in read order; either way, that file alone returns to pending. A copy whose stored bytes do not decode is unconfirmed like any other mismatch and, as in Restore and Scan, does not count toward or reset that run; a file whose content was read but differs resets it. Kept files are published with a Healthy check at the time the read-back ended.
+
+## Media Series Writes
+
+A FORMAT target may name an open [Media series](media-series.md#writing-members), whose next member the
+new Media becomes; an APPEND to a member continues it and names none. Both take the same steps as any
+other write, with [one addition](../../internal/executor/archive/member.go) that holds the series,
+writes the parity area and keeps the local data shards equal to the Media. [Media
+series](media-series.md) owns the layout, the parity computation and the failure rules.
+
+A new member proceeds in this order:
+
+1. Hold the series until the attempt ends. A second Job is refused at once and told which one writes.
+2. Refuse what needs no device to refuse: a closed series or one whose
+   [closing](media-series.md#closing-a-series) lets it take no more data, a scratch directory that is not
+   configured or missing, and a first file that no member takes. With a target Media count the first file is
+   the first one that has not reached it.
+3. Seal the previous member and wait for the parity group that completes, in the phase
+   `WAITING_FOR_PARITY`, without a device.
+4. Check the space of the data-shard directory, then open the Write Session with the facts of the Media
+   header and the parity shards. Their file lists stream from the Library's Positions in pages of 1,000.
+   `WRITING_PARITY` counts the payload bytes of the parity area.
+5. Record the member with its parity shards in one transaction once they are safe on the Media, which is
+   in Finalize for LTFS and Disc. A cancellation does not stop this step. The local copies of the parity
+   shards go afterwards.
+6. Copy the files one at a time and Finalize as usual.
+
+An APPEND holds the series and opens the local data shards once the Backend has identified the Media,
+before the Media changes. It refuses a member that is sealed, lost or a closing Media, with the reason.
+
+After Finalize and a Disc's read-back, the Job settles the member before it publishes anything:
+
+- With a file to publish, it cuts the local data shards to the length the Media kept, syncs them and
+  records the data object, sealed in the same write when the Media or the data area has no space left.
+  The files are published after that.
+- Without one, it records no data object and cuts the local data shards back to their recorded length. A
+  full Media or data area still seals the member. A new member stays registered.
+- When the local data shards cannot be written or recorded, nothing is published and every file returns
+  to pending.
+
+Each new member is compared with the others, and the Job log warns about another Media kind, about an
+unencrypted Media beside encrypted Tapes and about a capacity unlike the one the shard size assumes.
+
+Progress names the [default series](media-series.md#writing-members) of the next new Media while the Job
+waits for one. A service restart takes the newest Media that holds an item as the last one written.
+
+### Closing a Media Series
+
+An Archive specification with `close_series_id` [closes a series](media-series.md#closing-a-series)
+instead of archiving files. It takes no selection, target Media count or Preview, and creating it is
+refused for a closed series, for one without a data member and while another such Job is neither
+completed nor failed.
+
+[Its items](../../internal/executor/archive/closing.go) are the parity shards that no Media holds, each
+with its group, index, closing Media and payload size, ordered by closing Media and group, without a
+file. Until closing begins they describe the series as it was: each write derives them again from the
+Library, so a data member written in between changes them, and another Job, created after the first one
+was deleted, has only what is still missing.
+
+Each Media operation takes a FORMAT target of any kind that names no series, and writes the lowest
+closing Media that is missing. It seals the last data member, computes what is not computed yet in the
+phase `COMPUTING_PARITY` without a device, writes the Media header and that closing Media's parity
+shards, and registers the Media as a sealed member. Its items are submitted once the Library holds them,
+also when the operation then fails. The operation after which nothing is missing closes the series and
+completes the Job. An operation or an indexing that finds nothing left to write does the same without a
+Media.
 
 ## Target Media Count
 

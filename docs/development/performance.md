@@ -131,6 +131,17 @@ file has its source's SHA-256 and the Scan matches every copy. Run it on a Linux
 about 45 GiB, holding at most 13 GiB at a time, keeps a Tape of up to 4 GiB in memory and needs user
 extended attributes in `TMPDIR`.
 
+Writes into a Media series use `go test ./internal/executor/archive -run '^$'
+-bench '^BenchmarkSeriesArchive$' -benchtime=1x -count=1`. It writes one Archive to tar Tapes in the
+stand-in drive, outside a series (`none`) and as full members of a 4+2 series with 256 MiB shards
+(`4+2`), and times the writes of the members that carry a full parity area. `tape-MB/s` is what the
+Tape gets, the parity area included, and must stay above the speed of the drive in use;
+`parity-MB/s` is the data that the computation after each member protects; `local-B/B` is the
+process's file I/O for each byte of data, which fails outside 5% of the design's 3 + 2m/k and what each
+member read ahead of its end. Run it on a
+Linux host, which counts that I/O, with 25 GiB free in `TMPDIR` and 6 GiB of memory;
+`YATM_TRANSFER_BENCH_SCALE=small` uses 16 MiB shards.
+
 Legacy migration changes use the same collector with `--tier migration`; it runs
 `BenchmarkPrepareArchivedVersions` once on each source with `-benchtime=1x`, records identities
 and feeds the same comparison command. Each operation consumes fresh on-disk staging tables,

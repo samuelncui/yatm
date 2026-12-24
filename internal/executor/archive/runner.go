@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
@@ -17,9 +18,11 @@ func init() {
 		executor.JobFacts{ReadyOperations: true, ManifestTable: "items"}, newRunner, registerService)
 }
 
-// archiveOperation copies to Media; indexing never completes the Job because preparation fails when
-// no item remains.
-var archiveOperation = executor.MediaOperationParams{Name: "archive", CopyPhase: entity.JobPhase_JOB_PHASE_COPYING_TO_MEDIA}
+// archiveOperation copies to Media. Indexing completes only a Job that closes a Media series whose
+// parity shards are all on Media; preparation of files fails when no item remains.
+var archiveOperation = executor.MediaOperationParams{
+	Name: "archive", CopyPhase: entity.JobPhase_JOB_PHASE_COPYING_TO_MEDIA, IndexingCompletes: true,
+}
 
 type jobArchiveRunner struct {
 	lock  sync.Mutex
@@ -31,8 +34,11 @@ type jobArchiveRunner struct {
 	progress executor.MediaOperationProgress
 	// stageKey is the attempt identity of the sampling window this Media attempt opened.
 	stageKey string
-	logFile  *executor.JobLogWriter
-	logger   *logrus.Logger
+	// previousMedia is the last Media this Job wrote, 0 for none; a reopened runner takes the newest one
+	// that holds an item.
+	previousMedia atomic.Int64
+	logFile       *executor.JobLogWriter
+	logger        *logrus.Logger
 }
 
 func newRunner(ctx context.Context, exe *executor.Executor, job *executor.Job) (executor.Runner, error) {
@@ -51,6 +57,12 @@ func newRunner(ctx context.Context, exe *executor.Executor, job *executor.Job) (
 		_ = executor.CloseRunnerFiles(files.DB, files.Log)
 		return nil, fmt.Errorf("reset archive staged items failed, %w", err)
 	}
+	var previous int64
+	if err := files.DB.WithContext(ctx).Model(&Item{}).Select("COALESCE(MAX(media_id), 0)").Scan(&previous).Error; err != nil {
+		_ = executor.CloseRunnerFiles(files.DB, files.Log)
+		return nil, fmt.Errorf("read the previous archive Media failed, %w", err)
+	}
+	runner.previousMedia.Store(previous)
 	return runner, nil
 }
 
@@ -73,7 +85,18 @@ func (a *jobArchiveRunner) Index(ctx context.Context) (returnErr error) {
 	if err := a.db.WithContext(ctx).First(config, 1).Error; err != nil {
 		return fmt.Errorf("read archive job config failed, %w", err)
 	}
-	if err := a.applySpec(ctx, config.Spec); err != nil {
+	if config.Spec.CloseSeriesId != nil {
+		closed, err := a.applyClosing(ctx, *config.Spec.CloseSeriesId)
+		if err != nil {
+			return err
+		}
+		if closed {
+			if err := a.exe.UpdateJobStatus(ctx, a.job.ID, entity.JobStatus_JOB_STATUS_PREPARING, entity.JobStatus_JOB_STATUS_COMPLETED); err != nil {
+				return err
+			}
+			return a.state.Transition(executor.MediaOperationCompleted)
+		}
+	} else if err := a.applySpec(ctx, config.Spec); err != nil {
 		return err
 	}
 
@@ -91,7 +114,15 @@ func (a *jobArchiveRunner) writeMedia(ctx context.Context, param *entity.WriteAr
 	}
 
 	// The runner owns the copy flow while the Backend owns physical Media preparation and finalization.
-	archiveErr := a.archiveMedia(ctx, param.Target)
+	var archiveErr error
+	switch config, err := a.config(ctx); {
+	case err != nil:
+		archiveErr = err
+	case config.Spec.CloseSeriesId != nil:
+		archiveErr = a.writeClosingMedia(ctx, param.Target, *config.Spec.CloseSeriesId)
+	default:
+		archiveErr = a.archiveMedia(ctx, param.Target)
+	}
 
 	// Return to the stable phase represented by the committed Job record.
 	status, err := executor.ReadJobStatus(context.WithoutCancel(ctx), a.db)

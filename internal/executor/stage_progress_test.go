@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -292,5 +293,40 @@ func TestPreviewSamplingWithoutADenominatorKeepsItsEstimate(t *testing.T) {
 		require.Greater(t, *stage.RemainingSeconds, int64(0))
 		require.EqualValues(t, 30, stage.Completed)
 		require.EqualValues(t, 100, *stage.Total)
+	})
+}
+
+func TestParityStagesMeasureTheirOwnBytes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// The manifest's counters stay beside the bytes of the parity phase.
+		lock := new(sync.Mutex)
+		progress := NewMediaOperationProgress(lock, func() (total, copied Counts) { return Counts{Files: 9, Bytes: 900}, Counts{Files: 1, Bytes: 100} })
+		report := func(phase entity.JobPhase) *entity.Progress {
+			lock.Lock()
+			defer lock.Unlock()
+			return progress.ReportLocked(phase, "attempt")
+		}
+		waiting := entity.JobPhase_JOB_PHASE_WAITING_FOR_PARITY
+		require.Nil(t, report(waiting).Stage.Total, "a phase without work yet shows no percentage")
+		for second := range int64(21) {
+			progress.SampleParity(waiting, second*1000, 100_000)
+			time.Sleep(time.Second)
+		}
+		stage := report(waiting).Stage
+		require.Equal(t, entity.ProgressUnit_PROGRESS_UNIT_BYTES, stage.Unit)
+		require.EqualValues(t, 20_000, stage.Completed)
+		require.EqualValues(t, 100_000, stage.GetTotal())
+		require.Equal(t, entity.EstimateState_ESTIMATE_STATE_ESTIMATED, stage.EstimateState)
+		require.InDelta(t, 80, stage.GetRemainingSeconds(), 1)
+		require.EqualValues(t, 9, report(waiting).TotalFileCount)
+
+		// The next phase, and the same phase starting over, share neither its bytes nor its speed.
+		writing := entity.JobPhase_JOB_PHASE_WRITING_PARITY
+		require.Zero(t, report(writing).Stage.Completed)
+		progress.SampleParity(waiting, 10, 100)
+		again := report(waiting).Stage
+		require.EqualValues(t, 10, again.Completed)
+		require.NotEqual(t, stage.WindowId, again.WindowId)
+		require.Equal(t, entity.EstimateState_ESTIMATE_STATE_ESTIMATING, again.EstimateState)
 	})
 }

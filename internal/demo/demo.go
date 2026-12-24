@@ -282,11 +282,13 @@ func requireEmptyRoot(root string) error {
 func createLayout(root string) (executor.Paths, error) {
 	paths := executor.Paths{
 		Work: filepath.Join(root, "work"), Source: filepath.Join(root, "source"),
-		Target: filepath.Join(root, "target"),
+		Target:           filepath.Join(root, "target"),
+		DataShardScratch: filepath.Join(root, "scratch", "data"), ParityShardScratch: filepath.Join(root, "scratch", "parity"),
 	}
 	paths.Access = []executor.AccessRange{{Root: paths.Source}, {Root: paths.Target}}
 	for _, directory := range []string{
-		paths.Work, paths.Source, paths.Target, filepath.Join(root, "disks"), filepath.Join(root, "offline-shelf"),
+		paths.Work, paths.Source, paths.Target, paths.DataShardScratch, paths.ParityShardScratch,
+		filepath.Join(root, "disks"), filepath.Join(root, "offline-shelf"),
 	} {
 		if err := os.MkdirAll(directory, defaultPerm); err != nil {
 			return executor.Paths{}, fmt.Errorf("create Demo directory failed, path=%q, %w", directory, err)
@@ -316,6 +318,9 @@ func writeRuntimeFiles(root, listen string) error {
 	conf.Paths = config.Paths{
 		Work:   filepath.Join(root, "work"),
 		Access: []config.AccessRange{{Root: filepath.Join(root, "source")}, {Root: filepath.Join(root, "target")}},
+
+		DataShardScratch:   filepath.Join(root, "scratch", "data"),
+		ParityShardScratch: filepath.Join(root, "scratch", "parity"),
 	}
 	conf.TapeDevices = []string{"/dev/" + TapeBarcode}
 	conf.Scripts.Tape.Info = filepath.Join(root, "read-info.sh")

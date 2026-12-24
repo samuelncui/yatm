@@ -356,7 +356,8 @@ LTFS format or mount scripts. Like `mkltfs`, when `scripts.tape.info` reports no
 barcode into cartridge memory and verifies it before writing data. A failed write or readback stops FORMAT; it is not retried. A FORMAT that
 ends without publishing any file, for example when it is canceled or reaches early warning before
 the first file completes, registers no Media for tar or LTFS; FORMAT the cartridge again, with the
-same barcode, for the remaining files.
+same barcode, for the remaining files. A Tape that joins a [Media series](jobs.md#media-series) is
+registered as soon as its parity is written; continue it with APPEND.
 LTFS retains its cartridge checks, initialization, mount and normal unmount flow.
 
 ```shell
@@ -465,6 +466,9 @@ carries the concrete choice. In the web interface's
 **Choose archive storage** dialog, **Storage type → Disc** prefills it from the chosen device and a
 change applies to that burn only; the CLI sends the device's setting unless it takes `--read-back` or `--no-read-back`. A disc that is
 not blank stops before anything is copied.
+
+A new Disc can join a [Media series](jobs.md#media-series): `--series SERIES_ID`. Its files
+are then packed into `.yatm/` on the disc instead of lying there as ordinary files.
 
 Compression is a choice of each burn, off with the built-in values unless it is changed: the dialog
 has the same **Compression** group as a Volume, and the CLI the `--compression`, `--compression-algorithm`,

@@ -196,7 +196,7 @@ func TestTapeWriteInspectsBarcodeBeforeMutation(t *testing.T) {
 	exit, _, stderr := executeTestCLI(
 		server.URL,
 		"",
-		"archive", "write", "tape", "format", "31", "--format", "ltfs_v1",
+		"archive", "write", "tape", "format", "31", "--format", "ltfs_v1", "--series", "5",
 		"--device", " /dev/nst0 ", "--barcode", "ABC123", "--name", "Tape A",
 		"--confirm-format", "ABC123",
 	)
@@ -206,6 +206,7 @@ func TestTapeWriteInspectsBarcodeBeforeMutation(t *testing.T) {
 	require.Equal(t, "/dev/nst0", formatTarget.Device)
 	require.Equal(t, "ABC123", formatTarget.Identity)
 	require.Equal(t, "Tape A", formatTarget.Name)
+	require.EqualValues(t, 5, formatTarget.GetSeriesId())
 	require.Equal(t, entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT, formatTarget.Mode)
 
 	// Append uses the inspected, registered ltfs_v1 Media profile.

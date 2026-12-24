@@ -26,17 +26,28 @@ const (
 )
 
 func (a *jobArchiveRunner) archiveMedia(ctx context.Context, target *entity.ArchiveMediaTarget) error {
-	session, err := a.openWriteSession(ctx, target)
+	// A write of a Media series member keeps its local copies open until the operation ends.
+	member := &memberWrite{runner: a}
+	defer member.close()
+	session, err := a.openWriteSession(ctx, target, member)
 	if err != nil {
-		// No Media is prepared yet; this failure ends the Media operation, so record it here.
-		a.recordMedia(ctx, a.mediaRecord(target), err)
+		// This failure ends the Media operation, so record it here; only a new member may be registered.
+		record := a.mediaRecord(target)
+		if member.media != nil {
+			record.MediaID = member.media.ID
+		}
+		a.recordMedia(ctx, record, err)
 		return err
 	}
 
-	return a.archivePreparedMedia(ctx, target, session)
+	return a.archivePreparedMedia(ctx, target, session, member)
 }
 
-func (a *jobArchiveRunner) openWriteSession(ctx context.Context, target *entity.ArchiveMediaTarget) (mediapkg.WriteSession, error) {
+// openWriteSession opens the write of a target. A target that names a Media series starts its next
+// member; an APPEND to a member continues it, which only the Backend's identification can tell.
+func (a *jobArchiveRunner) openWriteSession(
+	ctx context.Context, target *entity.ArchiveMediaTarget, member *memberWrite,
+) (mediapkg.WriteSession, error) {
 	// Discard candidates left by an interrupted earlier attempt before preparing the physical Media.
 	if err := a.resetStagedItems(ctx); err != nil {
 		return nil, err
@@ -49,7 +60,19 @@ func (a *jobArchiveRunner) openWriteSession(ctx context.Context, target *entity.
 		return nil, fmt.Errorf("Archive manifest has no pending items")
 	}
 
-	return a.exe.OpenWriteSession(ctx, a.job.ID, a.logger, a.state.MediaWait, target)
+	var series *mediapkg.SeriesWrite
+	if target.SeriesId != nil {
+		var err error
+		if series, err = member.start(ctx, target); err != nil {
+			return nil, err
+		}
+	}
+	return a.exe.OpenWriteSession(ctx, a.job.ID, a.logger, a.state.MediaWait, target, func(attempt *mediapkg.Attempt) {
+		attempt.Series = series
+		attempt.Continue = func(ctx context.Context, media *mediapkg.Descriptor) (*mediapkg.SeriesWrite, error) {
+			return member.resume(ctx, target, media)
+		}
+	})
 }
 
 // mediaRecord starts the record of a write with what the target requests.
@@ -64,30 +87,42 @@ func (a *jobArchiveRunner) mediaRecord(target *entity.ArchiveMediaTarget) execut
 func (a *jobArchiveRunner) recordMedia(ctx context.Context, record executor.MediaRecord, err error) {
 	record.Err = err
 	a.exe.RecordMedia(context.WithoutCancel(ctx), a.job.ID, a.logger, record)
+	if record.MediaID != 0 {
+		a.previousMedia.Store(record.MediaID)
+	}
+}
+
+// recordOutcome records the end of a Media operation, whatever its outcome. The operation defers it
+// directly: a panic is the operation's error, which is recorded and then continues.
+func (a *jobArchiveRunner) recordOutcome(ctx context.Context, record *executor.MediaRecord, returnErr *error) {
+	recovered := recover()
+	if recovered != nil {
+		*returnErr = fmt.Errorf("panic: %v", recovered)
+	}
+	a.recordMedia(ctx, *record, *returnErr)
+	if recovered != nil {
+		panic(recovered)
+	}
+}
+
+// describeMedia records the Media an operation established.
+func describeMedia(record *executor.MediaRecord, media *mediapkg.Descriptor) {
+	if media != nil {
+		record.Identity, record.Name, record.MediaID = media.Identity, media.Name, media.ID
+	}
 }
 
 // archivePreparedMedia owns content execution, finalization and publication for one prepared Session.
-func (a *jobArchiveRunner) archivePreparedMedia(ctx context.Context, target *entity.ArchiveMediaTarget, session mediapkg.WriteSession) (returnErr error) {
-	// Record the end of this Media operation, whatever its outcome, from what the attempt
-	// established: the target's request, then the prepared and finalized Media, then the published one.
+// member is the write's part in a Media series, nil or its zero value outside one.
+func (a *jobArchiveRunner) archivePreparedMedia(
+	ctx context.Context, target *entity.ArchiveMediaTarget, session mediapkg.WriteSession, member *memberWrite,
+) (returnErr error) {
+	// Record what the attempt established: the target's request, then the prepared and finalized Media,
+	// then the published one.
 	record := a.mediaRecord(target)
-	setMedia := func(media *mediapkg.Descriptor) {
-		if media != nil {
-			record.Identity, record.Name, record.MediaID = media.Identity, media.Name, media.ID
-		}
-	}
-	setMedia(session.Media())
-	defer func() {
-		// A panic is the operation's error; record it, then let it continue.
-		recovered := recover()
-		if recovered != nil {
-			returnErr = fmt.Errorf("panic: %v", recovered)
-		}
-		a.recordMedia(ctx, record, returnErr)
-		if recovered != nil {
-			panic(recovered)
-		}
-	}()
+	describeMedia(&record, session.Media())
+	defer a.recordOutcome(ctx, &record, &returnErr)
+	member.warn(ctx, session.Media())
 
 	// Track this Media attempt independently until a Library commit publishes verified files. The
 	// attempt identity is fixed here and shared by the sampling work path and the request path.
@@ -124,7 +159,7 @@ func (a *jobArchiveRunner) archivePreparedMedia(ctx context.Context, target *ent
 		copyErr = errors.Join(copyErr, result.Stop)
 	}
 	if result != nil {
-		setMedia(result.Media)
+		describeMedia(&record, result.Media)
 	}
 	noSpaceErr := unreportedNoSpace(copyErr)
 	if errors.Is(finalizeErr, mediapkg.ErrFinalizeUnusable) || result == nil {
@@ -146,15 +181,29 @@ func (a *jobArchiveRunner) archivePreparedMedia(ctx context.Context, target *ent
 	}
 	terminationErr := errors.Join(copyErr, noSpaceErr, finalizeErr, reconcileErr, readBackErr)
 
+	// A member records what its Media kept before the copies in it, so that no copy lies outside the
+	// recorded data area. Without that record nothing is published.
+	media, err := libraryMedia(result.Media)
+	if err != nil {
+		return errors.Join(terminationErr, err)
+	}
+	if member.active() {
+		recorded, err := member.finish(cleanupCtx, result.DataObject, mediapkg.IsTargetNoSpace(copyErr))
+		if err != nil {
+			return errors.Join(terminationErr, err, a.resetStagedItems(cleanupCtx))
+		}
+		media = recorded
+	}
+
 	// Publish only the candidates retained by a usable finalization result; a FORMAT that publishes
-	// no file registers no Media.
-	stored, bytes, files, commitErr := a.commitStagedMedia(cleanupCtx, result.Media, checked)
+	// no file registers no Media outside a series.
+	stored, bytes, files, commitErr := a.commitStagedMedia(cleanupCtx, media, checked)
 	if stored != nil {
 		record.MediaID, record.Files, record.Bytes = stored.ID, files, bytes
 	}
 	// Settle the left-out items against the published Catalog, which now includes this attempt's copies.
 	if commitErr == nil {
-		mediaID := result.Media.ID
+		mediaID := media.ID
 		if stored != nil {
 			mediaID = stored.ID
 		}
@@ -189,14 +238,10 @@ func (a *jobArchiveRunner) logArchiveMediaNoSpaceCheckpoint(
 
 func (a *jobArchiveRunner) commitStagedMedia(
 	ctx context.Context,
-	descriptor *mediapkg.Descriptor,
+	media *library.Media,
 	checked time.Time,
 ) (*library.Media, int64, int64, error) {
 	// Count verified staged items before publishing their Media facts.
-	media, err := libraryMedia(descriptor)
-	if err != nil {
-		return nil, 0, 0, err
-	}
 	var files, bytes int64
 	query := a.db.WithContext(ctx).Model(&Item{}).Where("status = ?", entity.CopyStatus_COPY_STATUS_STAGED)
 	if err := query.Count(&files).Error; err != nil {

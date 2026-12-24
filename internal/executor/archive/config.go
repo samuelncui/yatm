@@ -1,6 +1,11 @@
 package archive
 
-import "github.com/samuelncui/yatm/entity"
+import (
+	"context"
+	"fmt"
+
+	"github.com/samuelncui/yatm/entity"
+)
 
 type Config struct {
 	ID   int64                  `gorm:"primaryKey;autoIncrement:false;check:id = 1"`
@@ -17,4 +22,12 @@ type Config struct {
 
 func (Config) TableName() string {
 	return "config"
+}
+
+func (a *jobArchiveRunner) config(ctx context.Context) (*Config, error) {
+	config := new(Config)
+	if err := a.db.WithContext(ctx).First(config, 1).Error; err != nil {
+		return nil, fmt.Errorf("read Archive config failed, %w", err)
+	}
+	return config, nil
 }

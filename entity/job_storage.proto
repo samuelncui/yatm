@@ -21,6 +21,9 @@ message ArchiveJobSpec {
   optional bool write_signature_cache = 4;
   // Set archives only content held by fewer than this many Media; it must be at least 1.
   optional uint32 target_media_count = 5;
+  // Set closes this Media series instead of archiving files: the Job writes the series' remaining parity
+  // shards to closing Media. Exclusive with selections and target_media_count.
+  optional int64 close_series_id = 6;
 }
 
 message RestoreJobSpec {

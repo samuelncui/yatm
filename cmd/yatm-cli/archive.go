@@ -18,6 +18,7 @@ type archiveCreateCommand struct {
 	ForceRehash      bool    `long:"force-rehash" description:"Hash source content without using cached signatures"`
 	NoSignatureCache bool    `long:"no-signature-cache" description:"Do not write the signature cache onto files this Job reads"`
 	TargetMedia      *uint32 `long:"target-media" value-name:"N" description:"Archive only content held by fewer than N Media"`
+	CloseSeries      *int64  `long:"close-series" value-name:"ID" description:"Close this Media series instead of archiving files: the Job writes its remaining parity shards to closing Media. Takes no selection"`
 }
 
 type archiveFilesCommand struct {
@@ -41,10 +42,23 @@ type archiveWriteVolumeAppendCommand struct {
 	Args           fileIDArgs `positional-args:"yes"`
 }
 
+// seriesWriteOption is the Media series a new Media joins.
+type seriesWriteOption struct {
+	Series *int64 `long:"series" value-name:"ID" description:"Open Media series the new Media joins as its next member; omitted, none. A Job that closes a series takes none"`
+}
+
+func (c seriesWriteOption) seriesID() (*int64, error) {
+	if c.Series == nil {
+		return nil, nil
+	}
+	return c.Series, positiveID("Media series ID", *c.Series)
+}
+
 type archiveWriteVolumeFormatCommand struct {
 	runtime *runtime
 	compressionWriteOptions
 	volumeWriteOptions
+	seriesWriteOption
 	ConfirmFormat string     `long:"confirm-format" required:"yes" value-name:"DISK" description:"Exact device name confirmation; FORMAT erases the whole disk"`
 	Args          fileIDArgs `positional-args:"yes"`
 }
@@ -52,6 +66,7 @@ type archiveWriteVolumeFormatCommand struct {
 type archiveWriteDiscCommand struct {
 	runtime *runtime
 	compressionWriteOptions
+	seriesWriteOption
 	Device     string     `long:"device" required:"yes" description:"Server-side Disc device holding a blank disc"`
 	Name       string     `long:"name" description:"Name of the new Disc; empty uses the identification script's valid suggested label, else its identity"`
 	ReadBack   bool       `long:"read-back" description:"Read every burned file back before the Disc is created; with neither flag, the device's setting or on"`
@@ -72,6 +87,7 @@ type archiveWriteTapeFormatCommand struct {
 	runtime *runtime
 	tapeWriteOptions
 	compressionWriteOptions
+	seriesWriteOption
 	Device        string     `long:"device" required:"yes" description:"Server-side Tape device"`
 	Barcode       string     `long:"barcode" required:"yes" description:"Tape barcode; supplied when the cartridge memory barcode is empty"`
 	Name          string     `long:"name" description:"Library display name; empty uses the identification script's valid suggested name, else the barcode"`
@@ -272,6 +288,11 @@ func (c *archiveCreateCommand) Execute(_ []string) error {
 	if err := validateTargetMedia(c.TargetMedia); err != nil {
 		return err
 	}
+	if c.CloseSeries != nil {
+		if err := positiveID("Media series ID", *c.CloseSeries); err != nil {
+			return err
+		}
+	}
 
 	// Send explicit selection roots; the server freezes their scope and content.
 	ctx, cancel := c.runtime.context()
@@ -280,20 +301,26 @@ func (c *archiveCreateCommand) Execute(_ []string) error {
 	if err != nil {
 		return err
 	}
-	if len(selections) == 0 {
+	spec := &entity.ArchiveJobSpec{
+		Selections: selections, WriteSignatureCache: signatureCacheChoice(c.NoSignatureCache), TargetMediaCount: c.TargetMedia,
+	}
+	switch {
+	case c.CloseSeries == nil && len(selections) == 0:
 		return usageError(fmt.Errorf("at least one file-id or location selection is required"))
+	case c.CloseSeries != nil && (len(selections) > 0 || c.TargetMedia != nil || c.NoSignatureCache || preview != entity.PreviewPolicy_PREVIEW_POLICY_NONE):
+		return usageError(fmt.Errorf("close-series archives no files and takes no selection or file option"))
+	case c.CloseSeries != nil:
+		spec = &entity.ArchiveJobSpec{CloseSeriesId: c.CloseSeries}
 	}
 
-	// Create one Archive Job from the selected roots.
+	// Create one Archive Job from the selected roots, or to close the series.
 	reply, err := callRPC[entity.CreateArchiveJobRequest, entity.CreateArchiveJobResponse](
 		ctx,
 		c.runtime,
 		entity.ArchiveJobService_Create_FullMethodName,
 		&entity.CreateArchiveJobRequest{
-			Priority: c.Priority,
-			Spec: &entity.ArchiveJobSpec{
-				Selections: selections, WriteSignatureCache: signatureCacheChoice(c.NoSignatureCache), TargetMediaCount: c.TargetMedia,
-			},
+			Priority:      c.Priority,
+			Spec:          spec,
 			PreviewPolicy: preview,
 			ForceRehash:   c.ForceRehash,
 		},
@@ -341,7 +368,9 @@ func (c *archiveFilesCommand) Execute(_ []string) error {
 }
 
 func (c *archiveWriteVolumeAppendCommand) Execute(_ []string) error {
-	return writeArchiveVolume(c.runtime, c.Args.ID, c.compressionWriteOptions, c.volumeWriteOptions, entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_APPEND, c.ExpectIdentity)
+	return writeArchiveVolume(c.runtime, c.Args.ID, c.compressionWriteOptions, c.volumeWriteOptions, &entity.ArchiveMediaTarget{
+		Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_APPEND, Identity: strings.TrimSpace(c.ExpectIdentity),
+	})
 }
 
 func (c *archiveWriteVolumeFormatCommand) Execute(_ []string) error {
@@ -349,12 +378,18 @@ func (c *archiveWriteVolumeFormatCommand) Execute(_ []string) error {
 	if device := strings.TrimSpace(c.Device); strings.TrimSpace(c.ConfirmFormat) != device {
 		return safetyError(fmt.Errorf("confirm-format must exactly match the Hard disk device, device=%q", device))
 	}
-	return writeArchiveVolume(c.runtime, c.Args.ID, c.compressionWriteOptions, c.volumeWriteOptions, entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT, "")
+	series, err := c.seriesID()
+	if err != nil {
+		return err
+	}
+	return writeArchiveVolume(c.runtime, c.Args.ID, c.compressionWriteOptions, c.volumeWriteOptions, &entity.ArchiveMediaTarget{
+		Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT, SeriesId: series,
+	})
 }
 
+// writeArchiveVolume completes target, which holds what the mode adds, from the options both modes share.
 func writeArchiveVolume(
-	commandRuntime *runtime, jobID int64, compression compressionWriteOptions, options volumeWriteOptions,
-	mode entity.ArchiveWriteMode, identity string,
+	commandRuntime *runtime, jobID int64, compression compressionWriteOptions, options volumeWriteOptions, target *entity.ArchiveMediaTarget,
 ) error {
 	if err := positiveID("Job ID", jobID); err != nil {
 		return err
@@ -377,15 +412,14 @@ func writeArchiveVolume(
 			return err
 		}
 	}
+	target.Kind, target.Device = entity.MediaKind_MEDIA_KIND_VOLUME, device
+	target.Name, target.ScriptGroup = strings.TrimSpace(options.Name), strings.TrimSpace(options.ScriptGroup)
+	target.Compression = resolveCompression(flagged, settings, "", true)
 	reply, err := callRPC[entity.WriteArchiveMediaRequest, entity.WriteArchiveMediaResponse](
 		ctx,
 		commandRuntime,
 		entity.ArchiveJobService_WriteMedia_FullMethodName,
-		&entity.WriteArchiveMediaRequest{Id: jobID, Target: &entity.ArchiveMediaTarget{
-			Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Device: device, Mode: mode,
-			Identity: strings.TrimSpace(identity), Name: strings.TrimSpace(options.Name), ScriptGroup: strings.TrimSpace(options.ScriptGroup),
-			Compression: resolveCompression(flagged, settings, "", true),
-		}},
+		&entity.WriteArchiveMediaRequest{Id: jobID, Target: target},
 	)
 	if err != nil {
 		return err
@@ -404,6 +438,10 @@ func (c *archiveWriteDiscCommand) Execute(_ []string) error {
 	if c.ReadBack && c.NoReadBack {
 		return usageError(fmt.Errorf("provide at most one of --read-back and --no-read-back"))
 	}
+	series, err := c.seriesID()
+	if err != nil {
+		return err
+	}
 	flagged, err := c.flagged()
 	if err != nil {
 		return err
@@ -415,7 +453,7 @@ func (c *archiveWriteDiscCommand) Execute(_ []string) error {
 	// off and the built-in values, which the Device settings supply.
 	target := &entity.ArchiveMediaTarget{
 		Kind: entity.MediaKind_MEDIA_KIND_DISC, Device: device, Name: name, Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT,
-		ReadBack: proto.Bool(c.ReadBack),
+		ReadBack: proto.Bool(c.ReadBack), SeriesId: series,
 	}
 	var settings *entity.DeviceSettings
 	if (!c.ReadBack && !c.NoReadBack) || !compressionComplete(flagged) {
@@ -518,6 +556,10 @@ func (c *archiveWriteTapeFormatCommand) Execute(_ []string) error {
 	if c.ConfirmFormat != barcode {
 		return safetyError(fmt.Errorf("confirm-format must exactly match the Tape barcode, barcode=%q", barcode))
 	}
+	series, err := c.seriesID()
+	if err != nil {
+		return err
+	}
 	options, err := c.options()
 	if err != nil {
 		return err
@@ -541,6 +583,7 @@ func (c *archiveWriteTapeFormatCommand) Execute(_ []string) error {
 	target := &entity.ArchiveMediaTarget{
 		Kind: entity.MediaKind_MEDIA_KIND_TAPE, Device: device, Identity: barcode, Name: strings.TrimSpace(c.Name),
 		Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT, Profile: tapeTargetProfile(format, options), Compression: compression,
+		SeriesId: series,
 	}
 	switch format {
 	case entity.TapeFormatLTFSV1:

@@ -122,6 +122,12 @@ func checkWriteTarget(target *entity.ArchiveMediaTarget) error {
 	if target.Kind != entity.MediaKind_MEDIA_KIND_DISC && target.ReadBack != nil {
 		return invalid("only a Disc takes read_back")
 	}
+	if target.SeriesId != nil && target.Mode != entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT {
+		return invalid("only a FORMAT chooses a Media series; an APPEND continues the series of its Media")
+	}
+	if target.SeriesId != nil && *target.SeriesId <= 0 {
+		return invalid("Media series ID must be positive, id=%d", *target.SeriesId)
+	}
 	if err := validateWriteCompression(target.Compression); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidRequest, err)
 	}
@@ -207,7 +213,7 @@ func (e *Executor) IdentifyDevice(ctx context.Context, jobID int64, kind entity.
 // has already accepted. The picker chooses the Backend; a Tape APPEND looks its record up once to pick
 // the Backend by the registered format, and the Backend holds the device and looks the record up again
 // under the lease, so FORMAT and APPEND eligibility stays valid for the Session. configure adds what only
-// the caller knows of the write to the attempt.
+// the Job knows of the write, its Media series facts, to the attempt.
 func (e *Executor) OpenWriteSession(
 	ctx context.Context, jobID int64, logger *logrus.Logger, mediaWait func(bool), target *entity.ArchiveMediaTarget,
 	configure ...func(*mediapkg.Attempt),

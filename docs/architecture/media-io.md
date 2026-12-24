@@ -28,7 +28,7 @@ valid tar profile. The request check trims the target's device, identity and nam
 [`Attempt`](../../internal/media/backends.go) of the values it froze at admission: the Job, its leases,
 logger and wait callback, the work directory, the write's Compression, the lookups of a Library record
 by identity and of a recorded path, the facts of a
-[Media series member's write](media-series.md#writing-the-objects), and, for a Tape, the resolver of the scripts' `WORK_DIR`, the Device
+[Media series member's write](media-series.md#writing-the-objects) or the lookup that gives them for an APPEND, and, for a Tape, the resolver of the scripts' `WORK_DIR`, the Device
 settings of the drive frozen at admission and the hook that publishes a prepared read. A Backend never
 receives a Job database or the Settings and never reads or writes the Library other than through those
 lookups. LTFS and tar compose [one Tape helper](../../internal/media/tape_backend.go) for what they

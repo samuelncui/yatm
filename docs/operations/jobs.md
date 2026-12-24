@@ -42,6 +42,81 @@ before submitting.
     yatm-cli archive estimate --file-id 42 --target-media 2
     yatm-cli archive create --file-id 42 --target-media 2
 
+## Media Series
+
+A Media series lets a set of Media protect each other: each new member also carries parity shards of the
+members before it, so that with the default 4+2 any two of six Media in a row can be lost. Files on a
+member are restored like those on any other Media, and those of a lost one can be rebuilt from the
+others. A series does not replace a copy in another place.
+
+Before the first member, set the two scratch directories in `config.yaml` and restart the service:
+
+    paths:
+      data_shard_scratch: /srv/scratch
+      parity_shard_scratch: /srv/scratch
+
+They must exist, may be one directory, as here, or two on separate disks, and need a lot of space: about
+3.25 TB in one directory for a 4+2 series of LTO-5 Tapes, for as long as the series is open. They hold the
+archived data unencrypted. Choose places outside the installation directory, because a backup or an upgrade
+copies all of that.
+
+A new Media of any kind (FORMAT) joins the series that `--series` names, as the commands below show, and is an
+ordinary Media without it. The capacity a series is created with should be that of the Media you will use. Then:
+
+- Starting a member seals the one before it, which takes no more data after that. To fill a Tape or
+  Volume member first, choose APPEND for it instead; a series needs no choice there. A Disc is closed
+  after its burn and cannot be continued.
+- A new member needs the parity of the one before it, which the server computes while that one is still
+  written, as far as the scratch disks have time beside the write; an SSD or a disk of their own helps. When
+  it is not ready, the Job shows **Waiting for parity** with the remaining time, up to an hour for an LTO-5
+  Tape. It uses no device meanwhile and can be canceled; the computation goes on.
+- One Job writes to a series at a time. Another one stops at once and names the Job that writes.
+- A member stays in the series even when no file was written to it, because it already holds parity.
+  Choose APPEND to write to it, unless it is a Disc.
+- A file larger than the space for data on a member, four shards for 4+2, cannot be archived to the
+  series. The Job names it; archive it to a Media outside the series.
+- The Job log warns when a Media differs from the others in kind, encryption or capacity. It is written
+  all the same.
+
+Losing or deleting a member does not end the series: **Remove from Library** on one member marks it lost,
+and the next Media follows it. Removing every member at once cannot be undone: it also
+deletes the series' scratch files, which the newest members depend on. Keep the scratch directories until
+the series is closed; the newest members are protected only by what is in them.
+
+    yatm-cli media series create --name Yearly --capacity-bytes 1500000000000
+    yatm-cli archive write tape format JOB_ID --device /dev/nst0 --barcode ABC123 \
+      --confirm-format ABC123 --series SERIES_ID
+
+### Change the Scratch Directories
+
+The files of an open series stay where they were written, so move them when you change a directory:
+
+1. Stop the service.
+2. Move the `series-<id>` directories from each old directory to the new one. When one directory
+   becomes two, the `data-…` files of a series go to the data-shard one and its `parity-…` files to the
+   parity-shard one; when two become one, the two directories of a series merge.
+3. Change the paths in `config.yaml` and start the service.
+
+The service does not find files left behind, and the newest members of an open series are protected only
+by them.
+
+### Close a Series
+
+Closing writes the parity that no member carries yet to m more Media, two for 4+2, protects the last
+members with it and frees the scratch directories. It is optional. Create an
+Archive with `--close-series`; it takes no files. Then choose a new Media for it, of any kind, once for
+each closing Media. The Job computes what is missing first, shown as **Computing parity**.
+
+Until the first closing Media is started you can still add members. Starting it computes the parity of
+the last members without further data, and the series then accepts no more data, even when that write is
+canceled or fails. Only when it leaves none of that parity behind can the series still take a member: in a
+series with k = 1, or when the service stops or the computation fails before the first of it is complete.
+Nothing is lost then. If you delete the Job halfway, create it again: the new one continues with what is
+missing.
+
+    yatm-cli archive create --close-series SERIES_ID
+    yatm-cli archive write tape format JOB_ID --device /dev/nst0 --barcode END001 --confirm-format END001
+
 ## Restore Saved Versions
 
 Add files or directories from multiple folders to the Restore waitlist. Ordinary

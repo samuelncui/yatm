@@ -53,6 +53,10 @@ type StageRule struct {
 // RuleFor returns the display rule of one phase. A nil or empty denominator always yields counters
 // only, whatever the phase, so no waiting phase can display a false percentage.
 func RuleFor(phase entity.JobPhase, denominator *Counts) StageRule {
+	if parityPhase(phase) {
+		// Parity shards are few and large, so their phases always measure bytes.
+		return StageRule{Unit: entity.ProgressUnit_PROGRESS_UNIT_BYTES, Ratio: true, Estimate: true}
+	}
 	switch phase {
 	case entity.JobPhase_JOB_PHASE_PROCESSING_CONTENT:
 		// Content usually measures bytes, and a scope whose files are all empty measures its items
@@ -74,6 +78,15 @@ func RuleFor(phase entity.JobPhase, denominator *Counts) StageRule {
 	default:
 		return StageRule{Unit: entity.ProgressUnit_PROGRESS_UNIT_ITEMS}
 	}
+}
+
+// parityPhase reports a phase whose work is the bytes of parity shards instead of the manifest's.
+func parityPhase(phase entity.JobPhase) bool {
+	switch phase {
+	case entity.JobPhase_JOB_PHASE_WAITING_FOR_PARITY, entity.JobPhase_JOB_PHASE_COMPUTING_PARITY, entity.JobPhase_JOB_PHASE_WRITING_PARITY:
+		return true
+	}
+	return false
 }
 
 // stageUnit selects the counter unit of a stage whose denominator may hold either amount. A

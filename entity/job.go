@@ -22,6 +22,8 @@ var (
 	_ = driver.Valuer(&TapeReadParameters{})
 	_ = sql.Scanner(&ArchiveManifestFile{})
 	_ = driver.Valuer(&ArchiveManifestFile{})
+	_ = sql.Scanner(&ArchiveParityShard{})
+	_ = driver.Valuer(&ArchiveParityShard{})
 	_ = sql.Scanner(&ArchiveCopyResult{})
 	_ = driver.Valuer(&ArchiveCopyResult{})
 )
@@ -144,6 +146,9 @@ func (x *ArchiveManifestFile) Scan(src any) error {
 }
 
 func (x *ArchiveManifestFile) Value() (driver.Value, error) {
+	if x == nil {
+		return nil, nil
+	}
 	if err := x.Validate(); err != nil {
 		return nil, err
 	}
@@ -159,6 +164,17 @@ func (x *ArchiveManifestFile) Validate() error {
 		return fmt.Errorf("invalid archive source path, path=%q", x.SourcePath)
 	}
 	return nil
+}
+
+func (x *ArchiveParityShard) Scan(src any) error {
+	return Scan(x, src)
+}
+
+func (x *ArchiveParityShard) Value() (driver.Value, error) {
+	if x == nil {
+		return nil, nil
+	}
+	return Value(x)
 }
 
 func (x *ArchiveCopyResult) Scan(src any) error {

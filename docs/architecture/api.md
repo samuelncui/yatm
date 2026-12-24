@@ -143,6 +143,18 @@ and omits `profile.series`. Media Delete keeps a member and marks it lost unless
 every member of its series, as the [Library](library.md#media-series-records) states, and
 `lost_media_count` counts the members it keeps.
 
+The Archive contracts carry a [series write](archive.md#media-series-writes):
+
+| Contract | Content |
+| --- | --- |
+| `ArchiveMediaTarget.series_id` | The open series a FORMAT joins, absent for none; `InvalidArgument` on APPEND and in a Job that closes a series |
+| `ArchiveJobSpec.close_series_id` | The series the Job closes; `InvalidArgument` beside selections, a target Media count or Preview and for a closed series or one without a data member, and `FailedPrecondition` while another unfinished Job closes it |
+| Archive progress | `default_series_id` for the next new Media while the Job waits for one; for a Job that closes a series `close_series_id` and `next_closing_media`, from 1, 0 when none is left. The counters of such a Job count parity shards |
+| `ArchiveItem.parity_shard` | Group, index and closing Media of a parity shard, in place of `file` |
+
+What depends on the Library or the disks, such as a series that another Job writes or a scratch directory
+that is not configured, fails the attempt and is the Job's error, as for any [Media
+target](jobs.md#media-targets).
 ## Browser Endpoint Addresses
 
 `listen` selects the bound service address. `domain` independently selects the browser's

@@ -55,7 +55,7 @@ func writeCompressed(t *testing.T, exe *executor.Executor, id int64, target *ent
 		if err == nil {
 			var session mediapkg.WriteSession
 			if session, err = exe.OpenWriteSession(attempt, id, runner.logger, runner.state.MediaWait, target); err == nil {
-				err = runner.archivePreparedMedia(attempt, target, &compressedSession{WriteSession: session, compression: compressed})
+				err = runner.archivePreparedMedia(attempt, target, &compressedSession{WriteSession: session, compression: compressed}, nil)
 			}
 		}
 		next := executor.MediaOperationWaitingForMedia

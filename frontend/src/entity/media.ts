@@ -723,6 +723,13 @@ export interface ArchiveMediaTarget {
      * @generated from protobuf field: string script_group = 9
      */
     scriptGroup: string;
+    /**
+     * FORMAT only: the open Media series the new Media joins as its next member; absent joins none. A
+     * Job that closes a series leaves it absent, because the Job names the series.
+     *
+     * @generated from protobuf field: optional int64 series_id = 10
+     */
+    seriesId?: bigint;
 }
 /**
  * @generated from protobuf message yatm.v1.ReadMediaTarget
@@ -2560,7 +2567,8 @@ class ArchiveMediaTarget$Type extends MessageType<ArchiveMediaTarget> {
             { no: 6, name: "profile", kind: "message", T: () => MediaProfile },
             { no: 7, name: "compression", kind: "message", T: () => CompressionOptions },
             { no: 8, name: "read_back", kind: "scalar", opt: true, T: 8 /*ScalarType.BOOL*/ },
-            { no: 9, name: "script_group", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
+            { no: 9, name: "script_group", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 10, name: "series_id", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
         ]);
     }
     create(value?: PartialMessage<ArchiveMediaTarget>): ArchiveMediaTarget {
@@ -2607,6 +2615,9 @@ class ArchiveMediaTarget$Type extends MessageType<ArchiveMediaTarget> {
                 case /* string script_group */ 9:
                     message.scriptGroup = reader.string();
                     break;
+                case /* optional int64 series_id */ 10:
+                    message.seriesId = reader.int64().toBigInt();
+                    break;
                 default:
                     let u = options.readUnknownField;
                     if (u === "throw")
@@ -2646,6 +2657,9 @@ class ArchiveMediaTarget$Type extends MessageType<ArchiveMediaTarget> {
         /* string script_group = 9; */
         if (message.scriptGroup !== "")
             writer.tag(9, WireType.LengthDelimited).string(message.scriptGroup);
+        /* optional int64 series_id = 10; */
+        if (message.seriesId !== undefined)
+            writer.tag(10, WireType.Varint).int64(message.seriesId);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);

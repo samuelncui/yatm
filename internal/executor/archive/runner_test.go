@@ -693,7 +693,7 @@ func TestStageCopyResultRecordsPathOnlyAfterSuccess(t *testing.T) {
 	}
 
 	// A failed target gives publication no candidates and creates no Media inventory.
-	_, bytes, files, err := runner.commitStagedMedia(ctx, &mediapkg.Descriptor{CreateTime: time.Unix(0, 1)}, time.Time{})
+	_, bytes, files, err := runner.commitStagedMedia(ctx, &library.Media{CreatedAtNS: 1}, time.Time{})
 	require.NoError(t, err)
 	require.Zero(t, bytes)
 	require.Zero(t, files)
@@ -745,8 +745,7 @@ func TestCommitStagedMediaNamesTheMediaOfAFailedPublication(t *testing.T) {
 	trimmed, err := exe.Lib().Trim(ctx, false, true, false)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, trimmed.Files)
-	stored, bytes, files, err := runner.commitStagedMedia(ctx, &mediapkg.Descriptor{ID: media.ID, Kind: media.Kind,
-		Identity: media.Identity, Profile: media.Profile, CreateTime: time.Unix(0, 1)}, time.Time{})
+	stored, bytes, files, err := runner.commitStagedMedia(ctx, media, time.Time{})
 	require.ErrorContains(t, err, "selected Archive File is missing or not regular")
 	require.NotNil(t, stored)
 	require.Equal(t, media.ID, stored.ID)

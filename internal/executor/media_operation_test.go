@@ -28,11 +28,23 @@ func TestMediaOperationTransitions(t *testing.T) {
 		{MediaOperationCopying, MediaOperationWaitingForMedia}:         true,
 		{MediaOperationFinalizingMedia, MediaOperationWaitingForMedia}: true,
 		{MediaOperationFinalizingMedia, MediaOperationCompleted}:       true,
+
+		// Only an Archive that writes a Media series enters these.
+		{MediaOperationPreparingMedia, MediaOperationWaitingForParity}:  true,
+		{MediaOperationWaitingForParity, MediaOperationPreparingMedia}:  true,
+		{MediaOperationWaitingForParity, MediaOperationWaitingForMedia}: true,
+		{MediaOperationPreparingMedia, MediaOperationComputingParity}:   true,
+		{MediaOperationComputingParity, MediaOperationPreparingMedia}:   true,
+		{MediaOperationComputingParity, MediaOperationWaitingForMedia}:  true,
+		{MediaOperationPreparingMedia, MediaOperationWritingParity}:     true,
+		{MediaOperationWritingParity, MediaOperationCopying}:            true,
+		{MediaOperationWritingParity, MediaOperationFinalizingMedia}:    true,
+		{MediaOperationWritingParity, MediaOperationWaitingForMedia}:    true,
 	}
 	for _, indexingCompletes := range []bool{false, true} {
 		params := MediaOperationParams{Name: "test", IndexingCompletes: indexingCompletes}
-		for from := MediaOperationUnspecified; from <= MediaOperationCompleted; from++ {
-			for to := MediaOperationUnspecified; to <= MediaOperationCompleted; to++ {
+		for from := MediaOperationUnspecified; from <= MediaOperationWritingParity; from++ {
+			for to := MediaOperationUnspecified; to <= MediaOperationWritingParity; to++ {
 				changed := 0
 				machine := MediaOperationMachine{params: params, lock: new(sync.Mutex), state: from, changed: func() { changed++ }}
 				err := machine.Transition(to)
@@ -56,14 +68,17 @@ func TestMediaOperationPhases(t *testing.T) {
 	// Each state reports one live phase; copying reports the kind's copy phase.
 	for _, copyPhase := range []entity.JobPhase{entity.JobPhase_JOB_PHASE_COPYING_TO_MEDIA, entity.JobPhase_JOB_PHASE_COPYING_FROM_MEDIA} {
 		for state, phase := range map[MediaOperationState]entity.JobPhase{
-			MediaOperationUnspecified:     entity.JobPhase_JOB_PHASE_UNSPECIFIED,
-			MediaOperationIndexing:        entity.JobPhase_JOB_PHASE_INDEXING,
-			MediaOperationWaitingForMedia: entity.JobPhase_JOB_PHASE_UNSPECIFIED,
-			MediaOperationQueued:          entity.JobPhase_JOB_PHASE_QUEUED,
-			MediaOperationPreparingMedia:  entity.JobPhase_JOB_PHASE_PREPARING_MEDIA,
-			MediaOperationCopying:         copyPhase,
-			MediaOperationFinalizingMedia: entity.JobPhase_JOB_PHASE_FINALIZING_MEDIA,
-			MediaOperationCompleted:       entity.JobPhase_JOB_PHASE_COMPLETED,
+			MediaOperationWaitingForParity: entity.JobPhase_JOB_PHASE_WAITING_FOR_PARITY,
+			MediaOperationComputingParity:  entity.JobPhase_JOB_PHASE_COMPUTING_PARITY,
+			MediaOperationWritingParity:    entity.JobPhase_JOB_PHASE_WRITING_PARITY,
+			MediaOperationUnspecified:      entity.JobPhase_JOB_PHASE_UNSPECIFIED,
+			MediaOperationIndexing:         entity.JobPhase_JOB_PHASE_INDEXING,
+			MediaOperationWaitingForMedia:  entity.JobPhase_JOB_PHASE_UNSPECIFIED,
+			MediaOperationQueued:           entity.JobPhase_JOB_PHASE_QUEUED,
+			MediaOperationPreparingMedia:   entity.JobPhase_JOB_PHASE_PREPARING_MEDIA,
+			MediaOperationCopying:          copyPhase,
+			MediaOperationFinalizingMedia:  entity.JobPhase_JOB_PHASE_FINALIZING_MEDIA,
+			MediaOperationCompleted:        entity.JobPhase_JOB_PHASE_COMPLETED,
 		} {
 			machine := MediaOperationMachine{params: MediaOperationParams{CopyPhase: copyPhase}, lock: new(sync.Mutex), state: state}
 			require.Equal(t, phase, machine.Phase(), "state=%d", state)

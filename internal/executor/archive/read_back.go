@@ -199,7 +199,9 @@ func (r *readBack) resolveRows() []transfer.Item {
 	for len(r.rows) > 0 {
 		row := r.rows[0]
 		r.rows = r.rows[1:]
-		ref, err := r.session.Source(mediapkg.ReadRequest{Path: row.MediaPath})
+		ref, err := r.session.Source(mediapkg.ReadRequest{
+			Path: row.MediaPath, Storage: storagePosition(row.Result.GetStorage()), StoredSize: row.Result.StoredSizeBytes,
+		})
 		if err == nil {
 			err = ref.Validate()
 		}

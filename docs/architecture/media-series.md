@@ -273,6 +273,79 @@ typed fields, and derivable facts are not stored.
   scratch state from the files present and the parity shard table; neither is stored.
 - Library JSONL backups and imports carry these tables, columns and profile facts.
 
+## Writing Members
+
+- Each new Media (FORMAT) can join a series. The default is the previous Media's series, and for a
+  Job's first Media the series written most recently; one that is closed or has a closing Media is never the default, while one whose
+  [closing](#closing-a-series) has only begun can be, and refuses the write. Creating asks for the name, k, m and
+  estimated capacity. A series without members can be deleted.
+- An APPEND continues only the unsealed last member of a series, which needs no series choice; a
+  sealed, lost or closing member refuses it with that reason. Starting a new member after one that is
+  not full seals that member.
+- One Job writes to a series at a time, closing included; another one is refused at once and names the
+  writer. A member is written one file at a time, because its data area follows write order.
+- A file whose frames can exceed k·S bytes fits no member. As the first file to write it refuses the
+  write before anything is sealed or formatted, naming the file, its size and the limit; behind other
+  files it ends the write as a full Media does.
+- The data object of a write is recorded, with the seal when the write ended at a full data area or
+  Media, before its files are published. A recorded data object without files is harmless, while a file
+  outside the recorded data area would have no parity.
+- A series may mix Media kinds, with a warning: S is fixed, so capacities should match, and an
+  unencrypted member exposes data that encrypted Tapes protect. A Media whose capacity differs by more
+  than a twentieth from the one S assumes also gets a warning. The Job log holds them. A Media too small
+  for its parity area is the user's choice.
+- Deleting a member keeps it registered and marks it, its copies and its parity shards lost;
+  selecting every member of the series deletes them
+  and their scratch files, which is refused while a Job writes the series. The member is marked first, so a
+  write in progress to it publishes nothing from then on. A lost last member takes no more data; the next
+  member seals it and follows it, and its local data shards still give their parity.
+
+## Closing a Series
+
+Closing is optional. It gives the last members full protection on Media, ends the series' scratch use,
+or retires a series, for example at a new Tape generation. It is an Archive without files, not a new Job kind.
+
+The [Archive Job](archive.md#closing-a-media-series) writes every unwritten parity shard and computes
+unfinished groups with their absent data shards as zeros. All first parity shards go to the first
+closing Media, the r-th ones to the r-th, so m closing Media hold mk + m(m−1)/2 shards and no two shards
+of a group share a Media. Closing Media r holds k−1+r shards, at most k+m−1: 5 for 4+2, about 1.25 TB or
+five sixths of an LTO-5. A series with fewer than r data members gives closing Media r one shard per
+group that has data. Closing Media are always FORMAT targets and follow the last member in series
+number.
+
+Creating the Job alone changes nothing, so members may still be added until the first closing Media is
+started. The last groups are then computed without later data and their data shards are deleted, which goes
+on when that write fails or is canceled. The series refuses a data member while this computation runs, once
+the scratch directories hold a parity shard of a group after the last data member, and once a closing Media
+is registered. Nothing else records that closing began, so a series accepts data again when closing left none
+of these: k = 1 has no such group, and otherwise the service stopped or the computation failed before the
+first of those parity shards was complete. Nothing is lost then, and closing later starts from there. Once all
+closing Media are written, the series' scratch directories are removed and the series is recorded as
+closed, in this order, so an interruption leaves an open series with nothing left to write, which
+another closing Job ends without a Media.
+
+## Failures
+
+Series writes keep the existing failure behavior:
+
+- A write that publishes nothing (a drive or hardware error, an uncertain result, a power loss) counts
+  as never written: no Library record, no data-area object, local shards truncated back. The next
+  write follows the existing rules: a Tape that passes the [tail proof](tape.md#append-tail-proof)
+  continues at its end, and a member that cannot be appended is sealed when the next member starts,
+  its unused data area counting as zeros.
+- A capacity stop, early warning, cancellation or failure outside the drive publishes only complete
+  files, and the whole object stays in the data area.
+- A FORMAT that wrote only its parity area registers its Media.
+
+## Limits
+
+- Scratch failing together with a member at the tail loses data; recovery after lost scratch is later
+  work.
+- A series lasts for years, so an encoding error would persist in later groups; automated tests
+  compare the parity on Media with a direct encoding, also after a stop at any step.
+- S is fixed: a worn Tape with less capacity ends its data area early.
+- Members written back to back wait for what the scratch disks could not compute beside the write.
+
 ## Later Work
 
 These follow Media series and are tracked in [TODO](../../TODO.md):

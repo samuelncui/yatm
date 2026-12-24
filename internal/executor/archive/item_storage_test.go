@@ -122,7 +122,7 @@ func TestArchiveTarStagedStorageWaitsForPhysicalCompletion(t *testing.T) {
 					finished <- err
 					return err
 				}
-				err := runner.archivePreparedMedia(ctx, target, session)
+				err := runner.archivePreparedMedia(ctx, target, session, nil)
 				finished <- err
 				return err
 			}))
@@ -527,7 +527,7 @@ func testArchiveTarVoidedMember(t *testing.T, size int64) {
 	require.NoError(t, exe.StartJob(ctx, job.ID, entity.JobKind_JOB_KIND_ARCHIVE, func(ctx context.Context, _ executor.Runner) error {
 		err := runner.state.Transition(executor.MediaOperationPreparingMedia)
 		if err == nil {
-			err = runner.archivePreparedMedia(ctx, target, session)
+			err = runner.archivePreparedMedia(ctx, target, session, nil)
 		}
 		finished <- err
 		return err

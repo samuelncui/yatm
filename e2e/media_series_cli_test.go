@@ -144,3 +144,92 @@ func TestCLIMediaSeries(t *testing.T) {
 	_, err = connection.run(ctx, "media", "series", "show", "1")
 	require.ErrorContains(t, err, "not_found")
 }
+
+// TestCLIMediaSeriesWrites writes a 1+1 series from its first member to its closing Media.
+func TestCLIMediaSeriesWrites(t *testing.T) {
+	connection, root := startVolumeInstallation(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	data, parity := filepath.Join(root, "scratch", "data"), filepath.Join(root, "scratch", "parity")
+	require.NoError(t, os.MkdirAll(data, 0o755))
+	require.NoError(t, os.MkdirAll(parity, 0o755))
+	created := new(entity.CreateSeriesResponse)
+	cliResult(t, ctx, connection, created, "media", "series", "create", "--name", "Yearly", "--k", "1", "--m", "1", "--capacity-bytes", decimal(4<<20))
+	series := decimal(created.Series.Id)
+
+	// Each Archive takes one directory of the Location.
+	location := new(entity.CreateLocationResponse)
+	cliResult(t, ctx, connection, location, "location", "create", "--name", "Originals", "--root", filepath.Join(root, "originals"))
+	archive := func(name string) int64 {
+		t.Helper()
+		require.NoError(t, os.Mkdir(filepath.Join(root, "originals", name), 0o755))
+		content := sha256.Sum256([]byte(name))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "originals", name, "file.bin"), content[:], 0o644))
+		job := new(entity.CreateArchiveJobResponse)
+		cliResult(t, ctx, connection, job, "archive", "create", "--location", decimal(location.Location.Id)+":"+name)
+		waitCLIJob(t, ctx, connection, job.Job.Id, true)
+		return job.Job.Id
+	}
+	format := func(job int64, name string, options ...string) string {
+		t.Helper()
+		device := connection.volumes.AddBlank(t, name)
+		cliResult(t, ctx, connection, new(entity.WriteArchiveMediaResponse), append([]string{"archive", "write", "volume", "format", decimal(job),
+			"--device", device, "--confirm-format", device, "--name", name}, options...)...)
+		return device
+	}
+
+	// A FORMAT with --series starts a member, and an APPEND continues it without naming the series.
+	first := archive("first")
+	device := format(first, "member-1", "--series", series)
+	waitCLIJob(t, ctx, connection, first, false)
+	more := archive("more")
+	progress := new(entity.GetArchiveJobProgressResponse)
+	cliResult(t, ctx, connection, progress, "job", "progress", decimal(more))
+	require.Equal(t, created.Series.Id, progress.GetDefaultSeriesId())
+	cliResult(t, ctx, connection, new(entity.WriteArchiveMediaResponse), "archive", "write", "volume", "append", decimal(more), "--device", device)
+	waitCLIJob(t, ctx, connection, more, false)
+	second := archive("second")
+	format(second, "member-2", "--series", series)
+	waitCLIJob(t, ctx, connection, second, false)
+	shown := new(entity.InspectSeriesResponse)
+	cliResult(t, ctx, connection, shown, "media", "series", "show", series)
+	require.Len(t, shown.Members, 2)
+	require.Equal(t, entity.SeriesWriteState_SERIES_WRITE_STATE_SEALED, shown.Members[0].Media.WriteState)
+	require.EqualValues(t, 1, shown.Members[0].GetParityOnMedia())
+
+	// Closing is an Archive without files, whose items are the parity shards left to write.
+	_, err := connection.run(ctx, "archive", "create", "--close-series", series, "--file-id", "0")
+	require.Equal(t, 2, cliExit(t, err))
+	closing := new(entity.CreateArchiveJobResponse)
+	cliResult(t, ctx, connection, closing, "archive", "create", "--close-series", series)
+	waitCLIJob(t, ctx, connection, closing.Job.Id, true)
+	_, err = connection.run(ctx, "archive", "create", "--close-series", series)
+	require.ErrorContains(t, err, "failed_precondition")
+	items := new(entity.ListArchiveJobFilesResponse)
+	cliResult(t, ctx, connection, items, "archive", "files", decimal(closing.Job.Id))
+	require.Len(t, items.Items, 1)
+	require.Nil(t, items.Items[0].File)
+	require.EqualValues(t, 2, items.Items[0].ParityShard.Group)
+	require.EqualValues(t, 1, items.Items[0].ParityShard.ClosingMedia)
+	progress = new(entity.GetArchiveJobProgressResponse)
+	cliResult(t, ctx, connection, progress, "job", "progress", decimal(closing.Job.Id))
+	require.Equal(t, created.Series.Id, progress.GetCloseSeriesId())
+	require.EqualValues(t, 1, progress.NextClosingMedia)
+	_, err = connection.run(ctx, "archive", "write", "volume", "append", decimal(closing.Job.Id), "--device", device)
+	require.ErrorContains(t, err, "invalid_argument")
+	format(closing.Job.Id, "closing-1")
+	waitCLIJob(t, ctx, connection, closing.Job.Id, false)
+
+	// The closed series leaves the list of open ones and its scratch directories.
+	listed := new(entity.ListSeriesResponse)
+	cliResult(t, ctx, connection, listed, "media", "series", "list", "--open")
+	require.Empty(t, listed.Series)
+	cliResult(t, ctx, connection, shown, "media", "series", "show", series)
+	require.NotNil(t, shown.Series.ClosedAtNs)
+	require.Len(t, shown.Members, 3)
+	require.True(t, shown.Members[2].Media.Closing)
+	require.EqualValues(t, 1, shown.Members[1].GetParityOnMedia())
+	for _, directory := range []string{data, parity} {
+		require.NoDirExists(t, filepath.Join(directory, "series-"+series))
+	}
+}
