@@ -3,6 +3,7 @@ package restore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path"
@@ -260,11 +261,11 @@ func TestRestoreOutputCreationReusesDirectoriesAndRejectsKindConflicts(t *testin
 			directory := filepath.Join(exe.Paths().Target, "Unforged", "KIND")
 			fixture.existing(t, directory)
 
-			// A file where an output directory belongs is never replaced and stops the attempt.
+			// A file where an output directory belongs is never replaced and fails the item.
 			if fixture.want == "" {
-				source := newTestCopyItems(runner, media.ID, mediapkg.Capabilities{Read: mediapkg.AccessRandom})
-				_, err := source.nextPage(ctx)
-				require.ErrorContains(t, err, "not a directory")
+				source, items := claimTestOutputs(t, runner, media.ID)
+				require.Empty(t, items)
+				require.ErrorContains(t, source.failure, "not a directory")
 				kept, err := os.ReadFile(directory)
 				require.NoError(t, err)
 				require.Equal(t, []byte("kept"), kept)
@@ -369,4 +370,68 @@ func TestRestoreReservationsRespectCaseInsensitiveDestination(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestRestoreFailsOnlyTheOutputsBehindAFile finds a file where the directory of one output belongs, before or
+// after preparation. A symlink there leads out of the destination and stops the Restore.
+func TestRestoreFailsOnlyTheOutputsBehindAFile(t *testing.T) {
+	contents := map[string][]byte{"dir/a.txt": []byte("behind"), "z.txt": []byte("independent")}
+	for _, prepared := range []bool{false, true} {
+		t.Run(fmt.Sprintf("prepared %t", prepared), func(t *testing.T) {
+			runner, target, copies := setupVolumeRestore(t, "blocked", contents)
+			byName := make(map[string]*copyCandidate)
+			for _, copy := range copies {
+				byName[copy.MediaPath] = copy
+			}
+			blocked := filepath.Dir(runner.restoreTarget(byName["dir/a.txt"].TargetPath))
+			require.NoError(t, os.MkdirAll(filepath.Dir(blocked), 0o755))
+			require.NoError(t, os.WriteFile(blocked, []byte("in the way"), 0o600))
+			if !prepared {
+				// Prepare another Job of the same versions, which finds the file already there.
+				created := createRestoreJob(t, runner.exe, byName["dir/a.txt"].FileID, byName["z.txt"].FileID)
+				waitIndexed(t, runner.exe, created.ID)
+				value, err := runner.exe.GetJobRunner(t.Context(), created.ID)
+				require.NoError(t, err)
+				runner = value.(*jobRestoreRunner)
+			}
+
+			job := runRestore(t, runner, target)
+			require.Equal(t, entity.JobStatus_JOB_STATUS_READY, job.Status)
+			require.Contains(t, job.Error, blocked)
+			require.NotContains(t, job.Error, "permitted access")
+			var files []File
+			require.NoError(t, runner.db.Find(&files).Error)
+			for _, file := range files {
+				require.Equal(t, file.FileID == byName["z.txt"].FileID, file.ResultCompleted, file.Path)
+				if !file.ResultCompleted {
+					require.Contains(t, file.ResultDetail.GetMessage(), "in the way")
+				}
+			}
+			kept, err := os.ReadFile(blocked)
+			require.NoError(t, err)
+			require.Equal(t, "in the way", string(kept))
+
+			// Once the file is out of the way, the same Job restores the rest.
+			require.NoError(t, os.Remove(blocked))
+			job = runRestore(t, runner, target)
+			require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, job.Status, job.Error)
+		})
+	}
+
+	t.Run("symlink", func(t *testing.T) {
+		runner, target, copies := setupVolumeRestore(t, "symlink", contents)
+		var directory string
+		for _, copy := range copies {
+			if copy.MediaPath == "dir/a.txt" {
+				directory = filepath.Dir(runner.restoreTarget(copy.TargetPath))
+			}
+		}
+		require.NoError(t, os.MkdirAll(filepath.Dir(directory), 0o755))
+		require.NoError(t, os.Symlink(t.TempDir(), directory))
+		job := runRestore(t, runner, target)
+		require.Contains(t, job.Error, "traverses a symlink")
+		var completed int64
+		require.NoError(t, runner.db.Model(&File{}).Where("result_completed = ?", true).Count(&completed).Error)
+		require.Zero(t, completed)
+	})
 }

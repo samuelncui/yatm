@@ -143,9 +143,20 @@ func (a *jobRestoreRunner) claimOutput(ctx context.Context, outputs *executor.Re
 	return nil
 }
 
+// outputPath returns the path of an output. A path error, such as a file where one of its directories
+// belongs, is the item's own failure; a denied or unsafe path stops the attempt.
+func outputPath(outputs *executor.RestoreOutputs, relative string) (string, error) {
+	filename, err := outputs.Path(relative)
+	var own *fs.PathError
+	if errors.As(err, &own) {
+		return "", &restoreItemError{fmt.Errorf("reach Restore output failed, path=%q, %w", relative, err)}
+	}
+	return filename, err
+}
+
 // createOutput reuses existing directories and creates an empty output only when its name is free.
 func createOutput(outputs *executor.RestoreOutputs, relative string) (bool, error) {
-	filename, err := outputs.Path(relative)
+	filename, err := outputPath(outputs, relative)
 	if err != nil {
 		return false, err
 	}
@@ -186,7 +197,7 @@ func (a *jobRestoreRunner) outputMatches(
 	if err := ctx.Err(); err != nil {
 		return false, false, err
 	}
-	filename, err := outputs.Path(relative)
+	filename, err := outputPath(outputs, relative)
 	if err != nil {
 		return false, false, err
 	}
@@ -272,7 +283,7 @@ func (a *jobRestoreRunner) checkStaged(ctx context.Context, mediaID int64) error
 // mtime suffice. Damaged bytes and those of a migrated Job keep no version metadata and are always verified
 // by content.
 func (a *jobRestoreRunner) holdsStaged(ctx context.Context, outputs *executor.RestoreOutputs, file *File) (bool, error) {
-	filename, err := outputs.Path(file.Path)
+	filename, err := outputPath(outputs, file.Path)
 	if err != nil {
 		return false, err
 	}

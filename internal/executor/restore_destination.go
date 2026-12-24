@@ -3,9 +3,11 @@ package executor
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/ignore"
@@ -94,7 +96,8 @@ func (e *Executor) OpenRestoreOutputs(ctx context.Context, destination *entity.R
 }
 
 // Path returns the path of one output, or of the destination directory for an empty relative path. It rejects
-// symlinks, storage overlap and denied descendants.
+// symlinks, storage overlap and denied descendants. An fs.PathError concerns only the outputs below that path:
+// a file is where their directory belongs, or it cannot be inspected.
 func (o *RestoreOutputs) Path(relative string) (string, error) {
 	if relative != "" {
 		if err := entity.ValidateRelativePath(relative); err != nil {
@@ -139,11 +142,14 @@ func (o *RestoreOutputs) Path(relative string) (string, error) {
 		if info.Mode()&os.ModeSymlink != 0 {
 			return "", fmt.Errorf("%w: Restore output traverses a symlink: %q", ErrAccessExcluded, current)
 		}
-		if index < len(parts)-1 && !info.IsDir() {
-			return "", fmt.Errorf("%w: Restore output parent is not a directory: %q", ErrAccessExcluded, current)
+		if info.IsDir() {
+			continue
 		}
-		if relative == "" && !info.IsDir() {
+		if relative == "" {
 			return "", fmt.Errorf("%w: Restore directory is not a directory: %q", ErrAccessExcluded, current)
+		}
+		if index < len(parts)-1 {
+			return "", fmt.Errorf("a file is in the way of the output directory, %w", &fs.PathError{Op: "open", Path: current, Err: syscall.ENOTDIR})
 		}
 	}
 	return full, nil
