@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+
+	"github.com/samuelncui/yatm/internal/lto"
 )
 
 // driveJSON is what --json prints for the identification script: the cartridge memory barcode as the
@@ -29,8 +31,8 @@ func jsonReport(drive *TapeDrive) ([]byte, error) {
 
 	// The medium density names the generation (LTO-N); an unknown code is left out.
 	if drive.GetAttribute(cm.MediumDensity) == nil {
-		if name, _ := cmDensityFriendly(int(cm.MediumDensity.DataInt)); name != "Unknown" {
-			report.Type = name
+		if format := lto.ByDensity(uint32(cm.MediumDensity.DataInt)); format != nil {
+			report.Type = format.Name
 		}
 	}
 	if drive.GetAttribute(cm.SerialNo) == nil {

@@ -20,6 +20,7 @@ export * from "./library_service.client";
 export * from "./library_service";
 export * from "./location.client";
 export * from "./location";
+export * from "./lto_formats";
 export * from "./media";
 export * from "./media_service.client";
 export * from "./media_service";

@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/lto"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -311,14 +312,13 @@ func decodeInquiry(data []byte, report *entity.InspectDeviceResponse) error {
 	return nil
 }
 
-// ltfsMinimumDensity is the LTO-5 density code. LTFS needs the partitions LTO-5 introduced, and
-// every later LTO generation reports a higher code.
-const ltfsMinimumDensity = 0x58
-
-// LTFSUnsupported reports whether a drive's known supported densities exclude LTFS: none is LTO-5
-// or later. An empty, unknown list does not exclude it.
+// LTFSUnsupported reports whether a drive's supported densities exclude LTFS, which needs two partitions:
+// each is an LTO format that has one. An empty list or an unknown density does not exclude it.
 func LTFSUnsupported(supported []uint32) bool {
-	return len(supported) > 0 && slices.Max(supported) < ltfsMinimumDensity
+	return len(supported) > 0 && !slices.ContainsFunc(supported, func(code uint32) bool {
+		format := lto.ByDensity(code)
+		return format == nil || format.Partitions > 1
+	})
 }
 
 // decodeDensitySupport returns the ascending, deduplicated primary density codes of an SSC REPORT

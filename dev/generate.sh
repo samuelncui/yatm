@@ -2,7 +2,7 @@
 set -euo pipefail
 
 REPO_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-(cd "$REPO_DIR" && go run ./dev/check-idl.go)
+(cd "$REPO_DIR" && go run ./dev/check-idl.go && go run ./dev/generate-lto-formats.go)
 
 CURDIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../entity" && pwd);
 cd "${CURDIR}";

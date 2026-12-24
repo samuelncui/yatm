@@ -1,5 +1,5 @@
 import { t } from "@lingui/core/macro";
-import { MediaProfile, type InspectDeviceResponse, type Media, type TapeProfile, type TarFormat } from "@/entity";
+import { ltoFormats, MediaProfile, type InspectDeviceResponse, type Media, type TapeProfile, type TarFormat } from "@/entity";
 
 /** Formats YATM writes. */
 export const writableTapeFormats = ["ltfs_v1", "tar_pax_v1"];
@@ -25,12 +25,10 @@ export const isWritableTapeFormat = (format: string) => writableTapeFormats.incl
 export const isLtfsFormat = (format: string) => format === "ltfs_v1";
 export const tapeFormatLabel = (format: string) => (isLtfsFormat(format) ? "LTFS" : format === "tar_pax_v1" ? "Tar" : format || t`Unknown`);
 
-// LTFS needs the partitions LTO-5 (density code 0x58) introduced; later LTO generations report higher codes.
-const ltfsMinimumDensity = 0x58;
 export const ltfsUnsupportedReason = () => t`This drive does not support LTFS (needs LTO-5 or later).`;
 
-/** Whether the report knows the drive supports no LTO-5 or later density; unknown densities keep LTFS available. */
+/** Whether every density the drive supports is an LTO format without the second partition that LTFS needs. */
 export const ltfsUnsupported = (report?: InspectDeviceResponse | null): boolean => {
   const codes = report?.report.oneofKind === "tape" ? report.report.tape.supportedDensityCodes : [];
-  return codes.length > 0 && Math.max(...codes) < ltfsMinimumDensity;
+  return codes.length > 0 && codes.every((code) => ltoFormats.get(code)?.partitions === 1);
 };

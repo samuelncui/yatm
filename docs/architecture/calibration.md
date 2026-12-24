@@ -37,7 +37,7 @@ device.
    leaves the load point, is persisted as it completes; cancellation is honoured between moves.
 3. Fit the terms as [Fit and Stored Parameters](#fit-and-stored-parameters) describes; moves that do not fit the model fail the Job. The streaming distance and read
    rate are measured in spans and converted to bytes with the recorded density's nominal native
-   capacity per wrap from the [built-in density table](../../internal/settings/device_builtin.go).
+   capacity per wrap from the [table of LTO formats](tape.md#lto-formats).
    Every failure message says what the operator can do next.
 4. Unload through the tar finish path and time the unload. A failure or cancellation after the
    load also unloads, untimed, as failed tar work does; a registered cartridge refused for test

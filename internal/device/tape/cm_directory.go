@@ -7,38 +7,9 @@ import (
 	"slices"
 	"sync/atomic"
 	"time"
+
+	"github.com/samuelncui/yatm/internal/lto"
 )
-
-// directoryLayout describes one LTO generation's tape directory, page 0x103. A directory entry holds
-// one wrap, or one half wrap in Ultrium-1, with its data set ID and record and filemark counts.
-type directoryLayout struct {
-	name string
-	// version is the page version nibble observed on hardware, or zero where none was observed.
-	version        byte
-	header, unit   int
-	entries        int
-	halfWraps      bool
-	recordOffsets  []int
-	filemarkOffset []int
-	passOffset     int
-}
-
-// directoryLayouts follow the cartridge generation, not the drive vendor, because interchange requires
-// every drive to read the same cartridge memory. Ultrium-1 is ECMA-319 Annex D; Ultrium-5 and -6 are
-// checked against hardware images; the others use the publicly reported field layout and are
-// unverified. A directory is accepted only when its exact length and every checksum fit one layout.
-var directoryLayouts = []directoryLayout{
-	{name: "Ultrium-1", header: 16, unit: 16, entries: 96, halfWraps: true, recordOffsets: []int{4}, filemarkOffset: []int{8}, passOffset: -1},
-	{name: "Ultrium-2", header: 16, unit: 28, entries: 64, recordOffsets: []int{8, 12}, filemarkOffset: []int{16, 20}},
-	{name: "Ultrium-3", header: 16, unit: 32, entries: 44, recordOffsets: []int{8, 12}, filemarkOffset: []int{16, 20}},
-	{name: "Ultrium-4", header: 16, unit: 32, entries: 56, recordOffsets: []int{8, 12}, filemarkOffset: []int{16, 20}},
-	{name: "Ultrium-5", version: 4, header: 16, unit: 32, entries: 80, recordOffsets: []int{8, 12}, filemarkOffset: []int{16, 20}},
-	{name: "Ultrium-6", version: 5, header: 48, unit: 32, entries: 136, recordOffsets: []int{8, 12}, filemarkOffset: []int{16, 20}},
-	{name: "Ultrium-7", header: 48, unit: 32, entries: 112, recordOffsets: []int{8, 12}, filemarkOffset: []int{16, 20}},
-	{name: "Ultrium-7 Type M", header: 48, unit: 32, entries: 168, recordOffsets: []int{8, 12}, filemarkOffset: []int{16, 20}},
-	{name: "Ultrium-8", header: 48, unit: 32, entries: 208, recordOffsets: []int{8, 12}, filemarkOffset: []int{16, 20}},
-	{name: "Ultrium-9", header: 48, unit: 32, entries: 280, recordOffsets: []int{8, 12}, filemarkOffset: []int{16, 20}},
-}
 
 // eodPages are the per-partition EOD pages in partition order.
 var eodPages = [...]uint16{0x104, 0x10e, 0x10f, 0x110}
@@ -48,38 +19,44 @@ type directoryEntry struct {
 	records, marks uint64
 }
 
-// decodeDirectoryEntries selects the layout whose length and checksums fit the directory page.
-func decodeDirectoryEntries(directory []byte) (*directoryLayout, []directoryEntry, error) {
-	for i := range directoryLayouts {
-		layout := &directoryLayouts[i]
-		if len(directory) != layout.header+layout.entries*layout.unit || layout.version != 0 && directory[0]>>4 != layout.version ||
-			!cartridgeMemoryChecksum(directory[:layout.header]) {
+// decodeDirectoryEntries selects the format whose directory layout fits the page by its exact length and every
+// checksum. The layout follows the cartridge, not the drive vendor, because interchange requires every drive
+// to read the same cartridge memory. LTO-1 is ECMA-319 Annex D; LTO-5 and LTO-6 are checked against hardware
+// images; the others use the publicly reported fields and are unverified.
+func decodeDirectoryEntries(directory []byte) (*lto.Format, []directoryEntry, error) {
+	for i := range lto.Formats {
+		format := &lto.Formats[i]
+		layout := format.Directory
+		count := format.Wraps
+		if layout.HalfWraps {
+			count *= 2
+		}
+		if layout.HeaderBytes == 0 || len(directory) != layout.HeaderBytes+count*layout.EntryBytes ||
+			layout.Version != 0 && directory[0]>>4 != layout.Version || !cartridgeMemoryChecksum(directory[:layout.HeaderBytes]) {
 			continue
 		}
-		entries := make([]directoryEntry, layout.entries)
+		entries := make([]directoryEntry, count)
 		valid := true
 		for j := range entries {
-			raw := directory[layout.header+j*layout.unit : layout.header+(j+1)*layout.unit]
+			raw := directory[layout.HeaderBytes+j*layout.EntryBytes : layout.HeaderBytes+(j+1)*layout.EntryBytes]
 			if !cartridgeMemoryChecksum(raw) {
 				valid = false
 				break
 			}
-			datasetOffset := 4
-			if layout.passOffset < 0 {
-				datasetOffset = 0
-			} else {
-				entries[j].pass = binary.BigEndian.Uint32(raw[layout.passOffset:])
+			datasetOffset := 0
+			if layout.PassAndDataSet {
+				entries[j].pass, datasetOffset = binary.BigEndian.Uint32(raw), 4
 			}
 			entries[j].dataset = binary.BigEndian.Uint32(raw[datasetOffset:])
-			for _, offset := range layout.recordOffsets {
+			for _, offset := range layout.Records {
 				entries[j].records += uint64(binary.BigEndian.Uint32(raw[offset:]))
 			}
-			for _, offset := range layout.filemarkOffset {
+			for _, offset := range layout.Filemarks {
 				entries[j].marks += uint64(binary.BigEndian.Uint32(raw[offset:]))
 			}
 		}
 		if valid {
-			return layout, entries, nil
+			return format, entries, nil
 		}
 	}
 	return nil, nil, fmt.Errorf("unsupported cartridge directory version or length: %w", ErrUnsupported)
@@ -96,10 +73,11 @@ func decodeCartridgeDirectory(data []byte, partitions uint32) (*WrapMap, error) 
 	if err != nil {
 		return nil, err
 	}
-	layout, entries, err := decodeDirectoryEntries(pages[0x103])
+	format, entries, err := decodeDirectoryEntries(pages[0x103])
 	if err != nil {
 		return nil, err
 	}
+	layout := format.Directory
 
 	// Invalid dataset markers delimit complete runs independently of totals or partition-start flags.
 	type interval struct{ first, last int }
@@ -125,9 +103,9 @@ func decodeCartridgeDirectory(data []byte, partitions uint32) (*WrapMap, error) 
 		if uint32(i) >= partitions && eod == nil {
 			continue
 		}
-		// Ultrium-1 has ECMA-319's 64-byte EOD page; later generations use the version-2 96-byte page.
-		if layout.halfWraps && (len(eod) != 64 || binary.BigEndian.Uint16(eod[:2])&0x0fff != id) ||
-			!layout.halfWraps && (len(eod) != 96 || binary.BigEndian.Uint16(eod[:2]) != 0x2000|id) {
+		// LTO-1 has ECMA-319's 64-byte EOD page; later generations use the version-2 96-byte page.
+		if layout.HalfWraps && (len(eod) != 64 || binary.BigEndian.Uint16(eod[:2])&0x0fff != id) ||
+			!layout.HalfWraps && (len(eod) != 96 || binary.BigEndian.Uint16(eod[:2]) != 0x2000|id) {
 			return nil, fmt.Errorf("unsupported cartridge EOD page %#x: %w", id, ErrUnsupported)
 		}
 		if !cartridgeMemoryChecksum(eod) {
@@ -139,7 +117,7 @@ func decodeCartridgeDirectory(data []byte, partitions uint32) (*WrapMap, error) 
 	if len(runs) != int(partitions) {
 		return nil, fmt.Errorf("cartridge directory valid runs do not match EOD pages: %w", ErrMalformed)
 	}
-	observed := &WrapMap{AllWraps: true, Source: "LTO-CM directory " + layout.name, ObservedAt: time.Now(),
+	observed := &WrapMap{AllWraps: true, Source: "LTO-CM directory " + format.Name, ObservedAt: time.Now(),
 		valid: new(atomic.Bool)}
 	used := make([]bool, len(runs))
 	for partition, id := range eodPages[:partitions] {
@@ -154,7 +132,7 @@ func decodeCartridgeDirectory(data []byte, partitions uint32) (*WrapMap, error) 
 				break
 			}
 		}
-		if run < 0 || layout.passOffset >= 0 && entries[terminal].pass != binary.BigEndian.Uint32(eod[4:8]) ||
+		if run < 0 || layout.PassAndDataSet && entries[terminal].pass != binary.BigEndian.Uint32(eod[4:8]) ||
 			entries[terminal].dataset != binary.BigEndian.Uint32(eod[24:28]) {
 			return nil, fmt.Errorf("cartridge EOD page %#x disagrees with its directory terminal: %w", id, ErrMalformed)
 		}
@@ -163,12 +141,12 @@ func decodeCartridgeDirectory(data []byte, partitions uint32) (*WrapMap, error) 
 		for i := runs[run].first; i <= runs[run].last; i++ {
 			records += entries[i].records
 			marks += entries[i].marks
-			// Ultrium-1 entries are half wraps; a wrap ends at its second half or at EOD.
-			if layout.halfWraps && i%2 == 0 && i != runs[run].last {
+			// LTO-1 entries are half wraps; a wrap ends at its second half or at EOD.
+			if layout.HalfWraps && i%2 == 0 && i != runs[run].last {
 				continue
 			}
 			wrap := uint32(i)
-			if layout.halfWraps {
+			if layout.HalfWraps {
 				wrap /= 2
 			}
 			// A cumulative count is already the exclusive REOWP endpoint; no conversion applies.

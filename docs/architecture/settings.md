@@ -50,9 +50,10 @@ There is no measurement RPC, registry, cartridge-position table or new tar metad
 Record size and encryption take no part in selection. Each set is entered by the operator or stored by a [Calibration](calibration.md#fit-and-stored-parameters). A read uses the set whose density code equals the loaded cartridge's recorded
 density; a set that names a `drive_serial` other than the one the drive reports does not apply, and
 the Prepared read's applicability reason says so. Otherwise the read uses the
-[built-in initial values](../../internal/settings/device_builtin.go): positioning and reading
-terms from a fixed calibration sequence on one HP LTO-5 drive, completion timing measured on HP
-LTO-5 and per-density wraps, native rate and rewind. Missing values in a configured set stay unknown and are never filled from
+[built-in initial values](../../internal/settings/device_builtin.go). They combine the wraps, native rate,
+rewind and unload time of the cartridge's format in the [table of LTO formats](tape.md#lto-formats) with the
+fixed times that a calibration sequence measured on one HP LTO-5 drive and that no maker publishes. A density
+that the table does not know has no built-in values. Missing values in a configured set stay unknown and are never filled from
 the built-in values, so the affected estimates are unknown and the read keeps LOGICAL.
 
 Admitted settings and parameters remain frozen through the current operation ([admission](jobs.md#media-admission)). The Device group itself strips the built-in read

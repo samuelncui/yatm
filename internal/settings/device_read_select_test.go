@@ -58,7 +58,7 @@ func TestSelectTapeReadParametersByDensityAndDriveSerial(t *testing.T) {
 			change(report)
 			selected, source, reason := SelectTapeReadParameters(settings, "/dev/nst0", report)
 			require.Equal(t, "builtin", source)
-			require.Equal(t, TapeBuiltinSourceReference, selected.GetSourceReference())
+			require.True(t, proto.Equal(BuiltinTapeReadParametersFor(report.GetTape().DensityCode), selected))
 			if parameters.AppliesTo.DriveSerial != nil {
 				require.Contains(t, reason, "drive serial")
 			} else {

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/samuelncui/yatm/internal/lto"
 )
 
 const (
@@ -76,22 +78,6 @@ type Cm struct {
 	MediaPoolGloballyUniqId  *CmAttr //err
 }
 
-type SpecsType struct {
-	IsValid         bool
-	NativeCap       int
-	CompressedCap   int
-	NativeSpeed     int
-	CompressedSpeed int
-	FullTapeMinutes int
-	CompressFactor  string
-	CanWORM         bool
-	CanEncrypt      bool
-	PartitionNumber int
-	BandsPerTape    int
-	WrapsPerBand    int
-	TracksPerWrap   int
-}
-
 func min2human(min int) string {
 	if min < 60 {
 		return fmt.Sprintf("%d min", min)
@@ -99,43 +85,12 @@ func min2human(min int) string {
 	return fmt.Sprintf("%dh%d", min/60, min-60*(min/60))
 }
 
-// https://github.com/hreinecke/sg3_utils/issues/18
-func cmDensityFriendly(d int) (string, SpecsType) {
-	friendlyName := "Unknown"
-	var specs SpecsType
-	switch d {
-	case 0x40:
-		friendlyName = "LTO-1"
-		specs = SpecsType{true, 100, 200, 20, 40, 60 + 23, "2:1", false, false, 1, 4, 12, 8}
-	case 0x42:
-		friendlyName = "LTO-2"
-		specs = SpecsType{true, 200, 400, 40, 80, 60 + 23, "2:1", false, false, 1, 4, 16, 8}
-	case 0x44:
-		friendlyName = "LTO-3"
-		specs = SpecsType{true, 400, 800, 80, 160, 60 + 23, "2:1", true, false, 1, 4, 11, 16}
-	case 0x46:
-		friendlyName = "LTO-4"
-		specs = SpecsType{true, 800, 1600, 120, 240, 60 + 51, "2:1", true, true, 1, 4, 14, 16}
-	case 0x58:
-		friendlyName = "LTO-5"
-		specs = SpecsType{true, 1500, 3000, 140, 280, 60*3 + 10, "2:1", true, true, 2, 4, 20, 16}
-	case 0x5A:
-		friendlyName = "LTO-6"
-		specs = SpecsType{true, 2500, 6250, 160, 400, 60*4 + 20, "2.5:1", true, true, 4, 4, 34, 16}
-	case 0x5C:
-		friendlyName = "LTO-7"
-		specs = SpecsType{true, 6000, 15000, 300, 750, 60*5 + 33, "2.5:1", true, true, 4, 4, 28, 32}
-	case 0x5D:
-		friendlyName = "LTO-M8"
-		specs = SpecsType{true, 9000, 22500, 300, 750, 60*8 + 20, "2.5:1", false, true, 4, 4, 42, 32}
-	case 0x5E:
-		friendlyName = "LTO-8"
-		specs = SpecsType{true, 12000, 30000, 360, 900, 60*9 + 16, "2.5:1", true, true, 4, 4, 52, 32}
-	case 0x60: /* guessed, to check FIXME */
-		friendlyName = "LTO-9"
-		specs = SpecsType{true, 18000, 45000, 400, 1000, 60*12 + 30, "2.5:1", true, true, 4, 0, 0, 32} /* FIXME */
+// formatName names the LTO format of a density code.
+func formatName(density uint64) string {
+	if format := lto.ByDensity(uint32(density)); format != nil {
+		return format.Name
 	}
-	return friendlyName, specs
+	return "Unknown"
 }
 
 func (cm *Cm) String() string {
@@ -157,14 +112,11 @@ func (cm *Cm) String() string {
 		s += fmt.Sprintf("  Cartridge Type: 0x%02x - %s\n", cm.Type.DataInt, friendlyName)
 	}
 
-	var specs SpecsType
-	specs.IsValid = false
+	var format *lto.Format
 	if cm.MediumDensity.IsValid {
-		var s1 string
-		s1, specs = cmDensityFriendly(int(cm.MediumDensity.DataInt))
-		s += fmt.Sprintf("  Medium format : 0x%02x - %s\n", cm.MediumDensity.DataInt, s1)
-		s2, _ := cmDensityFriendly(int(cm.FormattedDensityCode.DataInt))
-		s += fmt.Sprintf("  Formatted as  : 0x%02x - %s\n", cm.FormattedDensityCode.DataInt, s2)
+		format = lto.ByDensity(uint32(cm.MediumDensity.DataInt))
+		s += fmt.Sprintf("  Medium format : 0x%02x - %s\n", cm.MediumDensity.DataInt, formatName(cm.MediumDensity.DataInt))
+		s += fmt.Sprintf("  Formatted as  : 0x%02x - %s\n", cm.FormattedDensityCode.DataInt, formatName(cm.FormattedDensityCode.DataInt))
 	}
 	if cm.Barcode.IsValid {
 		s += fmt.Sprintf("  Barcode       : %s\n", cm.Barcode.DataStr)
@@ -205,13 +157,16 @@ func (cm *Cm) String() string {
 		}
 	}
 
-	if specs.IsValid {
+	if format != nil {
+		// The rates are those of a full-height drive.
+		rate, ratio := format.FullHeightBytesPerSecond, format.CompressionRatio
+		seconds := format.NativeBytes / rate
 		s += fmt.Sprintf("Format specs:\n")
-		s += fmt.Sprintf("   Capacity  : %5d GB native   - %5d GB compressed with a %s ratio\n", specs.NativeCap, specs.CompressedCap, specs.CompressFactor)
-		s += fmt.Sprintf("   R/W Speed : %5d MB/s native - %5d MB/s compressed\n", specs.NativeSpeed, specs.CompressedSpeed)
-		s += fmt.Sprintf("   Partitions: %5d max partitions supported\n", specs.PartitionNumber)
-		s += fmt.Sprintf("   Phy. specs: %d bands/tape, %d wraps/band, %d tracks/wrap, %d total tracks\n", specs.BandsPerTape, specs.WrapsPerBand, specs.TracksPerWrap, specs.BandsPerTape*specs.WrapsPerBand*specs.TracksPerWrap)
-		s += fmt.Sprintf("   Duration  : %s to fill tape with %d end-to-end passes (%.0f seconds/pass)\n", min2human(specs.FullTapeMinutes), specs.BandsPerTape*specs.WrapsPerBand, float64(specs.FullTapeMinutes)*60.0/float64(specs.BandsPerTape*specs.WrapsPerBand))
+		s += fmt.Sprintf("   Capacity  : %5.0f GB native   - %5.0f GB compressed with a %g:1 ratio\n", format.NativeBytes/1e9, format.NativeBytes*ratio/1e9, ratio)
+		s += fmt.Sprintf("   R/W Speed : %5.0f MB/s native - %5.0f MB/s compressed\n", rate/1e6, rate*ratio/1e6)
+		s += fmt.Sprintf("   Partitions: %5d max partitions supported\n", format.Partitions)
+		s += fmt.Sprintf("   Phy. specs: %d bands/tape, %d wraps/band, %d tracks/wrap, %d total tracks\n", lto.Bands, format.Wraps/lto.Bands, format.Tracks, format.Wraps*format.Tracks)
+		s += fmt.Sprintf("   Duration  : %s to fill tape with %d end-to-end passes (%.0f seconds/pass)\n", min2human(int(seconds/60)), format.Wraps, seconds/float64(format.Wraps))
 	}
 
 	s += fmt.Sprintf("Usage information:\n")

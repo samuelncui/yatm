@@ -7,7 +7,7 @@ What the media layer decides for a Tape: the choice between the LTFS and `tar_pa
 The immutable Tape profile selects LTFS or `tar_pax_v1`; LTFS has one format, so a Tape migrated from v0.1.x is appended to like any LTFS Tape. FORMAT takes the concrete format and tar record
 policy its submitter chose, copied from the selected device's saved settings by default ([Device settings](settings.md#device-settings) own the built-in values);
 APPEND and reads use the stored profile. LTFS needs the partitions of LTO-5 or later: an LTFS FORMAT on a drive whose reported supported
-densities are known and contain no LTO-5 (0x58) or later code is refused under the attempt lease,
+densities are all [formats](tape.md#lto-formats) with a single partition is refused under the attempt lease,
 from a passive report taken before any script or motion. Unknown densities, including unavailable
 raw access, leave LTFS allowed. The loaded cartridge's generation is not checked. A tar record holds at most 4 MiB. Native record and transport limits remain mandatory: an incompatible choice fails preparation rather than silently changing the mode or size.
 APPEND and reads retain the recorded policy. Tar options cannot be supplied to LTFS, and conflicting

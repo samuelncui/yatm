@@ -124,17 +124,50 @@ reader lists 93 seconds for LTO-4 and 78 for LTO-3, also TBC, and unload excludi
 give useful nominal geometry and mechanical timing priors, not actual per-cartridge block boundaries.
 [HP Volume 4, June 2010, pages 31–32 and 40–41](https://docs.oracle.com/cd/E21419_04/en/LTO5_Vol4_E4/LTO5_Vol4_E4.pdf).
 
-The [built-in density table](../../internal/settings/device_builtin.go) takes LTO-1 to 3
-wraps and native rates from
-[HP Gen 3 Volume 4, pages 20 and 25](https://docs.oracle.com/cd/E21407_01/en/CRCM2158/CRCM2158.pdf),
-LTO-4 to 6 rates from [HP LTO-6 Volume 4](https://docs.oracle.com/cd/E38452_01/en/LTO6_Vol4_E1/LTO6_Vol4_E1.pdf),
-LTO-7 and Type M wraps from IBM's recorded tracks divided by 32 channels (3,584 and 5,376,
-[GA32-0928-06 table 113](https://www.ibm.com/support/pages/system/files/inline-files/%5BAPPROVED%5D%20LTO%20SCSI%20Reference%20GA32-0928-06.pdf)),
-LTO-7 to 9 half-height rates from
-[Quantum TB00068A](https://cdn.allbound.com/iq-ab/2022/12/LTO-9-TB00068A.pdf) (full-height rates
-differ), and LTO-10 densities `62h` and `63h` (Premium) with 15,104 tracks over 32 channels and
-400 MB/s from
-[GA32-0928-08 tables 3, 114 and 318](https://www.ibm.com/support/pages/system/files/inline-files/LTO%20SCSI%20Reference%20GA32-0928-08%20(EXTERNAL).pdf). Native capacities are the LTO generation capacities; the same reference's table 11 gives 30 TB for `62h` and 40 TB for `63h`, and its cartridge type list gives 9,000 GB for Type M. Full-span rewind is 96 seconds except LTO-3 (78) and LTO-4 (93), per HP Volume 4 above.
+The [table of LTO formats](../../internal/lto/formats.go) takes its values from these sources:
+
+- Wraps, tracks and native rates of LTO-1 to 3:
+  [HP Gen 3 Volume 4, pages 20 and 25](https://docs.oracle.com/cd/E21407_01/en/CRCM2158/CRCM2158.pdf).
+  IBM publishes 35 MB/s for LTO-2, where HP gives 30.
+- Rates of LTO-4 to 6: [HP LTO-6 Volume 4](https://docs.oracle.com/cd/E38452_01/en/LTO6_Vol4_E1/LTO6_Vol4_E1.pdf).
+- LTO-7 and Type M wraps: IBM's recorded tracks divided by 32 channels (3,584 and 5,376,
+  [GA32-0928-06 table 113](https://www.ibm.com/support/pages/system/files/inline-files/%5BAPPROVED%5D%20LTO%20SCSI%20Reference%20GA32-0928-06.pdf)).
+- LTO-8 and 9 wraps, and the half-height and full-height rates of LTO-7 to 9:
+  [Quantum TB00068A](https://cdn.allbound.com/iq-ab/2022/12/LTO-9-TB00068A.pdf).
+- LTO-10 densities `62h` and `63h` (Premium), 15,104 tracks over 32 channels, 400 MB/s, capacities and
+  partitions: [GA32-0928-08 tables 3, 11, 114 and 318](https://www.ibm.com/support/pages/system/files/inline-files/LTO%20SCSI%20Reference%20GA32-0928-08%20(EXTERNAL).pdf),
+  whose cartridge type list also gives 9,000 GB for Type M.
+- Rewind of the whole length: LTO-1 and 2 from the
+  [HP Ultrium QuickSpecs](https://4rgroup.com/sanpham/product-doc/HPUltrium230-460-960.pdf) (a third-party
+  copy); LTO-3 to 5 as an LTO-5 drive moves them, from HP Volume 4 above, because no earlier drive reports
+  positions to plan with; LTO-6 from HP LTO-6 Volume 4; LTO-7 to 9 from the
+  [HPE QuickSpecs](https://cdn.blueally.com/servercomputeworks/datasheets/hpe-storage-lto-ultrium-tape-drives-quickspecs-sep2025.pdf)
+  (a third-party copy), with LTO-7's time for Type M, which is the same tape. IBM publishes for LTO-10 only
+  the average from anywhere on the tape,
+  [62.29 seconds](https://www.ibm.com/downloads/documents/us-en/137a1e23d8dba733) and
+  [75 seconds for Premium](https://www.ibm.com/docs/en/STAKKZ/con_3U_drives_sleds.html); the table has twice
+  that less one fixed time of 6 seconds, a rule that turns IBM's average of 60 seconds for LTO-7 into the 114
+  that HPE publishes.
+- Unload: the same HP and HPE documents, the shortest time for LTO-9 (28 to 275 seconds), and IBM for LTO-10.
+
+Published rewinds agree with one fixed time and a constant speed. With the 9 m/s that HP and HPE give for
+their drives since LTO-5, the length of the tape leaves:
+
+| Format | Length moved | At 9 m/s | Published rewind | Rest |
+| --- | ---: | ---: | ---: | ---: |
+| LTO-3 | 648 m of data region | 72.0 s | 78 s | 6.0 s |
+| LTO-4 | 783 m of data region | 87.0 s | 93 s | 6.0 s |
+| LTO-5 | 808 m of data region | 89.8 s | 96 s | 6.2 s |
+| LTO-6 | 808 m of data region | 89.8 s | 98 s | 8.2 s |
+| LTO-7, LTO-8 | 960 m in all | 106.7 s | 114 s | 7.3 s |
+| LTO-9 | 1,035 m in all | 115.0 s | 123 s | 8.0 s |
+
+The rest is close to the fixed part of a LOCATE that one LTO-5 drive measured, 6.15 seconds, and does not
+grow with the generation. The [built-in read parameters](../../internal/settings/device_builtin.go)
+therefore take the fixed times from that drive for every format, and the seek time of a wrap as the
+published rewind times the share of it that the drive measured, 93.3 of 96 seconds. The streaming distance is
+what the format's rate reads in the time that the drive went on reading, 6.35 seconds. Only the LTO-5
+values are measured; no other generation has been.
 
 The existing HP5 LOCATE regression yields 92.690 seconds per longitudinal span; this is not a
 directly measured full-length REWIND duration. A post-hoc sensitivity

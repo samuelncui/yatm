@@ -274,6 +274,17 @@ Media deletion removes its saved profile; Job deletion removes its attachments, 
 files if present. Those
 are existing deletion operations, not a new key-retention or recovery workflow. [Backend sequencing](tape-formats.md#backend-sequencing) places the adapter in a Backend's order of steps.
 
+## LTO Formats
+
+[One table](../../internal/lto/formats.go) holds what differs between the LTO formats, by the density code of
+the cartridge: name, native capacity and compression ratio, wraps, tracks and partitions, native rate, rewind and
+unload time, and the layout of the directory in the cartridge memory. Everything that depends on a generation
+takes its values from there: the [built-in read parameters](settings.md#read-parameters), the position maps
+below, whether a drive can hold LTFS, `yatm-lto-info`, and the names in the interface, whose
+[TypeScript copy](../../frontend/src/entity/lto_formats.ts) `make generate` writes. Values are what the
+makers publish; the [research](../research/tape-read-ordering.md#standard-geometry-and-timing-priors) names
+the source of each. A new format is one row.
+
 ## Position Maps
 
 Position maps contain spatial facts and their source. They exist only for the current read
@@ -288,12 +299,12 @@ and medium changes remain preparation errors. No failure triggers LOAD or anothe
 LTFS obtains the same facts before mounting and closes the raw owner before native reads.
 
 The [CM decoder](../../internal/device/tape/cm_directory.go) selects the tape directory layout of
-the cartridge generation, because interchange makes the format a property of the cartridge rather
-than of the drive vendor: Ultrium-1's ECMA-319 half-wrap entries, Ultrium-2's 28-byte entries,
-Ultrium-3 to 5's 16-byte header and Ultrium-6 to 9's 48-byte header, each with its wrap count.
+the cartridge's [format](#lto-formats), because interchange makes it a property of the cartridge rather
+than of the drive vendor: LTO-1's ECMA-319 half-wrap entries, LTO-2's 28-byte entries,
+LTO-3 to 5's 16-byte header and LTO-6 to 9's 48-byte header, each with its wrap count.
 A directory is accepted only when its exact length and every checksum fit one layout; the version
-nibble is also required where hardware showed it (4 for Ultrium-5, 5 for Ultrium-6). EOD pages
-`0x104`, `0x10e`, `0x10f` and `0x110` serve partitions 0 to 3. Ultrium-5 and Ultrium-6 are
+nibble is also required where hardware showed it (4 for LTO-5, 5 for LTO-6). EOD pages
+`0x104`, `0x10e`, `0x10f` and `0x110` serve partitions 0 to 3. LTO-5 and LTO-6 are
 checked against hardware images; the other generations are supported but unverified. Checksums
 protect the tables, directory header, each entry and each EOD page. The device's confirmed
 partition count selects active EOD pages; unused pages can remain after a FORMAT with fewer

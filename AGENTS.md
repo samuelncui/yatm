@@ -80,6 +80,7 @@ Before changing a file, read [CONTEXT](CONTEXT.md), every `README.md` in a direc
 | `internal/media/`, `internal/compression/` | [Media and file I/O](docs/architecture/media-io.md), [Tape formats](docs/architecture/tape-formats.md), [Tape read planning](docs/architecture/read-planning.md), [Devices and Tape operations](docs/operations/devices.md) |
 | `internal/transfer/`, `internal/fileio/` | [Media and file I/O](docs/architecture/media-io.md) |
 | `internal/device/` | [Devices](docs/architecture/devices.md), [Tape](docs/architecture/tape.md), [Devices and Tape operations](docs/operations/devices.md) |
+| `internal/lto/` | [Tape](docs/architecture/tape.md#lto-formats), [Tape read planning](docs/architecture/read-planning.md), [Tape scripts](docs/operations/tape-scripts.md) |
 | `internal/device/tape/` | [Tape](docs/architecture/tape.md), [Tape read planning](docs/architecture/read-planning.md), [Faster Restores with Auto read order](docs/operations/read-order.md) |
 | `scripts/` | [Devices](docs/architecture/devices.md), [Tape scripts](docs/operations/tape-scripts.md) |
 | `scripts/tape/` | [Tape](docs/architecture/tape.md) |

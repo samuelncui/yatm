@@ -450,7 +450,7 @@ func TestLTFSReadOrderPreparedSessionPublishesUsableNativeProvider(t *testing.T)
 	require.Contains(t, published.PositionSource, "A3/1F/45")
 	require.Equal(t, entity.TapeReadOrder_TAPE_READ_ORDER_AUTO.String(), published.EffectiveOrder)
 	require.Equal(t, "builtin", published.ParametersSource)
-	require.Equal(t, settingspkg.TapeBuiltinSourceReference, published.ParametersReference)
+	require.Equal(t, settingspkg.TapeBuiltinSourceReference(0x58), published.ParametersReference)
 	session.ReadOrderPlanned(entity.TapeReadOrder_TAPE_READ_ORDER_AUTO, "planned")
 	require.Equal(t, entity.TapeReadOrder_TAPE_READ_ORDER_AUTO, settled)
 

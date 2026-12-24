@@ -39,9 +39,9 @@ keeps logical order and reports the fallback reason in the Job log. Saving Auto 
 does not qualify the hardware. The selected READ timings can support continued reading and
 record reuse in Logical mode; missing seek costs never justify reading through an avoidable gap.
 Complete positioning parameters and a usable map can enable Auto. Parameters come from the device's
-set for the loaded cartridge's density code first, then built-in initial references. Layout/native-rate
-references depend on recorded density; the generic timing seed is borrowed from a measured HP LTO-5
-configuration and is not a measurement of every device. Incomplete observations retain normal reads.
+set for the loaded cartridge's density code first, then built-in initial references. Those follow the
+published layout, rate and rewind time of the cartridge's LTO format; the short fixed times of a movement
+come from one measured HP LTO-5 drive and are not a measurement of every device. Incomplete observations retain normal reads.
 For LTFS, Auto maps partitions by the LTFS convention (`I:a,D:b` is physical partition 0 and 1); a
 different mounted partition map keeps the Logical order. LTFS ends every file with a short block, so
 when the drive's complete wraps hold object counts more than 0.5% apart, as wraps of many small files

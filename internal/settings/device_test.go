@@ -227,7 +227,7 @@ func TestDeviceGroupOwnsBuiltinReadParameters(t *testing.T) {
 	var stored row
 	require.NoError(t, module.db.Where(&row{Key: "devices"}).First(&stored).Error)
 	require.NotContains(t, string(stored.Value), "edited")
-	require.NotContains(t, string(stored.Value), TapeBuiltinSourceReference)
+	require.NotContains(t, string(stored.Value), "built-in")
 }
 
 func TestDeviceGroupReplaceReadParameters(t *testing.T) {

@@ -15,6 +15,7 @@ import {
   TapeReadOrder,
   TapeReadParameters,
   TarFormat,
+  ltoFormats,
   type InspectDeviceResponse,
 } from "@/entity";
 import { useSettingsEditor } from "@/components/settings-editor";
@@ -22,7 +23,7 @@ import { SettingsActions, SettingsEditorFeedback, SettingsSection } from "@/comp
 import { SettingsField } from "@/components/settings-field";
 import { deviceReadBack } from "@/components/archive-disc-fields";
 import { DeviceInspectionResult } from "@/components/tape-device-choice";
-import { densityLabel, tapeDensityNames } from "@/components/tape-density";
+import { densityLabel } from "@/components/tape-density";
 import { TarFormatFields, validateTarFormat } from "@/components/tar-format";
 import { useTapeDevices } from "@/components/use-tape-devices";
 import { Feedback } from "@/components/feedback";
@@ -490,7 +491,7 @@ const ReadParametersEditor = ({
           <MenuItem value="" disabled>
             {t`Choose a density code`}
           </MenuItem>
-          {[...tapeDensityNames.keys()].map((code) => (
+          {[...ltoFormats.keys()].map((code) => (
             <MenuItem key={code} value={String(code)} disabled={used.includes(code)}>
               {densityLabel(code)}
               {used.includes(code) ? ` · ${t`already set`}` : ""}

@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/binary"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/lto"
 	"github.com/stretchr/testify/require"
 )
 
@@ -20,13 +22,12 @@ type cmGenerationRun struct {
 // table pointing at an unprotected table that lists the directory and one EOD page per run.
 func cmGenerationImage(t testing.TB, layout string, size int, runs ...cmGenerationRun) []byte {
 	t.Helper()
-	var spec *directoryLayout
-	for i := range directoryLayouts {
-		if directoryLayouts[i].name == layout {
-			spec = &directoryLayouts[i]
-		}
+	index := slices.IndexFunc(lto.Formats, func(format lto.Format) bool { return format.Name == layout })
+	require.NotEqual(t, -1, index)
+	spec, entries := lto.Formats[index].Directory, lto.Formats[index].Wraps
+	if spec.HalfWraps {
+		entries *= 2
 	}
-	require.NotNil(t, spec)
 	data := make([]byte, size)
 	const table = 64
 	binary.BigEndian.PutUint16(data[36:38], 0x0fff)
@@ -35,23 +36,25 @@ func cmGenerationImage(t testing.TB, layout string, size int, runs ...cmGenerati
 
 	// Directory: every entry starts unused, then runs fill their wraps with counts and datasets.
 	dir := 256
-	length := spec.header + spec.entries*spec.unit
+	length := spec.HeaderBytes + entries*spec.EntryBytes
 	directory := data[dir : dir+length]
-	binary.BigEndian.PutUint16(directory[:2], uint16(spec.version)<<12|0x103)
+	binary.BigEndian.PutUint16(directory[:2], uint16(spec.Version)<<12|0x103)
 	binary.BigEndian.PutUint16(directory[2:4], uint16(length))
-	cmDirectoryTestSeal(directory[:spec.header])
-	entry := func(i int) []byte { return directory[spec.header+i*spec.unit : spec.header+(i+1)*spec.unit] }
+	cmDirectoryTestSeal(directory[:spec.HeaderBytes])
+	entry := func(i int) []byte {
+		return directory[spec.HeaderBytes+i*spec.EntryBytes : spec.HeaderBytes+(i+1)*spec.EntryBytes]
+	}
 	datasetOffset := 4
-	if spec.passOffset < 0 {
+	if !spec.PassAndDataSet {
 		datasetOffset = 0
 	}
-	for i := 0; i < spec.entries; i++ {
+	for i := range entries {
 		binary.BigEndian.PutUint32(entry(i)[datasetOffset:], 0xffffffff)
 		cmDirectoryTestSeal(entry(i))
 	}
-	descriptors := [][2]uint16{{uint16(spec.version)<<12 | 0x103, uint16(dir)}}
+	descriptors := [][2]uint16{{uint16(spec.Version)<<12 | 0x103, uint16(dir)}}
 	eodLength := 96
-	if spec.halfWraps {
+	if spec.HalfWraps {
 		eodLength = 64
 	}
 	address := dir + length
@@ -59,12 +62,12 @@ func cmGenerationImage(t testing.TB, layout string, size int, runs ...cmGenerati
 		var records, marks uint64
 		for i := range run.records {
 			raw := entry(run.first + i)
-			if spec.passOffset >= 0 {
-				binary.BigEndian.PutUint32(raw[spec.passOffset:], uint32(9+partition))
+			if spec.PassAndDataSet {
+				binary.BigEndian.PutUint32(raw, uint32(9+partition))
 			}
 			binary.BigEndian.PutUint32(raw[datasetOffset:], uint32(500+run.first+i))
-			binary.BigEndian.PutUint32(raw[spec.recordOffsets[0]:], run.records[i])
-			binary.BigEndian.PutUint32(raw[spec.filemarkOffset[0]:], run.marks[i])
+			binary.BigEndian.PutUint32(raw[spec.Records[0]:], run.records[i])
+			binary.BigEndian.PutUint32(raw[spec.Filemarks[0]:], run.marks[i])
 			records, marks = records+uint64(run.records[i]), marks+uint64(run.marks[i])
 			cmDirectoryTestSeal(raw)
 		}
@@ -103,19 +106,19 @@ func TestCartridgeDirectoryGenerations(t *testing.T) {
 		want         []WrapEndpoint
 	}{
 		// The shape of the public HP LTO-6 LTFS image: partition 0 on wrap 0, partition 1 after guard wraps.
-		{name: "Ultrium-6 two partitions", layout: "Ultrium-6", size: 16352, runs: []cmGenerationRun{
+		{name: "LTO-6 two partitions", layout: "LTO-6", size: 16352, runs: []cmGenerationRun{
 			{first: 0, records: []uint32{3}, marks: []uint32{4}},
 			{first: 4, records: []uint32{38615, 36779, 29910}, marks: []uint32{6, 0, 2}}},
 			want: []WrapEndpoint{{Wrap: 0, Object: 7}, {Partition: 1, Wrap: 4, Object: 38621},
 				{Partition: 1, Wrap: 5, Object: 75400}, {Partition: 1, Wrap: 6, Object: 105312}}},
-		{name: "Ultrium-9 single partition", layout: "Ultrium-9", size: 32736, runs: []cmGenerationRun{
+		{name: "LTO-9 single partition", layout: "LTO-9", size: 32736, runs: []cmGenerationRun{
 			{first: 0, records: []uint32{10, 20}, marks: []uint32{1, 0}}},
 			want: []WrapEndpoint{{Wrap: 0, Object: 11}, {Wrap: 1, Object: 31}}},
-		{name: "Ultrium-2 shares Ultrium-4's directory length", layout: "Ultrium-2", size: 4096, runs: []cmGenerationRun{
+		{name: "LTO-2 shares LTO-4's directory length", layout: "LTO-2", size: 4096, runs: []cmGenerationRun{
 			{first: 0, records: []uint32{5}, marks: []uint32{1}}},
 			want: []WrapEndpoint{{Wrap: 0, Object: 6}}},
-		// Ultrium-1 entries are half wraps: a wrap ends at its second half, and EOD can end a first half.
-		{name: "Ultrium-1 half wraps", layout: "Ultrium-1", size: 4096, runs: []cmGenerationRun{
+		// LTO-1 entries are half wraps: a wrap ends at its second half, and EOD can end a first half.
+		{name: "LTO-1 half wraps", layout: "LTO-1", size: 4096, runs: []cmGenerationRun{
 			{first: 0, records: []uint32{4, 6, 7}, marks: []uint32{0, 1, 0}}},
 			want: []WrapEndpoint{{Wrap: 0, Object: 11}, {Wrap: 1, Object: 18}}},
 	} {
@@ -132,7 +135,7 @@ func TestCartridgeDirectoryGenerations(t *testing.T) {
 
 func TestCartridgeDirectoryFallsBackToTheNextBuffer(t *testing.T) {
 	// A drive without HP's buffer 10h is asked for the IBM-documented 05h image instead.
-	data := cmGenerationImage(t, "Ultrium-6", 16352, cmGenerationRun{first: 0, records: []uint32{3}, marks: []uint32{4}})
+	data := cmGenerationImage(t, "LTO-6", 16352, cmGenerationRun{first: 0, records: []uint32{3}, marks: []uint32{4}})
 	fixture := newGeometryFixture()
 	fixture.vendor, fixture.unsupported, fixture.actualPartitions = "IBM", true, 1
 	var buffers []byte
