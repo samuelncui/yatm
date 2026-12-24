@@ -277,10 +277,12 @@ func (a *jobRestoreRunner) holdsStaged(ctx context.Context, outputs *executor.Re
 		return false, err
 	}
 	signature, size := file.ResultDetail.GetActualSignature(), file.ResultDetail.GetActualSize()
+	// A Restore never adds setuid or setgid, so a verified output may lack those of its version.
+	version := fs.FileMode(file.Selected.GetMode()) & restoredModeBits
 	if !file.ResultDamaged && file.Selected.GetFileVersionId() != 0 {
 		info, err := os.Lstat(filename)
 		if err == nil && info.Mode().IsRegular() && info.Size() == size &&
-			info.Mode()&restoredModeBits == fs.FileMode(file.Selected.GetMode())&restoredModeBits &&
+			info.Mode()&restoredModeBits|version&ownerModeBits == version &&
 			info.ModTime().UnixNano() == file.Selected.GetMtimeNs() {
 			return true, nil
 		}
@@ -291,16 +293,30 @@ func (a *jobRestoreRunner) holdsStaged(ctx context.Context, outputs *executor.Re
 	return matched, err
 }
 
-// restoredModeBits are the mode bits a Restore applies from the selected version.
-const restoredModeBits = fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky
+// restoredModeBits are the mode bits a Restore applies from the selected version. Those of ownerModeBits let a
+// program run as the file's owner or group, so a Restore only keeps them.
+const (
+	ownerModeBits    = fs.ModeSetuid | fs.ModeSetgid
+	restoredModeBits = fs.ModePerm | ownerModeBits | fs.ModeSticky
+)
 
-func (a *jobRestoreRunner) restoreMetadata(relative string, mode uint32, mtime int64) error {
+// restoreMetadata applies the version's mode and mtime to an output. It never adds a bit of ownerModeBits: the
+// transfer sets one only from a source that records the owner, so only an output that carries it keeps it.
+// leftOut reports that the output lacks such a bit of its version.
+func (a *jobRestoreRunner) restoreMetadata(relative string, mode uint32, mtime int64) (leftOut bool, err error) {
 	// Metadata belongs to the selected version, independently of the shared archive copy.
 	filename := a.restoreTarget(relative)
-	permissions := fs.FileMode(mode) & restoredModeBits
-	if err := os.Chmod(filename, permissions); err != nil {
-		return err
+	info, err := os.Lstat(filename)
+	if err != nil {
+		return false, err
 	}
+	permissions := fs.FileMode(mode) & restoredModeBits
+	missing := permissions & ownerModeBits &^ info.Mode()
+	if err := os.Chmod(filename, permissions&^missing); err != nil {
+		return false, err
+	}
+
+	// The timestamp comes last so the mode change cannot move it.
 	modified := time.Unix(0, mtime)
-	return os.Chtimes(filename, modified, modified)
+	return missing != 0, os.Chtimes(filename, modified, modified)
 }

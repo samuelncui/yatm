@@ -26,6 +26,15 @@ import (
 // Job over every saved version of them.
 func setupVolumeRestore(t *testing.T, name string, files map[string][]byte) (*jobRestoreRunner, *entity.ReadMediaTarget, []*copyCandidate) {
 	t.Helper()
+	return setupVolumeRestoreMode(t, name, files, 0o644)
+}
+
+// setupVolumeRestoreMode is setupVolumeRestore with saved versions of the given mode; arrange prepares each file
+// on the Volume.
+func setupVolumeRestoreMode(
+	t *testing.T, name string, files map[string][]byte, mode fs.FileMode, arrange ...func(filename string),
+) (*jobRestoreRunner, *entity.ReadMediaTarget, []*copyCandidate) {
+	t.Helper()
 	ctx := context.Background()
 	exe, lib := setupTestExecutor(t)
 	_, identity, volumeRoot := volumesOf(exe).Add(t, name, false)
@@ -37,7 +46,10 @@ func setupVolumeRestore(t *testing.T, name string, files map[string][]byte) (*jo
 	for filename, content := range files {
 		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(volumeRoot, filename)), 0o755))
 		require.NoError(t, os.WriteFile(filepath.Join(volumeRoot, filename), content, 0o644))
-		_, file := createMediaFile(t, lib, media, "", filename, content, nil)
+		for _, prepare := range arrange {
+			prepare(filepath.Join(volumeRoot, filename))
+		}
+		_, file := createMediaFileMode(t, lib, media, filename, content, nil, mode)
 		fileIDs = append(fileIDs, file.ID)
 	}
 	job := createRestoreJob(t, exe, fileIDs...)

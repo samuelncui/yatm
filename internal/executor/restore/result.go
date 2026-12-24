@@ -52,7 +52,7 @@ func (a *jobRestoreRunner) completeOutputs(ctx context.Context, outputs []*finis
 	observed := make([]*finishedOutput, 0, len(outputs))
 	var stopped error
 	for _, output := range outputs {
-		err := a.observeOutput(destination, location, output)
+		err := a.observeOutput(ctx, destination, location, output)
 		if err == nil {
 			observed = append(observed, output)
 			continue
@@ -110,7 +110,9 @@ func (a *jobRestoreRunner) publishOutputs(
 
 // observeOutput restores an output's metadata and describes it for the Library. location is the
 // destination's, nil without one.
-func (a *jobRestoreRunner) observeOutput(destination *executor.RestoreOutputs, location *library.Location, output *finishedOutput) error {
+func (a *jobRestoreRunner) observeOutput(
+	ctx context.Context, destination *executor.RestoreOutputs, location *library.Location, output *finishedOutput,
+) error {
 	// The same verified final file supplies restore metadata and the new original observation.
 	copy := output.copy
 	full, err := destination.Path(copy.TargetPath)
@@ -118,8 +120,12 @@ func (a *jobRestoreRunner) observeOutput(destination *executor.RestoreOutputs, l
 		return err
 	}
 	if !output.damaged && copy.FileVersionID != 0 {
-		if err := a.restoreMetadata(copy.TargetPath, copy.Mode, copy.MtimeNS); err != nil {
+		leftOut, err := a.restoreMetadata(copy.TargetPath, copy.Mode, copy.MtimeNS)
+		if err != nil {
 			return err
+		}
+		if leftOut {
+			a.logger.WithContext(ctx).Infof("restore left out the setuid or setgid bit of the saved version, path=%q", copy.TargetPath)
 		}
 	}
 	info, err := executor.Lstat(full)

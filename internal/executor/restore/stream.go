@@ -597,7 +597,8 @@ func (a *jobRestoreRunner) storeCompletion(
 	}
 	// Staged verified bytes carry the version's metadata, which a later attempt compares instead of rereading.
 	if !damaged && job.copy.FileVersionID != 0 {
-		if err := a.restoreMetadata(job.copy.TargetPath, job.copy.Mode, job.copy.MtimeNS); err != nil {
+		// The output's result logs a bit that is left out, since every output gets one.
+		if _, err := a.restoreMetadata(job.copy.TargetPath, job.copy.Mode, job.copy.MtimeNS); err != nil {
 			return itemFailure(fmt.Errorf("restore output metadata failed, path=%q, %w", job.copy.TargetPath, err))
 		}
 	}

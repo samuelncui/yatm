@@ -39,13 +39,19 @@ func ReadAttributes(path string, info fs.FileInfo, bounded bool) (Attributes, er
 // SetMetadata applies the observed metadata to name. The owner comes first, only when it was observed and the
 // process runs as root: Linux clears setuid bits and file capabilities when a file changes its owner. The
 // ordinary attributes precede restrictive permissions, and the timestamp comes last so the other changes
-// cannot move it.
+// cannot move it. Without an observed owner the file gets no setuid or setgid bit, as after `cp -p`: it would run
+// as whoever the file belongs to now.
 func SetMetadata(name string, mode fs.FileMode, modTime time.Time, attrs Attributes) error {
 	// Preserve native ownership when observed; endpoint ownership stays with the creating user.
 	if attrs.Owner != nil && os.Geteuid() == 0 {
 		if err := os.Chown(name, attrs.Owner.UID, attrs.Owner.GID); err != nil {
 			return fmt.Errorf("chown fail, %w", err)
 		}
+	}
+
+	// A program must not come back as one that runs as another user than its own.
+	if attrs.Owner == nil {
+		mode &^= fs.ModeSetuid | fs.ModeSetgid
 	}
 
 	// Attributes may need the permissions the file was created with.

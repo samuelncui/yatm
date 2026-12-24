@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/internal/fileio/signature"
+	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 )
 
@@ -171,4 +172,15 @@ func TestAttributesRoundTripWithoutTheManagedEntry(t *testing.T) {
 	if _, status, err := signature.Read(target); err != nil || status != signature.Missing {
 		t.Fatalf("target signature = %v / %v, want missing", status, err)
 	}
+}
+
+func TestSetMetadataGivesNoOwnerModeBitsWithoutAnOwner(t *testing.T) {
+	// A source that records no owner leaves the file with its creator, whom a program must not run as.
+	filename := filepath.Join(t.TempDir(), "program")
+	require.NoError(t, os.WriteFile(filename, []byte("program"), 0o600))
+	require.NoError(t, SetMetadata(filename, os.ModeSetuid|os.ModeSetgid|os.ModeSticky|0o751, time.Unix(1, 0), Attributes{}))
+
+	info, err := os.Stat(filename)
+	require.NoError(t, err)
+	require.Equal(t, os.ModeSticky|0o751, info.Mode())
 }

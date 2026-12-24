@@ -16,9 +16,10 @@ func ReadAttributes(string, fs.FileInfo, bool) (Attributes, error) {
 	return Attributes{}, nil
 }
 
-// SetMetadata applies the permissions and timestamp; attributes and ownership are not restored here.
+// SetMetadata applies the permissions and timestamp; attributes and ownership are not restored here, and so neither
+// is a setuid or setgid bit, with which the file would run as whoever it belongs to now.
 func SetMetadata(name string, mode fs.FileMode, modTime time.Time, _ Attributes) error {
-	if err := os.Chmod(name, mode); err != nil {
+	if err := os.Chmod(name, mode&^(fs.ModeSetuid|fs.ModeSetgid)); err != nil {
 		return fmt.Errorf("chmod fail, %w", err)
 	}
 	if err := os.Chtimes(name, modTime, modTime); err != nil {

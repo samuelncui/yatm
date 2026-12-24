@@ -139,13 +139,26 @@ func createMediaFile(
 	storageOrder []byte,
 ) (*library.Media, *library.File) {
 	t.Helper()
+	return createMediaFileMode(t, lib, media, mediaPath, content, storageOrder, 0o644)
+}
+
+func createMediaFileMode(
+	t *testing.T,
+	lib *library.Library,
+	media *library.Media,
+	mediaPath string,
+	content []byte,
+	storageOrder []byte,
+	mode fs.FileMode,
+) (*library.Media, *library.File) {
+	t.Helper()
 	hash := sha256.Sum256(content)
 	stored, err := lib.CommitMedia(context.Background(), media, func(
 		_ context.Context,
 		yield func(*library.MediaFile) error,
 	) error {
 		return yield(&library.MediaFile{
-			Path: mediaPath, Size: int64(len(content)), Mode: fs.FileMode(0o644),
+			Path: mediaPath, Size: int64(len(content)), Mode: mode,
 			ModTime: time.Unix(1, 0), WriteTime: time.Unix(2, 0), Hash: hash[:],
 			StorageMetadata: ltfsMetadataForOrder(storageOrder),
 		})

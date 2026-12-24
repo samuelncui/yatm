@@ -73,6 +73,9 @@ blocking. Creation prepares a frozen Job; later waitlist/policy changes do not
 change that Job's selected content. [Restore execution](../architecture/restore.md)
 owns output and retry rules.
 
+A restored file has a setuid or setgid bit only if the copy it came from has it, as a Volume's can, so after a
+Restore from a Tape set these bits again yourself; the Job log names each file that lacks one.
+
 A restored file that the Library cannot link, for example because a Scan linked it to another File before the
 Restore ended, stays pending with the reason, and the other files complete. Remove the cause and load the
 same Media again; the file itself is not read again.
