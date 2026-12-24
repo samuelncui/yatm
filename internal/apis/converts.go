@@ -48,6 +48,14 @@ func convertMedia(value *library.Media) (*entity.Media, error) {
 	if tape := profile.GetTape(); tape != nil {
 		keySaved, tape.EncryptionKey = tape.EncryptionKey != "", ""
 	}
+
+	// A member's series facts are reported as fields; its data object list stays in the Library.
+	series := profile.GetSeries()
+	profile.Series = nil
+	var seriesID, seriesNumber int64
+	if value.SeriesID != nil && value.SeriesNumber != nil {
+		seriesID, seriesNumber = *value.SeriesID, *value.SeriesNumber
+	}
 	return &entity.Media{
 		Id: value.ID, Kind: value.Kind, Identity: value.Identity, Name: value.Name,
 		Capabilities: capabilities.ToEntity(),
@@ -55,6 +63,11 @@ func convertMedia(value *library.Media) (*entity.Media, error) {
 		EncryptionKeySaved: keySaved,
 		CapacityBytes:      value.CapacityBytes,
 		WrittenBytes:       value.WrittenBytes,
+		SeriesId:           seriesID,
+		SeriesNumber:       seriesNumber,
+		WriteState:         series.GetWriteState(),
+		Closing:            series.GetClosing(),
+		Lost:               series.GetLost(),
 	}, nil
 }
 

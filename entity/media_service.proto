@@ -14,6 +14,10 @@ service MediaService {
   rpc ResolveDifferences(ResolveDifferencesRequest) returns (ResolveDifferencesResponse) {}
   rpc ListDevices(ListDevicesRequest) returns (ListDevicesResponse) {}
   rpc InspectDevice(InspectDeviceRequest) returns (InspectDeviceResponse) {}
+  rpc CreateSeries(CreateSeriesRequest) returns (CreateSeriesResponse) {}
+  rpc ListSeries(ListSeriesRequest) returns (ListSeriesResponse) {}
+  rpc InspectSeries(InspectSeriesRequest) returns (InspectSeriesResponse) {}
+  rpc DeleteSeries(DeleteSeriesRequest) returns (DeleteSeriesResponse) {}
 }
 
 message ListMediaRequest {
@@ -74,6 +78,9 @@ message RenameMediaResponse {
   Media media = 1;
 }
 
+// Deletes Media metadata. A Media series member is kept and marked lost, with its copies and the parity
+// shards it holds marked missing, unless the request selects every member of its series: then they are
+// deleted with the series' parity shards and scratch files.
 message DeleteMediaRequest {
   repeated int64 ids = 1;
   bool dryrun = 2;
@@ -84,6 +91,8 @@ message DeleteMediaResponse {
   int64 media_count = 1;
   // Recorded Positions that lose their Media; under dryrun, those it would lose.
   int64 position_count = 2;
+  // Media series members this call keeps and marks lost; under dryrun, those it would mark.
+  int64 lost_media_count = 3;
 }
 
 message ListMediaPositionsRequest {
@@ -115,6 +124,82 @@ message ResolveDifferencesResponse {
   // Copies this call resolved.
   int64 position_count = 1;
 }
+
+message CreateSeriesRequest {
+  // Surrounding whitespace is trimmed and an empty name is refused.
+  string name = 1;
+  // Data and parity shards per parity group: k and m at least 1, k + m at most 256.
+  uint32 k = 2;
+  uint32 m = 3;
+  // The estimated capacity of each member. The shard size is capacity / (k + m), rounded down to a
+  // multiple of 1 MiB and at least 1 MiB.
+  int64 capacity_bytes = 4;
+}
+
+message CreateSeriesResponse {
+  MediaSeries series = 1;
+}
+
+message ListSeriesRequest {
+  // Literal, case-insensitive substring of the series name.
+  string query = 1;
+  optional int64 limit = 2;
+  // Continues the newest-first, ID-descending order after this ID; absent starts at the newest series.
+  optional int64 before_id = 3;
+  // Leaves out the closed series.
+  bool open_only = 4;
+}
+
+message ListSeriesResponse {
+  repeated MediaSeries series = 1;
+  bool has_more = 2;
+}
+
+message InspectSeriesRequest {
+  int64 id = 1;
+}
+
+message InspectSeriesResponse {
+  MediaSeries series = 1;
+  // In series-number order.
+  repeated SeriesMember members = 2;
+  // Bytes in the series' directory of the data-shard and parity-shard scratch directories; absent when
+  // that directory is not configured or cannot be read.
+  optional int64 data_shard_scratch_bytes = 3;
+  optional int64 parity_shard_scratch_bytes = 4;
+  // Absent when nothing runs and nothing failed.
+  SeriesComputation computation = 5;
+}
+
+// The parity computation of a Media series: the one running, or the last one that failed.
+message SeriesComputation {
+  // The parity group being computed, numbered by the member whose sealing completes it.
+  int64 group = 1;
+  int64 done_bytes = 2;
+  int64 total_bytes = 3;
+  // Estimated from the observed rate; absent until one is known.
+  optional int64 remaining_ms = 4;
+  // Why the computation stopped; empty while it runs. The next write to the series computes again, and
+  // is refused when a local data shard is damaged.
+  string error = 5;
+}
+
+message SeriesMember {
+  Media media = 1;
+  // Parity on Media: over the parity groups of the member's recorded data shards that hold data, the
+  // fewest parity shards of one group recorded on Media that are not lost, out of m. Absent when the
+  // member records no such data shard, as for a closing Media.
+  optional uint32 parity_on_media = 2;
+  // The parity shards this Media holds whose latest check found them damaged, missing or unreadable.
+  uint32 unhealthy_parity_shard_count = 3;
+}
+
+// Deletes a series without members, with its scratch files.
+message DeleteSeriesRequest {
+  int64 id = 1;
+}
+
+message DeleteSeriesResponse {}
 
 message ListDevicesRequest {}
 message ListDevicesResponse {

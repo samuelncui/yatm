@@ -27,6 +27,10 @@ const (
 	MediaService_ResolveDifferences_FullMethodName = "/yatm.v1.MediaService/ResolveDifferences"
 	MediaService_ListDevices_FullMethodName        = "/yatm.v1.MediaService/ListDevices"
 	MediaService_InspectDevice_FullMethodName      = "/yatm.v1.MediaService/InspectDevice"
+	MediaService_CreateSeries_FullMethodName       = "/yatm.v1.MediaService/CreateSeries"
+	MediaService_ListSeries_FullMethodName         = "/yatm.v1.MediaService/ListSeries"
+	MediaService_InspectSeries_FullMethodName      = "/yatm.v1.MediaService/InspectSeries"
+	MediaService_DeleteSeries_FullMethodName       = "/yatm.v1.MediaService/DeleteSeries"
 )
 
 // MediaServiceClient is the client API for MediaService service.
@@ -41,6 +45,10 @@ type MediaServiceClient interface {
 	ResolveDifferences(ctx context.Context, in *ResolveDifferencesRequest, opts ...grpc.CallOption) (*ResolveDifferencesResponse, error)
 	ListDevices(ctx context.Context, in *ListDevicesRequest, opts ...grpc.CallOption) (*ListDevicesResponse, error)
 	InspectDevice(ctx context.Context, in *InspectDeviceRequest, opts ...grpc.CallOption) (*InspectDeviceResponse, error)
+	CreateSeries(ctx context.Context, in *CreateSeriesRequest, opts ...grpc.CallOption) (*CreateSeriesResponse, error)
+	ListSeries(ctx context.Context, in *ListSeriesRequest, opts ...grpc.CallOption) (*ListSeriesResponse, error)
+	InspectSeries(ctx context.Context, in *InspectSeriesRequest, opts ...grpc.CallOption) (*InspectSeriesResponse, error)
+	DeleteSeries(ctx context.Context, in *DeleteSeriesRequest, opts ...grpc.CallOption) (*DeleteSeriesResponse, error)
 }
 
 type mediaServiceClient struct {
@@ -123,6 +131,42 @@ func (c *mediaServiceClient) InspectDevice(ctx context.Context, in *InspectDevic
 	return out, nil
 }
 
+func (c *mediaServiceClient) CreateSeries(ctx context.Context, in *CreateSeriesRequest, opts ...grpc.CallOption) (*CreateSeriesResponse, error) {
+	out := new(CreateSeriesResponse)
+	err := c.cc.Invoke(ctx, MediaService_CreateSeries_FullMethodName, in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *mediaServiceClient) ListSeries(ctx context.Context, in *ListSeriesRequest, opts ...grpc.CallOption) (*ListSeriesResponse, error) {
+	out := new(ListSeriesResponse)
+	err := c.cc.Invoke(ctx, MediaService_ListSeries_FullMethodName, in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *mediaServiceClient) InspectSeries(ctx context.Context, in *InspectSeriesRequest, opts ...grpc.CallOption) (*InspectSeriesResponse, error) {
+	out := new(InspectSeriesResponse)
+	err := c.cc.Invoke(ctx, MediaService_InspectSeries_FullMethodName, in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *mediaServiceClient) DeleteSeries(ctx context.Context, in *DeleteSeriesRequest, opts ...grpc.CallOption) (*DeleteSeriesResponse, error) {
+	out := new(DeleteSeriesResponse)
+	err := c.cc.Invoke(ctx, MediaService_DeleteSeries_FullMethodName, in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // MediaServiceServer is the server API for MediaService service.
 // All implementations must embed UnimplementedMediaServiceServer
 // for forward compatibility
@@ -135,6 +179,10 @@ type MediaServiceServer interface {
 	ResolveDifferences(context.Context, *ResolveDifferencesRequest) (*ResolveDifferencesResponse, error)
 	ListDevices(context.Context, *ListDevicesRequest) (*ListDevicesResponse, error)
 	InspectDevice(context.Context, *InspectDeviceRequest) (*InspectDeviceResponse, error)
+	CreateSeries(context.Context, *CreateSeriesRequest) (*CreateSeriesResponse, error)
+	ListSeries(context.Context, *ListSeriesRequest) (*ListSeriesResponse, error)
+	InspectSeries(context.Context, *InspectSeriesRequest) (*InspectSeriesResponse, error)
+	DeleteSeries(context.Context, *DeleteSeriesRequest) (*DeleteSeriesResponse, error)
 	mustEmbedUnimplementedMediaServiceServer()
 }
 
@@ -165,6 +213,18 @@ func (UnimplementedMediaServiceServer) ListDevices(context.Context, *ListDevices
 }
 func (UnimplementedMediaServiceServer) InspectDevice(context.Context, *InspectDeviceRequest) (*InspectDeviceResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method InspectDevice not implemented")
+}
+func (UnimplementedMediaServiceServer) CreateSeries(context.Context, *CreateSeriesRequest) (*CreateSeriesResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CreateSeries not implemented")
+}
+func (UnimplementedMediaServiceServer) ListSeries(context.Context, *ListSeriesRequest) (*ListSeriesResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListSeries not implemented")
+}
+func (UnimplementedMediaServiceServer) InspectSeries(context.Context, *InspectSeriesRequest) (*InspectSeriesResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method InspectSeries not implemented")
+}
+func (UnimplementedMediaServiceServer) DeleteSeries(context.Context, *DeleteSeriesRequest) (*DeleteSeriesResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method DeleteSeries not implemented")
 }
 func (UnimplementedMediaServiceServer) mustEmbedUnimplementedMediaServiceServer() {}
 
@@ -323,6 +383,78 @@ func _MediaService_InspectDevice_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _MediaService_CreateSeries_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateSeriesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MediaServiceServer).CreateSeries(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MediaService_CreateSeries_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MediaServiceServer).CreateSeries(ctx, req.(*CreateSeriesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MediaService_ListSeries_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListSeriesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MediaServiceServer).ListSeries(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MediaService_ListSeries_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MediaServiceServer).ListSeries(ctx, req.(*ListSeriesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MediaService_InspectSeries_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(InspectSeriesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MediaServiceServer).InspectSeries(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MediaService_InspectSeries_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MediaServiceServer).InspectSeries(ctx, req.(*InspectSeriesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MediaService_DeleteSeries_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteSeriesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MediaServiceServer).DeleteSeries(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MediaService_DeleteSeries_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MediaServiceServer).DeleteSeries(ctx, req.(*DeleteSeriesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // MediaService_ServiceDesc is the grpc.ServiceDesc for MediaService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -361,6 +493,22 @@ var MediaService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "InspectDevice",
 			Handler:    _MediaService_InspectDevice_Handler,
+		},
+		{
+			MethodName: "CreateSeries",
+			Handler:    _MediaService_CreateSeries_Handler,
+		},
+		{
+			MethodName: "ListSeries",
+			Handler:    _MediaService_ListSeries_Handler,
+		},
+		{
+			MethodName: "InspectSeries",
+			Handler:    _MediaService_InspectSeries_Handler,
+		},
+		{
+			MethodName: "DeleteSeries",
+			Handler:    _MediaService_DeleteSeries_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

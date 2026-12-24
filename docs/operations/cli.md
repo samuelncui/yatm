@@ -196,6 +196,19 @@ prints `skipped_target_reached_count` and `skipped_already_on_media_count`; neit
 a Job without a target. The [Jobs guide](jobs.md#target-media-count) explains which files are
 skipped.
 
+## Media Series Commands
+
+`media series create --name NAME --capacity-bytes BYTES [--k K] [--m M]` creates a
+[Media series](../architecture/media-series.md); k and m default to 4 and 2, and the shard size is the
+capacity divided by k + m, rounded down to a whole MiB. `media series list` matches `--query` in
+series names, leaves out closed series with `--open` and continues its newest-first order with
+`--before-id`. `media series show ID` prints the series, its members in series-number order with each
+one's `parity_on_media` and `unhealthy_parity_shard_count`, and the bytes in the series' files in the
+[scratch directories](../architecture/media-series.md#scratch-directories) of the server's configuration. `media series delete ID` deletes a series without members. `media delete` keeps a series member
+and marks it lost unless every member of its series is selected, and reports the members it keeps as
+`lost_media_count`. Selecting every member deletes the series' scratch files without asking, which cannot
+be undone: a later Media Scan records each Media outside any series.
+
 ## Tape Commands
 
 - `settings general` reads the GENERAL group; `--confirm-remove` (`true` or `false`) updates it.

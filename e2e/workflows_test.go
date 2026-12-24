@@ -140,6 +140,8 @@ func startVolumeInstallation(t *testing.T) (*cliConnection, string) {
 	paths := executor.Paths{
 		Work:   filepath.Join(root, "work"),
 		Access: []executor.AccessRange{{Root: filepath.Join(root, "originals")}, {Root: filepath.Join(root, "restore")}},
+
+		DataShardScratch: filepath.Join(root, "scratch", "data"), ParityShardScratch: filepath.Join(root, "scratch", "parity"),
 	}
 	require.NoError(t, lib.PrepareTemporary(paths.Work))
 	volumes := executortest.New(t)

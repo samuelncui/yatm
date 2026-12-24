@@ -65,7 +65,7 @@ type mediaRenameCommand struct {
 
 type mediaDeleteCommand struct {
 	runtime *runtime
-	DryRun  bool        `long:"dryrun" description:"Report the resolved Media and its recorded Positions without deleting them"`
+	DryRun  bool        `long:"dryrun" description:"Report the Media and Positions it would delete and the series members it would mark lost, without changing them"`
 	Args    fileIDsArgs `positional-args:"yes"`
 }
 
@@ -90,8 +90,11 @@ func registerMediaCommands(root *flags.Command, commandRuntime *runtime) error {
 		commandSpec{name: "positions", description: "List physical Positions", handler: &mediaPositionsCommand{runtime: commandRuntime}},
 		commandSpec{name: "resolve-differences", description: "Resolve a Media's pending differences, one choice per kind", handler: &mediaResolveDifferencesCommand{runtime: commandRuntime}},
 		commandSpec{name: "rename", description: "Rename a Media in the Library", handler: &mediaRenameCommand{runtime: commandRuntime}},
-		commandSpec{name: "delete", description: "Delete Media and Position metadata", handler: &mediaDeleteCommand{runtime: commandRuntime}},
+		commandSpec{name: "delete", description: "Delete Media and Position metadata; a Media series member is kept and marked lost unless every member is selected", handler: &mediaDeleteCommand{runtime: commandRuntime}},
 	); err != nil {
+		return err
+	}
+	if err := registerMediaSeriesCommands(group, commandRuntime); err != nil {
 		return err
 	}
 	inspect, err := addGroup(group, "inspect", "Inspect a physical Media target")

@@ -107,6 +107,9 @@ func Run(conf *config.Config, options Options) {
 	if err := exe.ReconcileStorage(context.Background()); err != nil {
 		panic(err)
 	}
+	if err := exe.ResumeSeries(context.Background()); err != nil {
+		panic(err)
+	}
 
 	// Register typed handlers, recover request panics without terminating the service and map
 	// domain errors to gRPC status codes for every service, including Executor-registered Jobs.

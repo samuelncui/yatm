@@ -4,6 +4,14 @@
 import type { RpcTransport } from "@protobuf-ts/runtime-rpc";
 import type { ServiceInfo } from "@protobuf-ts/runtime-rpc";
 import { MediaService } from "./media_service";
+import type { DeleteSeriesResponse } from "./media_service";
+import type { DeleteSeriesRequest } from "./media_service";
+import type { InspectSeriesResponse } from "./media_service";
+import type { InspectSeriesRequest } from "./media_service";
+import type { ListSeriesResponse } from "./media_service";
+import type { ListSeriesRequest } from "./media_service";
+import type { CreateSeriesResponse } from "./media_service";
+import type { CreateSeriesRequest } from "./media_service";
 import type { InspectDeviceResponse } from "./media_service";
 import type { InspectDeviceRequest } from "./media_service";
 import type { ListDevicesResponse } from "./media_service";
@@ -59,6 +67,22 @@ export interface IMediaServiceClient {
      * @generated from protobuf rpc: InspectDevice
      */
     inspectDevice(input: InspectDeviceRequest, options?: RpcOptions): UnaryCall<InspectDeviceRequest, InspectDeviceResponse>;
+    /**
+     * @generated from protobuf rpc: CreateSeries
+     */
+    createSeries(input: CreateSeriesRequest, options?: RpcOptions): UnaryCall<CreateSeriesRequest, CreateSeriesResponse>;
+    /**
+     * @generated from protobuf rpc: ListSeries
+     */
+    listSeries(input: ListSeriesRequest, options?: RpcOptions): UnaryCall<ListSeriesRequest, ListSeriesResponse>;
+    /**
+     * @generated from protobuf rpc: InspectSeries
+     */
+    inspectSeries(input: InspectSeriesRequest, options?: RpcOptions): UnaryCall<InspectSeriesRequest, InspectSeriesResponse>;
+    /**
+     * @generated from protobuf rpc: DeleteSeries
+     */
+    deleteSeries(input: DeleteSeriesRequest, options?: RpcOptions): UnaryCall<DeleteSeriesRequest, DeleteSeriesResponse>;
 }
 /**
  * @generated from protobuf service yatm.v1.MediaService
@@ -124,5 +148,33 @@ export class MediaServiceClient implements IMediaServiceClient, ServiceInfo {
     inspectDevice(input: InspectDeviceRequest, options?: RpcOptions): UnaryCall<InspectDeviceRequest, InspectDeviceResponse> {
         const method = this.methods[7], opt = this._transport.mergeOptions(options);
         return stackIntercept<InspectDeviceRequest, InspectDeviceResponse>("unary", this._transport, method, opt, input);
+    }
+    /**
+     * @generated from protobuf rpc: CreateSeries
+     */
+    createSeries(input: CreateSeriesRequest, options?: RpcOptions): UnaryCall<CreateSeriesRequest, CreateSeriesResponse> {
+        const method = this.methods[8], opt = this._transport.mergeOptions(options);
+        return stackIntercept<CreateSeriesRequest, CreateSeriesResponse>("unary", this._transport, method, opt, input);
+    }
+    /**
+     * @generated from protobuf rpc: ListSeries
+     */
+    listSeries(input: ListSeriesRequest, options?: RpcOptions): UnaryCall<ListSeriesRequest, ListSeriesResponse> {
+        const method = this.methods[9], opt = this._transport.mergeOptions(options);
+        return stackIntercept<ListSeriesRequest, ListSeriesResponse>("unary", this._transport, method, opt, input);
+    }
+    /**
+     * @generated from protobuf rpc: InspectSeries
+     */
+    inspectSeries(input: InspectSeriesRequest, options?: RpcOptions): UnaryCall<InspectSeriesRequest, InspectSeriesResponse> {
+        const method = this.methods[10], opt = this._transport.mergeOptions(options);
+        return stackIntercept<InspectSeriesRequest, InspectSeriesResponse>("unary", this._transport, method, opt, input);
+    }
+    /**
+     * @generated from protobuf rpc: DeleteSeries
+     */
+    deleteSeries(input: DeleteSeriesRequest, options?: RpcOptions): UnaryCall<DeleteSeriesRequest, DeleteSeriesResponse> {
+        const method = this.methods[11], opt = this._transport.mergeOptions(options);
+        return stackIntercept<DeleteSeriesRequest, DeleteSeriesResponse>("unary", this._transport, method, opt, input);
     }
 }

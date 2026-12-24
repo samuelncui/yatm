@@ -87,7 +87,8 @@ profile records it lost, after which it takes no data object and no copies, and 
 and the parity shards it holds become missing, which removes them from Restore candidates and Target Media
 counts. Repeating an interrupted deletion does the rest. What a Restore or a Media Scan that was reading the
 member meanwhile found makes none of them healthy again. When the request selects every member,
-lost ones included, the Library deletes the series'
+lost ones included, the API first removes the series' directories in the
+[scratch directories](media-series.md#scratch-directories), then the Library deletes the series'
 parity shards and its members like other Media; the series record stays until it is deleted.
 
 ### Copies on Series Members

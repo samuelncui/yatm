@@ -10,7 +10,7 @@ methods, and [Interface contracts](contracts.md) owns the rules shared across su
 | Service | Responsibility |
 | --- | --- |
 | [LibraryService](../../entity/library_service.proto) | Tags and Library maintenance |
-| [MediaService](../../entity/media_service.proto) | Media, rename, inventory listed by directory or health, resolving pending differences, and device discovery |
+| [MediaService](../../entity/media_service.proto) | Media, rename, inventory listed by directory or health, resolving pending differences, Media series, and device discovery |
 | [PreviewService](../../entity/preview.proto) | Existing current-content or saved-version Preview metadata and role-bound resource URLs; independent optional-helper capabilities |
 | [JobService](../../entity/job.proto) | Common catalog, get/list, delete/cancel and logs |
 | [ArchiveJobService](../../entity/job_archive.proto) | Estimate, Create, GetCreation, WriteMedia, progress, manifest pages |
@@ -89,9 +89,9 @@ Handlers return domain errors; the interceptor matches these sentinels with `err
 | Sentinel | Code |
 | --- | --- |
 | Access excluded by administrator rules | PermissionDenied |
-| Location busy, Location unverified, stored Settings unusable | FailedPrecondition |
+| Location busy, Location unverified, stored Settings unusable, Media series with members, Media series that another Job writes | FailedPrecondition |
 | Location conflict | Aborted |
-| Invalid request (a malformed field, page limit, cursor, log filter or name), invalid Settings, Keep survivor not a group member | InvalidArgument |
+| Invalid request (a malformed field, page limit, cursor, log filter or name), invalid Settings, invalid Media series record, Keep survivor not a group member | InvalidArgument |
 | Missing catalog record, File or Job | NotFound |
 
 An error that already carries a gRPC status, directly or wrapped with `%w`, keeps its code.
@@ -117,6 +117,31 @@ unspecified choice leaves that kind pending, a request with neither or with an u
 Media List exposes tar profiles without the saved key; Media responses
 report its presence only through `encryption_key_saved`; existing ScanEntry storage and
 Library JSONL backups carry the locators. There is no separate recovery export.
+
+## Media Series API
+
+MediaService.CreateSeries takes a name, k, m and a member's estimated capacity. The shard size is the
+capacity divided by k + m, rounded down to a multiple of 1 MiB and at least 1 MiB, and the code is Cauchy
+Reed–Solomon over GF(2^8). A capacity that is not positive, and a name, k or m the
+[Library](library.md#media-series-records) refuses, are `InvalidArgument`. ListSeries matches a literal,
+case-insensitive name substring, leaves out closed series with `open_only` and pages newest first by
+`before_id`; `closed_at_ns` is absent while a series is open. InspectSeries returns the series, its members
+in series-number order as Media, each with its parity on Media, and the bytes in the series' directory of
+each configured [scratch directory](media-series.md#scratch-directories), absent when that directory is
+not configured or cannot be read, which does not fail the reply. A member's parity on Media is, over the
+parity groups of its data shards that hold data, the fewest parity shards of one group recorded on Media
+that are not lost, out of m; it is absent for a member without such a shard, such as a closing Media. Its
+`unhealthy_parity_shard_count` counts the parity shards it holds whose latest check found them damaged,
+missing or unreadable. `computation` is present while parity shards are computed and after the last
+computation failed, with the parity group, the bytes done and in total, the estimated remaining time and,
+after a failure, its error. A failed computation does not close the series to writes: the next one computes
+again and is refused for a damaged local data shard. DeleteSeries deletes a series without members and
+removes its scratch directories; a series with members is `FailedPrecondition`.
+
+`Media` reports a member's series ID and series number, its write state and its closing and lost flags,
+and omits `profile.series`. Media Delete keeps a member and marks it lost unless the request selects
+every member of its series, as the [Library](library.md#media-series-records) states, and
+`lost_media_count` counts the members it keeps.
 
 ## Browser Endpoint Addresses
 
