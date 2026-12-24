@@ -26,7 +26,10 @@ The Archive runner normalizes transfer and operating-system no-space errors befo
 and temporary-output cleanup failures. The failed item stays PENDING without a staged copy result.
 
 A failed original fails only its own file, which stays PENDING, and writing continues; the transfer engine tags a
-source failure with `transfer.ErrSourceRead` even where it reports it as the target's error. A successful
+source failure with `transfer.ErrSourceRead` even where it reports it as the target's error. An original
+that is missing, no longer associated or not permitted when its turn comes fails its file before the engine
+sees it and takes its place in the same read order. An unavailable Location stops the attempt, because every
+original in it would fail, and so does a lost device. A successful
 original read resets the [read failure](jobs.md#read-failures) run. Ten
 originals in a row failing with an I/O error stop the attempt through the
 read failure limit. A failed Media write instead ends writing to that Media: an I/O error,

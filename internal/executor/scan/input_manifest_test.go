@@ -123,6 +123,69 @@ func TestScanUnreadableOriginalDoesNotStopLaterLocations(t *testing.T) {
 	}
 }
 
+// TestScanLogicalSelectionListsOriginalsItCannotObserve selects Files through the Library whose originals are
+// gone, no ordinary files or out of reach. Each is listed with its finding and keeps its recorded original, and
+// the rest of the selection is read and published.
+func TestScanLogicalSelectionListsOriginalsItCannotObserve(t *testing.T) {
+	for _, policy := range []entity.ScanSignaturePolicy{entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY,
+		entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FILL_MISSING, entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ} {
+		t.Run(policy.String(), func(t *testing.T) {
+			f := newInputFixture(t, 8, 2)
+			at := func(i int) string {
+				return filepath.Join(f.locations[i%2].RootPath, "selected", fmt.Sprintf("file-%08d", i))
+			}
+			require.NoError(t, os.Remove(at(0)))
+			require.NoError(t, os.Remove(at(1)))
+			require.NoError(t, os.Mkdir(at(1), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(at(1), "inside"), []byte("inside"), 0o644))
+			require.NoError(t, os.Remove(at(2)))
+			require.NoError(t, os.Symlink(at(4), at(2)))
+			before := make(map[int64][]*library.FileLocation)
+			for _, source := range f.locations {
+				originals, err := f.exe.Lib().LocationOriginalsPage(t.Context(), source.ID, nil, 10)
+				require.NoError(t, err)
+				before[source.ID] = originals
+			}
+
+			spec := f.spec()
+			spec.SignaturePolicy, spec.ResultPolicy = policy, entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_ORIGINALS
+			r, progress := runAnalysis(t, f.exe, spec)
+			job, err := f.exe.GetJob(t.Context(), r.job.ID)
+			require.NoError(t, err)
+			require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, job.Status, job.Error)
+			var rows []*Entry
+			require.NoError(t, r.db.Order("path").Find(&rows).Error)
+			require.Len(t, rows, 8)
+			for i, row := range rows {
+				if i > 2 {
+					require.True(t, row.Published, row.Path)
+					require.NotContains(t, unpublishedFindings, row.MatchedFinding)
+					continue
+				}
+				want := entity.ScanFinding_SCAN_FINDING_UNREADABLE
+				if i == 0 {
+					want = entity.ScanFinding_SCAN_FINDING_MISSING
+				}
+				require.Equal(t, want, row.MatchedFinding, row.Path)
+				require.Equal(t, entity.ScanChange_SCAN_CHANGE_UNSPECIFIED, row.MatchedChange, "nothing was observed that could have changed")
+				require.NotEmpty(t, row.ObservedDetail.GetFailure())
+				require.NotZero(t, row.MatchedDetail.GetPrior().GetFileId())
+				require.False(t, row.Published)
+			}
+
+			// Their originals stay as they were recorded.
+			for i, source := range f.locations {
+				originals, err := f.exe.Lib().LocationOriginalsPage(t.Context(), source.ID, nil, 10)
+				require.NoError(t, err)
+				require.Len(t, originals, 4)
+				require.Equal(t, before[source.ID][0], originals[0], i)
+			}
+			require.EqualValues(t, 1, progress.MissingCount)
+			require.EqualValues(t, 2, progress.UnreadableCount)
+		})
+	}
+}
+
 func TestScanLogicalSelectionSkipsFilesWithoutOriginal(t *testing.T) {
 	// A selected File without an original association is skipped; the remaining selection is scanned.
 	f := newInputFixture(t, batchSize+1, 3)

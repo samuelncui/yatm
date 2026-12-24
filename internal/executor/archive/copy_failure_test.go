@@ -13,25 +13,30 @@ import (
 )
 
 func TestArchiveCopyFailureSidesDecideTheStop(t *testing.T) {
-	// A failed original never stops writing; a failed Media write does, unless the target refused
-	// only the file's own name. Every item keeps its PENDING row either way.
+	// A failed original stops writing only when its device is lost; a failed Media write does, unless the
+	// target refused only the file's own name or metadata. Every item keeps its PENDING row either way.
 	sourceEIO := fmt.Errorf("%w, %w", transfer.ErrSourceRead, &fs.PathError{Op: "read", Path: "/source/file.txt", Err: syscall.EIO})
 	targetEIO := &fs.PathError{Op: "write", Path: "/volume/file.txt", Err: syscall.EIO}
+	sourceLost := fmt.Errorf("%w, %w", transfer.ErrSourceRead, &fs.PathError{Op: "read", Path: "/source/file.txt", Err: syscall.ENODEV})
+	const written, read = "archive Media write failed", "a device is unavailable"
 	for _, test := range []struct {
 		name    string
 		result  transfer.Result
 		stopErr error
+		message string
 	}{
-		{"source failure inside the target error", transfer.Result{Targets: []transfer.TargetResult{{Path: "file.txt", Err: sourceEIO}}}, nil},
-		{"source failure of the item", transfer.Result{Err: &fs.PathError{Op: "open", Path: "/source/file.txt", Err: syscall.ENOENT}}, nil},
-		{"Media write I/O error", transfer.Result{Targets: []transfer.TargetResult{{Path: "file.txt", Err: targetEIO}}}, syscall.EIO},
-		{"read-only Media", transfer.Result{Targets: []transfer.TargetResult{{Path: "file.txt", Err: transfer.ErrTargetDropToReadonly}}}, transfer.ErrTargetDropToReadonly},
-		{"existing name", transfer.Result{Targets: []transfer.TargetResult{{Path: "file.txt", Err: fs.ErrExist}}}, nil},
-		{"name too long", transfer.Result{Targets: []transfer.TargetResult{{Path: "file.txt", Err: syscall.ENAMETOOLONG}}}, nil},
-		{"metadata too large", transfer.Result{Targets: []transfer.TargetResult{{Path: "file.txt", Err: transfer.ErrTargetMetadata}}}, nil},
+		{"source failure inside the target error", transfer.Result{Targets: []transfer.TargetResult{{Path: "file.txt", Err: sourceEIO}}}, nil, ""},
+		{"source failure of the item", transfer.Result{Err: &fs.PathError{Op: "open", Path: "/source/file.txt", Err: syscall.ENOENT}}, nil, ""},
+		{"lost source device while reading", transfer.Result{Targets: []transfer.TargetResult{{Path: "file.txt", Err: sourceLost}}}, syscall.ENODEV, read},
+		{"lost source device before the copy", transfer.Result{Err: &fs.PathError{Op: "open", Path: "/source/file.txt", Err: syscall.ENXIO}}, syscall.ENXIO, read},
+		{"Media write I/O error", transfer.Result{Targets: []transfer.TargetResult{{Path: "file.txt", Err: targetEIO}}}, syscall.EIO, written},
+		{"read-only Media", transfer.Result{Targets: []transfer.TargetResult{{Path: "file.txt", Err: transfer.ErrTargetDropToReadonly}}}, transfer.ErrTargetDropToReadonly, written},
+		{"existing name", transfer.Result{Targets: []transfer.TargetResult{{Path: "file.txt", Err: fs.ErrExist}}}, nil, ""},
+		{"name too long", transfer.Result{Targets: []transfer.TargetResult{{Path: "file.txt", Err: syscall.ENAMETOOLONG}}}, nil, ""},
+		{"metadata too large", transfer.Result{Targets: []transfer.TargetResult{{Path: "file.txt", Err: transfer.ErrTargetMetadata}}}, nil, ""},
 		{"settled endpoint refusal", transfer.Result{Targets: []transfer.TargetResult{{Path: "file.txt",
-			Err: fmt.Errorf("%w, unsupported tar member path", transfer.ErrMemberSettled)}}}, nil},
-		{"no space keeps the capacity rule", transfer.Result{Targets: []transfer.TargetResult{{Path: "file.txt", Err: transfer.ErrTargetNoSpace}}}, nil},
+			Err: fmt.Errorf("%w, unsupported tar member path", transfer.ErrMemberSettled)}}}, nil, ""},
+		{"no space keeps the capacity rule", transfer.Result{Targets: []transfer.TargetResult{{Path: "file.txt", Err: transfer.ErrTargetNoSpace}}}, nil, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			runner := newItemTestRunner(t, &Item{
@@ -45,17 +50,13 @@ func TestArchiveCopyFailureSidesDecideTheStop(t *testing.T) {
 				require.NoError(t, err)
 			} else {
 				require.ErrorIs(t, err, test.stopErr)
-				require.ErrorContains(t, err, "archive Media write failed")
+				require.ErrorContains(t, err, test.message)
 			}
 			_ = reporter.Close()
 			require.Equal(t, entity.CopyStatus_COPY_STATUS_PENDING, readItemStatus(t, runner, 1))
-			// Every failed target, a settled member included, is a file failure the attempt reports after
-			// Finalize; an item the engine could not process stays pending without one.
-			if test.result.Err == nil {
-				require.Error(t, reporter.err())
-			} else {
-				require.NoError(t, reporter.err())
-			}
+			// Every failure, that of an original the engine could not open included, is a file failure the
+			// attempt reports after Finalize.
+			require.ErrorContains(t, reporter.err(), "file.txt")
 		})
 	}
 }

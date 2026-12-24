@@ -44,6 +44,11 @@ type copySource struct {
 	hardStopped <-chan struct{}
 	// failures orders the files handed to the engine for the reporter's I/O failure limit.
 	failures *mediapkg.ReadFailures
+	// unread is the file that the engine never gets, because its original failed to resolve. It takes its
+	// place in read order once the files before it are handed to the engine, and report records it like a
+	// result of the engine.
+	unread *transfer.Result
+	report func([]transfer.Result) error
 
 	// target is the Job's target Media count, or zero without one. mediaID is the chosen Media's
 	// registered ID, zero for a new Media; content holds the current page's Catalog Media per
@@ -75,6 +80,13 @@ func (s *copySource) nextPage(ctx context.Context) ([]transfer.Item, error) {
 			}
 			s.settling = false
 		}
+		if unread := s.unread; unread != nil {
+			s.unread = nil
+			s.failures.Issue([]transfer.Item{unread.Job})
+			if err := s.report([]transfer.Result{*unread}); err != nil {
+				return nil, err
+			}
+		}
 		for s.index == len(s.page) {
 			if err := s.loadPage(ctx); err != nil {
 				return nil, err
@@ -85,9 +97,9 @@ func (s *copySource) nextPage(ctx context.Context) ([]transfer.Item, error) {
 		if err != nil {
 			return nil, err
 		}
-		// Nothing was admitted before the refusal, so the copies that hold reservations were all
-		// handed over earlier: wait for them here instead of submitting an empty page.
-		if len(batch) == 0 && s.settling {
+		// Nothing was admitted before the refusal or the failed original: settle it here instead of
+		// submitting an empty page. The copies that hold reservations were all handed over earlier.
+		if len(batch) == 0 && (s.settling || s.unread != nil) {
 			continue
 		}
 		items := make([]transfer.Item, 0, len(batch))
@@ -150,7 +162,7 @@ func (s *copySource) loadPage(ctx context.Context) error {
 }
 
 // prepareItems resolves the source path and the Media target of the next bounded prefix.
-// A source it cannot resolve aborts the batch, and a target that reports its capacity
+// An original that fails to resolve ends the batch before it, and a target that reports its capacity
 // boundary ends the batch after the file that does not fit.
 func (s *copySource) prepareItems(ctx context.Context) ([]*copyItem, error) {
 	// Keep resolution state bounded to the current manifest page.
@@ -170,7 +182,14 @@ func (s *copySource) prepareItems(ctx context.Context) ([]*copyItem, error) {
 		}
 
 		// Translate one manifest row without retaining it after the bounded page advances.
-		if err := s.resolveSource(ctx, item); err != nil {
+		err := s.resolveSource(ctx, item)
+		var failure *executor.OriginalError
+		if errors.As(err, &failure) {
+			// Only this file fails; it stays PENDING and the files behind it follow.
+			s.unread = &transfer.Result{Job: item, Err: err}
+			break
+		}
+		if err != nil {
 			return nil, err
 		}
 		target, err := s.mediaTarget(ctx, item.item)
@@ -237,7 +256,8 @@ func (s *copySource) skips(item *Item) bool {
 	return true
 }
 
-// resolveSource chooses the physical source path once before the item enters the engine.
+// resolveSource chooses the physical source path once before the item enters the engine. An
+// executor.OriginalError is the file's own failure.
 func (s *copySource) resolveSource(ctx context.Context, copy *copyItem) error {
 	item := copy.item
 	if item.Data.FileId == 0 {
@@ -344,8 +364,8 @@ type itemOutcome struct {
 
 // reporter is the result path of one copy attempt. The results callback validates what the engine
 // reports, hands the outcomes a durable row can express to the writer, and returns; the shared
-// writer stages each batch outside the feed. A result no durable row can express is kept as the attempt's error
-// and the run continues, because its PENDING row is what a later attempt retries.
+// writer stages each batch outside the feed. The first file without a durable result is kept as the
+// attempt's error and the run continues, because its PENDING row is what a later attempt retries.
 type reporter struct {
 	runner *jobArchiveRunner
 	writer *executor.ResultWriter[itemOutcome]
@@ -384,19 +404,32 @@ func (r *reporter) onResults(results []transfer.Result) error {
 		}
 		// A compressed copy that ended before its encoder closed returns its reservation here.
 		item.mediaTarget.Encoding.Abandon()
-		// A failed original only fails its file, unless too many fail in a row; a failed Media
-		// write ends writing to that Media. Either stop keeps this item's own outcome.
+		// A failed original only fails its file, unless its device is lost or too many fail in a row; a
+		// failed Media write ends writing to that Media. Either stop keeps this item's own outcome.
 		readErr, writeErr := mediapkg.SplitCopyFailure(result)
 		if err := r.failures.Observe(result.Job, readErr); err != nil && stop == nil {
 			stop = err
+		}
+		if stop == nil && mediapkg.IsReadUnavailable(readErr) {
+			stop = fmt.Errorf("archive stopped, a device is unavailable, %w", readErr)
 		}
 		if writeErr != nil && stop == nil && stopsMediaWrite(writeErr) {
 			stop = fmt.Errorf("archive Media write failed, path=%q, %w", item.item.TargetPath, writeErr)
 		}
 		if result.Err != nil {
-			// An item the engine could not process, or one a graceful stop abandoned, keeps its
-			// PENDING row, because it produced no durable result this attempt.
-			item.runner.logUnwritten(item.item, result.Err)
+			// An item the engine could not process keeps its PENDING row, because it produced no durable
+			// result this attempt. Its target can have failed beside its original, which ends the Media for
+			// every file behind it too.
+			cause := result.Err
+			for _, target := range result.Targets {
+				switch {
+				case target.Err == nil, errors.Is(target.Err, cause):
+				default:
+					cause = errors.Join(cause, target.Err)
+				}
+			}
+			r.recordUnread(item.item, cause)
+			item.runner.logUnwritten(item.item, cause)
 			continue
 		}
 		outcome, err := item.runner.acceptCopyResult(item, result)
@@ -408,9 +441,18 @@ func (r *reporter) onResults(results []transfer.Result) error {
 		batch = append(batch, outcome)
 	}
 	if err := r.writer.Enqueue(batch...); err != nil {
-		return err
+		stop = err
 	}
 	return stop
+}
+
+// recordUnread keeps the failure of a file that has no target result, unless the copy ended before it read the
+// file: that says nothing about the file, and the reason is reported where it arose.
+func (r *reporter) recordUnread(item *Item, err error) {
+	if errors.Is(err, transfer.ErrNotStarted) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return
+	}
+	r.recordError(fmt.Errorf("archive original was not read, path=%q, %w", item.TargetPath, err))
 }
 
 // stopsMediaWrite reports a target failure that describes the Media rather than this file. A

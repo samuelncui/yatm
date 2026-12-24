@@ -245,10 +245,7 @@ func archiveFixtureItems(t *testing.T, exe *executor.Executor, sources []*archiv
 			if err != nil {
 				return err
 			}
-			if info.IsDir() || info.Name() == ".DS_Store" || !info.Mode().IsRegular() {
-				return nil
-			}
-			if !info.Mode().IsRegular() {
+			if info.Name() == ".DS_Store" || !info.Mode().IsRegular() {
 				return nil
 			}
 			relative, err := filepath.Rel(root, filename)

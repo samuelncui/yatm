@@ -99,8 +99,9 @@ func TestArchiveEndpointUsesActualFactsAndFinalInventory(t *testing.T) {
 	require.NoError(t, err)
 	source := &copySource{failures: new(mediapkg.ReadFailures), reservations: new(mediapkg.Reservations), runner: runner, session: session, pageSize: 2}
 	copyErr := source.consume(context.Background(), stream)
+	require.NoError(t, copyErr)
 	require.NoError(t, reporter.Close())
-	require.NoError(t, reporter.err())
+	require.ErrorContains(t, reporter.err(), "a-missing.txt")
 	result, err := session.Finalize(context.Background(), copyErr)
 	require.NoError(t, err)
 	require.NoError(t, runner.reconcileWriteResult(context.Background(), result))

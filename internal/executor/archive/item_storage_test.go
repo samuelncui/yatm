@@ -181,9 +181,8 @@ func TestArchiveTarStagedStorageWaitsForPhysicalCompletion(t *testing.T) {
 				}
 				return
 			}
-			if failure == "none" {
-				require.NoError(t, err)
-			} else {
+			require.ErrorContains(t, err, "b-missing", "the original that is gone is the reason why the Job still waits")
+			if failure != "none" {
 				require.ErrorIs(t, err, cause)
 			}
 			require.Len(t, media, 1)

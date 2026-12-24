@@ -197,7 +197,10 @@ because a later `stat` differs.
 An original file that cannot be read, because it is missing, denied or returns an I/O error from
 its content or its signature cache, records a `MISSING` or `UNREADABLE` finding with the error and
 the Job log line, and the Scan continues. Original files have no device whose failure would
-describe other files, so every such failure is the file's own. Publication skips that file and
+describe other files, so every such failure is the file's own. The same
+holds for a File selected through the Library whose original preparation finds missing, not an ordinary
+file or out of reach: its entry has the finding, no change and the recorded original, and nothing else was
+observed. Publication skips that file and
 keeps its existing original, including the old path of a File whose tracking evidence relates it
 to the unreadable path; the Job completes with the count in its progress, and a later Scan
 observes the file again. A directory that cannot be listed still fails preparation, because its

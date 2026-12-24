@@ -3,7 +3,6 @@ package scan
 import (
 	"context"
 	"fmt"
-	"os"
 	"sort"
 
 	"github.com/samuelncui/yatm/entity"
@@ -111,21 +110,19 @@ func (r *runner) prepareLogicalInputs(ctx context.Context, selections []*entity.
 				locations = append(locations, original.LocationID)
 			}
 			originals[original.LocationID][original.Path] = original
-			if err := walkSelection(ctx, r.exe, local.source, original.Path, func(name string, info os.FileInfo) error {
-				row, err := local.observation(name, info, policy)
-				if err != nil {
+			row, err := local.observeOriginal(original, policy)
+			if err != nil {
+				return err
+			}
+			if row == nil {
+				continue
+			}
+			batches[original.LocationID] = append(batches[original.LocationID], row)
+			if len(batches[original.LocationID]) == batchSize {
+				if err := local.saveObservations(ctx, batches[original.LocationID], originals[original.LocationID], policy); err != nil {
 					return err
 				}
-				batches[original.LocationID] = append(batches[original.LocationID], row)
-				if len(batches[original.LocationID]) == batchSize {
-					if err := local.saveObservations(ctx, batches[original.LocationID], originals[original.LocationID], policy); err != nil {
-						return err
-					}
-					batches[original.LocationID] = batches[original.LocationID][:0]
-				}
-				return nil
-			}); err != nil {
-				return err
+				batches[original.LocationID] = batches[original.LocationID][:0]
 			}
 		}
 
@@ -138,6 +135,33 @@ func (r *runner) prepareLogicalInputs(ctx context.Context, selections []*entity.
 		}
 		return nil
 	})
+}
+
+// observeOriginal observes the original of one selected File, or returns nothing for one that Ignore excludes.
+// An original that is missing, is no ordinary file or cannot be inspected becomes an entry with that finding,
+// like one whose content cannot be read, and leaves the rest of the selection alone.
+func (s *locationStage) observeOriginal(original *library.FileLocation, policy entity.ScanSignaturePolicy) (*Entry, error) {
+	if s.source.Ignored(original.Path, false) {
+		return nil, nil
+	}
+	_, info, err := s.exe.CheckPreparedLocationPath(s.source, s.source.RootPath, original.Path)
+	switch {
+	case err != nil:
+	case library.IsLocationTrashPath(original.Path):
+		err = fmt.Errorf("Trash content cannot be selected for Scan")
+	case !info.Mode().IsRegular():
+		err = fmt.Errorf("original is not an ordinary file")
+	default:
+		var row *Entry
+		if row, err = s.observation(original.Path, info, policy); err == nil {
+			return row, nil
+		}
+	}
+
+	// Nothing was observed, so the entry states only which original it is and what went wrong.
+	row := &Entry{LocationID: s.source.ID, Path: original.Path, MatchedFileID: original.FileID,
+		MatchedDetail: &entity.ScanMatchedDetail{Prior: original.Observation()}}
+	return row, s.recordFileFailure(row, err)
 }
 
 // IndexedSource supplies an immutable content selection owned by a parent workflow.

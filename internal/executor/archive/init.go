@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/executor"
 	"gorm.io/gorm"
 )
 
@@ -39,14 +40,14 @@ func (a *jobArchiveRunner) captureRawInput(ctx context.Context, item *Item) erro
 	// Legacy pending items record their observed facts once; the copy itself reads the content.
 	info, err := os.Lstat(item.Data.SourcePath)
 	if err != nil {
-		return err
+		return &executor.OriginalError{Err: err}
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("content input is not an ordinary file")
+		return &executor.OriginalError{Err: fmt.Errorf("content input is not an ordinary file")}
 	}
 	mtime, err := entity.Nanoseconds(info.ModTime())
 	if err != nil {
-		return err
+		return &executor.OriginalError{Err: err}
 	}
 	// Allocate the logical File only after all ordinary input checks succeed.
 	file, err := a.exe.Lib().CreateArchiveFile(ctx, item.TargetPath)

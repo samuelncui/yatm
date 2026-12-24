@@ -392,7 +392,7 @@ func (a *jobArchiveRunner) copyArchiveItems(ctx context.Context, session mediapk
 	}
 
 	source := &copySource{runner: a, session: session, pageSize: int(settings.GetReadBatch()),
-		target: config.Spec.GetTargetMediaCount(), written: make(map[string]bool), failures: &reporter.failures}
+		target: config.Spec.GetTargetMediaCount(), written: make(map[string]bool), failures: &reporter.failures, report: reporter.onResults}
 	if media := session.Media(); media != nil {
 		source.mediaID = media.ID
 	}

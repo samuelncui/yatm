@@ -244,7 +244,16 @@ func (e *Executor) NewOriginalResolver(ctx context.Context, ids []int64) (*Origi
 		roots: make(map[int64]string), parents: make(map[string]error)}, nil
 }
 
-// Resolve returns the current validated path for one selected File's original.
+// OriginalError is the failure of one original, which says nothing about any other: it is missing, cannot be
+// inspected, or is not an ordinary file that may be read.
+type OriginalError struct{ Err error }
+
+func (e *OriginalError) Error() string { return e.Err.Error() }
+
+func (e *OriginalError) Unwrap() error { return e.Err }
+
+// Resolve returns the current validated path for one selected File's original. An OriginalError is that
+// File's own; any other error also concerns the other originals, such as an unavailable Location.
 func (r *OriginalResolver) Resolve(ctx context.Context, expected *entity.ExpectedFile) (string, int64, error) {
 	if expected == nil || expected.FileId <= 0 {
 		return "", 0, fmt.Errorf("selected File identity is missing")
@@ -253,14 +262,14 @@ func (r *OriginalResolver) Resolve(ctx context.Context, expected *entity.Expecte
 	// The one-to-one recorded original is authoritative; another File's equal content is not a fallback.
 	original := r.originals[expected.FileId]
 	if original == nil {
-		return "", 0, fmt.Errorf("File %d has no original; automatic Restore is not supported", expected.FileId)
+		return "", 0, &OriginalError{fmt.Errorf("File %d has no original; automatic Restore is not supported", expected.FileId)}
 	}
 	filename, info, err := r.check(ctx, original)
 	if err != nil {
 		return "", 0, fmt.Errorf("File %d original is unavailable: %w", expected.FileId, err)
 	}
 	if !info.Mode().IsRegular() {
-		return "", 0, fmt.Errorf("File %d original is not an ordinary file", expected.FileId)
+		return "", 0, &OriginalError{fmt.Errorf("File %d original is not an ordinary file", expected.FileId)}
 	}
 	return filename, original.LocationID, nil
 }
@@ -281,7 +290,7 @@ func (r *OriginalResolver) check(ctx context.Context, original *library.FileLoca
 
 	// Validate physical ancestors once per parent directory, then the leaf itself.
 	if err := entity.ValidateRelativePath(original.Path); err != nil {
-		return "", nil, err
+		return "", nil, &OriginalError{err}
 	}
 	full := filepath.Join(root, filepath.FromSlash(original.Path))
 	parent := filepath.Dir(full)
@@ -291,14 +300,14 @@ func (r *OriginalResolver) check(ctx context.Context, original *library.FileLoca
 		r.parents[parent] = err
 	}
 	if err != nil {
-		return "", nil, err
+		return "", nil, &OriginalError{err}
 	}
 	info, err := os.Lstat(full)
 	if err != nil {
-		return "", nil, err
+		return "", nil, &OriginalError{err}
 	}
 	if !r.exe.originalAccess(root)(original.Path, info.IsDir()) {
-		return "", nil, ErrAccessExcluded
+		return "", nil, &OriginalError{ErrAccessExcluded}
 	}
 	return full, info, nil
 }

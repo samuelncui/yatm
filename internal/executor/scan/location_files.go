@@ -145,6 +145,10 @@ func (s *locationStage) saveObservations(ctx context.Context, rows []*Entry, ori
 
 	// Cache-only reuse and native evidence follow the same policy for every selection source.
 	for _, row := range rows {
+		// An original that could not be observed has neither a cache entry nor facts to compare.
+		if readFailed(row) {
+			continue
+		}
 		if policy != entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ {
 			cached, valid, err := reusableSignature(row.ObservedDetail.GetSourcePath())
 			if err != nil {
