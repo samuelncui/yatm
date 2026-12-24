@@ -219,7 +219,7 @@ flag must match the version. Candidate identity comes from run metadata and pack
 than the upload checkout. Release tools come from `v1`, pinned to the same commit for preflight and
 upload; no code from the candidate artifact is executed during upload.
 
-Upload repeats provenance and public-content checks, validates the exact 9+3+3 set and every checksum
+Upload repeats provenance and public-content checks, validates the exact 8+2+2 set and every checksum
 with the existing package validator, and sends the unchanged archives and checksum files to that
 existing Release.
 Only the upload job has `contents: write`; candidate lookup and download use scoped `actions: read`.
