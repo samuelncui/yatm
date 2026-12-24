@@ -53,6 +53,8 @@ type Manager struct {
 	active     int
 	pending    map[string]*generation
 	changed    chan struct{}
+	// turn is held by the one waiting generation that watches the settings and the capacity.
+	turn chan struct{}
 }
 
 // New constructs the Preview module from one effective process configuration.
@@ -65,7 +67,8 @@ func New(config Config, work string) (*Manager, error) {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return nil, fmt.Errorf("create Preview root failed, path=%q, %w", root, err)
 	}
-	return &Manager{root: root, work: work, generators: generators, pending: make(map[string]*generation), changed: make(chan struct{})}, nil
+	return &Manager{root: root, work: work, generators: generators, pending: make(map[string]*generation), changed: make(chan struct{}),
+		turn: make(chan struct{}, 1)}, nil
 }
 
 func (m *Manager) Supports(sourcePath string, settings *entity.PreviewJobSettings) bool {

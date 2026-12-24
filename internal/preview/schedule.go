@@ -59,6 +59,16 @@ func (m *Manager) beginGeneration(ctx context.Context, key, sourcePath, identity
 	}
 	reportProgress(ctx, previewprotocol.Event{Type: "progress", Phase: "queued"})
 
+	// Only the holder of the turn reads the settings, so a change of the queue costs one read rather
+	// than one for every waiting file.
+	select {
+	case m.turn <- struct{}{}:
+		defer func() { <-m.turn }()
+	case <-ctx.Done():
+		m.finishGeneration(key, pending, false, ctx.Err())
+		return nil, false, ctx.Err()
+	}
+
 	// Recheck live enablement after waiting; reducing capacity never interrupts active files.
 	for {
 		settings, err := m.currentSettings(ctx)

@@ -96,7 +96,7 @@ func TestGenerationScheduleSharesWorkAndRechecksLiveDisablement(t *testing.T) {
 	require.NoError(t, err)
 	settings.Enabled, settings.Concurrency = true, 1
 	enabled := proto.Clone(settings).(*entity.PreviewSettings)
-	manager := &Manager{pending: make(map[string]*generation), changed: make(chan struct{})}
+	manager := &Manager{pending: make(map[string]*generation), changed: make(chan struct{}), turn: make(chan struct{}, 1)}
 	manager.settings = func(context.Context) (*entity.PreviewSettings, error) {
 		lock.Lock()
 		defer lock.Unlock()
@@ -162,7 +162,7 @@ func TestGenerationScheduleReacquiresIncompatibleOrFailedWork(t *testing.T) {
 		{name: "failed source does not poison another", identity: "missing:png", err: errors.New("source unavailable")},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			manager := &Manager{pending: make(map[string]*generation), changed: make(chan struct{})}
+			manager := &Manager{pending: make(map[string]*generation), changed: make(chan struct{}), turn: make(chan struct{}, 1)}
 			first, _, err := manager.beginGeneration(context.Background(), "content", "first.png", "missing:png")
 			require.NoError(t, err)
 			waiting := &nativeWaitingContext{Context: context.Background(), started: make(chan struct{})}
@@ -263,7 +263,7 @@ func TestGenerationScheduleRejectsDisabledRoute(t *testing.T) {
 	for _, generator := range settings.Generators {
 		generator.Enabled = false
 	}
-	manager := &Manager{pending: make(map[string]*generation), changed: make(chan struct{}),
+	manager := &Manager{pending: make(map[string]*generation), changed: make(chan struct{}), turn: make(chan struct{}, 1),
 		settings: func(context.Context) (*entity.PreviewSettings, error) { return settings, nil }}
 	pending, owner, err := manager.beginGeneration(context.Background(), "content", "source.png", "image")
 	require.ErrorIs(t, err, ErrDisabled)
