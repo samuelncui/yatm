@@ -5,7 +5,7 @@ follows the [v0.1.x upgrade guide](migration.md) instead; a new installation fol
 [installation guide](install.md). Until the first v1 Beta release this guide has no supported use
 between Alpha builds: a newer Alpha may fail to start or to read the data an earlier one stored, and
 nothing detects or converts that data. Install the new Alpha fresh instead; see
-[Pre-stable Compatibility](../README.md#pre-stable-compatibility). The examples use `v1.0.0-alpha.6` in `/opt/yatm` with the
+[Pre-stable Compatibility](../README.md#pre-stable-compatibility). The examples use `v1.0.0-alpha.7` in `/opt/yatm` with the
 `yatm-httpd.service` unit; add `--install-dir` and `--service` for another installation.
 
 ## Step-by-Step Upgrade
@@ -26,13 +26,13 @@ Before changing its programs by hand, take a
 
    ```shell
    curl --fail --location --output install-release.sh \
-     https://raw.githubusercontent.com/samuelncui/yatm/v1.0.0-alpha.6/install-release.sh
+     https://raw.githubusercontent.com/samuelncui/yatm/v1.0.0-alpha.7/install-release.sh
    ```
 
 4. **Run the read-only check** and read its output:
 
    ```shell
-   sudo bash install-release.sh --version v1.0.0-alpha.6 --check
+   sudo bash install-release.sh --version v1.0.0-alpha.7 --check
    ```
 
    - An `error:` line is a blocker; nothing was changed. Fix it and rerun.
