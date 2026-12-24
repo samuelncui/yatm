@@ -346,10 +346,11 @@ func (r *runner) contentStageInput() *executor.StageInput {
 		Files: min(totals.scope.Files, totals.scopeDone.Files+processed),
 		Bytes: min(totals.scope.Bytes, totals.scopeDone.Bytes+readBytes+r.inflightBytes.Load()),
 	}
+	total := totals.scope
 	// The sampled work includes the item still in flight, so one large file keeps the estimate
 	// moving; the displayed counter clamps that amount inside the range.
 	return &executor.StageInput{Key: r.stageKey(stream.scope), Phase: r.phase, Completed: completed,
-		Total: &totals.scope, Work: completed, Manifest: &totals.manifest}
+		Total: &total, Work: completed, Manifest: &totals.manifest}
 }
 
 // contentListing is a listing that also reads the content of packed files. What the Library records on the

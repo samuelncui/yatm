@@ -116,6 +116,46 @@ func TestApplyScanAppliesDecidedChangesAtomically(t *testing.T) {
 	require.Equal(t, int64(1), directories, "the directory index follows the moved copy")
 }
 
+func TestApplyScanLeavesNoPendingDifferenceInADataObject(t *testing.T) {
+	// The copy decides, not its Media: on one Volume an ordinary copy's difference waits for the user, while
+	// a copy in a data object is damaged or missing.
+	ctx := context.Background()
+	_, lib := newTestLibrary(t)
+	modified, content := time.Unix(10, 0), sha256.Sum256([]byte("content"))
+	file := func(path string, storage *entity.StorageMetadata) *MediaFile {
+		file := &MediaFile{Path: path, Size: 7, Mode: 0o644, ModTime: modified, Hash: content[:], StorageMetadata: storage}
+		if storage != nil {
+			file.StoredSize = proto.Int64(1550)
+		}
+		return file
+	}
+	packed := func(offset uint64) *entity.StorageMetadata {
+		return (&entity.TarMetadata{ObjectPath: ".yatm/data/1.tar.zst", OffsetBytes: offset}).Pack()
+	}
+	media, err := lib.CommitMedia(ctx, &Media{Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: "0b5ae8f7", Name: "one", Profile: entity.NewVolumeProfile("", false)},
+		mediaFileSource(file("a-packed", packed(0)), file("b-packed", packed(1550)), file("plain", nil), file("plain-gone", nil)))
+	require.NoError(t, err)
+	ids := positionIDs(t, lib, media.ID)
+	changed := func(path string, storage *entity.StorageMetadata) *ScanApplication {
+		return &ScanApplication{Action: ScanCheck, PositionID: ids[path], Health: healthPendingChanged, Detail: &entity.PositionHealthDetail{CheckedAtNs: 5, JobId: 7,
+			Observed: &entity.PositionObservation{Signature: []byte("other"), SizeBytes: 9, Mode: 0o644, MtimeNs: 20, Storage: storage}}}
+	}
+	_, err = lib.ApplyScan(ctx, media.ID, 7, scanApplications(changed("a-packed", packed(0)), changed("plain", nil),
+		&ScanApplication{Action: ScanCheck, PositionID: ids["b-packed"], Health: healthPendingVanished},
+		&ScanApplication{Action: ScanCheck, PositionID: ids["plain-gone"], Health: healthPendingVanished}))
+	require.NoError(t, err)
+	positions, err := lib.ListMediaFilePositions(ctx, media.ID, "", 10)
+	require.NoError(t, err)
+	health := map[string]entity.PositionHealth{}
+	for _, position := range positions {
+		health[position.Path] = position.HealthStatus
+		require.Equal(t, int64(7), position.HealthDetail.GetJobId())
+		require.Equal(t, position.Path == "plain", position.HealthDetail.GetObserved() != nil, position.Path)
+	}
+	require.Equal(t, map[string]entity.PositionHealth{"a-packed": entity.PositionHealth_POSITION_HEALTH_DAMAGED, "b-packed": entity.PositionHealth_POSITION_HEALTH_MISSING,
+		"plain": healthPendingChanged, "plain-gone": healthPendingVanished}, health)
+}
+
 func TestApplyScanKeepsRecordsWithTheObservedPlacement(t *testing.T) {
 	ctx := context.Background()
 	_, lib := newTestLibrary(t)

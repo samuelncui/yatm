@@ -143,6 +143,9 @@ msgstr "{name}: moved to Trash; Library update incomplete"
 msgid "{noteLength}/{maxNoteLength} · Leave empty to clear every note."
 msgstr "{noteLength}/{maxNoteLength} · Leave empty to clear every note."
 
+msgid "{passed} of {total}"
+msgstr "{passed} of {total}"
+
 msgid "{pending, plural, one {# copy differs from its record and is pending a decision. Choose Resolve differences… for this Media on the Media page.} other {# copies differ from their records and are pending a decision. Choose Resolve differences… for this Media on the Media page.}}"
 msgstr "{pending, plural, one {# copy differs from its record and is pending a decision. Choose Resolve differences… for this Media on the Media page.} other {# copies differ from their records and are pending a decision. Choose Resolve differences… for this Media on the Media page.}}"
 
@@ -2202,6 +2205,9 @@ msgstr "Media browser"
 msgid "Media details"
 msgstr "Media details"
 
+msgid "Media header"
+msgstr "Media header"
+
 msgid "Media reading started, but the Job list could not refresh"
 msgstr "Media reading started, but the Job list could not refresh"
 
@@ -2623,6 +2629,12 @@ msgstr "Parameters: {parametersSource}"
 
 msgid "Parent directory"
 msgstr "Parent directory"
+
+msgid "Parity group {group} · parity shard {index}"
+msgstr "Parity group {group} · parity shard {index}"
+
+msgid "Parity shards passed"
+msgstr "Parity shards passed"
 
 msgctxt "Device report"
 msgid "partial"
@@ -3793,6 +3805,9 @@ msgstr "This Location is unavailable."
 
 msgid "This Location no longer exists."
 msgstr "This Location no longer exists."
+
+msgid "This Media carries data of a Media series that the Library does not record. The Scan covers only its files."
+msgstr "This Media carries data of a Media series that the Library does not record. The Scan covers only its files."
 
 msgid "This Media is not registered in the Library."
 msgstr "This Media is not registered in the Library."

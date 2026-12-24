@@ -294,8 +294,8 @@ typed fields, and derivable facts are not stored.
   unencrypted member exposes data that encrypted Tapes protect. A Media whose capacity differs by more
   than a twentieth from the one S assumes also gets a warning. The Job log holds them. A Media too small
   for its parity area is the user's choice.
-- Deleting a member keeps it registered and marks it, its copies and its parity shards lost;
-  selecting every member of the series deletes them
+- Deleting a member keeps it registered and marks it, its copies and its parity shards lost, until a
+  [Media Scan](scan.md#series-members) finds it again; selecting every member of the series deletes them
   and their scratch files, which is refused while a Job writes the series. The member is marked first, so a
   write in progress to it publishes nothing from then on. A lost last member takes no more data; the next
   member seals it and follows it, and its local data shards still give their parity.
@@ -336,6 +336,22 @@ Series writes keep the existing failure behavior:
 - A capacity stop, early warning, cancellation or failure outside the drive publishes only complete
   files, and the whole object stays in the data area.
 - A FORMAT that wrote only its parity area registers its Media.
+
+## Media Scan
+
+A Media Scan of a member checks its files as on any Media, and also its Media header and each parity
+shard; [Scan](scan.md#series-members) owns the checks, what they record and what happens to a member
+without a Library record. Findings are recorded, never repaired.
+
+On every kind the read has one lane and reads the Media once, front to back, here for an LTO-5 member of a
+4+2 series at 140 MB/s:
+
+| Part, in Media order | Size | Time |
+| --- | --- | --- |
+| Media header and parity area | 0.5 TB | 1 hour |
+| Data area, whose listing reads the content | 1 TB | 2 hours |
+
+A file the listing could not settle is read once more by its locator ([Scan](scan.md#one-read-of-packed-media)).
 
 ## Limits
 

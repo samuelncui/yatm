@@ -3,7 +3,7 @@ import { msg, plural, t } from "@lingui/core/macro";
 import { Feedback } from "@/components/feedback";
 import { useCallback, useMemo, useState } from "react";
 import { scanJobCli } from "@/api";
-import { Job, JobStatus, GetScanJobProgressResponse, MediaKind, ScanFinding, ScanPreviewOutcome, ScanChange, ScanEntry } from "@/entity";
+import { Job, JobStatus, GetScanJobProgressResponse, MediaKind, ScanFinding, ScanPreviewOutcome, ScanChange, ScanEntry, ScanSeriesResult } from "@/entity";
 import { CancelJobButton, JobProgressCard, isJobRunning } from "@/components/job-progress";
 import { JobResultsDialog, type JobItemView } from "@/components/job-results-dialog";
 import { useJobProgress } from "@/components/use-job-progress";
@@ -26,8 +26,9 @@ export const ScanCard = ({ job }: { job: Job }) => {
   // A Media Scan's result is applied when it completes, and when a read that stopped early recorded what it read. A read
   // that stopped before it read a file of a medium without a Library record creates none, so nothing was recorded.
   const applied = scan.mediaId > 0n && (job.status === JobStatus.COMPLETED || stopped);
-  // On a Volume, a changed copy that is not likely damage, and a vanished one, keep their records pending a decision.
-  const pending = applied && scan.mediaKind === MediaKind.VOLUME ? Number(scan.changedCount - scan.damagedCount + scan.removedCount) : 0;
+  // On a Volume, a changed copy that is not likely damage, and a vanished one, keep their records pending a decision. The copies of
+  // a Media series member never do.
+  const pending = applied && scan.mediaKind === MediaKind.VOLUME && !scan.series ? Number(scan.changedCount - scan.damagedCount + scan.removedCount) : 0;
   const unread = Number(scan.unreadCount);
   return (
     <JobProgressCard
@@ -71,6 +72,7 @@ export const ScanCard = ({ job }: { job: Job }) => {
                   })}
             </Feedback>
           )}
+          {scan.series && <ScanSeriesNotice series={scan.series} />}
         </>
       }
       buttons={
@@ -81,6 +83,47 @@ export const ScanCard = ({ job }: { job: Job }) => {
       }
     />
   );
+};
+
+/** What a Media series member shows besides its files that needs attention: data the Library does not record, or its Media header and parity shards. */
+const ScanSeriesNotice = ({ series }: { series: ScanSeriesResult }) => {
+  if (series.unrecorded) {
+    return (
+      <Feedback severity="warning">{t`This Media carries data of a Media series that the Library does not record. The Scan covers only its files.`}</Feedback>
+    );
+  }
+  const problems = series.unhealthyParityShards.map((shard) => {
+    const group = String(shard.group);
+    const index = shard.index;
+    return [t`Parity group ${group} · parity shard ${index}`, i18n._(findingLabels[shard.finding]), shard.detail].join(" · ");
+  });
+  if (series.mediaHeader !== ScanFinding.MATCH && series.mediaHeader !== ScanFinding.NOT_CHECKED) {
+    problems.unshift([t`Media header`, i18n._(findingLabels[series.mediaHeader]), series.mediaHeaderDetail].join(" · "));
+  }
+  if (problems.length === 0) return null;
+  return (
+    <Feedback severity="warning">
+      {problems.map((problem) => (
+        <div key={problem}>{problem}</div>
+      ))}
+    </Feedback>
+  );
+};
+
+/** The check of a recorded Media series member: its Media header, and how many of its parity shards passed. */
+const scanSeriesRows = (series: ScanSeriesResult): ProgressRow[] => {
+  const passed = String(series.healthyParityShardCount);
+  const count =
+    series.healthyParityShardCount +
+    series.damagedParityShardCount +
+    series.missingParityShardCount +
+    series.unreadableParityShardCount +
+    series.unreadParityShardCount;
+  const total = String(count);
+  return [
+    { name: t`Media header`, value: i18n._(findingLabels[series.mediaHeader]) },
+    ...(count > 0n ? [{ name: t`Parity shards passed`, value: t`${passed} of ${total}` }] : []),
+  ];
 };
 
 /** The Scan's business counters, which are independent of the stage's own window. */
@@ -103,6 +146,7 @@ export const scanExtraRows = (reply: GetScanJobProgressResponse): ProgressRow[] 
   )
     .filter(([key]) => reply[key] > 0n)
     .map(([key, name]) => ({ name, value: String(reply[key]) })),
+  ...(reply.series && !reply.series.unrecorded ? scanSeriesRows(reply.series) : []),
 ];
 
 const resultRow = (path: string, description: string) => (

@@ -224,6 +224,93 @@ export interface ScanMedia {
      * @generated from protobuf field: string name = 5
      */
     name: string;
+    /**
+     * Its check as a Media series member, updated as the read checks it; absent for any other medium.
+     *
+     * @generated from protobuf field: yatm.v1.ScanSeriesResult series = 6
+     */
+    series?: ScanSeriesResult;
+}
+/**
+ * What a Media Scan found of a Media series member besides its files: its Media header and the parity
+ * shards the Library records on it.
+ *
+ * @generated from protobuf message yatm.v1.ScanSeriesResult
+ */
+export interface ScanSeriesResult {
+    /**
+     * The medium holds the Media header of a series member, but its record, if any, is outside a series. The
+     * Scan lists only the files of its data area and checks nothing else, so no other field is set.
+     *
+     * @generated from protobuf field: bool unrecorded = 1
+     */
+    unrecorded: boolean;
+    /**
+     * The Media header compared with the Library: MATCH, MISMATCH when it is damaged or states other facts,
+     * MISSING, UNREADABLE, or NOT_CHECKED when the read did not reach it.
+     *
+     * @generated from protobuf field: yatm.v1.ScanFinding media_header = 2
+     */
+    mediaHeader: ScanFinding;
+    /**
+     * What is wrong with the Media header; empty when nothing is.
+     *
+     * @generated from protobuf field: string media_header_detail = 3
+     */
+    mediaHeaderDetail: string;
+    /**
+     * @generated from protobuf field: int64 healthy_parity_shard_count = 4
+     */
+    healthyParityShardCount: bigint;
+    /**
+     * @generated from protobuf field: int64 damaged_parity_shard_count = 5
+     */
+    damagedParityShardCount: bigint;
+    /**
+     * @generated from protobuf field: int64 missing_parity_shard_count = 6
+     */
+    missingParityShardCount: bigint;
+    /**
+     * @generated from protobuf field: int64 unreadable_parity_shard_count = 7
+     */
+    unreadableParityShardCount: bigint;
+    /**
+     * The parity shards the read did not check, which keep their health.
+     *
+     * @generated from protobuf field: int64 unread_parity_shard_count = 8
+     */
+    unreadParityShardCount: bigint;
+    /**
+     * The damaged, missing and unreadable parity shards in Media order, at most k + m - 1.
+     *
+     * @generated from protobuf field: repeated yatm.v1.ScanParityShard unhealthy_parity_shards = 9
+     */
+    unhealthyParityShards: ScanParityShard[];
+}
+/**
+ * @generated from protobuf message yatm.v1.ScanParityShard
+ */
+export interface ScanParityShard {
+    /**
+     * @generated from protobuf field: int64 group = 1
+     */
+    group: bigint;
+    /**
+     * The shard's index within its parity group, from 1 to m.
+     *
+     * @generated from protobuf field: uint32 index = 2
+     */
+    index: number;
+    /**
+     * MISMATCH when it is damaged, MISSING or UNREADABLE.
+     *
+     * @generated from protobuf field: yatm.v1.ScanFinding finding = 3
+     */
+    finding: ScanFinding;
+    /**
+     * @generated from protobuf field: string detail = 4
+     */
+    detail: string;
 }
 /**
  * @generated from protobuf message yatm.v1.CreateScanJobRequest
@@ -368,8 +455,8 @@ export interface GetScanJobProgressResponse {
      */
     mediaIdentity: string;
     /**
-     * The read stopped or skipped entries it could not read, so it did not reach every file; what it
-     * read was applied. Reported once a Media Scan has applied its result.
+     * The read stopped or skipped entries it could not read, so it did not reach every file or parity
+     * shard; what it read was applied. Reported once a Media Scan has applied its result.
      *
      * @generated from protobuf field: bool incomplete = 19
      */
@@ -380,6 +467,12 @@ export interface GetScanJobProgressResponse {
      * @generated from protobuf field: int64 unread_count = 20
      */
     unreadCount: bigint;
+    /**
+     * The check of a Media series member; absent for any other medium.
+     *
+     * @generated from protobuf field: yatm.v1.ScanSeriesResult series = 21
+     */
+    series?: ScanSeriesResult;
 }
 /**
  * @generated from protobuf message yatm.v1.ListScanJobEntriesRequest
@@ -961,7 +1054,8 @@ class ScanMedia$Type extends MessageType<ScanMedia> {
             { no: 2, name: "identity", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
             { no: 3, name: "profile", kind: "message", T: () => MediaProfile },
             { no: 4, name: "capacity_bytes", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 5, name: "name", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
+            { no: 5, name: "name", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 6, name: "series", kind: "message", T: () => ScanSeriesResult }
         ]);
     }
     create(value?: PartialMessage<ScanMedia>): ScanMedia {
@@ -994,6 +1088,9 @@ class ScanMedia$Type extends MessageType<ScanMedia> {
                 case /* string name */ 5:
                     message.name = reader.string();
                     break;
+                case /* yatm.v1.ScanSeriesResult series */ 6:
+                    message.series = ScanSeriesResult.internalBinaryRead(reader, reader.uint32(), options, message.series);
+                    break;
                 default:
                     let u = options.readUnknownField;
                     if (u === "throw")
@@ -1021,6 +1118,9 @@ class ScanMedia$Type extends MessageType<ScanMedia> {
         /* string name = 5; */
         if (message.name !== "")
             writer.tag(5, WireType.LengthDelimited).string(message.name);
+        /* yatm.v1.ScanSeriesResult series = 6; */
+        if (message.series)
+            ScanSeriesResult.internalBinaryWrite(message.series, writer.tag(6, WireType.LengthDelimited).fork(), options).join();
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -1031,6 +1131,188 @@ class ScanMedia$Type extends MessageType<ScanMedia> {
  * @generated MessageType for protobuf message yatm.v1.ScanMedia
  */
 export const ScanMedia = new ScanMedia$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class ScanSeriesResult$Type extends MessageType<ScanSeriesResult> {
+    constructor() {
+        super("yatm.v1.ScanSeriesResult", [
+            { no: 1, name: "unrecorded", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
+            { no: 2, name: "media_header", kind: "enum", T: () => ["yatm.v1.ScanFinding", ScanFinding, "SCAN_FINDING_"] },
+            { no: 3, name: "media_header_detail", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 4, name: "healthy_parity_shard_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 5, name: "damaged_parity_shard_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 6, name: "missing_parity_shard_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 7, name: "unreadable_parity_shard_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 8, name: "unread_parity_shard_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 9, name: "unhealthy_parity_shards", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => ScanParityShard }
+        ]);
+    }
+    create(value?: PartialMessage<ScanSeriesResult>): ScanSeriesResult {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.unrecorded = false;
+        message.mediaHeader = 0;
+        message.mediaHeaderDetail = "";
+        message.healthyParityShardCount = 0n;
+        message.damagedParityShardCount = 0n;
+        message.missingParityShardCount = 0n;
+        message.unreadableParityShardCount = 0n;
+        message.unreadParityShardCount = 0n;
+        message.unhealthyParityShards = [];
+        if (value !== undefined)
+            reflectionMergePartial<ScanSeriesResult>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ScanSeriesResult): ScanSeriesResult {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* bool unrecorded */ 1:
+                    message.unrecorded = reader.bool();
+                    break;
+                case /* yatm.v1.ScanFinding media_header */ 2:
+                    message.mediaHeader = reader.int32();
+                    break;
+                case /* string media_header_detail */ 3:
+                    message.mediaHeaderDetail = reader.string();
+                    break;
+                case /* int64 healthy_parity_shard_count */ 4:
+                    message.healthyParityShardCount = reader.int64().toBigInt();
+                    break;
+                case /* int64 damaged_parity_shard_count */ 5:
+                    message.damagedParityShardCount = reader.int64().toBigInt();
+                    break;
+                case /* int64 missing_parity_shard_count */ 6:
+                    message.missingParityShardCount = reader.int64().toBigInt();
+                    break;
+                case /* int64 unreadable_parity_shard_count */ 7:
+                    message.unreadableParityShardCount = reader.int64().toBigInt();
+                    break;
+                case /* int64 unread_parity_shard_count */ 8:
+                    message.unreadParityShardCount = reader.int64().toBigInt();
+                    break;
+                case /* repeated yatm.v1.ScanParityShard unhealthy_parity_shards */ 9:
+                    message.unhealthyParityShards.push(ScanParityShard.internalBinaryRead(reader, reader.uint32(), options));
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: ScanSeriesResult, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* bool unrecorded = 1; */
+        if (message.unrecorded !== false)
+            writer.tag(1, WireType.Varint).bool(message.unrecorded);
+        /* yatm.v1.ScanFinding media_header = 2; */
+        if (message.mediaHeader !== 0)
+            writer.tag(2, WireType.Varint).int32(message.mediaHeader);
+        /* string media_header_detail = 3; */
+        if (message.mediaHeaderDetail !== "")
+            writer.tag(3, WireType.LengthDelimited).string(message.mediaHeaderDetail);
+        /* int64 healthy_parity_shard_count = 4; */
+        if (message.healthyParityShardCount !== 0n)
+            writer.tag(4, WireType.Varint).int64(message.healthyParityShardCount);
+        /* int64 damaged_parity_shard_count = 5; */
+        if (message.damagedParityShardCount !== 0n)
+            writer.tag(5, WireType.Varint).int64(message.damagedParityShardCount);
+        /* int64 missing_parity_shard_count = 6; */
+        if (message.missingParityShardCount !== 0n)
+            writer.tag(6, WireType.Varint).int64(message.missingParityShardCount);
+        /* int64 unreadable_parity_shard_count = 7; */
+        if (message.unreadableParityShardCount !== 0n)
+            writer.tag(7, WireType.Varint).int64(message.unreadableParityShardCount);
+        /* int64 unread_parity_shard_count = 8; */
+        if (message.unreadParityShardCount !== 0n)
+            writer.tag(8, WireType.Varint).int64(message.unreadParityShardCount);
+        /* repeated yatm.v1.ScanParityShard unhealthy_parity_shards = 9; */
+        for (let i = 0; i < message.unhealthyParityShards.length; i++)
+            ScanParityShard.internalBinaryWrite(message.unhealthyParityShards[i], writer.tag(9, WireType.LengthDelimited).fork(), options).join();
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.ScanSeriesResult
+ */
+export const ScanSeriesResult = new ScanSeriesResult$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class ScanParityShard$Type extends MessageType<ScanParityShard> {
+    constructor() {
+        super("yatm.v1.ScanParityShard", [
+            { no: 1, name: "group", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 2, name: "index", kind: "scalar", T: 13 /*ScalarType.UINT32*/ },
+            { no: 3, name: "finding", kind: "enum", T: () => ["yatm.v1.ScanFinding", ScanFinding, "SCAN_FINDING_"] },
+            { no: 4, name: "detail", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
+        ]);
+    }
+    create(value?: PartialMessage<ScanParityShard>): ScanParityShard {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.group = 0n;
+        message.index = 0;
+        message.finding = 0;
+        message.detail = "";
+        if (value !== undefined)
+            reflectionMergePartial<ScanParityShard>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ScanParityShard): ScanParityShard {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* int64 group */ 1:
+                    message.group = reader.int64().toBigInt();
+                    break;
+                case /* uint32 index */ 2:
+                    message.index = reader.uint32();
+                    break;
+                case /* yatm.v1.ScanFinding finding */ 3:
+                    message.finding = reader.int32();
+                    break;
+                case /* string detail */ 4:
+                    message.detail = reader.string();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: ScanParityShard, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* int64 group = 1; */
+        if (message.group !== 0n)
+            writer.tag(1, WireType.Varint).int64(message.group);
+        /* uint32 index = 2; */
+        if (message.index !== 0)
+            writer.tag(2, WireType.Varint).uint32(message.index);
+        /* yatm.v1.ScanFinding finding = 3; */
+        if (message.finding !== 0)
+            writer.tag(3, WireType.Varint).int32(message.finding);
+        /* string detail = 4; */
+        if (message.detail !== "")
+            writer.tag(4, WireType.LengthDelimited).string(message.detail);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.ScanParityShard
+ */
+export const ScanParityShard = new ScanParityShard$Type();
 // @generated message type with reflection information, may provide speed optimized methods
 class CreateScanJobRequest$Type extends MessageType<CreateScanJobRequest> {
     constructor() {
@@ -1310,7 +1592,8 @@ class GetScanJobProgressResponse$Type extends MessageType<GetScanJobProgressResp
             { no: 17, name: "media_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 18, name: "media_identity", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
             { no: 19, name: "incomplete", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
-            { no: 20, name: "unread_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
+            { no: 20, name: "unread_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 21, name: "series", kind: "message", T: () => ScanSeriesResult }
         ]);
     }
     create(value?: PartialMessage<GetScanJobProgressResponse>): GetScanJobProgressResponse {
@@ -1403,6 +1686,9 @@ class GetScanJobProgressResponse$Type extends MessageType<GetScanJobProgressResp
                 case /* int64 unread_count */ 20:
                     message.unreadCount = reader.int64().toBigInt();
                     break;
+                case /* yatm.v1.ScanSeriesResult series */ 21:
+                    message.series = ScanSeriesResult.internalBinaryRead(reader, reader.uint32(), options, message.series);
+                    break;
                 default:
                     let u = options.readUnknownField;
                     if (u === "throw")
@@ -1475,6 +1761,9 @@ class GetScanJobProgressResponse$Type extends MessageType<GetScanJobProgressResp
         /* int64 unread_count = 20; */
         if (message.unreadCount !== 0n)
             writer.tag(20, WireType.Varint).int64(message.unreadCount);
+        /* yatm.v1.ScanSeriesResult series = 21; */
+        if (message.series)
+            ScanSeriesResult.internalBinaryWrite(message.series, writer.tag(21, WireType.LengthDelimited).fork(), options).join();
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);

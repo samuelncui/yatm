@@ -329,6 +329,13 @@ Jobs supports a kind filter before pagination. Media actions are contextual: **P
 
 All Job kinds use the same card title/status/body/footer spacing and one shared virtualized result list. Archive, Restore and Scan results and their unloaded placeholders use one [row frame](../../frontend/src/components/job-file-list-item.tsx) with one fixed 54-pixel height, insets, separators and text spacing; each Job supplies its own content. The list spans the whole result set from its first load, which requests its size through `include_total`, so the scrollbar covers every row and there is no page counter or Previous/Next control. Loaded pages form a sparse window cache bounded to 1,200 nearby rows. A visible range continues forwards or backwards from a nearby edge through the order key cursor; distant jumps use an offset request. Ten rows of viewport overscan fetch ahead without retaining the entire manifest. Cached scrolling does not start another request or loading indicator, and closing the dialog aborts its pending read. Long paths and details use ellipsis with their full text available on hover; actions remain visible. Placeholders and populated rows have the same height, so resolving a page cannot change the scrollbar geometry. Unloaded positions render as placeholders, a failed window keeps its already loaded rows, and each Job kind declares only its listing, order key, empty label and row renderer. Paging a Job manifest listing outside the shared module fails `pnpm lint`. Scan uses one file findings view for both Location and Media inputs; its per-file rows omit a passed check and say Not checked only for a Media Scan's recorded copy that is unchanged or moved by its signature cache entry alone, never for a row of a Location or Library Scan; they retain every other Scan finding alongside Preview generation failures.
 
+The card of a Media Scan of a [Media series member](scan.md#series-members) adds **Media header**, with its
+finding, and **Parity shards passed**, out of those the Library records on the Media, to its counters. One
+warning lists a Media header that did not pass and each damaged, missing or unreadable parity shard by
+group and index, each with its finding and reason. A Media whose series data the Library does not record
+shows a warning that says so instead. Neither announces pending differences, which a member's copies never
+have.
+
 A Calibration card uses the shared card shell, status label, failure alert, Cancel, View Log and
 Delete; it has no result list and no Recreate. Its frame shows the shared
 elapsed time and **Measured Moves** as measured out of the sequence's total, which is also the bar's

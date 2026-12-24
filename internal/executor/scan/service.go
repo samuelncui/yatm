@@ -222,11 +222,12 @@ func (s *service) GetProgress(ctx context.Context, req *entity.GetScanJobProgres
 
 		// A Media Scan reports the medium it identified, the record its result was applied to.
 		var config Config
-		if err := r.db.WithContext(ctx).Select("id", "media").First(&config, 1).Error; err != nil {
+		if err := r.db.WithContext(ctx).Select("id", "spec", "media").First(&config, 1).Error; err != nil {
 			return err
 		}
 		if media := config.Media; media != nil {
 			reply.MediaKind, reply.MediaId, reply.MediaIdentity = media.Profile.MediaKind(), media.MediaId, media.Identity
+			reply.Series = media.Series
 			// Before the comparison every entry is still without a change; once the Scan applied its
 			// result, those left are what its read did not reach.
 			var record executor.JobRecord
@@ -234,7 +235,7 @@ func (s *service) GetProgress(ctx context.Context, req *entity.GetScanJobProgres
 				return err
 			}
 			if record.Checkpoint == entity.JobStatus_JOB_STATUS_COMPLETED {
-				reply.UnreadCount, reply.Incomplete = unread, unreached > 0
+				reply.UnreadCount, reply.Incomplete = unread, unreached > 0 || parityUnreached(&config)
 			}
 		}
 
@@ -251,6 +252,13 @@ func (s *service) GetProgress(ctx context.Context, req *entity.GetScanJobProgres
 		return nil
 	})
 	return reply, err
+}
+
+// parityUnreached reports parity shards that the read should have checked and did not. KNOWN_ONLY reads no
+// content, theirs included.
+func parityUnreached(config *Config) bool {
+	return config.Media.GetSeries().GetUnreadParityShardCount() > 0 &&
+		config.Spec.GetSignaturePolicy() != entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY
 }
 
 func (s *service) ListEntries(ctx context.Context, req *entity.ListScanJobEntriesRequest) (*entity.ListScanJobEntriesResponse, error) {

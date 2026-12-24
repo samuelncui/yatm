@@ -143,6 +143,9 @@ msgstr "{name}：已移至回收站；资料库更新未完成"
 msgid "{noteLength}/{maxNoteLength} · Leave empty to clear every note."
 msgstr "{noteLength}/{maxNoteLength} · 留空以清除所有备注。"
 
+msgid "{passed} of {total}"
+msgstr "{passed} / {total}"
+
 msgid "{pending, plural, one {# copy differs from its record and is pending a decision. Choose Resolve differences… for this Media on the Media page.} other {# copies differ from their records and are pending a decision. Choose Resolve differences… for this Media on the Media page.}}"
 msgstr "{pending, plural, other {有 # 个副本与记录不一致，待处理。请在介质页面选择该介质，再选「处理差异…」。}}"
 
@@ -2202,6 +2205,9 @@ msgstr "介质浏览器"
 msgid "Media details"
 msgstr "介质详情"
 
+msgid "Media header"
+msgstr "介质头"
+
 msgid "Media reading started, but the Job list could not refresh"
 msgstr "已开始读取介质，但任务列表无法刷新"
 
@@ -2623,6 +2629,12 @@ msgstr "参数：{parametersSource}"
 
 msgid "Parent directory"
 msgstr "上级目录"
+
+msgid "Parity group {group} · parity shard {index}"
+msgstr "冗余组 {group} · 冗余分片 {index}"
+
+msgid "Parity shards passed"
+msgstr "校验通过的冗余分片"
 
 msgctxt "Device report"
 msgid "partial"
@@ -3793,6 +3805,9 @@ msgstr "此存储位置不可用。"
 
 msgid "This Location no longer exists."
 msgstr "此存储位置已不存在。"
+
+msgid "This Media carries data of a Media series that the Library does not record. The Scan covers only its files."
+msgstr "此介质带有资料库中没有记录的介质序列数据。扫描只处理其中的文件。"
 
 msgid "This Media is not registered in the Library."
 msgstr "此介质尚未登记到资料库中。"

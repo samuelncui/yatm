@@ -10,6 +10,8 @@ type Scope struct {
 	// Skipped holds the entries a Media Scan's listing skipped, each with its reason. The comparison
 	// reports each as an unread entry, which makes the result incomplete.
 	Skipped []SkippedEntry
+	// series is a Media Scan's check of a recorded Media series member, nil for any other source.
+	series *seriesCheck
 }
 
 // SkippedEntry is an entry the listing could not read, skipped with what lies below it, or the

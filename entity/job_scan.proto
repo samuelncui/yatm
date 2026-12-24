@@ -126,6 +126,38 @@ message ScanMedia {
     // The name a record the Scan creates takes: the identification's suggested name, else the identity.
     // Empty for a medium that has a record.
     string name = 5;
+    // Its check as a Media series member, updated as the read checks it; absent for any other medium.
+    ScanSeriesResult series = 6;
+}
+
+// What a Media Scan found of a Media series member besides its files: its Media header and the parity
+// shards the Library records on it.
+message ScanSeriesResult {
+    // The medium holds the Media header of a series member, but its record, if any, is outside a series. The
+    // Scan lists only the files of its data area and checks nothing else, so no other field is set.
+    bool unrecorded = 1;
+    // The Media header compared with the Library: MATCH, MISMATCH when it is damaged or states other facts,
+    // MISSING, UNREADABLE, or NOT_CHECKED when the read did not reach it.
+    ScanFinding media_header = 2;
+    // What is wrong with the Media header; empty when nothing is.
+    string media_header_detail = 3;
+    int64 healthy_parity_shard_count = 4;
+    int64 damaged_parity_shard_count = 5;
+    int64 missing_parity_shard_count = 6;
+    int64 unreadable_parity_shard_count = 7;
+    // The parity shards the read did not check, which keep their health.
+    int64 unread_parity_shard_count = 8;
+    // The damaged, missing and unreadable parity shards in Media order, at most k + m - 1.
+    repeated ScanParityShard unhealthy_parity_shards = 9;
+}
+
+message ScanParityShard {
+    int64 group = 1;
+    // The shard's index within its parity group, from 1 to m.
+    uint32 index = 2;
+    // MISMATCH when it is damaged, MISSING or UNREADABLE.
+    ScanFinding finding = 3;
+    string detail = 4;
 }
 
 message CreateScanJobRequest {
@@ -175,11 +207,13 @@ message GetScanJobProgressResponse {
     // Zero while the medium has no Library record.
     int64 media_id = 17;
     string media_identity = 18;
-    // The read stopped or skipped entries it could not read, so it did not reach every file; what it
-    // read was applied. Reported once a Media Scan has applied its result.
+    // The read stopped or skipped entries it could not read, so it did not reach every file or parity
+    // shard; what it read was applied. Reported once a Media Scan has applied its result.
     bool incomplete = 19;
     // The recorded copies the read did not reach, which keep their records.
     int64 unread_count = 20;
+    // The check of a Media series member; absent for any other medium.
+    ScanSeriesResult series = 21;
 }
 
 message ListScanJobEntriesRequest {

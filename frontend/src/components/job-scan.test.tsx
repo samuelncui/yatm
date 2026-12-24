@@ -2,7 +2,20 @@ import type { ReactNode } from "react";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Job, JobKind, JobPhase, JobResultOrder, JobStatus, MediaKind, Progress, ScanChange, ScanEntry, ScanFinding, ScanPreviewOutcome } from "@/entity";
+import {
+  Job,
+  JobKind,
+  JobPhase,
+  JobResultOrder,
+  JobStatus,
+  MediaKind,
+  Progress,
+  ScanChange,
+  ScanEntry,
+  ScanFinding,
+  ScanPreviewOutcome,
+  ScanSeriesResult,
+} from "@/entity";
 const { getProgress, getCreation, listEntries, cancel, deviceList, deviceInspect } = vi.hoisted(() => ({
   getProgress: vi.fn(),
   getCreation: vi.fn(),
@@ -224,6 +237,57 @@ describe("Media Scan", () => {
     expect(notice).toHaveTextContent(/1 copy differs from its record.*Resolve differences…/);
     // A stopped read says once that it did not reach every file.
     expect(notice).not.toHaveTextContent("did not reach");
+  });
+  it("shows the Media header and parity shards of a Media series member, whose copies are never pending", async () => {
+    getProgress.mockReturnValue(
+      call({
+        progress: Progress.create({ totalKnown: true }),
+        mediaKind: MediaKind.VOLUME,
+        mediaId: 5n,
+        changedCount: 2n,
+        removedCount: 1n,
+        series: ScanSeriesResult.create({
+          mediaHeader: ScanFinding.MISMATCH,
+          mediaHeaderDetail: "the series number is 9, not 4",
+          healthyParityShardCount: 1n,
+          damagedParityShardCount: 1n,
+          missingParityShardCount: 1n,
+          unreadParityShardCount: 1n,
+          unhealthyParityShards: [
+            { group: 2n, index: 2, finding: ScanFinding.MISMATCH, detail: "the payload has another SHA-256" },
+            { group: 3n, index: 1, finding: ScanFinding.MISSING, detail: "no such file" },
+          ],
+        }),
+      }),
+    );
+    render(<ScanCard job={Job.create({ id: 42n, kind: JobKind.SCAN, status: JobStatus.COMPLETED, targetName: "Shelf disk" })} />);
+    expect(await screen.findByText("Media header · Likely damage · the series number is 9, not 4")).toBeInTheDocument();
+    expect(screen.getByText("Parity group 2 · parity shard 2 · Likely damage · the payload has another SHA-256")).toBeInTheDocument();
+    expect(screen.getByText("Parity group 3 · parity shard 1 · Missing · no such file")).toBeInTheDocument();
+    expect(screen.getByText("Parity shards passed").parentElement).toHaveTextContent("1 of 4");
+    expect(screen.queryByText(/pending a decision/)).not.toBeInTheDocument();
+  });
+  it("shows a healthy Media series member by its rows alone and names series data without a record", async () => {
+    getProgress.mockReturnValue(
+      call({
+        progress: Progress.create({ totalKnown: true }),
+        mediaKind: MediaKind.TAPE,
+        mediaId: 4n,
+        series: ScanSeriesResult.create({ mediaHeader: ScanFinding.MATCH, healthyParityShardCount: 2n }),
+      }),
+    );
+    const page = render(<ScanCard job={Job.create({ id: 43n, kind: JobKind.SCAN, status: JobStatus.COMPLETED, targetName: "Shelf tape" })} />);
+    expect((await screen.findByText("Media header")).parentElement).toHaveTextContent("Check passed");
+    expect(screen.getByText("Parity shards passed").parentElement).toHaveTextContent("2 of 2");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    page.unmount();
+
+    getProgress.mockReturnValue(
+      call({ progress: Progress.create({ totalKnown: true }), mediaKind: MediaKind.TAPE, mediaId: 4n, series: ScanSeriesResult.create({ unrecorded: true }) }),
+    );
+    render(<ScanCard job={Job.create({ id: 44n, kind: JobKind.SCAN, status: JobStatus.COMPLETED, targetName: "Shelf tape" })} />);
+    expect(await screen.findByText(/carries data of a Media series that the Library does not record/)).toBeInTheDocument();
+    expect(screen.queryByText("Media header")).not.toBeInTheDocument();
   });
   it("says nothing was recorded by a failed Media Scan without incomplete", async () => {
     getProgress.mockReturnValue(call({ progress: Progress.create({ totalKnown: true }), mediaKind: MediaKind.TAPE, mediaIdentity: "ABC001" }));

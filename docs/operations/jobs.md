@@ -79,9 +79,11 @@ ordinary Media without it. The capacity a series is created with should be that 
   all the same.
 
 Losing or deleting a member does not end the series: **Remove from Library** on one member marks it lost,
-and the next Media follows it. Removing every member at once cannot be undone: it also
-deletes the series' scratch files, which the newest members depend on. Keep the scratch directories until
-the series is closed; the newest members are protected only by what is in them.
+and the next Media follows it. If the Media turns up again, run a Media Scan of it: the mark goes away,
+and what the Scan reads well can be used again. Removing every member at once cannot be undone: it also
+deletes the series' scratch files, which the newest members depend on, and a later Media Scan records each
+Media outside any series. Keep the scratch directories until the series is closed; the newest members are
+protected only by what is in them.
 
     yatm-cli media series create --name Yearly --capacity-bytes 1500000000000
     yatm-cli archive write tape format JOB_ID --device /dev/nst0 --barcode ABC123 \
@@ -190,7 +192,7 @@ Installing the helper does not enable generation. In **Settings → Preview**, e
 
 - A Media Scan names a device: `scan media --device <device>` for a Tape or Disc drive, or for a Hard disk by its `/dev/disk/by-id` path. Load the medium first: the Scan reads whatever the device holds when it gets the device, and identifies it by its barcode or filesystem UUID. The CLI never chooses or formats a device.
 - A Tape or Disc is always read completely, which also checks every recorded copy. A Volume reuses valid signature cache entries unless you pass `--force-rehash`; `--signature known-only` reads nothing else.
-- A tar Tape is read once, front to back: listing its files also reads their content, so until the listing ends the Job reports indexing. For a recorded Media it shows the bytes read out of those recorded on the Media, with the speed and the remaining time; a Media that holds more than its record stays at 100% until the listing ends. A Media without a record shows only the files and bytes found so far.
+- A tar Tape, and a member of a Media series, is read once, front to back: listing its files also reads their content, so until the listing ends the Job reports indexing. For a recorded Media it shows the bytes read out of those recorded on the Media, with the speed and the remaining time; a Media that holds more than its record stays at 100% until the listing ends. A Media without a record shows only the files and bytes found so far. A member's parity area is read before the files, without a percentage.
 - When the read ends, the Scan classifies every file as new, unchanged, likely damage, content changed, unreadable, gone or moved, and records the result in the Media's copies itself; it never adds Library files. A file whose content is unchanged counts as unchanged even when its permissions or modification time changed, and its copy records them. A medium without a Library record gets one.
 - On a Tape or Disc, changed copies become damaged and gone copies missing, keeping their records. On a Volume, likely damage (other content behind the same size and modification time) becomes damaged, and other changed or gone copies become pending differences that keep their records. List them with `media positions ID --health pending-changed --health pending-vanished` and resolve them per Media with `media resolve-differences ID --changed take-current|mark-damaged --vanished remove|mark-missing`; a kind you leave out stays pending. A pending copy is neither restored from nor counted toward a Target Media count until you resolve it.
 - A listing skips an entry it cannot read because of an I/O error and goes on; such a Scan completes with an incomplete result. A device error, ten I/O failures in a row or a cancellation stop the read; the Scan still records what it read and then fails with the cause. `scan progress` reports `incomplete` and `unread_count` (0 when no recorded copy was left unread, as on a medium without a record), `scan results` lists each skipped entry, and the one where the read stopped, as Not read with the error as its detail, and the Job log has the cause. The copies it did not reach keep their records. Files it did not read are never added.

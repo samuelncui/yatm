@@ -197,8 +197,16 @@ func (a *scanApply) apply(application *ScanApplication, stored *Position) (scanE
 		return scanEffectRecord, err
 	}
 	// A changed copy whose observation the Library refuses, such as one that is no longer a regular
-	// file, has no content to take later: it is damaged instead of pending.
-	if observed := application.Detail.GetObserved(); observed != nil && validateScanEntry(media, observedEntry(stored.Path, observed)) != nil {
+	// file, has no content to take later: it is damaged instead of pending. A copy in a data object is
+	// damaged or missing instead of pending whatever Media it is on, because nothing inside an object
+	// changes in place, so the difference is no edit of the owner to decide on.
+	packed := stored.StorageMetadata.GetTar().GetObjectPath() != ""
+	observed := application.Detail.GetObserved()
+	switch {
+	case packed && application.Health == entity.PositionHealth_POSITION_HEALTH_PENDING_VANISHED:
+		application.Health = entity.PositionHealth_POSITION_HEALTH_MISSING
+	case packed && application.Health == entity.PositionHealth_POSITION_HEALTH_PENDING_CHANGED,
+		observed != nil && validateScanEntry(media, observedEntry(stored.Path, observed)) != nil:
 		application.Health = entity.PositionHealth_POSITION_HEALTH_DAMAGED
 		checked = &entity.PositionHealthDetail{CheckedAtNs: checked.GetCheckedAtNs(), JobId: checked.GetJobId()}
 	}

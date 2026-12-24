@@ -208,6 +208,7 @@ one's `parity_on_media` and `unhealthy_parity_shard_count`, and the bytes in the
 and marks it lost unless every member of its series is selected, and reports the members it keeps as
 `lost_media_count`. Selecting every member deletes the series' scratch files without asking, which cannot
 be undone: a later Media Scan records each Media outside any series.
+
 `--series ID` on `archive write tape format`, `archive write volume format` and `archive write disc`
 makes the new Media the next member of that open series, which seals the member before it. An `append`
 to a member continues its series and takes no option. `job progress` prints the web form's default as
@@ -285,7 +286,11 @@ The [Jobs guide](jobs.md#close-a-series) explains when the series stops acceptin
   profile in a retained Library export; an LTFS key is optional, and an LTFS Tape (`profile.tape.ltfs`) takes
   `--format ltfs_v1`. The Scan records its result in the Media's copies when its read ends;
   `media resolve-differences ID` resolves the pending differences it leaves on a Volume, with
-  `--changed take-current|mark-damaged` and `--vanished remove|mark-missing`. `scan create` scans
+  `--changed take-current|mark-damaged` and `--vanished remove|mark-missing`. For a
+  [Media series](../architecture/scan.md#series-members) member, `scan progress` also prints `series`: the
+  finding of its Media header, the number of its parity shards by result and the
+  `unhealthy_parity_shards`; `unrecorded` means that the Media carries series data the Library does not
+  record. `scan create` scans
   Locations and Library selections.
   [Load Tape for Restore or Scan](devices.md#load-tape-for-restore-or-scan) describes the checks.
 - `calibration create --device DEVICE` creates and immediately runs a

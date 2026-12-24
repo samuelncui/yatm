@@ -143,6 +143,9 @@ and omits `profile.series`. Media Delete keeps a member and marks it lost unless
 every member of its series, as the [Library](library.md#media-series-records) states, and
 `lost_media_count` counts the members it keeps.
 
+A Media Scan reports its check of a member in
+[`GetScanJobProgressResponse.series`](scan.md#series-members).
+
 The Archive contracts carry a [series write](archive.md#media-series-writes):
 
 | Contract | Content |
@@ -155,6 +158,7 @@ The Archive contracts carry a [series write](archive.md#media-series-writes):
 What depends on the Library or the disks, such as a series that another Job writes or a scratch directory
 that is not configured, fails the attempt and is the Job's error, as for any [Media
 target](jobs.md#media-targets).
+
 ## Browser Endpoint Addresses
 
 `listen` selects the bound service address. `domain` independently selects the browser's

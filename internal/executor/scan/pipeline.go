@@ -160,6 +160,10 @@ func (r *runner) readMediaScope(ctx context.Context, config *Config, scope *Scop
 	if err := r.applyResult(finalCtx, config, stopped); err != nil {
 		return errors.Join(kept, err)
 	}
+	// The parity shards are no copies, so their health is recorded apart from the copies' transaction.
+	if err := scope.series.apply(finalCtx); err != nil {
+		return errors.Join(kept, err)
+	}
 	if kept == nil {
 		return nil
 	}
@@ -171,12 +175,23 @@ func (r *runner) readMediaScope(ctx context.Context, config *Config, scope *Scop
 	return kept
 }
 
-// readMedia lists the Media, reads its content and compares it with the Library record. readErr is
-// the failure that stopped the listing or the content read before the comparison; previewErr is a
-// Preview failure, or a stop while Preview finished, after a complete comparison; err is a
-// comparison failure.
+// readMedia lists the Media, reads its content and compares it with the Library record. The listing of
+// packed files reads their content as it passes over it, and the content read takes what is left. On a
+// recorded Media series member it first checks the Media header and then the parity area, which lie before
+// the files. readErr is the failure that stopped the checks, the listing or the content read before the
+// comparison; previewErr is a Preview failure, or a stop while Preview finished, after a complete
+// comparison; err is a comparison failure.
 func (r *runner) readMedia(ctx context.Context, config *Config, scope *Scope, session mediapkg.ReadSession) (readErr, previewErr, err error) {
 	r.setPhase(entity.JobPhase_JOB_PHASE_INDEXING)
+	scope.series, err = r.openSeries(ctx, config, session)
+	if err == nil && readsContent(config) {
+		err = scope.series.readParityArea(ctx)
+	}
+	if err != nil {
+		// Nothing was listed, so every recorded copy stays unread.
+		scope.Skipped, scope.Unlisted = []SkippedEntry{{Path: ".", Reason: err.Error()}}, true
+		return err, nil, nil
+	}
 	if err := r.startListing(ctx, config); err != nil {
 		return err, nil, nil
 	}
@@ -449,7 +464,6 @@ func chooseMediaRead(config *Config, session mediapkg.ReadSession) func(row *Ent
 		if !cache || policy == entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FORCE_READ {
 			return nil
 		}
-		row.ObservedUnread = policy != entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY
 		if row.ObservedDetail.GetSourcePath() == "" {
 			return nil
 		}

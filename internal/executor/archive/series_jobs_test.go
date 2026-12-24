@@ -703,6 +703,9 @@ func TestSeriesMembersAreReadLikeOtherMedia(t *testing.T) {
 			found, err := l.scans.GetProgress(t.Context(), &entity.GetScanJobProgressRequest{Id: scanned.Job.Id})
 			require.NoError(t, err)
 			require.EqualValues(t, files, found.UnchangedCount)
+			require.EqualValues(t, 1, found.Series.GetHealthyParityShardCount())
+			require.Empty(t, found.Series.GetUnhealthyParityShards())
+			require.Equal(t, entity.ScanFinding_SCAN_FINDING_MATCH, found.Series.GetMediaHeader())
 
 			l.restoreAll(target, first)
 		})
