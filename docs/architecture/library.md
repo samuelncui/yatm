@@ -129,7 +129,7 @@ Library Search and query-based measurement evaluate last-recorded/published Cata
 The [Identical file tools](#identical-file-tools) own connected-component matching, retained results
 and member observation. They are separate from the flat `has:duplicates` search predicate.
 
-[File status facts](../../internal/library/files_read.go) batch-query associations, current/history copy existence and latest-version availability without filesystem or Media reads. The Executor's [original observation](jobs.md#location-observation-and-tracking) supplements visible entries with a live status. Restorable-copy status uses the same known-bad-copy rule as Restore. The Library derives the projected status and the content facts a live query matches from these facts and one observation; transports only project the result.
+[File status facts](../../internal/library/files_read.go) batch-query associations, current/history copy existence and latest-version availability without filesystem or Media reads. A batch asks for the copies of each content once, however many Files and versions have it. The Executor's [original observation](jobs.md#location-observation-and-tracking) supplements visible entries with a live status. Restorable-copy status uses the same known-bad-copy rule as Restore. The Library derives the projected status and the content facts a live query matches from these facts and one observation; transports only project the result.
 
 Observed disappearance within a completely validated Location selection, explicit physical deletion or unregistration can remove recorded originals, never Files, versions, archive bytes or Preview. Mere failed access cannot remove associations. Media deletion removes inventory metadata only. Trash remains logical organization.
 

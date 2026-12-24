@@ -2,11 +2,12 @@ package library
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/samuelncui/yatm/entity"
+	"gorm.io/gorm"
 )
 
 // FileReadFacts is a page-bounded metadata projection, not a saved File state.
@@ -215,6 +216,12 @@ func (l *Library) ListFileQueryRows(ctx context.Context, parent int64, scope ent
 	return l.listFileQuery(ctx, parent, scope, recursive, query, &fileListPage{cursor: cursor, limit: pageLimit})
 }
 
+// factsBatch bounds the Files whose facts are read together.
+const factsBatch = 1000
+
+// copyFacts tells which copies of one content the Media hold.
+type copyFacts struct{ any, healthy, bad bool }
+
 // ReadFileOriginalsAt resolves one live page's optional associations with one query per batch.
 func (l *Library) ReadFileOriginalsAt(ctx context.Context, locationID int64, paths []string) (map[string]*FileLocation, error) {
 	result := make(map[string]*FileLocation, len(paths))
@@ -238,9 +245,10 @@ func (l *Library) ReadFileFacts(ctx context.Context, ids []int64, attributes, st
 	for _, id := range ids {
 		result[id] = &FileReadFacts{}
 	}
-	for batch := range slices.Chunk(ids, batchSize) {
+	tx := l.readDB().WithContext(ctx)
+	for batch := range slices.Chunk(ids, factsBatch) {
 		var originals []*FileLocation
-		if err := l.readDB().WithContext(ctx).Where("file_id IN ?", batch).Find(&originals).Error; err != nil {
+		if err := tx.Where("file_id IN ?", batch).Find(&originals).Error; err != nil {
 			return nil, err
 		}
 		for _, original := range originals {
@@ -250,50 +258,27 @@ func (l *Library) ReadFileFacts(ctx context.Context, ids []int64, attributes, st
 				facts.Size, facts.MtimeNS = &original.Size, &original.MtimeNS
 			}
 		}
-		if attributes {
-			var versions []struct{ FileID, Size, MtimeNS int64 }
-			if err := l.readDB().WithContext(ctx).Table("file_versions v").Select("v.file_id, v.size, v.mtime_ns").
-				Where("v.file_id IN ? AND NOT EXISTS (SELECT 1 FROM file_locations o WHERE o.file_id = v.file_id)", batch).
-				Where("v.id = (SELECT latest.id FROM file_versions latest WHERE latest.file_id = v.file_id ORDER BY (SELECT MAX(archived_at_ns) FROM file_version_archives WHERE version_id = latest.id) DESC NULLS LAST, latest.id DESC LIMIT 1)").Scan(&versions).Error; err != nil {
-				return nil, err
-			}
-			for _, version := range versions {
-				facts := result[version.FileID]
+
+		// The status covers the whole history of a File; the attributes need it only without an original.
+		saved := batch
+		if !status {
+			saved = slices.DeleteFunc(slices.Clone(batch), func(id int64) bool { return !attributes || result[id].Original != nil })
+		}
+		versions, err := versionsLatestFirst(tx, saved)
+		if err != nil {
+			return nil, err
+		}
+		for _, version := range versions {
+			facts := result[version.FileID]
+			if attributes && facts.Size == nil {
 				facts.Size, facts.MtimeNS = &version.Size, &version.MtimeNS
 			}
 		}
 		if !status {
 			continue
 		}
-
-		// Existence queries stop at the first eligible copy instead of calculating display-only counts.
-		// `has_archive` reads the file's own versions first and looks each signature up in positions:
-		// written as one join, SQLite starts from positions through the health index, which matches
-		// nearly every Position and costs seconds per batch. Every other EXISTS is already driven
-		// by an indexed per-file lookup, which is the shape to preserve here.
-		var rows []struct {
-			FileID                                                             int64
-			HasVersions, HasCopies, HasArchive, HasBadCopies                   bool
-			CurrentCopies, CurrentArchive, CurrentBadCopies, LatestUnavailable bool
-		}
-		if err := l.readDB().WithContext(ctx).Table("files").Select(`files.id AS file_id,
-			EXISTS (SELECT 1 FROM file_versions v WHERE v.file_id = files.id) AS has_versions,
-			EXISTS (SELECT 1 FROM file_versions v JOIN positions p ON p.signature = v.signature WHERE v.file_id = files.id AND p.is_dir = @directory) AS has_copies,
-			EXISTS (SELECT 1 FROM file_versions v WHERE v.file_id = files.id AND EXISTS (SELECT 1 FROM positions p WHERE p.signature = v.signature AND p.is_dir = @directory AND p.health_status = @healthy)) AS has_archive,
-			EXISTS (SELECT 1 FROM file_versions v JOIN positions p ON p.signature = v.signature WHERE v.file_id = files.id AND p.is_dir = @directory AND p.health_status <> @healthy) AS has_bad_copies,
-			EXISTS (SELECT 1 FROM positions p WHERE p.signature = file_locations.signature AND p.is_dir = @directory) AS current_copies,
-			EXISTS (SELECT 1 FROM positions p WHERE p.signature = file_locations.signature AND p.is_dir = @directory AND p.health_status = @healthy) AS current_archive,
-			EXISTS (SELECT 1 FROM positions p WHERE p.signature = file_locations.signature AND p.is_dir = @directory AND p.health_status <> @healthy) AS current_bad_copies,
-			EXISTS (SELECT 1 FROM file_versions v WHERE v.id = (SELECT latest.id FROM file_versions latest WHERE latest.file_id = files.id ORDER BY (SELECT MAX(archived_at_ns) FROM file_version_archives WHERE version_id = latest.id) DESC NULLS LAST,latest.id DESC LIMIT 1)
-			AND NOT EXISTS (SELECT 1 FROM positions p WHERE p.signature = v.signature AND p.is_dir = @directory AND p.health_status = @healthy)) AS latest_unavailable`,
-			sql.Named("directory", false), sql.Named("healthy", entity.PositionHealth_POSITION_HEALTH_HEALTHY)).
-			Joins("LEFT JOIN file_locations ON file_locations.file_id = files.id").Where("files.id IN ?", batch).Scan(&rows).Error; err != nil {
+		if err := l.readStatusFacts(tx, result, originals, versions); err != nil {
 			return nil, err
-		}
-		for _, row := range rows {
-			facts := result[row.FileID]
-			facts.HasVersions, facts.HasCopies, facts.HasArchive, facts.HasBadCopies = row.HasVersions, row.HasCopies, row.HasArchive, row.HasBadCopies
-			facts.CurrentCopies, facts.CurrentArchive, facts.CurrentBadCopies, facts.LatestUnavailable = row.CurrentCopies, row.CurrentArchive, row.CurrentBadCopies, row.LatestUnavailable
 		}
 		tracking, err := l.ReadFileTrackingKeys(ctx, batch)
 		if err != nil {
@@ -304,6 +289,52 @@ func (l *Library) ReadFileFacts(ctx context.Context, ids []int64, attributes, st
 		}
 	}
 	return result, nil
+}
+
+// readStatusFacts looks each content of the originals and versions up once and tells which copies of it exist.
+// The versions of a File come from the most recently saved one.
+func (l *Library) readStatusFacts(tx *gorm.DB, facts map[int64]*FileReadFacts, originals []*FileLocation, versions []*FileVersion) error {
+	copies := make(map[string]copyFacts, len(originals)+len(versions))
+	for _, original := range originals {
+		copies[string(original.Signature)] = copyFacts{}
+	}
+	for _, version := range versions {
+		copies[string(version.Signature)] = copyFacts{}
+	}
+	delete(copies, "")
+	for signatures := range slices.Chunk(slices.Collect(maps.Keys(copies)), factsBatch) {
+		var held []struct {
+			Signature    []byte
+			HealthStatus entity.PositionHealth
+		}
+		values := make([][]byte, 0, len(signatures))
+		for _, signature := range signatures {
+			values = append(values, []byte(signature))
+		}
+		if err := tx.Model(ModelPosition).Distinct("signature", "health_status").
+			Where("signature IN ? AND is_dir = ?", values, false).Scan(&held).Error; err != nil {
+			return fmt.Errorf("read the copies of Files failed, %w", err)
+		}
+		for _, row := range held {
+			found := copies[string(row.Signature)]
+			healthy := row.HealthStatus == entity.PositionHealth_POSITION_HEALTH_HEALTHY
+			copies[string(row.Signature)] = copyFacts{any: true, healthy: found.healthy || healthy, bad: found.bad || !healthy}
+		}
+	}
+
+	for _, original := range originals {
+		current, file := copies[string(original.Signature)], facts[original.FileID]
+		file.CurrentCopies, file.CurrentArchive, file.CurrentBadCopies = current.any, current.healthy, current.bad
+	}
+	for _, version := range versions {
+		content, file := copies[string(version.Signature)], facts[version.FileID]
+		if !file.HasVersions {
+			file.LatestUnavailable = !content.healthy
+		}
+		file.HasVersions, file.HasCopies = true, file.HasCopies || content.any
+		file.HasArchive, file.HasBadCopies = file.HasArchive || content.healthy, file.HasBadCopies || content.bad
+	}
+	return nil
 }
 
 // ReadFileAncestors returns navigation metadata without loading any content projection.

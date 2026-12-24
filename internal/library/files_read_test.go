@@ -45,7 +45,7 @@ func TestFileReadProjectionCosts(t *testing.T) {
 		require.NotContains(t, trace.queries[0], excluded)
 	}
 
-	// Attributes load two batched projections, never copy statistics or tracking evidence.
+	// Attributes load the originals, and here no version, never copy statistics or tracking evidence.
 	ids := make([]int64, 0, len(page.Files))
 	for _, file := range page.Files {
 		ids = append(ids, file.ID)
@@ -53,17 +53,19 @@ func TestFileReadProjectionCosts(t *testing.T) {
 	trace.queries = nil
 	facts, err := lib.ReadFileFacts(ctx, ids, true, false)
 	require.NoError(t, err)
-	require.Len(t, trace.queries, 2)
+	require.Len(t, trace.queries, 1)
 	require.Equal(t, int64(59), *facts[ids[59]].Size)
 	require.NotContains(t, strings.Join(trace.queries, "\n"), "positions")
 	require.NotContains(t, strings.Join(trace.queries, "\n"), "file_tracking_keys")
 
-	// Status is bounded by batch count and uses EXISTS rather than hidden exact counts.
+	// Status takes one statement each for originals, versions, copies and tracking, however many Files a batch has.
+	// It asks for a content that several Files share once, and never for exact counts.
 	trace.queries = nil
 	_, err = lib.ReadFileFacts(ctx, ids, false, true)
 	require.NoError(t, err)
-	require.Len(t, trace.queries, 3)
-	require.Contains(t, strings.Join(trace.queries, "\n"), "EXISTS")
+	require.Len(t, trace.queries, 4)
+	require.Contains(t, trace.queries[2], "positions")
+	require.Regexp(t, `signature IN \([^,]*\)`, trace.queries[2])
 	require.NotContains(t, strings.ToUpper(strings.Join(trace.queries, "\n")), "COUNT(")
 
 	// Duplicate candidates use the same persisted row shape without loading presentation facts.
