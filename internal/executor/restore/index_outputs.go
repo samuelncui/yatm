@@ -8,29 +8,27 @@ import (
 	"gorm.io/gorm"
 )
 
+// freezeFileSelections chooses the version of each logical File that reconnects it, the one archived last,
+// before any output is published. Every version is written as reconnecting, so only a File selected with
+// several versions has rows to change.
 func freezeFileSelections(tx *gorm.DB) error {
-	// Choose one reconnecting version per logical File before any output is published.
-	var after int64
-	for {
-		var ids []int64
-		if err := tx.Model(&File{}).Where("file_id > ?", after).Distinct("file_id").Order("file_id").Limit(batchSize).Pluck("file_id", &ids).Error; err != nil {
+	var repeated []int64
+	if err := tx.Model(&File{}).Group("file_id").Having("COUNT(*) > 1").Pluck("file_id", &repeated).Error; err != nil {
+		return err
+	}
+	for _, id := range repeated {
+		var versions []File
+		if err := tx.Where("file_id = ?", id).Order("last_archived_at_ns DESC, item_id DESC").Find(&versions).Error; err != nil {
 			return err
 		}
-		if len(ids) == 0 {
-			return nil
-		}
-		for _, id := range ids {
-			var latest File
-			if err := tx.Where("file_id = ?", id).Order("last_archived_at_ns DESC, item_id DESC").First(&latest).Error; err != nil {
-				return err
-			}
-			latest.Selected.Reconnect = true
-			if err := tx.Model(&File{}).Where("item_id = ?", latest.ItemID).Update("selected", latest.Selected).Error; err != nil {
+		for _, older := range versions[1:] {
+			older.Selected.Reconnect = false
+			if err := tx.Model(&File{}).Where("item_id = ?", older.ItemID).Update("selected", older.Selected).Error; err != nil {
 				return err
 			}
 		}
-		after = ids[len(ids)-1]
 	}
+	return nil
 }
 
 func (a *jobRestoreRunner) prepareOutputs(ctx context.Context) error {
@@ -38,7 +36,7 @@ func (a *jobRestoreRunner) prepareOutputs(ctx context.Context) error {
 	// Assign each unclaimed version a logical output path; the filesystem decides other collisions
 	// when the output is created. A claimed path belongs to its item and is never chosen again.
 	var after int64
-	numbers := make(map[string]int)
+	names := &outputNames{numbers: make(map[string]int)}
 	for {
 		var files []File
 		if err := a.db.WithContext(ctx).Where("item_id > ? AND result_completed = ? AND output_read_media_id = 0", after, false).
@@ -52,9 +50,16 @@ func (a *jobRestoreRunner) prepareOutputs(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		desired := make([]string, 0, len(files))
+		for _, file := range files {
+			desired = append(desired, file.Selected.GetDesiredPath())
+		}
+		if names.original, err = a.readOriginals(ctx, desired); err != nil {
+			return err
+		}
 		for _, file := range files {
 			after = file.ItemID
-			target, err := a.chooseOutput(ctx, file.ItemID, file.Selected.GetDesiredPath(), numbers, nil)
+			target, err := a.chooseOutput(ctx, file.ItemID, file.Selected.GetDesiredPath(), names, nil)
 			if err != nil {
 				return err
 			}

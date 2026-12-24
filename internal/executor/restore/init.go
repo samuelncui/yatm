@@ -3,6 +3,7 @@ package restore
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/samuelncui/yatm/entity"
@@ -52,7 +53,38 @@ func (a *jobRestoreRunner) buildManifest(ctx context.Context, spec *entity.Resto
 		return err
 	}
 	var totalFiles, totalBytes int64
-	frozenMedia := make(map[int64]bool)
+	frozen, page := make(map[int64]bool), make([]*File, 0, batchSize)
+	addPage := func() error {
+		if len(page) == 0 {
+			return nil
+		}
+		if err := db.CreateInBatches(page, batchSize).Error; err != nil {
+			return err
+		}
+
+		// Usable copies come first; copies known to be damaged follow when the Job allows them.
+		found, err := a.addCopies(ctx, db, frozen, page, false)
+		if err != nil {
+			return err
+		}
+		if spec.AllowDamagedCopies {
+			damaged, err := a.addCopies(ctx, db, frozen, page, true)
+			if err != nil {
+				return err
+			}
+			maps.Copy(found, damaged)
+		}
+		for _, file := range page {
+			// A version without any known copy cannot become an executable restore item.
+			if !found[file.ItemID] {
+				return fmt.Errorf("FileVersion %d has no archived copy", file.ItemID)
+			}
+			totalFiles, totalBytes = totalFiles+1, totalBytes+file.Size
+		}
+		progress.SetGlobalTotal(totalBytes, totalFiles)
+		page = page[:0]
+		return nil
+	}
 	appendVersion := func(item *library.RestoreSelectionItem) error {
 		// A File never saved has nothing to restore and is left out with a notice. Missing policy
 		// matches require explicit omission; unavailable physical copies never do.
@@ -80,83 +112,20 @@ func (a *jobRestoreRunner) buildManifest(ctx context.Context, spec *entity.Resto
 		}
 		file := item.File
 		selected := &entity.RestoreSelected{FileVersionId: id, ParentId: file.ParentID, Name: file.Name, DesiredPath: target,
-			Signature: version.Signature, Mode: version.Mode, MtimeNs: version.MtimeNS}
-		if err := db.Create(&File{ItemID: id, FileID: version.FileID, Size: version.Size, LastArchivedAtNS: version.LastArchivedAtNS,
-			Selected: selected, OutputStage: entity.RestoreOutputStage_RESTORE_OUTPUT_STAGE_PENDING}).Error; err != nil {
-			return err
+			Signature: version.Signature, Mode: version.Mode, MtimeNs: version.MtimeNS, Reconnect: true}
+		page = append(page, &File{ItemID: id, FileID: version.FileID, Size: version.Size, LastArchivedAtNS: version.LastArchivedAtNS,
+			Selected: selected, OutputStage: entity.RestoreOutputStage_RESTORE_OUTPUT_STAGE_PENDING})
+		if len(page) < batchSize {
+			return nil
 		}
-
-		// Page independent physical candidates without changing version ownership.
-		var found bool
-		passes := 1
-		if spec.AllowDamagedCopies {
-			passes = 2
-		}
-		for pass := 0; pass < passes; pass++ {
-			var after int64
-			for {
-				positions, more, err := a.exe.Lib().ListContentCopies(ctx, version.Signature, after, batchSize)
-				if err != nil {
-					return err
-				}
-				copies := make([]*Copy, 0, len(positions))
-				for _, position := range positions {
-					// Eligible copies come first; requested damaged copies follow in the second pass.
-					if (pass == 0) != library.PositionRestoreEligible(position.HealthStatus) {
-						continue
-					}
-					if !slices.Contains(library.RestoreCandidateHealth(spec.AllowDamagedCopies), position.HealthStatus) {
-						continue
-					}
-					if !frozenMedia[position.MediaID] {
-						media, err := a.exe.Lib().GetMedia(ctx, position.MediaID)
-						if err != nil {
-							return err
-						}
-						if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&Media{
-							ID: media.ID, Identity: media.Identity, Profile: proto.Clone(media.Profile).(*entity.MediaProfile),
-						}).Error; err != nil {
-							return err
-						}
-						frozenMedia[position.MediaID] = true
-					}
-					var metadata *entity.StorageMetadata
-					if position.StorageMetadata != nil {
-						metadata = proto.Clone(position.StorageMetadata).(*entity.StorageMetadata)
-					}
-					copies = append(copies, &Copy{
-						ItemID: id, Status: entity.CopyStatus_COPY_STATUS_PENDING, MediaID: position.MediaID,
-						PlacementOrder: position.StorageOrder(), PlacementPath: position.Path,
-						PlacementDetail: &entity.RestoreCopyPlacement{PositionId: position.ID, StorageMetadata: metadata,
-							StoredSize: position.StoredSize}})
-				}
-				if len(copies) > 0 {
-					found = true
-					if err := db.Clauses(clause.OnConflict{
-						Columns: []clause.Column{{Name: "item_id"}, {Name: "media_id"}}, DoNothing: true,
-					}).Create(&copies).Error; err != nil {
-						return err
-					}
-				}
-				if !more {
-					break
-				}
-				after = positions[len(positions)-1].ID
-			}
-		}
-
-		// A version without any known copy cannot become an executable restore item.
-		if !found {
-			return fmt.Errorf("FileVersion %d has no archived copy", id)
-		}
-		totalFiles++
-		totalBytes += version.Size
-		progress.SetGlobalTotal(totalBytes, totalFiles)
-		return nil
+		return addPage()
 	}
 
 	// Resolve choices through the same paged policy walker used by the waitlist estimate.
 	if err := a.exe.Lib().WalkRestoreSelections(ctx, spec.Selections, spec.FileVersionIds, spec.VersionPolicy, appendVersion); err != nil {
+		return err
+	}
+	if err := addPage(); err != nil {
 		return err
 	}
 	if totalFiles == 0 {
@@ -166,6 +135,67 @@ func (a *jobRestoreRunner) buildManifest(ctx context.Context, spec *entity.Resto
 		return err
 	}
 	return db.Model(&Config{}).Where("id = ?", 1).Update("manifest_frozen", true).Error
+}
+
+// addCopies adds the copies of the versions of files that Restore reads, or with damaged the copies known to be
+// damaged that it may read when the Job allows them, and returns the items it found any for.
+// frozen holds the Media whose facts the manifest already has.
+func (a *jobRestoreRunner) addCopies(ctx context.Context, db *gorm.DB, frozen map[int64]bool, files []*File, damaged bool) (map[int64]bool, error) {
+	signatures, items := make([][]byte, 0, len(files)), make(map[string][]int64, len(files))
+	for _, file := range files {
+		signature := file.Selected.GetSignature()
+		if len(items[string(signature)]) == 0 {
+			signatures = append(signatures, signature)
+		}
+		items[string(signature)] = append(items[string(signature)], file.ItemID)
+	}
+
+	// A usable copy is healthy; the others that the Job may allow come in a pass of their own.
+	health := library.RestoreCandidateHealth(damaged)
+	if damaged {
+		health = slices.DeleteFunc(health, library.PositionRestoreEligible)
+	}
+	positions, err := a.exe.Lib().ReadCopyOnEachMedia(ctx, signatures, health)
+	if err != nil {
+		return nil, err
+	}
+
+	// Physical candidates are independent of who owns the version.
+	found, copies := make(map[int64]bool, len(files)), make([]*Copy, 0, len(positions))
+	for _, position := range positions {
+		if !frozen[position.MediaID] {
+			media, err := a.exe.Lib().GetMedia(ctx, position.MediaID)
+			if err != nil {
+				return nil, err
+			}
+			if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&Media{
+				ID: media.ID, Identity: media.Identity, Profile: proto.Clone(media.Profile).(*entity.MediaProfile),
+			}).Error; err != nil {
+				return nil, err
+			}
+			frozen[position.MediaID] = true
+		}
+		for _, itemID := range items[string(position.Signature)] {
+			found[itemID] = true
+			copies = append(copies, newCopy(itemID, position))
+		}
+	}
+	return found, db.Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "item_id"}, {Name: "media_id"}}, DoNothing: true,
+	}).CreateInBatches(copies, batchSize).Error
+}
+
+// newCopy is a copy on Media as a candidate for an item.
+func newCopy(itemID int64, position *library.Position) *Copy {
+	var metadata *entity.StorageMetadata
+	if position.StorageMetadata != nil {
+		metadata = proto.Clone(position.StorageMetadata).(*entity.StorageMetadata)
+	}
+	return &Copy{
+		ItemID: itemID, Status: entity.CopyStatus_COPY_STATUS_PENDING, MediaID: position.MediaID,
+		PlacementOrder: position.StorageOrder(), PlacementPath: position.Path,
+		PlacementDetail: &entity.RestoreCopyPlacement{PositionId: position.ID, StorageMetadata: metadata,
+			StoredSize: position.StoredSize}}
 }
 
 func (a *jobRestoreRunner) resetManifest(ctx context.Context, db *gorm.DB) error {

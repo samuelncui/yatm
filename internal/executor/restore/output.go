@@ -15,8 +15,37 @@ import (
 	"github.com/samuelncui/yatm/internal/executor"
 )
 
+// outputNames is what choosing outputs for many items learns, so that it does not ask again for each of them.
+type outputNames struct {
+	// numbers is where the numbering of each desired path reached, so that items sharing a path do not probe
+	// the names already given out; an unnumbered path has no entry.
+	numbers map[string]int
+	// original tells of the desired paths of one page of items whether a Library original owns them.
+	original map[string]bool
+}
+
+// readOriginals tells of each output path of a page of items whether a Library original owns it.
+func (a *jobRestoreRunner) readOriginals(ctx context.Context, outputs []string) (map[string]bool, error) {
+	owned := make(map[string]bool, len(outputs))
+	if a.destination.GetLocationId() == 0 {
+		return owned, nil
+	}
+	paths := make([]string, 0, len(outputs))
+	for _, output := range outputs {
+		paths = append(paths, path.Join(a.destination.Path, output))
+	}
+	originals, err := a.exe.Lib().ReadFileOriginalsAt(ctx, a.destination.LocationId, paths)
+	if err != nil {
+		return nil, err
+	}
+	for index, output := range outputs {
+		owned[output] = originals[paths[index]] != nil
+	}
+	return owned, nil
+}
+
 // outputTaken reports whether another selected version or a Library original owns the output path.
-func (a *jobRestoreRunner) outputTaken(ctx context.Context, itemID int64, candidate string) (bool, error) {
+func (a *jobRestoreRunner) outputTaken(ctx context.Context, itemID int64, candidate string, names *outputNames) (bool, error) {
 	// Only nonempty paths reserve outputs; pending empty rows must not enter this lookup.
 	// Match the existing partial index predicate so each candidate avoids a manifest-wide scan.
 	var count int64
@@ -32,6 +61,11 @@ func (a *jobRestoreRunner) outputTaken(ctx context.Context, itemID int64, candid
 	if a.destination.GetLocationId() == 0 {
 		return false, nil
 	}
+	if names != nil {
+		if owned, known := names.original[candidate]; known {
+			return owned, nil
+		}
+	}
 	owner, err := a.exe.Lib().GetFileLocationAtPath(
 		ctx, a.destination.LocationId, path.Join(a.destination.Path, candidate),
 	)
@@ -40,20 +74,21 @@ func (a *jobRestoreRunner) outputTaken(ctx context.Context, itemID int64, candid
 
 // chooseOutput returns the first numbered name of desired that no other selected version or Library
 // original owns and that accept admits; a nil accept admits the first such name. A caller that
-// chooses for many items at once passes numbers, which remembers where each desired path's numbering
-// reached so that items sharing a path do not probe the names already given out; an unnumbered
-// path has no entry.
+// chooses for many items passes names.
 func (a *jobRestoreRunner) chooseOutput(
-	ctx context.Context, itemID int64, desired string, numbers map[string]int, accept func(string) (bool, error),
+	ctx context.Context, itemID int64, desired string, names *outputNames, accept func(string) (bool, error),
 ) (string, error) {
-	directory := path.Dir(desired)
-	name, number, err := entity.ResolveNameFrom(path.Base(desired), numbers[desired], func(name string) (bool, error) {
+	directory, first := path.Dir(desired), 0
+	if names != nil {
+		first = names.numbers[desired]
+	}
+	name, number, err := entity.ResolveNameFrom(path.Base(desired), first, func(name string) (bool, error) {
 		// Choose the next deterministic candidate without continuing a canceled operation.
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
 		candidate := path.Join(directory, name)
-		if taken, err := a.outputTaken(ctx, itemID, candidate); taken || err != nil {
+		if taken, err := a.outputTaken(ctx, itemID, candidate, names); taken || err != nil {
 			return taken, err
 		}
 		if accept == nil {
@@ -65,8 +100,8 @@ func (a *jobRestoreRunner) chooseOutput(
 	if err != nil {
 		return "", err
 	}
-	if numbers != nil && number > 0 {
-		numbers[desired] = number
+	if names != nil && number > 0 {
+		names.numbers[desired] = number
 	}
 	return path.Join(directory, name), nil
 }
@@ -87,21 +122,15 @@ func (a *jobRestoreRunner) claimOutput(ctx context.Context, outputs *executor.Re
 		return nil
 	}
 
-	// The path assigned at preparation stays the item's output while it is still free.
-	if output.Path != "" {
-		taken, err := a.outputTaken(ctx, copy.ItemID, output.Path)
+	// The path assigned at preparation, which no other item has, stays the item's output while it is still free.
+	if output.Path != "" && !copy.originalAtTarget {
+		created, err := createOutput(outputs, output.Path)
 		if err != nil {
 			return err
 		}
-		if !taken {
-			created, err := createOutput(outputs, output.Path)
-			if err != nil {
-				return err
-			}
-			if created {
-				copy.TargetPath = output.Path
-				return nil
-			}
+		if created {
+			copy.TargetPath = output.Path
+			return nil
 		}
 	}
 	target, err := a.chooseOutput(ctx, copy.ItemID, output.Selected.GetDesiredPath(), nil, func(candidate string) (bool, error) {

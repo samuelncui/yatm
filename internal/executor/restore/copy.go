@@ -53,6 +53,8 @@ type copyCandidate struct {
 	Mode          uint32
 	MtimeNS       int64 `json:"mtime_ns,string"`
 	TargetPath    string
+	// originalAtTarget tells whether a Library original owned TargetPath when the candidate was taken.
+	originalAtTarget bool
 	// file is the selected File's row as the candidate's page read it.
 	file *File
 }

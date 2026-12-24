@@ -40,6 +40,23 @@ func (l *Library) ListContentCopies(ctx context.Context, signature []byte, after
 	return values, more, nil
 }
 
+// ReadCopyOnEachMedia returns, for each of the contents, the first recorded copy with one of the health states on
+// every Media that holds one, in ID order.
+func (l *Library) ReadCopyOnEachMedia(ctx context.Context, signatures [][]byte, health []entity.PositionHealth) ([]*Position, error) {
+	db := l.readDB().WithContext(ctx)
+	var copies []*Position
+	for chunk := range slices.Chunk(signatures, batchSize) {
+		first := db.Model(ModelPosition).Select("MIN(id)").
+			Where("signature IN ? AND is_dir = ? AND health_status IN ?", chunk, false, health).Group("signature, media_id")
+		var page []*Position
+		if err := db.Where("id IN (?)", first).Order("id").Find(&page).Error; err != nil {
+			return nil, fmt.Errorf("read the copies of contents failed, %w", err)
+		}
+		copies = append(copies, page...)
+	}
+	return copies, nil
+}
+
 func (l *Library) ListContentDuplicates(ctx context.Context, signature []byte, after int64, limit int) ([]*File, bool, error) {
 	if len(signature) == 0 || after < 0 || limit <= 0 || limit > 1000 {
 		return nil, false, fmt.Errorf("%w of duplicate content", ErrInvalidPage)

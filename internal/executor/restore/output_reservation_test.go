@@ -70,11 +70,11 @@ func TestChooseOutputUsesPathIndexAndPreservesCollisions(t *testing.T) {
 	}
 
 	// A shared numbering record keeps only the paths whose numbering moved past the plain name.
-	numbers := make(map[string]int)
+	names := &outputNames{numbers: make(map[string]int)}
 	for index, desired := range []string{"available.txt", "collision.txt"} {
-		_, err := runner.chooseOutput(ctx, pending[index].ItemID, desired, numbers, nil)
+		_, err := runner.chooseOutput(ctx, pending[index].ItemID, desired, names, nil)
 		require.NoError(t, err)
 	}
-	require.Equal(t, map[string]int{"collision.txt": 1}, numbers)
+	require.Equal(t, map[string]int{"collision.txt": 1}, names.numbers)
 	require.Error(t, entity.ValidateRelativePath(""), "manifest admission rejects an empty desired path")
 }

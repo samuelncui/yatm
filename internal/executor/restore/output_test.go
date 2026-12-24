@@ -208,6 +208,25 @@ func TestRestoreOutputCreationResolvesConflictsAtWriteTime(t *testing.T) {
 	require.Equal(t, restored, output.Path)
 }
 
+func TestRestoreOutputLeavesAPathThatAnOriginalTookMeanwhile(t *testing.T) {
+	// The Library learns of an original at the prepared path before the Media is loaded, and its file is gone again.
+	ctx := context.Background()
+	exe, lib, db := setupTestExecutorWithLibraryDB(t)
+	media, file := createMediaFile(t, lib, newTapeMedia("LATER"), ".", "name.txt", []byte("saved"), nil)
+	job := createRestoreJob(t, exe, file.ID)
+	waitIndexed(t, exe, job.ID)
+	value, err := exe.GetJobRunner(ctx, job.ID)
+	require.NoError(t, err)
+	runner := value.(*jobRestoreRunner)
+	other := &library.File{Name: "other.txt"}
+	require.NoError(t, lib.SaveFile(ctx, other))
+	require.NoError(t, db.Create(&library.FileLocation{FileID: other.ID, LocationID: 1, Path: "Unforged/LATER/name.txt", Mode: 0o644}).Error)
+
+	_, items := claimTestOutputs(t, runner, media.ID)
+	require.Len(t, items, 1)
+	require.Equal(t, []string{runner.restoreTarget("Unforged/LATER/name.1.txt")}, items[0].Targets())
+}
+
 func TestRestoreOutputCreationReusesDirectoriesAndRejectsKindConflicts(t *testing.T) {
 	for _, fixture := range []struct {
 		name     string

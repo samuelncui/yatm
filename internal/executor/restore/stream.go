@@ -171,14 +171,32 @@ func (s *copyItems) resolvePage(ctx context.Context) ([]transfer.Item, error) {
 	return items, nil
 }
 
-// takeCandidates returns the candidates left behind an unresolved copy before any later page.
+// takeCandidates returns the candidates left behind an unresolved copy before any later page, whose outputs it
+// looks up in the Library.
 func (s *copyItems) takeCandidates(ctx context.Context, limit int) ([]*copyCandidate, error) {
-	if len(s.carry) == 0 {
-		return s.nextCandidates(ctx, limit)
+	if len(s.carry) != 0 {
+		n := min(limit, len(s.carry))
+		page := s.carry[:n]
+		s.carry = s.carry[n:]
+		return page, nil
 	}
-	n := min(limit, len(s.carry))
-	page := s.carry[:n]
-	s.carry = s.carry[n:]
+	page, err := s.nextCandidates(ctx, limit)
+	if err != nil {
+		return nil, err
+	}
+	targets := make([]string, 0, len(page))
+	for _, candidate := range page {
+		if candidate.TargetPath != "" {
+			targets = append(targets, candidate.TargetPath)
+		}
+	}
+	owned, err := s.runner.readOriginals(ctx, targets)
+	if err != nil {
+		return nil, err
+	}
+	for _, candidate := range page {
+		candidate.originalAtTarget = owned[candidate.TargetPath]
+	}
 	return page, nil
 }
 

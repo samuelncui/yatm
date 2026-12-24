@@ -3,6 +3,7 @@ package restore
 import (
 	"context"
 	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -63,6 +64,63 @@ func TestRestoreReservesIndependentPathsForMultipleVersions(t *testing.T) {
 	var retried []File
 	require.NoError(t, runner.db.Order("item_id").Find(&retried).Error)
 	require.Equal(t, outputs, retried)
+}
+
+func TestRestoreTakesTheFirstUsableCopyOfEachMedia(t *testing.T) {
+	// More Files than a page share one content, which one Media holds more often than a query returns rows, its first
+	// copy damaged. Another Media holds one damaged copy.
+	ctx := context.Background()
+	const files = 1100
+	for _, allowDamaged := range []bool{false, true} {
+		t.Run(fmt.Sprintf("allow damaged=%t", allowDamaged), func(t *testing.T) {
+			exe, lib, db := setupTestExecutorWithLibraryDB(t)
+			hash := sha256.Sum256([]byte("repeated"))
+			commit := func(identity string, count int) *library.Media {
+				media, err := lib.CommitMedia(ctx, newTapeMedia(identity), func(_ context.Context, yield func(*library.MediaFile) error) error {
+					for index := range count {
+						if err := yield(&library.MediaFile{Path: fmt.Sprintf("%04d.txt", index), Size: 8, Hash: hash[:], Mode: 0o644,
+							ModTime: time.Unix(1, 0), WriteTime: time.Unix(2, 0)}); err != nil {
+							return err
+						}
+					}
+					return nil
+				})
+				require.NoError(t, err)
+				return media
+			}
+			many, one := commit("MANY", files), commit("ONE", 1)
+			_, err := lib.ImportArchivePositionSelection(ctx, nil, &many.ID)
+			require.NoError(t, err)
+			damaged := func(media *library.Media) {
+				require.NoError(t, db.Model(&library.Position{}).Where("media_id = ? AND path = ?", media.ID, "0000.txt").
+					Update("health_status", entity.PositionHealth_POSITION_HEALTH_DAMAGED).Error)
+			}
+			damaged(many)
+			damaged(one)
+			folder, err := lib.GetByPath(ctx, library.Root.ID, "Unforged/MANY")
+			require.NoError(t, err)
+			job, err := Create(ctx, exe, 0, &entity.RestoreJobSpec{AllowDamagedCopies: allowDamaged, Destination: &entity.RestoreDestination{LocationId: 1},
+				Selections: []*entity.FileSelection{{Target: &entity.FileSelection_Library{Library: &entity.LibrarySelection{FileId: folder.ID}}}}})
+			require.NoError(t, err)
+			waitIndexed(t, exe, job.ID)
+			value, err := exe.GetJobRunner(ctx, job.ID)
+			require.NoError(t, err)
+
+			var copies []Copy
+			require.NoError(t, value.(*jobRestoreRunner).db.Order("item_id, media_id").Find(&copies).Error)
+			want := []Copy{{MediaID: many.ID, PlacementPath: "0001.txt"}}
+			if allowDamaged {
+				want = append(want, Copy{MediaID: one.ID, PlacementPath: "0000.txt"})
+			}
+			require.Len(t, copies, files*len(want))
+			for index, copy := range copies {
+				expected := want[index%len(want)]
+				require.Equal(t, copies[index-index%len(want)].ItemID, copy.ItemID)
+				require.Equal(t, expected.MediaID, copy.MediaID)
+				require.Equal(t, expected.PlacementPath, copy.PlacementPath)
+			}
+		})
+	}
 }
 
 func TestRestoreCompletionIsPerItemNotFile(t *testing.T) {
