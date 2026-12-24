@@ -812,6 +812,21 @@ it("saves a Disc device's read-back setting, which starts on", async () => {
   expect(inspectDevice).not.toHaveBeenCalled();
 });
 
+it("refuses a tar record size above 4 MiB", async () => {
+  renderPage(<DeviceSettingsBrowser />);
+  await screen.findByText(/Tar settings are inactive for LTFS/);
+  await userEvent.click(screen.getByRole("button", { name: /Advanced/ }));
+  const size = screen.getByRole("spinbutton", { name: "Record size (bytes)" });
+  fireEvent.change(size, { target: { value: "4194816" } });
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(update).not.toHaveBeenCalled();
+  expect(screen.getByText("Record size must be a multiple of 512 bytes between 512 and 4194304 (4 MiB).")).toBeVisible();
+  fireEvent.change(size, { target: { value: "4194304" } });
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(update).toHaveBeenCalledOnce());
+  expect(update.mock.calls[0][0].value.value.device.devices[0].options.tape.tarFormat.recordBytes).toBe(4194304);
+});
+
 it("shows the built-in Compression values, saves only the fields changed and resets each to built-in", async () => {
   const stored = value();
   if (stored.value.oneofKind === "device") {
@@ -820,6 +835,7 @@ it("shows the built-in Compression values, saves only the fields changed and res
       algorithm: "zstd",
       level: CompressionLevel.DEFAULT,
       workers: 8,
+      frameSizeMib: 16,
     };
   }
   get.mockReturnValue({ response: Promise.resolve({ value: stored }) });
@@ -831,9 +847,11 @@ it("shows the built-in Compression values, saves only the fields changed and res
   expect(screen.getByRole("combobox", { name: "Algorithm" })).toHaveTextContent("Zstandard");
   expect(screen.getByRole("combobox", { name: "Level" })).toHaveTextContent("Default");
   expect(screen.getByRole("spinbutton", { name: "Workers" })).toHaveAttribute("placeholder", "8");
+  expect(screen.getByRole("spinbutton", { name: "Frame size (MiB)" })).toHaveAttribute("placeholder", "16");
+  expect(screen.getByText(/\(workers \+ 3\) × 2 × this size in memory/)).toBeVisible();
   expect(screen.getByRole("button", { name: "Reset Compression to built-in" })).toBeDisabled();
 
-  // An invalid worker count blocks Save; a valid one is stored beside the other changed fields only.
+  // An invalid worker count or frame size blocks Save; valid ones are stored beside the other changed fields only.
   await userEvent.click(enabled);
   await userEvent.click(screen.getByRole("combobox", { name: "Algorithm" }));
   await userEvent.click(screen.getByRole("option", { name: "LZ4" }));
@@ -842,13 +860,18 @@ it("shows the built-in Compression values, saves only the fields changed and res
   expect(update).not.toHaveBeenCalled();
   expect(screen.getByText("Workers must be a whole number between 1 and 256.")).toBeVisible();
   fireEvent.change(screen.getByRole("spinbutton", { name: "Workers" }), { target: { value: "2" } });
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Frame size (MiB)" }), { target: { value: "129" } });
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(update).not.toHaveBeenCalled();
+  expect(screen.getByText("Frame size must be a whole number of MiB between 1 and 128.")).toBeVisible();
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Frame size (MiB)" }), { target: { value: "4" } });
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   await screen.findByText("Settings saved.");
   const tape = update.mock.calls[0][0].value.value.device.devices[0].options.tape;
-  expect(tape.compression).toEqual({ enabled: true, algorithm: "lz4", workers: 2 });
+  expect(tape.compression).toEqual({ enabled: true, algorithm: "lz4", workers: 2, frameSizeMib: 4 });
 
   // Reset returns a field to absent, and the last reset leaves no Compression message.
-  for (const label of ["Compression", "Algorithm", "Workers"]) {
+  for (const label of ["Compression", "Algorithm", "Workers", "Frame size (MiB)"]) {
     await userEvent.click(screen.getByRole("button", { name: `Reset ${label} to built-in` }));
   }
   expect(screen.getByRole("checkbox", { name: "Compression" })).not.toBeChecked();

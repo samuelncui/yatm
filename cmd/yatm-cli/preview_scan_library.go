@@ -47,7 +47,7 @@ type scanMediaCommand struct {
 	// A Tape the Library has no record of is read with the values of its Library export's profile.
 	Format      *string `long:"format" choice:"ltfs_v1" choice:"tar_pax_v1" description:"Tape drive only: the format of a Tape the Library has no record of"`
 	RecordMode  *string `long:"record-mode" choice:"fixed" choice:"variable" description:"Tape drive only: the record mode of a tar Tape the Library has no record of"`
-	RecordBytes *uint32 `long:"record-bytes" description:"Tape drive only: the record size in bytes of a tar Tape the Library has no record of"`
+	RecordBytes *uint32 `long:"record-bytes" description:"Tape drive only: the record size in bytes, at most 4194304, of a tar Tape the Library has no record of"`
 	KeyFile     string  `long:"key-file" value-name:"FILE" description:"Tape drive only: read the encryption key of a Tape the Library has no record of from FILE, or - for stdin"`
 }
 

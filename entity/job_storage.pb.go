@@ -621,7 +621,8 @@ type ArchiveCopyResult struct {
 	WriteTimeNs int64  `protobuf:"varint,4,opt,name=write_time_ns,json=writeTimeNs,proto3" json:"write_time_ns,omitempty"`
 	// Placement on Media; the read order derives from it.
 	Storage *StorageMetadata `protobuf:"bytes,6,opt,name=storage,proto3" json:"storage,omitempty"`
-	// Bytes the copy occupies on Media when YATM compressed it; absent when it is stored as is.
+	// Bytes the copy occupies on Media when YATM compressed it, and of every tar copy, its tar header
+	// and trailer included; absent when the copy occupies its size.
 	StoredSizeBytes *int64 `protobuf:"varint,7,opt,name=stored_size_bytes,json=storedSizeBytes,proto3,oneof" json:"stored_size_bytes,omitempty"`
 	// The signature of the content the verifying read returned.
 	Signature []byte `protobuf:"bytes,8,opt,name=signature,proto3" json:"signature,omitempty"`
@@ -901,7 +902,8 @@ type RestoreCopyPlacement struct {
 	PositionId int64 `protobuf:"varint,1,opt,name=position_id,json=positionId,proto3" json:"position_id,omitempty"`
 	// The read order derives from it.
 	StorageMetadata *StorageMetadata `protobuf:"bytes,2,opt,name=storage_metadata,json=storageMetadata,proto3" json:"storage_metadata,omitempty"`
-	// Bytes the copy occupies on Media when YATM compressed it; absent when it is stored as is.
+	// Bytes the copy occupies on Media when YATM compressed it, and of every tar copy, its tar header
+	// and trailer included; absent when the copy occupies its size.
 	StoredSize *int64 `protobuf:"varint,3,opt,name=stored_size,json=storedSize,proto3,oneof" json:"stored_size,omitempty"`
 }
 

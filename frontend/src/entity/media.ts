@@ -36,8 +36,8 @@ export interface Capabilities {
     signatureCache: boolean;
 }
 /**
- * The tar record policy. Presence distinguishes an omitted default from an explicit choice; the
- * profile of a formatted tar Tape has both fields set.
+ * The tar record policy: records of at most 4 MiB, in whole 512-byte blocks. Presence distinguishes an
+ * omitted default from an explicit choice; the profile of a formatted tar Tape has both fields set.
  *
  * @generated from protobuf message yatm.v1.TarFormat
  */
@@ -77,6 +77,13 @@ export interface CompressionOptions {
      * @generated from protobuf field: optional uint32 workers = 4
      */
     workers?: number;
+    /**
+     * The most content one frame holds, in whole MiB from 1 to 128. A tar write uses it whether or not
+     * enabled is set. Compressing holds up to (workers + 3) x 2 x this size in memory.
+     *
+     * @generated from protobuf field: optional uint32 frame_size_mib = 5
+     */
+    frameSizeMib?: number;
 }
 /**
  * The facts an identification reports, and what reading and writing a kind need.
@@ -587,7 +594,8 @@ class CompressionOptions$Type extends MessageType<CompressionOptions> {
             { no: 1, name: "enabled", kind: "scalar", opt: true, T: 8 /*ScalarType.BOOL*/ },
             { no: 2, name: "algorithm", kind: "scalar", opt: true, T: 9 /*ScalarType.STRING*/ },
             { no: 3, name: "level", kind: "enum", opt: true, T: () => ["yatm.v1.CompressionLevel", CompressionLevel, "COMPRESSION_LEVEL_"] },
-            { no: 4, name: "workers", kind: "scalar", opt: true, T: 13 /*ScalarType.UINT32*/ }
+            { no: 4, name: "workers", kind: "scalar", opt: true, T: 13 /*ScalarType.UINT32*/ },
+            { no: 5, name: "frame_size_mib", kind: "scalar", opt: true, T: 13 /*ScalarType.UINT32*/ }
         ]);
     }
     create(value?: PartialMessage<CompressionOptions>): CompressionOptions {
@@ -613,6 +621,9 @@ class CompressionOptions$Type extends MessageType<CompressionOptions> {
                 case /* optional uint32 workers */ 4:
                     message.workers = reader.uint32();
                     break;
+                case /* optional uint32 frame_size_mib */ 5:
+                    message.frameSizeMib = reader.uint32();
+                    break;
                 default:
                     let u = options.readUnknownField;
                     if (u === "throw")
@@ -637,6 +648,9 @@ class CompressionOptions$Type extends MessageType<CompressionOptions> {
         /* optional uint32 workers = 4; */
         if (message.workers !== undefined)
             writer.tag(4, WireType.Varint).uint32(message.workers);
+        /* optional uint32 frame_size_mib = 5; */
+        if (message.frameSizeMib !== undefined)
+            writer.tag(5, WireType.Varint).uint32(message.frameSizeMib);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);

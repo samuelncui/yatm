@@ -35,7 +35,7 @@ func TestTarCapacityLocalMissesKeepWriteAndRecover(t *testing.T) {
 						close(entered)
 						select {
 						case <-release:
-							return tarCapacityTestSample(10000, tape.CapacityEstimate), nil
+							return tarCapacityTestSample(20000, tape.CapacityEstimate), nil
 						case <-ctx.Done():
 							return nil, ctx.Err()
 						}
@@ -45,7 +45,7 @@ func TestTarCapacityLocalMissesKeepWriteAndRecover(t *testing.T) {
 				}
 				session, err := newTarTestWriteSession(&tarCapacityTestDevice{tarTestDevice: &tarTestDevice{}}, options)
 				require.NoError(t, err)
-				budget := session.tarWriteSession.capacity
+				budget := session.tape().capacity
 				t.Cleanup(func() { releaseQuery(); budget.stop() })
 				stopped := make(chan struct{})
 				go func() { budget.worker.Wait(); close(stopped) }()
@@ -55,16 +55,17 @@ func TestTarCapacityLocalMissesKeepWriteAndRecover(t *testing.T) {
 					t.Fatal("local sample failures withdrew the observer before recovery")
 				}
 				require.Equal(t, 6, calls)
-				require.Equal(t, uint64(100000-4608), budget.available())
+				require.Equal(t, 100000-budget.closure, budget.available())
 
 				// A held query cannot block WRITE or erase its concurrent capacity debit.
 				writeTarPositionMember(t, session, "member", 3584)
-				require.Equal(t, uint64(100000-4608-4096), budget.available())
+				session.settle()
+				require.Equal(t, 100000-budget.closure-uint64(tarRawSize(3584)), budget.available())
 				require.Equal(t, uint64(4096), budget.returnedBytes)
 				releaseQuery()
 				<-stopped
 				require.Equal(t, 7, calls)
-				require.Equal(t, uint64(10000-4608-4096), budget.available())
+				require.Equal(t, 20000-budget.closure-uint64(tarRawSize(3584)), budget.available())
 
 				// Normal physical completion still publishes the independently completed member.
 				result, err := session.Finalize(context.Background(), nil)
@@ -104,7 +105,7 @@ func TestTarCapacityMissesAndUnknownSamplesKeepObserver(t *testing.T) {
 			}
 			return nil, tape.ErrUnsupported
 		}
-		budget, err := newTarCapacityBudget(options, tape.RecordMode{MaximumBytes: 4096}, nil)
+		budget, err := newTarCapacityBudget(options, 4608)
 		require.NoError(t, err)
 		require.NoError(t, budget.reserve(1024))
 		budget.start()
@@ -146,13 +147,14 @@ func TestTarCapacityShutdownJoinsNativeObservation(t *testing.T) {
 		}
 		session, err := newTarTestWriteSession(&tarCapacityTestDevice{tarTestDevice: &tarTestDevice{}}, options)
 		require.NoError(t, err)
-		budget := session.tarWriteSession.capacity
+		budget := session.tape().capacity
 		t.Cleanup(func() { releaseQuery(); budget.stop() })
 		require.False(t, <-entered, "optional observations must not receive an artificial sample deadline")
 
 		// WRITE proceeds while the native observation is pending, before any cancellation.
 		writeTarPositionMember(t, session, "member", 3584)
-		require.Equal(t, uint64(100000-4608-4096), budget.available())
+		session.settle()
+		require.Equal(t, 100000-budget.closure-uint64(tarRawSize(3584)), budget.available())
 		done := make(chan struct{})
 		var result *WriteResult
 		go func() { result, err = session.Finalize(context.Background(), nil); close(done) }()
@@ -169,7 +171,7 @@ func TestTarCapacityShutdownJoinsNativeObservation(t *testing.T) {
 		<-done
 		require.NoError(t, err)
 		require.Len(t, tarTestCompleted(t, session, result), 1)
-		require.Equal(t, uint64(100000-4608-4096), budget.available())
+		require.Equal(t, 100000-budget.closure-uint64(tarRawSize(3584)), budget.available())
 	})
 }
 
@@ -184,7 +186,7 @@ func TestTarCapacityWorkerStopsAtLatchedGateFailure(t *testing.T) {
 			calls++
 			return nil, &tape.UncertainError{Cause: errors.New("native failure")}
 		}
-		budget, err := newTarCapacityBudget(options, tape.RecordMode{MaximumBytes: 4096}, nil)
+		budget, err := newTarCapacityBudget(options, 4608)
 		require.NoError(t, err)
 		budget.start()
 		stopped := make(chan struct{})

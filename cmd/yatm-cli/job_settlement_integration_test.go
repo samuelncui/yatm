@@ -84,7 +84,7 @@ func TestJobWaitUsesSettledArchiveFailure(t *testing.T) {
 	})
 	id := strconv.FormatInt(job.ID, 10)
 	exit, _, stderr := executeTestCLI(server.URL, "", "archive", "write", "volume", "append", id, "--device", "/dev/disk/by-id/ata-missing",
-		"--compression", "off", "--compression-algorithm", "zstd", "--compression-level", "default", "--compression-workers", "4")
+		"--compression", "off", "--compression-algorithm", "zstd", "--compression-level", "default", "--compression-workers", "4", "--compression-frame-size", "16")
 	require.Equal(t, exitSuccess, exit, stderr)
 	select {
 	case <-entered:

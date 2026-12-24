@@ -239,7 +239,7 @@ func (b *tarBackend) OpenRead(
 		ReadOrderReason: orderReason, ReadModel: readModel,
 		ReadPlanningBudget: settings.PlanningBudget,
 		ReadOrderPlanned:   record.planned,
-		ReadTiming:         timing, ReadCompletion: completion,
+		ReadTiming:         timing, ReadCompletion: completion, Buffer: a.Buffer,
 	})
 }
 
@@ -354,8 +354,7 @@ func (o *tarWriteOpening) appendTo(ctx context.Context, target *entity.ArchiveMe
 	return tarWriteStart{media: stored, records: records, file: end.File, offset: offset}, nil
 }
 
-// OpenWrite prepares a tar FORMAT or APPEND; the Attempt's Compression, when set, makes the new Tape
-// file compressed and nil writes plain tar. In order, it holds the drive, decides FORMAT or APPEND
+// OpenWrite prepares a tar FORMAT or APPEND. In order, it holds the drive, decides FORMAT or APPEND
 // eligibility from the record of the barcode, identifies the cartridge under the lease and rejects a
 // different loaded Tape, loads it raw, and, as the scripts require, hands the drive to the Encrypt
 // script before the label or the APPEND tail is observed.
@@ -413,7 +412,7 @@ func (b *tarBackend) OpenWrite(ctx context.Context, a *Attempt, target *entity.A
 	// Transfer cleanup ownership only after the real Session is complete.
 	return NewTarWriteSession(start.records, TarSessionOptions{
 		Media: start.media, Mode: start.records.Mode, TapeFile: start.file, Offset: start.offset, Compression: a.Compression,
-		Release: opening.release, Logger: a.Logger, Navigator: navigator, Capacity: capacity,
+		Release: opening.release, Logger: a.Logger, Navigator: navigator, Capacity: capacity, Buffer: a.Buffer,
 		Existing: a.RecordedPaths(ctx, start.media),
 	})
 }

@@ -34,7 +34,7 @@ Scan's `GetCreation` with `latest` skips up to 16 companion Scans an Archive cre
 A Scan entry is its Location and path plus three column groups with separate writers, because Preview can run during the comparison.
 The observed group (`observed_*`) holds what enumeration and the read found, and the comparison rewrites it only for a compressed copy
 read as is, so that the entry describes the recorded copy (Preview never writes it): the signature of the uncompressed content, the content
-size summed for progress, the stored size when a copy is compressed, the unread flag, the read-order key derived from the placement,
+size summed for progress, the [stored size](library.md#archive-inventory) when the copy has one, the unread flag, the read-order key derived from the placement,
 native evidence (`observed_native_*`) and an `observed_detail` Protobuf value (mode, mtime, the path the read opened, the Media
 placement, the read time and a per-file failure). The matched group (`matched_*`) holds the Library File, the change, the finding
 and a `matched_detail` value (the compared Media copy and what the Library recorded before publication). The remaining columns are

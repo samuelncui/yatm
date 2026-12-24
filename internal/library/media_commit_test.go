@@ -565,7 +565,7 @@ func TestCommitMediaRejectsAStoredSignatureOnATarMember(t *testing.T) {
 	_, lib := newTestLibrary(t)
 	storedSignature, err := entity.NewFileSignature(make([]byte, 32), 40)
 	require.NoError(t, err)
-	member := (&entity.TarMetadata{TapeFile: 1, OffsetBytes: 512, EndOffsetBytes: 1024}).Pack()
+	member := (&entity.TarMetadata{TapeFile: 1, OffsetBytes: 512}).Pack()
 	member.Compression, member.StoredSignature = "zstd", storedSignature
 	_, err = lib.CommitMedia(context.Background(), tarTestMedia(), mediaFileSource(&MediaFile{
 		Path: "archives/0000000000000001/a.txt", Size: 100, StoredSize: proto.Int64(40), Mode: 0o644, StorageMetadata: member,

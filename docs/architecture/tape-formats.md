@@ -1,6 +1,6 @@
 # Tape Formats
 
-What the media layer decides for a Tape: the choice between the LTFS and `tar_pax_v1` profiles, the LTFS Backend with its Index, reads and capacity, the sequential tar format with its locators, reads, inventory, compressed Tape files and capacity admission, and the place of encryption in a Backend's sequence. [Tape](tape.md) owns the device layer under it, [Media I/O](media-io.md) the Backend and Session contract every kind shares, and [read planning](read-planning.md) the read order.
+What the media layer decides for a Tape: the choice between the LTFS and `tar_pax_v1` profiles, the LTFS Backend with its Index, reads and capacity, the sequential tar format with its framed container, locators, writes, capacity admission, reads and inventory, and the place of encryption in a Backend's sequence. [Tape](tape.md) owns the device layer under it, [Media I/O](media-io.md) the Backend and Session contract every kind shares, and [read planning](read-planning.md) the read order.
 
 ## Tape Profile
 
@@ -9,7 +9,7 @@ policy its submitter chose, copied from the selected device's saved settings by 
 APPEND and reads use the stored profile. LTFS needs the partitions of LTO-5 or later: an LTFS FORMAT on a drive whose reported supported
 densities are known and contain no LTO-5 (0x58) or later code is refused under the attempt lease,
 from a passive report taken before any script or motion. Unknown densities, including unavailable
-raw access, leave LTFS allowed. The loaded cartridge's generation is not checked. Native record and transport limits remain mandatory: an incompatible choice fails preparation rather than silently changing the mode or size.
+raw access, leave LTFS allowed. The loaded cartridge's generation is not checked. A tar record holds at most 4 MiB. Native record and transport limits remain mandatory: an incompatible choice fails preparation rather than silently changing the mode or size.
 APPEND and reads retain the recorded policy. Tar options cannot be supplied to LTFS, and conflicting
 APPEND options fail before access. Tar data is written with [drive compression off](tape.md#drive-compression), which is neither an option nor a profile fact.
 
@@ -130,8 +130,60 @@ the first Tape file's synchronized terminating filemark establishes the fresh re
 replaces the recorded archive layout rather than claiming to erase every physical byte. A FORMAT
 Session that admits no member writes nothing and registers no Media.
 
-The [codec](../../internal/media/tar_write.go) packs members across records without per-member device
-flush/sync. It uses standard Go PAX framing, regular files, permissions including special mode bits,
+### Framed PAX tar
+
+Each Tape file is one tar object: a PAX archive stored entirely in Zstandard or LZ4 frames, which the
+[framed tar codec](../../internal/transfer/framedtar/framedtar.go) writes and reads in the
+[frames](media-io.md#compressed-streams) of the compression codec. A complete Tape file is a valid
+`tar.zst` or `tar.lz4`. One that was cut, at capacity for example, ends incomplete, and standard tools
+report an error at its end.
+
+- Each file is one member: its tar header, its content padded to whole 512-byte blocks and a following
+  PAX global header, the `'g'` trailer. The trailer holds the signature record of the
+  [transfer layer](media-io.md#transfer-layer) (SHA-256, size and nanosecond mtime, plus a void flag)
+  in text form as one `comment` record, a standard key that tar reads without warnings. It takes two
+  blocks.
+- The write's Compression choice decides the frames. When it is on, a file its rule compresses is
+  stored in compressed frames of the chosen algorithm and any other file in Raw frames of the same
+  format. When it is off, every file is stored in Raw Zstandard frames. A file's header, content and
+  trailer share its frames.
+- A new frame starts at each file and after each [frame size](settings.md#compression-settings) of
+  plaintext; no frame spans two files. Every frame decodes and checks on its own, and readers take each
+  frame's declared length.
+- A file whose original could not be read to its end, or grew while it was read, is voided: zeros stand for
+  the missing content up to its declared size, and its trailer carries the void flag and no hash. The Raw
+  frame that the failure met keeps the size it declared, so its rest is stored zeros, and the frames behind
+  it are compressed (1 GiB of zeros takes about 117 KB with zstd and 4.2 MB with lz4). Standard tar extracts
+  the file with its declared size.
+- A complete Tape file ends with tar's two zero blocks in a frame of their own and a skippable frame
+  that fills its last record in both record modes, running through one more full record when fewer
+  than eight bytes remain. Locating a copy needs full records, and zeros there would break `zstd -d`.
+- A copy's locator holds the actual Tape file ordinal (the first Tape file is 0) and the first byte of
+  the member's first frame, counted on Tape from the beginning of partition zero, the earlier Tape
+  files' bytes included. Its stored size runs from there to its last frame's end, tar header and
+  trailer included. Neither needs any alignment. The logical object holding byte offset `o` of Tape
+  file `n` is `n + o / record_bytes` (the filemarks and full records before it), and
+  `o % record_bytes` is the byte's position inside that record. These are computed at use; no logical
+  object or other block fact is stored.
+- A copy names its [algorithm](library.md#archive-inventory) only when its frames took fewer bytes than
+  the bytes of tar in them, so the writer and an inventory of the Tape agree. A file stored Raw names
+  none, and neither does one that did not shrink.
+- A healthy Tape reads without YATM: set the record size (`mt setblk 0` for variable records), space
+  to the Tape file, then `dd bs=<record size> | zstd -dc | tar -xvf -`, or `lz4 -dc` for lz4. GNU tar 1.34,
+  busybox tar 1.35 and bsdtar 3.6.2 list and extract such archives without warnings or extra files,
+  and the zstd and lz4 versions that [test-decoders.sh](../../dev/test-decoders.sh) lists decode every
+  frame and skip skippable ones.
+
+### Tar Writes
+
+The [write Session](../../internal/media/tar_write.go) packs files into one tar object and hands its
+frames to an [object writer](../../internal/media/tar_object.go), which knows no member. On Tape the
+object writer writes whole records, which members share without per-member device flush or sync, straight
+from the [buffer](media-io.md#buffers) between them, which ends with a skippable frame that fills the last
+record. It owns the capacity allowance, early warning, the position checks, the closing filemark and how
+much the drive accepted.
+
+A member's header uses standard Go PAX framing: regular files, permissions including special mode bits,
 subsecond mtime and local `SCHILY.xattr` records with raw empty/binary values. The transfer engine excludes its managed
 cache keys before supplying ordinary metadata; the codec owns PAX representation and encoded-header
 limits. Metadata/header allocation is bounded; non-regular or oversized metadata, an unsupported
@@ -139,19 +191,18 @@ path or xattr name and a header chain beyond the encoded-header envelope are ref
 emission. That refusal wraps the transfer engine's `ErrMemberSettled`: it fails only that member, and the engine keeps
 admitting later ones. Reference construction may run ahead of writing; dynamic admission belongs to
 the ordered target Open lane, without reading mutable writer state from the feeder. A prepared
-warning can reject references immediately. Global PAX state, sparse extensions and links are unsupported.
+warning can reject references immediately. Sparse extensions and links are unsupported.
 
-Every Tape file ends with a full record in both record modes: the final record
-is padded to the profile's record bytes, with zeros in plain tar. A locator contains the actual Tape file ordinal
-(the first Tape file is 0) and the member's first byte and exclusive end, both counted on Tape from the beginning of partition
-zero, the earlier Tape files' bytes included. The logical object holding byte offset `o` of Tape file `n` is
-therefore `n + o / record_bytes` (the filemarks and full records before it), and `o % record_bytes`
-is the byte's position inside that record. These are computed at use; no logical object or other
-block fact is stored.
+Frames are encoded in parallel and written in order behind the lane. A member's Finish receives the
+SHA-256 the engine computed, writes it in the trailer, queues the member's last frame and returns, so
+small files encode in parallel; a failed record stops the Tape file and reaches the next member
+operation or Finalize. The member's storage position and stored size, which Archive reads with its copy
+result, are final once its last frame is written, and reading them waits for it. A member whose last
+frame is never written reaches past every accepted record, so finalization excludes it.
 
 The writer counts the bytes it writes from its Tape file's first byte, which FORMAT places at BOT (offset 0) and
 APPEND derives from the proven EOD; it needs no drive-reported position. Member
-boundaries are retained on existing target references and included in Archive's ordinary staged item
+extents are retained on existing target references and included in Archive's ordinary staged item
 results; there is no second member inventory, whole-Tape record map or per-member position query.
 With an eligible navigator, the writer also checks one fresh start position against its Tape file's
 first object before content emission and, after its synchronized terminating filemark, the next
@@ -161,10 +212,10 @@ beyond a 32-bit pair's range; contradictory or uncertain position evidence makes
 unusable. An observed early-warning position closes content admission under the same physical
 completion rules.
 
-Successful member Finish proves complete header/payload/zero padding, separately from physical record acceptance.
+Successful member Finish proves complete header, content and trailer, separately from physical record acceptance.
 Archive's existing item results retain provisional positioning after the transfer and member framing succeed.
-A staged member survives exactly when the drive accepted the record holding its last byte,
-`end_offset_bytes - 1`; an active unfinished member has no staged position. Finalize requires
+A staged member survives exactly when its start plus its stored size lies within the bytes the drive
+accepted; an active unfinished member has no staged position. Finalize requires
 synchronized count-one filemark completion, the completed
 position check, verified cleanup and synchronous unload before its frozen validator admits staged
 positions, whether the stream completed normally, stopped at capacity/EW, or was interrupted by
@@ -178,23 +229,18 @@ keeps the cartridge memory barcode FORMAT wrote, its generated key is discarded 
 attempt, and a later FORMAT initializes it again.
 
 A source failure after a member's header, meaning a Finish cause that wraps the engine's `ErrSourceRead`,
-ends only that member while the session has not stopped, is usable and is not cancelled. As GNU tar does for a file that shrank,
-Finish writes zeros up to the declared size and the normal padding, then a void marker: a zero-size
-regular PAX member with the same name, mode and mtime carrying the record `YATM.void=1`, whose
-encoded header chain capacity admission reserves before it is written. Finish returns the cause
-wrapped in `ErrMemberSettled` and records no storage, so the member is never published and its
+[voids](#framed-pax-tar) only that member while the session has not stopped, is usable and is not
+cancelled. Finish returns the cause wrapped in `ErrMemberSettled` and records no storage, so the
+member is never published and its
 Archive item stays pending while later members continue; the attempt reports the file after
-Finalize has ended the archive normally. If padding, the marker's reservation or its
-write fails, Finish stops the archive as below without the marker. Accepted records may then already
-hold the complete padded member, which inventory reports like any other member; this edge is
-accepted.
+Finalize has ended the archive normally. If voiding fails, Finish stops the archive as below.
 
 A capacity/EW stop, a cancellation, or an independent failure the drive did not cause (a source
 failure that cannot void its member, a result-persistence failure or another error outside the drive)
-closes admission and discards the unsubmitted suffix, including complete members still in the
-unwritten final record, without adding payload or a tar trailer. Its completed filemark, position
+closes admission and discards the frames not yet written and the unwritten final record, including
+complete members still in them, without adding payload or end blocks. Its completed filemark, position
 check and unload admit only fully accepted, complete members; the interrupted member is never
-published. The Tape file then ends with the accepted bytes, possibly a truncated member, no
+published. The Tape file then ends with the accepted bytes, possibly inside a frame, no
 end-of-archive blocks and the proven filemark, which a later APPEND accepts as its tail.
 Completed command observations remain diagnostic facts; they do not authorize publication. Unknown
 or partial acceptance, WRITE and deferred/hardware errors, an unknown command outcome, contradictory
@@ -205,8 +251,7 @@ absent sense information does not contradict that success, while a valid remaind
 Data WRITE acceptance still requires qualified valid transferred-unit evidence. Contradictory native
 status/residuals or mixed errors remain failures. The runner retains the copy/stop cause independently
 when physical finalization succeeds. An EW first reported by the completing filemark also reaches
-the runner as the stop reason without discarding completed members. Normal completion writes two
-zero tar blocks and pads the final record in both record modes.
+the runner as the stop reason without discarding completed members.
 
 The Job log records each tar Tape file completion with whether the end-of-archive blocks were
 written (`end_of_archive`) and the closing filemark result; a stopped stream writes no end-of-archive
@@ -215,31 +260,6 @@ An EW first observed during the final buffered WRITE remains a no-space result. 
 members return to pending under that known stop; missing evidence on normal completion remains an error.
 A no-space stop under this rule advances no content progress. Failed physical completion or cleanup publishes no usable result.
 
-### Compressed Tape Files
-
-A tar write Session writes its Tape file compressed when the write's Compression choice is on, and a Tape file is plain or compressed throughout. A compressed Tape file is the tar
-stream inside a Zstandard or LZ4 stream of independent frames written by the
-[codec](media-io.md#compressed-streams) with the Session's frozen algorithm, level, worker count and
-file rule. Every member starts a new frame. Its header chain is always in a compressed frame; its
-content follows in the same compressed frames when the rule compresses it (at least 4 KiB and an
-extension the excluded and only-compress lists allow), otherwise in Raw frames. Content beyond
-16 MiB continues in further frames, compressed in parallel. A member's locator holds the on-Tape
-offsets of its first frame's first byte and its last frame's end, and its stored size is their
-difference; neither offset need be 512-byte aligned. The end-of-archive blocks form a final
-compressed frame, and one padding frame fills the final record, running through one more full
-record when fewer than eight bytes remain in it.
-
-Member Finish queues the end of the member's last frame and returns, so small files compress in
-parallel. The member's storage position and stored size, which Archive reads with its copy result,
-are final once the codec has written that frame, and reading them waits for it. A member whose last
-frame is never written because the stream stopped first ends past every accepted record, so
-finalization excludes it under the same cutoff rule. The codec's output packs frames into records
-like the plain writer; a record failure it meets stops the Tape file in the same way, and the next
-member operation reports it. Finalize stops the codec before any filemark: a normal end writes every
-queued frame first, and an interrupted one drops the frames not yet written. A source failure in a
-compressed member pads it with zeros through the codec, then writes the void marker as a member
-with frames of its own.
-
 ### Tar Capacity Admission
 
 Admission uses a cached native-space allowance. Preparation observes the current partition's
@@ -247,15 +267,14 @@ recorded-EOD-to-EW estimate from page 0C parameters 4 and 5; head position, nomi
 logical object counts cannot substitute. Without a usable value the sequential baseline applies.
 A conflicting partition observation leaves capacity unknown.
 
-Ordered target Open reserves the member's actual metadata size, encoded PAX/header chain and 512-byte
-payload padding before the first header. In a compressed Tape file it reserves the most those bytes
-can occupy as frames and releases the unused part once the member's last frame is written; a refusal
-while earlier members' last frames are still queued waits for them once and checks again. Reference
+Ordered target Open reserves, before the member's first byte, the most its frames can occupy for its
+actual metadata, finished or voided at any point, and releases the unused part once the member's last
+frame is written. A refusal while earlier members' last frames are still queued waits for them once and
+checks again. Reference
 creation performs no reservation or query. Reservations count native bytes, and failed members do not
-reclaim Tape space. A separate reserve covers the tar end blocks and the final record's padding, and
-in a compressed Tape file the end blocks' frame and a padding frame of up to one record and seven
-bytes; the filemark costs no bytes. A refusal admits no bytes of the next member and closes a normal
-tar from that reserve. EW during WRITE overrides the budget and stops further data and trailer writes.
+reclaim Tape space. A separate reserve covers the end blocks' frame and a skippable frame of up to one
+record and seven bytes; the filemark costs no bytes. A refusal admits no bytes of the next member and
+ends the Tape file normally from that reserve. EW during WRITE overrides the budget and stops further writes.
 
 The [capacity query worker](tape.md#capacity-query-worker) keeps the allowance current.
 
@@ -278,48 +297,48 @@ Tape file and report the records it did not space over; the records left are the
 completion where a filemark is due, a filemark beyond those, end of data or a residual outside the
 count disagrees with the locator and stops the lane. SPACE reads no record of another Tape file. A
 continued read the [read planner](read-planning.md#tar-planning) chose, which crosses a filemark
-only when a LOCATE quote exists, instead reads the records and filemarks before the member's Tape
-file and discards them unparsed.
-Reads parse the PAX/header chain at the stored first byte, compare its path and exclusive end with
-the locator, stream actual payload and require observed legal padding at Close. A member whose first
-bytes are a Zstandard or LZ4 frame magic rather than a tar header is compressed: the reader decodes
-its frames one by one from there, compares the header path, delivers the plaintext content, checks
-its padding at Close and requires the frames to end exactly at the locator's end; earlier members of
-a compressed Tape file are passed over frame by frame without decoding. Every record must be a full
+only when a LOCATE quote exists, instead reads the records and filemarks before the member's first
+byte and discards them unparsed.
+Reads decode the member's frames one by one from its first byte, compare its header's path with the
+record and deliver its content. A member counts as read only once its padding, its trailer and its last
+frame's checksums verify and its frames end exactly at its stored size, at the latest at Close; a
+voided member never counts as one. Every record must be a full
 record of the recorded record bytes; a shorter one stops the source lane.
 
-A current MEDIUM ERROR with a known outcome while reading a member, including its header record or
-the padding Close reads, is that member's own failure: Read, Close or Open returns it wrapped in
+A current MEDIUM ERROR with a known outcome while reading a member, whether for its header, content or
+trailer, is that member's own failure: Read, Close or Open returns it wrapped in
 the engine's `ErrMemberSettled`, so the engine fails only that item and keeps admitting later members, and the
 session no longer trusts its physical
 cursor and withdraws later read-order estimates. The next
 selected member is then reached only from a known position: LOCATE to the object holding its first
 byte or, without one, REWIND and SPACE from BOT as above, never through the retained record or the
-untrusted cursor; loading that record restores a trusted cursor. A medium error in an earlier member,
-or in an earlier Tape file during a continued read, before Open reaches the selected member makes
+untrusted cursor; loading that record restores a trusted cursor. A medium error in a record before the
+one that holds the selected member's first byte, during a continued read, makes
 Open position at it once that way. Every other failure stops the source lane without that marker, so
 the transfer engine stops the stream, and later unstarted reads issue no retry or fallback commands: failed motion,
 a SPACE that disagrees with the locator, any other device error or unknown outcome, framing, path or
-locator mismatches, short members or records, a different member end, and a failed LOCATE, which
+locator mismatches, short records, frames that end before the stored size, and a failed LOCATE, which
 never falls back to SPACE. Session-wide unavailability does not create per-file corruption findings; it does not
 by itself imply an uncertain hardware outcome.
-A compressed member's decode failure (a corrupt frame, or a truncated one, as a frame crossing the
-locator's end is) is damage to that member's content, not a medium error. Open, Read or Close
-returns it wrapped in the engine's `ErrMemberSettled`, so it ends only that member and is no I/O failure.
+A frame that fails to decode or verify, or that is cut short, by the stored size included, is damage to
+that member, not a medium error. Open, Read or Close
+returns it wrapped in the engine's `ErrMemberSettled`, naming the damaged frame and the part of the
+content in it, so it ends only that member and is no I/O failure. A device failure met while passing
+over the rest of the damaged frame keeps its own consequence.
 The record cursor stays trusted, but the next member is reached by its own locator through the
 positioning ladder, never by walking on from the damaged frame. A Restore records the member as a failed read and marks its copy unreadable
-([Restore outcomes](restore.md#restore-outcomes)), and no stored bytes are saved. Frames continuing past the locator's
-end disagree with it and stop the source lane, as a different plain member end does. Read cleanup remains a separate publication gate for
+([Restore outcomes](restore.md#restore-outcomes)), and no stored bytes are saved. Read cleanup remains a separate publication gate for
 previously successful reads.
-Fresh inventory rewinds and traverses every Tape file from BOT, counting
-bytes from BOT to record the same locators as the writer; it excludes a readable incomplete tail at a clean
-filemark and every member immediately followed by its void marker, together with that marker; a
-marker without that member is a framing error that fails enumeration. This framing support is not an interrupted-write recovery workflow. A Tape file whose first member
-is compressed is walked frame by frame: the frames holding header chains are decoded, content
-frames are passed over undecoded, each member must end at a frame boundary, and each member's
-extent and stored size are recorded. After its end blocks only padding frames may follow. No locator addresses a marker,
-and a read that passes over earlier members of a Tape file skips one as an ordinary zero-size member. Actual I/O faults or an unterminated
-recorded tail fail enumeration; complete inventory and successful read Finalize are both required
+Fresh inventory rewinds and walks every Tape file from BOT, counting
+bytes from BOT to record the same locators, stored sizes and algorithms as the writer. It decodes the
+frames that hold each member's header and trailer and passes over the content frames between undecoded.
+It omits every voided member and a readable incomplete tail at a clean
+filemark; this is not an interrupted-write recovery workflow. After the end blocks only skippable
+frames may follow. A member with a damaged frame among those that hold its header or trailer is listed
+with that failure, so only its copy is unreadable, as long as its header still parses and its end is
+found; damage that hides either fails enumeration, as actual I/O faults or an unterminated recorded
+tail do. A read of one recorded copy starts at its own locator and does not depend on the members
+before it. Complete inventory and successful read Finalize are both required
 before replacement publication. Reads emit no filemark.
 
 Synthetic record/SG tests and GNU tar disk interoperability establish software behavior. Physical
@@ -343,8 +362,9 @@ and [unloads the cartridge](tape.md#load-unload-and-mode-controls).
 
 APPEND takes the record policy from the registered profile. After the encryption adapter hands the
 device back it rewinds and reads the first data record of Tape file 0 with the saved key and record
-policy, and refuses before any write when that record cannot be read or, in variable mode, is not a
-full record of the saved size; a filemark or recorded EOD at the beginning of tape holds no data to
+policy, and refuses before any write when that record cannot be read, is not a
+full record of the saved size or starts no tar member; it reads on only for the rest of the block that
+holds the member's header. A filemark or recorded EOD at the beginning of tape holds no data to
 prove. The [tail proof](tape.md#append-tail-proof) follows.
 
 ## Tape Capacity

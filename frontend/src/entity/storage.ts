@@ -65,7 +65,7 @@ export interface TapeBytePosition {
     offsetBytes: number;
 }
 /**
- * A tar member's bytes on Tape, counted from the beginning of partition zero.
+ * Where a tar member starts on Tape. The copy's stored size says how far it reaches.
  *
  * @generated from protobuf message yatm.v1.TarMetadata
  */
@@ -75,18 +75,11 @@ export interface TarMetadata {
      */
     tapeFile: bigint;
     /**
-     * The member's first byte: its header chain in plain tar, its first frame in a compressed Tape file.
+     * The first byte of the member's first frame, counted from the beginning of partition zero.
      *
      * @generated from protobuf field: uint64 offset_bytes = 5
      */
     offsetBytes: bigint;
-    /**
-     * The member's exclusive end: after its payload padding in plain tar, after its last frame in a
-     * compressed Tape file.
-     *
-     * @generated from protobuf field: uint64 end_offset_bytes = 6
-     */
-    endOffsetBytes: bigint;
 }
 /**
  * @generated from protobuf message yatm.v1.StorageMetadata
@@ -111,8 +104,8 @@ export interface StorageMetadata {
         oneofKind: undefined;
     };
     /**
-     * The algorithm YATM compressed the copy with, "zstd" or "lz4"; empty means it is stored as is.
-     * Volume and Disc copies carry only this part.
+     * The algorithm YATM compressed the copy with, "zstd" or "lz4"; empty means its content is not
+     * compressed. Volume and Disc copies carry only this part.
      *
      * @generated from protobuf field: string compression = 3
      */
@@ -332,15 +325,13 @@ class TarMetadata$Type extends MessageType<TarMetadata> {
     constructor() {
         super("yatm.v1.TarMetadata", [
             { no: 1, name: "tape_file", kind: "scalar", T: 4 /*ScalarType.UINT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 5, name: "offset_bytes", kind: "scalar", T: 4 /*ScalarType.UINT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 6, name: "end_offset_bytes", kind: "scalar", T: 4 /*ScalarType.UINT64*/, L: 0 /*LongType.BIGINT*/ }
+            { no: 5, name: "offset_bytes", kind: "scalar", T: 4 /*ScalarType.UINT64*/, L: 0 /*LongType.BIGINT*/ }
         ]);
     }
     create(value?: PartialMessage<TarMetadata>): TarMetadata {
         const message = globalThis.Object.create((this.messagePrototype!));
         message.tapeFile = 0n;
         message.offsetBytes = 0n;
-        message.endOffsetBytes = 0n;
         if (value !== undefined)
             reflectionMergePartial<TarMetadata>(this, message, value);
         return message;
@@ -355,9 +346,6 @@ class TarMetadata$Type extends MessageType<TarMetadata> {
                     break;
                 case /* uint64 offset_bytes */ 5:
                     message.offsetBytes = reader.uint64().toBigInt();
-                    break;
-                case /* uint64 end_offset_bytes */ 6:
-                    message.endOffsetBytes = reader.uint64().toBigInt();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -377,9 +365,6 @@ class TarMetadata$Type extends MessageType<TarMetadata> {
         /* uint64 offset_bytes = 5; */
         if (message.offsetBytes !== 0n)
             writer.tag(5, WireType.Varint).uint64(message.offsetBytes);
-        /* uint64 end_offset_bytes = 6; */
-        if (message.endOffsetBytes !== 0n)
-            writer.tag(6, WireType.Varint).uint64(message.endOffsetBytes);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);

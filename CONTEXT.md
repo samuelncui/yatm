@@ -84,7 +84,7 @@ _Avoid_: device preferences, drive profile, cartridge settings, device registry
 _Chinese_: 设备设置
 
 **Compression**:
-Optional software compression of each archived file as YATM writes it to Media. Each Archive write chooses it, starting from the Tape device's Device settings, and it is off by default; excluded extensions and small files are written as is. The Library keeps uncompressed facts; a Position also records the algorithm and the bytes the copy occupies on Media. A drive's built-in compression is a separate device feature and is not Compression.
+Optional software compression of each archived file as YATM writes it to Media. Each Archive write chooses it, starting from the Tape device's Device settings, and it is off by default; excluded extensions and small files are written as is. The Library keeps uncompressed facts; a Position also records the algorithm and the bytes the copy occupies on Media, which a tar copy records uncompressed too. A drive's built-in compression is a separate device feature and is not Compression.
 _Avoid_: encoding, packing, hardware compression (for this concept)
 _Chinese_: 压缩
 

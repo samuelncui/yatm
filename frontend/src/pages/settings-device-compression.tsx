@@ -1,12 +1,12 @@
 import { t } from "@lingui/core/macro";
 import { Button, Checkbox, MenuItem, Stack, TextField } from "@mui/material";
-import { algorithmName, algorithms, compressionError, levelName, levels, maxWorkers } from "@/components/compression-options";
+import { algorithmName, algorithms, compressionError, frameSizeHelp, levelName, levels, maxFrameSizeMib, maxWorkers } from "@/components/compression-options";
 import { SettingsField } from "@/components/settings-field";
 import { CompressionLevel, CompressionOptions } from "@/entity";
 
 /**
- * A Tape device's Compression switch, algorithm, level and workers. A field the device does not set shows
- * the server's built-in value and Reset to built-in makes it absent again.
+ * A Tape device's Compression switch, algorithm, level, workers and frame size. A field the device does not
+ * set shows the server's built-in value and Reset to built-in makes it absent again.
  */
 export const DeviceCompressionFields = ({
   value,
@@ -20,8 +20,7 @@ export const DeviceCompressionFields = ({
   onChange: (value: CompressionOptions | undefined) => void;
 }) => {
   const current = value ?? CompressionOptions.create();
-  const set = (next: CompressionOptions) =>
-    onChange(next.enabled === undefined && next.algorithm === undefined && next.level === undefined && next.workers === undefined ? undefined : next);
+  const set = (next: CompressionOptions) => onChange(Object.values(next).every((field) => field === undefined) ? undefined : next);
   const reset = (label: string, field: keyof CompressionOptions) => (
     <Button
       type="button"
@@ -39,8 +38,10 @@ export const DeviceCompressionFields = ({
   const builtinLevel = levelName(builtin?.level ?? CompressionLevel.DEFAULT);
   const builtinSwitch = builtin?.enabled ? t`On` : t`Off`;
   const builtinWorkers = builtin?.workers ?? "";
-  const labels = { enabled: t`Compression`, algorithm: t`Algorithm`, level: t`Level`, workers: t`Workers` };
-  const workersError = compressionError({ workers: current.workers } as CompressionOptions);
+  const builtinFrameSize = builtin?.frameSizeMib ?? "";
+  const labels = { enabled: t`Compression`, algorithm: t`Algorithm`, level: t`Level`, workers: t`Workers`, frameSizeMib: t`Frame size (MiB)` };
+  const workersError = compressionError({ workers: current.workers });
+  const frameSizeError = compressionError({ frameSizeMib: current.frameSizeMib });
   return (
     <>
       <Stack direction="row" useFlexGap spacing={1} sx={{ alignItems: "flex-start", justifyContent: "space-between" }}>
@@ -104,6 +105,30 @@ export const DeviceCompressionFields = ({
           onChange={(event) => set({ ...current, workers: event.target.value === "" ? undefined : Number(event.target.value) })}
         />
         {reset(labels.workers, "workers")}
+      </Stack>
+      <Stack direction="row" useFlexGap spacing={1} sx={{ alignItems: "flex-start" }}>
+        <TextField
+          fullWidth
+          size="small"
+          type="number"
+          label={labels.frameSizeMib}
+          placeholder={String(builtinFrameSize)}
+          value={current.frameSizeMib ?? ""}
+          disabled={disabled}
+          slotProps={{ htmlInput: { min: 1, max: maxFrameSizeMib, step: 1 }, inputLabel: { shrink: true } }}
+          error={!!frameSizeError}
+          helperText={
+            frameSizeError || (
+              <>
+                {t`Built-in: ${builtinFrameSize}`}
+                <br />
+                {frameSizeHelp()}
+              </>
+            )
+          }
+          onChange={(event) => set({ ...current, frameSizeMib: event.target.value === "" ? undefined : Number(event.target.value) })}
+        />
+        {reset(labels.frameSizeMib, "frameSizeMib")}
       </Stack>
     </>
   );

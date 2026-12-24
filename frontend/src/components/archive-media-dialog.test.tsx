@@ -52,8 +52,8 @@ import { WriteMediaDialog } from "@/components/archive-media-dialog";
 import { RefreshContext } from "./job-list-state";
 import { tapeProfile } from "@/test/media-profile";
 
-/** The server's built-in Compression values: off, Zstandard, the default level and four workers. */
-const builtinCompression = CompressionOptions.create({ enabled: false, algorithm: "zstd", level: CompressionLevel.DEFAULT, workers: 4 });
+/** The server's built-in Compression values: off, Zstandard, the default level, four workers and 16 MiB frames. */
+const builtinCompression = CompressionOptions.create({ enabled: false, algorithm: "zstd", level: CompressionLevel.DEFAULT, workers: 4, frameSizeMib: 16 });
 const deviceSettings = (init: Parameters<typeof DeviceSettings.create>[0] = {}) => DeviceSettings.create({ builtinCompression, ...init });
 
 const call = <T,>(response: T) => ({ response: Promise.resolve(response) });
@@ -1181,6 +1181,10 @@ describe("WriteMediaDialog Disc", () => {
     const workers = screen.getByRole("spinbutton", { name: "Workers" });
     await userEvent.clear(workers);
     await userEvent.type(workers, "7");
+    const frameSize = screen.getByRole("spinbutton", { name: "Frame size (MiB)" });
+    expect(frameSize).toHaveValue(16);
+    await userEvent.clear(frameSize);
+    await userEvent.type(frameSize, "32");
     await userEvent.click(screen.getByRole("button", { name: "Start archive" }));
     await waitFor(() => expect(writeMedia).toHaveBeenCalledOnce());
     expect(writeMedia.mock.calls[0][0].target.compression).toEqual({
@@ -1188,6 +1192,7 @@ describe("WriteMediaDialog Disc", () => {
       algorithm: "zstd",
       level: CompressionLevel.DEFAULT,
       workers: 7,
+      frameSizeMib: 32,
     });
   });
 
@@ -1230,7 +1235,7 @@ describe("WriteMediaDialog Compression", () => {
     expect(await screen.findByRole("button", { name: "Compression On · Zstandard · Best · 4 workers" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Start archive" }));
     await waitFor(() => expect(writeMedia).toHaveBeenCalledOnce());
-    expect(sentCompression()).toEqual({ enabled: true, algorithm: "zstd", level: CompressionLevel.BEST, workers: 4 });
+    expect(sentCompression()).toEqual({ enabled: true, algorithm: "zstd", level: CompressionLevel.BEST, workers: 4, frameSizeMib: 16 });
   });
 
   it("keeps an edit when another device is selected and fills the other fields from that device", async () => {
@@ -1259,22 +1264,25 @@ describe("WriteMediaDialog Compression", () => {
     await formatLTFS();
     await userEvent.click(screen.getByRole("button", { name: "Start archive" }));
     await waitFor(() => expect(writeMedia).toHaveBeenCalledOnce());
-    expect(sentCompression()).toEqual({ enabled: false, algorithm: "zstd", level: CompressionLevel.FASTEST, workers: 8 });
+    expect(sentCompression()).toEqual({ enabled: false, algorithm: "zstd", level: CompressionLevel.FASTEST, workers: 8, frameSizeMib: 16 });
   });
 
-  it("blocks the write while the workers value is invalid", async () => {
+  it.each([
+    { field: "Workers", above: "257", message: "Workers must be a whole number between 1 and 256." },
+    { field: "Frame size (MiB)", above: "129", message: "Frame size must be a whole number of MiB between 1 and 128." },
+  ])("blocks the write while the $field value is invalid", async ({ field, above, message }) => {
     useSettings(tapeSettings("/dev/nst0"));
     mediaInspect.mockReturnValue(call({ identity: "ABC001", fileCount: 0n }));
     await chooseTape();
     await formatLTFS();
     await waitFor(() => expect(screen.getByRole("button", { name: "Start archive" })).toBeEnabled());
     await userEvent.click(screen.getByRole("button", { name: /^Compression/ }));
-    const workers = screen.getByRole("spinbutton", { name: "Workers" });
-    await userEvent.clear(workers);
-    expect(workers).toHaveAttribute("aria-invalid", "true");
+    const input = screen.getByRole("spinbutton", { name: field });
+    await userEvent.clear(input);
+    expect(input).toHaveAttribute("aria-invalid", "true");
     expect(screen.getByRole("button", { name: "Start archive" })).toBeDisabled();
-    await userEvent.type(workers, "257");
-    expect(screen.getByText("Workers must be a whole number between 1 and 256.")).toBeVisible();
+    await userEvent.type(input, above);
+    expect(screen.getByText(message)).toBeVisible();
     expect(screen.getByRole("button", { name: "Start archive" })).toBeDisabled();
   });
 
@@ -1306,6 +1314,6 @@ describe("WriteMediaDialog Compression", () => {
     await userEvent.type(workers, "8");
     await userEvent.click(screen.getByRole("button", { name: "Start archive" }));
     await waitFor(() => expect(writeMedia).toHaveBeenCalledOnce());
-    expect(sentCompression()).toEqual({ enabled: true, algorithm: "lz4", level: CompressionLevel.BETTER, workers: 8 });
+    expect(sentCompression()).toEqual({ enabled: true, algorithm: "lz4", level: CompressionLevel.BETTER, workers: 8, frameSizeMib: 16 });
   });
 });

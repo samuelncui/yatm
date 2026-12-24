@@ -1,7 +1,6 @@
 package media
 
 import (
-	"archive/tar"
 	"bytes"
 	"context"
 	"errors"
@@ -18,32 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type tarStreamMember struct {
-	name string
-	size int64
-	data []byte
-	void bool
-	pax  map[string]string
-}
-
-// tarStreamMembers parses the content Tape file with the standard reader, as a public extractor would.
-func tarStreamMembers(t *testing.T, d *tarTestDevice) []tarStreamMember {
-	t.Helper()
-	reader := tar.NewReader(bytes.NewReader(tarTestBytes(d)))
-	var members []tarStreamMember
-	for {
-		header, err := reader.Next()
-		if errors.Is(err, io.EOF) {
-			return members
-		}
-		require.NoError(t, err)
-		data, err := io.ReadAll(reader)
-		require.NoError(t, err)
-		_, void := header.PAXRecords[tarVoidRecord]
-		members = append(members, tarStreamMember{name: header.Name, size: header.Size, data: data, void: void, pax: header.PAXRecords})
-	}
-}
-
 func tarInventoryPaths(t *testing.T, session ReadSession) []string {
 	t.Helper()
 	var paths []string
@@ -54,65 +27,62 @@ func tarInventoryPaths(t *testing.T, session ReadSession) []string {
 	return paths
 }
 
-func TestTarSourceFailurePadsAndVoidsOnlyItsMember(t *testing.T) {
+func TestTarSourceFailureVoidsOnlyItsMember(t *testing.T) {
 	sourceErr := fmt.Errorf("%w, %w", transfer.ErrSourceRead, syscall.EIO)
-	for _, fixed := range []bool{false, true} {
-		for _, tc := range []struct {
-			name    string
-			written int
-			cause   error
-			want    error
-		}{
-			{"source error", 1000, sourceErr, syscall.EIO},
-			{"source close error after payload", 3000, sourceErr, syscall.EIO},
-		} {
-			t.Run(fmt.Sprintf("fixed=%t/%s", fixed, tc.name), func(t *testing.T) {
-				// GNU tar style: the failed member keeps its declared size, then a same-name marker voids it.
-				d := &tarTestDevice{records: []tarTestRecord{{mark: true}}}
-				options := tarTestOptions(t, fixed, 4096)
-				s, err := newTarTestWriteSession(d, options)
-				require.NoError(t, err)
-				writeTarTestMember(t, s, "first", []byte("first"), nil)
-				ref, err := s.Target("bad", 3000)
-				require.NoError(t, err)
-				w, err := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarTestInfo{name: "bad", size: 3000}})
-				require.NoError(t, err)
-				_, err = w.Write(bytes.Repeat([]byte("x"), tc.written))
-				require.NoError(t, err)
-				err = w.Finish(tc.cause)
-				require.ErrorIs(t, err, transfer.ErrMemberSettled)
-				require.ErrorIs(t, err, tc.want)
-				require.Nil(t, storageOf(ref), "a voided member is never published")
+	for _, algorithm := range tarTestChoices {
+		for _, fixed := range []bool{false, true} {
+			for _, tc := range []struct {
+				name    string
+				written int
+			}{
+				{"source error", 5000},
+				{"source close error after payload", 9000},
+			} {
+				t.Run(fmt.Sprintf("%s/fixed=%t/%s", tarChoiceName(algorithm), fixed, tc.name), func(t *testing.T) {
+					// The failed member keeps its declared size, with zeros for what could not be read, and its trailer
+					// voids it.
+					d := &tarTestDevice{records: []tarTestRecord{{mark: true}}}
+					options := tarChoiceOptions(t, fixed, 4096, algorithm)
+					s, err := newTarTestWriteSession(d, options)
+					require.NoError(t, err)
+					writeTarTestMember(t, s, "first.txt", tarTestText(6000, 12), nil)
+					ref, w, err := openTarTestMember(t, context.Background(), s, "bad.txt", 9000)
+					require.NoError(t, err)
+					_, err = writeContent(w, tarTestText(tc.written, 13))
+					require.NoError(t, err)
+					err = w.Finish(nil, sourceErr)
+					require.ErrorIs(t, err, transfer.ErrMemberSettled)
+					require.ErrorIs(t, err, syscall.EIO)
+					require.Nil(t, storageOf(ref), "a voided member is never published")
+					require.Nil(t, storedOf(ref))
 
-				// The archive continues: the next member and the trailer are written normally.
-				writeTarTestMember(t, s, "next", []byte("next"), nil)
-				result, err := s.Finalize(context.Background(), nil)
-				require.NoError(t, err)
-				require.NoError(t, result.Stop)
-				files := tarTestCompleted(t, s, result)
-				require.Len(t, files, 2)
-				require.Equal(t, "first", files[0].Path)
-				require.Equal(t, "next", files[1].Path)
-				require.Equal(t, 1, d.marks)
+					// The archive continues: the next member and the end blocks are written normally.
+					writeTarTestMember(t, s, "next.txt", []byte("next"), nil)
+					result, err := s.Finalize(context.Background(), nil)
+					require.NoError(t, err)
+					require.NoError(t, result.Stop)
+					files := tarTestCompleted(t, s, result)
+					require.Len(t, files, 2)
+					require.Equal(t, "first.txt", files[0].Path)
+					require.Equal(t, "next.txt", files[1].Path)
+					require.Greater(t, files[1].start(), files[0].end(), "the voided member lies between them")
+					require.Equal(t, 1, d.marks)
 
-				members := tarStreamMembers(t, d)
-				require.Len(t, members, 4)
-				bad := "bad"
-				padded := append(bytes.Repeat([]byte("x"), tc.written), make([]byte, 3000-tc.written)...)
-				require.Equal(t, tarStreamMember{name: bad, size: 3000, data: padded}, tarStreamMember{name: members[1].name, size: members[1].size, data: members[1].data})
-				require.False(t, members[1].void)
-				require.Equal(t, bad, members[2].name)
-				require.Zero(t, members[2].size)
-				require.Equal(t, "1", members[2].pax[tarVoidRecord])
-				require.False(t, members[3].void)
+					padded := append(tarTestText(tc.written, 13), make([]byte, 9000-tc.written)...)
+					require.Equal(t, []tarStreamMember{
+						{name: "first.txt", size: 6000, data: tarTestText(6000, 12)},
+						{name: "bad.txt", size: 9000, data: padded, void: true},
+						{name: "next.txt", size: 4, data: []byte("next")},
+					}, tarStreamMembers(t, tarTestBytes(d)))
 
-				// Inventory drops the padded member and its marker; the next member reads by its own locator.
-				read, err := newTarTestReadSession(d, options)
-				require.NoError(t, err)
-				require.Equal(t, []string{files[0].Path, files[1].Path}, tarInventoryPaths(t, read))
-				readPositionMember(t, read, ReadRequest{Path: files[1].Path, Storage: files[1].Storage}, []byte("next"))
-				require.NoError(t, finalizeErr(read.Finalize(context.Background(), nil)))
-			})
+					// Inventory drops the voided member; the next member reads by its own locator.
+					read, err := newTarTestReadSession(d, options)
+					require.NoError(t, err)
+					require.Equal(t, []string{"first.txt", "next.txt"}, tarInventoryPaths(t, read))
+					readPositionMember(t, read, files[1].request(), []byte("next"))
+					require.NoError(t, finalizeErr(read.Finalize(context.Background(), nil)))
+				})
+			}
 		}
 	}
 }
@@ -126,20 +96,18 @@ func TestTarTargetFailureStillStopsArchive(t *testing.T) {
 			// without one still ends the archive.
 			d := &tarTestDevice{records: []tarTestRecord{{mark: true}}}
 			if kind == "device write error" {
-				d.writeErrorAt, d.writeErr = 4, writeErr // after the three-block PAX header chain
+				d.writeErrorAt, d.writeErr = 4, writeErr
 			}
-			s, err := newTarTestWriteSession(d, tarTestOptions(t, false, 512))
+			s, err := newTarTestWriteSession(d, tarChoiceOptions(t, false, 512, ""))
 			require.NoError(t, err)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			ref, err := s.Target("bad", 3000)
-			require.NoError(t, err)
-			w, err := ref.Content.Open(ctx, transfer.ContentMetadata{Info: tarTestInfo{name: "bad", size: 3000}})
+			ref, w, err := openTarTestMember(t, ctx, s, "bad", 8<<20)
 			require.NoError(t, err)
 			cause := sourceErr
 			switch kind {
 			case "device write error":
-				_, cause = w.Write(make([]byte, 1000))
+				_, cause = writeContent(w, make([]byte, 8<<20))
 				require.ErrorIs(t, cause, writeErr)
 				cause = errors.Join(cause, sourceErr)
 			case "cancellation":
@@ -147,7 +115,7 @@ func TestTarTargetFailureStillStopsArchive(t *testing.T) {
 			case "unsourced failure":
 				cause = errors.New("hash failed")
 			case "short write without a cause":
-				_, err = w.Write(make([]byte, 1000))
+				_, err = writeContent(w, make([]byte, 1000))
 				require.NoError(t, err)
 				cause = nil
 			}
@@ -155,13 +123,13 @@ func TestTarTargetFailureStillStopsArchive(t *testing.T) {
 			if cause == nil {
 				want = io.ErrUnexpectedEOF
 			}
-			err = w.Finish(cause)
+			err = w.Finish(nil, cause)
 			require.ErrorIs(t, err, want)
 			require.Error(t, err)
 			require.NotErrorIs(t, err, transfer.ErrMemberSettled)
 			require.Nil(t, storageOf(ref))
 
-			// Admission stays closed and no marker or trailer follows the interrupted member.
+			// Admission stays closed and nothing follows the interrupted member.
 			ref, err = s.Target("later", 1)
 			require.NoError(t, err)
 			_, err = ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarTestInfo{name: "later", size: 1}})
@@ -176,38 +144,35 @@ func TestTarTargetFailureStillStopsArchive(t *testing.T) {
 			require.ErrorIs(t, result.Stop, want)
 			require.Empty(t, tarTestCompleted(t, s, result))
 			require.Equal(t, 1, d.marks)
-			for _, record := range d.records {
-				require.NotContains(t, string(record.data), tarVoidRecord)
-			}
 		})
 	}
 }
 
-func TestTarVoidMarkerReservationFailureStops(t *testing.T) {
-	// The member's own reservation fits exactly; the marker's header chain does not.
-	d := &tarTestDevice{records: []tarTestRecord{{mark: true}}}
-	options := tarTestOptions(t, false, 4096)
-	options.Capacity = tarCapacityTestOptions(4992 + 1088)
-	s, err := newTarTestWriteSession(d, options)
-	require.NoError(t, err)
-	ref, err := s.Target("bad", 1)
-	require.NoError(t, err)
-	w, err := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "bad", size: 1}}})
-	require.NoError(t, err)
-	cause := fmt.Errorf("%w, %w", transfer.ErrSourceRead, syscall.EIO)
-	err = w.Finish(cause)
-	require.ErrorIs(t, err, cause)
-	require.ErrorIs(t, err, ErrTargetNoSpace)
-	require.NotErrorIs(t, err, transfer.ErrMemberSettled)
-	require.Nil(t, storageOf(ref))
-
-	// The stop discards the buffered padded member instead of completing it without a marker.
-	result, err := s.Finalize(context.Background(), nil)
-	require.NoError(t, err)
-	require.ErrorIs(t, result.Stop, cause)
-	require.Empty(t, tarTestCompleted(t, s, result))
-	require.Zero(t, d.writes)
-	require.Equal(t, 1, d.marks)
+func TestTarVoidFitsTheMemberReservation(t *testing.T) {
+	// A member reserves enough to be voided at any point, so a source failure on a full Tape still leaves an
+	// archive that the closing reserve completes.
+	for _, algorithm := range tarTestChoices {
+		t.Run(tarChoiceName(algorithm), func(t *testing.T) {
+			d := &tarTestDevice{records: []tarTestRecord{{mark: true}}}
+			options := tarChoiceOptions(t, false, 4096, algorithm)
+			const size = 3<<20 + 77
+			options.Capacity = tarCapacityTestOptions(tarTestClosure(options) + tarTestBound(t, options, "bad.bin", size))
+			s, err := newTarTestWriteSession(d, options)
+			require.NoError(t, err)
+			_, w, err := openTarTestMember(t, context.Background(), s, "bad.bin", size)
+			require.NoError(t, err)
+			_, err = writeContent(w, randomTarBytes(1<<20+5, 9))
+			require.NoError(t, err)
+			require.ErrorIs(t, w.Finish(nil, fmt.Errorf("%w, %w", transfer.ErrSourceRead, syscall.EIO)), transfer.ErrMemberSettled)
+			result, err := s.Finalize(context.Background(), nil)
+			require.NoError(t, err)
+			require.NoError(t, result.Stop)
+			require.Empty(t, tarTestCompleted(t, s, result))
+			members := tarStreamMembers(t, tarTestBytes(d))
+			require.Len(t, members, 1)
+			require.True(t, members[0].void)
+		})
+	}
 }
 
 func TestTarHeaderRefusalEndsOnlyItsMember(t *testing.T) {
@@ -258,7 +223,7 @@ func TestTarHeaderRefusalEndsOnlyItsMember(t *testing.T) {
 	// A capacity refusal closes admission instead of settling the member.
 	s, err := newTarTestWriteSession(&tarTestDevice{}, func() TarSessionOptions {
 		options := tarTestOptions(t, false, 4096)
-		options.Capacity = tarCapacityTestOptions(1344)
+		options.Capacity = tarCapacityTestOptions(tarTestClosure(options) + tarTestBound(t, options, "full", 1) - 1)
 		return options
 	}())
 	require.NoError(t, err)
@@ -267,43 +232,6 @@ func TestTarHeaderRefusalEndsOnlyItsMember(t *testing.T) {
 	_, err = ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "full", size: 1}}})
 	require.ErrorIs(t, err, ErrTargetNoSpace)
 	require.NotErrorIs(t, err, transfer.ErrMemberSettled)
-}
-
-func TestTarInventoryRejectsOrphanVoidMarker(t *testing.T) {
-	marker := func(name string, size int64) *tar.Header {
-		return &tar.Header{Name: name, Typeflag: tar.TypeReg, Format: tar.FormatPAX, Size: size, Mode: 0640,
-			PAXRecords: map[string]string{tarVoidRecord: "1"}}
-	}
-	member := &tar.Header{Name: "a", Typeflag: tar.TypeReg, Format: tar.FormatPAX, Size: 1, Mode: 0640}
-	for _, tc := range []struct {
-		name    string
-		headers []*tar.Header
-	}{
-		{"first member", []*tar.Header{marker("a", 0)}},
-		{"different name", []*tar.Header{member, marker("b", 0)}},
-		{"repeated marker", []*tar.Header{member, marker("a", 0), marker("a", 0)}},
-		{"nonzero size", []*tar.Header{member, marker("a", 1)}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			// A marker voids only the member immediately before it; any other placement is a framing error.
-			var archive bytes.Buffer
-			writer := tar.NewWriter(&archive)
-			for _, header := range tc.headers {
-				require.NoError(t, writer.WriteHeader(header))
-				_, err := writer.Write(make([]byte, header.Size))
-				require.NoError(t, err)
-			}
-			require.NoError(t, writer.Close())
-			record := append(archive.Bytes(), make([]byte, 16<<10-archive.Len())...)
-			d := &tarTestDevice{records: []tarTestRecord{{mark: true}, {data: record}, {mark: true}}}
-			read, err := newTarTestReadSession(d, tarTestOptions(t, false, 16<<10))
-			require.NoError(t, err)
-			emitted := 0
-			err = read.WalkInventory(context.Background(), func(*InventoryEntry) error { emitted++; return nil })
-			require.ErrorContains(t, err, "void marker")
-			require.Zero(t, emitted)
-		})
-	}
 }
 
 // tarStreamItem is a transfer item with one target; a nil content target selects a native path.
@@ -395,17 +323,17 @@ func TestTarWriteStreamContinuesAfterNativeSourceFailure(t *testing.T) {
 	require.ErrorIs(t, failed, transfer.ErrMemberSettled)
 	require.NoError(t, tarResultErr(results[items[2].source]))
 
-	// The third member is published after the padded, voided second member.
+	// The third member is published after the voided second member.
 	result, err := s.Finalize(ctx, nil)
 	require.NoError(t, err)
 	files := tarTestCompleted(t, s, result)
 	require.Len(t, files, 2)
 	require.Equal(t, "third", files[1].Path)
-	members := tarStreamMembers(t, d)
-	require.Len(t, members, 4)
+	members := tarStreamMembers(t, tarTestBytes(d))
+	require.Len(t, members, 3)
 	require.Equal(t, append(bytes.Repeat([]byte("s"), 1000), make([]byte, 2000)...), members[1].data)
-	require.True(t, members[2].void)
-	require.Equal(t, content["third"], members[3].data)
+	require.True(t, members[1].void)
+	require.Equal(t, content["third"], members[2].data)
 	read, err := newTarTestReadSession(d, options)
 	require.NoError(t, err)
 	require.Equal(t, []string{files[0].Path, files[1].Path}, tarInventoryPaths(t, read))
@@ -414,10 +342,10 @@ func TestTarWriteStreamContinuesAfterNativeSourceFailure(t *testing.T) {
 func TestTarReadStreamContinuesPastMediumErrorMember(t *testing.T) {
 	// A medium error inside the first member's payload ends that member; the engine still restores the others.
 	ctx := context.Background()
-	d, options, members := tarPositionFixture(t, false, 512, []tarPositionMember{
-		{name: "a", data: bytes.Repeat([]byte("a"), 1200)}, {name: "b", data: []byte("bb")}, {name: "c", data: []byte("ccc")}})
+	d, options, members := tarPositionFixture(t, false, 64<<10, []tarPositionMember{
+		{name: "a", data: bytes.Repeat([]byte("a"), 300<<10), raw: true}, {name: "b", data: []byte("bb")}, {name: "c", data: []byte("ccc")}})
 	medium := tarCommandError(tape.Sense{Key: 3, ASC: 0x11})
-	d.readFailure, d.readErr = 3, medium
+	d.readFailure, d.readErr = 4, medium
 	session, err := newTarTestReadSession(d, options)
 	require.NoError(t, err)
 	root := t.TempDir()

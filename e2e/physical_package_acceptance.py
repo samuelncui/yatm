@@ -88,7 +88,7 @@ def check_physical_arguments(args):
                 args.physical_stage + " requires the reviewed --capacity-file-mib payload plan.")
         require(args.record_mode is not None and args.record_bytes is not None
                 and 0 < args.record_bytes <= MAX_RECORD_BYTES and args.record_bytes % 512 == 0,
-                "Tar baseline requires explicit record mode and positive 512-aligned record bytes no greater than 0xfffe00.")
+                "Tar baseline requires explicit record mode and positive 512-aligned record bytes no greater than 4194304.")
         require(args.sg_device is not None and re.fullmatch(r"/dev/sg\d+", args.sg_device),
                 "Tar stages require the explicit resolved --sg-device /dev/sgN.")
         confirmation = f"CLEAR BARCODE {args.physical_device} {args.sg_device} {args.physical_barcode}"
@@ -407,7 +407,7 @@ class PhysicalAcceptance(Acceptance):
                 with self.phase("verify-inputs"):
                     self.verify_inputs()
                 with self.phase("prepare-host"):
-                    tools = (("mt", "dd", "tar", "fuser", "sqlite3", "findmnt", "python3", "sg_raw",
+                    tools = (("mt", "dd", "zstd", "tar", "fuser", "sqlite3", "findmnt", "python3", "sg_raw",
                               "sg_read_attr", "journalctl")
                              if self.args.physical_format == "tar_pax_v1" else
                              ("mt", "stenc", "fuser", "umount", "openssl", "sqlite3", "findmnt",

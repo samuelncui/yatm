@@ -36,11 +36,11 @@ func cloneTarReadState(state readplan.State) readplan.State {
 	return state
 }
 
-func (s *tarReadSession) readRange(locator *entity.TarMetadata) (readplan.Range, bool) {
-	// Exact byte positions follow from the stored offsets; whole-record rounding belongs to action accounting.
+func (s *tarReadSession) readRange(locator tarExtent) (readplan.Range, bool) {
+	// Exact byte positions follow from the offset and stored size; whole-record rounding belongs to action accounting.
 	recordBytes := uint32(s.options.Mode.MaximumBytes)
 	start, startWithin, startKnown := entity.TarObject(locator.TapeFile, locator.OffsetBytes, recordBytes)
-	end, endWithin, endKnown := entity.TarObject(locator.TapeFile, locator.EndOffsetBytes, recordBytes)
+	end, endWithin, endKnown := entity.TarObject(locator.TapeFile, locator.end(), recordBytes)
 	if !startKnown || !endKnown {
 		return readplan.Range{}, false
 	}
@@ -203,8 +203,8 @@ func (s *tarReadSession) readState() readplan.State {
 	if object, known := r.nextObject(); known {
 		state.Position = &entity.TapeBytePosition{LogicalObject: object}
 	}
-	if r.retained && !r.boundary.Filemark && !r.boundary.EOD {
-		if object, _, known := entity.TarObject(r.file, r.recordStart(), uint32(len(r.buffer))); known {
+	if r.record != nil && !r.boundary.Filemark && !r.boundary.EOD {
+		if object, _, known := entity.TarObject(r.file, r.recordStart(), uint32(r.recordBytes)); known {
 			state.Cache = &entity.TapeBytePosition{LogicalObject: object}
 		}
 	}

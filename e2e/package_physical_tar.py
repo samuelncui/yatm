@@ -315,8 +315,9 @@ class TarCases(PhysicalEvidence):
             require(isinstance(locator, dict) and row.get("signature") == item["file"]["expected"]["signature"]
                     and int(row.get("size", 0)) == int(item.get("size_bytes", 0)), "Position locator/content differs")
             # The Library export embeds StorageMetadata as protojson, whose names are camelCase.
-            offset, end = int(locator.get("offsetBytes", 0)), int(locator.get("endOffsetBytes", 0))
-            require(offset >= 0 and end > offset, "Position byte offsets are not an extent")
+            # A copy starts at its offset and takes its stored size, tar header and trailer included.
+            require(int(locator.get("offsetBytes", 0)) >= 0 and int(row.get("stored_size", 0)) > int(row.get("size", 0)),
+                    "Position offset and stored size are not an extent")
         return {"members": len(positions),
                 "scope": "Persisted locator coverage only; reload/seek qualification is separate."}
 

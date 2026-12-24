@@ -125,7 +125,7 @@ func (f *discBurnFixture) list(t *testing.T) map[string]string {
 func zstdOn() *entity.CompressionOptions {
 	return &entity.CompressionOptions{
 		Enabled: proto.Bool(true), Algorithm: proto.String("zstd"),
-		Level: entity.CompressionLevel_COMPRESSION_LEVEL_DEFAULT.Enum(), Workers: proto.Uint32(2),
+		Level: entity.CompressionLevel_COMPRESSION_LEVEL_DEFAULT.Enum(), Workers: proto.Uint32(2), FrameSizeMib: proto.Uint32(16),
 	}
 }
 

@@ -68,8 +68,8 @@ func TestTarFactoryLinearModelReachesSharedActionsAndWholeSequence(t *testing.T)
 			}
 			result, err := write.Finalize(ctx, nil)
 			require.NoError(t, err)
-			var members []*mediapkg.CompletedFile
-			require.NoError(t, tarFixtureInventory(write, result, ctx, func(member *mediapkg.CompletedFile) error { members = append(members, member); return nil }))
+			var members []*tarFixtureFile
+			require.NoError(t, tarFixtureInventory(write, result, ctx, func(member *tarFixtureFile) error { members = append(members, member); return nil }))
 			require.Len(t, members, 4)
 			stored, err := exe.Lib().CreateMedia(ctx, &library.Media{Kind: result.Media.Kind, Identity: result.Media.Identity, Profile: result.Media.Profile})
 			require.NoError(t, err)
@@ -109,7 +109,7 @@ func TestTarFactoryLinearModelReachesSharedActionsAndWholeSequence(t *testing.T)
 				require.NotNil(t, provider, reason)
 				input := iter.Seq2[readplan.Span, error](func(yield func(readplan.Span, error) bool) {
 					for index, member := range members {
-						ranges, known := provider.Ranges(mediapkg.ReadRequest{Path: member.Path, Storage: member.Storage})
+						ranges, known := provider.Ranges(mediapkg.ReadRequest{Path: member.Path, Storage: member.Storage, StoredSize: member.StoredSize})
 						require.True(t, known)
 						if !yield(readplan.Span{ID: int64(index + 1), Ranges: ranges}, nil) {
 							return
@@ -136,7 +136,7 @@ func TestTarFactoryLinearModelReachesSharedActionsAndWholeSequence(t *testing.T)
 			before := fixture.Reads
 			for index, id := range ids {
 				member := members[id-1]
-				source, err := read.Source(mediapkg.ReadRequest{Path: member.Path, Storage: member.Storage})
+				source, err := read.Source(mediapkg.ReadRequest{Path: member.Path, Storage: member.Storage, StoredSize: member.StoredSize})
 				require.NoError(t, err)
 				file, err := source.Content.Open(ctx)
 				require.NoError(t, err)
@@ -229,7 +229,9 @@ func TestTarFactoryLogicalReadUsesApplicableTimingAndRetainedRecord(t *testing.T
 			ctx := context.Background()
 			exe, backend, fixture, _ := tarFactoryFixture(t)
 			fixture.HideAlgorithm = condition == "unknown encrypted algorithm"
-			write, err := newTarFixtureWriteSession(openWrite(ctx, backend, tarFormatTarget(entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE)))
+			format := tarFormatTarget(entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE)
+			format.Profile.GetTape().GetTar().RecordBytes = proto.Uint32(8192)
+			write, err := newTarFixtureWriteSession(openWrite(ctx, backend, format))
 			require.NoError(t, err)
 			contents := [][]byte{[]byte("first content"), []byte("second content")}
 			for index, data := range contents {
@@ -237,14 +239,13 @@ func TestTarFactoryLogicalReadUsesApplicableTimingAndRetainedRecord(t *testing.T
 			}
 			result, err := write.Finalize(ctx, nil)
 			require.NoError(t, err)
-			var members []*mediapkg.CompletedFile
-			require.NoError(t, tarFixtureInventory(write, result, ctx, func(member *mediapkg.CompletedFile) error {
+			var members []*tarFixtureFile
+			require.NoError(t, tarFixtureInventory(write, result, ctx, func(member *tarFixtureFile) error {
 				members = append(members, member)
 				return nil
 			}))
 			require.Len(t, members, 2)
-			require.Equal(t, members[0].Storage.Metadata.GetTar().OffsetBytes/4096,
-				members[1].Storage.Metadata.GetTar().OffsetBytes/4096)
+			require.Less(t, members[1].Storage.Metadata.GetTar().OffsetBytes+uint64(*members[1].StoredSize), uint64(8192))
 			stored, err := exe.Lib().CreateMedia(ctx, &library.Media{
 				Kind: result.Media.Kind, Identity: result.Media.Identity, Profile: result.Media.Profile,
 			})
@@ -289,7 +290,7 @@ func TestTarFactoryLogicalReadUsesApplicableTimingAndRetainedRecord(t *testing.T
 			beforeReads, beforeLocates := fixture.Reads, len(fixture.LocateCommands)
 			for _, index := range []int{0, 1, 0} {
 				member := members[index]
-				source, err := read.Source(mediapkg.ReadRequest{Path: member.Path, Storage: member.Storage})
+				source, err := read.Source(mediapkg.ReadRequest{Path: member.Path, Storage: member.Storage, StoredSize: member.StoredSize})
 				require.NoError(t, err)
 				file, err := source.Content.Open(ctx)
 				require.NoError(t, err)

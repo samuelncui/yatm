@@ -113,7 +113,7 @@ func tarReadRecordEnd(position *entity.TapeBytePosition, bits uint32) (uint64, b
 	return end, true
 }
 
-func (s *tarReadSession) finishReadOrder(locator *entity.TarMetadata, prediction *readplan.State) {
+func (s *tarReadSession) finishReadOrder(locator tarExtent, prediction *readplan.State) {
 	// Use existing reader/locator state; no estimated cursor replaces the counted position.
 	if s.options.ReadModel == nil && s.options.ReadTiming == nil || s.readOrderDisabled {
 		return

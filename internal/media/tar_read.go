@@ -1,40 +1,39 @@
 package media
 
 import (
-	"archive/tar"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"math"
-	"strconv"
-	"strings"
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/compression"
 	"github.com/samuelncui/yatm/internal/device/tape"
 	"github.com/samuelncui/yatm/internal/media/readplan"
+	"github.com/samuelncui/yatm/internal/transfer/framedtar"
 	"google.golang.org/protobuf/proto"
 )
 
 // tarRecordReader reads one Tape file's full records. Its byte offsets count from the beginning of
 // partition zero: offset is the next byte returned to the consumer and next is the first byte of the
-// next record the device returns. A retained record is the one ending at next.
+// next record the device returns. A retained record is the one ending at next; the buffer behind the Tape
+// lends it until the next one is read.
 type tarRecordReader struct {
-	device             tarRecordDevice
+	source             *recordAhead
 	ctx                context.Context
-	buffer, pending    []byte
+	recordBytes        int
+	record, pending    []byte // the retained record, and what is unread of it
 	file, offset, next uint64
-	retained           bool
 	boundary           tape.RecordResult
 	err                error
 }
 
 func (r *tarRecordReader) readRecord() error {
 	// Keep the complete current record for later members, including headers already consumed.
-	result, err := r.device.Read(r.ctx, r.buffer)
+	r.record, r.pending = nil, nil
+	record, result, err := r.source.next(r.ctx)
 	if err != nil {
 		// A current medium error is the member's own failure; every other device failure stops the lane.
 		r.err = err
@@ -43,7 +42,7 @@ func (r *tarRecordReader) readRecord() error {
 		}
 		return r.err
 	}
-	if !result.AcceptedKnown || result.Bytes < 0 || result.Bytes > len(r.buffer) {
+	if !result.AcceptedKnown || result.Bytes < 0 || result.Bytes > r.recordBytes {
 		r.err = errors.Join(ErrReadUnavailable, errors.New("tar read record byte count is invalid"))
 		return r.err
 	}
@@ -61,7 +60,7 @@ func (r *tarRecordReader) readRecord() error {
 	}
 
 	// Every Tape file consists of full records, which byte offsets and logical objects rely on.
-	if result.Bytes != len(r.buffer) {
+	if result.Bytes != r.recordBytes {
 		r.err = errors.Join(ErrReadUnavailable, errors.New("tar record is shorter than the recorded record bytes"))
 		return r.err
 	}
@@ -70,29 +69,8 @@ func (r *tarRecordReader) readRecord() error {
 		return r.err
 	}
 	r.next += uint64(result.Bytes)
-	r.retained = true
-	r.pending = r.buffer
+	r.record, r.pending = record, record
 	return nil
-}
-
-// framed reports whether the next byte starts a compressed frame rather than a tar header, reading the
-// next record when none is retained. A tar header starts a 512-byte block, so fewer than four bytes
-// left in the record can only start a frame. At a boundary it reports false, and reading sees EOF.
-func (r *tarRecordReader) framed() (bool, error) {
-	if len(r.pending) == 0 {
-		if r.err != nil {
-			return false, r.err
-		}
-		if r.boundary.Filemark || r.boundary.EOD {
-			return false, nil
-		}
-		if err := r.readRecord(); errors.Is(err, io.EOF) {
-			return false, nil
-		} else if err != nil {
-			return false, err
-		}
-	}
-	return len(r.pending) < 4 || compression.FrameAlgorithm(r.pending) != "", nil
 }
 
 // drain reads the rest of the Tape file's records without parsing them, through its boundary.
@@ -107,7 +85,7 @@ func (r *tarRecordReader) drain() error {
 }
 
 // recordStart returns the first byte of the retained record.
-func (r *tarRecordReader) recordStart() uint64 { return r.next - uint64(len(r.buffer)) }
+func (r *tarRecordReader) recordStart() uint64 { return r.next - uint64(r.recordBytes) }
 
 // position returns the Tape file and logical object the device returns next, past a filemark already
 // read.
@@ -119,7 +97,7 @@ func (r *tarRecordReader) position() (file, object uint64, known bool) {
 		}
 		file++
 	}
-	object, _, known = entity.TarObject(file, r.next, uint32(len(r.buffer)))
+	object, _, known = entity.TarObject(file, r.next, uint32(r.recordBytes))
 	return file, object, known
 }
 
@@ -130,252 +108,65 @@ func (r *tarRecordReader) nextObject() (uint64, bool) {
 }
 
 func (r *tarRecordReader) Read(data []byte) (int, error) {
-	// A filemark/EOD is a physical boundary; actual read errors retain their original cause.
 	if len(data) == 0 {
 		return 0, nil
 	}
-	if len(r.pending) == 0 {
-		if r.err != nil {
-			return 0, r.err
-		}
-		if r.boundary.Filemark || r.boundary.EOD {
-			return 0, io.EOF
-		}
-		if err := r.readRecord(); err != nil {
-			return 0, err
-		}
+	if err := r.fill(); err != nil {
+		return 0, err
 	}
-
-	// Advance only consumed bytes; retained suffixes do not advance the device object again.
 	n := copy(data, r.pending)
+	return n, r.pass(n)
+}
+
+// Discard passes over n bytes without copying them.
+func (r *tarRecordReader) Discard(n int64) (passed int64, err error) {
+	for passed < n {
+		if err := r.fill(); err != nil {
+			return passed, err
+		}
+		part := min(n-passed, int64(len(r.pending)))
+		if err := r.pass(int(part)); err != nil {
+			return passed, err
+		}
+		passed += part
+	}
+	return passed, nil
+}
+
+// fill reads the next record once the retained one is consumed. A filemark/EOD is a physical boundary; actual
+// read errors retain their original cause.
+func (r *tarRecordReader) fill() error {
+	switch {
+	case len(r.pending) > 0:
+		return nil
+	case r.err != nil:
+		return r.err
+	case r.boundary.Filemark || r.boundary.EOD:
+		return io.EOF
+	}
+	return r.readRecord()
+}
+
+// pass advances only over consumed bytes; retained suffixes do not advance the device object again.
+func (r *tarRecordReader) pass(n int) error {
 	if r.offset > math.MaxUint64-uint64(n) {
 		r.err = errors.New("tar read byte offset overflow")
-		return 0, r.err
+		return r.err
 	}
 	r.pending = r.pending[n:]
 	r.offset += uint64(n)
-	return n, nil
+	return nil
 }
 
-type tarReadMember struct {
-	reader     *tar.Reader
-	header     *tar.Header
-	start, end uint64
-	xattrs     map[string][]byte
-	// frames is a compressed member's plaintext, nil for a plain member.
-	frames *tarFrameStream
-}
-
-// nextTarMember parses the plain member at the record reader's offset.
-func nextTarMember(r *tarRecordReader) (*tarReadMember, error) {
-	start := r.offset
-	member, err := parseTarMember(r)
-	if err != nil {
-		return nil, err
+// skipTo reads on to offset of the same Tape file without parsing the bytes between.
+func (r *tarRecordReader) skipTo(offset uint64) error {
+	if r.offset > offset {
+		return errors.New("tar member locator lies before the read position")
 	}
-
-	// The exclusive member end includes padding regardless of its physical record boundaries.
-	padded := uint64((member.header.Size + 511) / 512 * 512)
-	if r.offset > math.MaxUint64-padded {
-		return nil, errors.New("tar member byte offset overflow")
-	}
-	member.start, member.end = start, r.offset+padded
-	return member, nil
-}
-
-// parseTarMember reads one member's header chain from r, a plain Tape file's records or a compressed
-// one's plaintext, and returns the member with its payload reader over r. io.EOF reports the
-// end-of-archive blocks or no further member.
-func parseTarMember(r io.Reader) (*tarReadMember, error) {
-	// Guard framing and total local-header allocation; archive/tar owns checksum/PAX parsing.
-	var chain bytes.Buffer
-	for {
-		var block [512]byte
-		if _, err := io.ReadFull(r, block[:]); err != nil {
-			return nil, err
-		}
-		if bytes.Equal(block[:], make([]byte, 512)) {
-			if chain.Len() != 0 {
-				return nil, errors.New("tar local PAX header has no member")
-			}
-			if _, err := io.ReadFull(r, block[:]); err != nil {
-				return nil, err
-			}
-			if !bytes.Equal(block[:], make([]byte, 512)) {
-				return nil, errors.New("tar terminator second block is not zero")
-			}
-			return nil, io.EOF
-		}
-		kind := block[156]
-		if kind != tar.TypeXHeader && kind != tar.TypeReg && kind != tar.TypeRegA {
-			return nil, fmt.Errorf("unsupported tar member type, type=%d", kind)
-		}
-		chain.Write(block[:])
-		if kind != tar.TypeXHeader {
-			break
-		}
-		size, err := tarExtensionSize(block[124:136])
-		if err != nil {
-			return nil, err
-		}
-		padded := (size + 511) / 512 * 512
-		if padded > tarMaxHeaderBytes-chain.Len()-512 {
-			return nil, errors.New("tar local PAX chain exceeds metadata envelope")
-		}
-		payload := make([]byte, padded)
-		if _, err := io.ReadFull(r, payload); err != nil {
-			return nil, err
-		}
-		if !tarZeroBytes(payload[size:]) {
-			return nil, errors.New("tar PAX padding is not zero")
-		}
-		chain.Write(payload)
-	}
-
-	// The standard reader interprets the bounded chain and streams the original record payload.
-	reader := tar.NewReader(io.MultiReader(bytes.NewReader(chain.Bytes()), r))
-	header, err := reader.Next()
-	if err != nil {
-		return nil, fmt.Errorf("parse tar header failed, %w", err)
-	}
-	if header.Typeflag != tar.TypeReg || header.Size < 0 || header.Size > math.MaxInt64-511 {
-		return nil, errors.New("unsupported tar regular member size/type")
-	}
-	if err := checkTarPath(header.Name); err != nil {
-		return nil, err
-	}
-
-	// Decode raw PAX attributes; the engine owns their ordinary selection and generic limits.
-	xattrs := make(map[string][]byte)
-	for key, value := range header.PAXRecords {
-		if strings.HasPrefix(key, "GNU.sparse.") {
-			return nil, errors.New("tar sparse extensions are unsupported")
-		}
-		if !strings.HasPrefix(key, "SCHILY.xattr.") {
-			continue
-		}
-		name := strings.TrimPrefix(key, "SCHILY.xattr.")
-		if err := checkTarXattrName(name); err != nil {
-			return nil, err
-		}
-		xattrs[name] = []byte(value)
-	}
-	return &tarReadMember{reader: reader, header: header, xattrs: xattrs}, nil
-}
-
-// openTarFrames parses the compressed member whose frames start at the record reader's offset and end
-// at end, its locator's end.
-func openTarFrames(r *tarRecordReader, end uint64) (*tarReadMember, error) {
-	start := r.offset
-	if end <= start || end-start > math.MaxInt64 {
-		return nil, errors.New("tar member locator has an invalid frame extent")
-	}
-	frames := newTarFrameStream(io.LimitReader(r, int64(end-start)))
-	member, err := parseTarMember(frames)
-	if err != nil {
-		return nil, err
-	}
-	member.start, member.end, member.frames = start, end, frames
-	return member, nil
-}
-
-// tarFrameStream reads the plaintext of a compressed Tape file frame by frame, so that between frames
-// the record reader's offset is a frame boundary.
-type tarFrameStream struct {
-	frames    *compression.FrameReader
-	data      io.Reader             // plaintext of the open data frame; nil between frames
-	left      uint64                // plaintext bytes the open frame still holds
-	algorithm compression.Algorithm // the algorithm of the last data frame opened
-}
-
-// newTarFrameStream reads frames from src, which reads a record reader from its current offset.
-func newTarFrameStream(src io.Reader) *tarFrameStream {
-	return &tarFrameStream{frames: compression.NewFrameReader(src)}
-}
-
-func (f *tarFrameStream) Read(p []byte) (int, error) {
-	for {
-		if f.data == nil {
-			if err := f.open(); err != nil {
-				return 0, err
-			}
-		}
-		n, err := f.data.Read(p)
-		f.left -= uint64(min(uint64(n), f.left))
-		if err == nil && f.left == 0 && n > 0 {
-			err = f.close()
-		}
-		if err == io.EOF {
-			f.data, err = nil, nil
-		}
-		if n > 0 || err != nil || len(p) == 0 {
-			return n, err
-		}
-	}
-}
-
-// open opens the next data frame, skipping padding frames; io.EOF reports a clean end of the source.
-func (f *tarFrameStream) open() error {
-	for {
-		info, err := f.frames.Next()
-		if err != nil {
-			return err
-		}
-		if !info.Skippable {
-			f.data, err = f.frames.Plaintext()
-			f.left, f.algorithm = info.ContentSize, info.Algorithm
-			return err
-		}
-		if _, err := f.frames.Skip(); err != nil {
-			return err
-		}
-	}
-}
-
-// close reads the open frame to its end, which verifies it, once its plaintext is consumed.
-func (f *tarFrameStream) close() error {
-	var extra [1]byte
-	for {
-		n, err := f.data.Read(extra[:])
-		if n != 0 {
-			return fmt.Errorf("tar frame holds more than its content size, %w", compression.ErrCorrupt)
-		}
-		if err != nil {
-			return err
-		}
-	}
-}
-
-// boundary reports whether the stream stands between frames.
-func (f *tarFrameStream) boundary() bool { return f.data == nil }
-
-// discard skips n plaintext bytes, passing over whole frames without decoding them.
-func (f *tarFrameStream) discard(n uint64) error {
-	for n > 0 {
-		if f.data == nil {
-			info, err := f.frames.Next()
-			if err == io.EOF {
-				return io.ErrUnexpectedEOF
-			}
-			if err != nil {
-				return err
-			}
-			if info.Skippable || info.ContentSize <= n {
-				if _, err := f.frames.Skip(); err != nil {
-					return err
-				}
-				n -= min(n, info.ContentSize)
-				continue
-			}
-			if f.data, err = f.frames.Plaintext(); err != nil {
-				return err
-			}
-			f.left = info.ContentSize
-		}
-		skipped, err := io.CopyN(io.Discard, f, int64(min(n, f.left, math.MaxInt64)))
-		n -= uint64(skipped)
+	for r.offset < offset {
+		_, err := r.Discard(int64(min(offset-r.offset, math.MaxInt64)))
 		if errors.Is(err, io.EOF) {
-			return io.ErrUnexpectedEOF
+			return errors.Join(ErrReadUnavailable, errors.New("tar member locator lies beyond its Tape file's records"))
 		}
 		if err != nil {
 			return err
@@ -384,107 +175,11 @@ func (f *tarFrameStream) discard(n uint64) error {
 	return nil
 }
 
-// end requires that no plaintext follows, through the end of the source.
-func (f *tarFrameStream) end() error {
-	var extra [1]byte
-	for {
-		n, err := f.Read(extra[:])
-		if n != 0 {
-			return errors.New("tar member frames continue past its locator end")
-		}
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-	}
-}
-
-// tarFrameDamage reports a compressed member's decode failure: damage to its content, unlike a
+// tarFrameDamage reports a member whose frames fail to decode or verify: damage to its content, unlike a
 // medium error or a lane failure.
 func tarFrameDamage(err error) bool {
 	return !tape.IsMediumError(err) && !errors.Is(err, ErrReadUnavailable) &&
 		(errors.Is(err, compression.ErrCorrupt) || errors.Is(err, compression.ErrTruncated))
-}
-
-// skipFrames walks whole frames from the record reader's offset to target without decoding them.
-func skipFrames(r *tarRecordReader, target uint64) error {
-	frames := compression.NewFrameReader(r)
-	for r.offset < target {
-		_, err := frames.Next()
-		if err == io.EOF {
-			return errors.New("tar locator lies beyond its Tape file's frames")
-		}
-		if err == nil {
-			_, err = frames.Skip()
-		}
-		if err != nil {
-			return err
-		}
-	}
-	if r.offset != target {
-		return errors.New("tar locator is not a frame boundary")
-	}
-	return nil
-}
-
-func tarExtensionSize(field []byte) (int, error) {
-	// This transport envelope reads only the extension length; standard tar validates the header.
-	if field[0]&0x80 != 0 {
-		return 0, errors.New("unsupported tar extension size encoding")
-	}
-	size, err := strconv.ParseUint(strings.Trim(string(field), " \x00"), 8, 32)
-	if err != nil || size > 1<<20 {
-		return 0, errors.New("tar extension size exceeds metadata envelope")
-	}
-	return int(size), nil
-}
-
-func tarZeroBytes(data []byte) bool {
-	for _, value := range data {
-		if value != 0 {
-			return false
-		}
-	}
-	return true
-}
-
-func finishTarMember(r *tarRecordReader, member *tarReadMember) error {
-	if member.frames != nil {
-		return finishTarFrames(member)
-	}
-	// A successful consumer Close requires complete payload and its observed zero padding.
-	if r.offset > member.end {
-		return errors.New("tar member cursor exceeds exclusive end")
-	}
-	if remaining := member.end - r.offset; remaining > 511 {
-		return io.ErrUnexpectedEOF
-	}
-	padding := make([]byte, int(member.end-r.offset))
-	if _, err := io.ReadFull(r, padding); err != nil {
-		return err
-	}
-	if !tarZeroBytes(padding) {
-		return errors.New("tar member padding is not zero")
-	}
-	return nil
-}
-
-// finishTarFrames reads a compressed member's zero padding and requires its frames to end at its
-// locator's end.
-func finishTarFrames(member *tarReadMember) error {
-	padding := make([]byte, (member.header.Size+511)/512*512-member.header.Size)
-	if _, err := io.ReadFull(member.frames, padding); err != nil {
-		if errors.Is(err, io.EOF) {
-			return io.ErrUnexpectedEOF
-		}
-		return err
-	}
-	if !tarZeroBytes(padding) {
-		return errors.New("tar member padding is not zero")
-	}
-	return member.frames.end()
 }
 
 var _ ReadSession = (*tarReadSession)(nil)
@@ -497,27 +192,25 @@ type tarReadSession struct {
 	active            bool
 	finalized         bool
 	navigator         tarNavigator
+	ahead             *recordAhead // stands between the Session and the device
 	failed            error
 	cursorLost        bool // a medium error left the physical cursor untrusted
 	readOrderDisabled bool
-	// damaged is the decode failure that left the cursor inside a compressed member's frames; the
-	// record position stays trusted, but the next member is reached by its own locator.
+	// damaged is the decode failure that left the cursor inside a member's frames; the record position
+	// stays trusted, but the next member is reached by its own locator.
 	damaged error
 }
 
-// tarMemberError marks a medium error or a decode failure that fail recorded: it ended only its
-// member, so the engine keeps admitting later members. Every lane-wide failure is returned unchanged.
-func tarMemberError(err error) error {
-	if !tape.IsMediumError(err) && !tarFrameDamage(err) {
-		return err
+// fail records a content-read failure and returns it as the engine receives it. A medium error ends only
+// its member and leaves the cursor untrusted, which also withdraws later cost estimates. A decode failure
+// ends only its member and leaves the cursor inside its frames. Both are marked so that the engine keeps
+// admitting later members. Every other failure stops the lane unchanged.
+func (s *tarReadSession) fail(err error) error {
+	// Passing over a damaged frame can meet a device failure that the damage hides. A lost cursor's reader
+	// still holds the failure that lost it.
+	if s.records.err != nil && !s.cursorLost && !errors.Is(err, s.records.err) {
+		err = errors.Join(err, s.records.err)
 	}
-	return tarSettled(err)
-}
-
-// fail records a content-read failure. A medium error ends only its member and leaves the cursor
-// untrusted, which also withdraws later cost estimates. A decode failure ends only its member and
-// leaves the cursor inside its frames. Every other failure stops the lane.
-func (s *tarReadSession) fail(err error) {
 	switch {
 	case tape.IsMediumError(err):
 		s.cursorLost, s.readOrderDisabled = true, true
@@ -525,7 +218,9 @@ func (s *tarReadSession) fail(err error) {
 		s.damaged = err
 	default:
 		s.failed = err
+		return err
 	}
+	return tarSettled(err)
 }
 
 // newTarReadSession wraps a prepared Tape positioned at the first byte of options.TapeFile;
@@ -544,15 +239,19 @@ func newTarReadSession(device tarRecordDevice, options TarSessionOptions) (ReadS
 	}
 
 	// Counting the records and filemarks read or spaced over keeps this position known.
-	s := &tarReadSession{sessionInfo: info, device: device, options: options, navigator: options.Navigator}
+	ahead := newRecordAhead(device, options.Navigator, options.Mode.MaximumBytes, options.Buffer)
+	s := &tarReadSession{sessionInfo: info, device: ahead, ahead: ahead, options: options}
+	s.Caps.Buffered = true
+	if options.Navigator != nil {
+		s.navigator = ahead
+	}
 	s.records = s.recordReader(context.Background(), options.TapeFile, options.Offset)
 	return s, nil
 }
 
 // recordReader starts at offset, the first byte of a record of file, with nothing retained.
 func (s *tarReadSession) recordReader(ctx context.Context, file, offset uint64) *tarRecordReader {
-	return &tarRecordReader{device: s.device, ctx: ctx, buffer: make([]byte, s.options.Mode.MaximumBytes),
-		file: file, offset: offset, next: offset}
+	return &tarRecordReader{source: s.ahead, ctx: ctx, recordBytes: s.options.Mode.MaximumBytes, file: file, offset: offset, next: offset}
 }
 
 // restart rewinds to Tape file 0 at BOT, where the counted position starts.
@@ -576,8 +275,8 @@ func (s *tarReadSession) seek(ctx context.Context, file, offset uint64) error {
 	// After a medium error neither the retained record nor the cursor is trusted.
 	r := s.records
 	current := !s.cursorLost && r.file == file && !r.boundary.Filemark && !r.boundary.EOD
-	if current && r.retained && r.recordStart() == start {
-		r.ctx, r.offset, r.pending = ctx, offset, r.buffer[within:]
+	if current && r.record != nil && r.recordStart() == start {
+		r.ctx, r.offset, r.pending = ctx, offset, r.record[within:]
 		return nil
 	}
 	if current && r.next == start {
@@ -593,8 +292,12 @@ func (s *tarReadSession) seek(ctx context.Context, file, offset uint64) error {
 	return s.loadRecord(ctx, file, offset)
 }
 
-// tarSpaceLimit is the largest count SPACE(6) carries in either direction.
-const tarSpaceLimit = 0x7fffff
+const (
+	// tarSpaceLimit is the largest count SPACE(6) carries in either direction.
+	tarSpaceLimit = 0x7fffff
+	// spaceRecords and spaceFilemarks are what SPACE counts.
+	spaceRecords, spaceFilemarks = 0, 1
+)
 
 // space moves the device to object, the logical object of file that holds the next record to read,
 // by SPACE over records. It starts from the tracked position, or from BOT after REWIND when the
@@ -603,6 +306,11 @@ const tarSpaceLimit = 0x7fffff
 // residuals must add up to exactly the records the offsets put between; any other stop or count
 // disagrees with the locator and stops the lane.
 func (s *tarReadSession) space(ctx context.Context, file, object uint64) error {
+	settled, err := s.ahead.settle(ctx)
+	if err != nil {
+		return errors.Join(ErrReadUnavailable, err)
+	}
+	s.cursorLost = s.cursorLost || !settled
 	from, at, known := s.records.position()
 	if s.cursorLost || !known || file < from {
 		if err := s.device.Rewind(ctx); err != nil {
@@ -613,7 +321,7 @@ func (s *tarReadSession) space(ctx context.Context, file, object uint64) error {
 	if file == from && object < at {
 		for back := at - object; back > 0; {
 			count := min(back, tarSpaceLimit)
-			if err := s.device.Space(ctx, 0, -int32(count)); err != nil {
+			if err := s.device.Space(ctx, spaceRecords, -int32(count)); err != nil {
 				return errors.Join(ErrReadUnavailable, fmt.Errorf("tar SPACE back to the member failed, %w", err))
 			}
 			back -= count
@@ -634,7 +342,7 @@ func (s *tarReadSession) space(ctx context.Context, file, object uint64) error {
 			want++
 		}
 		count := int32(min(want, tarSpaceLimit))
-		err := s.device.Space(ctx, 0, count)
+		err := s.device.Space(ctx, spaceRecords, count)
 		stop, boundary := err.(*tape.SpaceBoundary)
 		switch {
 		case err == nil && uint64(count) < want:
@@ -669,12 +377,12 @@ func (s *tarReadSession) loadRecord(ctx context.Context, file, offset uint64) er
 	if err != nil {
 		return err
 	}
-	s.records.offset, s.records.pending = offset, s.records.buffer[within:]
+	s.records.offset, s.records.pending = offset, s.records.record[within:]
 	s.cursorLost = false
 	return nil
 }
 
-func (s *tarReadSession) prepareRead(ctx context.Context, locator *entity.TarMetadata) (*readplan.State, error) {
+func (s *tarReadSession) prepareRead(ctx context.Context, locator tarExtent) (*readplan.State, error) {
 	// Runtime uses exactly the action evaluated by the planner, when that action has a complete quote.
 	// A lost cursor admits only positioning at the recorded offset.
 	interval, ranged := s.readRange(locator)
@@ -686,10 +394,10 @@ func (s *tarReadSession) prepareRead(ctx context.Context, locator *entity.TarMet
 	switch transition.Method {
 	case readplan.MethodCache:
 		r := s.records
-		if !r.retained || r.recordStart() != locator.OffsetBytes-within {
+		if r.record == nil || r.recordStart() != locator.OffsetBytes-within {
 			return nil, errors.New("tar header differs from retained record")
 		}
-		r.ctx, r.offset, r.pending = ctx, locator.OffsetBytes, r.buffer[within:]
+		r.ctx, r.offset, r.pending = ctx, locator.OffsetBytes, r.record[within:]
 	case readplan.MethodContinue:
 		if err := s.continueRead(ctx, locator.TapeFile); err != nil {
 			return nil, err
@@ -739,7 +447,7 @@ type tarContentSource struct {
 }
 
 func (source *tarContentSource) Open(ctx context.Context) (file fs.File, openErr error) {
-	// A selected read reuses the forward cursor and proves every skipped member boundary.
+	// A selected read reuses the forward cursor when it already reaches the member.
 	s := source.session
 	if s.failed != nil {
 		return nil, errors.Join(ErrReadUnavailable, s.failed)
@@ -749,8 +457,7 @@ func (source *tarContentSource) Open(ctx context.Context) (file fs.File, openErr
 	}
 	defer func() {
 		if openErr != nil {
-			s.fail(openErr)
-			openErr = tarMemberError(openErr)
+			openErr = s.fail(openErr)
 		}
 	}()
 
@@ -759,123 +466,61 @@ func (source *tarContentSource) Open(ctx context.Context) (file fs.File, openErr
 	if err != nil {
 		return nil, err
 	}
-	reader, err := source.open(ctx, locator)
+	prediction, err := s.reach(ctx, locator)
 	if err != nil {
 		return nil, err
 	}
-	return reader, nil
-}
 
-// open positions the lane at the selected member and parses its header. A medium error in an
-// earlier member or Tape file, before the selected header was read, leaves the selected member
-// unread, so open tries once more: the lost cursor admits only LOCATE, or SPACE from BOT, to the
-// record holding the selected header, which reads no earlier member.
-func (source *tarContentSource) open(ctx context.Context, locator *entity.TarMetadata) (*tarContentReader, error) {
-	s := source.session
-	relocateAfter := func(err error) (*tarContentReader, error) {
-		s.fail(err)
-		return source.open(ctx, locator)
-	}
-	prediction, err := s.prepareRead(ctx, locator)
-	if err != nil {
-		// Positioning reads the selected file's record first; only a continued read stops in an earlier
-		// file, whose medium error belongs to no selected member.
-		if s.records.file < locator.TapeFile && tape.IsMediumError(err) {
-			return relocateAfter(err)
-		}
-		return nil, err
-	}
-
-	// Positioning settles where a decode failure left the cursor.
-	s.damaged = nil
-
-	// Skipped members must settle their real padding before the selected source can open; a compressed
-	// Tape file's are passed over frame by frame.
-	for {
-		s.records.ctx = ctx
-		start := s.records.offset
-		framed, err := s.records.framed()
-		if err == nil && framed {
-			return source.openFrames(locator, prediction, relocateAfter)
-		}
-		var member *tarReadMember
-		if err == nil {
-			member, err = nextTarMember(s.records)
-		}
-		if err != nil {
-			if start < locator.OffsetBytes && tape.IsMediumError(err) {
-				return relocateAfter(err)
-			}
-			return nil, err
-		}
-		if member.start == locator.OffsetBytes {
-			if member.header.Name != source.request.Path {
-				return nil, errors.New("tar locator/header path mismatch")
-			}
-			if member.end != locator.EndOffsetBytes {
-				return nil, errors.New("tar member end differs from locator")
-			}
-			s.active = true
-			return &tarContentReader{session: s, member: member, prediction: prediction, locator: locator}, nil
-		}
-		if member.start > locator.OffsetBytes {
-			return nil, errors.New("tar locator is not a header-chain boundary")
-		}
-		if _, err := io.Copy(io.Discard, member.reader); err != nil {
-			if tape.IsMediumError(err) {
-				return relocateAfter(err)
-			}
-			return nil, err
-		}
-		if err := finishTarMember(s.records, member); err != nil {
-			if tape.IsMediumError(err) {
-				return relocateAfter(err)
-			}
-			return nil, err
-		}
-	}
-}
-
-// openFrames opens the selected member of a compressed Tape file, first walking the frames of any
-// member before it. A medium error or damage in those frames positions at the selected member instead.
-func (source *tarContentSource) openFrames(locator *entity.TarMetadata, prediction *readplan.State,
-	relocateAfter func(error) (*tarContentReader, error),
-) (*tarContentReader, error) {
-	s := source.session
-	if s.records.offset < locator.OffsetBytes {
-		if err := skipFrames(s.records, locator.OffsetBytes); err != nil {
-			if tape.IsMediumError(err) || tarFrameDamage(err) {
-				return relocateAfter(err)
-			}
-			return nil, err
-		}
-	}
-	if s.records.offset != locator.OffsetBytes {
-		return nil, errors.New("tar locator is not a header-chain boundary")
-	}
-	member, err := openTarFrames(s.records, locator.EndOffsetBytes)
+	// The member's own header must name the path its record holds.
+	member, err := framedtar.OpenMember(s.records, locator.stored)
 	if err != nil {
 		return nil, err
 	}
-	if member.header.Name != source.request.Path {
+	if member.Header().Name != source.request.Path {
+		// The checksum of its first frame tells whether the name itself is damaged.
+		if _, err := io.CopyN(io.Discard, member, compression.MaxFrameBytes); err != nil && err != io.EOF {
+			return nil, err
+		}
 		return nil, errors.New("tar locator/header path mismatch")
 	}
 	s.active = true
 	return &tarContentReader{session: s, member: member, prediction: prediction, locator: locator}, nil
 }
 
+// reach positions the lane at the member's first byte. A medium error in a record before the one that
+// holds that byte leaves the member unread, so reach tries once more: the lost cursor admits only
+// LOCATE, or SPACE from BOT, to that record, which reads no earlier one.
+func (s *tarReadSession) reach(ctx context.Context, locator tarExtent) (*readplan.State, error) {
+	prediction, err := s.prepareRead(ctx, locator)
+	if err != nil && s.records.file >= locator.TapeFile {
+		// Positioning reads the member's own record first; only a continued read stops in an earlier file.
+		return nil, err
+	}
+	if err == nil {
+		// Positioning settles where a decode failure left the cursor; a continued read still passes over the
+		// bytes before the member.
+		s.damaged, s.records.ctx = nil, ctx
+		err = s.records.skipTo(locator.OffsetBytes)
+	}
+	if err == nil || !tape.IsMediumError(err) {
+		return prediction, err
+	}
+	_ = s.fail(err)
+	return s.reach(ctx, locator)
+}
+
 type tarContentReader struct {
 	session    *tarReadSession
-	member     *tarReadMember
+	member     *framedtar.MemberReader
 	read       int64
 	closed     bool
 	prediction *readplan.State
-	locator    *entity.TarMetadata
+	locator    tarExtent
 }
 
-func (r *tarContentReader) Stat() (fs.FileInfo, error) { return r.member.header.FileInfo(), nil }
+func (r *tarContentReader) Stat() (fs.FileInfo, error) { return r.member.Header().Info, nil }
 
-func (r *tarContentReader) Xattrs() (map[string][]byte, error) { return r.member.xattrs, nil }
+func (r *tarContentReader) Xattrs() (map[string][]byte, error) { return r.member.Header().Xattrs, nil }
 
 func (r *tarContentReader) Read(data []byte) (int, error) {
 	if r.closed {
@@ -884,11 +529,10 @@ func (r *tarContentReader) Read(data []byte) (int, error) {
 	if r.session.failed != nil {
 		return 0, r.session.failed
 	}
-	n, err := r.member.reader.Read(data)
+	n, err := r.member.Read(data)
 	r.read += int64(n)
 	if err != nil && !errors.Is(err, io.EOF) {
-		r.session.fail(err)
-		err = tarMemberError(err)
+		err = r.session.fail(err)
 	}
 	return n, err
 }
@@ -897,26 +541,31 @@ func (r *tarContentReader) Close() error {
 	if r.closed {
 		return errors.New("tar member Close called twice")
 	}
-	// Failed payload/padding never admits another source or acknowledges an estimated end. A medium
-	// error ends only this member; the record reader retains it for this Close.
+	// Failed content or a failed trailer never admits another source or acknowledges an estimated end. A
+	// medium error ends only this member; the record reader retains it for this Close.
 	r.closed = true
 	r.session.active = false
 	if r.session.failed != nil {
 		return r.session.failed
 	}
 	if r.session.cursorLost {
-		return tarMemberError(r.session.records.err)
+		return tarSettled(r.session.records.err)
 	}
 	if r.session.damaged != nil {
 		return tarSettled(r.session.damaged)
 	}
-	if r.read != r.member.header.Size {
+	if r.read != r.member.Header().Info.Size() {
 		r.session.failed = io.ErrUnexpectedEOF
 		return r.session.failed
 	}
-	if err := finishTarMember(r.session.records, r.member); err != nil {
-		r.session.fail(err)
-		return tarMemberError(err)
+
+	// The member counts as read once its trailer and last frame verify. Archive never records a voided one.
+	trailer, err := r.member.Trailer()
+	if err == nil && trailer.Void {
+		err = errors.New("tar locator addresses a voided member")
+	}
+	if err != nil {
+		return r.session.fail(err)
 	}
 
 	// A safe difference from predicted record consumption withdraws only later cost estimates.
@@ -933,6 +582,7 @@ func (s *tarReadSession) Finalize(ctx context.Context, cause error) (FinalInvent
 		return nil, errors.New("tar read session finalized twice")
 	}
 	s.finalized = true
+	s.ahead.stop()
 	return nil, s.options.Release(ctx)
 }
 
@@ -952,47 +602,16 @@ func (s *tarReadSession) WalkInventory(ctx context.Context, emit func(*Inventory
 	if err := s.restart(ctx); err != nil {
 		return err
 	}
-
-	// Hold back one complete member: a following void marker of the same name drops both.
-	var held *InventoryEntry
-	take := func(member *tarReadMember, entry *InventoryEntry) error {
-		if _, void := member.header.PAXRecords[tarVoidRecord]; void {
-			if held == nil || member.header.Size != 0 || held.Path != member.header.Name {
-				return errors.New("tar void marker does not follow its member")
-			}
-			held = nil
-			return nil
-		}
-		if held != nil {
-			if err := emit(held); err != nil {
-				return err
-			}
-		}
-		held = entry
-		return nil
-	}
 	for {
-		// A Tape file's first member shows whether it is compressed.
-		fileStart := s.records.next
-		framed, err := s.records.framed()
-		if err == nil && framed {
-			err = s.inventoryFrames(take)
-		} else if err == nil {
-			err = s.inventoryMembers(take)
-		}
-		if err != nil {
+		// Only a readable incomplete tail ending at a clean filemark may be omitted.
+		start := s.records.next
+		if err := s.walkTapeFile(emit); err != nil {
 			return err
 		}
-		if s.records.boundary.EOD && s.records.next != fileStart {
-			return errors.New("tar recorded tail has no terminating filemark")
-		}
-		if held != nil {
-			if err := emit(held); err != nil {
-				return err
-			}
-			held = nil
-		}
 		if s.records.boundary.EOD {
+			if s.records.next != start {
+				return errors.New("tar recorded tail has no terminating filemark")
+			}
 			return nil
 		}
 		if s.records.file == math.MaxUint64 {
@@ -1002,94 +621,26 @@ func (s *tarReadSession) WalkInventory(ctx context.Context, emit func(*Inventory
 	}
 }
 
-// inventoryMembers passes a plain Tape file's members to take through its boundary. Only a readable
-// incomplete tail ending at a clean filemark may be omitted.
-func (s *tarReadSession) inventoryMembers(take func(*tarReadMember, *InventoryEntry) error) error {
-	for {
-		member, err := nextTarMember(s.records)
-		if err == nil {
-			_, err = io.Copy(io.Discard, member.reader)
-			if err == nil {
-				err = finishTarMember(s.records, member)
-			}
-			if err == nil {
-				entry := &InventoryEntry{Path: member.header.Name, Info: member.header.FileInfo(),
-					Storage: tarStorage(s.records.file, member.start, member.end)}
-				if err := take(member, entry); err != nil {
-					return err
-				}
-				continue
-			}
-		}
-		if s.records.err != nil {
-			return s.records.err
-		}
-		if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-			return err
-		}
-		if !s.records.boundary.Filemark && !s.records.boundary.EOD {
-			return s.consumeTrailer()
-		}
-		return nil
-	}
-}
-
-// inventoryFrames passes a compressed Tape file's members to take through its boundary, with each
-// member's frame extent and stored size. It decodes the frames holding header chains and passes
-// over content frames undecoded. Only a readable incomplete tail ending at a clean filemark may be
-// omitted.
-func (s *tarReadSession) inventoryFrames(take func(*tarReadMember, *InventoryEntry) error) error {
-	frames := newTarFrameStream(s.records)
-	for {
-		start := s.records.offset
-		member, err := parseTarMember(frames)
-		if err == nil {
-			err = frames.discard(uint64((member.header.Size + 511) / 512 * 512))
-			if err == nil && !frames.boundary() {
-				return errors.New("tar member does not end at a frame boundary")
-			}
-			if err == nil {
-				end := s.records.offset
-				stored := int64(end - start)
-				storage := tarStorage(s.records.file, start, end)
-				storage.Metadata.Compression = string(frames.algorithm)
-				entry := &InventoryEntry{Path: member.header.Name, Info: member.header.FileInfo(),
-					Storage: storage, StoredSize: &stored}
-				if err := take(member, entry); err != nil {
-					return err
-				}
-				continue
-			}
-		}
-		if s.records.err != nil {
-			return s.records.err
-		}
-		if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-			return err
-		}
-		if !s.records.boundary.Filemark && !s.records.boundary.EOD {
-			// After the end blocks only padding frames may follow.
-			if err := frames.end(); err != nil {
-				return errors.Join(errors.New("tar data follows archive terminator"), err)
-			}
-		}
-		return nil
-	}
-}
-
-func (s *tarReadSession) consumeTrailer() error {
-	// Legal fixed-record padding is zero; terminator completion still requires a physical filemark.
-	var data [4096]byte
-	for {
-		n, err := s.records.Read(data[:])
-		if !tarZeroBytes(data[:n]) {
-			return errors.New("tar data follows archive terminator")
-		}
-		if errors.Is(err, io.EOF) {
+// walkTapeFile passes the complete members of the Tape file the reader stands before to emit, voided
+// ones excepted, and reads it through its boundary.
+func (s *tarReadSession) walkTapeFile(emit func(*InventoryEntry) error) error {
+	file, start := s.records.file, s.records.offset
+	_, err := framedtar.Walk(s.records, func(member *framedtar.WalkedMember) error {
+		if member.Trailer.Void {
 			return nil
 		}
-		if err != nil {
-			return err
+		stored := int64(member.Extent.Size())
+		entry := &InventoryEntry{Path: member.Header.Name, Info: member.Header.Info,
+			Storage: tarStorage(file, start+member.Extent.Start), StoredSize: &stored}
+		entry.Storage.Metadata.Compression = string(member.Compression)
+		if member.Damage != nil {
+			// The frames around the damaged one stay readable, so only this copy is unreadable.
+			entry.Err = tarSettled(member.Damage)
 		}
+		return emit(entry)
+	})
+	if s.records.err != nil {
+		return s.records.err
 	}
+	return err
 }

@@ -245,7 +245,7 @@ func TestArchiveNumbersAFileNamedLikeAnotherCompressedCopy(t *testing.T) {
 	uuid, mediaID := newTestVolume(t, exe, "collide")
 	written := writeVolumeTarget(t, exe, job.ID, volumeTargetWith(exe, uuid, &entity.CompressionOptions{
 		Enabled: proto.Bool(true), Algorithm: proto.String("zstd"), Level: entity.CompressionLevel_COMPRESSION_LEVEL_DEFAULT.Enum(),
-		Workers: proto.Uint32(2)}))
+		Workers: proto.Uint32(2), FrameSizeMib: proto.Uint32(1)}))
 	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, written.Status, written.Error)
 
 	positions, err := exe.Lib().ListMediaFilePositions(ctx, mediaID, "", 100)
@@ -275,7 +275,7 @@ func TestArchiveWritesAnOriginalEndingInACompressionSuffixByTheNormalRules(t *te
 	uuid, mediaID := newTestVolume(t, exe, "named")
 	written := writeVolumeTarget(t, exe, job.ID, volumeTargetWith(exe, uuid, &entity.CompressionOptions{
 		Enabled: proto.Bool(true), Algorithm: proto.String("zstd"), Level: entity.CompressionLevel_COMPRESSION_LEVEL_DEFAULT.Enum(),
-		Workers: proto.Uint32(2)}))
+		Workers: proto.Uint32(2), FrameSizeMib: proto.Uint32(1)}))
 	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, written.Status, written.Error)
 
 	positions, err := exe.Lib().ListMediaFilePositions(ctx, mediaID, "", 100)

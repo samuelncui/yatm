@@ -21,6 +21,7 @@ import (
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/samuelncui/yatm/internal/transfer"
+	"github.com/samuelncui/yatm/internal/transfer/framedtar"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 	"gorm.io/gorm"
@@ -274,40 +275,48 @@ func TestArchiveTarStorageUsesExistingBatchAndFinalizationPass(t *testing.T) {
 	}
 }
 
-func TestArchiveCompressedTarResultsCarryStoredSize(t *testing.T) {
-	// Every member of a compressed Tape file lies in frames, so each copy result records the bytes its
-	// frames occupy, including a file under the minimum whose content frames store it uncompressed.
-	ctx, root := context.Background(), t.TempDir()
-	write := func(id int64, name string, data []byte) *Item {
-		path := filepath.Join(root, name)
-		require.NoError(t, os.WriteFile(path, data, 0600))
-		return &Item{ID: id, Status: entity.CopyStatus_COPY_STATUS_PENDING, Size: int64(len(data)), TargetPath: name,
-			Data: &entity.ArchiveManifestFile{SourcePath: path, FileId: 1}}
-	}
-	items := []*Item{write(1, "large.txt", bytes.Repeat([]byte("compressed tar member "), 4096)), write(2, "small.txt", []byte("as is"))}
-	runner := newItemTestRunner(t, items...)
-	session, err := mediapkg.NewTarWriteSession(&archiveStorageDevice{}, mediapkg.TarSessionOptions{Media: archiveStorageDescriptor(),
-		Mode: tape.RecordMode{MaximumBytes: 512 << 10}, TapeFile: 1, Release: func(context.Context) error { return nil },
-		Compression: &mediapkg.Compression{Rule: compression.NewRule(compression.Zstd, true, compression.BuiltinExclusions(), nil),
-			Stream: compression.StreamOptions{Algorithm: compression.Zstd, Workers: 2}}})
-	require.NoError(t, err)
-	reporter := startTestReporter(t, runner)
-	engine, err := transfer.NewStream(ctx, reporter.onResults, transfer.WithHashPolicy(transfer.HashRead), transfer.SetToDevice(transfer.LinearDevice(true)))
-	require.NoError(t, err)
-	require.NoError(t, (&copySource{failures: new(mediapkg.ReadFailures), reservations: new(mediapkg.Reservations), runner: runner, session: session, pageSize: 2}).consume(ctx, engine))
-	require.NoError(t, reporter.Close())
-	require.NoError(t, reporter.err())
+func TestArchiveTarResultsCarryStoredSize(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("compression=%t", enabled), func(t *testing.T) {
+			// Each copy result records where the member starts and the bytes its frames occupy, header and trailer
+			// included, and names an algorithm only for compressed content.
+			ctx, root := context.Background(), t.TempDir()
+			write := func(id int64, name string, data []byte) *Item {
+				path := filepath.Join(root, name)
+				require.NoError(t, os.WriteFile(path, data, 0600))
+				return &Item{ID: id, Status: entity.CopyStatus_COPY_STATUS_PENDING, Size: int64(len(data)), TargetPath: name,
+					Data: &entity.ArchiveManifestFile{SourcePath: path, FileId: 1}}
+			}
+			items := []*Item{write(1, "large.txt", bytes.Repeat([]byte("compressed tar member "), 4096)), write(2, "small.txt", []byte("as is"))}
+			runner := newItemTestRunner(t, items...)
+			choice := &mediapkg.Compression{Rule: compression.NewRule(compression.Zstd, enabled, compression.BuiltinExclusions(), nil),
+				Stream: compression.StreamOptions{Algorithm: compression.Zstd, Workers: 2}}
+			session, err := mediapkg.NewTarWriteSession(&archiveStorageDevice{}, mediapkg.TarSessionOptions{Media: archiveStorageDescriptor(),
+				Mode: tape.RecordMode{MaximumBytes: 512 << 10}, TapeFile: 1, Release: func(context.Context) error { return nil }, Compression: choice})
+			require.NoError(t, err)
+			reporter := startTestReporter(t, runner)
+			engine, err := transfer.NewStream(ctx, reporter.onResults, transfer.WithHashPolicy(transfer.HashRead), transfer.SetToDevice(transfer.LinearDevice(true)))
+			require.NoError(t, err)
+			require.NoError(t, (&copySource{failures: new(mediapkg.ReadFailures), reservations: new(mediapkg.Reservations), runner: runner, session: session, pageSize: 2}).consume(ctx, engine))
+			require.NoError(t, reporter.Close())
+			require.NoError(t, reporter.err())
 
-	for _, item := range items {
-		result := runnerItem(t, runner, item.ID).Result
-		locator := result.GetStorage().GetTar()
-		require.NotNil(t, result.StoredSizeBytes, item.TargetPath)
-		require.Equal(t, int64(locator.EndOffsetBytes-locator.OffsetBytes), *result.StoredSizeBytes, item.TargetPath)
+			large, small := runnerItem(t, runner, 1).Result, runnerItem(t, runner, 2).Result
+			require.Zero(t, large.GetStorage().GetTar().OffsetBytes)
+			require.EqualValues(t, *large.StoredSizeBytes, small.GetStorage().GetTar().OffsetBytes, "the members are contiguous")
+			require.Greater(t, *small.StoredSizeBytes, small.SizeBytes+1024, "the tar header and trailer count")
+			require.Empty(t, small.GetStorage().GetCompression())
+			if enabled {
+				require.Less(t, *large.StoredSizeBytes, large.SizeBytes, "compressible content occupies less than its size")
+				require.Equal(t, "zstd", large.GetStorage().GetCompression())
+			} else {
+				require.Greater(t, *large.StoredSizeBytes, large.SizeBytes)
+				require.Empty(t, large.GetStorage().GetCompression())
+			}
+			_, err = session.Finalize(ctx, nil)
+			require.NoError(t, err)
+		})
 	}
-	large := runnerItem(t, runner, 1).Result
-	require.Less(t, *large.StoredSizeBytes, large.SizeBytes, "compressible content occupies less than its size")
-	_, err = session.Finalize(ctx, nil)
-	require.NoError(t, err)
 }
 
 func TestArchiveStagedFilesCarryStoredSize(t *testing.T) {
@@ -342,11 +351,11 @@ func TestArchiveRestartDiscardsProvisionalTarStorage(t *testing.T) {
 	waitIndexed(t, exe, job.ID)
 	db, err := exe.NewStateDB(ctx, job.ID)
 	require.NoError(t, err)
-	storage := &entity.StoragePosition{Metadata: (&entity.TarMetadata{TapeFile: 1, EndOffsetBytes: 1024}).Pack()}
+	storage := &entity.StoragePosition{Metadata: (&entity.TarMetadata{TapeFile: 1}).Pack()}
 	storage.Order = entity.TarStorageOrder(storage.Metadata.GetTar())
 	require.NoError(t, db.Model(&Item{}).Where("id > 0").Updates(map[string]any{
 		"status": entity.CopyStatus_COPY_STATUS_STAGED, "media_path": "file",
-		"result": &entity.ArchiveCopyResult{SizeBytes: 7, Signature: testSignature(make([]byte, 32), 7), Storage: storage.GetMetadata()},
+		"result": &entity.ArchiveCopyResult{SizeBytes: 7, Signature: testSignature(make([]byte, 32), 7), Storage: storage.GetMetadata(), StoredSizeBytes: proto.Int64(1024)},
 	}).Error)
 	connection, err := db.DB()
 	require.NoError(t, err)
@@ -432,9 +441,9 @@ func TestArchiveCopyPreservesPageAndStagingFailures(t *testing.T) {
 			require.NotNil(t, result)
 			require.Zero(t, device.writes.Load())
 			require.EqualValues(t, 1, device.marks.Load())
-			staged := &entity.StoragePosition{Metadata: (&entity.TarMetadata{TapeFile: 1, EndOffsetBytes: 1024}).Pack()}
+			staged := &entity.StoragePosition{Metadata: (&entity.TarMetadata{TapeFile: 1}).Pack()}
 			staged.Order = entity.TarStorageOrder(staged.Metadata.GetTar())
-			storage, err := result.FinalizeStorage(staged)
+			storage, err := result.FinalizeStorage(staged, proto.Int64(1024))
 			require.NoError(t, err)
 			require.Nil(t, storage)
 		})
@@ -490,7 +499,7 @@ func TestArchiveTarVoidedMemberFailsTheAttemptAfterANormalFinalize(t *testing.T)
 func testArchiveTarVoidedMember(t *testing.T, size int64) {
 	ctx := context.Background()
 	exe := setupTestExecutor(t, executor.Scripts{})
-	sources := map[string][]byte{"a-first": bytes.Repeat([]byte("a"), 48<<20), "b-changes": bytes.Repeat([]byte("b"), 4<<10), "c-last": []byte("c-last")}
+	sources := map[string][]byte{"a-first": bytes.Repeat([]byte("a"), 24<<20), "b-changes": bytes.Repeat([]byte("b"), 4<<10), "c-last": []byte("c-last")}
 	for name, data := range sources {
 		require.NoError(t, os.WriteFile(filepath.Join(exe.Paths().Source, name), data, 0o600))
 	}
@@ -513,7 +522,8 @@ func testArchiveTarVoidedMember(t *testing.T, size int64) {
 	descriptor := &mediapkg.Descriptor{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: "VOID01", CreateTime: time.Unix(1, 0),
 		Profile: entity.NewTapeProfile(entity.NewTarFormat(entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE, 512), "")}
 	session, err := mediapkg.NewTarWriteSession(device, mediapkg.TarSessionOptions{Media: descriptor,
-		Mode: tape.RecordMode{MaximumBytes: 512}, TapeFile: 1, Release: func(context.Context) error { return nil }})
+		Mode: tape.RecordMode{MaximumBytes: 512}, TapeFile: 1, Release: func(context.Context) error { return nil },
+		Compression: &mediapkg.Compression{Stream: compression.StreamOptions{Workers: 1, FrameBytes: compression.MinFrameBytes}}})
 	require.NoError(t, err)
 	target := &entity.ArchiveMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Compression: offCompression(), Device: "/dev/nst0", Identity: "VOID01", Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT}
 	finished := make(chan error, 1)
@@ -536,8 +546,8 @@ func testArchiveTarVoidedMember(t *testing.T, size int64) {
 	require.ErrorIs(t, err, transfer.ErrSourceRead)
 	require.NotErrorIs(t, err, mediapkg.ErrFinalizeUnusable)
 
-	// The archive still ended normally: the other files are published and the stream ends with the
-	// tar trailer, which an interrupted Finalize never writes.
+	// The archive still ended normally: the other files are published and the Tape file ends with its end
+	// blocks, which an interrupted Finalize never writes. The voided member lies between them.
 	media, _, err := exe.Lib().ListMediaPage(ctx, nil)
 	require.NoError(t, err)
 	require.Len(t, media, 1)
@@ -551,8 +561,14 @@ func testArchiveTarVoidedMember(t *testing.T, size int64) {
 	device.lock.Lock()
 	defer device.lock.Unlock()
 	require.Equal(t, 1, device.marks)
-	require.GreaterOrEqual(t, len(device.data), 1024)
-	require.Equal(t, make([]byte, 1024), device.data[len(device.data)-1024:], "the archive ends with the tar trailer")
+	var walked []string
+	complete, err := framedtar.Walk(bytes.NewReader(device.data), func(member *framedtar.WalkedMember) error {
+		walked = append(walked, fmt.Sprintf("%s void=%t", member.Header.Name, member.Trailer.Void))
+		return nil
+	})
+	require.NoError(t, err)
+	require.True(t, complete)
+	require.Equal(t, []string{"a-first void=false", "b-changes void=true", "c-last void=false"}, walked)
 
 	// The attempt is recorded with the published files and the file failure that ended it.
 	records := readMediaRecords(t, exe, job.ID)

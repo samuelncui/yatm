@@ -87,7 +87,7 @@ func TestPrepareCreatesOperableReviewFixture(t *testing.T) {
 	tarPositions, err := lib.ListMediaFilePositions(context.Background(), tarTape.ID, "", 3)
 	require.NoError(t, err)
 	require.Len(t, tarPositions, 2)
-	require.EqualValues(t, 1024, tarPositions[1].StorageMetadata.GetTar().OffsetBytes)
+	require.EqualValues(t, *tarPositions[0].StoredSize, tarPositions[1].StorageMetadata.GetTar().OffsetBytes)
 	tarDirectory, err := lib.GetByPath(context.Background(), library.Root.ID, "Unforged/"+TarTapeBarcode)
 	require.NoError(t, err)
 	require.Nil(t, tarDirectory)

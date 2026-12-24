@@ -23,8 +23,8 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// writtenBytesGolden records what an Archive of the fixture leaves on each Media kind: the tar
-// archive of a Tape and the files of a Volume and a Disc. A changed line is a change of what a Media gets.
+// writtenBytesGolden records what an Archive of the fixture leaves on each Media kind: the framed PAX tar
+// of a Tape and the files of a Volume and a Disc. A changed line is a change of the format on that Media.
 const writtenBytesGolden = "testdata/written_bytes.golden"
 
 // TestArchiveWrittenBytesMatchGolden archives one deterministic fixture and requires the SHA-256 of

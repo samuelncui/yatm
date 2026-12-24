@@ -32,9 +32,9 @@ export interface DeviceSettings {
      */
     builtinReadParameters: TapeReadParameters[];
     /**
-     * Read-only built-in Compression values with every field set: off, Zstandard, the default level and
-     * one worker per available CPU, within 1 to 256. Get returns them; Update ignores client-supplied
-     * values and never stores them.
+     * Read-only built-in Compression values with every field set: off, Zstandard, the default level, one
+     * worker per available CPU, within 1 to 256, and frames of 16 MiB. Get returns them; Update ignores
+     * client-supplied values and never stores them.
      *
      * @generated from protobuf field: yatm.v1.CompressionOptions builtin_compression = 5
      */

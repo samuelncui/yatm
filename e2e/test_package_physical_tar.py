@@ -332,11 +332,12 @@ class TarWorkflowTests(unittest.TestCase):
     def test_position_checks_reject_hash_member_and_offset_false_positives(self):
         items = {"format/one": {"file": {"expected": {"signature": signature(hashlib.sha256(b"a").digest())}, "media_path": "archive/one"}, "size_bytes": "1"}}
         # protojson names are camelCase and omit zero values.
-        locator = {"offsetBytes": "512", "endOffsetBytes": "1024"}
-        position = {"signature": signature(hashlib.sha256(b"a").digest()), "size": 1, "storage_metadata": {"tar": locator}}
+        locator = {"offsetBytes": "512"}
+        position = {"signature": signature(hashlib.sha256(b"a").digest()), "size": 1, "stored_size": 2062,
+                    "storage_metadata": {"tar": locator}}
         self.assertEqual(self.cases.check_positions({"archive/one": position}, items)["members"], 1)
-        for changed in ({"signature": signature(hashlib.sha256(b"b").digest())}, {"size": 2}, {"storage_metadata": {"tar": {"tapeFile": "0"}}},
-                        {"storage_metadata": {"tar": {**locator, "endOffsetBytes": "0"}}}):
+        for changed in ({"signature": signature(hashlib.sha256(b"b").digest())}, {"size": 2}, {"storage_metadata": {}},
+                        {"storage_metadata": {"tar": {"offsetBytes": "-1"}}}, {"stored_size": 0}, {"stored_size": 1}):
             with self.subTest(changed=changed), self.assertRaises(RuntimeError):
                 self.cases.check_positions({"archive/one": {**position, **changed}}, items)
         with self.assertRaises(RuntimeError):
@@ -456,7 +457,7 @@ class TarWorkflowTests(unittest.TestCase):
         self.cases.keep_json("public-recovery/review.json", review)
         output = "/owned/tmp/public-recovery"
         receipts = ["review.json", "commands.json", "read-1.out", "read-1.err"]
-        payloads = ["file-1/archive.tar", "file-1/extracted/member", "tail.bin"]
+        payloads = ["file-1/archive.tar.zst", "file-1/archive.tar", "file-1/extracted/member", "tail.bin"]
         self.cases.check_device_released = mock.Mock()
         self.cases.copy_evidence = mock.Mock()
 
@@ -702,7 +703,7 @@ class PublicBoundaryTests(unittest.TestCase):
                 output = Path(root) / "reader"
                 reader = PublicReader("/dev/nst0", "variable", 262144, fixture, output)
                 processes = [completed("mt-st v. 1.8\n"), completed("dd (coreutils) 9.7\n"),
-                             completed("tar (GNU tar) 1.35\n"), completed("Linux acceptance\n"),
+                             completed("tar (GNU tar) 1.35\n"), completed("zstd 1.5.4\n"), completed("Linux acceptance\n"),
                              completed(code=1), completed('{"filesystems": []}'), completed(status(size=1024)),
                              completed(), completed(status()), completed()]
                 read = completed(code=1 if failure == "read" else 0)
@@ -726,7 +727,7 @@ class PublicBoundaryTests(unittest.TestCase):
                     self.assertIn("error", read_command)
                     self.assertNotIn("exit", read_command)
                     self.assertEqual(commands[-1], read_command)
-                    self.assertEqual(len(run.call_args_list), 11)
+                    self.assertEqual(len(run.call_args_list), 12)
                     if failure == "interrupted":
                         self.assertEqual(read.communicate.call_count, 2)
                         read.kill.assert_not_called()
@@ -762,7 +763,7 @@ class TarFixtureTests(unittest.TestCase):
     def test_record_bounds_reject_before_allocation(self):
         with tempfile.TemporaryDirectory() as directory:
             for size in (None, 0, 513, MAX_RECORD_BYTES + 512, 2**32):
-                with self.subTest(size=size), self.assertRaisesRegex(RuntimeError, "0xfffe00"):
+                with self.subTest(size=size), self.assertRaisesRegex(RuntimeError, "4194304"):
                     generate(Path(directory) / "source", Path(directory) / "fixture.json", size)
             self.assertEqual(list(Path(directory).iterdir()), [])
 
@@ -1276,9 +1277,9 @@ class TarFillReaderTests(unittest.TestCase):
                     self.argv, self.output = argv, stdout
                     if argv[0] == "dd":
                         self.stdout = io.BytesIO(payload)
-                    else:
-                        self.stdin = mock.Mock()
-                        # tar exits after the first chunk, as on an unterminated EW tail.
+                    elif argv[0] == "zstd":
+                        self.stdin, self.stdout = mock.Mock(), io.BytesIO()
+                        # tar, and with it the decoder, exits after the first chunk, as on an unterminated EW tail.
                         self.stdin.write.side_effect = [None, BrokenPipeError()]
 
                 def wait(self):
@@ -1287,19 +1288,21 @@ class TarFillReaderTests(unittest.TestCase):
                         self.output.write((json.dumps({"name": name, "size": 3, "received": 3,
                                                        "sha256": hashlib.sha256(b"abc").hexdigest()}) + "\n").encode())
                         return 2
-                    return 0
+                    return 1 if self.argv[0] == "zstd" else 0
 
             with mock.patch("physical_tar_recovery.subprocess.Popen", Process):
                 result = reader.stream_fill(3)
             self.assertEqual((result["bytes"], result["sha256"]), (len(payload), hashlib.sha256(payload).hexdigest()))
-            self.assertEqual((result["tar_exit"], result["input_closed_early"], result["published_checked"]), (2, True, 1))
+            self.assertEqual((result["zstd_exit"], result["tar_exit"], result["input_closed_early"], result["published_checked"]),
+                             (1, 2, True, 1))
             self.assertEqual(started[0][0], ["dd", "if=/dev/nst0", "bs=262144", "status=none"])
-            self.assertEqual(started[1][0][:4], ["tar", "-x", "-f", "-"])
-            self.assertTrue(started[1][0][4].startswith("--to-command=python3 -I "))
-            self.assertEqual(started[1][1], output / "file-3")
+            self.assertEqual(started[1][0], ["zstd", "-d", "-c", "-q"])
+            self.assertEqual(started[2][0][:4], ["tar", "-x", "-f", "-"])
+            self.assertTrue(started[2][0][4].startswith("--to-command=python3 -I "))
+            self.assertEqual(started[2][1], output / "file-3")
             commands = json.loads((output / "commands.json").read_text())
             self.assertEqual([(row["name"], row["exit"], row["unsettled"]) for row in commands],
-                             [("read-3", 0, False), ("hash-3", 2, False)])
+                             [("read-3", 0, False), ("decode-3", 1, False), ("hash-3", 2, False)])
             self.assertFalse(reader.unsettled)
 
     def test_three_file_read_requires_fill_filemark_before_eod(self):

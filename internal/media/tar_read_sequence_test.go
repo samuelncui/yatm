@@ -31,7 +31,7 @@ func TestTarReadSequenceSparseInitialCursorAdoptsAutoAndReadsExactMembers(t *tes
 	// Explicit synthetic geometry/timing supply a software-only route comparison, not factory qualification.
 	members := make([]tarPositionMember, 60)
 	for i := range members {
-		members[i] = tarPositionMember{name: fmt.Sprintf("member-%02d", i), data: bytes.Repeat([]byte{byte(i)}, 3584)}
+		members[i] = tarPositionMember{name: fmt.Sprintf("member-%02d", i), data: bytes.Repeat([]byte{byte(i)}, 3584), fill: true}
 	}
 	d, options, members := tarPositionFixture(t, false, 4096, members)
 	options.ReadTiming, options.ReadModel = tarReadTimingFixture(), tarReadModelFixture(t, nil)
@@ -70,7 +70,7 @@ func tarReadSequenceActual(t *testing.T, session ReadSession, requests []ReadReq
 		}
 		spans[i] = readplan.Span{ID: int64(i + 1), Ranges: ranges}
 	}
-	device := session.(*tarReadSession).device.(*tarPositionDevice)
+	device := session.(*tarReadSession).ahead.tarRecordDevice.(*tarPositionDevice)
 	reads, locates, observations := device.reads, len(device.locates), device.observations
 	root := t.TempDir()
 	sequence, err := readplan.Plan(context.Background(), root, provider, sequenceTestInput(spans))

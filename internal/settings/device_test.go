@@ -75,6 +75,9 @@ func TestDeviceSettingsRejectInvalidStructure(t *testing.T) {
 			v.Devices[0].GetTape().TarFormat.RecordMode = entity.TapeRecordMode_TAPE_RECORD_MODE_UNSPECIFIED.Enum()
 		},
 		"unaligned size": func(v *entity.DeviceSettings) { v.Devices[0].GetTape().TarFormat.RecordBytes = proto.Uint32(513) },
+		"size above 4 MiB": func(v *entity.DeviceSettings) {
+			v.Devices[0].GetTape().TarFormat.RecordBytes = proto.Uint32(4<<20 + 512)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			value := deviceTestValue()

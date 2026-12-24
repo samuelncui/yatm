@@ -86,7 +86,8 @@ message ArchiveCopyResult {
   int64 write_time_ns = 4;
   // Placement on Media; the read order derives from it.
   StorageMetadata storage = 6;
-  // Bytes the copy occupies on Media when YATM compressed it; absent when it is stored as is.
+  // Bytes the copy occupies on Media when YATM compressed it, and of every tar copy, its tar header
+  // and trailer included; absent when the copy occupies its size.
   optional int64 stored_size_bytes = 7;
   // The signature of the content the verifying read returned.
   bytes signature = 8;
@@ -136,7 +137,8 @@ message RestoreCopyPlacement {
   int64 position_id = 1;
   // The read order derives from it.
   StorageMetadata storage_metadata = 2;
-  // Bytes the copy occupies on Media when YATM compressed it; absent when it is stored as is.
+  // Bytes the copy occupies on Media when YATM compressed it, and of every tar copy, its tar header
+  // and trailer included; absent when the copy occupies its size.
   optional int64 stored_size = 3;
 }
 

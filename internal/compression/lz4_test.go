@@ -28,17 +28,17 @@ func TestXXH32(t *testing.T) {
 }
 
 func testLZ4RawFrames(t *testing.T) {
-	for _, size := range []int{1, 255, lz4BlockBytes - 1, lz4BlockBytes, lz4BlockBytes + 1, 2 * lz4BlockBytes, ChunkBytes} {
+	for _, size := range []int{1, 255, lz4RawBlockBytes - 1, lz4RawBlockBytes, lz4RawBlockBytes + 1, 2 * lz4RawBlockBytes, ChunkBytes} {
 		plain := randomBytes(size, uint64(size))
-		frame := appendLZ4RawFrame(nil, plain)
+		frame := rawFrame(LZ4, plain)
 
-		// A 15-byte header, one 4-byte word per 4 MiB block and the 4-byte end mark; no checksums.
-		blocks := (size + lz4BlockBytes - 1) / lz4BlockBytes
-		if want := lz4HeaderBytes + 4*blocks + size + 4; len(frame) != want {
+		// A 15-byte header, a 4-byte word per 1 MiB block, the end mark and the content checksum.
+		blocks := (size + lz4RawBlockBytes - 1) / lz4RawBlockBytes
+		if want := lz4HeaderBytes + 4*blocks + size + 8; len(frame) != want {
 			t.Fatalf("size %d: frame has %d bytes, want %d", size, len(frame), want)
 		}
 
-		// pierrec's reader and the frame reader both accept it as one checksum-free frame.
+		// pierrec's reader and the frame reader both accept it as one frame.
 		if got, err := io.ReadAll(lz4.NewReader(bytes.NewReader(frame))); err != nil || !bytes.Equal(got, plain) {
 			t.Fatalf("size %d: pierrec decoded %d bytes, %v", size, len(got), err)
 		}

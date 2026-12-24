@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"runtime"
+	"sync"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -23,10 +25,19 @@ type sgExchange struct {
 	buffer  []byte
 	packID  int32
 	pending bool
-	flags   uint32
-	write   func([]byte) (int, error)
-	read    func([]byte) (int, error)
-	wait    func() error
+	// record pins the caller's buffer of the record being transferred.
+	record runtime.Pinner
+	flags  uint32
+	write  func([]byte) (int, error)
+	read   func([]byte) (int, error)
+	wait   func() error
+}
+
+// unsettled holds the exchanges whose request may still use a caller's record buffer, so that the pinned
+// memory is never given to anything else.
+var unsettled struct {
+	sync.Mutex
+	exchanges map[*sgExchange]bool
 }
 
 func newSGExchange(fd int) *sgExchange {
@@ -77,7 +88,7 @@ func (x *sgExchange) reserve(limit int) error {
 }
 
 func (x *sgExchange) execute(header *sgHeader) error {
-	// Keep all kernel-retained pointers outside Go memory, without replacing the caller's owned buffers.
+	// Validate the request while no other one owns the native buffers.
 	if x.pending {
 		return &UncertainError{Cause: errors.New("SG request has not been received")}
 	}
@@ -91,22 +102,44 @@ func (x *sgExchange) execute(header *sgHeader) error {
 		return fmt.Errorf("SG native header or buffer envelope is invalid: %w", ErrMalformed)
 	}
 	original := *header
-	data := x.buffer[:int(original.DataLength)]
 	sense := x.buffer[limit : limit+sgExchangeSenseBytes]
 	cdb := x.buffer[limit+sgExchangeSenseBytes:]
-	clear(data)
 	clear(sense)
 	clear(cdb)
 	copy(cdb, unsafe.Slice(original.Command, int(original.CommandLength)))
-	if original.Direction == int32(ToDevice) {
-		copy(data, unsafe.Slice(original.Data, len(data)))
+
+	// The kernel transfers a record from or to its caller's pinned buffer. The data of every other command,
+	// keys among it, goes through the mapping, which is cleared behind it.
+	var data []byte
+	native := original.Data
+	record := cdb[0] == opReadRecord || cdb[0] == opWriteRecord
+	switch {
+	case original.DataLength == 0:
+	case record:
+		x.record.Pin(original.Data)
+	default:
+		data = x.buffer[:int(original.DataLength)]
+		clear(data)
+		if original.Direction == int32(ToDevice) {
+			copy(data, unsafe.Slice(original.Data, len(data)))
+		}
+		native = &data[0]
 	}
 	defer func() {
-		if !x.pending {
-			clear(data)
-			clear(sense)
-			clear(cdb)
+		if x.pending {
+			// The kernel may still use the buffers until the owner establishes settlement.
+			unsettled.Lock()
+			defer unsettled.Unlock()
+			if unsettled.exchanges == nil {
+				unsettled.exchanges = make(map[*sgExchange]bool)
+			}
+			unsettled.exchanges[x] = true
+			return
 		}
+		x.record.Unpin()
+		clear(data)
+		clear(sense)
+		clear(cdb)
 	}()
 
 	// PackID is bounded correlation for one request, never a token that permits command resubmission.
@@ -117,8 +150,8 @@ func (x *sgExchange) execute(header *sgHeader) error {
 	submitted := sgHeader{InterfaceID: original.InterfaceID, Direction: original.Direction,
 		CommandLength: original.CommandLength, SenseLength: original.SenseLength, DataLength: original.DataLength,
 		Command: &cdb[0], Timeout: original.Timeout, PackID: x.packID, Flags: x.flags}
-	if len(data) != 0 {
-		submitted.Data = &data[0]
+	if original.DataLength != 0 {
+		submitted.Data = native
 	}
 	if original.SenseLength != 0 {
 		submitted.Sense = &sense[0]
@@ -177,7 +210,7 @@ func (x *sgExchange) execute(header *sgHeader) error {
 			received.SenseWritten > original.SenseLength {
 			return fmt.Errorf("received SG residual or sense count is invalid: %w", ErrMalformed)
 		}
-		if original.Direction == int32(FromDevice) {
+		if original.Direction == int32(FromDevice) && !record {
 			count := int(original.DataLength) - int(received.Residual)
 			copy(unsafe.Slice(original.Data, count), data[:count])
 		}
@@ -188,6 +221,10 @@ func (x *sgExchange) execute(header *sgHeader) error {
 
 func (x *sgExchange) closeBuffer() error {
 	// The owner has already established settlement; pending alone cannot disprove that external evidence.
+	x.record.Unpin()
+	unsettled.Lock()
+	delete(unsettled.exchanges, x)
+	unsettled.Unlock()
 	if x.buffer == nil {
 		return nil
 	}

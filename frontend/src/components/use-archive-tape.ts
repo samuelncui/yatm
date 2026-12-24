@@ -2,7 +2,7 @@ import { t } from "@lingui/core/macro";
 import { useEffect, useRef, useState } from "react";
 
 import { mediaCli } from "@/api";
-import { concreteCompressionError, resolveCompression } from "@/components/compression-options";
+import { changedCompressionFields, concreteCompressionError, resolveCompression } from "@/components/compression-options";
 import {
   ArchiveWriteMode,
   CompressionOptions,
@@ -280,11 +280,7 @@ export const useArchiveTape = ({ opening, onError }: { opening: boolean; onError
   };
   /** Each write chooses its own Compression; the edit stays when another device is selected. */
   const changeCompression = (compression: CompressionOptions) => {
-    const changed = { ...editedCompression.current };
-    for (const key of ["enabled", "algorithm", "level", "workers"] as const) {
-      if (compression[key] !== form.compression[key]) Object.assign(changed, { [key]: compression[key] });
-    }
-    editedCompression.current = changed;
+    editedCompression.current = { ...editedCompression.current, ...changedCompressionFields(form.compression, compression) };
     setForm((value) => ({ ...value, compression }));
   };
   const changeName = (name: string) => setForm((value) => ({ ...value, name }));

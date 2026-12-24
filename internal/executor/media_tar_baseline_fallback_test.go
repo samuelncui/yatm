@@ -86,8 +86,8 @@ func TestTarFactoryBaselineFormatAppendSelectedTransferReadWithoutOptionalFeatur
 			stored, err := exe.Lib().CreateMedia(ctx, &library.Media{Kind: formatted.Media.Kind,
 				Identity: formatted.Media.Identity, Profile: formatted.Media.Profile})
 			require.NoError(t, err)
-			var members []*mediapkg.CompletedFile
-			require.NoError(t, tarFixtureInventory(write, formatted, ctx, func(member *mediapkg.CompletedFile) error {
+			var members []*tarFixtureFile
+			require.NoError(t, tarFixtureInventory(write, formatted, ctx, func(member *tarFixtureFile) error {
 				members = append(members, member)
 				return nil
 			}))
@@ -101,7 +101,7 @@ func TestTarFactoryBaselineFormatAppendSelectedTransferReadWithoutOptionalFeatur
 			copied = append(copied, tarWriteFixtureMember(t, appendSession, "second.txt", contents[1]))
 			appended, err := appendSession.Finalize(ctx, nil)
 			require.NoError(t, err)
-			require.NoError(t, tarFixtureInventory(appendSession, appended, ctx, func(member *mediapkg.CompletedFile) error {
+			require.NoError(t, tarFixtureInventory(appendSession, appended, ctx, func(member *tarFixtureFile) error {
 				members = append(members, member)
 				return nil
 			}))
@@ -139,7 +139,7 @@ func TestTarFactoryBaselineFormatAppendSelectedTransferReadWithoutOptionalFeatur
 			// Selected reads preserve bytes/hash/file metadata, the later Tape file first.
 			for _, index := range []int{1, 0} {
 				member := members[index]
-				ref, err := read.Source(mediapkg.ReadRequest{Path: member.Path, Storage: member.Storage})
+				ref, err := read.Source(mediapkg.ReadRequest{Path: member.Path, Storage: member.Storage, StoredSize: member.StoredSize})
 				require.NoError(t, err)
 				output := filepath.Join(t.TempDir(), "restored")
 				restored := runTarFixtureStream(t, &tarFixtureItem{SimpleJob: &transfer.SimpleJob{

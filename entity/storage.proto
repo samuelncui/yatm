@@ -24,15 +24,11 @@ message TapeBytePosition {
   uint32 offset_bytes = 3;
 }
 
-// A tar member's bytes on Tape, counted from the beginning of partition zero.
+// Where a tar member starts on Tape. The copy's stored size says how far it reaches.
 message TarMetadata {
-
   uint64 tape_file = 1;
-  // The member's first byte: its header chain in plain tar, its first frame in a compressed Tape file.
+  // The first byte of the member's first frame, counted from the beginning of partition zero.
   uint64 offset_bytes = 5;
-  // The member's exclusive end: after its payload padding in plain tar, after its last frame in a
-  // compressed Tape file.
-  uint64 end_offset_bytes = 6;
 }
 
 message StorageMetadata {
@@ -40,8 +36,8 @@ message StorageMetadata {
     LtfsMetadata ltfs = 1;
     TarMetadata tar = 2;
   }
-  // The algorithm YATM compressed the copy with, "zstd" or "lz4"; empty means it is stored as is.
-  // Volume and Disc copies carry only this part.
+  // The algorithm YATM compressed the copy with, "zstd" or "lz4"; empty means its content is not
+  // compressed. Volume and Disc copies carry only this part.
   string compression = 3;
   // The signature of the bytes the compressed copy occupies on Media, in the Library's file signature
   // format; empty when the copy is stored as is or its stored bytes were never hashed.

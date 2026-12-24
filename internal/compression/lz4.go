@@ -12,9 +12,11 @@ import (
 const (
 	lz4Magic = 0x184D2204
 
-	// lz4BlockBytes is the maximum block size the writer declares and the largest it emits.
-	lz4BlockBytes = 4 << 20
-	lz4MaxBlockBD = 7 << 4 // BD byte: block maximum size code 7 is 4 MiB
+	// lz4BlockBytes is the maximum block size compressed frames declare and the largest they have, and
+	// lz4RawBlockBytes that of Raw frames, whose BD byte is lz4RawBlockBD: block maximum size code 6 is 1 MiB.
+	lz4BlockBytes    = 4 << 20
+	lz4RawBlockBytes = 1 << 20
+	lz4RawBlockBD    = 6 << 4
 
 	// FLG bits; the version occupies the two high bits and must be 1.
 	lz4VersionShift = 6
@@ -43,9 +45,9 @@ func lz4Level(level Level) lz4.CompressionLevel {
 	return lz4.Fast
 }
 
-// lz4Encoder encodes chunks as LZ4 frames with pierrec's writer: independent blocks of at most 4 MiB
-// with block checksums, the content size and the content checksum. A block that does not shrink is
-// stored. It is not safe for concurrent use.
+// lz4Encoder encodes chunks as LZ4 frames with pierrec's writer: independent blocks of at most 4 MiB,
+// the content size and the content checksum. A block that does not shrink is stored. It is not safe for
+// concurrent use.
 type lz4Encoder struct {
 	w    *lz4.Writer
 	sink appendWriter
@@ -63,14 +65,14 @@ func newLZ4Encoder(level Level) (*lz4Encoder, error) {
 	e := &lz4Encoder{}
 	e.w = lz4.NewWriter(&e.sink)
 	err := e.w.Apply(lz4.ConcurrencyOption(1), lz4.BlockSizeOption(lz4.Block4Mb),
-		lz4.BlockChecksumOption(true), lz4.ChecksumOption(true), lz4.CompressionLevelOption(lz4Level(level)))
+		lz4.ChecksumOption(true), lz4.CompressionLevelOption(lz4Level(level)))
 	if err != nil {
 		return nil, fmt.Errorf("create lz4 writer failed, %w", err)
 	}
 	return e, nil
 }
 
-// appendFrame appends one frame holding src, which is not empty and at most ChunkBytes: pierrec omits
+// appendFrame appends one frame holding src, which is not empty and at most MaxFrameBytes: pierrec omits
 // the content size of an empty frame, and the reader requires it.
 func (e *lz4Encoder) appendFrame(dst, src []byte) ([]byte, error) {
 	e.sink.buf = dst
@@ -90,26 +92,13 @@ func (e *lz4Encoder) appendFrame(dst, src []byte) ([]byte, error) {
 	return e.sink.buf, nil
 }
 
-// appendLZ4RawFrame appends a frame that stores src, at most ChunkBytes, in uncompressed blocks of at
-// most 4 MiB with the content size set and no checksums.
-func appendLZ4RawFrame(dst, src []byte) []byte {
-	dst = appendLZ4Header(dst, lz4IndepFlag|lz4SizeFlag, len(src))
-	for len(src) > 0 {
-		n := min(len(src), lz4BlockBytes)
-		dst = binary.LittleEndian.AppendUint32(dst, uint32(n)|lz4StoredBlock)
-		dst = append(dst, src[:n]...)
-		src = src[n:]
-	}
-	return binary.LittleEndian.AppendUint32(dst, 0) // end mark
-}
-
-// appendLZ4Header appends the magic, a descriptor with a 4 MiB block maximum and the content size,
-// and the descriptor's checksum byte.
-func appendLZ4Header(dst []byte, flags byte, size int) []byte {
+// appendLZ4Header appends the magic, a descriptor with the block maximum of bd and the content size, and
+// the descriptor's checksum byte.
+func appendLZ4Header(dst []byte, flags, bd byte, size uint64) []byte {
 	dst = binary.LittleEndian.AppendUint32(dst, lz4Magic)
 	descriptor := len(dst)
-	dst = append(dst, 1<<lz4VersionShift|flags, lz4MaxBlockBD)
-	dst = binary.LittleEndian.AppendUint64(dst, uint64(size))
+	dst = append(dst, 1<<lz4VersionShift|flags, bd)
+	dst = binary.LittleEndian.AppendUint64(dst, size)
 	return append(dst, lz4HeaderChecksum(dst[descriptor:]))
 }
 
@@ -129,28 +118,64 @@ const (
 
 // xxh32 returns the xxHash32 of b with seed 0, the checksum of LZ4 frames.
 func xxh32(b []byte) uint32 {
-	n := len(b)
-	var h uint32
-	if n >= 16 {
-		v1, v2, v3, v4 := xxPrime1, xxPrime2, uint32(0), uint32(0)
-		v1 += xxPrime2
-		v4 -= xxPrime1
-		for ; len(b) >= 16; b = b[16:] {
-			v1 = xxRound(v1, binary.LittleEndian.Uint32(b))
-			v2 = xxRound(v2, binary.LittleEndian.Uint32(b[4:]))
-			v3 = xxRound(v3, binary.LittleEndian.Uint32(b[8:]))
-			v4 = xxRound(v4, binary.LittleEndian.Uint32(b[12:]))
+	var d xxh32Digest
+	d.reset()
+	d.write(b)
+	return d.sum()
+}
+
+// xxh32Digest computes an xxHash32 with seed 0 of bytes that come in pieces; reset starts one.
+type xxh32Digest struct {
+	lanes [4]uint32
+	size  uint32
+	// held keeps the bytes behind the last whole stripe of 16.
+	held [16]byte
+}
+
+func (d *xxh32Digest) reset() {
+	prime1 := xxPrime1 // its variable wraps around where a constant would overflow
+	d.lanes, d.size = [4]uint32{prime1 + xxPrime2, xxPrime2, 0, -prime1}, 0
+}
+
+func (d *xxh32Digest) write(b []byte) {
+	held := int(d.size % 16)
+	d.size += uint32(len(b))
+	if held > 0 {
+		n := copy(d.held[held:], b)
+		b = b[n:]
+		if held+n < 16 {
+			return
 		}
-		h = bits.RotateLeft32(v1, 1) + bits.RotateLeft32(v2, 7) + bits.RotateLeft32(v3, 12) + bits.RotateLeft32(v4, 18)
-	} else {
-		h = xxPrime5
+		d.stripes(d.held[:])
 	}
-	h += uint32(n)
-	for ; len(b) >= 4; b = b[4:] {
-		h += binary.LittleEndian.Uint32(b) * xxPrime3
+	whole := len(b) &^ 15
+	d.stripes(b[:whole])
+	copy(d.held[:], b[whole:])
+}
+
+func (d *xxh32Digest) stripes(b []byte) {
+	v1, v2, v3, v4 := d.lanes[0], d.lanes[1], d.lanes[2], d.lanes[3]
+	for ; len(b) >= 16; b = b[16:] {
+		v1 = xxRound(v1, binary.LittleEndian.Uint32(b))
+		v2 = xxRound(v2, binary.LittleEndian.Uint32(b[4:]))
+		v3 = xxRound(v3, binary.LittleEndian.Uint32(b[8:]))
+		v4 = xxRound(v4, binary.LittleEndian.Uint32(b[12:]))
+	}
+	d.lanes = [4]uint32{v1, v2, v3, v4}
+}
+
+func (d *xxh32Digest) sum() uint32 {
+	h := xxPrime5
+	if d.size >= 16 {
+		h = bits.RotateLeft32(d.lanes[0], 1) + bits.RotateLeft32(d.lanes[1], 7) + bits.RotateLeft32(d.lanes[2], 12) + bits.RotateLeft32(d.lanes[3], 18)
+	}
+	h += d.size
+	rest := d.held[:d.size%16]
+	for ; len(rest) >= 4; rest = rest[4:] {
+		h += binary.LittleEndian.Uint32(rest) * xxPrime3
 		h = bits.RotateLeft32(h, 17) * xxPrime4
 	}
-	for _, c := range b {
+	for _, c := range rest {
 		h += uint32(c) * xxPrime5
 		h = bits.RotateLeft32(h, 11) * xxPrime1
 	}

@@ -4,16 +4,20 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"io/fs"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/compression"
 	"github.com/samuelncui/yatm/internal/device/tape"
 	"github.com/samuelncui/yatm/internal/transfer"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -178,12 +182,18 @@ func writeTarTestMember(t *testing.T, session WriteSession, name string, data []
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.Write(data); err != nil {
+	if _, err := writeContent(w, data); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.Finish(nil); err != nil {
+	if err := finishTarTestMember(w, data); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// finishTarTestMember ends a member as the engine does, with the digest of its content.
+func finishTarTestMember(w transfer.ContentWriter, data []byte) error {
+	sum := sha256.Sum256(data)
+	return w.Finish(sum[:], nil)
 }
 
 // tarTestWriteSession retains target receipts only for bounded fixtures. Production stores them in Archive items.
@@ -198,7 +208,11 @@ type tarTestTarget struct {
 	size int64
 }
 
+// newTarTestWriteSession opens a write whose buffer passes everything on at once, unless options say more.
 func newTarTestWriteSession(device tarRecordDevice, options TarSessionOptions) (*tarTestWriteSession, error) {
+	if options.Buffer == 0 {
+		options.Buffer = 512
+	}
 	session, err := NewTarWriteSession(device, options)
 	if err != nil {
 		return nil, err
@@ -227,6 +241,49 @@ func (t *tarTestTarget) Position() (*entity.StoragePosition, *int64) {
 	return t.ref.Position()
 }
 
+// tape is the Tape file the Session writes.
+func (s *tarTestWriteSession) tape() *tapeObject { return s.object.(*tapeObject) }
+
+// settle waits until the object has every member finished so far, or stopped.
+func (s *tarTestWriteSession) settle() {
+	if s.last != nil {
+		s.last.Extent()
+	}
+	settleSink(s.sink)
+}
+
+// settleSink waits until the object has every whole unit the buffer took so far, or stopped.
+func settleSink(s *objectSink) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for s.in-s.out >= uint64(s.unit) && s.err == nil {
+		s.filling = false
+		s.changed.Broadcast()
+		s.changed.Wait()
+	}
+}
+
+// tarTestFile is a published member with the facts its Archive item keeps.
+type tarTestFile struct {
+	Path       string
+	Size       int64
+	Storage    *entity.StoragePosition
+	StoredSize *int64
+}
+
+func (f *tarTestFile) request() ReadRequest {
+	return ReadRequest{Path: f.Path, Storage: f.Storage, StoredSize: f.StoredSize}
+}
+
+// start and end bound the member's frames, counted from the beginning of partition zero.
+func (f *tarTestFile) start() uint64 { return f.Storage.Metadata.GetTar().OffsetBytes }
+func (f *tarTestFile) end() uint64   { return f.start() + uint64(*f.StoredSize) }
+
+// entryRequest reads an inventory entry back.
+func entryRequest(entry *InventoryEntry) ReadRequest {
+	return ReadRequest{Path: entry.Path, Storage: entry.Storage, StoredSize: entry.StoredSize}
+}
+
 // storageOf and storedOf are the two halves of a target's Position.
 func storageOf(ref TargetRef) *entity.StoragePosition {
 	storage, _ := ref.Position()
@@ -238,24 +295,24 @@ func storedOf(ref TargetRef) *int64 {
 	return stored
 }
 
-func tarTestCompleted(t *testing.T, session *tarTestWriteSession, result *WriteResult) []*CompletedFile {
+func tarTestCompleted(t *testing.T, session *tarTestWriteSession, result *WriteResult) []*tarTestFile {
 	t.Helper()
 	// Replay caller-held receipts through the same final validator used by Archive, with no runtime inventory.
 	if result.Inventory != nil {
 		t.Fatal("tar result unexpectedly exposes an independent inventory")
 	}
-	var files []*CompletedFile
+	var files []*tarTestFile
 	for _, target := range session.targets {
-		staged, _ := target.ref.Position()
+		staged, stored := target.ref.Position()
 		if staged == nil {
 			continue
 		}
-		storage, err := result.FinalizeStorage(staged)
+		storage, err := result.FinalizeStorage(staged, stored)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if storage != nil {
-			files = append(files, &CompletedFile{Path: target.path, Size: target.size, Storage: storage})
+			files = append(files, &tarTestFile{Path: target.path, Size: target.size, Storage: storage, StoredSize: stored})
 		}
 	}
 	return files
@@ -281,6 +338,113 @@ func tarTestBytes(d *tarTestDevice) []byte {
 		data = append(data, record.data...)
 	}
 	return data
+}
+
+// tarStreamMember is a member as the public tools see it in the decoded archive.
+type tarStreamMember struct {
+	name string
+	size int64
+	data []byte
+	void bool // the trailer after the member voids it
+}
+
+// tarStreamMembers decodes a Tape's frames and parses the archives in them with the standard reader, as a
+// public extractor would.
+func tarStreamMembers(t *testing.T, data []byte) []tarStreamMember {
+	t.Helper()
+	plain, err := io.ReadAll(compression.NewStreamReader(bytes.NewReader(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tarPlainMembers(t, plain)
+}
+
+// tarPlainMembers parses decoded archives with the standard reader.
+func tarPlainMembers(t *testing.T, plain []byte) []tarStreamMember {
+	t.Helper()
+	reader := tar.NewReader(bytes.NewReader(plain))
+	var members []tarStreamMember
+	for {
+		header, err := reader.Next()
+		if errors.Is(err, io.EOF) {
+			return members
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if header.Typeflag == tar.TypeXGlobalHeader {
+			members[len(members)-1].void = strings.HasSuffix(header.PAXRecords["comment"], " void=1")
+			continue
+		}
+		content, err := io.ReadAll(reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		members = append(members, tarStreamMember{name: header.Name, size: header.Size, data: content})
+	}
+}
+
+// tarTestChoices are the Compression choices of a write: off, and each algorithm.
+var tarTestChoices = []compression.Algorithm{"", compression.Zstd, compression.LZ4}
+
+// tarTestCompression returns a choice with the built-in exclusions; no algorithm is Compression off.
+func tarTestCompression(algorithm compression.Algorithm) *Compression {
+	choice := &Compression{Stream: compression.StreamOptions{Algorithm: algorithm, Workers: 2, FrameBytes: compression.MinFrameBytes}}
+	if algorithm != "" {
+		choice.Rule = compression.NewRule(algorithm, true, compression.BuiltinExclusions(), nil)
+	}
+	return choice
+}
+
+func tarChoiceName(algorithm compression.Algorithm) string {
+	if algorithm == "" {
+		return "off"
+	}
+	return string(algorithm)
+}
+
+func tarChoiceOptions(t *testing.T, fixed bool, recordBytes int, algorithm compression.Algorithm) TarSessionOptions {
+	t.Helper()
+	options := tarTestOptions(t, fixed, recordBytes)
+	options.Compression = tarTestCompression(algorithm)
+	return options
+}
+
+// tarRawSize is the stored size of a member of size content bytes and a short header, stored Raw in one
+// Zstandard frame: a header block, the padded content and the trailer.
+func tarRawSize(size int) int {
+	return int(compression.RawFrameBytes(512 + (size+511)/512*512 + 1024))
+}
+
+// openTarTestMember admits a member of size bytes that the test writes itself.
+func openTarTestMember(t *testing.T, ctx context.Context, session WriteSession, name string, size int) (TargetRef, transfer.ContentWriter, error) {
+	t.Helper()
+	ref, err := session.Target(name, int64(size))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := ref.Content.Open(ctx, transfer.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: name, size: int64(size)}}})
+	return ref, w, err
+}
+
+// stopTarTestSession writes a member whose frames meet the device's prepared failure and returns the error
+// the next member's Open reports. Frames are written behind the lane, so the member's own calls may or may
+// not meet the failure already; its size is never known and it is never published.
+func stopTarTestSession(t *testing.T, session *tarTestWriteSession) error {
+	t.Helper()
+	_, writer, err := openTarTestMember(t, context.Background(), session, "later", 8192)
+	require.NoError(t, err)
+	if _, err = writeContent(writer, make([]byte, 8192)); err != nil {
+		require.Error(t, writer.Finish(nil, err))
+	} else {
+		_ = finishTarTestMember(writer, make([]byte, 8192))
+	}
+	session.settle()
+	_, _, err = openTarTestMember(t, context.Background(), session, "refused", 1)
+	if err == nil {
+		t.Fatal("the lane admitted a member after its records failed")
+	}
+	return err
 }
 
 func TestTarPackedRoundTrip(t *testing.T) {
@@ -318,7 +482,7 @@ func TestTarPackedRoundTrip(t *testing.T) {
 				t.Fatal(err)
 			}
 			for index, file := range files {
-				ref, err := read.Source(ReadRequest{Path: file.Path, Storage: file.Storage})
+				ref, err := read.Source(file.request())
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -352,8 +516,13 @@ func TestTarPackedRoundTrip(t *testing.T) {
 			if err := read.WalkInventory(context.Background(), func(entry *InventoryEntry) error { inventory = append(inventory, entry); return nil }); err != nil {
 				t.Fatal(err)
 			}
-			if len(inventory) != 2 || !proto.Equal(inventory[0].Storage, files[0].Storage) || !proto.Equal(inventory[1].Storage, files[1].Storage) {
-				t.Fatal("fresh inventory locator differs")
+			if len(inventory) != 2 {
+				t.Fatalf("fresh inventory has %d entries", len(inventory))
+			}
+			for index, file := range files {
+				if !proto.Equal(inventory[index].Storage, file.Storage) || *inventory[index].StoredSize != *file.StoredSize {
+					t.Fatal("fresh inventory placement differs")
+				}
 			}
 			if err := finalizeErr(read.Finalize(context.Background(), nil)); err != nil {
 				t.Fatal(err)
@@ -365,23 +534,23 @@ func TestTarPackedRoundTrip(t *testing.T) {
 func TestTarWarningStopsDataAndFiltersBufferedMembers(t *testing.T) {
 	for _, fixed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "variable", true: "fixed"}[fixed], func(t *testing.T) {
-			// One accepted record contains a complete first member and an incomplete second member.
+			// One accepted record contains a complete first member and an incomplete second member, whose
+			// content is long enough for its own Write to meet the warning.
 			d := &tarTestDevice{warningAt: 1}
-			s, err := newTarTestWriteSession(d, tarTestOptions(t, fixed, 4096))
+			s, err := newTarTestWriteSession(d, tarChoiceOptions(t, fixed, 4096, ""))
 			if err != nil {
 				t.Fatal(err)
 			}
 			writeTarTestMember(t, s, "first", []byte("first"), nil)
-			ref, _ := s.Target("large", 8192)
-			w, err := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarTestInfo{name: "large", size: 8192}})
+			_, w, err := openTarTestMember(t, context.Background(), s, "large", 8<<20)
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, writeErr := w.Write(make([]byte, 8192))
+			_, writeErr := writeContent(w, make([]byte, 8<<20))
 			if !errors.Is(writeErr, ErrTargetNoSpace) {
 				t.Fatalf("warning was not a target stop: %v", writeErr)
 			}
-			_ = w.Finish(writeErr)
+			_ = w.Finish(nil, writeErr)
 			result, err := s.Finalize(context.Background(), writeErr)
 			if err != nil {
 				t.Fatal(err)
@@ -407,11 +576,11 @@ func TestTarSourceFailureDiscardsSuffix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.Write([]byte("partial")); err != nil {
+	if _, err := writeContent(w, []byte("partial")); err != nil {
 		t.Fatal(err)
 	}
 	cause := errors.New("source failed")
-	_ = w.Finish(cause)
+	_ = w.Finish(nil, cause)
 
 	// Failed content flushes no record; the closing filemark confirms no buffered member.
 	result, err := s.Finalize(context.Background(), cause)
@@ -454,20 +623,14 @@ func TestTarFinalizationGates(t *testing.T) {
 }
 
 func TestTarInventoryTruncatedTailAndReadError(t *testing.T) {
-	// Public tar framing remains independently recoverable before a clean-filemark truncated member.
-	d := &tarTestDevice{records: []tarTestRecord{{mark: true}}, warningAt: 1}
+	// The members before a tail cut at a clean filemark stay listed.
+	d := &tarTestDevice{records: []tarTestRecord{{mark: true}}, warningAt: 2}
 	s, err := newTarTestWriteSession(d, tarTestOptions(t, false, 4096))
 	if err != nil {
 		t.Fatal(err)
 	}
 	writeTarTestMember(t, s, "first", []byte("saved"), nil)
-	ref, _ := s.Target("incomplete", 10000)
-	w, err := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarTestInfo{name: "incomplete", size: 10000}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, cause := w.Write(make([]byte, 10000))
-	_ = w.Finish(cause)
+	cause := stopTarTestSession(t, s)
 	if _, err := s.Finalize(context.Background(), cause); err != nil {
 		t.Fatal(err)
 	}
@@ -487,7 +650,7 @@ func TestTarInventoryTruncatedTailAndReadError(t *testing.T) {
 	}
 }
 
-func TestTarMetadataAndUnsupportedExtensions(t *testing.T) {
+func TestTarMetadataAndForeignTapeFiles(t *testing.T) {
 	// Invalid/oversized metadata rejects the member before its first header reaches the device.
 	for _, attrs := range []map[string][]byte{{"bad=name": {}}, {"user.large": make([]byte, 1<<20)}, {"user.huge": make([]byte, 1<<20+1)}} {
 		d := &tarTestDevice{}
@@ -496,33 +659,57 @@ func TestTarMetadataAndUnsupportedExtensions(t *testing.T) {
 		if _, err := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarTestInfo{name: "file"}, Xattrs: attrs}); err == nil {
 			t.Fatal("invalid xattr admitted")
 		}
-		if d.writes != 0 {
-			t.Fatal("rejected metadata wrote headers")
-		}
 		if _, err := s.Finalize(context.Background(), nil); err != nil {
 			t.Fatal(err)
 		}
+		if d.writes != 0 {
+			t.Fatal("rejected metadata wrote headers")
+		}
 	}
 
-	// Standard archives with global state or links cannot become independently addressed regular members.
-	for _, kind := range []byte{tar.TypeXGlobalHeader, tar.TypeSymlink} {
-		var archive bytes.Buffer
-		writer := tar.NewWriter(&archive)
-		header := &tar.Header{Name: "file", Typeflag: kind, Linkname: "other", Format: tar.FormatPAX}
-		if kind == tar.TypeXGlobalHeader {
-			header = &tar.Header{Typeflag: kind, PAXRecords: map[string]string{"comment": "global"}}
-		}
-		if err := writer.WriteHeader(header); err != nil {
+	// Archives YATM did not write have no members to register: a plain tar, and framed ones with a link or
+	// without trailers.
+	archive := func(kind byte) []byte {
+		var out bytes.Buffer
+		writer := tar.NewWriter(&out)
+		if err := writer.WriteHeader(&tar.Header{Name: "file", Typeflag: kind, Linkname: "other", Format: tar.FormatPAX}); err != nil {
 			t.Fatal(err)
 		}
 		if err := writer.Close(); err != nil {
 			t.Fatal(err)
 		}
-		record := append(archive.Bytes(), make([]byte, 16<<10-archive.Len())...)
+		return out.Bytes()
+	}
+	framed := func(plain []byte) []byte {
+		var out bytes.Buffer
+		w := compression.NewStreamWriter(&out, compression.StreamOptions{Algorithm: compression.Zstd, Workers: 1})
+		if _, err := w.Write(plain); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return compression.AppendPadding(out.Bytes(), 16<<10-out.Len())
+	}
+	plain := archive(tar.TypeReg)
+	for name, record := range map[string][]byte{"plain": append(plain, make([]byte, 16<<10-len(plain))...),
+		"link": framed(archive(tar.TypeSymlink)), "no trailer": framed(archive(tar.TypeReg))} {
 		d := &tarTestDevice{records: []tarTestRecord{{mark: true}, {data: record}, {mark: true}}}
 		read, _ := newTarTestReadSession(d, tarTestOptions(t, false, 16<<10))
 		if err := read.WalkInventory(context.Background(), func(*InventoryEntry) error { return nil }); err == nil {
-			t.Fatal("unsupported member accepted")
+			t.Fatalf("%s archive accepted", name)
 		}
 	}
+}
+
+// writeContent gives a content writer bytes that stay unchanged, in parts as the engine does, and returns
+// how many it took.
+func writeContent(w transfer.ContentWriter, p []byte) (taken int, err error) {
+	for part := range slices.Chunk(p, 64<<10) {
+		if err := w.WriteOwned(part, func() {}); err != nil {
+			return taken, err
+		}
+		taken += len(part)
+	}
+	return taken, nil
 }

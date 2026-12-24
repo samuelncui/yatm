@@ -135,20 +135,25 @@ func TestTarReadOrderCurrentIsTheCountedPosition(t *testing.T) {
 }
 
 func TestTarReadOrderRangesComeFromOffsetsAndAddressWidth(t *testing.T) {
-	// Planning uses the exact end that the offsets name: a record boundary is the next object.
-	d, options, members := tarPositionFixture(t, false, 512, []tarPositionMember{{name: "first", data: []byte("x")}})
+	// Planning uses the exact end that the offset and stored size name: a record boundary is the next object.
+	d, options, members := tarPositionFixture(t, false, 512, []tarPositionMember{{name: "first", data: []byte("x"), raw: true}})
 	options.ReadModel = tarReadModelFixture(t, nil)
 	session, _ := newTarTestReadSession(d, options)
 	provider, _, _ := session.ReadOrder(context.Background())
 	request := tarPositionRequest(members[0])
 	intervals, ok := provider.Ranges(request)
-	if !ok || !proto.Equal(intervals[0].End, &entity.TapeBytePosition{LogicalObject: 3}) {
+	if !ok || !proto.Equal(intervals[0].End, &entity.TapeBytePosition{LogicalObject: 5, OffsetBytes: 17}) {
+		t.Fatalf("range=%v", intervals)
+	}
+	*request.StoredSize = 2048
+	intervals, ok = provider.Ranges(request)
+	if !ok || !proto.Equal(intervals[0].End, &entity.TapeBytePosition{LogicalObject: 5}) {
 		t.Fatalf("range=%v", intervals)
 	}
 
 	// An object beyond a 32-bit navigator's LOCATE range cannot enter optimized planning.
 	d.bits = 32
-	request.Storage = tarStorage(1, math.MaxUint32*512, math.MaxUint32*512+1024)
+	request.Storage = tarStorage(1, math.MaxUint32*512)
 	if _, ok := provider.Ranges(request); ok {
 		t.Fatal("32-bit range address overflow accepted")
 	}

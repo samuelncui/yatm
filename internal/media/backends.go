@@ -21,8 +21,10 @@ type Attempt struct {
 	Wait func(waiting bool)
 	// Work is the directory staging and mount points are made under.
 	Work string
-	// Compression is the write's frozen Compression; nil stores every file as is.
+	// Compression is the write's frozen Compression choice.
 	Compression *Compression
+	// Buffer is how many bytes a Session that packs files into a Tape, or reads them from one, holds itself.
+	Buffer int64
 	// Media looks up the Library record of the Backend's kind by identity; it returns nil for none.
 	Media func(ctx context.Context, identity string) (*Descriptor, error)
 	// Recorded looks up the path a Library record of a Media holds.

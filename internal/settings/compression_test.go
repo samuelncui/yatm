@@ -84,6 +84,7 @@ func TestBuiltinCompressionHasEveryFieldSet(t *testing.T) {
 	require.Equal(t, "zstd", builtin.GetAlgorithm())
 	require.Equal(t, entity.CompressionLevel_COMPRESSION_LEVEL_DEFAULT, builtin.GetLevel())
 	require.Equal(t, uint32(min(max(runtime.GOMAXPROCS(0), 1), 256)), builtin.GetWorkers())
+	require.EqualValues(t, 16, builtin.GetFrameSizeMib())
 	require.NoError(t, ValidateCompressionOptions(builtin))
 }
 
@@ -94,7 +95,7 @@ func TestValidateDeviceCompression(t *testing.T) {
 	require.NoError(t, ValidateDevice(device(&entity.CompressionOptions{})))
 	require.NoError(t, ValidateDevice(device(&entity.CompressionOptions{
 		Enabled: proto.Bool(true), Algorithm: proto.String("lz4"),
-		Level: entity.CompressionLevel_COMPRESSION_LEVEL_BEST.Enum(), Workers: proto.Uint32(256),
+		Level: entity.CompressionLevel_COMPRESSION_LEVEL_BEST.Enum(), Workers: proto.Uint32(256), FrameSizeMib: proto.Uint32(128),
 	})))
 	for name, options := range map[string]*entity.CompressionOptions{
 		"empty algorithm":   {Algorithm: proto.String("")},
@@ -102,6 +103,8 @@ func TestValidateDeviceCompression(t *testing.T) {
 		"unspecified level": {Level: entity.CompressionLevel_COMPRESSION_LEVEL_UNSPECIFIED.Enum()},
 		"zero workers":      {Workers: proto.Uint32(0)},
 		"too many workers":  {Workers: proto.Uint32(257)},
+		"zero frame size":   {FrameSizeMib: proto.Uint32(0)},
+		"large frame size":  {FrameSizeMib: proto.Uint32(129)},
 	} {
 		require.ErrorContains(t, ValidateDevice(device(options)), "Device compression is invalid", name)
 	}

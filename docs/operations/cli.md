@@ -219,8 +219,8 @@ skipped.
 - `archive write tape format`, `archive write tape append`, `archive write volume append`,
   `archive write volume format` and `archive write disc` also send a concrete Compression choice, which applies to Tape FORMAT and
   APPEND (LTFS and tar) and to every Volume and Disc write. `--compression on|off`,
-  `--compression-algorithm zstd|lz4`, `--compression-level fastest|default|better|best` and
-  `--compression-workers N` (1 to 256) override it; an omitted value is copied from the selected
+  `--compression-algorithm zstd|lz4`, `--compression-level fastest|default|better|best`,
+  `--compression-workers N` (1 to 256) and `--compression-frame-size MIB` (1 to 128) override it; an omitted value is copied from the selected
   Tape device's saved compression, else the built-in value, and on a Volume or Disc from the
   built-in value with the switch off. The Device settings are read once, and only when a value is
   omitted, sharing the read FORMAT already makes.
@@ -245,7 +245,7 @@ skipped.
   none is saved); either flag chooses for this burn; with
   read-back, files that do not read back intact stay pending. The burn's Compression starts off with the
   built-in values, as a Volume's does, and takes the `--compression on|off`, `--compression-algorithm`,
-  `--compression-level` and `--compression-workers` flags of the other write commands; a compressed copy is
+  `--compression-level`, `--compression-workers` and `--compression-frame-size` flags of the other write commands; a compressed copy is
   named `name.yatm.zst` or `name.yatm.lz4`. A compressed burn needs user extended attributes on the
   [work directory](devices.md#disc-devices) and stops with a message naming it when they are missing.
 - `restore run disc JOB_ID --device DEVICE` and `restore run tape JOB_ID --device DEVICE` name only the

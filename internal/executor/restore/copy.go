@@ -1,6 +1,9 @@
 package restore
 
-import "github.com/samuelncui/yatm/entity"
+import (
+	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/media"
+)
 
 // Media is one Media the Restore Job may read, frozen from the Library when the Job is created.
 type Media struct {
@@ -50,4 +53,10 @@ type copyCandidate struct {
 	Mode          uint32
 	MtimeNS       int64 `json:"mtime_ns,string"`
 	TargetPath    string
+}
+
+// readRequest names the copy's place on its Media as the row froze it.
+func (c *copyCandidate) readRequest() media.ReadRequest {
+	return media.ReadRequest{Path: c.MediaPath, Storage: &entity.StoragePosition{Order: c.StorageOrder, Metadata: c.StorageMetadata},
+		StoredSize: c.StoredSize}
 }

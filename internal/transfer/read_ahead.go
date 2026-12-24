@@ -224,6 +224,7 @@ func (b *readAhead) release(chunk *chunkBuffer) {
 	}
 	chunk.future = false
 	if b.closed {
+		// A content writer may hold a chunk longer than the run takes.
 		chunk.owner = nil
 		chunkPool.Put(chunk)
 		return

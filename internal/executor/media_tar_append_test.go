@@ -11,7 +11,6 @@ import (
 	"github.com/samuelncui/yatm/internal/device/tape"
 	"github.com/samuelncui/yatm/internal/device/tape/tapetest"
 	"github.com/samuelncui/yatm/internal/library"
-	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/sirupsen/logrus"
 	logtest "github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/require"
@@ -102,7 +101,7 @@ func tarAppendFixture(t *testing.T, mode entity.TapeRecordMode) (*Executor, *att
 	exe, backend, fixture, _ := tarFactoryFixture(t)
 	write, err := newTarFixtureWriteSession(openWrite(t.Context(), backend, tarFormatTarget(mode)))
 	require.NoError(t, err)
-	tarWriteFixtureMember(t, write, "prefix", bytes.Repeat([]byte{0x4a}, 128<<10))
+	tarWriteFixtureMember(t, write, "prefix", bytes.Repeat([]byte{0x4a}, 512<<10))
 	result, err := write.Finalize(t.Context(), nil)
 	require.NoError(t, err)
 	_, err = exe.Lib().CreateMedia(t.Context(), &library.Media{
@@ -117,7 +116,8 @@ func TestTarAppendBoundedTailPublishesNextArchive(t *testing.T) {
 		entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE, entity.TapeRecordMode_TAPE_RECORD_MODE_FIXED,
 	} {
 		t.Run(mode.String(), func(t *testing.T) {
-			// SPACE EOD and two boundary READs prove the tail; the archived prefix is read only for its first record.
+			// SPACE EOD and two boundary READs prove the tail; the archived prefix is read only for its first record
+			// and the rest of the 128 KiB block that holds the first tar header.
 			exe, backend, fixture := tarAppendFixture(t, mode)
 			provider := &tarAppendFixtureProvider{Drive: fixture, caseName: "bounded"}
 			exe.tapes.UseProvider(provider)
@@ -133,7 +133,7 @@ func TestTarAppendBoundedTailPublishesNextArchive(t *testing.T) {
 			require.Equal(t, 2, provider.tailReads)
 			require.Equal(t, 2, provider.tailLocates)
 			for _, object := range provider.readObjects {
-				if object != 0 && object < end-1 {
+				if object > 32 && object < end-1 {
 					t.Fatalf("record %d was read before the terminal proof", object)
 				}
 			}
@@ -153,8 +153,8 @@ func TestTarAppendBoundedTailPublishesNextArchive(t *testing.T) {
 			tarWriteFixtureMember(t, session, "after", []byte("new content"))
 			result, err := session.Finalize(t.Context(), nil)
 			require.NoError(t, err)
-			var published []*mediapkg.CompletedFile
-			require.NoError(t, tarFixtureInventory(session, result, t.Context(), func(value *mediapkg.CompletedFile) error {
+			var published []*tarFixtureFile
+			require.NoError(t, tarFixtureInventory(session, result, t.Context(), func(value *tarFixtureFile) error {
 				published = append(published, value)
 				return nil
 			}))

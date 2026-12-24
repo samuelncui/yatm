@@ -92,8 +92,8 @@ func (l *Library) applyScan(ctx context.Context, mediaID, jobID int64, structura
 			return nil
 		}
 
-		// Rebuild the physical browsing index and derive capacity from the same committed Positions;
-		// a compressed copy occupies its stored size and a copy stored as is its size.
+		// Rebuild the physical browsing index and derive capacity from the same committed Positions; a copy
+		// with a stored size occupies it and any other its size.
 		if err := rebuildMediaPositionIndex(ctx, tx, mediaID); err != nil {
 			return err
 		}

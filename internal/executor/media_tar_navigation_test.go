@@ -68,8 +68,8 @@ func TestTarFactoryNavigationLadderAndIssuedFailures(t *testing.T) {
 			copied := tarWriteFixtureMember(t, write, "data.bin", data)
 			result, err := write.Finalize(ctx, nil)
 			require.NoError(t, err)
-			var members []*mediapkg.CompletedFile
-			require.NoError(t, tarFixtureInventory(write, result, ctx, func(value *mediapkg.CompletedFile) error {
+			var members []*tarFixtureFile
+			require.NoError(t, tarFixtureInventory(write, result, ctx, func(value *tarFixtureFile) error {
 				members = append(members, value)
 				return nil
 			}))
@@ -90,7 +90,7 @@ func TestTarFactoryNavigationLadderAndIssuedFailures(t *testing.T) {
 				tc.runtime(fixture)
 			}
 			queries, spaces := len(fixture.PositionCommands), fixture.RecordSpaces
-			source, err := read.Source(mediapkg.ReadRequest{Path: member.Path, Storage: member.Storage})
+			source, err := read.Source(mediapkg.ReadRequest{Path: member.Path, Storage: member.Storage, StoredSize: member.StoredSize})
 			require.NoError(t, err)
 
 			// LOCATE reaches the member when a pair exists, SPACE over records otherwise; issued failures
@@ -148,7 +148,7 @@ func TestTarFactoryCompletedPositionCheck(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 				var count int
-				require.NoError(t, tarFixtureInventory(write, result, ctx, func(value *mediapkg.CompletedFile) error {
+				require.NoError(t, tarFixtureInventory(write, result, ctx, func(value *tarFixtureFile) error {
 					count++
 					require.Equal(t, fixture.FileOffset(0), value.Storage.Metadata.GetTar().OffsetBytes)
 					return nil
@@ -190,8 +190,8 @@ func TestTarFactoryActionsWithoutPositionOrLocate(t *testing.T) {
 	copied := []transfer.Result{tarWriteFixtureMember(t, write, "first.bin", contents[0]), tarWriteFixtureMember(t, write, "data.bin", contents[1])}
 	result, err := write.Finalize(ctx, nil)
 	require.NoError(t, err)
-	var members []*mediapkg.CompletedFile
-	require.NoError(t, tarFixtureInventory(write, result, ctx, func(value *mediapkg.CompletedFile) error {
+	var members []*tarFixtureFile
+	require.NoError(t, tarFixtureInventory(write, result, ctx, func(value *tarFixtureFile) error {
 		members = append(members, value)
 		return nil
 	}))
@@ -257,7 +257,7 @@ func TestTarFactoryActionsWithoutPositionOrLocate(t *testing.T) {
 	copied = append(copied, tarWriteFixtureMember(t, session, "later.txt", contents[2]))
 	appended, err := session.Finalize(ctx, nil)
 	require.NoError(t, err)
-	require.NoError(t, tarFixtureInventory(session, appended, ctx, func(value *mediapkg.CompletedFile) error {
+	require.NoError(t, tarFixtureInventory(session, appended, ctx, func(value *tarFixtureFile) error {
 		require.EqualValues(t, 1, value.Storage.Metadata.GetTar().TapeFile)
 		require.Equal(t, fixture.FileOffset(1), value.Storage.Metadata.GetTar().OffsetBytes)
 		members = append(members, value)
@@ -275,7 +275,7 @@ func TestTarFactoryActionsWithoutPositionOrLocate(t *testing.T) {
 		provider.readObjects = nil
 		spaces := fixture.RecordSpaces
 		file := int(members[index].Storage.Metadata.GetTar().TapeFile)
-		source, err := readSession.Source(mediapkg.ReadRequest{Path: members[index].Path, Storage: members[index].Storage})
+		source, err := readSession.Source(mediapkg.ReadRequest{Path: members[index].Path, Storage: members[index].Storage, StoredSize: members[index].StoredSize})
 		require.NoError(t, err)
 		reader, err := source.Content.Open(ctx)
 		require.NoError(t, err)

@@ -100,7 +100,7 @@ type mediaCommitFile struct {
 	version                *FileVersion
 }
 
-// occupied is the bytes the copy occupies on its Media: a compressed copy's stored size, else its size.
+// occupied is the bytes the copy occupies on its Media: its stored size when it has one, else its size.
 func (f *mediaCommitFile) occupied() int64 {
 	if f.storedSize != nil {
 		return *f.storedSize

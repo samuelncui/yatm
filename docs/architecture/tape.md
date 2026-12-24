@@ -64,9 +64,11 @@ Cancellation before admission issues no command. Once issued, the owner retains 
 for the native response and any failure settlement before returning or closing its descriptor.
 The header timeout remains the kernel request timeout, including its error handling; it is not an
 independent wall-clock cancellation deadline. Read/write transports own reusable anonymous memory
-for command, sense and record bytes. The kernel retains those stable addresses instead of caller
-Go buffers; only a correlated response with valid counts copies returned bytes to the caller.
-Normal close clears and releases the allocation. Unknown settlement retains both it and the fd.
+for command and sense bytes and for the data of every command but READ and WRITE; the kernel retains those
+stable addresses, only a correlated response with valid counts copies returned bytes to the caller, and the
+memory is cleared behind each command, because it can hold keys. A record moves between the kernel and its
+caller's buffer directly, which stays pinned until the response is received.
+Normal close clears and releases the allocation. Unknown settlement retains it, the pinned record buffer and the fd.
 These private CLOEXEC descriptors are never forwarded or used across credential changes.
 Host/driver failures, invalid accepted-count evidence and unknown completion prevent later command
 grants. On a read/write descriptor, which every Job lease opens (passive inspection opens read-only), a settled NO MEDIUM or NOT READY response also fails its command, unless
@@ -246,7 +248,7 @@ preparation; a drive with no compressor, or one already off, needs no compressio
 never changes compression controls; uncompressed records need no decoder setup. Cleanup restores
 only touched controls, preserving actual partition state and any last-read decompression algorithm,
 and never saves power-on defaults. Unexpected write-algorithm drift cannot count as verified cleanup.
-Drive compression is not [Compression](tape-formats.md#compressed-tape-files), and the capacity estimate grants no
+Drive compression is not [Compression](media-io.md#compressed-streams), and the capacity estimate grants no
 drive compression savings.
 
 ## Encryption

@@ -75,6 +75,9 @@ func (e *Executor) OpenReadSession(
 	if err != nil {
 		return nil, err
 	}
+	if settings, err := JobExecutionSettings(ctx); err == nil {
+		attempt.Buffer = NewBuffers(settings).Packed().Media
+	}
 	backend, err := e.backends().For(target.Kind, target.ExpectedProfile)
 	if err != nil {
 		return nil, err
@@ -203,9 +206,11 @@ func (e *Executor) IdentifyDevice(ctx context.Context, jobID int64, kind entity.
 // OpenWriteSession opens the write of one Archive Media choice for a Job attempt, which CheckWriteTarget
 // has already accepted. The picker chooses the Backend; a Tape APPEND looks its record up once to pick
 // the Backend by the registered format, and the Backend holds the device and looks the record up again
-// under the lease, so FORMAT and APPEND eligibility stays valid for the Session.
+// under the lease, so FORMAT and APPEND eligibility stays valid for the Session. configure adds what only
+// the caller knows of the write to the attempt.
 func (e *Executor) OpenWriteSession(
 	ctx context.Context, jobID int64, logger *logrus.Logger, mediaWait func(bool), target *entity.ArchiveMediaTarget,
+	configure ...func(*mediapkg.Attempt),
 ) (mediapkg.WriteSession, error) {
 	// Freeze the write's Compression and the attempt's values before any device is waited for.
 	compression, err := e.writeCompression(ctx, target.GetCompression())
@@ -217,6 +222,12 @@ func (e *Executor) OpenWriteSession(
 		return nil, err
 	}
 	attempt.Compression = compression
+	if settings, err := JobExecutionSettings(ctx); err == nil {
+		attempt.Buffer = NewBuffers(settings).Packed().Media
+	}
+	for _, apply := range configure {
+		apply(attempt)
+	}
 
 	// The Backend holds the device before it opens the write.
 	backend, err := e.backends().ForWrite(ctx, attempt, target)

@@ -8,6 +8,8 @@ Sources:
 - **Formats and tools:** RFC 8878, the Zstandard seekable format 0.1.0, the Zstandard `v1.5.6` documentation, pigz 2.8, xz 5.6.2, afio 2.5-5 and 2.5.2-1, the draft dar format 3 (revision 1.8) and PKWARE APPNOTE 6.3.10.
 - **Backup software:** the Bareos 25 and Amanda 3.5.1 documentation, plus the tool documentation cited in place.
 
+YATM writes the tar-inside-zstd approach as [framed PAX tar](../architecture/tape-formats.md#framed-pax-tar), with frames also when Compression is off. The YATM constraints below describe the studied commit.
+
 No Tape was written for this study. The only measurements are in-memory compressor runs on one development computer.
 
 This study describes what is known and what remains open. It does not authorize implementation, schema, API or on-tape format changes. It does not define a product guarantee.
@@ -222,7 +224,7 @@ What stays the same:
 
 Locator:
 
-- The current locator records each member's first byte and exclusive end as byte offsets on Tape from BOT, with every Tape file padded to full records ([Tape formats](../architecture/tape-formats.md#sequential-tar-tape)). In a compressed Tape file those bytes are frames, so the offsets would bound the member's first frame and the end of its last frame, and the record holding the start still follows from `tape_file + offset / record_bytes`.
+- The studied locator records each member's first byte and exclusive end as byte offsets on Tape from BOT, with every Tape file padded to full records. In a compressed Tape file those bytes are frames, so the offsets would bound the member's first frame and the end of its last frame, and the record holding the start still follows from `tape_file + offset / record_bytes`.
 - Open question: once a compression layer wraps the stream, an on-Tape byte offset and the offset in the decompressed tar stream no longer coincide. Inventory, the plain-tar 512-byte alignment check and any reader that derives tar positions from the locator must then use the on-Tape extent, not tar-stream arithmetic.
 
 Capacity:

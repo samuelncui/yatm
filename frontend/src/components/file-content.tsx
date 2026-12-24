@@ -589,7 +589,7 @@ const CopyList = ({ signature, versionID, fileID }: CopyProps) => {
   );
 };
 
-/** The bytes a copy occupies on Media: its stored size when YATM compressed it, otherwise its size. */
+/** The bytes a copy occupies on Media: its stored size when it records one, otherwise its size. */
 export const sizeOnMedia = (position: Position): bigint => position.storedSizeBytes ?? position.sizeBytes;
 
 export const copyHealthLabel = (health: PositionHealth) =>

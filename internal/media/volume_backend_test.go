@@ -116,7 +116,7 @@ func TestVolumeWriteSessionStoresCompressedCopies(t *testing.T) {
 	plain := bytes.Repeat([]byte("volume compressed copy "), 4096)
 	small := []byte("as is")
 	sources := map[string][]byte{"docs/notes.txt": plain, "photo.jpg": plain, "small.txt": small}
-	bound := int64(compression.Bound(compression.Zstd, uint64(len(plain))))
+	bound := int64(compression.StreamOptions{Algorithm: compression.Zstd}.Bound(uint64(len(plain))))
 	require.Greater(t, bound, int64(len(plain)))
 
 	// The allowance holds exactly the compressed copy's bound and the plain files' sizes.

@@ -220,9 +220,13 @@ value shows as the one used when unset (Tar, Variable), and choosing an entry st
 **Device details** report that the drive supports no LTO-5 or later density, the format select offers
 only Tar, and a saved LTFS default shows as unsupported.
 **Compression** has its own collapsed section for a Tape device: a switch, **Algorithm** (Zstandard or LZ4),
-**Level** (Fastest, Default, Better, Best) and **Workers** (1 to 256). Each shows its built-in value
-until you change it, and **Reset to built-in** returns that field to it. The built-in values are off,
-Zstandard, Default and one worker per CPU of the server. The saved values are a Tape device's
+**Level** (Fastest, Default, Better, Best), **Workers** (1 to 256) and **Frame size (MiB)** (1 to 128). Each
+shows its built-in value until you change it, and **Reset to built-in** returns that field to it. The
+built-in values are off, Zstandard, Default, one worker per CPU of the server and 16 MiB. The frame size is
+the most content one frame holds. A larger one compresses slightly better, and damage to a frame
+costs more content. Compressing holds up to (workers + 3) × 2 × the frame size in memory, which YATM does not
+limit. A tar Tape uses the frame size with Compression off, too, because it stores every file in frames; the
+workers matter only while compressing. The saved values are a Tape device's
 default for later writes; the file types left uncompressed are the global
 [Compression settings](library.md#compression-settings). Disc and Volume have no such setting. An
 Archive's **Choose archive storage** step copies the selected Tape device's switch and values into
@@ -256,7 +260,7 @@ For example, a saved tar preference for one configured entry is:
 {"devices":[{"device":"/dev/nst0","tape":{"defaultFormat":"tar_pax_v1","tarFormat":{"recordMode":"TAPE_RECORD_MODE_VARIABLE","recordBytes":524288},"readOrder":"TAPE_READ_ORDER_LOGICAL"}}]}
 ```
 
-A device's compression choice is `"compression":{"enabled":true,"algorithm":"lz4","level":"COMPRESSION_LEVEL_BETTER","workers":4}`
+A device's compression choice is `"compression":{"enabled":true,"algorithm":"lz4","level":"COMPRESSION_LEVEL_BETTER","workers":4,"frameSizeMib":16}`
 inside its `tape` object; an omitted field uses the built-in value, listed in the read-only
 `builtin_compression` of `settings devices` (which a replacement may echo).
 
@@ -273,14 +277,31 @@ LTFS needs a drive of LTO-5 or later. When the drive reports its supported densi
 LTO-5 or later, the FORMAT dialog offers only Tar and an LTFS FORMAT is refused before any script
 runs or the Tape moves. A drive that does not report its densities keeps both formats.
 Tar accepts fixed or variable records. The built-in FORMAT size is 512 KiB (524288 bytes), used when the device saves none; the submitted FORMAT carries its concrete values; APPEND and reads keep the cartridge's recorded size.
-Record bytes must be positive, fit an unsigned 32-bit integer,
-and be aligned to 512 bytes. Saving checks this shape; the operation checks the current device,
+Record bytes must be a multiple of 512 bytes of at most 4 MiB (4194304). Saving checks this shape; the operation checks the current device,
 driver and transfer limits before allocating buffers or writing. An incompatible size fails rather
 than being silently reduced. For variable records, record bytes is the maximum physical record size;
 for fixed records, it is the size of every physical record.
 
+Each tar Tape file is an ordinary `tar.zst`, or `tar.lz4` when the write compressed with LZ4, so its files
+can be extracted without YATM. The commands need the `mt` of the mt-st package, not the one of GNU cpio.
+An encrypted Tape first needs its key in the drive: a Library export holds the key of each Tape, and
+`scripts/tape/encrypt` shows how `stenc` loads it. Then set the drive's record mode,
+space to the Tape file and read it with `dd`'s `bs` equal to the Tape's record size (**Record size** in
+the Media's details), here the second Tape file of a Tape with variable records of 512 KiB:
+
+```shell
+mt -f /dev/nst0 setblk 0
+mt -f /dev/nst0 rewind
+mt -f /dev/nst0 fsf 1
+dd if=/dev/nst0 bs=512K | zstd -dc | tar -xvf -
+```
+
+For fixed records, pass the record size in bytes to `setblk` and keep the same size as `bs`. Use `lz4 -dc` for LZ4. A Tape file cut short, as when the
+Tape filled, ends with an error from these tools after its complete files. A file whose original could
+not be read to its end is extracted at its full size with zeros for the rest; the Library does not list that copy.
+
 Tar always writes with drive compression off: FORMAT and APPEND turn the drive's compression off
-for the attempt, verify it, and restore the previous setting afterwards. There is no compression
+for the attempt, verify it, and restore the previous setting afterwards. There is no drive compression
 setting. Reads leave the drive's compression controls untouched.
 
 ## Encryption
@@ -347,8 +368,8 @@ yatm-cli archive write tape format JOB_ID --device /dev/nst0 \
 Omit `--format` to send the selected device's saved format (Tar when none is saved), or supply `--format ltfs_v1` for an
 explicit LTFS override. Omitted `--record-mode` and `--record-bytes` are copied from the device's saved tar options, or the built-in values; the server never fills them in. Tar-only record options are invalid for LTFS. An edited operation choice
 is retained while reviewing the form; selecting another device does not erase explicit overrides.
-Omitted `--compression`, `--compression-algorithm`, `--compression-level` and `--compression-workers`
-are likewise copied from the device's saved compression, or the built-in values, for FORMAT and APPEND.
+Omitted `--compression`, `--compression-algorithm`, `--compression-level`, `--compression-workers` and
+`--compression-frame-size` are likewise copied from the device's saved compression, or the built-in values, for FORMAT and APPEND.
 
 Choose **APPEND** explicitly for an existing registered Tape. Its stored format and tar record
 profile are immutable: current Device write-profile defaults do not apply. The separate capacity
@@ -447,7 +468,7 @@ not blank stops before anything is copied.
 
 Compression is a choice of each burn, off with the built-in values unless it is changed: the dialog
 has the same **Compression** group as a Volume, and the CLI the `--compression`, `--compression-algorithm`,
-`--compression-level` and `--compression-workers` flags. A compressed copy is named `name.yatm.zst` or
+`--compression-level`, `--compression-workers` and `--compression-frame-size` flags. A compressed copy is named `name.yatm.zst` or
 `name.yatm.lz4`, and the disc filesystem cannot mark it, so the Library's algorithm, stored size and stored signature
 are what know it; a disc inventoried without Library records takes it as an ordinary file. The read-back
 decodes it and checks both its content signature and its stored signature.
@@ -485,7 +506,7 @@ yatm-cli scan media --device /dev/nst0 --format tar_pax_v1 --record-mode fixed -
 ```
 
 Tar reads use the stored record policy; they do not use a current FORMAT default. LTFS keeps its configured adapter, identity, key, mount and normal unmount path. Each
-tar locator records the member's byte offsets on Tape, from which the read computes the record to
+tar locator records the member's first byte on Tape, from which the read computes the record to
 reach: it uses LOCATE when the drive reports an applicable standard READ POSITION/LOCATE pairing in
 the prepared record/partition envelope, and otherwise spaces over records, counting the filemarks
 between Tape files, without reading other Tape files. Device details reports physical validation

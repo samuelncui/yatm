@@ -38,15 +38,15 @@ func TestDiscReadBackIsOnUnlessTheDeviceTurnsItOff(t *testing.T) {
 func TestMergeCompressionOptionsLayersOverTheBuiltIn(t *testing.T) {
 	builtin := &CompressionOptions{
 		Enabled: proto.Bool(false), Algorithm: proto.String("zstd"),
-		Level: CompressionLevel_COMPRESSION_LEVEL_DEFAULT.Enum(), Workers: proto.Uint32(8),
+		Level: CompressionLevel_COMPRESSION_LEVEL_DEFAULT.Enum(), Workers: proto.Uint32(8), FrameSizeMib: proto.Uint32(16),
 	}
-	device := &CompressionOptions{Enabled: proto.Bool(true), Workers: proto.Uint32(2)}
+	device := &CompressionOptions{Enabled: proto.Bool(true), Workers: proto.Uint32(2), FrameSizeMib: proto.Uint32(4)}
 
 	require.True(t, proto.Equal(builtin, MergeCompressionOptions(builtin, nil, &CompressionOptions{})))
 	merged := MergeCompressionOptions(builtin, device)
 	require.True(t, proto.Equal(&CompressionOptions{
 		Enabled: proto.Bool(true), Algorithm: proto.String("zstd"),
-		Level: CompressionLevel_COMPRESSION_LEVEL_DEFAULT.Enum(), Workers: proto.Uint32(2),
+		Level: CompressionLevel_COMPRESSION_LEVEL_DEFAULT.Enum(), Workers: proto.Uint32(2), FrameSizeMib: proto.Uint32(4),
 	}, merged))
 	require.True(t, proto.Equal(&CompressionOptions{}, MergeCompressionOptions()))
 
@@ -54,4 +54,6 @@ func TestMergeCompressionOptionsLayersOverTheBuiltIn(t *testing.T) {
 	*merged.Workers = 64
 	require.EqualValues(t, 2, device.GetWorkers())
 	require.EqualValues(t, 8, builtin.GetWorkers())
+	*merged.FrameSizeMib = 128
+	require.EqualValues(t, 4, device.GetFrameSizeMib())
 }

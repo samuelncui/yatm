@@ -465,14 +465,15 @@ func seedTarTape(ctx context.Context, lib *library.Library) error {
 	names := []string{"survey/field-notes.txt", "survey/manifest.txt"}
 	physical := make([]*library.MediaFile, 0, len(contents))
 	for index, content := range contents {
-		// Each small member occupies one header block and one data block of Tape file 0's first record.
-		offset := uint64(index) * 1024
-		locator := &entity.TarMetadata{TapeFile: 0, OffsetBytes: offset, EndOffsetBytes: offset + 1024}
+		// Each small member is one Raw frame of its header block, content block and trailer, in Tape file 0's
+		// first record.
+		stored := int64(2062)
+		locator := &entity.TarMetadata{TapeFile: 0, OffsetBytes: uint64(index) * uint64(stored)}
 		digest := sha256.Sum256(content)
 		physical = append(physical, &library.MediaFile{
 			Path: names[index], Size: int64(len(content)), Mode: fs.FileMode(0o644),
 			ModTime: when, WriteTime: when, Hash: append([]byte(nil), digest[:]...),
-			StorageMetadata: locator.Pack(),
+			StorageMetadata: locator.Pack(), StoredSize: &stored,
 		})
 	}
 	if _, err := lib.CommitMedia(ctx, &library.Media{

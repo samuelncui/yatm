@@ -187,7 +187,7 @@ func (d *discBackend) OpenWrite(
 	if err := os.Mkdir(files, 0o700); err != nil {
 		return nil, fmt.Errorf("create Disc staging files directory failed, %w", err)
 	}
-	if a.Compression != nil {
+	if a.Compression.enabled() {
 		if err := probeDirectoryXattr(files); err != nil {
 			return nil, fmt.Errorf(
 				"compressed Disc copies need user extended attributes on the work directory %q, which does not support them, %w",

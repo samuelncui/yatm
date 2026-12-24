@@ -62,11 +62,13 @@ func (e *archiveEndpointTarget) Open(_ context.Context, metadata transfer.Conten
 
 type archiveEndpointWriter struct{ *archiveEndpointTarget }
 
-func (w *archiveEndpointWriter) Write(data []byte) (int, error) {
-	return w.session.bytes[w.path].Write(data)
+func (w *archiveEndpointWriter) WriteOwned(data []byte, release func()) error {
+	defer release()
+	_, err := w.session.bytes[w.path].Write(data)
+	return err
 }
 
-func (w *archiveEndpointWriter) Finish(cause error) error {
+func (w *archiveEndpointWriter) Finish(_ []byte, cause error) error {
 	if cause == nil {
 		w.session.completed = append(w.session.completed, reconciliationIndexEntry(w.path, int64(w.session.bytes[w.path].Len())))
 	}
@@ -140,11 +142,11 @@ func (e *settlingEndpointTarget) Open(ctx context.Context, metadata transfer.Con
 
 type settlingEndpointWriter struct{ *archiveEndpointWriter }
 
-func (w *settlingEndpointWriter) Finish(cause error) error {
+func (w *settlingEndpointWriter) Finish(sha256 []byte, cause error) error {
 	if cause != nil {
 		return fmt.Errorf("%w, member padded", transfer.ErrMemberSettled)
 	}
-	return w.archiveEndpointWriter.Finish(nil)
+	return w.archiveEndpointWriter.Finish(sha256, nil)
 }
 
 // settlingEndpointSession runs onTarget when the copy source asks for a file's target, and gives

@@ -95,7 +95,7 @@ const expectFits = async (scope: Locator) => {
 const fixture = async (page: Page) => {
   const state = {
     settings: DeviceSettings.create({
-      builtinCompression: { enabled: false, algorithm: "zstd", level: CompressionLevel.DEFAULT, workers: 4 },
+      builtinCompression: { enabled: false, algorithm: "zstd", level: CompressionLevel.DEFAULT, workers: 4, frameSizeMib: 16 },
       devices: [
         {
           device: "drive-a",

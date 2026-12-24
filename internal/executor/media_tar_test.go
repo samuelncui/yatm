@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/samuelncui/yatm/internal/transfer"
+	"github.com/samuelncui/yatm/internal/transfer/framedtar"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
@@ -104,8 +106,16 @@ func (t *tarFixtureTarget) Open(ctx context.Context, metadata transfer.ContentMe
 	return t.ref.Content.Open(ctx, metadata)
 }
 
+// tarFixtureFile is a published member with the facts its Archive item keeps.
+type tarFixtureFile struct {
+	Path       string
+	Size       int64
+	Storage    *entity.StoragePosition
+	StoredSize *int64
+}
+
 func tarFixtureInventory(session mediapkg.WriteSession, result *mediapkg.WriteResult, ctx context.Context,
-	emit func(*mediapkg.CompletedFile) error,
+	emit func(*tarFixtureFile) error,
 ) error {
 	// The test replays its own target receipts through the real final validator, never a compatibility inventory.
 	if result.Inventory != nil {
@@ -115,16 +125,16 @@ func tarFixtureInventory(session mediapkg.WriteSession, result *mediapkg.WriteRe
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		staged, _ := target.ref.Position()
+		staged, stored := target.ref.Position()
 		if staged == nil {
 			continue
 		}
-		storage, err := result.FinalizeStorage(staged)
+		storage, err := result.FinalizeStorage(staged, stored)
 		if err != nil {
 			return err
 		}
 		if storage != nil {
-			if err := emit(&mediapkg.CompletedFile{Path: target.path, Size: target.size, Storage: storage}); err != nil {
+			if err := emit(&tarFixtureFile{Path: target.path, Size: target.size, Storage: storage, StoredSize: stored}); err != nil {
 				return err
 			}
 		}
@@ -176,8 +186,8 @@ func TestTarFactoryFormatAppendInventoryAndSelectedTransferRead(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, originalMode, fixture.Mode)
 			require.Equal(t, fixture.Opens, fixture.Closes)
-			var member *mediapkg.CompletedFile
-			require.NoError(t, tarFixtureInventory(write, result, ctx, func(value *mediapkg.CompletedFile) error { member = value; return nil }))
+			var member *tarFixtureFile
+			require.NoError(t, tarFixtureInventory(write, result, ctx, func(value *tarFixtureFile) error { member = value; return nil }))
 			require.NotNil(t, member)
 			require.Zero(t, member.Storage.Metadata.GetTar().TapeFile)
 			require.Zero(t, member.Storage.Metadata.GetTar().OffsetBytes, "the first member starts at BOT")
@@ -221,7 +231,7 @@ func TestTarFactoryFormatAppendInventoryAndSelectedTransferRead(t *testing.T) {
 			tarWriteFixtureMember(t, appendSession, "later.txt", []byte("later archive"))
 			appended, err := appendSession.Finalize(ctx, nil)
 			require.NoError(t, err)
-			require.NoError(t, tarFixtureInventory(appendSession, appended, ctx, func(value *mediapkg.CompletedFile) error {
+			require.NoError(t, tarFixtureInventory(appendSession, appended, ctx, func(value *tarFixtureFile) error {
 				require.Equal(t, uint64(1), value.Storage.Metadata.GetTar().TapeFile)
 				require.Equal(t, fixture.FileOffset(1), value.Storage.Metadata.GetTar().OffsetBytes, "APPEND counts the earlier Tape files' records")
 				return nil
@@ -244,7 +254,7 @@ func TestTarFactoryFormatAppendInventoryAndSelectedTransferRead(t *testing.T) {
 			}))
 			require.Equal(t, []string{member.Path, "later.txt"}, observed)
 			beforeLocate := len(fixture.LocateCommands)
-			source, err := read.Source(mediapkg.ReadRequest{Path: member.Path, Storage: member.Storage})
+			source, err := read.Source(mediapkg.ReadRequest{Path: member.Path, Storage: member.Storage, StoredSize: member.StoredSize})
 			require.NoError(t, err)
 			output := filepath.Join(t.TempDir(), "restored")
 			restored := runTarFixtureStream(t, &tarFixtureItem{
@@ -299,7 +309,7 @@ func TestTarFactoryCachedCapacityClosesBeforeMemberWithoutStreamingQueries(t *te
 	require.NoError(t, err)
 	require.ErrorIs(t, result.Stop, mediapkg.ErrTargetNoSpace)
 	require.Equal(t, []int{0, 0, 0}, fixture.CapacityQueries, "explicit Off must not issue during content/finalization")
-	require.NoError(t, tarFixtureInventory(write, result, ctx, func(*mediapkg.CompletedFile) error {
+	require.NoError(t, tarFixtureInventory(write, result, ctx, func(*tarFixtureFile) error {
 		t.Fatal("a refused member cannot publish")
 		return nil
 	}))
@@ -524,9 +534,14 @@ func TestTarFactoryInterruptedWriteKeepsConfirmedMembers(t *testing.T) {
 			ctx := context.Background()
 			exe, backend, fixture, jobID := tarFactoryFixture(t)
 			fixture.FailWrite, fixture.FailMark = tc.failWrite, tc.failMark
-			write, err := newTarFixtureWriteSession(openWrite(ctx, backend, tarFormatTarget(entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE)))
+			format := tarFormatTarget(entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE)
+			format.Compression.FrameSizeMib = proto.Uint32(1)
+			write, err := newTarFixtureWriteSession(openWrite(ctx, backend, format))
 			require.NoError(t, err)
 			first := bytes.Repeat([]byte("first member\n"), 700)
+			if tc.failWrite != 0 {
+				first = make([]byte, 8<<20) // long enough for its own Write to meet the failure
+			}
 			var cause error
 			if tc.failWrite != 0 {
 				filename := filepath.Join(t.TempDir(), "first.bin")
@@ -535,46 +550,54 @@ func TestTarFactoryInterruptedWriteKeepsConfirmedMembers(t *testing.T) {
 				require.NoError(t, err)
 				writer, err := target.Content.Open(ctx, transfer.ContentMetadata{Info: must(os.Stat(filename))})
 				require.NoError(t, err)
-				_, cause = writer.Write(first)
+				_, cause = writeContent(writer, first)
 				require.Error(t, cause)
-				require.Error(t, writer.Finish(cause))
+				require.Error(t, writer.Finish(nil, cause))
 			} else {
 				tarWriteFixtureMember(t, write, "first.bin", first)
 			}
 			switch tc.name {
 			case "cancel between members":
 				// The second complete member stays in the unwritten final record.
-				tarWriteFixtureMember(t, write, "second.bin", make([]byte, 7000))
+				tarWriteFixtureMember(t, write, "second.bin", make([]byte, 5000))
 				cause = context.Canceled
 			case "cancel inside member", "source failure inside member", "filemark failure":
 				canceled, cancel := context.WithCancel(ctx)
-				writer, err := openTarFixtureMember(t, canceled, write, "interrupted.bin", 16384)
+				writer, err := openTarFixtureMember(t, canceled, write, "interrupted.bin", 16<<20)
 				require.NoError(t, err)
-				_, err = writer.Write(make([]byte, 8192))
+				_, err = writeContent(writer, make([]byte, 8<<20))
 				require.NoError(t, err)
 				cause = errors.New("source failed")
 				if tc.name != "source failure inside member" {
 					cancel()
-					_, cause = writer.Write(make([]byte, 1))
-					require.ErrorIs(t, cause, context.Canceled)
+					cause = context.Canceled
 				}
+				require.Error(t, writer.Finish(nil, cause))
 				cancel()
-				require.Error(t, writer.Finish(cause))
 			}
-			writes, marks := fixture.Writes, fixture.Filemarks
 			result, err := write.Finalize(ctx, cause)
 			if tc.published == nil {
 				require.ErrorIs(t, err, mediapkg.ErrFinalizeUnusable)
 				require.Nil(t, result)
-				require.Equal(t, writes, fixture.Writes, "no record follows the failure")
+				if tc.failWrite != 0 {
+					require.Equal(t, tc.failWrite, fixture.Writes, "no record follows the failure")
+				}
 				return
 			}
 			require.NoError(t, err)
-			require.Equal(t, writes, fixture.Writes, "neither payload nor a tar trailer is added")
-			require.Equal(t, marks+1, fixture.Filemarks)
+
+			// The Tape file ends with the accepted records: neither the rest of the frames nor end blocks follow.
+			var archive []byte
+			for _, record := range fixture.Records {
+				archive = append(archive, record.Data...)
+			}
+			complete, err := framedtar.Walk(bytes.NewReader(archive), func(*framedtar.WalkedMember) error { return nil })
+			require.NoError(t, err)
+			require.False(t, complete)
+			require.Equal(t, 1, fixture.Filemarks)
 			require.Equal(t, 1, fixture.Unloads)
-			var published []*mediapkg.CompletedFile
-			require.NoError(t, tarFixtureInventory(write, result, ctx, func(value *mediapkg.CompletedFile) error {
+			var published []*tarFixtureFile
+			require.NoError(t, tarFixtureInventory(write, result, ctx, func(value *tarFixtureFile) error {
 				published = append(published, value)
 				return nil
 			}))
@@ -595,7 +618,7 @@ func TestTarFactoryInterruptedWriteKeepsConfirmedMembers(t *testing.T) {
 			tarWriteFixtureMember(t, appendSession, "later.txt", []byte("later archive"))
 			appended, err := appendSession.Finalize(ctx, nil)
 			require.NoError(t, err)
-			require.NoError(t, tarFixtureInventory(appendSession, appended, ctx, func(value *mediapkg.CompletedFile) error {
+			require.NoError(t, tarFixtureInventory(appendSession, appended, ctx, func(value *tarFixtureFile) error {
 				published = append(published, value)
 				return nil
 			}))
@@ -618,7 +641,7 @@ func TestTarFactoryInterruptedWriteKeepsConfirmedMembers(t *testing.T) {
 			}
 			require.Equal(t, expected, observed, "unpublished members were never recorded completely")
 			for _, value := range published {
-				source, err := read.Source(mediapkg.ReadRequest{Path: value.Path, Storage: value.Storage})
+				source, err := read.Source(mediapkg.ReadRequest{Path: value.Path, Storage: value.Storage, StoredSize: value.StoredSize})
 				require.NoError(t, err)
 				output := filepath.Join(t.TempDir(), "restored")
 				runTarFixtureStream(t, &tarFixtureItem{
@@ -803,7 +826,7 @@ func TestTarFactoryCompressedFormatInventoryAndRead(t *testing.T) {
 				formatTarget := tarFormatTarget(mode)
 				formatTarget.Compression = &entity.CompressionOptions{
 					Enabled: proto.Bool(true), Algorithm: proto.String(string(algorithm)),
-					Level: entity.CompressionLevel_COMPRESSION_LEVEL_DEFAULT.Enum(), Workers: proto.Uint32(2),
+					Level: entity.CompressionLevel_COMPRESSION_LEVEL_DEFAULT.Enum(), Workers: proto.Uint32(2), FrameSizeMib: proto.Uint32(1),
 				}
 				write, err := newTarFixtureWriteSession(openWrite(ctx, backend, formatTarget))
 				require.NoError(t, err)
@@ -817,16 +840,12 @@ func TestTarFactoryCompressedFormatInventoryAndRead(t *testing.T) {
 				}
 				result, err := write.Finalize(ctx, nil)
 				require.NoError(t, err)
-				var members []*mediapkg.CompletedFile
-				require.NoError(t, tarFixtureInventory(write, result, ctx, func(value *mediapkg.CompletedFile) error {
+				var members []*tarFixtureFile
+				require.NoError(t, tarFixtureInventory(write, result, ctx, func(value *tarFixtureFile) error {
 					members = append(members, value)
 					return nil
 				}))
 				require.Len(t, members, 3)
-				stored := map[string]*int64{}
-				for _, target := range write.(*tarFixtureWriteSession).targets {
-					_, stored[target.path] = target.ref.Position()
-				}
 				media, err := exe.Lib().CreateMedia(ctx, &library.Media{
 					Kind: result.Media.Kind, Identity: result.Media.Identity, Name: result.Media.Name, Profile: result.Media.Profile,
 				})
@@ -848,11 +867,11 @@ func TestTarFactoryCompressedFormatInventoryAndRead(t *testing.T) {
 					require.Equal(t, members[i].Path, entry.Path)
 					require.True(t, proto.Equal(members[i].Storage, entry.Storage))
 					require.NotNil(t, entry.StoredSize)
-					require.Equal(t, stored[entry.Path], entry.StoredSize)
+					require.Equal(t, members[i].StoredSize, entry.StoredSize)
 				}
 				for _, index := range []int{2, 0, 1} {
 					member := members[index]
-					source, err := read.Source(mediapkg.ReadRequest{Path: member.Path, Storage: member.Storage})
+					source, err := read.Source(mediapkg.ReadRequest{Path: member.Path, Storage: member.Storage, StoredSize: member.StoredSize})
 					require.NoError(t, err)
 					output := filepath.Join(t.TempDir(), "restored")
 					runTarFixtureStream(t, &tarFixtureItem{SimpleJob: &transfer.SimpleJob{Path: member.Path, Dsts: []string{output}}, source: source.Content})
@@ -919,4 +938,16 @@ func TestTarReadOfATapeWithoutARecordUsesTheGivenPolicy(t *testing.T) {
 	_, err = walk(read)
 	require.Error(t, err)
 	_, _ = read.Finalize(ctx, err)
+}
+
+// writeContent gives a content writer bytes that stay unchanged, in parts as the engine does, and returns
+// how many it took.
+func writeContent(w transfer.ContentWriter, p []byte) (taken int, err error) {
+	for part := range slices.Chunk(p, 64<<10) {
+		if err := w.WriteOwned(part, func() {}); err != nil {
+			return taken, err
+		}
+		taken += len(part)
+	}
+	return taken, nil
 }

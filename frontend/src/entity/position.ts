@@ -64,8 +64,8 @@ export interface Position {
      */
     healthJobId: bigint;
     /**
-     * Bytes the copy occupies on Media when YATM compressed it. Absent means the copy is stored
-     * as is and occupies size_bytes.
+     * Bytes the copy occupies on Media when YATM compressed it, and of every tar copy, its tar header
+     * and trailer included. Absent means the copy occupies size_bytes.
      *
      * @generated from protobuf field: optional int64 stored_size_bytes = 26
      */
@@ -134,7 +134,8 @@ export interface PositionObservation {
      */
     mtimeNs: bigint;
     /**
-     * Bytes the copy occupies on Media when YATM compressed it; absent when it is stored as is.
+     * Bytes the copy occupies on Media when YATM compressed it, and of every tar copy, its tar header
+     * and trailer included; absent when the copy occupies its size.
      *
      * @generated from protobuf field: optional int64 stored_size_bytes = 5
      */

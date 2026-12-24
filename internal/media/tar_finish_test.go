@@ -10,7 +10,6 @@ import (
 
 	"github.com/hashicorp/go-multierror"
 	"github.com/samuelncui/yatm/internal/device/tape"
-	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 )
 
@@ -22,7 +21,7 @@ func TestTarReadFinalizeReleasesOnce(t *testing.T) {
 			options := tarTestOptions(t, false, 512)
 			writer, err := newTarTestWriteSession(device, options)
 			require.NoError(t, err)
-			payload := bytes.Repeat([]byte("content"), 1024)
+			payload := bytes.Repeat([]byte("content"), 64<<10) // several blocks, so a read can fail after Open
 			writeTarTestMember(t, writer, "file", payload, nil)
 			result, err := writer.Finalize(context.Background(), nil)
 			require.NoError(t, err)
@@ -39,7 +38,7 @@ func TestTarReadFinalizeReleasesOnce(t *testing.T) {
 			}
 			session, err := newTarTestReadSession(device, options)
 			require.NoError(t, err)
-			ref, err := session.Source(ReadRequest{Path: files[0].Path, Storage: files[0].Storage})
+			ref, err := session.Source(files[0].request())
 			require.NoError(t, err)
 			reader, err := ref.Content.Open(context.Background())
 			require.NoError(t, err)
@@ -86,8 +85,8 @@ func TestTarWriteFinishSettlesWarningJoinedWithIndependentFailure(t *testing.T) 
 			name = extra.Error()
 		}
 		t.Run(name, func(t *testing.T) {
-			// A physical EW during the next header retains one complete earlier member.
-			device := &tarTestDevice{warningAt: 3}
+			// A physical EW in the next member's frames retains one complete earlier member.
+			device := &tarTestDevice{warningAt: 6}
 			options := tarTestOptions(t, false, 512)
 			releases := 0
 			options.Release = func(context.Context) error {
@@ -98,9 +97,7 @@ func TestTarWriteFinishSettlesWarningJoinedWithIndependentFailure(t *testing.T) 
 			session, err := newTarTestWriteSession(device, options)
 			require.NoError(t, err)
 			writeTarPositionMember(t, session, "first", 1)
-			ref, err := session.Target("later", 1)
-			require.NoError(t, err)
-			_, cause := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "later", size: 1}}})
+			cause := stopTarTestSession(t, session)
 			require.ErrorIs(t, cause, ErrTargetNoSpace)
 			cause = fmt.Errorf("transfer stopped: %w", &multierror.Error{
 				Errors: []error{cause, errors.Join(ErrCapacityBoundary, extra)},
@@ -185,50 +182,47 @@ func TestTarWriteNormalFinishRequiresSuccessfulRelease(t *testing.T) {
 }
 
 func TestTarStorageCutoffTracksOnlyCompletedMembers(t *testing.T) {
-	for _, size := range []int{1, 3584} {
-		t.Run(fmt.Sprint(size), func(t *testing.T) {
-			// Short content stays buffered; the aligned variant ends exactly at an accepted record. A member
-			// survives exactly when the record holding its last byte is accepted.
-			session, err := newTarTestWriteSession(&tarTestDevice{}, tarTestOptions(t, false, 4096))
+	// A member survives exactly when the drive accepted the record holding its last byte. The interrupted
+	// one after it fills that record or does not, and is never confirmed itself.
+	for _, filled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("filled=%t", filled), func(t *testing.T) {
+			session, err := newTarTestWriteSession(&tarTestDevice{}, tarChoiceOptions(t, false, 4096, ""))
 			require.NoError(t, err)
-			first, err := session.Target("first", int64(size))
+			first, writer, err := openTarTestMember(t, context.Background(), session, "first", 1)
 			require.NoError(t, err)
 			require.Nil(t, storageOf(first))
-			writer, err := first.Content.Open(context.Background(), transfer.ContentMetadata{
-				Info: tarWritePositionInfo{tarTestInfo{name: "first", size: int64(size)}},
-			})
+			_, err = writeContent(writer, make([]byte, 1))
 			require.NoError(t, err)
-			_, err = writer.Write(make([]byte, size))
-			require.NoError(t, err)
-			require.NoError(t, writer.Finish(nil))
-			staged := storageOf(first)
-			require.NotNil(t, staged)
-			locator := staged.Metadata.GetTar()
-			require.Zero(t, locator.OffsetBytes)
-			require.Equal(t, uint64(512+(size+511)/512*512), locator.EndOffsetBytes)
-			state := session.tarWriteSession
-			require.Equal(t, size == 3584, locator.EndOffsetBytes <= state.accepted)
+			require.Nil(t, storageOf(first), "an unfinished member has no position")
+			require.NoError(t, writer.Finish(nil, nil))
+			require.EqualValues(t, tarRawSize(1), *storedOf(first))
+			require.Zero(t, storageOf(first).Metadata.GetTar().OffsetBytes)
+			require.Zero(t, session.tape().accepted, "the member's record is still being filled")
 
-			// A later active member fills a record but cannot confirm itself before successful Finish.
-			later, err := session.Target("later", 8192)
+			// A full frame of the next member reaches the drive while that member is still open.
+			later, active, err := openTarTestMember(t, context.Background(), session, "later", 8<<20)
 			require.NoError(t, err)
-			active, err := later.Content.Open(context.Background(), transfer.ContentMetadata{
-				Info: tarWritePositionInfo{tarTestInfo{name: "later", size: 8192}},
-			})
+			content := 1
+			if filled {
+				content = 6 << 20
+			}
+			_, err = writeContent(active, make([]byte, content))
 			require.NoError(t, err)
-			_, err = active.Write(make([]byte, 4096))
-			require.NoError(t, err)
-			require.LessOrEqual(t, locator.EndOffsetBytes, state.accepted)
 			failure := errors.New("source stopped")
-			require.ErrorIs(t, active.Finish(failure), failure)
+			require.ErrorIs(t, active.Finish(nil, failure), failure)
 			require.Nil(t, storageOf(later))
 
-			// The interrupted member is never confirmed; the accepted earlier member survives.
+			// The interruption drops what is still queued.
 			result, err := session.Finalize(context.Background(), failure)
 			require.NoError(t, err)
 			completed := tarTestCompleted(t, session, result)
+			if !filled {
+				require.Empty(t, completed)
+				return
+			}
 			require.Len(t, completed, 1)
 			require.Equal(t, "first", completed[0].Path)
+			require.LessOrEqual(t, completed[0].end(), session.tape().accepted)
 		})
 	}
 }

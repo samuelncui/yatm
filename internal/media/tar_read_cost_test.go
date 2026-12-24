@@ -1,7 +1,6 @@
 package media
 
 import (
-	"archive/tar"
 	"bytes"
 	"context"
 	"errors"
@@ -264,9 +263,9 @@ func TestTarLogicalReadContinuesAndCachesWithoutModel(t *testing.T) {
 
 func TestTarReadRuntimeChoosesContinueAndThenRealSeek(t *testing.T) {
 	// Each member occupies one full record, followed by the padded trailer record.
-	members := []tarPositionMember{{name: "first", data: bytes.Repeat([]byte("a"), 3584)},
-		{name: "second", data: bytes.Repeat([]byte("b"), 3584)}, {name: "third", data: bytes.Repeat([]byte("c"), 3584)},
-		{name: "fourth", data: bytes.Repeat([]byte("d"), 3584)}}
+	members := []tarPositionMember{{name: "first", data: bytes.Repeat([]byte("a"), 3584), fill: true},
+		{name: "second", data: bytes.Repeat([]byte("b"), 3584), fill: true}, {name: "third", data: bytes.Repeat([]byte("c"), 3584), fill: true},
+		{name: "fourth", data: bytes.Repeat([]byte("d"), 3584), fill: true}}
 	d, options, members := tarPositionFixture(t, false, 4096, members)
 	// The wrap midpoint at object 4 puts the fourth member in the other half from the first.
 	model, err := NewReadCostModel(ReadModelProfile{ID: "software-only tar midpoint fixture", SnapshotValid: func() bool { return true },
@@ -317,8 +316,8 @@ func TestTarReadInitialFactsAreCountedAndCopied(t *testing.T) {
 
 func TestTarReadThroughFailureStopsLaneAndStillCleansUp(t *testing.T) {
 	// The chosen Continue action must preserve the existing physical read failure and cleanup lifecycle.
-	d, options, members := tarPositionFixture(t, false, 4096, []tarPositionMember{{name: "first", data: bytes.Repeat([]byte("a"), 8192)}})
-	d.readFailure, d.readErr = 2, tape.ErrUncertain
+	d, options, members := tarPositionFixture(t, false, 64<<10, []tarPositionMember{{name: "first", data: bytes.Repeat([]byte("a"), 300<<10), raw: true}})
+	d.readFailure, d.readErr = 4, tape.ErrUncertain
 	options.ReadTiming = tarReadTimingFixture()
 	session, _ := newTarTestReadSession(d, options)
 	source, _ := session.Source(tarPositionRequest(members[0]))
@@ -343,31 +342,15 @@ func TestTarReadThroughFailureStopsLaneAndStillCleansUp(t *testing.T) {
 
 func tarReadAppendFixture(t *testing.T) (*tarPositionDevice, TarSessionOptions, []tarPositionMember, ReadRequest) {
 	t.Helper()
-	// Build two independently terminated archives separated by a real APPEND filemark.
-	d, options, members := tarPositionFixture(t, false, 4096, []tarPositionMember{{name: "first", data: bytes.Repeat([]byte("a"), 3584)}})
-	var content bytes.Buffer
-	writer := tar.NewWriter(&content)
-	name := "next"
-	if err := writer.WriteHeader(&tar.Header{Name: name, Mode: 0640, Size: 3, Format: tar.FormatPAX}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := writer.Write([]byte("two")); err != nil {
-		t.Fatal(err)
-	}
-	if err := writer.Flush(); err != nil {
-		t.Fatal(err)
-	}
-	end := uint64(content.Len())
-	if err := writer.Close(); err != nil {
-		t.Fatal(err)
-	}
-	record := make([]byte, 4096)
-	copy(record, content.Bytes())
-	d.records = append(d.records, tarTestRecord{data: record}, tarTestRecord{mark: true})
+	// Build two independently terminated archives separated by a real APPEND filemark: record 1 holds the
+	// first member, record 2 its end blocks and record 4 the member of Tape file 2.
+	d, options, members := tarPositionFixture(t, false, 4096, []tarPositionMember{{name: "first", data: bytes.Repeat([]byte("a"), 3584), fill: true}})
+	appended := []tarPositionMember{{name: "next", data: []byte("two")}}
+	d.appendTapeFile(t, 4096, appended)
 	options.ReadTiming = tarReadTimingFixture()
 	options.Navigator = nil
-	_, start := d.fileStart(2)
-	request := ReadRequest{Path: name, Storage: tarStorage(2, start, start+end)}
+	request := tarPositionRequest(appended[0])
+	request.Storage = tarStorage(2, appended[0].start)
 	return d, options, members, request
 }
 
@@ -381,7 +364,7 @@ func TestTarReadAcrossAppendWithoutLocateSpacesOverTheFilemark(t *testing.T) {
 	readPositionMember(t, session, next, []byte("two"))
 	state := session.(*tarReadSession)
 	require.Equal(t, []string{"READ 1", "SPACE 0 2 filemark=true eod=false residual=1", "READ 4"}, d.trace)
-	if state.records.file != 2 || state.records.offset != 8192+1024 || state.readOrderDisabled {
+	if state.records.file != 2 || state.records.offset != 8192+uint64(*next.StoredSize) || state.readOrderDisabled {
 		t.Fatalf("file=%d offset=%d disabled=%t", state.records.file, state.records.offset, state.readOrderDisabled)
 	}
 	if current := state.readState(); current.Stream != tarStream(2) || current.Position.LogicalObject != 5 || current.Cache.LogicalObject != 4 {
@@ -447,25 +430,27 @@ func TestTarReadPlannedContinueAcrossAppendReadsRecordsUnparsed(t *testing.T) {
 func TestTarReadContinueChecksPhysicalHeaderAndEnd(t *testing.T) {
 	for _, mode := range []string{"header", "end"} {
 		t.Run(mode, func(t *testing.T) {
-			// Cost selection cannot override the parsed target header or its exact closing byte offset.
-			d, options, members := tarPositionFixture(t, false, 4096, []tarPositionMember{{name: "first", data: []byte("x")}})
+			// Cost selection cannot override the parsed target header or its exact stored size.
+			d, options, members := tarPositionFixture(t, false, 4096, []tarPositionMember{{name: "first", data: []byte("x"), fill: true}})
 			options.ReadTiming, options.ReadModel = tarReadTimingFixture(), tarReadModelFixture(t, nil)
-			request := tarPositionRequest(members[0])
-			locator := request.Storage.Metadata.GetTar()
+			member := members[0]
 			if mode == "header" {
-				locator.OffsetBytes += 4096
-				locator.EndOffsetBytes += 4096
+				member.start += 4096 // the end blocks
+				member.end += 4096
 			} else {
-				locator.EndOffsetBytes += 512
+				member.end += 12
 			}
-			request.Storage.Order = entity.TarStorageOrder(locator)
 			session, _ := newTarTestReadSession(d, options)
-			source, err := session.Source(request)
+			source, err := session.Source(tarPositionRequest(member))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if reader, err := source.Content.Open(context.Background()); err == nil || reader != nil {
-				t.Fatalf("%s accepted reader=%v err=%v", mode, reader, err)
+			reader, err := source.Content.Open(context.Background())
+			if err == nil {
+				_, err = io.ReadAll(reader)
+			}
+			if err == nil {
+				t.Fatalf("%s accepted", mode)
 			}
 			if session.(*tarReadSession).failed == nil || len(d.locates) != 0 {
 				t.Fatalf("failure=%v locates=%v", session.(*tarReadSession).failed, d.locates)
@@ -475,8 +460,8 @@ func TestTarReadContinueChecksPhysicalHeaderAndEnd(t *testing.T) {
 }
 
 func TestTarReadActionCountsThePaddedFinalRecord(t *testing.T) {
-	// The writer pads its last record, so host-next and exact member bytes match the prediction.
-	d, options, members := tarPositionFixture(t, false, 4096, []tarPositionMember{{name: "first", data: bytes.Repeat([]byte("a"), 6000)}})
+	// The last record is full, so host-next and exact member bytes match the prediction.
+	d, options, members := tarPositionFixture(t, false, 4096, []tarPositionMember{{name: "first", data: bytes.Repeat([]byte("a"), 6000), raw: true}})
 	options.ReadTiming = tarReadTimingFixture()
 	session, _ := newTarTestReadSession(d, options)
 	readPositionMember(t, session, tarPositionRequest(members[0]), members[0].data)
@@ -508,7 +493,7 @@ func TestTarReadOrderScoresContainingRecordWithoutChangingAnchors(t *testing.T) 
 func TestTarReadTimingAloneDoesNotReplaceEligibleSeekWithGapReads(t *testing.T) {
 	// READ-rate evidence alone cannot prove that discarding a forward gap beats an available LOCATE.
 	d, options, members := tarPositionFixture(t, false, 4096, []tarPositionMember{
-		{name: "first", data: bytes.Repeat([]byte("a"), 3584)}, {name: "gap", data: bytes.Repeat([]byte("b"), 3584)},
+		{name: "first", data: bytes.Repeat([]byte("a"), 3584), fill: true}, {name: "gap", data: bytes.Repeat([]byte("b"), 3584), fill: true},
 		{name: "selected", data: bytes.Repeat([]byte("c"), 3584)}})
 	options.ReadTiming = tarReadTimingFixture()
 	session, _ := newTarTestReadSession(d, options)
@@ -533,7 +518,7 @@ func TestTarReadTimingAloneDoesNotReplaceEligibleSeekAcrossAppend(t *testing.T) 
 func TestTarReadCompleteQuotesCanSelectReadThroughGap(t *testing.T) {
 	// With both complete quotes, reading a small gap is cheaper than the qualified ten-second seek.
 	d, options, members := tarPositionFixture(t, false, 4096, []tarPositionMember{
-		{name: "first", data: bytes.Repeat([]byte("a"), 3584)}, {name: "gap", data: bytes.Repeat([]byte("b"), 3584)},
+		{name: "first", data: bytes.Repeat([]byte("a"), 3584), fill: true}, {name: "gap", data: bytes.Repeat([]byte("b"), 3584), fill: true},
 		{name: "selected", data: bytes.Repeat([]byte("c"), 3584)}})
 	options.ReadTiming, options.ReadModel = tarReadTimingFixture(), tarReadModelFixture(t, nil)
 	session, _ := newTarTestReadSession(d, options)

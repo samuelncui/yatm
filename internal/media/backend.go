@@ -135,10 +135,12 @@ type Session interface {
 	Media() *Descriptor
 }
 
-// ReadRequest binds the frozen on-Media path and its optional physical storage facts.
+// ReadRequest binds the frozen on-Media path and its optional physical storage facts: where the copy
+// lies and, when its record holds one, the stored size it occupies there.
 type ReadRequest struct {
-	Path    string
-	Storage *entity.StoragePosition
+	Path       string
+	Storage    *entity.StoragePosition
+	StoredSize *int64
 }
 
 // SourceRef selects exactly one native filesystem path or transfer content source.
@@ -159,9 +161,8 @@ func (r SourceRef) Validate() error {
 // its file landed.
 type ContentTarget interface {
 	transfer.ContentTarget
-	// Position returns the file's positioning snapshot and, when YATM compressed it, the bytes it
-	// occupies on Media. A compressed tar member's position waits until its last frame is written.
-	// Either is nil when the Media reports none.
+	// Position returns the file's positioning snapshot and the bytes it occupies on Media. A tar member's
+	// position waits until its last frame is written. Either is nil when the Media reports none.
 	Position() (*entity.StoragePosition, *int64)
 }
 
@@ -207,9 +208,9 @@ func (r TargetRef) Identifier(display string) string {
 }
 
 // Position returns, after a target's successful Finish, an independent positioning snapshot and the
-// bytes its file occupies on Media when YATM compressed it, which a compressed tar member's position
-// waits for once. A native target and an endpoint without positioning return nil, nil; the engine reports a
-// compressed native target's stored size in its result.
+// bytes its file occupies on Media, which a tar member's position waits for once. A native target and an
+// endpoint without positioning return nil, nil; the engine reports a compressed native target's stored
+// size in its result.
 func (r TargetRef) Position() (*entity.StoragePosition, *int64) {
 	if r.Content == nil {
 		return nil, nil
@@ -261,7 +262,8 @@ type InventoryEntry struct {
 	Path    string
 	Info    os.FileInfo
 	Storage *entity.StoragePosition
-	// StoredSize is the bytes a copy YATM compressed occupies on Media; nil for a copy stored as is.
+	// StoredSize is the bytes a copy YATM compressed, or any tar copy, occupies on Media; nil for a copy
+	// that occupies its size.
 	StoredSize *int64
 	// Err is a failure the backend reports and then continues past, unless yield stops the listing.
 	// An entry with no Info names a directory the backend could not open or list, or a child it could
@@ -301,17 +303,17 @@ type WriteResult struct {
 	// ReadBack, when set, is the written Media opened for reading the files back before publication;
 	// the Job owner keeps only files whose content matches and must Finalize it.
 	ReadBack        ReadSession
-	finalizeStorage func(*entity.StoragePosition) (*entity.StoragePosition, error)
+	finalizeStorage func(staged *entity.StoragePosition, stored *int64) (*entity.StoragePosition, error)
 }
 
-// FinalizeStorage reconciles staged positioning with this result's physical completion.
+// FinalizeStorage reconciles staged positioning and the stored size with this result's physical completion.
 // A nil output for a non-nil input excludes that incomplete member. Native backends retain
 // their input and existing Inventory; absent storage is never a completion flag.
-func (r *WriteResult) FinalizeStorage(staged *entity.StoragePosition) (*entity.StoragePosition, error) {
+func (r *WriteResult) FinalizeStorage(staged *entity.StoragePosition, stored *int64) (*entity.StoragePosition, error) {
 	if r.finalizeStorage == nil {
 		return staged, nil
 	}
-	return r.finalizeStorage(staged)
+	return r.finalizeStorage(staged, stored)
 }
 
 // WriteSession exposes one prepared Media as a transfer target.

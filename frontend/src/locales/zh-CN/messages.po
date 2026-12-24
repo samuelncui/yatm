@@ -552,6 +552,9 @@ msgstr "内置"
 msgid "Built-in: {builtinAlgorithm}"
 msgstr "内置值：{builtinAlgorithm}"
 
+msgid "Built-in: {builtinFrameSize}"
+msgstr "内置值：{builtinFrameSize}"
+
 msgid "Built-in: {builtinLevel}"
 msgstr "内置值：{builtinLevel}"
 
@@ -1635,6 +1638,12 @@ msgstr "FORMAT 会擦除整个硬盘。开始前请确认其设备名。"
 
 msgid "Found"
 msgstr "已发现"
+
+msgid "Frame size (MiB)"
+msgstr "帧大小（MiB）"
+
+msgid "Frame size must be a whole number of MiB between 1 and 128."
+msgstr "帧大小必须是 1 到 128 之间的整数 MiB。"
 
 msgid "From device details"
 msgstr "从设备详情填入"
@@ -2938,8 +2947,8 @@ msgctxt "Device field"
 msgid "Record size (bytes)"
 msgstr "记录大小（字节）"
 
-msgid "Record size must be a multiple of 512 bytes between 512 and 4294966784."
-msgstr "记录大小必须是 512 的倍数，且介于 512 和 4294966784 之间。"
+msgid "Record size must be a multiple of 512 bytes between 512 and 4194304 (4 MiB)."
+msgstr "记录大小必须是 512 的倍数，且介于 512 和 4194304（4 MiB）之间。"
 
 msgid "Records {recordSize}."
 msgstr "记录大小 {recordSize}。"
@@ -3628,6 +3637,9 @@ msgstr "上次的恢复目标已不可用。请选择其他目标。"
 
 msgid "The Library has no record of this Tape. Take these values from your Library export."
 msgstr "资料库没有这盘磁带的记录。请使用资料库导出内容中的这些值。"
+
+msgid "The most content in one frame. A tar Tape uses it with Compression off, too. Compressing holds up to (workers + 3) × 2 × this size in memory."
+msgstr "一帧最多容纳的内容量。关闭压缩时，tar 磁带仍使用帧大小。压缩时最多占用（线程数 + 3）× 2 × 帧大小的内存。"
 
 msgid "The original Archive inputs are unavailable."
 msgstr "原始归档输入不可用。"

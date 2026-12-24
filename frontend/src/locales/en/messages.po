@@ -552,6 +552,9 @@ msgstr "Built-in"
 msgid "Built-in: {builtinAlgorithm}"
 msgstr "Built-in: {builtinAlgorithm}"
 
+msgid "Built-in: {builtinFrameSize}"
+msgstr "Built-in: {builtinFrameSize}"
+
 msgid "Built-in: {builtinLevel}"
 msgstr "Built-in: {builtinLevel}"
 
@@ -1635,6 +1638,12 @@ msgstr "FORMAT erases the whole Hard disk. Confirm its device name before starti
 
 msgid "Found"
 msgstr "Found"
+
+msgid "Frame size (MiB)"
+msgstr "Frame size (MiB)"
+
+msgid "Frame size must be a whole number of MiB between 1 and 128."
+msgstr "Frame size must be a whole number of MiB between 1 and 128."
 
 msgid "From device details"
 msgstr "From device details"
@@ -2938,8 +2947,8 @@ msgctxt "Device field"
 msgid "Record size (bytes)"
 msgstr "Record size (bytes)"
 
-msgid "Record size must be a multiple of 512 bytes between 512 and 4294966784."
-msgstr "Record size must be a multiple of 512 bytes between 512 and 4294966784."
+msgid "Record size must be a multiple of 512 bytes between 512 and 4194304 (4 MiB)."
+msgstr "Record size must be a multiple of 512 bytes between 512 and 4194304 (4 MiB)."
 
 msgid "Records {recordSize}."
 msgstr "Records {recordSize}."
@@ -3628,6 +3637,9 @@ msgstr "The last restore target is no longer available. Choose another target."
 
 msgid "The Library has no record of this Tape. Take these values from your Library export."
 msgstr "The Library has no record of this Tape. Take these values from your Library export."
+
+msgid "The most content in one frame. A tar Tape uses it with Compression off, too. Compressing holds up to (workers + 3) × 2 × this size in memory."
+msgstr "The most content in one frame. A tar Tape uses it with Compression off, too. Compressing holds up to (workers + 3) × 2 × this size in memory."
 
 msgid "The original Archive inputs are unavailable."
 msgstr "The original Archive inputs are unavailable."

@@ -74,7 +74,7 @@ func TestFileWriterAdmitsFilesAndReservesCompressedBounds(t *testing.T) {
 	admitted, err := writer.Admit("docs/a.txt", 4096)
 	require.NoError(t, err)
 	require.Equal(t, compression.Suffix(compression.Zstd), admitted.Suffix)
-	require.Equal(t, int64(compression.Bound(compression.Zstd, 4096)), admitted.Reserved)
+	require.Equal(t, int64(compression.StreamOptions{Algorithm: compression.Zstd}.Bound(4096)), admitted.Reserved)
 	name, err := writer.Name(admitted)
 	require.NoError(t, err)
 	require.Equal(t, "docs/a.txt"+admitted.Suffix, name)

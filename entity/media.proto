@@ -38,8 +38,8 @@ enum TapeRecordMode {
     TAPE_RECORD_MODE_VARIABLE = 2;
 }
 
-// The tar record policy. Presence distinguishes an omitted default from an explicit choice; the
-// profile of a formatted tar Tape has both fields set.
+// The tar record policy: records of at most 4 MiB, in whole 512-byte blocks. Presence distinguishes an
+// omitted default from an explicit choice; the profile of a formatted tar Tape has both fields set.
 message TarFormat {
     optional TapeRecordMode record_mode = 1;
     optional uint32 record_bytes = 2;
@@ -60,6 +60,9 @@ message CompressionOptions {
     optional CompressionLevel level = 3;
     // Compressing goroutines, from 1 to 256.
     optional uint32 workers = 4;
+    // The most content one frame holds, in whole MiB from 1 to 128. A tar write uses it whether or not
+    // enabled is set. Compressing holds up to (workers + 3) x 2 x this size in memory.
+    optional uint32 frame_size_mib = 5;
 }
 
 // The facts an identification reports, and what reading and writing a kind need.

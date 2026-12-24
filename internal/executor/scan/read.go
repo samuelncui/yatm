@@ -432,7 +432,7 @@ func (s *contentStream) readSpans(ctx context.Context, provider mediapkg.ReadOrd
 				if row.MatchedChange == entity.ScanChange_SCAN_CHANGE_REMOVED {
 					continue
 				}
-				request := mediapkg.ReadRequest{Path: row.Path, Storage: row.storage()}
+				request := mediapkg.ReadRequest{Path: row.Path, Storage: row.storage(), StoredSize: row.ObservedStoredSize}
 				if _, err := s.source.bind(newContentItem(row)); err != nil {
 					yield(readplan.Span{}, err)
 					return

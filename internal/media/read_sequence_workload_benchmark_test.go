@@ -126,7 +126,7 @@ func restoreWorkloadProvider(tb testing.TB, objects uint64) *tarReadOrderProvide
 		ReadCompletion: &ReadCompletion{FullSpanSeconds: 96, FixedSeconds: 19},
 		Release:        func(context.Context) error { panic("forecast must not issue device I/O") },
 	}, navigator: readScenarioNavigator{},
-		records: &tarRecordReader{buffer: make([]byte, 512<<10), file: 0}}
+		records: &tarRecordReader{recordBytes: 512 << 10, file: 0}}
 	return &tarReadOrderProvider{session: session}
 }
 

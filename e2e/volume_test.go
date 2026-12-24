@@ -448,7 +448,7 @@ func waitVolumeJobTick(t *testing.T, ctx context.Context, ticker *time.Ticker) {
 func offCompression() *entity.CompressionOptions {
 	return &entity.CompressionOptions{
 		Enabled: proto.Bool(false), Algorithm: proto.String("zstd"),
-		Level: entity.CompressionLevel_COMPRESSION_LEVEL_DEFAULT.Enum(), Workers: proto.Uint32(1),
+		Level: entity.CompressionLevel_COMPRESSION_LEVEL_DEFAULT.Enum(), Workers: proto.Uint32(1), FrameSizeMib: proto.Uint32(16),
 	}
 }
 

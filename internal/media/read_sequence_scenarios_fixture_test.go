@@ -325,7 +325,7 @@ func (s readScenario) provider(tb testing.TB) ReadOrderProvider {
 	session := &tarReadSession{options: TarSessionOptions{Mode: tape.RecordMode{MaximumBytes: int(readScenarioRecord)}, ReadModel: model,
 		ReadTiming: timing, ReadCompletion: &m.Completion, ReadPlanningBudget: budget,
 		Release: func(context.Context) error { panic("scenario must never issue physical I/O") }}, navigator: readScenarioNavigator{},
-		records: &tarRecordReader{buffer: make([]byte, readScenarioRecord), file: 0}}
+		records: &tarRecordReader{recordBytes: int(readScenarioRecord), file: 0}}
 	return &tarReadOrderProvider{session: session}
 }
 

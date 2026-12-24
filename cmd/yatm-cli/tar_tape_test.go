@@ -30,13 +30,15 @@ func (s *stubDeviceSettingsService) Update(_ context.Context, request *entity.Up
 }
 
 // testBuiltinCompression is the built-in choice the Device settings reply carries: off, Zstandard,
-// the default level and four workers.
+// the default level, four workers and frames of 16 MiB.
 func testBuiltinCompression() *entity.CompressionOptions {
 	return &entity.CompressionOptions{
 		Enabled:   proto.Bool(false),
 		Algorithm: proto.String("zstd"),
 		Level:     entity.CompressionLevel_COMPRESSION_LEVEL_DEFAULT.Enum(),
 		Workers:   proto.Uint32(4),
+
+		FrameSizeMib: proto.Uint32(16),
 	}
 }
 
@@ -103,11 +105,11 @@ func TestTarFormatWithEveryValueGivenReadsNoSettings(t *testing.T) {
 
 	exit, _, stderr := executeTestCLI(server.URL, "", "archive", "write", "tape", "format", "31", "--device", "/dev/nst0", "--barcode", "ABC123", "--name", "Tar Tape",
 		"--confirm-format", "ABC123", "--format", "tar_pax_v1", "--record-mode", "fixed", "--record-bytes", "65536",
-		"--compression", "on", "--compression-algorithm", "lz4", "--compression-level", "best", "--compression-workers", "2")
+		"--compression", "on", "--compression-algorithm", "lz4", "--compression-level", "best", "--compression-workers", "2", "--compression-frame-size", "8")
 	require.Equal(t, exitSuccess, exit, stderr)
 	require.True(t, proto.Equal(&entity.CompressionOptions{
 		Enabled: proto.Bool(true), Algorithm: proto.String("lz4"),
-		Level: entity.CompressionLevel_COMPRESSION_LEVEL_BEST.Enum(), Workers: proto.Uint32(2),
+		Level: entity.CompressionLevel_COMPRESSION_LEVEL_BEST.Enum(), Workers: proto.Uint32(2), FrameSizeMib: proto.Uint32(8),
 	}, target.GetCompression()))
 	require.Equal(t, entity.TapeRecordMode_TAPE_RECORD_MODE_FIXED, target.GetProfile().GetTape().GetTar().GetRecordMode())
 	require.EqualValues(t, 65536, target.GetProfile().GetTape().GetTar().GetRecordBytes())
@@ -127,7 +129,7 @@ func TestTapeFormatWithoutANameLeavesItToTheBarcode(t *testing.T) {
 
 	exit, _, stderr := executeTestCLI(server.URL, "", "archive", "write", "tape", "format", "31", "--device", "/dev/nst0", "--barcode", "ABC123",
 		"--confirm-format", "ABC123", "--format", "tar_pax_v1", "--record-mode", "fixed", "--record-bytes", "65536",
-		"--compression", "off", "--compression-algorithm", "zstd", "--compression-level", "default", "--compression-workers", "1")
+		"--compression", "off", "--compression-algorithm", "zstd", "--compression-level", "default", "--compression-workers", "1", "--compression-frame-size", "16")
 	require.Equal(t, exitSuccess, exit, stderr)
 	require.Equal(t, "ABC123", target.GetIdentity())
 	require.Empty(t, target.GetName())
@@ -225,11 +227,11 @@ func TestDeviceSettingsRoundTripCompressionAndEchoedBuiltin(t *testing.T) {
 	// A device's compression fields survive the read and replace round trip, and the echoed built-in values are accepted.
 	builtin := &entity.CompressionOptions{
 		Enabled: proto.Bool(false), Algorithm: proto.String("zstd"),
-		Level: entity.CompressionLevel_COMPRESSION_LEVEL_DEFAULT.Enum(), Workers: proto.Uint32(8),
+		Level: entity.CompressionLevel_COMPRESSION_LEVEL_DEFAULT.Enum(), Workers: proto.Uint32(8), FrameSizeMib: proto.Uint32(16),
 	}
 	settings := &stubDeviceSettingsService{value: &entity.DeviceSettings{BuiltinCompression: builtin, Devices: []*entity.DeviceConfig{{
 		Device: "/dev/nst0", Options: &entity.DeviceConfig_Tape{Tape: &entity.TapeDeviceSettings{Compression: &entity.CompressionOptions{
-			Enabled: proto.Bool(true), Algorithm: proto.String("lz4"),
+			Enabled: proto.Bool(true), Algorithm: proto.String("lz4"), FrameSizeMib: proto.Uint32(4),
 		}}},
 	}}}}
 	server, _ := newGRPCWebTestServer(t, func(server *grpc.Server) { entity.RegisterSettingsServiceServer(server, settings) }, nil, nil)
@@ -365,11 +367,11 @@ func TestArchiveWriteSendsConcreteCompression(t *testing.T) {
 	zstd, lz4 := "zstd", "lz4"
 	better, best := entity.CompressionLevel_COMPRESSION_LEVEL_BETTER, entity.CompressionLevel_COMPRESSION_LEVEL_BEST
 	saved := &entity.DeviceSettings{BuiltinCompression: testBuiltinCompression(), Devices: []*entity.DeviceConfig{{Device: "/dev/nst0", Options: &entity.DeviceConfig_Tape{
-		Tape: &entity.TapeDeviceSettings{Compression: &entity.CompressionOptions{Enabled: proto.Bool(true), Level: &better}},
+		Tape: &entity.TapeDeviceSettings{Compression: &entity.CompressionOptions{Enabled: proto.Bool(true), Level: &better, FrameSizeMib: proto.Uint32(4)}},
 	}}}}
 	unsaved := &entity.DeviceSettings{BuiltinCompression: testBuiltinCompression()}
-	choice := func(enabled bool, algorithm string, level entity.CompressionLevel, workers uint32) *entity.CompressionOptions {
-		return &entity.CompressionOptions{Enabled: proto.Bool(enabled), Algorithm: &algorithm, Level: &level, Workers: proto.Uint32(workers)}
+	choice := func(enabled bool, algorithm string, level entity.CompressionLevel, workers, frame uint32) *entity.CompressionOptions {
+		return &entity.CompressionOptions{Enabled: proto.Bool(enabled), Algorithm: &algorithm, Level: &level, Workers: proto.Uint32(workers), FrameSizeMib: proto.Uint32(frame)}
 	}
 	def := entity.CompressionLevel_COMPRESSION_LEVEL_DEFAULT
 	registered := &entity.Media{Id: 8, Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: "ABC123", Profile: entity.NewTapeProfile(entity.NewTarFormat(entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE, 262144), "")}
@@ -377,25 +379,25 @@ func TestArchiveWriteSendsConcreteCompression(t *testing.T) {
 	format := []string{"tape", "format", "31", "--device", "/dev/nst0", "--barcode", "ABC123", "--name", "Tape", "--confirm-format", "ABC123", "--format", "tar_pax_v1"}
 	appendTape := []string{"tape", "append", "31", "--device", "/dev/nst0", "--barcode", "ABC123"}
 	discBurn := []string{"disc", "7", "--device", "/dev/sr0"}
-	complete := []string{"--compression", "on", "--compression-algorithm", "lz4", "--compression-level", "best", "--compression-workers", "3"}
+	complete := []string{"--compression", "on", "--compression-algorithm", "lz4", "--compression-level", "best", "--compression-workers", "3", "--compression-frame-size", "2"}
 	for name, test := range map[string]struct {
 		settings *entity.DeviceSettings
 		args     []string
 		want     *entity.CompressionOptions
 		reads    int
 	}{
-		"format uses the device's saved choice":    {saved, format, choice(true, zstd, better, 4), 1},
-		"format uses the built-in choice":          {unsaved, format, choice(false, zstd, def, 4), 1},
-		"format flags win":                         {saved, append(slices.Clone(format), "--compression", "off", "--compression-algorithm", "lz4", "--compression-workers", "9"), choice(false, lz4, better, 9), 1},
-		"append uses the device's saved choice":    {saved, appendTape, choice(true, zstd, better, 4), 1},
-		"append flags win":                         {saved, append(slices.Clone(appendTape), "--compression-level", "best"), choice(true, zstd, best, 4), 1},
-		"volume starts off with built-in values":   {saved, volume, choice(false, zstd, def, 4), 1},
-		"volume flags win":                         {saved, append(slices.Clone(volume), "--compression", "on", "--compression-level", "best"), choice(true, zstd, best, 4), 1},
-		"complete flags read no settings (volume)": {saved, append(slices.Clone(volume), "--compression", "on", "--compression-algorithm", "lz4", "--compression-level", "best", "--compression-workers", "3"), choice(true, lz4, best, 3), 0},
-		"disc starts off with built-in values":     {saved, discBurn, choice(false, zstd, def, 4), 1},
-		"disc flags win":                           {saved, append(slices.Clone(discBurn), "--no-read-back", "--compression", "on", "--compression-level", "best"), choice(true, zstd, best, 4), 1},
-		"complete flags read no settings (disc)":   {saved, append(append(slices.Clone(discBurn), "--no-read-back"), complete...), choice(true, lz4, best, 3), 0},
-		"complete flags read no settings (append)": {saved, append(slices.Clone(appendTape), "--compression", "off", "--compression-algorithm", "lz4", "--compression-level", "best", "--compression-workers", "3"), choice(false, lz4, best, 3), 0},
+		"format uses the device's saved choice":    {saved, format, choice(true, zstd, better, 4, 4), 1},
+		"format uses the built-in choice":          {unsaved, format, choice(false, zstd, def, 4, 16), 1},
+		"format flags win":                         {saved, append(slices.Clone(format), "--compression", "off", "--compression-algorithm", "lz4", "--compression-workers", "9", "--compression-frame-size", "128"), choice(false, lz4, better, 9, 128), 1},
+		"append uses the device's saved choice":    {saved, appendTape, choice(true, zstd, better, 4, 4), 1},
+		"append flags win":                         {saved, append(slices.Clone(appendTape), "--compression-level", "best"), choice(true, zstd, best, 4, 4), 1},
+		"volume starts off with built-in values":   {saved, volume, choice(false, zstd, def, 4, 16), 1},
+		"volume flags win":                         {saved, append(slices.Clone(volume), "--compression", "on", "--compression-level", "best"), choice(true, zstd, best, 4, 16), 1},
+		"complete flags read no settings (volume)": {saved, append(slices.Clone(volume), "--compression", "on", "--compression-algorithm", "lz4", "--compression-level", "best", "--compression-workers", "3", "--compression-frame-size", "2"), choice(true, lz4, best, 3, 2), 0},
+		"disc starts off with built-in values":     {saved, discBurn, choice(false, zstd, def, 4, 16), 1},
+		"disc flags win":                           {saved, append(slices.Clone(discBurn), "--no-read-back", "--compression", "on", "--compression-level", "best"), choice(true, zstd, best, 4, 16), 1},
+		"complete flags read no settings (disc)":   {saved, append(append(slices.Clone(discBurn), "--no-read-back"), complete...), choice(true, lz4, best, 3, 2), 0},
+		"complete flags read no settings (append)": {saved, append(slices.Clone(appendTape), "--compression", "off", "--compression-algorithm", "lz4", "--compression-level", "best", "--compression-workers", "3", "--compression-frame-size", "2"), choice(false, lz4, best, 3, 2), 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var sent *entity.CompressionOptions
@@ -422,14 +424,23 @@ func TestArchiveWriteSendsConcreteCompression(t *testing.T) {
 	}
 }
 
-func TestArchiveWriteRejectsInvalidCompressionWorkers(t *testing.T) {
+func TestArchiveWriteRejectsInvalidCompressionNumbers(t *testing.T) {
 	server, recorder := newGRPCWebTestServer(t, func(server *grpc.Server) { registerTestServices(server, &stubService{}) }, nil, nil)
-	for _, workers := range []string{"0", "257"} {
+	for _, flag := range [][]string{{"--compression-workers", "0"}, {"--compression-workers", "257"}, {"--compression-frame-size", "0"}, {"--compression-frame-size", "129"}} {
 		for _, command := range [][]string{{"volume", "append", "7", "--device", "/dev/disk/by-id/ata-A"}, {"volume", "format", "7", "--device", "/dev/disk/by-id/ata-A", "--confirm-format", "/dev/disk/by-id/ata-A"}, {"disc", "7", "--device", "/dev/sr0"}} {
-			exit, _, stderr := executeTestCLI(server.URL, "", append(append([]string{"archive", "write"}, command...), "--compression-workers", workers)...)
+			exit, _, stderr := executeTestCLI(server.URL, "", append(append([]string{"archive", "write"}, command...), flag...)...)
 			require.Equal(t, exitUsage, exit, stderr)
-			require.Contains(t, stderr, "compression-workers")
+			require.Contains(t, stderr, strings.TrimPrefix(flag[0], "--"))
 		}
 	}
+	require.Zero(t, recorder.count(entity.ArchiveJobService_WriteMedia_FullMethodName))
+}
+
+func TestTarFormatRejectsARecordSizeAboveTheLimit(t *testing.T) {
+	server, recorder := newGRPCWebTestServer(t, func(server *grpc.Server) { registerTestServices(server, &stubService{}) }, nil, nil)
+	exit, _, stderr := executeTestCLI(server.URL, "", "archive", "write", "tape", "format", "31", "--device", "/dev/nst0", "--barcode", "ABC123",
+		"--confirm-format", "ABC123", "--format", "tar_pax_v1", "--record-mode", "variable", "--record-bytes", "8388608")
+	require.Equal(t, exitUsage, exit, stderr)
+	require.Contains(t, stderr, "4194304")
 	require.Zero(t, recorder.count(entity.ArchiveJobService_WriteMedia_FullMethodName))
 }

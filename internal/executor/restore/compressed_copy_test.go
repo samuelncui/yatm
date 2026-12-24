@@ -314,7 +314,7 @@ func setupTarMembers(t *testing.T, allowDamaged bool, names []string, content []
 	}
 	for i, name := range names {
 		start := uint64(1024 * (i + 1) * 4)
-		locator := &entity.TarMetadata{TapeFile: 1, OffsetBytes: start, EndOffsetBytes: start + uint64(len(stored))}
+		locator := &entity.TarMetadata{TapeFile: 1, OffsetBytes: start}
 		metadata := entity.WithCompression(locator.Pack(), "zstd")
 		row := Copy{PlacementOrder: entity.StorageOrder(metadata),
 			PlacementDetail: &entity.RestoreCopyPlacement{StorageMetadata: metadata, StoredSize: proto.Int64(int64(len(stored)))}}

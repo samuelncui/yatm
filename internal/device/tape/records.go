@@ -10,6 +10,11 @@ import (
 
 var ErrEarlyWarning = errors.New("Tape early warning")
 
+const (
+	opReadRecord  = 0x08 // READ(6)
+	opWriteRecord = 0x0a // WRITE(6)
+)
+
 // RecordMode is the explicitly observed/frozen mode, not a request to change drive controls.
 // WarningCounts qualifies current WRITE count forms (GA32-0928-08 §4.12) and synchronous
 // FILEMARK completion under the established SSC baseline. The caller establishes applicability;
@@ -54,10 +59,11 @@ func (r Records) command(opcode byte, data []byte, direction Direction) (Command
 	return Command{CDB: cdb, Direction: direction, Data: data, Timeout: r.Timeout}, nil
 }
 
+// Read reads one record into data. The bytes of data behind the returned count are undefined.
 func (r Records) Read(ctx context.Context, data []byte) (result RecordResult, err error) {
 	defer func() { r.geometryError(err) }()
 	// SILI is deliberately clear: short variable records must expose signed ILI evidence.
-	command, err := r.command(0x08, data, FromDevice)
+	command, err := r.command(opReadRecord, data, FromDevice)
 	if err != nil {
 		return RecordResult{}, err
 	}
@@ -82,7 +88,7 @@ func (r Records) Write(ctx context.Context, data []byte) (RecordResult, error) {
 	if r.invalidateGeometry != nil {
 		r.invalidateGeometry()
 	}
-	command, err := r.command(0x0a, data, ToDevice)
+	command, err := r.command(opWriteRecord, data, ToDevice)
 	if err != nil {
 		return RecordResult{}, err
 	}

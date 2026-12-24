@@ -13,7 +13,7 @@ func TestTarReadCanonicalStateMatchesEveryEligibleMethod(t *testing.T) {
 	// The same final record owns the exit after seek, continuation, and cache-only duplicate reads.
 	session := &tarReadSession{options: TarSessionOptions{Mode: tape.RecordMode{MaximumBytes: 4096},
 		ReadModel: tarReadModelFixture(t, nil), ReadTiming: tarReadTimingFixture()}, navigator: &tarPositionDevice{bits: 64},
-		records: &tarRecordReader{buffer: make([]byte, 4096), file: 1}}
+		records: &tarRecordReader{recordBytes: 4096, file: 1}}
 	provider := &tarReadOrderProvider{session: session}
 	cases := []struct {
 		name     string
@@ -45,7 +45,7 @@ func TestTarReadCanonicalStateCertifiesTheRetainedRecord(t *testing.T) {
 	session := &tarReadSession{options: TarSessionOptions{Mode: tape.RecordMode{MaximumBytes: 4096},
 		ReadModel: tarReadModelFixture(t, nil), ReadTiming: tarReadTimingFixture(), ReadPlanningBudget: time.Hour},
 		navigator: &tarPositionDevice{bits: 64},
-		records:   &tarRecordReader{buffer: make([]byte, 4096), file: 1, offset: 101 * 4096, next: 101 * 4096, retained: true}}
+		records:   &tarRecordReader{recordBytes: 4096, file: 1, offset: 101 * 4096, next: 101 * 4096, record: make([]byte, 4096)}}
 	provider := &tarReadOrderProvider{session: session}
 	require.Equal(t, time.Hour, provider.ReadPlanningBudget())
 

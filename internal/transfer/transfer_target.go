@@ -376,7 +376,7 @@ func (t *transfer) distribute(w *contentWrite, cntr *counter) {
 				if c.toDevice.linear {
 					// All linear outputs share this one application data writer.
 					if target.err == nil {
-						if err := writeChunk(target.writer(), chunk.retain()); err != nil {
+						if err := target.write(chunk.retain()); err != nil {
 							target.err = err
 							c.endLinearTarget(err)
 							if target.content != nil {
@@ -425,7 +425,7 @@ func (t *transfer) writeTargetData(target *targetTransfer) {
 			chunk.release()
 			continue
 		}
-		if err := writeChunk(target.writer(), chunk); err != nil {
+		if err := target.write(chunk); err != nil {
 			target.err = err
 			t.copyer.endLinearTarget(err)
 			if target.content != nil {
@@ -466,7 +466,7 @@ func (t *transfer) writeInTurns(target *targetTransfer) {
 		target.err = target.turn.write(n, func() error {
 			for _, chunk := range chunks {
 				written++
-				if err := writeChunk(target.writer(), chunk); err != nil {
+				if err := target.write(chunk); err != nil {
 					return err
 				}
 			}
@@ -588,14 +588,18 @@ func (t *transfer) finishTarget(target *targetTransfer, ended *sync.Map) {
 	}
 }
 
-func (target *targetTransfer) writer() io.Writer {
+// write hands over a chunk, whose reference it releases, also when it fails.
+func (target *targetTransfer) write(chunk *chunkBuffer) error {
 	switch {
 	case target.content != nil:
-		return target.content
+		if err := target.content.WriteOwned(chunk.data, chunk.release); err != nil {
+			return fmt.Errorf("write target failed, %w", err)
+		}
+		return nil
 	case target.encoder != nil:
-		return target.encoder
+		return writeChunk(target.encoder, chunk)
 	}
-	return storedWriter{target}
+	return writeChunk(storedWriter{target}, chunk)
 }
 
 func (t *transfer) finishContentTarget(target *targetTransfer) {
@@ -611,7 +615,7 @@ func (t *transfer) finishContentTarget(target *targetTransfer) {
 	}
 	var finishErr error
 	panicErr := t.copyer.protectCall("ContentWriter.Finish", func() {
-		finishErr = target.content.Finish(cause)
+		finishErr = target.content.Finish(t.digest, cause)
 	})
 	target.err = errors.Join(target.err, finishErr, panicErr)
 

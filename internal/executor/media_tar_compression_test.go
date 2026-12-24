@@ -30,8 +30,8 @@ func TestTarWritesForceDriveCompressionOffAndRestore(t *testing.T) {
 	require.NotEmpty(t, fixture.WriteCompression)
 	require.NotContains(t, fixture.WriteCompression, true, "FORMAT writes with drive compression off")
 	require.Equal(t, original, fixture.Mode)
-	var member *mediapkg.CompletedFile
-	require.NoError(t, tarFixtureInventory(write, result, ctx, func(value *mediapkg.CompletedFile) error { member = value; return nil }))
+	var member *tarFixtureFile
+	require.NoError(t, tarFixtureInventory(write, result, ctx, func(value *tarFixtureFile) error { member = value; return nil }))
 	require.NotNil(t, member)
 	stored, err := exe.Lib().CreateMedia(ctx, &library.Media{
 		Kind: result.Media.Kind, Identity: result.Media.Identity, Profile: result.Media.Profile,
@@ -59,7 +59,7 @@ func TestTarWritesForceDriveCompressionOffAndRestore(t *testing.T) {
 	readTarget.ExpectedMediaId, readTarget.ExpectedIdentity, readTarget.ExpectedProfile = stored.ID, stored.Identity, stored.Profile
 	read, err := openRead(ctx, backend, readTarget)
 	require.NoError(t, err)
-	source, err := read.Source(mediapkg.ReadRequest{Path: member.Path, Storage: member.Storage})
+	source, err := read.Source(mediapkg.ReadRequest{Path: member.Path, Storage: member.Storage, StoredSize: member.StoredSize})
 	require.NoError(t, err)
 	destination := filepath.Join(t.TempDir(), "restored")
 	runTarFixtureStream(t, &tarFixtureItem{SimpleJob: &transfer.SimpleJob{Path: member.Path, Dsts: []string{destination}}, source: source.Content})

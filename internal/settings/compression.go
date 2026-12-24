@@ -66,13 +66,14 @@ func validateExtension(extension string) error {
 const maxCompressionWorkers = 256
 
 // BuiltinCompression returns the built-in Compression values of a Tape device: off, Zstandard, the
-// default level and one worker per available CPU.
+// default level, one worker per available CPU and frames of 16 MiB.
 func BuiltinCompression() *entity.CompressionOptions {
 	return &entity.CompressionOptions{
-		Enabled:   proto.Bool(false),
-		Algorithm: proto.String("zstd"),
-		Level:     entity.CompressionLevel_COMPRESSION_LEVEL_DEFAULT.Enum(),
-		Workers:   proto.Uint32(uint32(min(max(runtime.GOMAXPROCS(0), 1), maxCompressionWorkers))),
+		Enabled:      proto.Bool(false),
+		Algorithm:    proto.String("zstd"),
+		Level:        entity.CompressionLevel_COMPRESSION_LEVEL_DEFAULT.Enum(),
+		Workers:      proto.Uint32(uint32(min(max(runtime.GOMAXPROCS(0), 1), maxCompressionWorkers))),
+		FrameSizeMib: proto.Uint32(compression.ChunkBytes / compression.MinFrameBytes),
 	}
 }
 
@@ -94,7 +95,15 @@ func ValidateCompressionOptions(value *entity.CompressionOptions) error {
 	if value.Workers != nil && (value.GetWorkers() < 1 || value.GetWorkers() > maxCompressionWorkers) {
 		return fmt.Errorf("workers must be between 1 and %d", maxCompressionWorkers)
 	}
+	if value.FrameSizeMib != nil {
+		return compression.CheckFrameBytes(FrameBytes(value))
+	}
 	return nil
+}
+
+// FrameBytes returns the bytes of a Compression choice's frame size.
+func FrameBytes(value *entity.CompressionOptions) int64 {
+	return int64(value.GetFrameSizeMib()) * compression.MinFrameBytes
 }
 
 // EffectiveExtensions returns the excluded and only-compress lists a frozen Compression value

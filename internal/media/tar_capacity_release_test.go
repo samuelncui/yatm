@@ -9,8 +9,7 @@ import (
 
 func TestTarCapacityReleaseCreditsUnwrittenBound(t *testing.T) {
 	// A member reserves a compression bound; once its actual size is known the rest is reusable.
-	mode := tape.RecordMode{MaximumBytes: 4096}
-	budget, err := newTarCapacityBudget(tarCapacityTestOptions(20000), mode, nil)
+	budget, err := newTarCapacityBudget(tarCapacityTestOptions(20000), 4608)
 	require.NoError(t, err)
 	start := budget.available()
 	require.NoError(t, budget.reserve(8192))
@@ -29,8 +28,7 @@ func TestTarCapacityReleaseCreditsUnwrittenBound(t *testing.T) {
 }
 
 func TestTarCapacityReleaseKeepsAcceptedBytesDebited(t *testing.T) {
-	mode := tape.RecordMode{MaximumBytes: 4096}
-	budget, err := newTarCapacityBudget(tarCapacityTestOptions(100000), mode, nil)
+	budget, err := newTarCapacityBudget(tarCapacityTestOptions(100000), 4608)
 	require.NoError(t, err)
 	require.NoError(t, budget.reserve(8192))
 	budget.returned(4096)
@@ -46,8 +44,7 @@ func TestTarCapacityReleaseKeepsAcceptedBytesDebited(t *testing.T) {
 
 func TestTarCapacityReleaseWithoutSample(t *testing.T) {
 	// An unknown budget only lowers its reservation.
-	mode := tape.RecordMode{MaximumBytes: 4096}
-	budget, err := newTarCapacityBudget(&TarCapacityOptions{}, mode, nil)
+	budget, err := newTarCapacityBudget(&TarCapacityOptions{}, 4608)
 	require.NoError(t, err)
 	require.NoError(t, budget.reserve(8192))
 	require.NoError(t, budget.release(4096))
@@ -59,8 +56,7 @@ func TestTarCapacityReleaseWithoutSample(t *testing.T) {
 
 func TestTarCapacityPublishAfterReleaseDebitsOutstandingOnly(t *testing.T) {
 	// A later sample deducts only reservations still outstanding after the release.
-	mode := tape.RecordMode{MaximumBytes: 4096}
-	budget, err := newTarCapacityBudget(tarCapacityTestOptions(100000), mode, nil)
+	budget, err := newTarCapacityBudget(tarCapacityTestOptions(100000), 4608)
 	require.NoError(t, err)
 	require.NoError(t, budget.reserve(8192))
 	require.NoError(t, budget.release(4096))
@@ -71,8 +67,7 @@ func TestTarCapacityPublishAfterReleaseDebitsOutstandingOnly(t *testing.T) {
 func TestTarCapacityReleasePaysClampedShortfallFirst(t *testing.T) {
 	// Reservations admitted before the first sample can exceed it; the sample clamps the budget to
 	// zero, and a later release must first pay that shortfall instead of crediting phantom space.
-	mode := tape.RecordMode{MaximumBytes: 4096}
-	budget, err := newTarCapacityBudget(&TarCapacityOptions{}, mode, nil)
+	budget, err := newTarCapacityBudget(&TarCapacityOptions{}, 4608)
 	require.NoError(t, err)
 	require.NoError(t, budget.reserve(16384))
 	require.True(t, budget.publish(tarCapacityTestSample(10000, tape.CapacityEstimate), 0))

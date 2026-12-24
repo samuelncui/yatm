@@ -36,7 +36,8 @@ type Entry struct {
 	ObservedSignature []byte `gorm:"type:varbinary(256);index"`
 	// ObservedSize is the content bytes, summed for progress.
 	ObservedSize int64
-	// ObservedStoredSize is the bytes the copy occupies on Media when YATM compressed it; nil when it is stored as is.
+	// ObservedStoredSize is the bytes the copy occupies on Media when YATM compressed it, and of every tar
+	// copy; nil when the copy occupies its size.
 	ObservedStoredSize *int64
 	// ObservedUnread is set while the content has not been read.
 	ObservedUnread bool `gorm:"index"`

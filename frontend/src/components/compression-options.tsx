@@ -4,6 +4,7 @@ import { SettingsSection } from "@/components/settings-page";
 import { CompressionLevel, CompressionOptions } from "@/entity";
 
 export const maxWorkers = 256;
+export const maxFrameSizeMib = 128;
 export const algorithms = ["zstd", "lz4"];
 export const levels = [CompressionLevel.FASTEST, CompressionLevel.DEFAULT, CompressionLevel.BETTER, CompressionLevel.BEST];
 
@@ -21,12 +22,19 @@ export const levelName = (level: CompressionLevel) => {
   }
 };
 
+const outside = (value: number, max: number) => !Number.isInteger(value) || value < 1 || value > max;
+const workersIssue = () => t`Workers must be a whole number between 1 and 256.`;
+const frameSizeIssue = () => t`Frame size must be a whole number of MiB between 1 and 128.`;
+
+/** What the frame size limits and costs, beside its field. */
+export const frameSizeHelp = () =>
+  t`The most content in one frame. A tar Tape uses it with Compression off, too. Compressing holds up to (workers + 3) × 2 × this size in memory.`;
+
 /** The error of a device's Compression choice, or an empty string when the service would accept it. */
 export const compressionError = (value?: CompressionOptions): string => {
   if (!value) return "";
-  if (value.workers !== undefined && (!Number.isInteger(value.workers) || value.workers < 1 || value.workers > maxWorkers)) {
-    return t`Workers must be a whole number between 1 and 256.`;
-  }
+  if (value.workers !== undefined && outside(value.workers, maxWorkers)) return workersIssue();
+  if (value.frameSizeMib !== undefined && outside(value.frameSizeMib, maxFrameSizeMib)) return frameSizeIssue();
   if (value.algorithm !== undefined && !algorithms.includes(value.algorithm)) return t`Choose Zstandard or LZ4.`;
   if (value.level !== undefined && !levels.includes(value.level)) return t`Choose Fastest, Default, Better or Best.`;
   return "";
@@ -34,7 +42,7 @@ export const compressionError = (value?: CompressionOptions): string => {
 
 /** The error of a write's Compression choice, which must carry every field. */
 export const concreteCompressionError = (value: CompressionOptions): string =>
-  compressionError(value) || (value.workers === undefined ? t`Workers must be a whole number between 1 and 256.` : "");
+  compressionError(value) || (value.workers === undefined ? workersIssue() : value.frameSizeMib === undefined ? frameSizeIssue() : "");
 
 /** A device's saved Compression layered over the built-in values, as the Archive Media step copies it. */
 export const resolveCompression = (saved: CompressionOptions | undefined, builtin: CompressionOptions | undefined): CompressionOptions => ({
@@ -42,9 +50,10 @@ export const resolveCompression = (saved: CompressionOptions | undefined, builti
   algorithm: saved?.algorithm ?? builtin?.algorithm ?? "zstd",
   level: saved?.level ?? builtin?.level ?? CompressionLevel.DEFAULT,
   workers: saved?.workers ?? builtin?.workers,
+  frameSizeMib: saved?.frameSizeMib ?? builtin?.frameSizeMib,
 });
 
-/** An Archive write's Compression switch, algorithm, level and workers; every field always has a value. */
+/** An Archive write's Compression switch, algorithm, level, workers and frame size; every field always has a value. */
 export const CompressionOptionsFields = ({
   value,
   disabled,
@@ -54,7 +63,8 @@ export const CompressionOptionsFields = ({
   disabled?: boolean;
   onChange: (value: CompressionOptions) => void;
 }) => {
-  const workersError = concreteCompressionError({ workers: value.workers });
+  const workersError = value.workers === undefined ? workersIssue() : compressionError({ workers: value.workers });
+  const frameSizeError = value.frameSizeMib === undefined ? frameSizeIssue() : compressionError({ frameSizeMib: value.frameSizeMib });
   return (
     <>
       <FormControlLabel
@@ -103,6 +113,18 @@ export const CompressionOptionsFields = ({
         helperText={workersError}
         onChange={(event) => onChange({ ...value, workers: event.target.value === "" ? undefined : Number(event.target.value) })}
       />
+      <TextField
+        fullWidth
+        margin="normal"
+        type="number"
+        label={t`Frame size (MiB)`}
+        value={value.frameSizeMib ?? ""}
+        disabled={disabled}
+        slotProps={{ htmlInput: { min: 1, max: maxFrameSizeMib, step: 1 }, inputLabel: { shrink: true } }}
+        error={!!frameSizeError}
+        helperText={frameSizeError || frameSizeHelp()}
+        onChange={(event) => onChange({ ...value, frameSizeMib: event.target.value === "" ? undefined : Number(event.target.value) })}
+      />
     </>
   );
 };
@@ -110,7 +132,7 @@ export const CompressionOptionsFields = ({
 /** The fields `next` changes from `current`. */
 export const changedCompressionFields = (current: CompressionOptions, next: CompressionOptions): CompressionOptions => {
   const changed: CompressionOptions = {};
-  for (const key of ["enabled", "algorithm", "level", "workers"] as const) {
+  for (const key of ["enabled", "algorithm", "level", "workers", "frameSizeMib"] as const) {
     if (next[key] !== current[key]) Object.assign(changed, { [key]: next[key] });
   }
   return changed;

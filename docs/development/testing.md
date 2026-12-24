@@ -47,7 +47,8 @@ check. Batch related fixes before expensive integration checks.
 | Performance-sensitive implementation | The affected native benchmarks, once per source; larger fixtures when traversal or scale behavior changes |
 
 Tests that call `zstd`, `lz4` or GNU tar run where they are installed and skip elsewhere; do not
-install a tool or set up a host only to run them.
+install a tool or set up a host only to run them. After a change to the frames the codec writes, run
+`make test-decoders`, which builds released `zstd` and `lz4` versions and decodes the frames with each.
 
 Use runner selection (`go test PACKAGE -run PATTERN`, Vitest file filters and explicit script
 tests) rather than creating another test framework. After fixing a failure, rerun its reproducer

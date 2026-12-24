@@ -142,9 +142,9 @@ type DeviceSettings struct {
 	// layout for, with its density code, no drive serial and its built-in source reference. Get and
 	// Update return them; Update ignores client-supplied values and never stores them.
 	BuiltinReadParameters []*TapeReadParameters `protobuf:"bytes,4,rep,name=builtin_read_parameters,json=builtinReadParameters,proto3" json:"builtin_read_parameters,omitempty"`
-	// Read-only built-in Compression values with every field set: off, Zstandard, the default level and
-	// one worker per available CPU, within 1 to 256. Get returns them; Update ignores client-supplied
-	// values and never stores them.
+	// Read-only built-in Compression values with every field set: off, Zstandard, the default level, one
+	// worker per available CPU, within 1 to 256, and frames of 16 MiB. Get returns them; Update ignores
+	// client-supplied values and never stores them.
 	BuiltinCompression *CompressionOptions `protobuf:"bytes,5,opt,name=builtin_compression,json=builtinCompression,proto3" json:"builtin_compression,omitempty"`
 }
 

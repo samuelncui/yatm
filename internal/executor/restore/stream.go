@@ -308,8 +308,7 @@ func (s *copyItems) readSpans(ctx context.Context, provider media.ReadOrderProvi
 				return
 			}
 			span := readplan.Span{ID: copy.ID}
-			if ranges, known := provider.Ranges(media.ReadRequest{Path: copy.MediaPath,
-				Storage: &entity.StoragePosition{Order: copy.StorageOrder, Metadata: copy.StorageMetadata}}); known {
+			if ranges, known := provider.Ranges(copy.readRequest()); known {
 				span.Ranges = ranges
 			}
 			if !yield(span, nil) {
@@ -491,8 +490,7 @@ func (s *copyItems) resolve(ctx context.Context, copy *copyCandidate) (transfer.
 	}
 
 	// Bind the frozen on-Media path without using an endpoint identifier as a filesystem path.
-	request := media.ReadRequest{Path: copy.MediaPath, Storage: &entity.StoragePosition{Order: copy.StorageOrder, Metadata: copy.StorageMetadata}}
-	source, err := s.session.Source(request)
+	source, err := s.session.Source(copy.readRequest())
 	if err == nil {
 		err = source.Validate()
 	}

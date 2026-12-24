@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestMalformedRequestsReturnInvalidArgument(t *testing.T) {
@@ -61,6 +62,6 @@ func offCompression() *entity.CompressionOptions {
 	off, algorithm, workers := false, "zstd", uint32(1)
 	return &entity.CompressionOptions{
 		Enabled: &off, Algorithm: &algorithm,
-		Level: entity.CompressionLevel_COMPRESSION_LEVEL_DEFAULT.Enum(), Workers: &workers,
+		Level: entity.CompressionLevel_COMPRESSION_LEVEL_DEFAULT.Enum(), Workers: &workers, FrameSizeMib: proto.Uint32(16),
 	}
 }

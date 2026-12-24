@@ -1,6 +1,13 @@
 package executor
 
 import (
+	"go/ast"
+	"go/build"
+	"go/constant"
+	"go/parser"
+	"go/token"
+	"go/types"
+	"path/filepath"
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
@@ -31,5 +38,84 @@ func TestBuffersDivideTheBufferMemory(t *testing.T) {
 		require.GreaterOrEqual(t, whole.Packed().Media, 2*whole.Turn)
 		require.Equal(t, whole.Packed(), SessionBuffers(settings, mediapkg.Capabilities{Buffered: true}))
 		require.Equal(t, whole, SessionBuffers(settings, mediapkg.Capabilities{}))
+	}
+}
+
+// TestBuffersAreSizedInOnePlace finds every size of 2 MiB to 1 GiB, in whole MiB, that the code between
+// originals and Media writes down. A new one either belongs to Buffers or is no buffer against a disk or a
+// Tape that falters, and then says here what it is.
+func TestBuffersAreSizedInOnePlace(t *testing.T) {
+	known := map[string]string{
+		"compression.ChunkBytes":       "the frame size of a write that names none",
+		"compression.MaxFrameBytes":    "the largest frame that is written or read",
+		"compression.lz4BlockBytes":    "a block size of the LZ4 format",
+		"fileio.MaxMetadataBytes":      "the most attributes one file may have",
+		"fileio.prefetchMaxSize":       "the largest mapped original the kernel is told to fetch whole",
+		"media.discFixedOverhead":      "the space a Disc's filesystem takes",
+		"media.minimumReserve":         "the space a write leaves on a filesystem",
+		"transfer.MinBufferMemory":     "the least memory a run accepts from Buffers",
+		"transfer.decodedReadBytes":    "how much one read of an encoded original asks for, within its turn",
+		"transfer.defaultBufferMemory": "the memory of a run outside a Job, which has no settings",
+	}
+	found := make(map[string]bool)
+	// Each system has files of its own, and Linux is the one that serves Tapes.
+	for _, system := range []string{"linux", "darwin"} {
+		for _, directory := range []string{".", "archive", "restore", "scan", "../transfer", "../transfer/framedtar", "../media", "../compression", "../fileio"} {
+			findSizes(t, system, directory, found)
+		}
+	}
+	for size := range found {
+		require.Contains(t, known, size, "a size outside Buffers")
+	}
+	for size := range known {
+		require.Contains(t, found, size, "a size that is gone")
+	}
+}
+
+// findSizes adds the sizes a package writes down: a named constant, or a number inside the code by its place.
+func findSizes(t *testing.T, system, directory string, found map[string]bool) {
+	t.Helper()
+	context := build.Default
+	context.GOOS = system
+	source, err := context.ImportDir(directory, 0)
+	require.NoError(t, err)
+	files, fset := make([]*ast.File, 0, len(source.GoFiles)), token.NewFileSet()
+	for _, name := range source.GoFiles {
+		file, err := parser.ParseFile(fset, filepath.Join(directory, name), nil, 0)
+		require.NoError(t, err)
+		files = append(files, file)
+	}
+
+	// Imports are not resolved: a size is written down in its own package, so the errors do not matter.
+	info := &types.Info{Types: make(map[ast.Expr]types.TypeAndValue), Defs: make(map[*ast.Ident]types.Object)}
+	config := types.Config{Error: func(error) {}}
+	_, _ = config.Check(source.Name, fset, files, info)
+	isSize := func(value constant.Value) bool {
+		if value == nil || value.Kind() != constant.Int {
+			return false
+		}
+		bytes, exact := constant.Int64Val(value)
+		return exact && bytes >= 2<<20 && bytes <= 1<<30 && bytes%(1<<20) == 0
+	}
+
+	for name, object := range info.Defs {
+		if value, ok := object.(*types.Const); ok && isSize(value.Val()) {
+			found[source.Name+"."+name.Name] = true
+		}
+	}
+	for _, file := range files {
+		ast.Inspect(file, func(node ast.Node) bool {
+			if declaration, ok := node.(*ast.GenDecl); ok && declaration.Tok == token.CONST {
+				return false
+			}
+			switch node.(type) {
+			case *ast.BasicLit, *ast.BinaryExpr:
+				if isSize(info.Types[node.(ast.Expr)].Value) {
+					found[fset.Position(node.Pos()).String()] = true
+					return false
+				}
+			}
+			return true
+		})
 	}
 }

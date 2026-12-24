@@ -85,7 +85,8 @@ type MediaFile struct {
 	Expected *entity.ExpectedFile
 	Path     string
 	Size     int64
-	// StoredSize is the bytes a compressed copy occupies on Media; nil means the copy is stored as is.
+	// StoredSize is the bytes a compressed copy, or any tar copy, occupies on Media; nil means the copy
+	// occupies its size.
 	StoredSize *int64
 	Mode       fs.FileMode
 	ModTime    time.Time

@@ -16,33 +16,17 @@ func TarStorageOrder(value *TarMetadata) []byte {
 	return order
 }
 
-// ValidateTarMetadata checks what a tar member locator holds however the member is stored: an end
-// after the first byte. ValidateTarMember adds the check its stored size decides.
-func ValidateTarMetadata(value *TarMetadata) error {
+// ValidateTarMember checks a tar member's locator with its stored size, the bytes its frames occupy from
+// the locator on. Frames need no alignment, and every member has some.
+func ValidateTarMember(value *TarMetadata, storedSize *int64) error {
 	if value == nil {
 		return fmt.Errorf("tar member locator is missing")
 	}
-	if value.EndOffsetBytes <= value.OffsetBytes {
-		return fmt.Errorf("tar member locator has invalid byte offsets")
+	if storedSize == nil || *storedSize <= 0 {
+		return fmt.Errorf("tar member has no stored size")
 	}
-	return nil
-}
-
-// ValidateTarMember checks a durable tar member locator with the member's stored size. A plain member
-// has no stored size and spans whole 512-byte tar blocks; a compressed member's frames, which need not
-// align, occupy exactly its stored size.
-func ValidateTarMember(value *TarMetadata, storedSize *int64) error {
-	if err := ValidateTarMetadata(value); err != nil {
-		return err
-	}
-	if storedSize == nil {
-		if value.OffsetBytes%512 != 0 || value.EndOffsetBytes%512 != 0 {
-			return fmt.Errorf("plain tar member locator is not 512-byte aligned")
-		}
-		return nil
-	}
-	if *storedSize <= 0 || uint64(*storedSize) != value.EndOffsetBytes-value.OffsetBytes {
-		return fmt.Errorf("compressed tar member stored size differs from its locator extent")
+	if value.OffsetBytes > math.MaxUint64-uint64(*storedSize) {
+		return fmt.Errorf("tar member ends beyond the byte offset range")
 	}
 	return nil
 }
@@ -91,13 +75,16 @@ func ValidateTarProfile(tar *TarFormat) error {
 	return ValidateTarRecordPolicy(tar.GetRecordMode(), tar.GetRecordBytes())
 }
 
+// MaxTarRecordBytes is the largest tar record a Tape is formatted with.
+const MaxTarRecordBytes = 4 << 20
+
 // ValidateTarRecordPolicy checks supported units; device compatibility is an attempt concern.
 func ValidateTarRecordPolicy(mode TapeRecordMode, size uint32) error {
 	if mode != TapeRecordMode_TAPE_RECORD_MODE_FIXED && mode != TapeRecordMode_TAPE_RECORD_MODE_VARIABLE {
 		return fmt.Errorf("tar record mode must be FIXED or VARIABLE")
 	}
-	if size == 0 || size%512 != 0 {
-		return fmt.Errorf("tar record bytes must be a positive multiple of 512")
+	if size == 0 || size%512 != 0 || size > MaxTarRecordBytes {
+		return fmt.Errorf("tar record bytes must be a multiple of 512, from 512 to %d", MaxTarRecordBytes)
 	}
 	return nil
 }

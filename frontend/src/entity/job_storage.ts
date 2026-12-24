@@ -216,7 +216,8 @@ export interface ArchiveCopyResult {
      */
     storage?: StorageMetadata;
     /**
-     * Bytes the copy occupies on Media when YATM compressed it; absent when it is stored as is.
+     * Bytes the copy occupies on Media when YATM compressed it, and of every tar copy, its tar header
+     * and trailer included; absent when the copy occupies its size.
      *
      * @generated from protobuf field: optional int64 stored_size_bytes = 7
      */
@@ -322,7 +323,8 @@ export interface RestoreCopyPlacement {
      */
     storageMetadata?: StorageMetadata;
     /**
-     * Bytes the copy occupies on Media when YATM compressed it; absent when it is stored as is.
+     * Bytes the copy occupies on Media when YATM compressed it, and of every tar copy, its tar header
+     * and trailer included; absent when the copy occupies its size.
      *
      * @generated from protobuf field: optional int64 stored_size = 3
      */

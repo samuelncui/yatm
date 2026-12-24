@@ -10,7 +10,6 @@ import (
 	"syscall"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/compression"
 	"golang.org/x/sys/unix"
 )
 
@@ -179,7 +178,7 @@ func (w *FileWriter) Admit(relative string, size int64) (FileAdmission, error) {
 	// A compressed copy can exceed its plaintext slightly, so it reserves the codec's bound.
 	admission := FileAdmission{Relative: relative, Suffix: w.Compression.Suffix(relative, size), Reserved: size}
 	if admission.Suffix != "" {
-		admission.Reserved = int64(compression.Bound(w.Compression.Stream.Algorithm, uint64(size)))
+		admission.Reserved = int64(w.Compression.Stream.Bound(uint64(size)))
 	}
 	return admission, nil
 }

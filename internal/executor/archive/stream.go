@@ -539,8 +539,8 @@ func (a *jobArchiveRunner) acceptCopyResult(c *copyItem, result transfer.Result)
 	if err != nil {
 		return outcome, err
 	}
-	// A compressed tar member reports its placement and the bytes its frames occupy, and the engine the bytes
-	// of a compressed native copy, which names its algorithm; nil means stored as is.
+	// A tar member reports its placement and the bytes its frames occupy, and the engine the bytes of a
+	// compressed native copy, which names its algorithm; nil means the copy occupies its size.
 	position, stored := c.mediaTarget.Position()
 	storage := position.GetMetadata()
 	if encoding := c.mediaTarget.Encoding; encoding != nil {

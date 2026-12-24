@@ -163,8 +163,10 @@ Restore, Scan and Analyze, and the check of an existing Restore output.
 - [`internal/fileio`](../../internal/fileio) is ordinary file I/O: source opens, temporary outputs and their
   renames, portable metadata and, in `signature/`, the managed signature record.
 - The Job runners own their items, manifest paging, item transitions, failure consequences and
-  persistence. The Media Backends own the endpoints, tar encoding, Compression, names and physical
-  finalization.
+  persistence. The Media Backends own the endpoints, names, capacity and physical finalization.
+- [`internal/transfer/framedtar`](../../internal/transfer/framedtar) is the codec of
+  [framed PAX tar](tape-formats.md#framed-pax-tar): it writes files into a tar object in frames of the
+  [compression codec](#compressed-streams), and opens one member or lists an object's members.
 
 A source or target is a native path or a content endpoint. Tar uses endpoints for Archive and Restore/Scan;
 LTFS, Volume and Disc use native paths, with their metadata, cache and output behavior. An endpoint
@@ -180,7 +182,8 @@ before allocating; each provider bounds its own allocations before the engine re
 A tar content source opens its member once and the engine observes that file. Its open takes the run's
 context, so tar positioning stays cancelable. Source Close must succeed before native output publication
 and before the next content source opens; target Finish runs once after writes, source closure and hashing
-settle, retaining their causes, before the next content target opens. A source returned with an Open error
+settle, retaining their causes, before the next content target opens, and it receives the SHA-256 the engine
+computed, which a tar member's trailer holds. A source returned with an Open error
 still closes once. Native linear completion keeps its overlap. Endpoint identifiers never enter native
 stat, cache, capacity or cleanup operations, and native paths keep their absolute, arbitrary-byte names.
 
@@ -200,7 +203,7 @@ waits for its own hash, source and target closure, cache and publication depende
 paths keep their required publication order; independent paths can finish concurrently. Terminal target
 errors stop new source work once observed while draining and closing bounded prefetched work, and every file
 that no longer starts reports whether the target was full or had turned read-only. An endpoint
-failure the endpoint settles with `transfer.ErrMemberSettled`, such as a padded tar member or a medium error
+failure the endpoint settles with `transfer.ErrMemberSettled`, such as a voided tar member or a medium error
 on a tar read, ends only its own member, and the engine reads a content source to the end of each member.
 The engine tags every source failure with `transfer.ErrSourceRead`, so a runner tells a failed source from a
 failed target even where the failure is reported as the target's. This application ordering does not
@@ -274,8 +277,8 @@ reported as a content result rather than retried or reconciled. Each Archive and
 without refresh it writes no cache onto sources or targets, except a [compressed copy's](#compressed-streams)
 marker, which the engine always writes, and lookups are unchanged. A failed cache write is counted, never a
 Job failure. Read-only or unsupported xattrs do not fail copying. Content sources have no native cache reuse
-or refresh; their optional Xattrs supplies ordinary metadata only. Tar stores neither this cache nor a
-checksum manifest. Restore hashes actual bytes and recreates a supported native output's cache under its
+or refresh; their optional Xattrs supplies ordinary metadata only. Tar stores no such cache; each member's
+trailer holds its signature record instead. Restore hashes actual bytes and recreates a supported native output's cache under its
 selected policy. Its source choice writes the cache only onto Media with a signature cache, Volumes, so a
 Restore never changes an LTFS Tape, whose Index a cache write would rewrite, or a Disc. Applying the
 selected FileVersion's metadata can subsequently invalidate this disposable cache; the
@@ -296,8 +299,25 @@ divides it:
 
 | Buffer | Size | Holds |
 | --- | --- | --- |
-| Transfer run | All of it | Content between the sources and the targets of the run |
+| Transfer run | All of it; a quarter, at least two disk turns, beside the next ones | Content between the sources and the targets of the run |
+| Session of a tar Tape | The rest | What the codec packed for the Tape file, or records read ahead |
 
+At the default size a Tape of 140 MB/s goes on for more than 5 seconds without its source.
+
+The Session's buffer is the only one between the codec and the Media, and holds whole records on a Tape. A
+content byte is copied once in each direction: from the engine's buffer to its place in this one, or from there
+to the engine's buffer. Compressed content is copied once more, because an encoder needs a whole frame.
+
+- [In front of the Media](../../internal/media/object_sink.go) the codec's output goroutine fills the ring,
+  and one goroutine writes the object straight out of it. A ring that ran empty fills up before the next
+  write, so a source slower than the Tape stops it once for each buffer of data, not for each record. A
+  cancellation or a failure drops what the Media has not taken, and those files stay pending.
+- [Behind a Tape](../../internal/media/record_ahead.go) records are read ahead into the buffer up to the next
+  filemark, and at most as many as the Session has read in a row, so scattered files cost little extra
+  reading. A full buffer drains by half before the Tape starts again. The Session borrows each record where it
+  lies until it asks for the next one, and content it only passes over is not copied at all. A record goes
+  where the last one read was, so a target that keeps up with the Tape uses a few records' memory, and the
+  rest of the buffer only while it falls behind.
 - Files written to or read from a mounted LTFS have only the buffer of the run, which prepares at most 256
   files at once, and what LTFS holds itself.
 
@@ -345,16 +365,24 @@ streams as sequences of independently decodable frames, so the standard `zstd -d
 a whole stream of its format and a reader can start at any frame boundary. A stream uses one
 algorithm, chosen with a level; the reader accepts both formats, mixed, in one stream.
 
-- Every data frame declares its content size and holds at most 16 MiB of plaintext. The writer
-  starts a new frame at each mark or mode change that has pending plaintext and after every 16 MiB.
+- Every data frame declares its content size, holds at most the write's
+  [frame size](settings.md#compression-settings) of plaintext and carries one checksum of its content. The
+  writer starts a new compressed frame at each mark or change to Raw frames that has pending plaintext and
+  after each frame size. Readers accept up to 128 MiB in one frame, the largest frame size, so files written
+  with any setting stay readable.
+- [Raw frames](../../internal/compression/raw.go) store content as it is. The writer learns the length of
+  what goes into them first, so it knows each frame's size before the frame's first byte: it holds no
+  frame, and puts headers, content and checksums straight into the destination. A Raw frame that has begun
+  is always completed.
+- A reader knows a Raw frame by its header and hands its content from the source straight to the caller, or
+  passes over the whole frame by its size. A compressed block may refer back to the blocks before it, so
+  the blocks themselves would tell too late.
 - Zstandard ([RFC 8878](https://www.rfc-editor.org/rfc/rfc8878)) compressed frames are single-segment
-  frames encoded from one chunk and carry the content checksum. Raw frames store excluded content in
-  Raw blocks of at most 128 KiB, with the smallest content-size field and no checksum.
+  frames encoded from one chunk. Raw frames hold Raw blocks of 128 KiB and declare a window of one block
+  and a four-byte content size instead of a single segment.
 - LZ4 ([frame format](https://github.com/lz4/lz4/blob/dev/doc/lz4_Frame_format.md)) compressed frames
-  hold independent blocks of at most 4 MiB with content size, block checksums and content checksum; a
-  block that does not shrink is stored. Raw frames store the content in uncompressed blocks of at most
-  4 MiB with the content size and no checksums.
-- A mode change between compressed and Raw frames ends the pending frame first.
+  hold independent blocks of at most 4 MiB; a block that does not shrink is stored. Raw frames hold
+  uncompressed blocks and declare blocks of at most 1 MiB.
 - Skippable frames (magic `0x184D2A50` to `0x184D2A5F`, shared by both formats) may appear anywhere;
   readers skip them. A padding frame is a skippable frame of any length from 8 bytes with a zero
   payload.
@@ -370,14 +398,14 @@ algorithm, chosen with a level; the reader accepts both formats, mixed, in one s
   suffixed path another file holds, in the same Archive or already on the Media, takes the next
   [numbered name](contracts.md#numbered-names) (`name.ext.yatm.1.zst`), as any taken Media path does.
 - An LTFS, Volume or Disc write Session stores copies compressed with its frozen algorithm, level,
-  worker count and file rule when the write's Compression choice is on. A compressed copy's target has the
+  worker count, frame size and file rule when the write's Compression choice is on. A compressed copy's target has the
   suffix, and the transfer engine writes it through a target encoder named `zstd` or `lz4` whose writer is the
   codec's stream writer. Before the rename the engine writes the signature entry whose `decoded` part
   marks the copy and which holds the SHA-256 of both the stored bytes and the plaintext, under either
   signature cache choice. Archive stages the suffixed path as the copy's Media path, the algorithm in its
   storage metadata, the engine's stored size as its [stored size](library.md#archive-inventory) and the
   signature of its stored bytes from the engine's hash of them, beside its content signature; a copy
-  stored as is has none of them, and a tar member keeps its own frame checksums instead. The LTFS final Index attaches extents to that storage metadata and keeps
+  stored as is has none of them, and a tar member keeps its own frame checksums and trailer instead. The LTFS final Index attaches extents to that storage metadata and keeps
   the algorithm. A compressed Disc copy carries no marker, because ISO 9660 has no extended
   attributes, so the Library's algorithm, stored size and stored signature are what know it; the stored
   bytes the burn writes are the staged file's, whose signature the engine hashed as it wrote them.
@@ -413,7 +441,7 @@ algorithm, chosen with a level; the reader accepts both formats, mixed, in one s
   plaintext, so a Media Scan compares the plaintext SHA-256. The engine requires the decoded bytes to equal that
   size, and a copy that cannot be decoded, including one whose plaintext size differs, is the
   file's own read failure, never an I/O error; a Restore records it as a failed read of that copy and marks the copy unreadable
-  ([Restore outcomes](restore.md#restore-outcomes)), as it does a compressed tar member that cannot be
+  ([Restore outcomes](restore.md#restore-outcomes)), as it does a tar member whose frames cannot be
   decoded. A copy whose storage metadata names no algorithm
   is read as is. A Scan's decoder also hashes the stored bytes as it reads them and, when it reached the end of
   the copy, records their signature in the entry's storage metadata, so applying the result keeps it. A copy
@@ -428,26 +456,28 @@ algorithm, chosen with a level; the reader accepts both formats, mixed, in one s
 
 The writer compresses chunks on parallel workers through a bounded set of reused buffers and writes
 frames in submission order from one goroutine; a submission blocks while workers + 2 frames wait for
-the destination. It uses one worker per GOMAXPROCS unless configured, so at most workers + 3 chunks of 16 MiB and their frames are buffered,
-about 352 MiB with eight workers. A write's workers bound the whole write, not each file: the
+the destination. It uses one worker per GOMAXPROCS unless configured, so at most workers + 3 chunks of one
+frame size and their frames are buffered: (workers + 3) × 2 × the frame size. This memory is beside the
+[buffer memory](#buffers), and Raw frames need none of it. The settings state this and set no limit beyond
+the field ranges. A write's workers bound the whole write, not each file: the
 files written at once share them, each compressed copy getting max(1, workers / files at once)
 workers. A Volume on concurrent random-access Media writes up to eight files at once, so its
-compression buffers at most 8 × (max(1, workers / 8) + 3) chunks and their frames, about 1 GiB with
+compression buffers at most 8 × (max(1, workers / 8) + 3) chunks and their frames, with 16 MiB frames about 1 GiB with
 up to fifteen workers and 256 MiB more for each further eight, and runs at most max(workers, 8)
 compressing goroutines. LTFS and a sequential Volume write one file at a time with all the workers,
-and a tar write runs one stream for its Tape file. Ordered marks report the destination byte count once every earlier
+and a tar write runs one stream for its Tape file, whether its Compression is on or off. Ordered marks report the destination byte count once every earlier
 frame is written. A destination write failure is sticky: nothing more is written and later marks are
 not reported. Aborting stops the writer without writing pending frames. The writer signals when it
 calls no further mark, after a failure, Abort or Close; a mark not called by then is never called.
 The most bytes plaintext written from a frame boundary can occupy counts every block stored as is
 plus each frame's largest header, its block headers and its checksums.
 
-Readers walk each frame by its block headers (for LZ4 the frame descriptor, block size words, block
-checksums, end mark and content checksum) and never read beyond the frame end, so they report each
+Readers walk each compressed frame by its block headers (for LZ4 the frame descriptor, block size words,
+block checksums, end mark and content checksum) and never read beyond the frame end, so they report each
 frame's physical offset and length and its algorithm whether or not they decode it. Decoding verifies
-the content checksum, the LZ4 header and block checksums, and that the output equals the declared
-content size, and rejects a Zstandard frame whose window exceeds 16 MiB. The reader decodes only the
-frames the writer produces: a data frame that declares no content size, or more than 16 MiB, is
+the content checksum, the LZ4 header and any block checksums, that the output equals the declared
+content size and, in a Raw frame, that every header is the one its size asks for, and rejects a Zstandard frame whose window exceeds 128 MiB. The reader decodes only the
+frames the writer produces: a data frame that declares no content size, or more than 128 MiB, is
 corrupt at its header, so frames from other tools with those properties are not read; the public
 `zstd` and `lz4` tools remain the recovery route for the writer's streams. A source ending inside a frame is truncation, reported
 separately from corruption because a Tape file cut at early warning ends that way; a clean end falls only between frames. An unknown magic
@@ -455,4 +485,5 @@ number, a reserved header bit or block type, an unknown LZ4 version, an LZ4 dict
 the frame's maximum (128 KiB for Zstandard, the declared maximum for LZ4), a size or checksum mismatch
 and a decoding failure are corruption. A source read failure is
 returned as that error, neither corruption nor truncation, so the caller can classify a medium error.
-Raw frames have no checksum, so the codec does not verify their bytes.
+Copies already written may have other frames, which read as well: Raw content in single-segment frames, also
+without a checksum, whose bytes then stay unverified, and LZ4 blocks with checksums of their own.

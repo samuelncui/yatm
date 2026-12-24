@@ -1,8 +1,9 @@
 """Independent Linux st / mt-st 1.8 reader for the two-file tar baseline, and its fixture oracle.
 
 Inputs are an explicit device/record policy and the nine-file fixture oracle. An optional third
-Tape file from the tar-fill stage is streamed through GNU tar and hashed per member against its
-published size/SHA-256 list, without retaining the payload.
+Tape file from the tar-fill stage is streamed through zstd and GNU tar and hashed per member against its
+published size/SHA-256 list, without retaining the payload. The stages write with Compression off, whose
+Tape files are zstd frames.
 No YATM program, Catalog, Job bundle or saved physical locator is read.
 Current encrypted Media also require an explicit adapter and temporary saved-key file.
 The `fixture generate|check` actions create and check that oracle without Tape access.
@@ -22,8 +23,8 @@ import subprocess
 import sys
 
 
-# The production 24-bit transfer ceiling, rounded down to a whole tar block.
-MAX_RECORD_BYTES = (0xffffff // 512) * 512
+# The largest tar record a Tape is formatted with.
+MAX_RECORD_BYTES = 4 << 20
 # GNU tar --to-command child: hash one member's actual stdin bytes and report its declared size.
 MEMBER_HASH = """import hashlib, json, os, sys
 digest, received = hashlib.sha256(), 0
@@ -55,7 +56,7 @@ def facts(path):
 def baseline_layout(record_bytes):
     """Five tar-block edges, three record edges and one long UTF-8 path."""
     require(type(record_bytes) is int and 0 < record_bytes <= MAX_RECORD_BYTES and record_bytes % 512 == 0,
-            "generate requires explicit 512-aligned record bytes no greater than 0xfffe00")
+            "generate requires explicit 512-aligned record bytes no greater than 4194304")
     return [("format/empty", 0), ("format/one", 1), ("format/before-block", 511),
             ("format/one-block", 512), ("format/after-block", 513),
             ("append/before-record", record_bytes - 1), ("append/one-record", record_bytes),
@@ -243,15 +244,17 @@ class PublicReader:
         return result
 
     def stream_fill(self, number):
-        """Pipe one Tape file through tar member hashing; dd always reads to the filemark."""
+        """Pipe one Tape file through zstd and tar member hashing; dd always reads to the filemark."""
         require(not self.unsettled, "Command completion is unknown; retain the stopped owner")
         copy = self.output / ("file-" + str(number))
         copy.mkdir(mode=0o700)
         helper = copy / "hash-member.py"
         helper.write_text(MEMBER_HASH)
         read_argv = ["dd", "if=" + self.device, "bs=" + str(self.record_bytes), "status=none"]
+        decode_argv = ["zstd", "-d", "-c", "-q"]
         hash_argv = ["tar", "-x", "-f", "-", "--to-command=python3 -I " + shlex.quote(str(helper))]
         commands = [{"name": f"read-{number}", "argv": read_argv, "unsettled": True},
+                    {"name": f"decode-{number}", "argv": decode_argv, "unsettled": True},
                     {"name": f"hash-{number}", "argv": hash_argv, "unsettled": True}]
         self.commands.extend(commands)
         receipt = self.output / "commands.json"
@@ -260,32 +263,39 @@ class PublicReader:
         digest, total, closed = hashlib.sha256(), 0, False
         (self.output / f"read-{number}.out").write_bytes(b"")
         with (self.output / f"read-{number}.err").open("wb") as read_error, \
+                (self.output / f"decode-{number}.err").open("wb") as decode_error, \
                 (self.output / f"hash-{number}.out").open("wb") as hashes, \
                 (self.output / f"hash-{number}.err").open("wb") as hash_error:
             reader = subprocess.Popen(read_argv, stdout=subprocess.PIPE, stderr=read_error)
-            extractor = subprocess.Popen(hash_argv, stdin=subprocess.PIPE, stdout=hashes, stderr=hash_error, cwd=copy)
+            decoder = subprocess.Popen(decode_argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=decode_error)
+            extractor = subprocess.Popen(hash_argv, stdin=decoder.stdout, stdout=hashes, stderr=hash_error, cwd=copy)
+            # The extractor owns the decoded stream, so the decoder sees when it stops reading.
+            decoder.stdout.close()
             for chunk in iter(lambda: reader.stdout.read(1 << 20), b""):
                 total += len(chunk)
                 digest.update(chunk)
                 if not closed:
                     try:
-                        extractor.stdin.write(chunk)
+                        decoder.stdin.write(chunk)
                     except BrokenPipeError:
                         closed = True
             try:
-                extractor.stdin.close()
+                decoder.stdin.close()
             except BrokenPipeError:
                 closed = True
-            read_exit, hash_exit = reader.wait(), extractor.wait()
+            read_exit, decode_exit, hash_exit = reader.wait(), decoder.wait(), extractor.wait()
         self.unsettled = False
         commands[0].update(exit=read_exit, unsettled=False, bytes=total)
-        commands[1].update(exit=hash_exit, unsettled=False, input_closed_early=closed)
+        commands[1].update(exit=decode_exit, unsettled=False, input_closed_early=closed)
+        commands[2].update(exit=hash_exit, unsettled=False)
         receipt.write_text(json.dumps(self.commands, indent=2) + "\n")
         require(read_exit == 0 and not (self.output / f"read-{number}.err").read_bytes(),
                 f"Public reader command failed or emitted a diagnostic: read-{number}")
         records = [json.loads(line) for line in (self.output / f"hash-{number}.out").read_text().splitlines() if line.strip()]
-        # An EW-stopped archive has no tar terminator and can end inside an unpublished member.
-        return {"bytes": total, "sha256": digest.hexdigest(), "tar_exit": hash_exit, "input_closed_early": closed,
+        # An EW-stopped Tape file has no end blocks and can end inside a frame of an unpublished member.
+        return {"bytes": total, "sha256": digest.hexdigest(), "zstd_exit": decode_exit, "tar_exit": hash_exit,
+                "input_closed_early": closed,
+                "zstd_stderr": (self.output / f"decode-{number}.err").read_text(errors="replace"),
                 "tar_stderr": (self.output / f"hash-{number}.err").read_text(errors="replace"),
                 **check_fill(records, self.fill_members)}
 
@@ -324,7 +334,7 @@ class PublicReader:
         self.device, aliases = device_aliases(self.device)
         versions = {}
         for name, argv in (("mt", ["mt", "--version"]), ("dd", ["dd", "--version"]),
-                           ("tar", ["tar", "--version"]), ("kernel", ["uname", "-a"])):
+                           ("tar", ["tar", "--version"]), ("zstd", ["zstd", "--version"]), ("kernel", ["uname", "-a"])):
             observed = self.run("version-" + name, argv)
             versions[name] = observed.stdout.decode()
         require(re.match(r"mt-st v\. 1\.8(?:\n|$)", versions["mt"])
@@ -357,19 +367,20 @@ class PublicReader:
                     self.run(f"space-{number}", ["mt", "-f", self.device, "fsf", str(number)])
                 copy = self.output / ("file-" + str(number))
                 copy.mkdir(mode=0o700)
-                archive = copy / "archive.tar"
-                self.copy_file(f"read-{number}", archive)
+                frames, archive = copy / "archive.tar.zst", copy / "archive.tar"
+                self.copy_file(f"read-{number}", frames)
                 status = self.status(f"post-close-{number}")
                 require(parse_status(status)["block_bytes"] == selected, "Driver record policy changed during public read")
-                boundary = check_boundary(status, number, archive.stat().st_size)
+                boundary = check_boundary(status, number, frames.stat().st_size)
+                self.run(f"decode-{number}", ["zstd", "-d", "-q", str(frames), "-o", str(archive)])
                 self.run(f"list-{number}", ["tar", "--warning=missing-zero-blocks", "-tf", str(archive)])
                 extracted = copy / "extracted"
                 extracted.mkdir(mode=0o700)
                 self.run(f"extract-{number}", ["tar", "--warning=missing-zero-blocks", "--same-permissions",
                                               "--no-same-owner", "--xattrs", "-xf", str(archive), "-C", str(extracted)])
                 check_extracted(self.fixture, extracted, ("format", "append")[number])
-                result["files"].append({"number": number, "boundary": boundary, "bytes": archive.stat().st_size,
-                                        "sha256": file_sha256(archive)})
+                result["files"].append({"number": number, "boundary": boundary, "bytes": frames.stat().st_size,
+                                        "sha256": file_sha256(frames)})
             if self.fill_members is not None:
                 # The fill file follows the second FILEMARK without another seek.
                 fill = self.stream_fill(2)

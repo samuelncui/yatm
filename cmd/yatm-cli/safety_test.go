@@ -350,7 +350,7 @@ func TestDiscWriteSendsTheConcreteReadBackChoice(t *testing.T) {
 	// it. Complete compression flags need no settings either.
 	for _, flag := range []string{"", "--read-back", "--no-read-back"} {
 		args := []string{"archive", "write", "disc", "7", "--device", " /dev/sr0 ", "--name", "D000001",
-			"--compression", "on", "--compression-algorithm", "lz4", "--compression-level", "best", "--compression-workers", "3"}
+			"--compression", "on", "--compression-algorithm", "lz4", "--compression-level", "best", "--compression-workers", "3", "--compression-frame-size", "16"}
 		if flag != "" {
 			args = append(args, flag)
 		}

@@ -15,13 +15,17 @@ import (
 	"github.com/samuelncui/yatm/internal/transfer"
 )
 
-// Compression is one write's frozen choice to compress: Rule decides which files, and Stream the
-// algorithm, level and workers. A tar write compresses its Tape file; an LTFS, Volume or Disc write
-// stores each file the rule suffixes as a compressed copy. A nil Compression writes as is.
+// Compression is one write's frozen Compression choice: Rule decides which files are compressed, none
+// when the choice is off, and Stream holds the algorithm, level, workers and frame size. A tar write
+// frames its Tape file with them whether or not the choice is off; an LTFS, Volume or Disc write stores
+// each file the rule suffixes as a compressed copy. A nil Compression is off.
 type Compression struct {
 	Rule   compression.Rule
 	Stream compression.StreamOptions
 }
+
+// enabled reports whether the write compresses files.
+func (c *Compression) enabled() bool { return c != nil && c.Rule.Enabled() }
 
 // Suffix returns the suffix of the compressed LTFS, Volume or Disc copy of name and size, or "" when the
 // copy is stored as is.
@@ -226,8 +230,7 @@ func copyDecoder(metadata *entity.StorageMetadata, size int64, stored *StoredHas
 func decodeCopy(src io.Reader) (io.ReadCloser, error) { return compression.NewStreamReader(src), nil }
 
 // IsDecodeFailure reports a read that failed because a compressed copy's stored bytes did not
-// decode: a native copy through the engine's decoder, or a compressed tar member's frames. Neither is an I/O
-// error.
+// decode: a native copy through the engine's decoder, or a tar member's frames. Neither is an I/O error.
 func IsDecodeFailure(err error) bool {
 	return errors.Is(err, transfer.ErrEncodedContent) || tarFrameDamage(err)
 }

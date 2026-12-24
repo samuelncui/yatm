@@ -143,7 +143,7 @@ func bindMedia(session mediapkg.ReadSession, item *contentItem) (mediapkg.Source
 	if path := item.ObservedDetail.GetSourcePath(); path != "" {
 		return mediapkg.SourceRef{Path: path}, nil
 	}
-	source, err := session.Source(mediapkg.ReadRequest{Path: item.Path, Storage: item.storage()})
+	source, err := session.Source(mediapkg.ReadRequest{Path: item.Path, Storage: item.storage(), StoredSize: item.ObservedStoredSize})
 	if err == nil {
 		err = source.Validate()
 	}

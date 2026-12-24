@@ -50,11 +50,15 @@ type ContentTarget interface {
 	Open(context.Context, ContentMetadata) (ContentWriter, error)
 }
 
-// ContentWriter receives member bytes. The engine calls Finish exactly once after writes stop, passing
-// the transfer failure, if any; Finish must not publish a truncated member as successful.
+// ContentWriter receives member bytes. The engine calls Finish exactly once after writes stop and the
+// content is hashed, passing the SHA-256 of the bytes it read, nil when the hash policy produced none or
+// the read failed, and the transfer failure, if any; Finish must not publish a truncated member as
+// successful.
 type ContentWriter interface {
-	io.Writer
-	Finish(cause error) error
+	// WriteOwned appends p, which stays unchanged until the writer calls release, once and from any goroutine,
+	// also when it fails. A writer that holds p back needs no copy of it.
+	WriteOwned(p []byte, release func()) error
+	Finish(sha256 []byte, cause error) error
 }
 
 // ErrSourceRead identifies a failure of an item's source while its transfer runs: opening or

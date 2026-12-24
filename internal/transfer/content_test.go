@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -74,9 +75,57 @@ func (r *testContentReader) Close() error { return r.close() }
 type testContentWriter struct {
 	io.Writer
 	finish func(error) error
+	sha256 []byte // the digest Finish received
 }
 
-func (w *testContentWriter) Finish(cause error) error { return w.finish(cause) }
+func (w *testContentWriter) WriteOwned(p []byte, release func()) error {
+	defer release()
+	n, err := w.Write(p)
+	if err == nil && n < len(p) {
+		err = io.ErrShortWrite
+	}
+	return err
+}
+
+func (w *testContentWriter) Finish(sha256 []byte, cause error) error {
+	w.sha256 = sha256
+	return w.finish(cause)
+}
+
+func TestContentTargetFinishReceivesTheContentDigest(t *testing.T) {
+	// Finish gets the digest the engine reports, and none when it did not hash or the read failed.
+	content := []byte("digest of the member's bytes")
+	sum := sha256.Sum256(content)
+	for _, tc := range []struct {
+		name   string
+		policy HashPolicy
+		read   error
+		want   []byte
+	}{
+		{"hashed", HashRead, nil, sum[:]},
+		{"hash off", HashOff, nil, nil},
+		{"failed read", HashRead, syscall.EIO, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writer := &testContentWriter{Writer: io.Discard, finish: func(cause error) error { return cause }}
+			item := &testContentItem{SimpleJob: &SimpleJob{Path: "member", Dsts: []string{"target"}},
+				source:  contentMember(string(content), tc.read),
+				targets: []ContentTarget{testContentTarget(func(context.Context, ContentMetadata) (ContentWriter, error) { return writer, nil })}}
+			onResults, snapshot := collectResults()
+			err := runStream(context.Background(), onResults, []Item{item}, SetFromDevice(LinearDevice(true)), SetToDevice(LinearDevice(true)),
+				WithHashPolicy(tc.policy))
+			if !errors.Is(err, tc.read) {
+				t.Fatalf("run error = %v, want %v", err, tc.read)
+			}
+			if !bytes.Equal(writer.sha256, tc.want) {
+				t.Fatalf("Finish digest = %x, want %x", writer.sha256, tc.want)
+			}
+			if result := resultsByItem(t, snapshot())[item]; !bytes.Equal(result.SHA256, tc.want) {
+				t.Fatalf("result digest = %x, want %x", result.SHA256, tc.want)
+			}
+		})
+	}
+}
 
 func TestContentSourceObservedMetadataPrecedesNativeOutput(t *testing.T) {
 	// The identifier is deliberately not a native path; only Open owns source observation.

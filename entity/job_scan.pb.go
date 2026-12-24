@@ -407,7 +407,8 @@ type ScanEntry struct {
 	Preview      ScanPreviewOutcome `protobuf:"varint,19,opt,name=preview,proto3,enum=yatm.v1.ScanPreviewOutcome" json:"preview,omitempty"`
 	PreviewError string             `protobuf:"bytes,20,opt,name=preview_error,json=previewError,proto3" json:"preview_error,omitempty"`
 	Storage      *StoragePosition   `protobuf:"bytes,22,opt,name=storage,proto3" json:"storage,omitempty"`
-	// Bytes the copy occupies on Media when YATM compressed it; absent when it is stored as is.
+	// Bytes the copy occupies on Media when YATM compressed it, and of every tar copy, its tar header
+	// and trailer included; absent when the copy occupies its size.
 	StoredSizeBytes *int64 `protobuf:"varint,23,opt,name=stored_size_bytes,json=storedSizeBytes,proto3,oneof" json:"stored_size_bytes,omitempty"`
 }
 

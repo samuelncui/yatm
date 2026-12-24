@@ -87,7 +87,8 @@ message ScanEntry {
     ScanPreviewOutcome preview = 19;
     string preview_error = 20;
     StoragePosition storage = 22;
-    // Bytes the copy occupies on Media when YATM compressed it; absent when it is stored as is.
+    // Bytes the copy occupies on Media when YATM compressed it, and of every tar copy, its tar header
+    // and trailer included; absent when the copy occupies its size.
     optional int64 stored_size_bytes = 23;
 }
 

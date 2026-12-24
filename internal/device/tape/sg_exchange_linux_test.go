@@ -6,7 +6,9 @@ import (
 	"bytes"
 	"io"
 	"math"
+	"runtime"
 	"testing"
+	"time"
 	"unsafe"
 
 	"github.com/stretchr/testify/require"
@@ -30,7 +32,7 @@ func TestSGExchangeReceiveInterruptionsSubmitOnce(t *testing.T) {
 	x := newSGExchange(-1)
 	require.NoError(t, x.reserve(512))
 	t.Cleanup(func() { require.NoError(t, x.closeBuffer()) })
-	data, sense, cdb := bytes.Repeat([]byte{9}, 8), bytes.Repeat([]byte{9}, sgExchangeSenseBytes), []byte{8, 0, 0, 0, 8, 0}
+	data, sense, cdb := bytes.Repeat([]byte{9}, 8), bytes.Repeat([]byte{9}, sgExchangeSenseBytes), []byte{0x1a, 0, 0, 0, 8, 0} // MODE SENSE(6)
 	header := sgExchangeTestHeader(data, sense, cdb, FromDevice)
 	original := header
 	writes, reads, waits := 0, 0, 0
@@ -126,11 +128,11 @@ func TestSGExchangeSubmissionNeverRetries(t *testing.T) {
 		{"permission before submit", -1, unix.EPERM, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			// A failed submission never appends or receives; unknown outcomes retain the native WRITE bytes.
+			// A failed submission never appends or receives; unknown outcomes retain the native bytes.
 			x := newSGExchange(-1)
 			require.NoError(t, x.reserve(512))
-			t.Cleanup(func() { require.NoError(t, x.closeBuffer()) }) // The mock has no live kernel request.
-			data, sense, cdb := []byte("owned secret"), make([]byte, sgExchangeSenseBytes), []byte{0x0a, 0, 0, 0, 12, 0}
+			t.Cleanup(func() { require.NoError(t, x.closeBuffer()) })                                                    // The mock has no live kernel request.
+			data, sense, cdb := []byte("owned secret"), make([]byte, sgExchangeSenseBytes), []byte{0x15, 0, 0, 0, 12, 0} // MODE SELECT(6)
 			header := sgExchangeTestHeader(data, sense, cdb, ToDevice)
 			original := header
 			writes := 0
@@ -192,8 +194,8 @@ func TestSGExchangeReceiveRequiresMatchingFullHeader(t *testing.T) {
 			// Invalid correlation retains ownership; matched dequeue settles even when response counts are malformed.
 			x := newSGExchange(-1)
 			require.NoError(t, x.reserve(512))
-			t.Cleanup(func() { require.NoError(t, x.closeBuffer()) }) // All mock kernel work is settled here.
-			data, sense, cdb := bytes.Repeat([]byte{9}, 8), bytes.Repeat([]byte{9}, sgExchangeSenseBytes), []byte{8, 0, 0, 0, 8, 0}
+			t.Cleanup(func() { require.NoError(t, x.closeBuffer()) })                                                                  // All mock kernel work is settled here.
+			data, sense, cdb := bytes.Repeat([]byte{9}, 8), bytes.Repeat([]byte{9}, sgExchangeSenseBytes), []byte{0x1a, 0, 0, 0, 8, 0} // MODE SENSE(6)
 			header := sgExchangeTestHeader(data, sense, cdb, FromDevice)
 			original := header
 			writes, reads := 0, 0
@@ -248,6 +250,83 @@ func TestSGExchangeReceiveRequiresMatchingFullHeader(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSGExchangeTransfersRecordsInPlace(t *testing.T) {
+	// The kernel fills or reads the caller's own buffer, and a short record leaves nothing to copy back.
+	x := newSGExchange(-1)
+	require.NoError(t, x.reserve(512))
+	t.Cleanup(func() { require.NoError(t, x.closeBuffer()) })
+	for _, direction := range []Direction{FromDevice, ToDevice} {
+		opcode := byte(opReadRecord)
+		if direction == ToDevice {
+			opcode = opWriteRecord
+		}
+		data, sense, cdb := bytes.Repeat([]byte{9}, 8), make([]byte, sgExchangeSenseBytes), []byte{opcode, 0, 0, 0, 8, 0}
+		header := sgExchangeTestHeader(data, sense, cdb, direction)
+		var submitted sgHeader
+		x.write = func(raw []byte) (int, error) {
+			submitted = *(*sgHeader)(unsafe.Pointer(&raw[0]))
+			require.Same(t, &data[0], submitted.Data)
+			require.NotSame(t, &sense[0], submitted.Sense)
+			require.NotSame(t, &cdb[0], submitted.Command)
+			return len(raw), nil
+		}
+		x.read = func(raw []byte) (int, error) {
+			if direction == FromDevice {
+				copy(data, "abcde")
+			}
+			reply := submitted
+			reply.Residual = 3
+			copy(raw, sgHeaderBytes(&reply))
+			return len(raw), nil
+		}
+		require.NoError(t, x.execute(&header))
+		require.False(t, x.pending)
+		require.Equal(t, int32(3), header.Residual)
+		require.Equal(t, make([]byte, len(x.buffer)), x.buffer, "no record byte passes the mapping")
+		if direction == FromDevice {
+			require.Equal(t, []byte("abcde"), data[:5])
+		} else {
+			require.Equal(t, bytes.Repeat([]byte{9}, 8), data)
+		}
+	}
+}
+
+func TestSGExchangeKeepsARecordOfUnknownOutcome(t *testing.T) {
+	// Until the owner establishes settlement, the memory of the record is not collected or handed out again.
+	x := newSGExchange(-1)
+	require.NoError(t, x.reserve(1<<20))
+	collected := make(chan struct{})
+	func() {
+		data := make([]byte, 1<<20)
+		runtime.AddCleanup(&data[0], func(struct{}) { close(collected) }, struct{}{})
+		header := sgExchangeTestHeader(data, make([]byte, sgExchangeSenseBytes), []byte{opReadRecord, 0, 0x10, 0, 0, 0}, FromDevice)
+		x.write = func(raw []byte) (int, error) { return len(raw), nil }
+		x.read = func([]byte) (int, error) { return -1, unix.EIO }
+		require.ErrorIs(t, x.execute(&header), unix.EIO)
+		require.True(t, x.pending)
+	}()
+	for range 3 {
+		runtime.GC()
+	}
+	select {
+	case <-collected:
+		t.Fatal("the record's memory was collected while the kernel may use it")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	// Closing after settlement lets it go.
+	require.NoError(t, x.closeBuffer())
+	require.Eventually(t, func() bool {
+		runtime.GC()
+		select {
+		case <-collected:
+			return true
+		default:
+			return false
+		}
+	}, 10*time.Second, 10*time.Millisecond)
 }
 
 func TestSGExchangeReservationAndNativeReuse(t *testing.T) {

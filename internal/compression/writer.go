@@ -1,9 +1,9 @@
 // Package compression writes and reads Zstandard and LZ4 streams made of independently decodable frames.
 //
 // A stream is a sequence of RFC 8878 Zstandard frames or LZ4 frames. Every data frame declares its
-// content size and holds at most ChunkBytes plaintext bytes. Compressed frames carry a content
-// checksum; Raw frames store excluded content in uncompressed blocks without one. Readers skip
-// skippable frames, which both formats share.
+// content size and holds at most the writer's frame size of plaintext, MaxFrameBytes at most.
+// Checksums cover every byte once; Raw frames store content as it is in uncompressed blocks, and their
+// headers tell them from compressed ones. Readers skip skippable frames, which both formats share.
 package compression
 
 import (
@@ -12,18 +12,27 @@ import (
 	"fmt"
 	"io"
 	"runtime"
+	"slices"
 	"sync"
 
 	"github.com/klauspost/compress/zstd"
 )
 
-// ChunkBytes is the largest plaintext a data frame holds.
+// ChunkBytes is the frame size of a StreamWriter whose options name none.
 const ChunkBytes = 16 << 20
+
+// MinFrameBytes is the smallest frame size and the step between frame sizes.
+const MinFrameBytes = 1 << 20
+
+// MaxFrameBytes is the largest frame size, and the most plaintext a reader accepts in one frame: the
+// largest window `zstd -d` decodes without options.
+const MaxFrameBytes = 128 << 20
 
 const (
 	zstdMagic      = 0xFD2FB528
 	skippableMagic = 0x184D2A50 // the low four bits are free; shared by Zstandard and LZ4
 	maxBlockBytes  = 128 << 10
+	minBlockBytes  = 64 << 10 // the smallest full block an encoder level emits, LevelFastest's
 
 	// Frame_Header_Descriptor bits.
 	checksumFlag      = 1 << 2
@@ -52,8 +61,16 @@ const (
 	LevelBest
 )
 
+// CheckFrameBytes returns an error unless bytes is an explicit frame size: 1 to 128 whole MiB.
+func CheckFrameBytes(bytes int64) error {
+	if bytes < MinFrameBytes || bytes > MaxFrameBytes || bytes%MinFrameBytes != 0 {
+		return fmt.Errorf("compression frame size must be 1 to %d whole MiB, bytes=%d", MaxFrameBytes/MinFrameBytes, bytes)
+	}
+	return nil
+}
+
 // StreamOptions selects the format and the parallel work of a StreamWriter. At most Workers+3 reused
-// chunk buffers exist, each holding up to ChunkBytes of plaintext and its encoded frame.
+// chunk buffers exist, each holding up to the frame size of plaintext and its encoded frame.
 type StreamOptions struct {
 	// Algorithm is the frame format.
 	Algorithm Algorithm
@@ -63,25 +80,39 @@ type StreamOptions struct {
 	Level Level
 	// Workers is the number of compressing goroutines; <=0 means runtime.GOMAXPROCS(0).
 	Workers int
+	// FrameBytes is the most plaintext a frame holds; 0 means ChunkBytes. A StreamWriter fails at its
+	// first call with any other value that CheckFrameBytes refuses.
+	FrameBytes int
 }
 
-// StreamWriter compresses plaintext into ordered frames of one algorithm on Workers goroutines and writes them
-// to dst on one output goroutine, in submission order.
+// frameBytes returns the frame size the options select.
+func (o StreamOptions) frameBytes() int {
+	if o.FrameBytes == 0 {
+		return ChunkBytes
+	}
+	return o.FrameBytes
+}
+
+// StreamWriter writes plaintext as ordered frames of one algorithm to dst, on one output goroutine and
+// in submission order. Workers goroutines compress; content of Raw frames goes to the output goroutine as
+// it is, which copies it nowhere but to dst.
 //
 // All methods must be called from one goroutine, and Close or Abort must be called to stop the
 // internal goroutines. Only the output goroutine writes dst and calls Mark callbacks. A dst write
 // error or an encoder error is sticky: later calls return it, queued marks are not called and
 // nothing more is written.
 type StreamWriter struct {
-	dst    io.Writer
-	opts   StreamOptions
-	cur    *chunk      // plaintext of the frame being filled, always owned by the caller
-	raw    bool        // whether following frames store Raw blocks
-	closed bool        // whether the goroutines were stopped
-	free   chan *chunk // reusable chunks returned by the output goroutine
-	jobs   chan *chunk // submitted chunks waiting for a worker
-	queue  chan entry  // frames and marks in submission order
-	wg     sync.WaitGroup
+	dst  io.Writer
+	opts StreamOptions
+	cur  *chunk // plaintext of the frame being filled, always owned by the caller
+	// rawLeft is the plaintext that still goes into Raw frames, and frameLeft the part of it that the Raw
+	// frame being written needs.
+	rawLeft, frameLeft uint64
+	closed             bool        // whether the goroutines were stopped
+	free               chan *chunk // reusable chunks returned by the output goroutine
+	jobs               chan *chunk // submitted chunks waiting for a worker
+	queue              chan entry  // frames and marks in submission order
+	wg                 sync.WaitGroup
 
 	mu   sync.Mutex
 	err  error         // sticky failure shared with the internal goroutines
@@ -92,14 +123,21 @@ type StreamWriter struct {
 type chunk struct {
 	in   []byte        // plaintext
 	out  []byte        // encoded frame
-	raw  bool          // whether the frame stores Raw blocks
 	done chan struct{} // receives once a worker has handled the chunk
 }
 
-// entry is one ordered output step: exactly one field is set.
+// entry is one ordered output step: a compressed frame, a piece of a Raw frame or a mark.
 type entry struct {
 	frame *chunk
+	raw   rawPiece
 	mark  func(physical uint64)
+}
+
+// rawPiece is content of one Raw frame.
+type rawPiece struct {
+	data    []byte
+	starts  uint64 // the content size of the frame that data starts, 0 inside a frame
+	release func() // called once data is written, unless nil
 }
 
 // NewStreamWriter starts the workers and the output goroutine for dst.
@@ -110,6 +148,7 @@ func NewStreamWriter(dst io.Writer, opts StreamOptions) *StreamWriter {
 		workers = runtime.GOMAXPROCS(0)
 	}
 	pending := workers + 2 // chunks submitted but not yet written; another submission blocks
+	opts.FrameBytes = opts.frameBytes()
 
 	// The caller holds one chunk and the free list holds the rest, so submissions never exceed pending.
 	w := &StreamWriter{
@@ -123,6 +162,9 @@ func NewStreamWriter(dst io.Writer, opts StreamOptions) *StreamWriter {
 	}
 	for range pending {
 		w.free <- newChunk()
+	}
+	if err := CheckFrameBytes(int64(opts.FrameBytes)); err != nil {
+		w.fail(err)
 	}
 
 	// Start the workers and the single output goroutine.
@@ -138,42 +180,89 @@ func newChunk() *chunk {
 	return &chunk{done: make(chan struct{}, 1)}
 }
 
-// Write appends plaintext to the pending frame and submits a frame each time it reaches ChunkBytes.
+// Write appends plaintext, which it copies.
 func (w *StreamWriter) Write(p []byte) (int, error) {
-	written := 0
-	for {
-		if err := w.failed(); err != nil {
-			return written, err
-		}
-		if len(p) == 0 {
-			return written, nil
-		}
+	if w.rawLeft > 0 {
+		p = slices.Clone(p)
+	}
+	if err := w.WriteOwned(p, nil); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
 
-		// Fill the pending frame up to ChunkBytes and submit it once full.
-		n := min(len(p), ChunkBytes-len(w.cur.in))
+// WriteOwned appends plaintext that stays unchanged until the writer calls release, once and from any
+// goroutine, also when it fails. Compressed frames copy it, and submit a frame each time it reaches the
+// frame size; a Raw frame takes it without a copy.
+func (w *StreamWriter) WriteOwned(p []byte, release func()) error {
+	if release == nil {
+		release = func() {}
+	}
+	err := w.failed()
+	if err == nil && w.rawLeft > 0 && uint64(len(p)) > w.rawLeft {
+		err = fmt.Errorf("%d bytes exceed the %d left of the Raw frames", len(p), w.rawLeft)
+	}
+	if err != nil || len(p) == 0 {
+		release()
+		return err
+	}
+
+	// The output goroutine releases the bytes behind their last piece.
+	if w.rawLeft > 0 {
+		for len(p) > 0 {
+			var piece rawPiece
+			if w.frameLeft == 0 {
+				w.frameLeft = min(w.rawLeft, uint64(w.opts.FrameBytes))
+				piece.starts = w.frameLeft
+			}
+			n := min(uint64(len(p)), w.frameLeft)
+			piece.data, p = p[:n], p[n:]
+			if len(p) == 0 {
+				piece.release = release
+			}
+			w.rawLeft, w.frameLeft = w.rawLeft-n, w.frameLeft-n
+			w.queue <- entry{raw: piece}
+		}
+		return nil
+	}
+
+	// Fill the pending frame up to the frame size and submit it once full.
+	defer release()
+	for len(p) > 0 {
+		n := min(len(p), w.opts.FrameBytes-len(w.cur.in))
 		w.cur.in = append(w.cur.in, p[:n]...)
 		p = p[n:]
-		written += n
-		if len(w.cur.in) == ChunkBytes {
+		if len(w.cur.in) == w.opts.FrameBytes {
 			w.submit()
 		}
 	}
+	return w.failed()
 }
 
-// SetRaw ends the pending frame, then selects whether following frames store Raw blocks instead of
-// compressed ones.
-func (w *StreamWriter) SetRaw(raw bool) error {
+// Raw ends the pending frame and stores the next size bytes of plaintext in Raw frames. Plaintext behind
+// them is compressed; Raw(0) gives up those not begun yet and otherwise does nothing. A Raw frame that has
+// begun must be complete.
+func (w *StreamWriter) Raw(size uint64) error {
+	if size == 0 && w.rawLeft == 0 {
+		return w.failed()
+	}
 	if err := w.endFrame(); err != nil {
 		return err
 	}
-	w.raw = raw
+	w.rawLeft = size
 	return nil
 }
+
+// RawFrameLeft returns the plaintext that the Raw frame being written still needs.
+func (w *StreamWriter) RawFrameLeft() uint64 { return w.frameLeft }
 
 // endFrame submits the pending plaintext as one frame; it does nothing when nothing is pending.
 func (w *StreamWriter) endFrame() error {
 	if err := w.failed(); err != nil {
 		return err
+	}
+	if w.frameLeft > 0 {
+		return fmt.Errorf("a Raw frame still needs %d bytes", w.frameLeft)
 	}
 	if len(w.cur.in) > 0 {
 		w.submit()
@@ -206,7 +295,9 @@ func (w *StreamWriter) Close() error {
 	}
 
 	// Submit the pending plaintext; a failure is sticky and returned below.
-	_ = w.endFrame()
+	if err := w.endFrame(); err != nil {
+		w.fail(err)
+	}
 
 	// Stop the workers and the output goroutine once they drain what was submitted.
 	close(w.jobs)
@@ -230,43 +321,67 @@ func (w *StreamWriter) Abort() {
 func (w *StreamWriter) submit() {
 	next := <-w.free
 	c := w.cur
-	c.raw = w.raw
 	w.jobs <- c
 	w.queue <- entry{frame: c}
 	w.cur = next
 }
 
-// work encodes submitted chunks with its own single-threaded encoder.
+// work encodes submitted chunks with a single-threaded encoder of its own, which it takes with the first
+// chunk: Raw frames need none.
 func (w *StreamWriter) work() {
 	defer w.wg.Done()
-	encode, appendRaw, err := w.opts.encoder()
-	if err != nil {
-		w.fail(err)
-	}
+	pool := w.opts.encoderPool()
+	var encode encodeFunc
+	var err error
 	for c := range w.jobs {
-		// A failed stream hands chunks back unencoded; nothing more is written.
-		if w.failed() == nil {
-			if c.raw {
-				c.out = appendRaw(c.out[:0], c.in)
-			} else {
-				var err error
-				if c.out, err = encode(c.out[:0], c.in); err != nil {
+		if encode == nil && w.failed() == nil {
+			if encode, _ = pool.Get().(encodeFunc); encode == nil {
+				if encode, err = w.opts.encoder(); err != nil {
 					w.fail(err)
 				}
 			}
 		}
+
+		// A failed stream hands chunks back unencoded; nothing more is written.
+		if w.failed() == nil {
+			if c.out, err = encode(c.out[:0], c.in); err != nil {
+				w.fail(err)
+			}
+		}
 		c.done <- struct{}{}
+	}
+
+	// Keep the encoder for another writer unless it failed.
+	if encode != nil && err == nil {
+		pool.Put(encode)
 	}
 }
 
-// encoder returns the functions that append one compressed and one Raw frame for a chunk.
-func (o StreamOptions) encoder() (encode func(dst, src []byte) ([]byte, error), raw func(dst, src []byte) []byte, err error) {
+// encodeFunc appends the compressed frame of src to dst.
+type encodeFunc func(dst, src []byte) ([]byte, error)
+
+// encoderPools keeps the encoders of writers that ended, by their encoderKey, because small files have a
+// writer each.
+var encoderPools sync.Map
+
+type encoderKey struct {
+	algorithm Algorithm
+	level     Level
+}
+
+func (o StreamOptions) encoderPool() *sync.Pool {
+	pool, _ := encoderPools.LoadOrStore(encoderKey{o.Algorithm, o.Level}, new(sync.Pool))
+	return pool.(*sync.Pool)
+}
+
+// encoder makes a new encoder.
+func (o StreamOptions) encoder() (encodeFunc, error) {
 	if o.Algorithm == LZ4 {
 		enc, err := newLZ4Encoder(o.Level)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		return enc.appendFrame, appendLZ4RawFrame, nil
+		return enc.appendFrame, nil
 	}
 
 	speed := zstd.SpeedDefault
@@ -281,34 +396,39 @@ func (o StreamOptions) encoder() (encode func(dst, src []byte) ([]byte, error), 
 	enc, err := zstd.NewWriter(nil,
 		zstd.WithEncoderConcurrency(1),
 		zstd.WithEncoderLevel(speed),
-		zstd.WithSingleSegment(true), // keeps Frame_Content_Size for content below 256 bytes
+		zstd.WithSingleSegment(true), // keeps Frame_Content_Size for content below 256 bytes; Raw frames have no single segment
 		zstd.WithZeroFrames(true))
 	if err != nil {
-		return nil, nil, fmt.Errorf("create zstd encoder failed, %w", err)
+		return nil, fmt.Errorf("create zstd encoder failed, %w", err)
 	}
-	return func(dst, src []byte) ([]byte, error) { return enc.EncodeAll(src, dst), nil }, appendRawFrame, nil
+	return func(dst, src []byte) ([]byte, error) { return enc.EncodeAll(src, dst), nil }, nil
 }
 
-// output writes encoded frames to dst in submission order and runs marks between them.
+// output writes frames to dst in submission order and runs marks between them.
 func (w *StreamWriter) output() {
 	defer w.wg.Done()
 	var physical uint64
+	write := func(p []byte) {
+		if len(p) == 0 || w.failed() != nil {
+			return
+		}
+		n, err := w.dst.Write(p)
+		physical += uint64(n)
+		if err == nil && n < len(p) {
+			err = io.ErrShortWrite
+		}
+		if err != nil {
+			w.fail(fmt.Errorf("write compressed frame failed, %w", err))
+		}
+	}
+	raw := rawFrames{format: newRawFormat(w.opts.Algorithm), write: write}
 	for e := range w.queue {
 		switch {
 		case e.frame != nil:
 			// Write the frame once encoded, then return its chunk for reuse.
 			c := e.frame
 			<-c.done
-			if w.failed() == nil {
-				n, err := w.dst.Write(c.out)
-				physical += uint64(n)
-				if err == nil && n < len(c.out) {
-					err = io.ErrShortWrite
-				}
-				if err != nil {
-					w.fail(fmt.Errorf("write compressed frame failed, %w", err))
-				}
-			}
+			write(c.out)
 			c.in = c.in[:0]
 			w.free <- c
 		case e.mark != nil:
@@ -318,6 +438,11 @@ func (w *StreamWriter) output() {
 				e.mark(physical)
 			}
 			w.mu.Unlock()
+		default:
+			raw.add(e.raw)
+			if e.raw.release != nil {
+				e.raw.release()
+			}
 		}
 	}
 }
@@ -339,21 +464,22 @@ func (w *StreamWriter) failed() error {
 	return w.err
 }
 
-// Bound returns the most bytes that size bytes of plaintext occupy as frames of algorithm written
-// from a frame boundary. Each frame of at most ChunkBytes may store every block as is and adds its
-// largest header, its block headers and its checksums; Raw frames are smaller.
-func Bound(algorithm Algorithm, size uint64) uint64 {
+// Bound returns the most bytes that size bytes of plaintext occupy as the options' frames, written
+// from a frame boundary. Each frame may store every block as is and adds its largest header, its block
+// headers and its checksums; Raw frames are no larger.
+func (o StreamOptions) Bound(size uint64) uint64 {
 	if size == 0 {
 		return 0
 	}
-	frames := (size + ChunkBytes - 1) / ChunkBytes
-	if algorithm == LZ4 {
-		// Per frame the header, end mark and content checksum; per block its size word and checksum.
-		blocks := frames + size/lz4BlockBytes
-		return size + frames*(lz4HeaderBytes+4+4) + blocks*(4+4)
+	frameBytes := uint64(o.frameBytes())
+	frames := (size + frameBytes - 1) / frameBytes
+	if o.Algorithm == LZ4 {
+		// Per frame the header, the end mark and the content checksum; per block its size word.
+		blocks := frames + size/lz4RawBlockBytes
+		return size + frames*(lz4HeaderBytes+4+4) + blocks*4
 	}
-	// Per frame the header and checksum; per block of at most 128 KiB its 3-byte header.
-	blocks := frames + size/maxBlockBytes
+	// Per frame the header and checksum; per block its 3-byte header.
+	blocks := frames + size/minBlockBytes
 	return size + frames*(maxFrameHeader+4) + blocks*3
 }
 
@@ -366,36 +492,4 @@ func AppendPadding(dst []byte, n int) []byte {
 	dst = binary.LittleEndian.AppendUint32(dst, skippableMagic)
 	dst = binary.LittleEndian.AppendUint32(dst, uint32(n-MinPaddingBytes))
 	return append(dst, make([]byte, n-MinPaddingBytes)...)
-}
-
-// appendRawFrame appends a single-segment frame that stores src, at most ChunkBytes, in Raw blocks of
-// at most 128 KiB. It uses the smallest Frame_Content_Size field and has no checksum.
-func appendRawFrame(dst, src []byte) []byte {
-	// Frame header: magic, Frame_Header_Descriptor and Frame_Content_Size.
-	dst = binary.LittleEndian.AppendUint32(dst, zstdMagic)
-	switch size := len(src); {
-	case size < 256:
-		dst = append(dst, singleSegmentFlag, byte(size))
-	case size < 256+(1<<16):
-		dst = append(dst, 1<<6|singleSegmentFlag)
-		dst = binary.LittleEndian.AppendUint16(dst, uint16(size-256))
-	default:
-		dst = append(dst, 2<<6|singleSegmentFlag)
-		dst = binary.LittleEndian.AppendUint32(dst, uint32(size))
-	}
-
-	// Raw blocks, the last flagged.
-	for {
-		n := min(len(src), maxBlockBytes)
-		header := uint32(n) << 3 // Block_Type 0 is Raw
-		if n == len(src) {
-			header |= 1 // Last_Block
-		}
-		dst = append(dst, byte(header), byte(header>>8), byte(header>>16))
-		dst = append(dst, src[:n]...)
-		src = src[n:]
-		if header&1 != 0 {
-			return dst
-		}
-	}
 }

@@ -356,7 +356,7 @@ func (r *runner) recordMediaFailure(row *Entry, cause error) error {
 func (r *runner) resolveListed(
 	session mediapkg.ReadSession, row *Entry, file *mediapkg.InventoryEntry, choose func(row *Entry, file *mediapkg.InventoryEntry) error,
 ) error {
-	source, err := session.Source(mediapkg.ReadRequest{Path: file.Path, Storage: file.Storage})
+	source, err := session.Source(mediapkg.ReadRequest{Path: file.Path, Storage: file.Storage, StoredSize: file.StoredSize})
 	if err == nil {
 		err = source.Validate()
 	}

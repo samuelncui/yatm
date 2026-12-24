@@ -16,12 +16,11 @@ func TestCLIRecovery(t *testing.T) {
 	for _, tc := range []struct {
 		algorithm Algorithm
 		tool      string
-		rawFrame  func(dst, src []byte) []byte
 		block     int // the Raw frame block size
 		verify    bool
 	}{
-		{Zstd, "zstd", appendRawFrame, maxBlockBytes, false},
-		{LZ4, "lz4", appendLZ4RawFrame, lz4BlockBytes, true},
+		{Zstd, "zstd", maxBlockBytes, false},
+		{LZ4, "lz4", lz4RawBlockBytes, true},
 	} {
 		t.Run(string(tc.algorithm), func(t *testing.T) {
 			tool, err := exec.LookPath(tc.tool)
@@ -43,7 +42,7 @@ func TestCLIRecovery(t *testing.T) {
 			stream = appendSkippable(stream, 0x184D2A55, []byte("note"))
 			stream = AppendPadding(stream, MinPaddingBytes)
 			for _, size := range []int{1, tc.block, tc.block + 1, 3 * tc.block} {
-				stream = tc.rawFrame(stream, random[:size])
+				stream = append(stream, rawFrame(tc.algorithm, random[:size])...)
 				plain = append(plain, random[:size]...)
 			}
 			if got := runCLI(t, tool, stream, "-d", "-c", "-q"); !bytes.Equal(got, plain) {

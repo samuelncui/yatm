@@ -14,10 +14,6 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
-// tarVoidRecord marks a zero-size member that voids the immediately preceding member of the same
-// name: the writer padded that member after its source failed, and inventory drops both.
-const tarVoidRecord = "YATM.void"
-
 // tarSettled marks a failure that ended only its own member and left the Session usable, so the
 // copy engine keeps admitting later members.
 func tarSettled(err error) error {
@@ -50,9 +46,8 @@ type TarSessionOptions struct {
 	Mode      tape.RecordMode
 	Navigator tarNavigator
 	Capacity  *TarCapacityOptions
-	// Compression writes a compressed Tape file: the tar stream inside a stream of independent frames,
-	// every member starting a new frame, with content the rule does not compress in Raw frames. nil
-	// writes plain tar. Reads detect either form.
+	// Compression decides the frames a write Session stores its members in; nil stores each in Raw
+	// Zstandard frames with the codec's defaults. Reads take either format.
 	Compression *Compression
 	TapeFile    uint64
 	// Existing, for a write Session, reports what the Media already holds at a member path, so that a
@@ -61,6 +56,8 @@ type TarSessionOptions struct {
 	// Offset is the byte offset of TapeFile's first byte from the beginning of partition zero; a
 	// read Session starts with the device positioned there.
 	Offset uint64
+	// Buffer is how many bytes the Session holds between the Tape and its other side.
+	Buffer int64
 	// Release restores the device and closes its descriptors once the Session ends, successfully or not,
 	// and unloads the cartridge.
 	Release func(context.Context) error
@@ -84,7 +81,7 @@ func checkTarOptions(device tarRecordDevice, options TarSessionOptions) (session
 		return sessionInfo{}, errors.New("tar session requires a device, Media and release")
 	}
 	mode := options.Mode
-	if mode.MaximumBytes <= 0 || mode.MaximumBytes > tape.MaxTransferBytes || mode.MaximumBytes%512 != 0 {
+	if mode.MaximumBytes <= 0 || mode.MaximumBytes > entity.MaxTarRecordBytes || mode.MaximumBytes%512 != 0 {
 		return sessionInfo{}, errors.New("tar record maximum must be supported and 512-byte aligned")
 	}
 	if mode.FixedBytes != 0 && mode.FixedBytes != mode.MaximumBytes {
@@ -110,27 +107,33 @@ func checkTarPath(name string) error {
 	return nil
 }
 
-func tarStorage(file, offset, end uint64) *entity.StoragePosition {
-	metadata := &entity.TarMetadata{TapeFile: file, OffsetBytes: offset, EndOffsetBytes: end}
+func tarStorage(file, offset uint64) *entity.StoragePosition {
+	metadata := &entity.TarMetadata{TapeFile: file, OffsetBytes: offset}
 	return &entity.StoragePosition{Order: entity.TarStorageOrder(metadata), Metadata: &entity.StorageMetadata{
 		Backend: &entity.StorageMetadata_Tar{Tar: metadata},
 	}}
 }
 
-func tarLocator(request ReadRequest) (*entity.TarMetadata, error) {
+// tarExtent is a member's frames on Tape: its locator and the bytes they occupy from there.
+type tarExtent struct {
+	*entity.TarMetadata
+	stored int64
+}
+
+// end returns the exclusive end of the member's frames, counted like its offset.
+func (e tarExtent) end() uint64 { return e.OffsetBytes + uint64(e.stored) }
+
+func tarLocator(request ReadRequest) (tarExtent, error) {
 	// Read only frozen locators; a physical path cannot supply missing placement evidence.
-	if request.Storage == nil || request.Storage.Metadata == nil || request.Storage.Metadata.GetTar() == nil {
-		return nil, errors.New("tar source requires member storage metadata")
-	}
-	locator := request.Storage.Metadata.GetTar()
-	if err := entity.ValidateTarMetadata(locator); err != nil {
-		return nil, err
+	locator := request.Storage.GetMetadata().GetTar()
+	if err := entity.ValidateTarMember(locator, request.StoredSize); err != nil {
+		return tarExtent{}, err
 	}
 	if !bytes.Equal(request.Storage.Order, entity.TarStorageOrder(locator)) {
-		return nil, errors.New("tar storage order does not match its locator")
+		return tarExtent{}, errors.New("tar storage order does not match its locator")
 	}
 	if err := checkTarPath(request.Path); err != nil {
-		return nil, err
+		return tarExtent{}, err
 	}
-	return locator, nil
+	return tarExtent{TarMetadata: locator, stored: *request.StoredSize}, nil
 }

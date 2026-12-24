@@ -2,6 +2,8 @@ import { t } from "@lingui/core/macro";
 import { MenuItem, TextField } from "@mui/material";
 import { TarFormat, TapeRecordMode } from "@/entity";
 
+/** The largest tar record the service accepts. */
+export const maxRecordBytes = 4194304;
 /** The tar record options a device without saved values uses. */
 export const builtInTarFormat: TarFormat = { recordMode: TapeRecordMode.VARIABLE, recordBytes: 524288 };
 
@@ -45,7 +47,7 @@ export const TarFormatFields = ({
         placeholder="524288 (512 KiB)"
         value={value.recordBytes ?? ""}
         disabled={disabled}
-        slotProps={{ htmlInput: { min: 512, max: 0xffffffff, step: 512 }, inputLabel: { shrink: true } }}
+        slotProps={{ htmlInput: { min: 512, max: maxRecordBytes, step: 512 }, inputLabel: { shrink: true } }}
         error={!!sizeError}
         helperText={
           sizeError ||
@@ -60,8 +62,8 @@ export const TarFormatFields = ({
 };
 
 const recordSizeError = (size?: number): string =>
-  size !== undefined && (!Number.isInteger(size) || size < 512 || size > 0xffffffff || size % 512 !== 0)
-    ? t`Record size must be a multiple of 512 bytes between 512 and 4294966784.`
+  size !== undefined && (!Number.isInteger(size) || size < 512 || size > maxRecordBytes || size % 512 !== 0)
+    ? t`Record size must be a multiple of 512 bytes between 512 and 4194304 (4 MiB).`
     : "";
 
 export const validateTarFormat = (value: TarFormat): string => recordSizeError(value.recordBytes);

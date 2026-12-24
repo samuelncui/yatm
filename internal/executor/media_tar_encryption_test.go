@@ -74,10 +74,10 @@ func TestTarScriptFormatAppendAndSelectedRead(t *testing.T) {
 	// Content uses the adapter-provided key and normal unload policy, and is written after the script.
 	data := bytes.Repeat([]byte("script encrypted member\n"), 1000)
 	tarWriteFixtureMember(t, write, "first.bin", data)
-	events = strings.Join(fixture.SecurityEvents, ",")
-	require.Less(t, strings.Index(events, "script"), strings.Index(events, "write"))
 	result, err := write.Finalize(ctx, nil)
 	require.NoError(t, err)
+	events = strings.Join(fixture.SecurityEvents, ",")
+	require.Less(t, strings.Index(events, "script"), strings.Index(events, "write"))
 	require.NotEmpty(t, result.Media.Profile.GetTape().EncryptionKey)
 	key, err := devicepkg.DecodeTapeKey(result.Media.Profile.GetTape().EncryptionKey)
 	require.NoError(t, err)
@@ -88,8 +88,8 @@ func TestTarScriptFormatAppendAndSelectedRead(t *testing.T) {
 		}
 	}
 	require.Nil(t, fixture.CipherKey, "the configured device policy clears on normal unload")
-	var member *mediapkg.CompletedFile
-	require.NoError(t, tarFixtureInventory(write, result, ctx, func(value *mediapkg.CompletedFile) error { member = value; return nil }))
+	var member *tarFixtureFile
+	require.NoError(t, tarFixtureInventory(write, result, ctx, func(value *tarFixtureFile) error { member = value; return nil }))
 	require.NotNil(t, member)
 
 	// Successful publication keeps its business key without any automatic recovery side files.
@@ -120,7 +120,7 @@ func TestTarScriptFormatAppendAndSelectedRead(t *testing.T) {
 	read, err := openRead(ctx, backend, tarEncryptedReadTarget(stored))
 	require.NoError(t, err)
 	require.Equal(t, 1, countTarEvents(fixture, "script"))
-	source, err := read.Source(mediapkg.ReadRequest{Path: member.Path, Storage: member.Storage})
+	source, err := read.Source(mediapkg.ReadRequest{Path: member.Path, Storage: member.Storage, StoredSize: member.StoredSize})
 	require.NoError(t, err)
 	destination := filepath.Join(t.TempDir(), "restored")
 	runTarFixtureStream(t, &tarFixtureItem{SimpleJob: &transfer.SimpleJob{Path: member.Path, Dsts: []string{destination}}, source: source.Content})

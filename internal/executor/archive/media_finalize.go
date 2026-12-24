@@ -74,7 +74,7 @@ func finalizeStagedPaths(tx *gorm.DB, result *mediapkg.WriteResult) (int64, erro
 		for _, item := range items {
 			// Native nil positioning awaits Inventory; tar's private validator rejects missing evidence.
 			cursor = item.ID
-			finalized, err := result.FinalizeStorage(storagePosition(item.Result.Storage))
+			finalized, err := result.FinalizeStorage(storagePosition(item.Result.Storage), item.Result.StoredSizeBytes)
 			if err != nil {
 				return 0, errors.Join(errInvalidFinalInventory, err)
 			}

@@ -357,7 +357,7 @@ func (r *runner) addSkippedEntries(ctx context.Context, skipped []SkippedEntry) 
 // stored size and mtime, it takes the recorded facts without a signature and is unchanged but
 // unverifiable. A change to the observed group is written through updates.
 func comparedAsStored(position *library.Position, prior *entity.ObservedEntry, row *Entry, updates map[string]any) *entity.ObservedEntry {
-	if position.StoredSize == nil || row.ObservedDetail == nil || row.ObservedDetail.GetStorage().GetCompression() != "" {
+	if position.StorageMetadata.GetCompression() == "" || row.ObservedDetail == nil || row.ObservedDetail.GetStorage().GetCompression() != "" {
 		return prior
 	}
 	stored := position.StorageMetadata.GetStoredSignature()

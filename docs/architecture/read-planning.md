@@ -165,7 +165,7 @@ LTFS positioning error, while recorded HP LTO-5 maps deviate by at most 0.06%. T
 
 Tar planning and execution share one full-range evaluator for retained-record reuse, continued READ
 with gap discard/filemarks, and LOCATE plus target reads. A member's range follows from its stored
-offsets ([locators](tape-formats.md#sequential-tar-tape) give the logical object holding a byte). Headers, padding, cross-record ends and
+offset and stored size ([locators](tape-formats.md#framed-pax-tar) give the logical object holding a byte). Headers, trailers, padding, cross-record ends and
 the counted host-next/cache state are included. Missing seek costs never justify reading an avoidable
 gap; immediately adjacent or retained records can still be reused. A continued read crosses a
 filemark only when a LOCATE quote also exists ([how the reader executes it](tape-formats.md#tar-reads-and-inventory)). Every move that needs SPACE (a gap, another Tape file or a record
@@ -173,7 +173,7 @@ behind the cursor) stays unquoted: the reader then reaches it by SPACE over reco
 read parameter measures, since the read rate and filemark overhead time reading and a drive may space
 faster or slower than it reads. A Session without LOCATE also has no position map, so it keeps
 LOGICAL order. Actual reads validate header,
-path, content length and padding. A safe state mismatch, or a medium error that ends only its
+path, content length, padding and trailer. A safe state mismatch, or a medium error that ends only its
 member, withdraws further estimates; other physical I/O failure retains the existing
 [Tape error/cleanup boundary](tape-formats.md#tar-reads-and-inventory). A planned sequence remains a fixed estimate,
 not a physical cursor observation. The optimizer is a heuristic, not a global optimum.

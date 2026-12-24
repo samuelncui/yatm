@@ -140,8 +140,8 @@ from its physical position, so a timing harness must establish the start positio
 ### Public-Tool Recovery Checks
 
 GNU tar 1.34 disk-only checks cover long paths, permissions, subsecond modification times, empty and
-binary xattrs, extraction of completed members preceding a truncated tail, and extraction around a
-voided member, whose marker replaces the padded file with an empty one. Original stenc
+binary xattrs, extraction of completed members preceding a truncated tail, and extraction of an archive
+that holds a voided member, which comes out at its declared size. Original stenc
 2.0.1 parser and decrypt-only/empty-key payload checks cover the exported key representation.
 These checks establish software framing only.
 

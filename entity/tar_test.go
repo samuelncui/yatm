@@ -8,33 +8,25 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-func TestTarMetadataOffsets(t *testing.T) {
+func TestTarMemberNeedsAStoredSize(t *testing.T) {
 	for _, tc := range []struct {
-		name             string
-		file, start, end uint64
-		stored           *int64
-		locator, member  bool
+		name   string
+		start  uint64
+		stored *int64
+		valid  bool
 	}{
-		{"plain block", 1, 1024, 1536, nil, true, true},
-		{"first Tape file", 0, 0, 1024, nil, true, true},
-		{"empty range", 1, 1024, 1024, nil, false, false},
-		{"reversed", 1, 1536, 1024, nil, false, false},
-		{"plain unaligned start", 1, 1000, 1536, nil, true, false},
-		{"plain unaligned end", 1, 1024, 1500, nil, true, false},
-		{"compressed extent", 1, 1000, 1500, proto.Int64(500), true, true},
-		{"compressed aligned extent", 1, 1024, 1536, proto.Int64(512), true, true},
-		{"compressed size differs", 1, 1000, 1500, proto.Int64(499), true, false},
-		{"compressed zero size", 1, 1000, 1500, proto.Int64(0), true, false},
-		{"compressed first Tape file", 0, 0, 500, proto.Int64(500), true, true},
+		{"first Tape file", 0, proto.Int64(500), true},
+		{"frames need no alignment", 1000, proto.Int64(499), true},
+		{"no stored size", 1024, nil, false},
+		{"zero stored size", 1000, proto.Int64(0), false},
+		{"negative stored size", 1000, proto.Int64(-1), false},
+		{"last representable byte", math.MaxUint64 - 500, proto.Int64(500), true},
+		{"beyond the offset range", math.MaxUint64 - 500, proto.Int64(501), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			// The locator check holds for every member; only the stored size decides alignment.
-			value := &TarMetadata{TapeFile: tc.file, OffsetBytes: tc.start, EndOffsetBytes: tc.end}
-			require.Equal(t, tc.locator, ValidateTarMetadata(value) == nil)
-			require.Equal(t, tc.member, ValidateTarMember(value, tc.stored) == nil)
+			require.Equal(t, tc.valid, ValidateTarMember(&TarMetadata{TapeFile: 1, OffsetBytes: tc.start}, tc.stored) == nil)
 		})
 	}
-	require.Error(t, ValidateTarMetadata(nil))
 	require.Error(t, ValidateTarMember(nil, proto.Int64(1)))
 }
 
@@ -81,4 +73,15 @@ func TestTarProfileValidatesTheRecordPolicy(t *testing.T) {
 	require.Error(t, ValidateTarProfile(&TarFormat{RecordMode: TapeRecordMode_TAPE_RECORD_MODE_FIXED.Enum()}))
 	require.Error(t, ValidateTarProfile(NewTarFormat(TapeRecordMode_TAPE_RECORD_MODE_FIXED, 100)))
 	require.Error(t, ValidateTarProfile(NewTarFormat(TapeRecordMode_TAPE_RECORD_MODE_UNSPECIFIED, 512)))
+}
+
+func TestTarRecordSizeLimit(t *testing.T) {
+	// The built-in policy is variable 512 KiB records; every check of a policy accepts at most 4 MiB.
+	require.True(t, proto.Equal(NewTarFormat(TapeRecordMode_TAPE_RECORD_MODE_VARIABLE, 512<<10), MergeTarFormat()))
+	for _, mode := range []TapeRecordMode{TapeRecordMode_TAPE_RECORD_MODE_FIXED, TapeRecordMode_TAPE_RECORD_MODE_VARIABLE} {
+		require.NoError(t, ValidateTarProfile(NewTarFormat(mode, 4<<20)))
+		require.ErrorContains(t, ValidateTarProfile(NewTarFormat(mode, 4<<20+512)), "4194304")
+	}
+	require.NoError(t, ValidateTarFormat(&TarFormat{RecordBytes: proto.Uint32(4 << 20)}))
+	require.Error(t, ValidateTarFormat(&TarFormat{RecordBytes: proto.Uint32(8 << 20)}))
 }

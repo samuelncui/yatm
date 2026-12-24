@@ -71,6 +71,9 @@ func MergeCompressionOptions(levels ...*CompressionOptions) *CompressionOptions 
 		if level.Workers != nil {
 			resolved.Workers = proto.Uint32(level.GetWorkers())
 		}
+		if level.FrameSizeMib != nil {
+			resolved.FrameSizeMib = proto.Uint32(level.GetFrameSizeMib())
+		}
 	}
 	return resolved
 }

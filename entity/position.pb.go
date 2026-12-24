@@ -203,8 +203,8 @@ type Position struct {
 	Health      PositionHealth `protobuf:"varint,23,opt,name=health,proto3,enum=yatm.v1.PositionHealth" json:"health,omitempty"`
 	CheckedAtNs int64          `protobuf:"varint,24,opt,name=checked_at_ns,json=checkedAtNs,proto3" json:"checked_at_ns,omitempty"`
 	HealthJobId int64          `protobuf:"varint,25,opt,name=health_job_id,json=healthJobId,proto3" json:"health_job_id,omitempty"`
-	// Bytes the copy occupies on Media when YATM compressed it. Absent means the copy is stored
-	// as is and occupies size_bytes.
+	// Bytes the copy occupies on Media when YATM compressed it, and of every tar copy, its tar header
+	// and trailer included. Absent means the copy occupies size_bytes.
 	StoredSizeBytes *int64 `protobuf:"varint,26,opt,name=stored_size_bytes,json=storedSizeBytes,proto3,oneof" json:"stored_size_bytes,omitempty"`
 }
 
@@ -464,7 +464,8 @@ type PositionObservation struct {
 	SizeBytes int64  `protobuf:"varint,2,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
 	Mode      uint32 `protobuf:"varint,3,opt,name=mode,proto3" json:"mode,omitempty"`
 	MtimeNs   int64  `protobuf:"varint,4,opt,name=mtime_ns,json=mtimeNs,proto3" json:"mtime_ns,omitempty"`
-	// Bytes the copy occupies on Media when YATM compressed it; absent when it is stored as is.
+	// Bytes the copy occupies on Media when YATM compressed it, and of every tar copy, its tar header
+	// and trailer included; absent when the copy occupies its size.
 	StoredSizeBytes *int64           `protobuf:"varint,5,opt,name=stored_size_bytes,json=storedSizeBytes,proto3,oneof" json:"stored_size_bytes,omitempty"`
 	Storage         *StorageMetadata `protobuf:"bytes,6,opt,name=storage,proto3" json:"storage,omitempty"`
 }

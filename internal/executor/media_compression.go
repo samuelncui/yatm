@@ -13,17 +13,20 @@ import (
 // validateWriteCompression requires an Archive target's concrete Compression choice; nothing defers
 // to the device.
 func validateWriteCompression(options *entity.CompressionOptions) error {
-	if options == nil || options.Enabled == nil || options.Algorithm == nil || options.Level == nil || options.Workers == nil {
-		return fmt.Errorf("Archive write requires enabled, algorithm, level and workers for compression")
+	if options == nil || options.Enabled == nil || options.Algorithm == nil || options.Level == nil || options.Workers == nil ||
+		options.FrameSizeMib == nil {
+		return fmt.Errorf("Archive write requires enabled, algorithm, level, workers and frame size for compression")
 	}
 	return settingspkg.ValidateCompressionOptions(options)
 }
 
-// writeCompression freezes one write's Compression: nil when the target turns it off, otherwise the
-// target's algorithm, level and workers (already checked by CheckWriteTarget) with the extension lists of the Compression Settings.
+// writeCompression freezes one write's Compression from the target's choice, which CheckWriteTarget
+// checked: its algorithm, level, workers and frame size with the extension lists of the Compression
+// Settings. A choice that is off compresses no file, and a tar write takes its workers and frame size.
 func (e *Executor) writeCompression(ctx context.Context, options *entity.CompressionOptions) (*mediapkg.Compression, error) {
+	stream := compression.StreamOptions{Algorithm: compression.Zstd, Workers: int(options.GetWorkers()), FrameBytes: int(settingspkg.FrameBytes(options))}
 	if !options.GetEnabled() {
-		return nil, nil
+		return &mediapkg.Compression{Stream: stream}, nil
 	}
 	var value *entity.CompressionSettings
 	if e.settings != nil {
@@ -32,11 +35,8 @@ func (e *Executor) writeCompression(ctx context.Context, options *entity.Compres
 			return nil, fmt.Errorf("read Compression Settings failed, %w", err)
 		}
 	}
-	algorithm, _ := compression.ParseAlgorithm(options.GetAlgorithm())
-	level, _ := compression.LevelOf(options.GetLevel())
+	stream.Algorithm, _ = compression.ParseAlgorithm(options.GetAlgorithm())
+	stream.Level, _ = compression.LevelOf(options.GetLevel())
 	excluded, only := settingspkg.EffectiveExtensions(value)
-	return &mediapkg.Compression{
-		Rule:   compression.NewRule(algorithm, true, excluded, only),
-		Stream: compression.StreamOptions{Algorithm: algorithm, Level: level, Workers: int(options.GetWorkers())},
-	}, nil
+	return &mediapkg.Compression{Rule: compression.NewRule(stream.Algorithm, true, excluded, only), Stream: stream}, nil
 }

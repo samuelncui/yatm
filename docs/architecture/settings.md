@@ -11,6 +11,8 @@ Global configuration uses `settings(key, value)`. The independent typed groups i
 Device settings are user-owned; each save replaces the whole group. Getting or saving Device settings issues no hardware command and grants no access to an unconfigured device; saving validates all entries structurally, including inactive entries, and deployment configuration alone authorizes devices. A device's Tape read order is LOGICAL or AUTO and defaults to LOGICAL when unset; [read planning](read-planning.md#software-read-ordering) owns what each does.
 
 The built-in tar choice, used when the device saves none, is variable records with a 512 KiB (524288-byte) maximum.
+A saved or submitted tar record size is a multiple of 512 bytes of at most 4 MiB; a write also requires
+it to fit the [device and driver limits](tape-formats.md#tape-profile).
 
 The Device capacity-polling interval is an execution preference for tar FORMAT and APPEND,
 independent of the cartridge profile. Its admitted snapshot resolves omission to five seconds,
@@ -63,15 +65,20 @@ whole-group save based on an earlier read still replaces parameters written afte
 Every write carries concrete compression options ([Media targets](jobs.md#media-targets)).
 
 `TapeDeviceSettings.compression` holds one write's `CompressionOptions` (`enabled`, `algorithm`,
-`level`, `workers`); an absent field uses the built-in value. The algorithm is a string, `zstd` or `lz4`,
+`level`, `workers`, `frame_size_mib`); an absent field uses the built-in value. The algorithm is a string, `zstd` or `lz4`,
 the same names a copy's storage metadata and the transfer engine's encoder use. Validation rejects any other algorithm
-name, an unspecified or unknown level and workers outside 1 to 256; a Disc entry has no such field. The read-only
-`DeviceSettings.builtin_compression` has every field set (off, `zstd`, Default, and
-`runtime.GOMAXPROCS(0)` clamped to 1 to 256) and follows the `builtin_read_parameters` rule: Get and
+name, an unspecified or unknown level, workers outside 1 to 256 and a frame size outside 1 to 128 MiB; a Disc entry has no such field. The read-only
+`DeviceSettings.builtin_compression` has every field set (off, `zstd`, Default,
+`runtime.GOMAXPROCS(0)` workers clamped to 1 to 256, and 16 MiB frames) and follows the `builtin_read_parameters` rule: Get and
 Update return it and Update ignores and never stores a supplied copy.
 `entity.MergeCompressionOptions` layers a device's choice over the built-in one into concrete options, and
 `compression.ParseAlgorithm` is the one check of an algorithm name and `compression.LevelOf` maps the wire
 level enum to the codec's level (`entity` does not import the codec).
+
+The frame size is the most content in one frame of the [compression codec](media-io.md#compressed-streams).
+A tar write uses it also with Compression off, because every
+[tar Tape file](tape-formats.md#framed-pax-tar) is stored in frames. The codec section owns the memory a
+choice costs, which the settings state beside the field without limiting it.
 
 The Compression group (`SETTINGS_GROUP_COMPRESSION`) holds two optional extension lists for every
 write, `excluded_extensions` and `only_extensions`. Each extension is nonempty, at most 255 bytes, and has no `.`, `/`, NUL or

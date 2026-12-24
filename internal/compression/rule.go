@@ -60,6 +60,9 @@ func NewRule(algorithm Algorithm, enabled bool, excluded, only []string) Rule {
 	return Rule{suffix: Suffix(algorithm), enabled: enabled, excluded: extensionSet(excluded), only: extensionSet(only)}
 }
 
+// Enabled reports whether the operation compresses files at all.
+func (r Rule) Enabled() bool { return r.enabled }
+
 func extensionSet(extensions []string) map[string]struct{} {
 	set := make(map[string]struct{}, len(extensions))
 	for _, extension := range extensions {

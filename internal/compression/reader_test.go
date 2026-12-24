@@ -24,25 +24,17 @@ func testZstdRawFrames(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer dec.Close()
-	for _, size := range []int{1, 255, 256, 256 + 1<<16 - 1, 256 + 1<<16, maxBlockBytes, maxBlockBytes + 1,
-		2 * maxBlockBytes, ChunkBytes} {
+	for _, size := range []int{1, 255, maxBlockBytes, maxBlockBytes + 1, 2 * maxBlockBytes, ChunkBytes} {
 		plain := randomBytes(size, uint64(size))
-		frame := appendRawFrame(nil, plain)
+		frame := rawFrame(Zstd, plain)
 
-		// The smallest content size field and one 3-byte header per 128 KiB block.
-		fcsBytes := 4
-		switch {
-		case size < 256:
-			fcsBytes = 1
-		case size < 256+1<<16:
-			fcsBytes = 2
-		}
-		blocks := max(1, (size+maxBlockBytes-1)/maxBlockBytes)
-		if want := 5 + fcsBytes + 3*blocks + size; len(frame) != want {
+		// A 10-byte header, one 3-byte header per 128 KiB block and the content checksum.
+		blocks := (size + maxBlockBytes - 1) / maxBlockBytes
+		if want := 10 + 3*blocks + size + 4; len(frame) != want {
 			t.Fatalf("size %d: frame has %d bytes, want %d", size, len(frame), want)
 		}
 
-		// klauspost's decoder and the frame reader both accept it as one checksum-free frame.
+		// klauspost's decoder and the frame reader both accept it as one frame.
 		if got, err := dec.DecodeAll(frame, nil); err != nil || !bytes.Equal(got, plain) {
 			t.Fatalf("size %d: klauspost decoded %d bytes, %v", size, len(got), err)
 		}
@@ -50,6 +42,13 @@ func testZstdRawFrames(t *testing.T) {
 		want := []FrameInfo{{Size: uint64(len(frame)), Algorithm: Zstd, ContentSize: uint64(size)}}
 		if err != nil || !bytes.Equal(got, plain) || !slices.Equal(frames, want) {
 			t.Fatalf("size %d: frames %+v, %d bytes, %v", size, frames, len(got), err)
+		}
+
+		// A frame without the checksum, which this writer never makes, goes through the decoder and reads as well.
+		unchecked := slices.Clone(frame[:len(frame)-4])
+		unchecked[4] &^= checksumFlag
+		if _, got, err := readFrames(unchecked, true); err != nil || !bytes.Equal(got, plain) {
+			t.Fatalf("size %d without a checksum: %d bytes, %v", size, len(got), err)
 		}
 	}
 }
@@ -179,13 +178,16 @@ func testFrameReaderCorruption(t *testing.T, algorithm Algorithm) {
 		t.Fatalf("checksum flip: %v, want a checksum mismatch", err)
 	}
 
-	// Any inverted byte of a small stream is detected as corruption, or as truncation when a size grows.
+	// Any inverted byte of a small stream is detected as corruption, or as truncation when a size grows, unless
+	// a compressed LZ4 block still decodes to the same content.
 	small, _ := writeParts(t, testOptions(algorithm), []part{{data: []byte("hello")}, {data: pseudoText(2000, 7)}})
+	content := append([]byte("hello"), pseudoText(2000, 7)...)
 	for i := range small {
 		bad := slices.Clone(small)
 		bad[i] ^= 0xFF
-		_, err := io.ReadAll(NewStreamReader(bytes.NewReader(bad)))
-		if !errors.Is(err, ErrCorrupt) && !errors.Is(err, ErrTruncated) {
+		got, err := io.ReadAll(NewStreamReader(bytes.NewReader(bad)))
+		same := algorithm == LZ4 && err == nil && bytes.Equal(got, content)
+		if !same && !errors.Is(err, ErrCorrupt) && !errors.Is(err, ErrTruncated) {
 			t.Fatalf("inverted byte %d: %v", i, err)
 		}
 	}
@@ -268,14 +270,14 @@ func TestFrameReaderRequiresContentSize(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A declared size above ChunkBytes is rejected from the header alone.
+	// A declared size above MaxFrameBytes is rejected from the header alone.
 	zstdHuge := binary.LittleEndian.AppendUint32(nil, zstdMagic)
 	zstdHuge = append(zstdHuge, 2<<6|singleSegmentFlag)
-	zstdHuge = binary.LittleEndian.AppendUint32(zstdHuge, ChunkBytes+1)
-	lz4Huge := appendLZ4Header(nil, lz4IndepFlag|lz4SizeFlag, ChunkBytes+1)
+	zstdHuge = binary.LittleEndian.AppendUint32(zstdHuge, MaxFrameBytes+1)
+	lz4Huge := appendLZ4Header(nil, lz4IndepFlag|lz4SizeFlag, lz4RawBlockBD, MaxFrameBytes+1)
 
 	for name, frame := range map[string][]byte{"zstd": zstdFrame.Bytes(), "lz4": lz4Frame.Bytes(),
-		"zstd above chunk": zstdHuge, "lz4 above chunk": lz4Huge} {
+		"zstd above maximum": zstdHuge, "lz4 above maximum": lz4Huge} {
 		r := NewFrameReader(bytes.NewReader(frame))
 		if _, err := r.Next(); !errors.Is(err, ErrCorrupt) {
 			t.Fatalf("%s: Next = %v, want corruption", name, err)
@@ -287,10 +289,10 @@ func TestFrameReaderRequiresContentSize(t *testing.T) {
 }
 
 func TestFrameReaderZstdSizeMismatch(t *testing.T) {
-	// The declared size is the byte after the descriptor of a small Raw frame.
+	// The declared size follows the two descriptors of a Raw frame.
 	for _, declared := range []byte{4, 6} {
-		frame := appendRawFrame(nil, []byte("hello"))
-		frame[5] = declared
+		frame := rawFrame(Zstd, []byte("hello"))
+		frame[6] = declared
 		r := NewFrameReader(bytes.NewReader(frame))
 		if _, err := r.Next(); err != nil {
 			t.Fatal(err)

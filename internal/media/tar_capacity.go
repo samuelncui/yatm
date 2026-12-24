@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/samuelncui/yatm/internal/compression"
 	"github.com/samuelncui/yatm/internal/device/tape"
 )
 
@@ -45,22 +44,15 @@ type tarCapacityBudget struct {
 	worker sync.WaitGroup
 }
 
-func newTarCapacityBudget(options *TarCapacityOptions, mode tape.RecordMode, compressed *Compression) (*tarCapacityBudget, error) {
+// newTarCapacityBudget admits members beside closure, the most bytes the end of the Tape file occupies.
+func newTarCapacityBudget(options *TarCapacityOptions, closure uint64) (*tarCapacityBudget, error) {
 	if options == nil {
 		return nil, nil
 	}
 	if options.Interval < 0 || options.Observe != nil && options.Interval == 0 {
 		return nil, errors.New("tar capacity requires a valid observation cadence")
 	}
-	// Reserve both end blocks, the final record's padding and the terminating filemark.
-	// Charging up to two additional records is conservative even when the trailer shares a member record.
-	recordBytes := uint64(mode.MaximumBytes)
-	closureBytes := 1024 + recordBytes - 512
-	if compressed != nil {
-		// The end blocks' frame, then a padding frame that may run through one more full record.
-		closureBytes = compression.Bound(compressed.Stream.Algorithm, 1024) + recordBytes + compression.MinPaddingBytes - 1
-	}
-	b := &tarCapacityBudget{options: *options, closure: closureBytes}
+	b := &tarCapacityBudget{options: *options, closure: closure}
 	if options.Initial != nil {
 		b.publish(options.Initial, 0)
 	}
@@ -130,8 +122,8 @@ func (b *tarCapacityBudget) available() uint64 {
 	return b.limit - used
 }
 
-// release returns the unwritten part of an earlier reservation, such as a compression bound above
-// the bytes a member actually produced, so that later admissions can use it.
+// release returns the part of an earlier reservation a member's frames did not occupy, so that later
+// admissions can use it.
 func (b *tarCapacityBudget) release(bytes uint64) error {
 	if b == nil {
 		return nil

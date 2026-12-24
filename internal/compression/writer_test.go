@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 // part is one Mark-delimited run of plaintext written in one mode.
@@ -102,6 +103,24 @@ func TestStreamLevels(t *testing.T) {
 	})
 }
 
+func TestStreamWritersFollowingEachOther(t *testing.T) {
+	// A writer takes over the encoder of an earlier one; what that one wrote changes no frame.
+	small, large := []part{{data: pseudoText(5000, 23)}}, []part{{data: randomBytes(1<<20, 24)}, {data: pseudoText(2<<20, 25)}}
+	forAlgorithms(t, func(t *testing.T, algorithm Algorithm) {
+		for _, level := range []Level{LevelDefault, LevelFastest, LevelBetter, LevelBest} {
+			opts := testOptions(algorithm)
+			opts.Level = level
+			want := mustWrite(t, opts, small)
+			for range 3 {
+				mustWrite(t, opts, large)
+				if !bytes.Equal(mustWrite(t, opts, small), want) {
+					t.Fatalf("level %d: the frames depend on an earlier stream", level)
+				}
+			}
+		}
+	})
+}
+
 // mustWrite returns the stream writeParts produces.
 func mustWrite(t testing.TB, opts StreamOptions, parts []part) []byte {
 	stream, _ := writeParts(t, opts, parts)
@@ -116,8 +135,8 @@ func testStreamWriterBoundary(t *testing.T, algorithm Algorithm) {
 	var out bytes.Buffer
 	w := NewStreamWriter(&out, StreamOptions{Algorithm: algorithm, Workers: 1})
 
-	// SetRaw and Mark each end the pending frame: a compressed frame, a Raw frame, then a mark with
-	// nothing pending that adds no frame.
+	// Raw and Mark each end the pending frame: a compressed frame, a Raw frame, then a mark with nothing
+	// pending that adds no frame.
 	var marks []uint64 // appended on the output goroutine, read after Close
 	write := func(s string) {
 		if _, err := w.Write([]byte(s)); err != nil {
@@ -125,7 +144,7 @@ func testStreamWriterBoundary(t *testing.T, algorithm Algorithm) {
 		}
 	}
 	write("compressed")
-	if err := w.SetRaw(true); err != nil {
+	if err := w.Raw(3); err != nil {
 		t.Fatal(err)
 	}
 	write("raw")
@@ -163,16 +182,16 @@ func TestBound(t *testing.T) {
 		for _, size := range []int{1, 255, 4096, maxBlockBytes, maxBlockBytes + 1, lz4BlockBytes + 1, ChunkBytes, ChunkBytes + 1, 3*ChunkBytes + 5} {
 			for _, raw := range []bool{false, true} {
 				stream := mustWrite(t, testOptions(algorithm), []part{{data: random[:size], raw: raw}})
-				if bound := Bound(algorithm, uint64(size)); uint64(len(stream)) > bound {
+				if bound := testOptions(algorithm).Bound(uint64(size)); uint64(len(stream)) > bound {
 					t.Fatalf("size %d raw=%t: %d stream bytes above the %d-byte bound", size, raw, len(stream), bound)
 				}
 			}
 		}
 		text := pseudoText(ChunkBytes, 13)
-		if stream := mustWrite(t, testOptions(algorithm), []part{{data: text}}); uint64(len(stream)) > Bound(algorithm, uint64(len(text)))/2 {
+		if stream := mustWrite(t, testOptions(algorithm), []part{{data: text}}); uint64(len(stream)) > testOptions(algorithm).Bound(uint64(len(text)))/2 {
 			t.Fatalf("compressible text took %d bytes", len(stream))
 		}
-		if Bound(algorithm, 0) != 0 {
+		if testOptions(algorithm).Bound(0) != 0 {
 			t.Fatal("empty plaintext has a nonzero bound")
 		}
 	})
@@ -303,7 +322,7 @@ func testStreamWriterAbort(t *testing.T, algorithm Algorithm) {
 	if _, err := w.Write([]byte("first")); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.SetRaw(false); err != nil {
+	if err := w.Mark(func(uint64) {}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := w.Write([]byte("second")); err != nil {
@@ -434,8 +453,10 @@ func writeParts(t testing.TB, opts StreamOptions, parts []part) ([]byte, []uint6
 	w := NewStreamWriter(&out, opts)
 	splits := []int{1, 7, 4096, 1<<20 + 3}
 	for i, p := range parts {
-		if err := w.SetRaw(p.raw); err != nil {
-			t.Fatal(err)
+		if p.raw {
+			if err := w.Raw(uint64(len(p.data))); err != nil {
+				t.Fatal(err)
+			}
 		}
 		for data, k := p.data, i; len(data) > 0; k++ {
 			n := min(len(data), splits[k%len(splits)])
@@ -635,4 +656,92 @@ type countingWriter struct {
 func (w *countingWriter) Write(p []byte) (int, error) {
 	w.n += len(p)
 	return len(p), nil
+}
+
+func TestRawFrameBytes(t *testing.T) {
+	// The size of a Raw frame follows from its content's alone, at every block boundary.
+	for _, size := range []int{1, 255, 256, 65791, 65792, maxBlockBytes, maxBlockBytes + 1, 3*maxBlockBytes - 1, ChunkBytes} {
+		if frame := rawFrame(Zstd, make([]byte, size)); uint64(len(frame)) != RawFrameBytes(size) {
+			t.Fatalf("size=%d frame=%d computed=%d", size, len(frame), RawFrameBytes(size))
+		}
+	}
+}
+
+// rawFrame returns one Raw frame of content.
+func rawFrame(algorithm Algorithm, content []byte) (frame []byte) {
+	raw := rawFrames{format: newRawFormat(algorithm), write: func(p []byte) { frame = append(frame, p...) }}
+	raw.add(rawPiece{data: content, starts: uint64(len(content))})
+	return frame
+}
+
+// TestStreamWriterOwnedContent checks that Raw frames take content from where it lies, and that the writer
+// gives all of it back once.
+func TestStreamWriterOwnedContent(t *testing.T) {
+	forAlgorithms(t, func(t *testing.T, algorithm Algorithm) {
+		const mib = 1 << 20
+		content := randomBytes(5*mib+123, 1)
+		for _, failAt := range []int{0, 3} {
+			dst := &sourceWriter{content: content, failingWriter: failingWriter{failAt: failAt}}
+			w := NewStreamWriter(dst, StreamOptions{Algorithm: algorithm, Workers: 2, FrameBytes: mib})
+			err := w.Raw(uint64(len(content)))
+			var taken, released atomic.Int32
+			for data := content; len(data) > 0; {
+				n := min(len(data), 700_000)
+				if writeErr := w.WriteOwned(data[:n], func() { released.Add(1) }); err == nil {
+					err = writeErr
+				}
+				taken.Add(1)
+				data = data[n:]
+			}
+			if closeErr := w.Close(); err == nil {
+				err = closeErr
+			}
+			if taken.Load() != released.Load() {
+				t.Fatalf("released %d of %d pieces", released.Load(), taken.Load())
+			}
+			if failAt > 0 {
+				if !errors.Is(err, errInjected) {
+					t.Fatalf("error = %v, want the injected failure", err)
+				}
+				continue
+			}
+			if err != nil || dst.direct != len(content) {
+				t.Fatalf("%d of %d bytes came from the content itself, %v", dst.direct, len(content), err)
+			}
+		}
+
+		// A Raw frame takes no more than it was opened for, and must be complete before another frame.
+		w := NewStreamWriter(io.Discard, StreamOptions{Algorithm: algorithm, Workers: 1})
+		defer w.Abort()
+		if err := w.Raw(10); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(make([]byte, 11)); err == nil {
+			t.Fatal("a Raw frame took more than its size")
+		}
+		if _, err := w.Write(make([]byte, 4)); err != nil || w.RawFrameLeft() != 6 {
+			t.Fatalf("the frame needs %d more bytes, %v", w.RawFrameLeft(), err)
+		}
+		if err := w.Raw(0); err == nil {
+			t.Fatal("a Raw frame ended before its size")
+		}
+	})
+}
+
+// sourceWriter counts the bytes written straight out of content.
+type sourceWriter struct {
+	failingWriter
+	content []byte
+	direct  int
+}
+
+func (w *sourceWriter) Write(p []byte) (int, error) {
+	first, last := uintptr(unsafe.Pointer(&w.content[0])), uintptr(unsafe.Pointer(&w.content[len(w.content)-1]))
+	if at := uintptr(unsafe.Pointer(&p[0])); at >= first && at <= last {
+		w.direct += len(p)
+	}
+	if w.failAt == 0 {
+		return len(p), nil
+	}
+	return w.failingWriter.Write(p)
 }

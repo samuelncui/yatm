@@ -29,7 +29,8 @@ type Position struct {
 	// Content: the signature identifies it, and Size is the content size SQL sums.
 	Signature []byte `gorm:"type:varbinary(256);index:idx_positions_signature" json:"signature,omitempty"`
 	Size      int64  `json:"size,omitempty"`
-	// StoredSize is the bytes a copy YATM compressed occupies on Media; nil means the copy is stored as is.
+	// StoredSize is the bytes a copy YATM compressed, or any tar copy, occupies on Media; nil means the
+	// copy occupies its size.
 	StoredSize *int64 `json:"stored_size,omitempty"`
 
 	// FileDetail holds the file attributes of the copy on its Media.

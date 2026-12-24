@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/device"
 	"github.com/samuelncui/yatm/internal/device/tape"
+	"github.com/samuelncui/yatm/internal/transfer/framedtar"
 	"github.com/sirupsen/logrus"
 )
 
@@ -80,18 +82,29 @@ func prepareTarCapacity(ctx context.Context, logger *logrus.Logger, prepared *ta
 
 // verifyTarFirstRecord rewinds and reads the first record of Tape file 0. The drive must decrypt it
 // with the loaded key and read it with the record policy: a filemark or recorded EOD at BOT (no data)
-// or a full record of the saved size proves it, and a shorter record refuses the APPEND.
+// or a full record of the saved size that starts a tar member proves it, and anything else refuses the
+// APPEND.
 func verifyTarFirstRecord(ctx context.Context, records tape.Records) error {
 	if err := records.Rewind(ctx); err != nil {
 		return err
 	}
-	buffer := make([]byte, records.Mode.MaximumBytes)
-	res, err := records.Read(ctx, buffer)
+	source := newRecordAhead(records, nil, records.Mode.MaximumBytes, 0)
+	defer source.stop()
+	record, res, err := source.next(ctx)
 	if err != nil {
 		return fmt.Errorf("APPEND cannot read the first record of Tape file 0 with the saved key and record policy, %w", err)
 	}
-	if !res.Filemark && !res.EOD && res.Bytes != len(buffer) {
-		return fmt.Errorf("APPEND finds the first record of Tape file 0 is %d bytes, not the saved record size of %d", res.Bytes, len(buffer))
+	if res.Filemark || res.EOD {
+		return nil
+	}
+	if res.Bytes != records.Mode.MaximumBytes {
+		return fmt.Errorf("APPEND finds the first record of Tape file 0 is %d bytes, not the saved record size of %d", res.Bytes, records.Mode.MaximumBytes)
+	}
+
+	// Only the member's header is read, from this record and, for a long header chain, the next ones.
+	start := &tarRecordReader{source: source, ctx: ctx, recordBytes: len(record), record: record, pending: record, next: uint64(len(record))}
+	if _, err := framedtar.OpenMember(start, math.MaxInt64); err != nil {
+		return fmt.Errorf("APPEND finds no tar member at the start of Tape file 0, %w", err)
 	}
 	return nil
 }

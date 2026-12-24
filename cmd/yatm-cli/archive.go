@@ -82,7 +82,7 @@ type archiveWriteTapeFormatCommand struct {
 type tapeWriteOptions struct {
 	Format      *string `long:"format" choice:"ltfs_v1" choice:"tar_pax_v1" description:"FORMAT format; omitted, the device's default format or tar_pax_v1. APPEND must match the registered profile"`
 	RecordMode  *string `long:"record-mode" choice:"fixed" choice:"variable" description:"Tar record policy; omitted on FORMAT, the device's setting or variable. Immutable on APPEND"`
-	RecordBytes *uint32 `long:"record-bytes" description:"Tar record size in bytes, aligned to 512; omitted on FORMAT, the device's setting or 524288 (512 KiB)"`
+	RecordBytes *uint32 `long:"record-bytes" description:"Tar record size in bytes, aligned to 512, at most 4194304 (4 MiB); omitted on FORMAT, the device's setting or 524288 (512 KiB)"`
 }
 
 func (c tapeWriteOptions) options() (*entity.TarFormat, error) {
@@ -113,9 +113,13 @@ type compressionWriteOptions struct {
 	CompressionAlgorithm *string `long:"compression-algorithm" choice:"zstd" choice:"lz4" description:"Compression algorithm; omitted, the device's setting (Tape only) or zstd"`
 	CompressionLevel     *string `long:"compression-level" choice:"fastest" choice:"default" choice:"better" choice:"best" description:"Compression level; omitted, the device's setting (Tape only) or default"`
 	CompressionWorkers   *uint32 `long:"compression-workers" value-name:"N" description:"Compressing goroutines, 1 to 256; omitted, the device's setting (Tape only) or the built-in count"`
+	CompressionFrameSize *uint32 `long:"compression-frame-size" value-name:"MIB" description:"Most content in one frame, 1 to 128 whole MiB; omitted, the device's setting (Tape only) or 16. A tar write uses it also with Compression off; compressing holds up to (workers + 3) x 2 x this size in memory"`
 }
 
-const maxCompressionWorkers = 256
+const (
+	maxCompressionWorkers  = 256
+	maxCompressionFrameMiB = 128
+)
 
 // flagged returns only the values the flags set.
 func (c compressionWriteOptions) flagged() (*entity.CompressionOptions, error) {
@@ -125,6 +129,12 @@ func (c compressionWriteOptions) flagged() (*entity.CompressionOptions, error) {
 			return nil, usageError(fmt.Errorf("compression-workers must be between 1 and %d", maxCompressionWorkers))
 		}
 		flagged.Workers = c.CompressionWorkers
+	}
+	if c.CompressionFrameSize != nil {
+		if *c.CompressionFrameSize < 1 || *c.CompressionFrameSize > maxCompressionFrameMiB {
+			return nil, usageError(fmt.Errorf("compression-frame-size must be between 1 and %d", maxCompressionFrameMiB))
+		}
+		flagged.FrameSizeMib = c.CompressionFrameSize
 	}
 	if c.Compression != nil {
 		flagged.Enabled = proto.Bool(*c.Compression == "on")
@@ -143,7 +153,7 @@ func (c compressionWriteOptions) flagged() (*entity.CompressionOptions, error) {
 }
 
 func compressionComplete(value *entity.CompressionOptions) bool {
-	return value.Enabled != nil && value.Algorithm != nil && value.Level != nil && value.Workers != nil
+	return value.Enabled != nil && value.Algorithm != nil && value.Level != nil && value.Workers != nil && value.FrameSizeMib != nil
 }
 
 // resolveCompression layers the flags over the device's saved choice (a Volume or a Disc has none

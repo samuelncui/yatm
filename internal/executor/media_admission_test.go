@@ -46,10 +46,11 @@ func openRead(ctx context.Context, backend *attemptFixture, target *entity.ReadM
 	return b.executor.OpenReadSession(ctx, b.jobID, b.logger, b.mediaWait, target, name, identified)
 }
 
-// openWrite opens a write Session through the Job admission bound to backend's attempt.
+// openWrite opens a write Session through the Job admission bound to backend's attempt. Its buffer is so
+// small that the Tape gets a file as soon as it is written.
 func openWrite(ctx context.Context, backend *attemptFixture, target *entity.ArchiveMediaTarget) (mediapkg.WriteSession, error) {
 	b := backend
-	return b.executor.OpenWriteSession(ctx, b.jobID, b.logger, b.mediaWait, target)
+	return b.executor.OpenWriteSession(ctx, b.jobID, b.logger, b.mediaWait, target, func(a *mediapkg.Attempt) { a.Buffer = 512 })
 }
 
 func TestLTFSFormatRefusesDriveWithoutLTO5Density(t *testing.T) {
@@ -113,7 +114,7 @@ func TestTapeAndVolumeTargetsNeverSelectDiscMedia(t *testing.T) {
 func offCompression() *entity.CompressionOptions {
 	return &entity.CompressionOptions{
 		Enabled: proto.Bool(false), Algorithm: proto.String("zstd"),
-		Level: entity.CompressionLevel_COMPRESSION_LEVEL_DEFAULT.Enum(), Workers: proto.Uint32(1),
+		Level: entity.CompressionLevel_COMPRESSION_LEVEL_DEFAULT.Enum(), Workers: proto.Uint32(1), FrameSizeMib: proto.Uint32(16),
 	}
 }
 

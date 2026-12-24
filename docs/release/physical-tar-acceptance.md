@@ -17,10 +17,10 @@ also generates and checks the nine-file fixture oracle.
 
 Assign an erasable cartridge, its exact barcode, the configured Tape device and the SCSI generic
 path that sysfs resolves for it. Besides Python 3, systemd, tmux and the installer tools, the host
-needs sg3_utils (`sg_raw`, `sg_read_attr`), `journalctl`, mt-st 1.8, coreutils `dd`, GNU `tar`,
+needs sg3_utils (`sg_raw`, `sg_read_attr`), `journalctl`, mt-st 1.8, coreutils `dd`, `zstd`, GNU `tar`,
 `fuser`, `findmnt`, `sqlite3` and the tools the encryption adapter calls, such as `stenc`; `prepare`
 checks the commands before installing. Choose explicit `fixed` or `variable` records and a
-512-byte-aligned size within the observed device limits; an unknown limit or refused preparation is
+512-byte-aligned size of at most 4 MiB within the observed device limits; an unknown limit or refused preparation is
 an unresolved result, not permission to guess. Transfer `e2e/physical_package_acceptance.py`,
 `e2e/physical_tar_recovery.py` and `e2e/package*.py`, plus `e2e/physical_performance_*.py` for
 `tar-fill` and `tar-ew`. Record the package, program and tool identities, drive/firmware, driver/HBA and
@@ -71,12 +71,13 @@ evidence. `device inspect` defines no barcode field, so the controller reads MAM
 | `cleanup` | [PT-08](physical-tape-e2e.md#pt-08-cleanup-and-evidence) rules. Requires completed `restore` recovery and, once admitted, completed `tar-fill`, `tar-ew` and `tar-read-order`; the reports of every completed tar stage are required prerequisites. |
 
 Public-tool recovery stops the service and runs the reader with the saved key in a temporary 0600
-file and the configured `scripts.tape.encrypt` script. Using only `mt`, `dd` and GNU `tar`, it extracts the
+file and the configured `scripts.tape.encrypt` script. The stages write with Compression off, so each Tape
+file is a `tar.zst`. Using only `mt`, `dd`, `zstd` and GNU `tar`, it extracts the
 FORMAT and APPEND Tape files, each ending at a FILEMARK, and compares them with the oracle.
-After `tar-fill` it streams the third Tape file through `tar --to-command` hashing: every published
+After `tar-fill` it streams the third Tape file through `zstd` and `tar --to-command` hashing: every published
 member must match its size and SHA-256 exactly once, and other members may only form an unpublished
 tail. Recorded EOD follows the last FILEMARK. Payloads stay on the host; only bounded receipts are
-copied. Retain the unpublished tail and the reader's tar status separately from the published
+copied. Retain the unpublished tail and the reader's zstd and tar status separately from the published
 members.
 
 Before an operation the controller requires an idle device in `device list` and observes
@@ -99,7 +100,7 @@ Baseline checks FORMAT/APPEND, immutable identity/profile, exported copy hashes 
 earlier Positions. After a service restart, full and selected Restores use automatic Media identification and
 compare actual bytes and metadata.
 A Media Scan of the Tape reads every member, reports checked matches, and the result it applies records healthy copies.
-Each published Position must carry byte offsets that form an extent; that saved coverage does not establish reload or seek qualification.
+Each published Position must carry a byte offset and a stored size that form an extent; that saved coverage does not establish reload or seek qualification.
 
 Media replies carry only `encryption_key_saved`. Where the controllers need the saved key, they
 read it from the matching `media` record of an in-memory Library JSONL export whose transcript is
@@ -110,7 +111,7 @@ fixture oracle to the [public reader](../../e2e/physical_tar_recovery.py), which
 with a temporary 0600 key file, adapter path, barcode, Tape name and original service directory.
 The reader checks device users and mounts, then runs that adapter with the existing script inputs.
 Key bytes are redacted from receipts and the caller removes the temporary file after the reader
-settles. The reader requires no YATM executable, Catalog, Job recovery artifact or saved locator. `mt`/`dd` copy the FORMAT and APPEND Tape files; GNU tar
+settles. The reader requires no YATM executable, Catalog, Job recovery artifact or saved locator. `mt`/`dd` copy the FORMAT and APPEND Tape files, `zstd` decodes them, GNU tar
 lists/extracts them, and the disk oracle checks every fixture member. A nonempty copy requires
 exclusive EOF at the expected file/block/partition after close/reopen. A separate next read
 requires zero bytes and exclusive driver-reported EOD; zero bytes alone never pass. Unknown
