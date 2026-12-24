@@ -52,7 +52,7 @@ function fixture(t) {
       fs.writeFileSync(path.join(output,'react-dnd.LICENSE'),'fixture');
     } else {
       fs.writeFileSync(path.join(output,'THIRD_PARTY_NOTICES'),'fixture');
-      fs.writeFileSync(path.join(output,'jpt-lkh-amz.LICENSE'),'fixture');
+      fs.writeFileSync(path.join(output,'golang-exp-mmap.LICENSE'),'fixture'); fs.writeFileSync(path.join(output,'jpt-lkh-amz.LICENSE'),'fixture');
     }
   `);
   git('add', '.');

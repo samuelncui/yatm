@@ -20,7 +20,7 @@ export function checkRelease(archive, digest) {
   const testing = ['encrypt', 'get_device', 'mkfs', 'mount', 'readinfo', 'umount', 'README.md'].map(name => `templates/testing/ltfs-file-backend/${name}`);
   const required = [...roots, ...documents, ...scripts, 'frontend/index.html', 'templates/config.example.yaml',
     'templates/yatm-httpd.service', 'skills/yatm/SKILL.md', 'licenses/dependencies.json', 'licenses/THIRD_PARTY_NOTICES',
-    'licenses/jpt-lkh-amz.LICENSE'];
+    'licenses/golang-exp-mmap.LICENSE', 'licenses/jpt-lkh-amz.LICENSE'];
   for (const name of required) assert(files.has(name), `Required package file missing: ${name}`);
   for (const name of testing) assert(files.has(name), `Required testing adapter missing: ${name}`);
   const allowed = new Set([...required, ...testing, 'licenses/lto-info.LICENSE', 'licenses/react-dnd.LICENSE']);

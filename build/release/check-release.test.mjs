@@ -24,6 +24,7 @@ function fixture(t, change = () => {}) {
       { kind: "node", name: "@example/widget", version: "1.2.3", notices: ["LICENSE.md"] },
     ])],
     ["licenses/go/example.org/library@v1.2.3/LICENSE", "fixture"],
+    ["licenses/golang-exp-mmap.LICENSE", "fixture"],
     ["licenses/jpt-lkh-amz.LICENSE", "fixture"],
     ["licenses/node/@example/widget@1.2.3/LICENSE.md", "fixture"],
     ["licenses/node/@example/widget@1.2.3/package.json", "{}"],
@@ -131,6 +132,7 @@ for (const [name, change, message] of [
     [name, files => files.set(name, "fixture"), "Development/private file"]),
   ["missing declared notice", files => files.delete("licenses/go/example.org/library@v1.2.3/LICENSE"), "Required dependency notice missing"],
   ["missing JPT source notice", files => files.delete("licenses/jpt-lkh-amz.LICENSE"), "Required package file missing"],
+  ["missing memory map source notice", files => files.delete("licenses/golang-exp-mmap.LICENSE"), "Required package file missing"],
 ]) {
   test(`rejects ${name}`, (t) => {
     const result = check(fixture(t, change));
