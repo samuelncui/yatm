@@ -188,6 +188,10 @@ retains the complete accepted set, companion checksums and `SHA256SUMS` in `acce
 Build completion establishes neither performance acceptance nor publication approval.
 Creating a GitHub Release does not start a build or upload.
 
+The notes of every Alpha release end with a **Compatibility** section: Alpha releases do not guarantee
+compatibility with each other, forward or backward, and the first v1 Beta is where the guarantee starts,
+with a link to the [compatibility policy](../README.md#pre-stable-compatibility).
+
 For local or remote package acceptance, download only the selected platform's artifacts into
 one directory identified by the candidate run. For example, Linux amd64 acceptance uses:
 

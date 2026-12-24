@@ -168,7 +168,7 @@ beforeEach(() => {
   deviceList.mockReturnValue(call({ devices: [{ device: "/dev/nst0", busy: false, detail: "", kind: 1 }] }));
   mediaInspect.mockReturnValue(call({ identity: "" }));
   mediaDelete.mockReturnValue(call({}));
-  mediaRename.mockReturnValue(call({ media: Media.create({ id: 7n, name: "HSH721414ALN6M0 SN0A1B2C" }) }));
+  mediaRename.mockReturnValue(call({ media: Media.create({ id: 7n, name: "EXAMPLEDISK14T SN0A1B2C" }) }));
   libraryTrim.mockReturnValue(call({}));
   importPositions.mockReturnValue(call({ fileCount: 1n, directoryCount: 0n, skippedFileCount: 0n, mergedCount: 0n }));
   createScan.mockReturnValue(call({ job: { id: 20n } }));
@@ -272,13 +272,13 @@ describe("Media page", () => {
     expect(input).toHaveValue("3b58e79e");
     expect(mediaRename).not.toHaveBeenCalled();
     await userEvent.clear(input);
-    await userEvent.type(input, "HSH721414ALN6M0 SN0A1B2C");
+    await userEvent.type(input, "EXAMPLEDISK14T SN0A1B2C");
     await userEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
-    await waitFor(() => expect(mediaRename).toHaveBeenCalledWith({ id: 7n, name: "HSH721414ALN6M0 SN0A1B2C" }));
-    await waitFor(() => expect(selectFile).toHaveBeenCalledWith(expect.objectContaining({ id: "7", name: "HSH721414ALN6M0 SN0A1B2C" })));
+    await waitFor(() => expect(mediaRename).toHaveBeenCalledWith({ id: 7n, name: "EXAMPLEDISK14T SN0A1B2C" }));
+    await waitFor(() => expect(selectFile).toHaveBeenCalledWith(expect.objectContaining({ id: "7", name: "EXAMPLEDISK14T SN0A1B2C" })));
     // The listed row is replaced by the renamed Media.
     const listed = within(screen.getByRole("list", { name: "Listed Media" }));
-    expect(listed.getByText("HSH721414ALN6M0 SN0A1B2C")).toBeInTheDocument();
+    expect(listed.getByText("EXAMPLEDISK14T SN0A1B2C")).toBeInTheDocument();
     expect(listed.queryByText("3b58e79e")).not.toBeInTheDocument();
   });
 

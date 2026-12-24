@@ -23,7 +23,7 @@ type manifestPageCase struct {
 }
 
 func manifestPath(index, count int) string {
-	return fmt.Sprintf("folder-%04d/file-%08d.bin", index*min(5155, count/20)/count, index)
+	return fmt.Sprintf("folder-%04d/file-%08d.bin", index*min(5000, count/20)/count, index)
 }
 
 func manifestPageCases(count int) []manifestPageCase {
@@ -150,7 +150,7 @@ func TestArchiveManifestPaths(t *testing.T) {
 		{1000, "folder-0049/file-00000999.bin"},
 		{10000, "folder-0499/file-00009999.bin"},
 		{100000, "folder-4999/file-00099999.bin"},
-		{1000000, "folder-5154/file-00999999.bin"},
+		{1000000, "folder-4999/file-00999999.bin"},
 	} {
 		t.Run(fmt.Sprintf("%d", c.count), func(t *testing.T) {
 			require.Equal(t, "folder-0000/file-00000000.bin", manifestPath(0, c.count))

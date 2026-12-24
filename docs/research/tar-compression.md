@@ -369,9 +369,9 @@ One in-memory run on an Apple M3 Pro used klauspost/compress v1.17.0 at the defa
 
 The concatenated frames decoded with the standard stream decoder.
 
-### Deployment host
+### A server with eight hardware threads
 
-One run on the deployment host measured the [compression codec](../../internal/compression/writer.go) benchmarks from commit `16afc682`, built for Linux x86-64 with klauspost/compress v1.17.0 at the default level. The host has 8 hardware threads and 62 GB of RAM. It was not idle: the load average was about 3.7, and the ZFS ARC held 44 GB. The run used `GOMEMLIMIT=2GiB`, one worker per hardware thread and synthetic in-memory data, with output counted rather than written.
+One run on a Linux x86-64 server with 8 hardware threads measured the [compression codec](../../internal/compression/writer.go) benchmarks from commit `16afc682` with klauspost/compress v1.17.0 at the default level. The server had other work at the time, so the figures are a lower bound. The run used `GOMEMLIMIT=2GiB`, one worker per hardware thread and synthetic in-memory data, with output counted rather than written.
 
 | Benchmark | Throughput (input) | Compressed size |
 | --- | --- | --- |
@@ -399,7 +399,7 @@ The drive receives compressed bytes, so its feed rate is the input throughput ti
 - How does the recorded zstd version handle trailing zero bytes, a truncated final frame and a corrupt middle frame? What are its exit status and output in each case?
 - What message and exit status does GNU tar give when its input starts in the middle of a member? This study did not retrieve the GNU tar manual.
 - Which common ZIP readers decode method 93? This matters only for the ZIP approach.
-- What end-to-end Archive throughput does the deployment host reach? The run should include ACP's per-member hashing and cover:
+- What end-to-end Archive throughput does such a server reach? The run should include ACP's per-member hashing and cover:
   - a small-file text corpus;
   - large compressible files;
   - incompressible files;

@@ -136,12 +136,12 @@ The same HP manual reports standard INQUIRY `BQue=0, CmdQue=1` for all drives; t
 ordering description alone does not establish that a SAS drive cannot queue commands.
 [HP INQUIRY fields, pages 38–39](https://docs.oracle.com/cd/E21419_04/en/LTO5_Vol3_E5b/LTO5_Vol3_E5b.pdf#page=38).
 
-A read-only 2026-10-19 sysfs observation on HP Ultrium 5/Z6ED with Debian Linux
-`6.12.111+deb13-amd64` and `mpt3sas` reported device `queue_depth=128`, host `can_queue=6548`
+A read-only sysfs observation on an HP Ultrium 5 drive with Linux 6.12.111
+and `mpt3sas` reported device `queue_depth=128`, host `can_queue=6548`
 and `cmd_per_lun=128`. Retained standard INQUIRY responses from an earlier serial-polling
 comparison on this drive reported `BQue=0, CmdQue=1`. Upstream mpt3sas caps an untagged device's depth at one;
 these observations support the configured tagged-capability path, without proving parallel
-firmware execution or exact equivalence to Debian's patched driver. Host limits describe
+firmware execution or exact equivalence to a distribution's patched driver. Host limits describe
 controller resources, not the drive's query latency.
 [mpt3sas v6.12.111 queue adjustment](https://github.com/gregkh/linux/blob/v6.12.111/drivers/scsi/mpt3sas/mpt3sas_scsih.c#L1676-L1723),
 [Linux v6.12 INQUIRY tag discovery](https://github.com/torvalds/linux/blob/v6.12/drivers/scsi/scsi_scan.c#L916-L920).

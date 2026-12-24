@@ -640,7 +640,7 @@ func TestMediaScanNamesANewRecordAfterTheSuggestedNameOrTheIdentity(t *testing.T
 		suggested string
 		wantName  func(identity string) string
 	}{
-		{name: "a suggested name", suggested: "HSH721414ALN6M0 SN0A1B2C", wantName: func(string) string { return "HSH721414ALN6M0 SN0A1B2C" }},
+		{name: "a suggested name", suggested: "EXAMPLEDISK14T SN0A1B2C", wantName: func(string) string { return "EXAMPLEDISK14T SN0A1B2C" }},
 		{name: "no suggested name", wantName: func(identity string) string { return identity }},
 	} {
 		t.Run(test.name, func(t *testing.T) {

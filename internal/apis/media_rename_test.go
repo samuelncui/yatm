@@ -21,15 +21,15 @@ func TestMediaRenameChangesOnlyTheLibraryName(t *testing.T) {
 	require.NoError(t, err)
 	client := entity.NewMediaServiceClient(domainConnection(t, fixture.api))
 
-	reply, err := client.Rename(ctx, &entity.RenameMediaRequest{Id: stored.ID, Name: " HSH721414ALN6M0 SN0A1B2C "})
+	reply, err := client.Rename(ctx, &entity.RenameMediaRequest{Id: stored.ID, Name: " EXAMPLEDISK14T SN0A1B2C "})
 	require.NoError(t, err)
-	require.Equal(t, "HSH721414ALN6M0 SN0A1B2C", reply.Media.Name)
+	require.Equal(t, "EXAMPLEDISK14T SN0A1B2C", reply.Media.Name)
 	require.Equal(t, stored.Identity, reply.Media.Identity)
 
 	listed, err := client.List(ctx, (&entity.MediaIds{Ids: []int64{stored.ID}}).Pack())
 	require.NoError(t, err)
 	require.Len(t, listed.Media, 1)
-	require.Equal(t, "HSH721414ALN6M0 SN0A1B2C", listed.Media[0].Name)
+	require.Equal(t, "EXAMPLEDISK14T SN0A1B2C", listed.Media[0].Name)
 
 	for _, req := range []*entity.RenameMediaRequest{{Id: stored.ID, Name: "  "}, {Id: stored.ID, Name: "a/b"}, {Name: "x"}} {
 		_, err = client.Rename(ctx, req)

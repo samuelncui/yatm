@@ -77,13 +77,13 @@ func TestArchiveToAnUnrecordedVolumeNamesItAfterTheSuggestedName(t *testing.T) {
 	exe := setupTestExecutor(t, executor.Scripts{})
 	volumes := volumesOf(exe)
 	for _, test := range []struct{ name, given, want string }{
-		{name: "suggested", want: "HSH721414ALN6M0 SN0A1B2C"},
+		{name: "suggested", want: "EXAMPLEDISK14T SN0A1B2C"},
 		{name: "given", given: "Chosen", want: "Chosen"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			_, original, _ := publishArchiveOriginal(t, exe, "original-"+test.name, []byte("content"))
 			_, identity, _ := volumes.Add(t, "suggest-"+test.name, false)
-			volumes.Suggest(t, "suggest-"+test.name, "HSH721414ALN6M0 SN0A1B2C")
+			volumes.Suggest(t, "suggest-"+test.name, "EXAMPLEDISK14T SN0A1B2C")
 			job := createTargetJob(t, exe, nil, original)
 			target := volumeTarget(exe, identity)
 			target.Name = test.given

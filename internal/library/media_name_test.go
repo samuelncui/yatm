@@ -21,15 +21,15 @@ func TestRenameMediaChangesOnlyTheName(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	renamed, err := lib.RenameMedia(ctx, created.ID, "  HSH721414ALN6M0 SN0A1B2C \n")
+	renamed, err := lib.RenameMedia(ctx, created.ID, "  EXAMPLEDISK14T SN0A1B2C \n")
 	require.NoError(t, err)
-	require.Equal(t, "HSH721414ALN6M0 SN0A1B2C", renamed.Name)
+	require.Equal(t, "EXAMPLEDISK14T SN0A1B2C", renamed.Name)
 	require.Equal(t, created.Identity, renamed.Identity)
 	require.Equal(t, created.CreatedAtNS, renamed.CreatedAtNS)
 
 	stored, err := lib.GetMedia(ctx, created.ID)
 	require.NoError(t, err)
-	require.Equal(t, "HSH721414ALN6M0 SN0A1B2C", stored.Name)
+	require.Equal(t, "EXAMPLEDISK14T SN0A1B2C", stored.Name)
 }
 
 func TestRenameMediaRefusesInvalidNamesAndUnknownIDs(t *testing.T) {

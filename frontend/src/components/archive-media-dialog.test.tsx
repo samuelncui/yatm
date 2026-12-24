@@ -500,12 +500,12 @@ describe("WriteMediaDialog", () => {
   });
 
   it("shows the name the Volume script suggested as the placeholder of a Hard disk that is not registered", async () => {
-    useHardDisk({ defaultName: "HSH721414ALN6M0 SN0A1B2C" });
+    useHardDisk({ defaultName: "EXAMPLEDISK14T SN0A1B2C" });
     render(<WriteMediaDialog job={job} />);
 
     await userEvent.click(screen.getByRole("button", { name: "Choose archive storage" }));
     await chooseHardDisk();
-    expect(screen.getByRole("textbox", { name: "Name" })).toHaveAttribute("placeholder", "HSH721414ALN6M0 SN0A1B2C");
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveAttribute("placeholder", "EXAMPLEDISK14T SN0A1B2C");
   });
 
   it("shows the new identity, not the current one, as the Name placeholder when FORMAT has no suggested name", async () => {

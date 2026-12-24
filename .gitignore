@@ -33,3 +33,7 @@ yatm-*.tar.gz.sha256
 # Private experiments and local deployment scripts
 /.local/
 /.pnpm-store/
+
+# Local values of tests and runs
+.env*
+!.env.example
