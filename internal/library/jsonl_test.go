@@ -523,6 +523,83 @@ func TestLibraryJSONLImportBoundsRecordSize(t *testing.T) {
 	require.ErrorContains(t, err, "token too long")
 }
 
+func TestLibraryJSONLImportInsertsWholeAndPartialBatches(t *testing.T) {
+	// More Files than two batches, the last one partial, with Tags on every third, come back as they were exported.
+	ctx := context.Background()
+	kinds := []entity.LibraryEntityType{entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_FILE}
+	source := newJSONLTestLibrary(t)
+	var files []*fileRow
+	var tags []*FileTag
+	for index := range 2*importBatchSize + 7 {
+		files = append(files, &fileRow{ID: int64(index + 1), Name: fmt.Sprintf("file%05d", index), Kind: entity.FileKind_FILE_KIND_REGULAR, UpdatedAtNS: int64(index)})
+		if index%3 == 0 {
+			tags = append(tags, &FileTag{FileID: int64(index + 1), Tag: "kept"})
+		}
+	}
+	require.NoError(t, source.db.CreateInBatches(files, 100).Error)
+	require.NoError(t, source.db.CreateInBatches(tags, 100).Error)
+	var exported, again bytes.Buffer
+	require.NoError(t, source.Export(ctx, &exported, kinds))
+	target := newJSONLTestLibrary(t)
+	require.NoError(t, target.Import(ctx, bytes.NewReader(exported.Bytes()), false))
+	require.NoError(t, target.Export(ctx, &again, kinds))
+	require.Equal(t, exported.String(), again.String())
+
+	// A row that YATM refuses is named, although others wait to be inserted with it.
+	invalid := bytes.Replace(exported.Bytes(), []byte(`"file00300"`), []byte(`"file/0300"`), 1)
+	require.ErrorContains(t, target.Import(ctx, bytes.NewReader(invalid), false), "import record 302: invalid File name")
+
+	// A row that the database refuses fails the import with the range of its batch, and nothing changes.
+	lines := bytes.Split(exported.Bytes(), []byte("\n"))
+	lines[len(lines)-3] = lines[len(lines)-4]
+	require.ErrorContains(t, target.Import(ctx, bytes.NewReader(bytes.Join(lines, []byte("\n"))), false),
+		fmt.Sprintf("import records %d to %d", 2+2*importBatchSize, 1+len(files)))
+	again.Reset()
+	require.NoError(t, target.Export(ctx, &again, kinds))
+	require.Equal(t, exported.String(), again.String())
+}
+
+func TestLibraryJSONLImportChecksTheFileTree(t *testing.T) {
+	// chain is a directory with File ID 1, a directory in it and so on, and a regular File with that many ancestors.
+	chain := func(ancestors int) []*fileRow {
+		var rows []*fileRow
+		for depth := range ancestors {
+			rows = append(rows, &fileRow{ID: int64(depth + 1), ParentID: int64(depth), Name: "directory", Kind: entity.FileKind_FILE_KIND_DIRECTORY})
+		}
+		return append(rows, &fileRow{ID: int64(ancestors + 1), ParentID: int64(ancestors), Name: "file", Kind: entity.FileKind_FILE_KIND_REGULAR})
+	}
+	directory := func(id, parentID int64) *fileRow {
+		return &fileRow{ID: id, ParentID: parentID, Name: fmt.Sprint(id), Kind: entity.FileKind_FILE_KIND_DIRECTORY}
+	}
+	for _, test := range []struct {
+		name  string
+		files []*fileRow
+		valid bool
+	}{
+		{"as deep as allowed", chain(maxFilePathDepth), true},
+		{"too deep", chain(maxFilePathDepth + 1), false},
+		{"in the Trash", []*fileRow{directory(TrashFileID, 0), directory(5, TrashFileID)}, true},
+		{"parent that follows its child", []*fileRow{directory(5, 9), directory(9, 0)}, true},
+		{"missing parent", []*fileRow{directory(5, 9)}, false},
+		{"regular parent", append(chain(0), directory(5, 1)), false},
+		{"own parent", []*fileRow{directory(5, 5)}, false},
+		{"cycle", []*fileRow{directory(1, 0), directory(5, 6), directory(6, 5)}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := context.Background()
+			lib := newJSONLTestLibrary(t)
+			require.NoError(t, lib.db.Where("1 = 1").Delete(ModelFile).Error)
+			require.NoError(t, lib.db.Create(test.files).Error)
+			err := validateImportedTree(ctx, lib.db)
+			if test.valid {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+		})
+	}
+}
+
 func TestLibraryJSONLExportPropagatesWriterFailure(t *testing.T) {
 	lib := newJSONLTestLibrary(t)
 	require.NoError(t, lib.db.Create(&Media{

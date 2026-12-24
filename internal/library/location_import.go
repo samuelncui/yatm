@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
-	"math"
 	"strings"
 
 	"github.com/samuelncui/yatm/entity"
@@ -89,34 +88,22 @@ func validateCatalogImport(ctx context.Context, tx *gorm.DB) error {
 	return validateImportedTree(ctx, tx)
 }
 
+// validateImportedTree requires that every File is reached from the root through directories, within the depth bound.
+// Row insertion already validated each name as one path component.
 func validateImportedTree(ctx context.Context, tx *gorm.DB) error {
-	after := int64(math.MinInt64)
-	for {
-		var rows []*fileRow
-		if err := tx.WithContext(ctx).Where("id > ?", after).Order("id").Limit(batchSize).Find(&rows).Error; err != nil {
-			return err
-		}
-		if len(rows) == 0 {
-			return nil
-		}
-		files := fileViews(rows)
-		// Row insertion already validated each name as one path component.
-		for _, file := range files {
-			parentID := file.ParentID
-			for depth := 0; parentID != 0; depth++ {
-				if parentID == file.ID || depth >= 256 {
-					return fmt.Errorf("imported File tree contains a cycle or excessive depth")
-				}
-				var parent fileRow
-				if err := tx.First(&parent, parentID).Error; err != nil {
-					return err
-				}
-				if parent.Kind != entity.FileKind_FILE_KIND_DIRECTORY {
-					return fmt.Errorf("File parent is not a directory")
-				}
-				parentID = parent.ParentID
-			}
-		}
-		after = files[len(files)-1].ID
+	var files, reached int64
+	if err := tx.WithContext(ctx).Model(ModelFile).Count(&files).Error; err != nil {
+		return err
 	}
+	if err := tx.WithContext(ctx).Raw(`WITH RECURSIVE tree(id, kind, ancestors) AS (
+	SELECT id, kind, 0 FROM files WHERE parent_id = 0
+	UNION ALL SELECT files.id, files.kind, tree.ancestors + 1 FROM files JOIN tree ON files.parent_id = tree.id
+		WHERE tree.kind = ? AND tree.ancestors < ?
+) SELECT COUNT(*) FROM tree`, entity.FileKind_FILE_KIND_DIRECTORY, maxFilePathDepth).Scan(&reached).Error; err != nil {
+		return fmt.Errorf("read imported File tree failed, %w", err)
+	}
+	if reached != files {
+		return fmt.Errorf("imported File tree has a parent that is missing or not a directory, a cycle or excessive depth (%d Files)", files-reached)
+	}
+	return nil
 }

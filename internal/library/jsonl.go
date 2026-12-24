@@ -242,6 +242,7 @@ func (l *Library) importJSONL(ctx context.Context, input io.Reader, dryRun bool)
 		if err := clearImportedEntities(tx, included); err != nil {
 			return err
 		}
+		batch := importBatch{first: 2}
 		for number := 2; scanner.Scan(); number++ {
 			var record jsonlInputRecord
 			if err := validateImportJSONText(scanner.Bytes()); err != nil {
@@ -252,6 +253,9 @@ func (l *Library) importJSONL(ctx context.Context, input io.Reader, dryRun bool)
 			}
 			if record.Type == recordTypeEnd {
 				if err := validateJSONLEnd(scanner, number); err != nil {
+					return err
+				}
+				if err := batch.insert(tx, number); err != nil {
 					return err
 				}
 				if err := resource.ContinueSequences(tx, sequencedTables...); err != nil {
@@ -284,8 +288,14 @@ func (l *Library) importJSONL(ctx context.Context, input io.Reader, dryRun bool)
 			if _, ok := included[record.Type]; !ok {
 				return fmt.Errorf("undeclared Library record type %q", record.Type)
 			}
-			if err := importCatalogRecord(ctx, tx, &record); err != nil {
+			if err := batch.add(tx, &record); err != nil {
 				return fmt.Errorf("import record %d: %w", number, err)
+			}
+			batch.bytes += len(scanner.Bytes())
+			if number+1-batch.first == importBatchSize || batch.bytes >= importBatchBytes {
+				if err := batch.insert(tx, number+1); err != nil {
+					return err
+				}
 			}
 		}
 		if err := scanner.Err(); err != nil {
@@ -330,7 +340,52 @@ func validateImportJSONText(data []byte) error {
 	return nil
 }
 
-func importCatalogRecord(ctx context.Context, tx *gorm.DB, record *jsonlInputRecord) error {
+// An import inserts the rows of at most importBatchSize records together, and fewer once their text reaches importBatchBytes.
+const (
+	importBatchSize  = 500
+	importBatchBytes = 16 * maxJSONLRecordSize
+)
+
+// importBatch holds the rows of the records since first that an import has decoded and not inserted yet. A backup lists
+// the records of one type after each other, so a batch is one statement or two. References are checked once all records
+// are in, so the order of the types does not matter.
+type importBatch struct {
+	first     int
+	bytes     int
+	files     []*fileRow
+	tags      []*FileTag
+	positions []*Position
+	versions  []*FileVersion
+	archives  []*FileVersionArchive
+	originals []*FileLocation
+	tracking  []*FileTrackingKey
+	shards    []*ParityShard
+}
+
+// insert writes the rows of the records before next, which begins another batch.
+func (b *importBatch) insert(tx *gorm.DB, next int) error {
+	// Imported zero timestamps remain zero without disabling name-validation hooks.
+	zero := tx.Session(&gorm.Session{NowFunc: func() time.Time { return time.Unix(0, 0) }})
+	for _, insert := range []func() error{
+		func() error { return insertJSONLRows(zero, recordTypeFile, b.files) },
+		func() error { return insertJSONLRows(tx, "File Tag", b.tags) },
+		func() error { return insertJSONLRows(tx, recordTypePosition, b.positions) },
+		func() error { return insertJSONLRows(tx, recordTypeFileVersion, b.versions) },
+		func() error { return insertJSONLRows(tx, recordTypeFileVersionArchive, b.archives) },
+		func() error { return insertJSONLRows(tx, recordTypeFileLocation, b.originals) },
+		func() error { return insertJSONLRows(tx, recordTypeTracking, b.tracking) },
+		func() error { return insertJSONLRows(tx, recordTypeParityShard, b.shards) },
+	} {
+		if err := insert(); err != nil {
+			return fmt.Errorf("import records %d to %d: %w", b.first, next-1, err)
+		}
+	}
+	*b = importBatch{first: next}
+	return nil
+}
+
+// add decodes and checks one record. The few that own a configuration are inserted at once.
+func (b *importBatch) add(tx *gorm.DB, record *jsonlInputRecord) error {
 	// Resolve the declared record type; identity-owning records apply their local import rules.
 	var value any
 	var required []string
@@ -343,7 +398,7 @@ func importCatalogRecord(ctx context.Context, tx *gorm.DB, record *jsonlInputRec
 		if (file.ID <= 0 && file.ID != TrashFileID) || (file.Kind != entity.FileKind_FILE_KIND_REGULAR && file.Kind != entity.FileKind_FILE_KIND_DIRECTORY) {
 			return fmt.Errorf("invalid imported File identity")
 		}
-		return insertJSONLFile(ctx, tx, file)
+		return b.addFile(file)
 	case recordTypeMedia:
 		media := new(Media)
 		if err := decodeCatalogJSON(record.Data, media, "created_at_ns"); err != nil {
@@ -430,16 +485,22 @@ func importCatalogRecord(ctx context.Context, tx *gorm.DB, record *jsonlInputRec
 		if row.HealthDetail != nil {
 			row.HealthDetail.JobId = 0
 		}
+		b.positions = append(b.positions, row)
 	case *FileLocation:
 		row.ParentID, row.Name = awaitPlace(row.FileID, row.Path)
+		b.originals = append(b.originals, row)
 	case *FileVersion:
 		if row.ID <= 0 {
 			return fmt.Errorf("FileVersion ID is required")
 		}
+		b.versions = append(b.versions, row)
+	case *FileVersionArchive:
+		b.archives = append(b.archives, row)
 	case *FileTrackingKey:
 		if row.Kind != TrackingNative {
 			return fmt.Errorf("unsupported tracking evidence %q", row.Kind)
 		}
+		b.tracking = append(b.tracking, row)
 	case *ParityShard:
 		if row.ID <= 0 {
 			return fmt.Errorf("parity shard ID is required")
@@ -450,10 +511,37 @@ func importCatalogRecord(ctx context.Context, tx *gorm.DB, record *jsonlInputRec
 		if row.HealthDetail != nil {
 			row.HealthDetail.JobId = 0
 		}
+		b.shards = append(b.shards, row)
+	}
+	// The row's own check runs here as well, so that its error names this record.
+	if row, ok := value.(interface{ BeforeSave(*gorm.DB) error }); ok {
+		return row.BeforeSave(tx)
+	}
+	return nil
+}
+
+func (b *importBatch) addFile(file *File) error {
+	// Validate the annotation group before insertion.
+	if err := validateFileNote(file.Note); err != nil {
+		return fmt.Errorf("validate imported File %d note failed, %w", file.ID, err)
+	}
+	tags, err := normalizeTags(file.Tags)
+	if err != nil {
+		return fmt.Errorf("validate imported File %d Tags failed, %w", file.ID, err)
 	}
 
-	// Reference validation runs after all records, within the same import transaction.
-	return tx.Create(value).Error
+	if file.ID == TrashFileID {
+		file.Name = TrashName
+	}
+	row := fileRowFromFile(file)
+	if err := row.checkRowName(); err != nil {
+		return err
+	}
+	b.files = append(b.files, row)
+	for _, tag := range tags {
+		b.tags = append(b.tags, &FileTag{FileID: file.ID, Tag: tag})
+	}
+	return nil
 }
 
 func validateImportedPositionStorage(ctx context.Context, tx *gorm.DB) error {
@@ -759,35 +847,8 @@ func insertJSONLRows[T any](tx *gorm.DB, recordType string, rows []*T) error {
 	if len(rows) == 0 {
 		return nil
 	}
-	if result := tx.CreateInBatches(rows, batchSize); result.Error != nil {
+	if result := tx.CreateInBatches(rows, importBatchSize); result.Error != nil {
 		return fmt.Errorf("insert library %s records failed, %w", recordType, result.Error)
 	}
 	return nil
-}
-
-func insertJSONLFile(ctx context.Context, tx *gorm.DB, file *File) error {
-	// Validate the annotation group before insertion.
-	if err := validateFileNote(file.Note); err != nil {
-		return fmt.Errorf("validate imported File %d note failed, %w", file.ID, err)
-	}
-	tags, err := normalizeTags(file.Tags)
-	if err != nil {
-		return fmt.Errorf("validate imported File %d Tags failed, %w", file.ID, err)
-	}
-
-	if file.ID == TrashFileID {
-		file.Name = TrashName
-	}
-
-	// Insert the File identity before its dependent Tag relations.
-	// Imported zero timestamps remain zero without disabling name-validation hooks.
-	insert := tx.Session(&gorm.Session{NowFunc: func() time.Time { return time.Unix(0, 0) }})
-	if err := insertJSONLRows(insert, recordTypeFile, []*fileRow{fileRowFromFile(file)}); err != nil {
-		return err
-	}
-	rows := make([]*FileTag, 0, len(tags))
-	for _, tag := range tags {
-		rows = append(rows, &FileTag{FileID: file.ID, Tag: tag})
-	}
-	return insertJSONLRows(tx.WithContext(ctx), "File Tag", rows)
 }
