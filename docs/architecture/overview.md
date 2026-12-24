@@ -10,7 +10,7 @@ one original, saved FileVersions, and signature-linked independent Tape/Volume c
 | Module | Responsibility | Interface |
 | --- | --- | --- |
 | Library | Files, annotations, versions, Media/Positions and health, Locations, originals and tracking | Metadata transactions; no physical copy orchestration |
-| Settings | Typed Library, Preview, Job and Device settings | Complete independently stored groups; not part of Library metadata backup |
+| Settings | Typed [settings groups](settings.md#groups-and-storage) | Complete independently stored groups; not part of Library metadata backup |
 | Executor | Job catalog projections, runner lifetime, cancellation, Job locking, accessible paths and each attempt's device leases, which the device layer's queue grants | One execution owner per Job and attempt-scoped Media leases |
 | Job runner | Typed specification, durable manifest, live phase and progress | Archive, Restore and Scan own their operation-specific execution |
 | Media Backend/Session | Physical preparation, safe paths, capabilities and finalization: the format layer between the device layer and the Job flow | One Backend per Media kind and Tape format, picked once, opening short-lived read/write sessions |

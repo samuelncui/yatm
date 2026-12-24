@@ -8,7 +8,7 @@ Durable stores and recovery.
 | --- | --- | --- |
 | Executor catalog | `jobs` | Job identity, kind, timestamps and revisions |
 | Library catalog | `catalog_metadata`, `files`, `file_tags`, `file_versions`, `file_version_archives`, `media`, `media_series`, `parity_shards`, `positions`, `locations`, `file_locations`, `file_tracking_keys` | Format identity, organization, saved content/dates, Media series and their parity shards, copy health, originals and tracking |
-| Settings store | `settings` | Independently stored Library, Preview, Job, Device and Compression settings groups, one `key`/`value` row each |
+| Settings store | `settings` | Independently stored [settings groups](settings.md#groups-and-storage), one `key`/`value` row each |
 | Archive Job database | `job`, `config`, `items` | Specification, frozen inputs, copy results and submission checkpoints |
 | Restore Job database | `job`, `config`, `files`, `media`, `copies` | One selected version/output per File row, with the sources of its [rebuild](restore.md#series-fallback) and those its intermediate result holds; the Media the Job may read; separate Media candidates with frozen placements |
 | Scan Job database | `job`, `config`, `entries` | Specification, the medium a Media Scan identified, and the `entries` manifest ([Scan](scan.md#job-database)) |

@@ -2,9 +2,9 @@
 
 # YATM aka Yet Another Tape Manager
 
-YATM is an open-source archive manager for LTFS tapes and hard-disk Volumes. It separates logical Library organization from physical archive copies, keeping ordinary files recoverable without a YATM-specific storage format.
+YATM is an open-source archive manager for LTFS tapes and hard-disk Volumes. It separates logical Library organization from physical archive copies, keeping archived files recoverable without a YATM-specific storage format.
 
-**The v1 Alpha line is intended for evaluation.** Alpha releases do not guarantee compatibility with each other, forward or backward: a newer one may be unable to open the Library, Jobs or settings an earlier one stored, or to read its tar Tapes, and nothing converts them. Files on LTFS, Disc and hard-disk Volumes stay ordinary files. Compatibility between releases is guaranteed from the first v1 Beta. The Alpha line includes live Location file management, persistent saved versions and a unified Scan workflow. See [GitHub Releases](https://github.com/samuelncui/yatm/releases) for available versions, changes and limits. [v0.1.x remains the stable release](https://github.com/samuelncui/yatm/releases/latest).
+**The v1 Alpha line is intended for evaluation.** Alpha releases do not guarantee compatibility with each other, forward or backward: a newer one may be unable to open the Library, Jobs or settings an earlier one stored, or to read its tar Tapes, and nothing converts them. Files on LTFS, Disc and hard-disk Volumes stay ordinary files, except compressed copies (`name.yatm.zst` or `name.yatm.lz4`) and the files of a [Media series](docs/operations/jobs.md#media-series) member, which are packed into tar objects under `.yatm/`. Compatibility between releases is guaranteed from the first v1 Beta. The Alpha line includes live Location file management, persistent saved versions and a unified Scan workflow. See [GitHub Releases](https://github.com/samuelncui/yatm/releases) for available versions, changes and limits. [v0.1.x remains the stable release](https://github.com/samuelncui/yatm/releases/latest).
 
 ## Features
 

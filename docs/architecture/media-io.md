@@ -44,7 +44,7 @@ A write opens in this order in each Backend:
 | Backend | Order in `OpenWrite` |
 | --- | --- |
 | LTFS | acquire the drive, look up the record of the barcode and check FORMAT or APPEND eligibility, FORMAT checks the drive's LTFS density, `scripts.tape.info`, identity check, key, Encrypt, format (FORMAT), mount |
-| tar | acquire the drive, look up the record and check eligibility (immutable profile and key for APPEND), `scripts.tape.info`, Device settings, identity check, raw load, FORMAT initializes the partition, Encrypt, label or tail check |
+| tar | acquire the drive, look up the record and check eligibility (immutable profile and key for APPEND), `scripts.tape.info`, Device settings, identity check, raw load, FORMAT initializes the partition, Encrypt, APPEND checks the first record of Tape file 0 and the end of data |
 | Volume | acquire the disk, `scripts.volume.info`, identity guard and record lookup (APPEND), identity lease, leftover-mount recovery, FORMAT safety checks and format, mount |
 | Disc | acquire the device, `scripts.disc.info`, blank and capacity checks, staging; the burn happens in Finalize |
 

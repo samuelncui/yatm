@@ -20,7 +20,7 @@ type settingsLibraryCommand struct {
 
 type settingsGeneralCommand struct {
 	runtime       *runtime
-	ConfirmRemove *string `long:"confirm-remove" choice:"true" choice:"false" description:"Require browser confirmation before moving entries into Trash; CLI still requires explicit confirmation"`
+	ConfirmRemove *string `long:"confirm-remove" choice:"true" choice:"false" description:"Require browser confirmation before moving entries into Trash; the CLI never asks"`
 }
 
 type settingsCompressionCommand struct {
@@ -208,6 +208,7 @@ func (c *settingsPreviewCommand) Execute(_ []string) error {
 }
 
 func (c *settingsJobCommand) Execute(_ []string) error {
+	// Read the effective group before applying the optional execution limits.
 	changing := c.ExecutionJSON != ""
 	ctx, cancel := c.runtime.context()
 	defer cancel()

@@ -71,7 +71,8 @@ The IDL check rejects older instant-unit suffixes and unsigned or narrower `_ns`
 ## Path limits
 
 Every surface accepts relative paths of at most 4096 bytes, names of at most 255 bytes and
-Location roots of at most 4096 bytes, on every Catalog dialect. The [shared path
+Location roots of at most 4096 bytes, on every Catalog dialect; a
+[Location's name](library.md#registered-originals) has a shorter limit. The [shared path
 validators](../../entity/job.go) reject a longer path with an error naming it at every entry:
 Location registration, Scan, Archive, Restore, Position import, file operations and the v0.1.x
 import. A Scan entry with a longer path fails the Scan as an invalid name does. No index of the
