@@ -40,6 +40,8 @@ type objectWriter interface {
 	// object. It returns the bytes from the object's start the Media accepted and what stopped the object,
 	// if anything. With an error nothing of the object is confirmed.
 	Finish(ctx context.Context, complete, keep bool) (accepted uint64, stop, err error)
+	// Place returns where the object lies on its Media.
+	Place() *entity.SeriesPlace
 	// Position returns the storage position of a member that starts offset bytes into the object.
 	Position(offset uint64) *entity.StoragePosition
 	// Offset is the inverse of Position and refuses a position outside the object.
@@ -72,10 +74,8 @@ type tapeObject struct {
 
 // newTapeObject takes a prepared, exclusively owned Tape file whose end blocks occupy at most endBytes.
 func newTapeObject(device tarRecordDevice, options TarSessionOptions, endBytes uint64) (*tapeObject, error) {
-	// The closing reserve holds the end blocks and the frame that fills the last record, which may run
-	// through one more full record.
 	recordBytes := options.Mode.MaximumBytes
-	capacity, err := newTarCapacityBudget(options.Capacity, endBytes+uint64(recordBytes)+compression.MinPaddingBytes-1)
+	capacity, err := newTarCapacityBudget(options.Capacity, tapeClosure(recordBytes, endBytes))
 	if err != nil {
 		return nil, err
 	}
@@ -86,6 +86,25 @@ func newTapeObject(device tarRecordDevice, options TarSessionOptions, endBytes u
 	}
 	capacity.start()
 	return o, nil
+}
+
+// tapeClosure returns the most bytes the end of a Tape file occupies: the end blocks and the frame that
+// fills the last record, which may run through one more full record.
+func tapeClosure(recordBytes int, endBytes uint64) uint64 {
+	return endBytes + uint64(recordBytes) + compression.MinPaddingBytes - 1
+}
+
+// next returns the object of the following Tape file, once Finish has ended this one with everything
+// accepted. Both share one capacity budget.
+func (o *tapeObject) next(endBytes uint64) *tapeObject {
+	o.capacity.next(tapeClosure(o.mode.MaximumBytes, endBytes))
+	o.capacity.start()
+	return &tapeObject{device: o.device, navigator: o.navigator, mode: o.mode, logger: o.logger, capacity: o.capacity,
+		file: o.file + 1, start: o.accepted, accepted: o.accepted}
+}
+
+func (o *tapeObject) Place() *entity.SeriesPlace {
+	return &entity.SeriesPlace{Place: &entity.SeriesPlace_TapeFile{TapeFile: o.file}, OffsetBytes: o.start}
 }
 
 func (o *tapeObject) Position(offset uint64) *entity.StoragePosition {

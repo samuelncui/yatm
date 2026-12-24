@@ -83,15 +83,19 @@ func (d *discBackend) OpenRead(
 	if err != nil {
 		return nil, err
 	}
+	files, capabilities, err := openMountedFiles(ctx, mountPoint, media, capabilities)
+	if err != nil {
+		return nil, errors.Join(err, handle.Unmount(context.WithoutCancel(ctx), mountPoint))
+	}
 	return &discReadSession{
-		sessionInfo: sessionInfo{Descriptor: media.WithCapacity(identified.Capacity()), Caps: capabilities}, MountedFiles: MountedFiles{Root: mountPoint},
+		sessionInfo: sessionInfo{Descriptor: media.WithCapacity(identified.Capacity()), Caps: capabilities}, MountedFiles: files,
 		disc: handle,
 	}, nil
 }
 
 // Finalize unmounts the disc. The attempt identified it once, so it asks the drive nothing more.
 func (s *discReadSession) Finalize(ctx context.Context, _ error) (FinalInventory, error) {
-	return nil, s.disc.Unmount(ctx, s.Root)
+	return nil, errors.Join(s.closeObjects(), s.disc.Unmount(ctx, s.Root))
 }
 
 var _ WriteSession = (*discWriteSession)(nil)
@@ -131,6 +135,10 @@ type discWriteSession struct {
 func (d *discBackend) OpenWrite(
 	ctx context.Context, a *Attempt, target *entity.ArchiveMediaTarget,
 ) (_ WriteSession, returnErr error) {
+	if err := a.checkSeries(ctx, true, nil); err != nil {
+		return nil, err
+	}
+
 	// Hold the drive, then identify its disc under the lease.
 	devicePath := target.GetDevice()
 	if err := a.AcquireDevice(ctx, func(ctx context.Context, onWait func()) error {
@@ -187,7 +195,7 @@ func (d *discBackend) OpenWrite(
 	if err := os.Mkdir(files, 0o700); err != nil {
 		return nil, fmt.Errorf("create Disc staging files directory failed, %w", err)
 	}
-	if a.Compression.enabled() {
+	if a.Series == nil && a.Compression.enabled() {
 		if err := probeDirectoryXattr(files); err != nil {
 			return nil, fmt.Errorf(
 				"compressed Disc copies need user extended attributes on the work directory %q, which does not support them, %w",
@@ -197,13 +205,67 @@ func (d *discBackend) OpenWrite(
 	}
 
 	media.CapacityBytes = identified.CapacityBytes
-	return &discWriteSession{
-		FileWriter: FileWriter{sessionInfo: sessionInfo{Descriptor: media, Caps: capabilities}, Compression: a.Compression},
+	session := &discWriteSession{
+		FileWriter: FileWriter{sessionInfo: sessionInfo{Descriptor: media, Caps: capabilities}, Compression: a.Compression, Namer: PathNamer{Reserved: entity.SeriesDirectory}},
 		logger:     a.Logger, device: devicePath, disc: handle,
 		readBack: target.GetReadBack(), staging: staging, files: files,
 		discAvailable: identified.CapacityBytes - discFixedOverhead, stagingAvailable: available,
 		directories: map[string]struct{}{}, copies: map[string]string{},
-	}, nil
+	}
+	if a.Series != nil {
+		return session.openSeriesWrite(ctx, a)
+	}
+	return session, nil
+}
+
+// openSeriesWrite prepares a member write that stages its objects and burns them in Finalize, where a
+// new member is recorded after the burn, with read-back only once the burned parity area was read back.
+func (s *discWriteSession) openSeriesWrite(ctx context.Context, a *Attempt) (WriteSession, error) {
+	// The objects and their directories take whole blocks on the disc, and each object a record per extent.
+	const directories = 3
+	objects := int64(len(a.Series.Parity)) + 2
+	overhead := directories*3*discBlock + objects*2*discBlock + (s.discAvailable/discExtentLimit)*discBlock
+	files, err := newSeriesFiles(s.files, false, min(s.discAvailable-overhead, s.stagingAvailable), nil)
+	if err != nil {
+		return nil, err
+	}
+	media := s.Descriptor
+	session, places, err := openFileSeries(ctx, a, media, files, false, nil, func(context.Context) error { return nil })
+	if err != nil {
+		return nil, err
+	}
+	session.settle = func(ctx context.Context, cause error, result *WriteResult, accepted uint64) (uint64, error) {
+		// Only the objects that ended are burned; a data object without a file is gone from the staging.
+		for _, object := range files.parity {
+			s.accept(object.path, filepath.Join(s.files, object.path))
+		}
+		if accepted > 0 {
+			path := session.object.Place().GetPath()
+			s.accept(path, filepath.Join(s.files, path))
+		}
+		planned := media.Identity
+		burned, err := s.finish(ctx, cause, func(ctx context.Context, written ReadSession) (err error) {
+			// The Media header and the record must name the same Disc.
+			if s.Descriptor.Identity != planned {
+				return fmt.Errorf("the burned Disc reports identity %q, not %q as its Media header says", s.Descriptor.Identity, planned)
+			}
+			if written != nil {
+				for _, place := range places {
+					if _, err := CheckParityShard(ctx, written, place, nil); err != nil {
+						return fmt.Errorf("read back parity object %q failed, %w", place.GetPath(), err)
+					}
+				}
+			}
+			s.Descriptor, err = a.register(ctx, s.Descriptor, places)
+			return err
+		})
+		if err != nil {
+			return 0, err
+		}
+		result.Media, result.ReadBack = burned.Media, burned.ReadBack
+		return accepted, nil
+	}
+	return session, nil
 }
 
 func (s *discWriteSession) Target(relative string, size int64) (TargetRef, error) {
@@ -288,7 +350,13 @@ func stagingDataCost(size int64) int64 { return roundUp(size, 4096) + 4096 }
 // refused, a failed burn or a burned disc that reports no identity leaves every copy pending and
 // creates no Disc. The burned disc is identified once, and the Disc takes the identity, label and
 // format it reports.
-func (s *discWriteSession) Finalize(ctx context.Context, copyErr error) (_ *WriteResult, returnErr error) {
+func (s *discWriteSession) Finalize(ctx context.Context, copyErr error) (*WriteResult, error) {
+	return s.finish(ctx, copyErr, nil)
+}
+
+// finish burns the accepted copies. confirm, when set, runs on the burned and identified Disc before
+// anything else can count as written: with read-back on the mounted Disc, else with nil.
+func (s *discWriteSession) finish(ctx context.Context, copyErr error, confirm func(context.Context, ReadSession) error) (*WriteResult, error) {
 	defer func() {
 		if err := s.staging.Close(); err != nil {
 			s.logger.WithContext(ctx).WithError(err).Warnf("remove Disc staging directory failed, path=%q", s.staging.Directory)
@@ -324,7 +392,10 @@ func (s *discWriteSession) Finalize(ctx context.Context, copyErr error) (_ *Writ
 	// Without read-back the drive is released as a read Session's Finalize does; with read-back,
 	// the read-back does it when it ends.
 	if !s.readBack {
-		if err := s.disc.Release(ctx); err != nil {
+		if confirm != nil {
+			err = confirm(ctx, nil)
+		}
+		if err := errors.Join(err, s.disc.Release(ctx)); err != nil {
 			return nil, errors.Join(ErrFinalizeUnusable, err)
 		}
 		return &WriteResult{Media: s.Descriptor}, nil
@@ -336,7 +407,14 @@ func (s *discWriteSession) Finalize(ctx context.Context, copyErr error) (_ *Writ
 		return nil, errors.Join(ErrFinalizeUnusable, err)
 	}
 	readBack := &discReadSession{
-		sessionInfo: s.sessionInfo, MountedFiles: MountedFiles{Root: mountPoint}, disc: s.disc,
+		sessionInfo: s.sessionInfo, MountedFiles: MountedFiles{Root: mountPoint, lane: new(objectLane)}, disc: s.disc,
+	}
+	if confirm != nil {
+		readBack.Caps = seriesCapabilities()
+		if err := confirm(ctx, readBack); err != nil {
+			return nil, errors.Join(ErrFinalizeUnusable, err, readBack.closeObjects(), s.disc.Unmount(context.WithoutCancel(ctx), mountPoint))
+		}
+		readBack.Descriptor = s.Descriptor
 	}
 	return &WriteResult{Media: s.Descriptor, ReadBack: readBack}, nil
 }

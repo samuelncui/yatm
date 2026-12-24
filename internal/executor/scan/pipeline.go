@@ -434,7 +434,8 @@ func skippedPath(file *mediapkg.InventoryEntry) string {
 // chooseMediaRead is a Media Scan's step between observing an entry and reading its content, and
 // it reads no Library record. Content that the listing read is recorded here, which leaves the content
 // read nothing of that file. Media without a signature cache are read completely; on Media with one, a
-// valid cache entry is reused unless the user asked to read everything. KNOWN_ONLY reads no content.
+// valid cache entry is reused unless the user asked to read everything. KNOWN_ONLY reads no content, also
+// where the copies of a Volume carry no entry, as a Media series member's.
 func chooseMediaRead(config *Config, session mediapkg.ReadSession) func(row *Entry, file *mediapkg.InventoryEntry) error {
 	policy := config.Spec.SignaturePolicy
 	cache := session.Capabilities().SignatureCache

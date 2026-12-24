@@ -45,6 +45,7 @@ func (noTapeProvider) Open(tape.Identity) (tape.Transport, error) { return nil, 
 
 // ltfsFixture is one configured Tape drive served with a test's scripts, and the leases of one attempt.
 type ltfsFixture struct {
+	queue  *device.Queue
 	tapes  *device.Tapes
 	leases *device.Leases
 	device string
@@ -55,7 +56,7 @@ func newLTFSFixture(t *testing.T, scripts device.TapeScripts) *ltfsFixture {
 	t.Helper()
 	const drive = "/dev/nst0"
 	queue := device.NewQueue()
-	f := &ltfsFixture{device: drive, work: t.TempDir()}
+	f := &ltfsFixture{queue: queue, device: drive, work: t.TempDir()}
 	f.tapes = device.NewTapes(queue, []string{drive}, scripts, f.work)
 	f.tapes.UseProvider(noTapeProvider{})
 	f.leases = queue.NewLeases()

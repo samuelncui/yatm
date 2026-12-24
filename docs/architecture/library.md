@@ -90,6 +90,16 @@ member meanwhile found makes none of them healthy again. When the request select
 lost ones included, the Library deletes the series'
 parity shards and its members like other Media; the series record stays until it is deleted.
 
+### Copies on Series Members
+
+A copy on a Media series member lies in a tar object, so its Position has a tar locator on every Media
+kind. On a Media with files `object_path` names the data object, `.yatm/data/<write>.tar.zst` or
+`.tar.lz4`, instead of a Tape file, the offset counts from the object's first byte, and the order key is
+the write number and the offset. The Library takes such a locator on every Volume, Disc and LTFS Tape,
+because a member that a Media Scan finds without a record is recorded outside a series, and refuses it on
+a tar Tape. Nothing inside an object changes in place, so the
+[capabilities](media-io.md#session-boundary) of a member keep its copies out of pending differences.
+
 ## Registered Originals
 
 [Location](../../internal/library/location.go) stores name, Executor/canonical root, preferred Restore destination flag, one configuration for Ignore text and mmap content reads, revision and nanosecond observation/configuration times. Values queried separately, including Restore preference, remain columns. Mmap defaults off. Every Location supports live originals; preference is not write authorization. A Location's entries have exactly one shape per layer: the recorded association is one [FileLocation](../../internal/library/file_location.go), a listed entry is one [entity.LocationEntry](../../entity/location.proto), and what a read observed is one [library.ObservedEntry](../../internal/library/observed_entry.go) - the manifest a Scan publishes and the `before` facts its result compares with, never a stored entity. Readers return the association itself and read retained evidence separately. A Location name is nonblank and at most 200 bytes. Duplicate roots on an Executor conflict: registering a Location, changing its root and importing one check that no other Location of the Executor has the root path, one check and write at a time, since no index holds it. Registration is immediately browsable and usable, including after an import. Name changes do not reorganize Files. [The upgrade guide](../operations/migration.md#what-changes) owns explicit installer conversion.

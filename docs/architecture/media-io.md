@@ -27,7 +27,8 @@ valid tar profile. The request check trims the target's device, identity and nam
 (and for a read the Media the Job resolved) and an
 [`Attempt`](../../internal/media/backends.go) of the values it froze at admission: the Job, its leases,
 logger and wait callback, the work directory, the write's Compression, the lookups of a Library record
-by identity and of a recorded path, and, for a Tape, the resolver of the scripts' `WORK_DIR`, the Device
+by identity and of a recorded path, the facts of a
+[Media series member's write](media-series.md#writing-the-objects), and, for a Tape, the resolver of the scripts' `WORK_DIR`, the Device
 settings of the drive frozen at admission and the hook that publishes a prepared read. A Backend never
 receives a Job database or the Settings and never reads or writes the Library other than through those
 lookups. LTFS and tar compose [one Tape helper](../../internal/media/tape_backend.go) for what they
@@ -56,7 +57,8 @@ Media that has nothing to offer returns the natural value: a read Session with n
 provider, an empty order key and no captured Index, and a write Session that reserves no capacity returns no open
 reservation. A read Session reports the capacity of its medium in its descriptor, which a Media Scan records. Only
 LTFS captures an Index (returned by its read Session's Finalize, once the Tape is unmounted) and orders a copy by
-the start the mounted LTFS reports.
+the start the mounted LTFS reports. Every read Session can also open the stored bytes of a
+[Media series member's objects](media-series.md#reading-the-objects).
 
 The three flows copy the same way for every kind. They take the engine's options from the Session's
 capabilities and feed it [through one loop](../../internal/media/copy_pages.go), which drains what the engine
@@ -64,7 +66,7 @@ accepted. The Media layer tells [which error is the Media's, the file's or the t
 and [when a run of failures stops a read](../../internal/media/read_failures.go); [Jobs](jobs.md#read-failures) own the rule.
 
 LTFS, Volume and Disc Sessions share [one helper](../../internal/media/files.go) for the files of a mounted
-filesystem: reading and listing them, validating, naming and encoding the files of a write, and the
+filesystem: reading and listing them, the [directory `.yatm`](media-series.md#member-layout) at the root excepted, validating, naming and encoding the files of a write, and the
 free-space allowance and extended-attribute probe of a writable filesystem. Device work (scripts, leases,
 mounting) stays with each Session.
 
@@ -100,7 +102,7 @@ Read Finalize also receives the caller's read/stop error. Each Tape format's rel
 `Media` is a zero-I/O boundary descriptor on a prepared Session, not a Library persistence row.
 Read resolution receives the frozen Media path and available storage facts. A source or target
 reference contains exactly one native path or transfer content endpoint; constructing it performs no
-content I/O. LTFS and Volume retain native paths. Endpoint identifiers come from the caller's Media
+content I/O. LTFS and Volume retain native paths outside a [Media series](media-series.md). Endpoint identifiers come from the caller's Media
 path and are never treated as filesystem paths. Write target resolution receives the Archive row's
 frozen path and size, so Volume capacity planning does not query that row. Finalize receives the
 error that stopped the stream, with a file's no-space outcome but never a file's own failure, and returns a `WriteResult`: the selected Media descriptor and,
@@ -125,6 +127,7 @@ Capabilities derive in one place, `CapabilitiesForProfile`, from immutable [Medi
 | HM-SMR (the Volume profile's `sequential_write`) | Concurrent random | Sequential | Yes | Yes |
 | Tape | Sequential | Sequential | No | No |
 | Disc | Random, one device thread | Sequential, one burn per Disc | No | No |
+| [Media series member](media-series.md) of any kind | Sequential | Sequential | No | No |
 
 With concurrent random access the transfer engine reads or writes up to eight files at once, random access uses a single device thread, and sequential access uses one lane in request order. Read access determines storage-order requirements. [Device leases](devices.md#device-leases) reserve a Tape, Disc or Hard disk exclusively. Archive's Backend acquires its drive, Disc device or Hard disk before it looks the Media record up under the lease (a Tape APPEND also looks it up once before, to pick its Backend, holding nothing), and a Session relies on the lease the attempt already holds rather than taking it; only raw tar Tape access checks it and refuses without it (a Volume Session still takes the lease of the filesystem identity it reports).
 
@@ -300,9 +303,12 @@ divides it:
 | Buffer | Size | Holds |
 | --- | --- | --- |
 | Transfer run | All of it; a quarter, at least two disk turns, beside the next ones | Content between the sources and the targets of the run |
-| Session of a tar Tape | The rest | What the codec packed for the Tape file, or records read ahead |
+| Session of a tar Tape or a Media series member | The rest | What the codec packed for the Tape file or object, the [parity area](media-series.md#writing-the-objects) included, or records read ahead |
 
 At the default size a Tape of 140 MB/s goes on for more than 5 seconds without its source.
+
+A parity area is written before the run reads any file. Each parity shard then takes two disk turns of the
+run's share: one is read from the scratch disk while the other is hashed and packed.
 
 The Session's buffer is the only one between the codec and the Media, and holds whole records on a Tape. A
 content byte is copied once in each direction: from the engine's buffer to its place in this one, or from there

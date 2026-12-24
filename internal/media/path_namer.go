@@ -25,6 +25,8 @@ type PathEntry struct {
 type PathNamer struct {
 	Existing func(path string) (PathEntry, error)
 	Planned  func(path, relative string) (bool, error)
+	// Reserved is a name at the root of the Media that no copy takes, as if a file held it.
+	Reserved string
 
 	mu     sync.Mutex
 	chosen map[string]bool
@@ -80,9 +82,12 @@ func (n *PathNamer) Release(path string) {
 	}
 }
 
-// lookup finds what holds path before the write of relative: a path this write chose, another file
-// of the write named path, or an entry the Media already had.
+// lookup finds what holds path before the write of relative: the reserved name, a path this write chose,
+// another file of the write named path, or an entry the Media already had.
 func (n *PathNamer) lookup(path, relative string) (PathEntry, error) {
+	if path == n.Reserved {
+		return PathEntry{Exists: true}, nil
+	}
 	if directory, found := n.chosen[path]; found {
 		return PathEntry{Exists: true, Directory: directory}, nil
 	}

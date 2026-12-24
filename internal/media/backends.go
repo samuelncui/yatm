@@ -25,6 +25,12 @@ type Attempt struct {
 	Compression *Compression
 	// Buffer is how many bytes a Session that packs files into a Tape, or reads them from one, holds itself.
 	Buffer int64
+	// Series makes the write one of a Media series member; nil writes a Media outside a series.
+	Series *SeriesWrite
+	// Continue returns the Series of an APPEND whose Media turns out to be a Media series member, once the
+	// Backend resolved its record; its error refuses the write before the Media changes. Nil refuses every
+	// APPEND to a member.
+	Continue func(ctx context.Context, media *Descriptor) (*SeriesWrite, error)
 	// Media looks up the Library record of the Backend's kind by identity; it returns nil for none.
 	Media func(ctx context.Context, identity string) (*Descriptor, error)
 	// Recorded returns the lookup of the paths that the Library record of a Media holds.

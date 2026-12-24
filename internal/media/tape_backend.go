@@ -73,7 +73,10 @@ func holdTapeWrite(
 		return nil, nil, err
 	}
 	resolved, err := admit(target, stored)
-	return resolved, stored, err
+	if err != nil {
+		return nil, nil, err
+	}
+	return resolved, stored, a.checkSeries(ctx, resolved.Mode == entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT, stored)
 }
 
 // identifyTapeWrite identifies the cartridge the attempt holds, once, and rejects a different loaded

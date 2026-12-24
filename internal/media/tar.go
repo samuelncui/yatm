@@ -107,8 +107,12 @@ func checkTarPath(name string) error {
 	return nil
 }
 
+// tarStorage is the position of a member on a tar Tape.
 func tarStorage(file, offset uint64) *entity.StoragePosition {
-	metadata := &entity.TarMetadata{TapeFile: file, OffsetBytes: offset}
+	return tarPosition(&entity.TarMetadata{TapeFile: file, OffsetBytes: offset})
+}
+
+func tarPosition(metadata *entity.TarMetadata) *entity.StoragePosition {
 	return &entity.StoragePosition{Order: entity.TarStorageOrder(metadata), Metadata: &entity.StorageMetadata{
 		Backend: &entity.StorageMetadata_Tar{Tar: metadata},
 	}}

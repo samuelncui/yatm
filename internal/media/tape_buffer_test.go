@@ -14,6 +14,7 @@ import (
 	"github.com/samuelncui/yatm/internal/compression"
 	"github.com/samuelncui/yatm/internal/device/tape"
 	"github.com/samuelncui/yatm/internal/transfer"
+	"github.com/samuelncui/yatm/internal/transfer/framedtar"
 	"github.com/stretchr/testify/require"
 )
 
@@ -145,6 +146,81 @@ func TestTapeWriteFillsUpBeforeItGoesOn(t *testing.T) {
 		require.LessOrEqual(t, drive.stops, 2*drive.writes*pacedRecord/pacedBuffer)
 		require.Less(t, drive.stops, drive.writes/20)
 	})
+}
+
+// TestParityAreaKeepsStreaming stops the scratch disk while a parity shard goes to Tape.
+func TestParityAreaKeepsStreaming(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		drive := &pacedTape{tarPositionDevice: &tarPositionDevice{tarTestDevice: &tarTestDevice{}}}
+		object, err := newTapeObject(drive, tarTestOptions(t, false, pacedRecord), 0)
+		require.NoError(t, err)
+		const size = 400 * pacedRecord
+		payload := &pacedReader{Reader: bytes.NewReader(randomTarBytes(size, 1)), stallAt: size / 2, stall: 60 * pacedTime}
+		packer := &objectPacker{options: framedtar.Options{}, writtenAt: time.Unix(1, 0), buffer: newObjectBuffer(pacedBuffer, pacedRecord)}
+		_, err = packer.write(t.Context(), func(string, uint64) (objectWriter, error) { return object, nil }, "",
+			packedFile{name: "payload", size: size, content: payload})
+		require.NoError(t, err)
+		require.Zero(t, drive.stops)
+	})
+}
+
+// TestMemberKeepsStreaming stops the disk of the local data shards while a member's data goes to Tape: the
+// Tape goes on while the buffer lasts, and the disk gets everything the Tape accepted.
+func TestMemberKeepsStreaming(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		stall time.Duration
+		stops int
+	}{
+		{"within the buffer", 40 * pacedTime, 0},
+		{"beyond the buffer", 400 * pacedTime, 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				drive := &pacedTape{tarPositionDevice: &tarPositionDevice{tarTestDevice: &tarTestDevice{}}}
+				options := tarTestOptions(t, false, pacedRecord)
+				object, err := newTapeObject(drive, options, 0)
+				require.NoError(t, err)
+
+				// The disk is twice as fast as the Tape, but stops once.
+				var kept []byte
+				keep := func(p []byte) error {
+					before := len(kept)
+					kept = append(kept, p...)
+					time.Sleep(time.Duration(len(p)) * pacedTime / pacedRecord / 2)
+					if half := 200 * pacedRecord; before < half && len(kept) >= half {
+						time.Sleep(test.stall)
+					}
+					return nil
+				}
+				sink := newObjectSink(t.Context(), newObjectBuffer(pacedBuffer, pacedRecord), object, keeper{keep, 8 * pacedRecord})
+				content := randomTarBytes(400*pacedRecord+5, 1)
+				_, err = sink.Write(content)
+				require.NoError(t, err)
+				require.NoError(t, sink.end(false))
+				require.Equal(t, test.stops, drive.stops)
+				require.Equal(t, 401*pacedRecord, len(kept))
+				require.True(t, bytes.HasPrefix(kept, content))
+			})
+		})
+	}
+}
+
+// pacedReader reads at twice the speed of a pacedTape and stops once.
+type pacedReader struct {
+	io.Reader
+	read, stallAt int
+	stall         time.Duration
+}
+
+func (r *pacedReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p[:min(len(p), pacedRecord)])
+	time.Sleep(time.Duration(n) * pacedTime / pacedRecord / 2)
+	if r.read < r.stallAt && r.read+n >= r.stallAt {
+		time.Sleep(r.stall)
+	}
+	r.read += n
+	return n, err
 }
 
 // tapeWithFiles returns a drive whose Tape file 1 holds files, and where each lies.

@@ -241,6 +241,11 @@ func (r TargetRef) Suffix() string {
 type ReadSession interface {
 	Session
 	Source(ReadRequest) (SourceRef, error)
+	// OpenObject reads the stored bytes of a Media series member's object at place, from the byte at offset
+	// to the object's end, without interpreting them. An object that is not on the Media is fs.ErrNotExist.
+	// On a Tape nothing else may be read until it is closed. ReadSeriesHeader, ReadDataArea and
+	// OpenParityShard read what the objects hold.
+	OpenObject(ctx context.Context, place *entity.SeriesPlace, offset uint64) (io.ReadCloser, error)
 	// WalkInventory enumerates the files the Media lists now, in bounded pages. With content the
 	// listing of packed files, which passes over their content, also reads and hashes it, and reports to
 	// content each number of bytes it read.
@@ -307,7 +312,10 @@ type WriteResult struct {
 	Stop error
 	// ReadBack, when set, is the written Media opened for reading the files back before publication;
 	// the Job owner keeps only files whose content matches and must Finalize it.
-	ReadBack        ReadSession
+	ReadBack ReadSession
+	// DataObject is the data object this write added to a Media series member, with the bytes the Media kept;
+	// nil when no file of it can be published, and for a write outside a series. Record it before its files.
+	DataObject      *entity.SeriesDataObject
 	finalizeStorage func(staged *entity.StoragePosition, stored *int64) (*entity.StoragePosition, error)
 }
 
@@ -363,6 +371,9 @@ func WriteOptions(session WriteSession) []transfer.Option {
 func CapabilitiesForProfile(profile *entity.MediaProfile) (Capabilities, error) {
 	if profile == nil {
 		return Capabilities{}, errors.New("Media profile is nil")
+	}
+	if profile.Series != nil && profile.Kind != nil {
+		return seriesCapabilities(), nil
 	}
 	switch profile.Kind.(type) {
 	case *entity.MediaProfile_Tape:

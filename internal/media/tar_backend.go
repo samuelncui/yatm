@@ -410,9 +410,13 @@ func (b *tarBackend) OpenWrite(ctx context.Context, a *Attempt, target *entity.A
 	}
 
 	// Transfer cleanup ownership only after the real Session is complete.
-	return NewTarWriteSession(start.records, TarSessionOptions{
+	options := TarSessionOptions{
 		Media: start.media, Mode: start.records.Mode, TapeFile: start.file, Offset: start.offset, Compression: a.Compression,
 		Release: opening.release, Logger: a.Logger, Navigator: navigator, Capacity: capacity, Buffer: a.Buffer,
 		Existing: a.RecordedPaths(ctx, start.media),
-	})
+	}
+	if a.Series != nil {
+		return openTapeSeries(ctx, a, start.records, options)
+	}
+	return NewTarWriteSession(start.records, options)
 }

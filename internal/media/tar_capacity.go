@@ -38,10 +38,13 @@ type tarCapacityBudget struct {
 	reservedBytes, returnedBytes uint64
 	// limit is the most the last sample admits as reserved bytes plus the closure: its remaining bytes
 	// plus the returned prefix it already excludes.
-	limit  uint64
-	known  bool
-	cancel context.CancelFunc
-	worker sync.WaitGroup
+	limit uint64
+	known bool
+	// bounded reports that the current object may end at boundary at the latest, counted like limit.
+	bounded  bool
+	boundary uint64
+	cancel   context.CancelFunc
+	worker   sync.WaitGroup
 }
 
 // newTarCapacityBudget admits members beside closure, the most bytes the end of the Tape file occupies.
@@ -57,6 +60,23 @@ func newTarCapacityBudget(options *TarCapacityOptions, closure uint64) (*tarCapa
 		b.publish(options.Initial, 0)
 	}
 	return b, nil
+}
+
+// next begins the accounting of the write's next object, whose end occupies at most closure bytes.
+func (b *tarCapacityBudget) next(closure uint64) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.reservedBytes, b.closure = b.returnedBytes, closure
+}
+
+// bound limits the object that begins now to bytes, its end included.
+func (b *tarCapacityBudget) bound(bytes uint64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.bounded, b.boundary = true, b.returnedBytes+bytes
 }
 
 func (b *tarCapacityBudget) start() {
@@ -106,6 +126,9 @@ func (b *tarCapacityBudget) reserve(bytes uint64) error {
 		return errors.New("tar capacity reservation counter overflow")
 	}
 	total := b.reservedBytes + bytes
+	if b.bounded && total+b.closure > b.boundary {
+		return fmt.Errorf("the data area of the Media series member is full, want=%d bytes, %w", bytes, ErrTargetNoSpace)
+	}
 	if b.known && total+b.closure > b.limit {
 		return &tarCapacityRefusal{wanted: bytes, available: b.available()}
 	}

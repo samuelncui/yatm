@@ -13,7 +13,7 @@ import (
 // Three goroutines go around the ring behind each other. The codec's output goroutine fills it through
 // Write. One writes the object, so that a Tape keeps streaming while what fills the buffer falters; once
 // it runs empty, the buffer fills up before the next write, because a drive that waits for every record
-// stops and repositions each time. With a keeper the third hands it what the Media
+// stops and repositions each time. For a Media series member the third hands keep what the Media
 // accepted, and only then is the space free again. The lane calls every other method.
 type objectSink struct {
 	buffer []byte

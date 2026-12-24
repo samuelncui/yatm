@@ -41,7 +41,7 @@ func (e *DamageError) Unwrap() error { return e.Err }
 // returned io.EOF or Trailer has succeeded. A failure is sticky.
 type MemberReader struct {
 	stream  *frameStream
-	source  *io.LimitedReader
+	source  *io.LimitedReader // bounds a member of a known stored size; nil inside a Reader
 	member  memberStart
 	trailer Trailer
 	ended   bool // the member was read and verified to its end
@@ -66,6 +66,84 @@ func OpenMember(src io.Reader, stored int64) (*MemberReader, error) {
 	}
 	r.member = member
 	return r, nil
+}
+
+// Reader reads the members of an object in order from its start, whose stored sizes are not known.
+type Reader struct {
+	stream *frameStream
+	member *MemberReader
+}
+
+// NewReader returns a Reader of the object that src starts with.
+func NewReader(src io.Reader) *Reader { return &Reader{stream: newFrameStream(src)} }
+
+// Next opens the next member, once Trailer has returned the trailer of the one before. It returns io.EOF
+// at the end-of-archive blocks, and fails as OpenMember does otherwise; an object cut short ends with
+// an error that wraps compression.ErrTruncated.
+func (r *Reader) Next() (*MemberReader, error) {
+	if r.member != nil && !r.member.ended {
+		return nil, errors.New("the previous tar member is not read to its end")
+	}
+	member, err := r.stream.begin()
+	if err == errEnd {
+		return nil, io.EOF
+	}
+	if err != nil {
+		return nil, err
+	}
+	r.member = &MemberReader{stream: r.stream, member: member}
+	return r.member, nil
+}
+
+// RawFrame returns the frame that holds the content's byte at offset, for a member stored in Raw
+// Zstandard frames of frameBytes: the frame's first byte, counted as Extent does from the start of the
+// source, and the plaintext bytes in it before that byte.
+func (r *MemberReader) RawFrame(offset uint64, frameBytes int) (start, before uint64) {
+	plain := r.member.content - r.member.plain + offset
+	return r.member.offset + plain/uint64(frameBytes)*compression.RawFrameBytes(frameBytes), plain % uint64(frameBytes)
+}
+
+// OpenRange reads length bytes of a member's content that lie behind the first before plaintext bytes of
+// src, which starts at a frame, as RawFrame returns both. It returns io.EOF only once every frame it read
+// from has been verified, and damage as a MemberReader does.
+func OpenRange(src io.Reader, before, length uint64) io.Reader {
+	return &rangeReader{stream: newFrameStream(src), before: before, left: length}
+}
+
+type rangeReader struct {
+	stream *frameStream
+	before uint64 // the plaintext offset the range starts at
+	left   uint64
+	err    error
+}
+
+func (r *rangeReader) Read(p []byte) (int, error) {
+	if r.err != nil || len(p) == 0 && r.left > 0 {
+		return 0, r.err
+	}
+
+	// The checksum of the last frame covers what lies behind the range too.
+	if r.left == 0 {
+		var err error
+		if r.stream.data != nil {
+			err = r.stream.pass(r.stream.frameEnd())
+		}
+		if r.err = io.EOF; err != nil {
+			r.err = r.stream.failure(err, nil)
+		}
+		return 0, r.err
+	}
+
+	// Only the first call finds plaintext in front of the range.
+	n, err := 0, r.stream.pass(r.before)
+	if err == nil {
+		n, err = r.stream.Read(p[:min(uint64(len(p)), r.left)])
+		r.left -= uint64(n)
+	}
+	if err != nil {
+		r.err = r.stream.failure(err, nil)
+	}
+	return n, r.err
 }
 
 // Header returns the member's header facts.
@@ -125,7 +203,7 @@ func (r *MemberReader) finish() (Trailer, error) {
 	if err != nil {
 		return Trailer{}, err
 	}
-	if r.source.N != 0 {
+	if r.source != nil && r.source.N != 0 {
 		return Trailer{}, fmt.Errorf("tar member ends %d bytes before its stored size", r.source.N)
 	}
 	return trailer, nil

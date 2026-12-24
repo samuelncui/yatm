@@ -35,7 +35,7 @@ The [Disc devices](../../internal/device/discs.go) list the configured devices, 
 
 ### Disc Burn
 
-Before any file is copied, the burn plans a filesystem UUID that is the current UTC time to the hundredth of a second, in the form Linux reports for an ISO 9660 volume time. It writes the [path list](../operations/devices.md#disc-devices) of the accepted copies in Media path order, one line per file mapping its path on the disc to the file the burn reads (the original of a copy stored as is, the staged file of a compressed one), and runs `scripts.disc.burn`, through the leased Disc handle, with `DEVICE`, `FILE_LIST` (that file), `MEDIA_NAME` (the name) and `MEDIA_IDENTITY` (the planned UUID, such as `2024-03-04-05-06-07-08`), and trusts the exit code.
+Before any file is copied, the burn plans a filesystem UUID that is the current UTC time to the hundredth of a second, in the form Linux reports for an ISO 9660 volume time. It writes the [path list](../operations/devices.md#disc-devices) of the accepted copies in Media path order, one line per file mapping its path on the disc to the file the burn reads (the original of a copy stored as is, the staged file of a compressed one, the staged [objects of a Media series member](media-series.md#writing-the-objects)), and runs `scripts.disc.burn`, through the leased Disc handle, with `DEVICE`, `FILE_LIST` (that file), `MEDIA_NAME` (the name) and `MEDIA_IDENTITY` (the planned UUID, such as `2024-03-04-05-06-07-08`), and trusts the exit code.
 
 ## Device Discovery
 

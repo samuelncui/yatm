@@ -131,9 +131,13 @@ func (b *ltfsBackend) OpenRead(
 	}
 
 	// The returned Session now owns the mount and key until Finalize.
+	files, capabilities, err := openMountedFiles(ctx, mountPoint, media, capabilities)
+	if err != nil {
+		return nil, err
+	}
 	session := &ltfsReadSession{
 		sessionInfo:  sessionInfo{Descriptor: media.WithCapacity(identified.Capacity()), Caps: capabilities},
-		MountedFiles: MountedFiles{Root: mountPoint},
+		MountedFiles: files,
 		attempt:      a, device: devicePath, tape: handle, tapeDir: tapeDir, recycleKey: recycleKey,
 	}
 	if err := session.prepareReadOrder(ctx, observation); err != nil {
@@ -269,7 +273,7 @@ func (s *ltfsReadSession) Finalize(ctx context.Context, _ error) (FinalInventory
 	if s.readOrder != nil {
 		s.readOrder.valid.Store(false)
 	}
-	if err := s.tape.Unmount(ctx, s.Root, s.tapeDir); err != nil {
+	if err := errors.Join(s.closeObjects(), s.tape.Unmount(ctx, s.Root, s.tapeDir)); err != nil {
 		return nil, err
 	}
 	return s.capturedIndex(), nil
@@ -279,10 +283,11 @@ func (s *ltfsReadSession) Finalize(ctx context.Context, _ error) (FinalInventory
 // orders the read, and no entry carries extents: a Scan loads them after unmount from the Index LTFS
 // captures, as Archive does. A file whose start cannot be read, as Restore finds for the same copy,
 // fails alone and is reported with that error; only an unavailable read ends the walk. A compressed
-// copy reports its uncompressed size, its algorithm and its stored size.
+// copy reports its uncompressed size, its algorithm and its stored size. A copy packed in a data object
+// is ordered by its place there.
 func (s *ltfsReadSession) WalkInventory(ctx context.Context, content func(read int), yield func(*InventoryEntry) error) error {
 	return s.MountedFiles.WalkInventory(ctx, content, func(entry *InventoryEntry) error {
-		if entry.Err != nil {
+		if entry.Err != nil || s.member {
 			return yield(entry)
 		}
 		order, err := ltfsStartOrder(filepath.Join(s.Root, filepath.FromSlash(entry.Path)))
@@ -443,16 +448,73 @@ func (b *ltfsBackend) mountWrite(
 	}
 
 	// Transfer only the physical Session resources; the attempt still owns its device lease.
+	if a.Series != nil {
+		return b.openSeriesWrite(ctx, a, handle, pending, mountPoint, tapeDir, indexPath)
+	}
 	session := &ltfsWriteSession{
 		FileWriter: FileWriter{
 			sessionInfo: sessionInfo{Descriptor: pending.media, Caps: capabilities},
-			Compression: a.Compression,
+			Compression: a.Compression, Namer: PathNamer{Reserved: entity.SeriesDirectory},
 		},
 		MountedFiles: MountedFiles{Root: mountPoint},
 		tape:         handle, barcode: barcode, tapeDir: tapeDir, indexPath: indexPath,
 		recycleKey: pending.recycle,
 	}
 	session.Namer.Existing = ExistingPath(mountPoint, a.RecordedPaths(ctx, pending.media))
+	return session, nil
+}
+
+// openSeriesWrite prepares a member write on the mounted Tape. What LTFS took is safe only once the Tape
+// is unmounted and its captured Index lists it, so a new member is recorded then, and the data object is
+// as long as the Index says.
+func (b *ltfsBackend) openSeriesWrite(
+	ctx context.Context, a *Attempt, handle *device.Tape, pending *ltfsMedia, mountPoint, tapeDir, indexPath string,
+) (WriteSession, error) {
+	_, available, err := filesystemCapacity(mountPoint)
+	if err != nil {
+		return nil, err
+	}
+	files, err := newSeriesFiles(mountPoint, false, available, func(context.Context) (*tape.CapacitySample, error) {
+		_, available, err := filesystemCapacity(mountPoint)
+		return capacitySample(available), err
+	})
+	if err != nil {
+		return nil, err
+	}
+	session, places, err := openFileSeries(ctx, a, pending.media, files, false, a.RecordedPaths(ctx, pending.media), func(ctx context.Context) error {
+		defer pending.recycle()
+		return handle.Unmount(ctx, mountPoint, tapeDir)
+	})
+	if err != nil {
+		return nil, err
+	}
+	session.settle = func(ctx context.Context, _ error, result *WriteResult, accepted uint64) (uint64, error) {
+		// Read the length of every object the Index lists.
+		if err := waitForTapeIndex(ctx, indexPath); err != nil {
+			return 0, fmt.Errorf("wait for final LTFS index failed, barcode=%q, %w", pending.media.Identity, err)
+		}
+		lengths := make(map[string]uint64)
+		if err := capturedIndex(indexPath, pending.media.Identity)(ctx, func(file *CompletedFile) error {
+			if strings.HasPrefix(file.Path, entity.SeriesDirectory+"/") {
+				lengths[file.Path] = uint64(file.Size)
+			}
+			return nil
+		}); err != nil {
+			return 0, err
+		}
+
+		// A new member needs its whole parity area, whatever became of its data.
+		for _, object := range files.parity {
+			if length, listed := lengths[object.path]; !listed || length != object.written {
+				return 0, fmt.Errorf("the final LTFS index does not hold object %q whole, listed=%t length=%d written=%d",
+					object.path, listed, length, object.written)
+			}
+		}
+		if result.Media, err = a.register(ctx, result.Media, places); err != nil {
+			return 0, err
+		}
+		return min(accepted, lengths[session.object.Place().GetPath()]), nil
+	}
 	return session, nil
 }
 

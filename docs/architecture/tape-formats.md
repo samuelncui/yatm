@@ -62,7 +62,8 @@ a migrated v0.1.x copy, and every file a Scan lists, takes its start from the `l
 `ltfs.startblock` attributes the mounted LTFS reports for it (`user.ltfs.*` on Linux); they are
 read by name, since LTFS does not list them. The read orders such files by partition and start
 block, as LTFS's own `ltfs_ordered_copy` does, in the same order key a recorded copy's first extent
-gives. LTFS reports neither attribute for an empty file or a directory. An empty file occupies no block:
+gives. The copies of a [Media series member](media-series.md#reading-the-objects) lie in data objects, which are
+the files of its Tape, and are ordered by object and offset without these attributes. LTFS reports neither attribute for an empty file or a directory. An empty file occupies no block:
 a Scan and a Restore read it first, which moves no Tape, and its missing start never makes the read
 unavailable. A Restore creates each output's directories without reading the Tape. [Read planning](read-planning.md#software-read-ordering)
 owns how a Restore and a Scan use these keys.
@@ -164,7 +165,9 @@ report an error at its end.
   trailer included. Neither needs any alignment. The logical object holding byte offset `o` of Tape
   file `n` is `n + o / record_bytes` (the filemarks and full records before it), and
   `o % record_bytes` is the byte's position inside that record. These are computed at use; no logical
-  object or other block fact is stored.
+  object or other block fact is stored. A copy in a [Media series member's](media-series.md#member-layout) data
+  object on a Media with files has that object's path in its locator instead of a Tape file, and its byte
+  counts from the object's first one.
 - A copy names its [algorithm](library.md#archive-inventory) only when its frames took fewer bytes than
   the bytes of tar in them, so the writer and an inventory of the Tape agree. A file stored Raw names
   none, and neither does one that did not shrink.
@@ -177,7 +180,10 @@ report an error at its end.
 ### Tar Writes
 
 The [write Session](../../internal/media/tar_write.go) packs files into one tar object and hands its
-frames to an [object writer](../../internal/media/tar_object.go), which knows no member. On Tape the
+frames to an [object writer](../../internal/media/tar_object.go), which knows no member. A
+[Media series member](media-series.md#writing-the-objects) takes several objects in one write, on Tape each as a
+Tape file with its own filemark and position checks and all under one capacity allowance, and on Media
+with files each as a [file](../../internal/media/file_object.go). On Tape the
 object writer writes whole records, which members share without per-member device flush or sync, straight
 from the [buffer](media-io.md#buffers) between them, which ends with a skippable frame that fills the last
 record. It owns the capacity allowance, early warning, the position checks, the closing filemark and how
@@ -329,18 +335,26 @@ The record cursor stays trusted, but the next member is reached by its own locat
 positioning ladder, never by walking on from the damaged frame. A Restore records the member as a failed read and marks its copy unreadable
 ([Restore outcomes](restore.md#restore-outcomes)), and no stored bytes are saved. Read cleanup remains a separate publication gate for
 previously successful reads.
+The records of a Tape file can also be read as they are, from any byte up to its filemark, which is how
+the [objects of a Media series member](media-series.md#reading-the-objects) are read. Such a read takes the lane
+like a member and positions and fails like one, but a Tape file that ends before the byte is a missing
+object and leaves the lane usable.
+
 Fresh inventory rewinds and walks every Tape file from BOT, counting
 bytes from BOT to record the same locators, stored sizes and algorithms as the writer. Where the Scan
 reads content, it decodes every frame and hashes each member's content ([Scan](scan.md#one-read-of-packed-media));
 otherwise it decodes the frames that hold each member's header and trailer and passes over the content
-frames between undecoded.
+frames between undecoded, which in a data object on a mounted filesystem it does by seeking.
 It omits every voided member and a readable incomplete tail at a clean
 filemark; this is not an interrupted-write recovery workflow. After the end blocks only skippable
 frames may follow. A member with a damaged frame among those that hold its header or trailer is listed
 with that failure, so only its copy is unreadable, as long as its header still parses and its end is
 found; damage that hides either fails enumeration, as actual I/O faults or an unterminated recorded
 tail do. A read of one recorded copy starts at its own locator and does not depend on the members
-before it. Complete inventory and successful read Finalize are both required
+before it. The inventory of a recorded Media series member walks only its recorded
+data Tape files. On a Tape whose record has no series facts, a Tape file 0 that holds nothing but this
+Tape's own Media header makes it a member: the inventory passes over that Tape file and spaces over the
+parity shards behind it, counting their records from the SPACE residuals, instead of reading them. Complete inventory and successful read Finalize are both required
 before replacement publication. Reads emit no filemark.
 
 Synthetic record/SG tests and GNU tar disk interoperability establish software behavior. Physical

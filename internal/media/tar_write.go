@@ -27,9 +27,15 @@ type tarWriteSession struct {
 	sink    *objectSink
 	// release returns the device once the object has ended.
 	release func(context.Context) error
-	active  *tarContentWriter
-	last    *framedtar.Member // the latest member whose last frame is queued
-	first   *framedtar.Member // the first member that is not voided
+	// settle, when set, runs after a successful release to confirm what the Media holds: it returns the
+	// accepted length of the object, never more than accepted, and completes result. cause is everything
+	// that ended the write early.
+	settle func(ctx context.Context, cause error, result *WriteResult, accepted uint64) (uint64, error)
+	// series makes the result report the data object of a Media series member.
+	series bool
+	active *tarContentWriter
+	last   *framedtar.Member // the latest member whose last frame is queued
+	first  *framedtar.Member // the first member that is not voided
 	// stop ends the object without its end blocks, and admissionStop only refuses further members.
 	stop, admissionStop error
 	// opened reports that a member was admitted, so the object holds archive bytes.
@@ -264,7 +270,8 @@ func (s *tarWriteSession) Finalize(ctx context.Context, cause error) (*WriteResu
 		_ = s.sink.end(true) // the object reports what stopped it
 	}
 
-	// Physical completion and cleanup are independent mandatory publication gates.
+	// Physical completion and cleanup are independent mandatory publication gates, and only a Media that is
+	// released can be settled.
 	// What was not kept beside the Media counts as not written.
 	accepted, stop, finishErr := s.object.Finish(ctx, complete, s.sink.keepErr == nil && s.keeps(math.MaxUint64))
 	finishErr = errors.Join(finishErr, s.sink.keepErr)
@@ -273,11 +280,18 @@ func (s *tarWriteSession) Finalize(ctx context.Context, cause error) (*WriteResu
 		stop = nil // the lane met it already
 	}
 	result := &WriteResult{Media: s.Media(), Stop: errors.Join(s.stop, stop, s.admissionStop)}
-	if err := errors.Join(finishErr, releaseErr); err != nil {
+	var settleErr error
+	if s.settle != nil && releaseErr == nil {
+		accepted, settleErr = s.settle(ctx, errors.Join(cause, s.stop, finishErr), result, accepted)
+	}
+	if err := errors.Join(finishErr, releaseErr, settleErr); err != nil {
 		if errors.Is(err, ErrFinalizeUnusable) {
 			return nil, err
 		}
 		return nil, errors.Join(ErrFinalizeUnusable, err)
+	}
+	if s.series && s.keeps(accepted) {
+		result.DataObject = &entity.SeriesDataObject{Place: s.object.Place(), LengthBytes: int64(accepted)}
 	}
 
 	// Freeze only the accepted length; Archive already retains every member's staged position.

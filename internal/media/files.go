@@ -29,10 +29,30 @@ func (s *sessionInfo) Media() *Descriptor { return s.Descriptor }
 // MountedFiles reads the files of a mounted filesystem below Root: an LTFS, a Volume or a Disc.
 type MountedFiles struct {
 	Root string
+	// member reports a Media series member, whose files are packed in its data objects. objects are the
+	// paths of those: the recorded ones, or on a Media without series facts those it holds.
+	member  bool
+	objects []string
+	// lane keeps the object read last open until closeObjects.
+	lane *objectLane
 }
 
-// Source resolves the file of request below the mount root without following links.
+// Source resolves the file of request below the mount root without following links. A copy whose record
+// has a tar locator is read from its data object instead.
 func (f MountedFiles) Source(request ReadRequest) (SourceRef, error) {
+	if request.Storage.GetMetadata().GetTar() != nil {
+		locator, err := tarLocator(request)
+		if err != nil {
+			return SourceRef{}, err
+		}
+		if locator.ObjectPath == "" {
+			return SourceRef{}, errors.New("tar locator names no data object")
+		}
+		place := &entity.SeriesPlace{Place: &entity.SeriesPlace_Path{Path: locator.ObjectPath}}
+		return NewMemberSource(request.Path, locator.stored, func(ctx context.Context) (io.ReadCloser, error) {
+			return f.OpenObject(ctx, place, locator.OffsetBytes)
+		}), nil
+	}
 	filename, err := ResolveSourcePath(f.Root, request.Path)
 	return SourceRef{Path: filename}, err
 }
@@ -57,8 +77,12 @@ func (RandomAccessOrder) OrderKey(ReadRequest) ([]byte, error) { return nil, nil
 // list, or a child it cannot stat, is reported through yield as an entry with Err, and the walk
 // continues past it unless yield returns an error. A compressed copy reports its plaintext size and
 // stored size. A filesystem that keeps no signature entries, such as ISO 9660, reports every file as
-// is.
+// is. The directory of a Media series member's objects is never listed; the files packed in them are, on
+// a member alone.
 func (f MountedFiles) WalkInventory(ctx context.Context, content func(read int), yield func(*InventoryEntry) error) error {
+	if f.member {
+		return f.walkObjects(ctx, content, yield)
+	}
 	return walkFiles(ctx, f.Root, func(entry *InventoryEntry) error {
 		if entry.Err != nil {
 			return yield(entry)
@@ -117,6 +141,9 @@ func walkFiles(ctx context.Context, root string, yield func(*InventoryEntry) err
 					continue
 				}
 				if info.IsDir() {
+					if name == entity.SeriesDirectory {
+						continue
+					}
 					if err := walk(name, depth+1); err != nil {
 						return err
 					}
@@ -144,7 +171,8 @@ type FileWriter struct {
 	sessionInfo
 	// Compression stores each file its rule suffixes as a compressed copy; nil writes every file as is.
 	Compression *Compression
-	Namer       PathNamer
+	// Namer keeps the directory of a Media series member's objects free, which no inventory lists.
+	Namer PathNamer
 	// Reserved tracks the compressed copies Encoding opened with a settle function.
 	Reserved Reservations
 }

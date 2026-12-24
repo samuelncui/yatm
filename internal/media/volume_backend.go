@@ -22,10 +22,12 @@ type volumeBackend struct {
 	// xattrProbe checks the mounted filesystem for user extended attributes; a test sets its own to model
 	// a filesystem without them.
 	xattrProbe func(root string) error
+	// capacity reads the size of the mounted filesystem and what a write may plan on it; a test sets its own.
+	capacity func(root string) (total, writable int64, err error)
 }
 
 func newVolumeBackend(disks *device.HardDisks) *volumeBackend {
-	return &volumeBackend{disks: disks, xattrProbe: probeUserXattr}
+	return &volumeBackend{disks: disks, xattrProbe: probeUserXattr, capacity: writableCapacity}
 }
 
 var _ Backend = (*volumeBackend)(nil)
@@ -84,12 +86,16 @@ func (v *volumeBackend) OpenRead(
 
 	// The session's Media carries the size of the mounted filesystem, as a new record's capacity.
 	total, _, err := filesystemCapacity(opened.root)
+	files := MountedFiles{}
+	if err == nil {
+		files, capabilities, err = openMountedFiles(ctx, opened.root, media, capabilities)
+	}
 	if err != nil {
 		return nil, errors.Join(err, opened.disk.Unmount(context.WithoutCancel(ctx)))
 	}
 	return &volumeReadSession{
 		sessionInfo:  sessionInfo{Descriptor: media.WithCapacity(total), Caps: capabilities},
-		MountedFiles: MountedFiles{Root: opened.root},
+		MountedFiles: files,
 		disk:         opened,
 	}, nil
 }
@@ -127,6 +133,9 @@ func (v *volumeBackend) OpenWrite(
 			return nil, err
 		}
 	}
+	if err := a.checkSeries(ctx, request.Format, media); err != nil {
+		return nil, err
+	}
 
 	// Mount the disk; any failure below unmounts it.
 	opened, err := v.openDisk(ctx, a, request, identified)
@@ -159,7 +168,7 @@ func (v *volumeBackend) OpenWrite(
 	}
 
 	// Prepare the write below the mount root.
-	total, available, err := writableCapacity(opened.root)
+	total, available, err := v.capacity(opened.root)
 	if err != nil {
 		return nil, err
 	}
@@ -173,11 +182,30 @@ func (v *volumeBackend) OpenWrite(
 			Profile: described, CreateTime: time.Now(), CapacityBytes: total,
 		}
 	}
+	if a.Series != nil {
+		return v.openSeriesWrite(ctx, a, opened, media, available)
+	}
 	session := &volumeWriteSession{
-		FileWriter: FileWriter{sessionInfo: sessionInfo{Descriptor: media, Caps: capabilities}, Compression: compression},
+		FileWriter: FileWriter{sessionInfo: sessionInfo{Descriptor: media, Caps: capabilities}, Compression: compression, Namer: PathNamer{Reserved: entity.SeriesDirectory}},
 		disk:       opened, available: available,
 	}
 	session.Namer.Existing = ExistingPath(opened.root, a.RecordedPaths(ctx, media))
+	return session, nil
+}
+
+// openSeriesWrite prepares a member write on the mounted disk. Each file is synced before it takes its
+// path, so a new member is recorded before its data.
+func (v *volumeBackend) openSeriesWrite(ctx context.Context, a *Attempt, opened *volumeDisk, media *Descriptor, available int64) (WriteSession, error) {
+	files, err := newSeriesFiles(opened.root, true, available, nil)
+	if err != nil {
+		return nil, err
+	}
+	session, _, err := openFileSeries(ctx, a, media, files, true, a.RecordedPaths(ctx, media), func(ctx context.Context) error {
+		return opened.disk.Unmount(context.WithoutCancel(ctx))
+	})
+	if err != nil {
+		return nil, err
+	}
 	return session, nil
 }
 
@@ -328,7 +356,7 @@ type volumeReadSession struct {
 
 // Finalize unmounts the disk; the attempt identified it once and asks it nothing more.
 func (s *volumeReadSession) Finalize(ctx context.Context, _ error) (FinalInventory, error) {
-	return nil, s.disk.disk.Unmount(context.WithoutCancel(ctx))
+	return nil, errors.Join(s.closeObjects(), s.disk.disk.Unmount(context.WithoutCancel(ctx)))
 }
 
 var _ WriteSession = (*volumeWriteSession)(nil)
