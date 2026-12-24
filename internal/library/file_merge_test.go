@@ -23,7 +23,7 @@ func TestMergeFilesZipsSavedHistoryAndRetainsSourceIdentity(t *testing.T) {
 	require.NoError(t, db.Create(other).Error)
 	require.NoError(t, db.Create(unique).Error)
 	middle := int64(20)
-	require.NoError(t, recordVersionArchives(db, other.ID, &middle))
+	require.NoError(t, db.Create(&FileVersionArchive{VersionID: other.ID, ArchivedAtNS: middle}).Error)
 
 	// Merge uses existing metadata semantics without inventing an archive at the current time.
 	require.NoError(t, mergeFiles(ctx, lib, target.ID, source.ID))

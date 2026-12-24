@@ -308,12 +308,8 @@ func (a *archiveAdmission) admit(batch *archiveImportBatch) error {
 		return err
 	}
 
-	// Record each copy's content on its File; content that File already holds, or that this batch
-	// already records on it, adds nothing, as the admission knows no archive time.
-	held, err := heldVersions(batch.tx, files)
-	if err != nil {
-		return err
-	}
+	// Record each copy's content on its File; content that File already holds adds nothing, as the
+	// admission knows no archive time.
 	versions := make([]*FileVersion, 0, len(files))
 	for _, file := range files {
 		fileID := file.row.ID
@@ -323,51 +319,10 @@ func (a *archiveAdmission) admit(batch *archiveImportBatch) error {
 		} else {
 			batch.counted.Files++
 		}
-		key := fileVersionKey{fileID: fileID, signature: string(file.copy.Signature)}
-		if held[key] {
-			continue
-		}
-		held[key] = true
 		versions = append(versions, &FileVersion{FileID: fileID, Signature: file.copy.Signature, Size: file.copy.Size,
 			Mode: file.copy.FileDetail.GetMode(), MtimeNS: file.copy.FileDetail.GetMtimeNs()})
 	}
-	if err := batch.tx.CreateInBatches(versions, positionBatchSize).Error; err != nil {
-		return fmt.Errorf("create FileVersion failed, %w", err)
-	}
-	return nil
-}
-
-// fileVersionKey is a File and one content it holds.
-type fileVersionKey struct {
-	fileID    int64
-	signature string
-}
-
-// heldVersions reads the contents the stored Files that copies merge into already hold. Files this
-// batch created hold nothing yet.
-func heldVersions(tx *gorm.DB, files []*archiveImportFile) (map[fileVersionKey]bool, error) {
-	held := make(map[fileVersionKey]bool)
-	seen := make(map[int64]bool)
-	var ids []int64
-	for _, file := range files {
-		if file.into != nil && file.into.ID != 0 && !seen[file.into.ID] {
-			seen[file.into.ID] = true
-			ids = append(ids, file.into.ID)
-		}
-	}
-	for chunk := range slices.Chunk(ids, positionBatchSize) {
-		var rows []struct {
-			FileID    int64
-			Signature []byte
-		}
-		if err := tx.Model(&FileVersion{}).Select("file_id", "signature").Where("file_id IN ?", chunk).Find(&rows).Error; err != nil {
-			return nil, fmt.Errorf("read merged File versions failed, %w", err)
-		}
-		for _, row := range rows {
-			held[fileVersionKey{fileID: row.FileID, signature: string(row.Signature)}] = true
-		}
-	}
-	return held, nil
+	return recordRegularVersions(batch.tx, versions...)
 }
 
 // parent returns the directory of a requested logical path, resolving each directory beyond those

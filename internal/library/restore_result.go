@@ -135,7 +135,7 @@ func (l *Library) PublishRestore(ctx context.Context, publication *RestorePublic
 			}
 			result.ResultFileID, result.Outcome = file.ID, RestoreNewFile
 			version.ID, version.FileID = 0, file.ID
-			if _, err := recordRegularVersion(tx, &version); err != nil {
+			if err := recordRegularVersions(tx, &version); err != nil {
 				return err
 			}
 		}

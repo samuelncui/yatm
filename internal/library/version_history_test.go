@@ -14,12 +14,22 @@ import (
 	"gorm.io/gorm"
 )
 
+// recordTestVersion records content as an Archive does and returns the ID of the version that holds it.
+func recordTestVersion(tx *gorm.DB, value *FileVersion) (int64, error) {
+	if err := recordVersion(tx, value); err != nil {
+		return 0, err
+	}
+	var stored FileVersion
+	err := tx.Select("id").Where("file_id = ? AND signature = ?", value.FileID, value.Signature).First(&stored).Error
+	return stored.ID, err
+}
+
 func saveVersionAt(t *testing.T, db *gorm.DB, fileID int64, content string, date int64) *FileVersion {
 	t.Helper()
 	// Use the archive publication boundary so history and immutable content share a transaction.
 	version := new(FileVersion)
 	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
-		id, err := recordVersion(tx, &FileVersion{FileID: fileID, Signature: []byte("opaque:" + content),
+		id, err := recordTestVersion(tx, &FileVersion{FileID: fileID, Signature: []byte("opaque:" + content),
 			Size: int64(len(content)), Mode: 0644, FirstArchivedAtNS: &date, LastArchivedAtNS: &date})
 		if err != nil {
 			return err

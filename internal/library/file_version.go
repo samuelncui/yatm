@@ -3,9 +3,11 @@ package library
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/samuelncui/yatm/entity"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // FileVersion retains one File's archived content, independently of physical copies.
@@ -77,7 +79,22 @@ func (v *FileVersion) BeforeSave(*gorm.DB) error {
 
 // AfterCreate records the save times a new version was created with as its archive observations.
 func (v *FileVersion) AfterCreate(tx *gorm.DB) error {
-	return recordVersionArchives(tx, v.ID, v.FirstArchivedAtNS, v.LastArchivedAtNS)
+	saves := v.saves(v.ID)
+	if len(saves) == 0 {
+		return nil
+	}
+	return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&saves).Error
+}
+
+// saves are the archive observations that the save times of v state for the stored version id.
+func (v *FileVersion) saves(id int64) []FileVersionArchive {
+	var saves []FileVersionArchive
+	for _, date := range []*int64{v.FirstArchivedAtNS, v.LastArchivedAtNS} {
+		if date != nil {
+			saves = append(saves, FileVersionArchive{VersionID: id, ArchivedAtNS: *date})
+		}
+	}
+	return saves
 }
 
 func (v *FileVersion) ToEntity() *entity.FileVersion {
@@ -92,44 +109,65 @@ func (v *FileVersion) HasRestoreIntegrity() bool {
 	return entity.ValidateFileSignature(v.Signature) == nil
 }
 
-// recordVersion belongs to the transaction publishing archive inventory or a covered original. It
-// returns the ID of the version holding the content.
-func recordVersion(tx *gorm.DB, value *FileVersion) (int64, error) {
+// recordVersion belongs to the transaction publishing archive inventory or a covered original.
+func recordVersion(tx *gorm.DB, value *FileVersion) error {
 	// Content equality never supplies a different File's ownership or restore metadata.
 	var owner fileRow
 	if err := tx.Select("id", "kind").First(&owner, value.FileID).Error; err != nil {
-		return 0, fmt.Errorf("resolve archived File failed, %w", err)
+		return fmt.Errorf("resolve archived File failed, %w", err)
 	}
 	if owner.Kind != entity.FileKind_FILE_KIND_REGULAR {
-		return 0, fmt.Errorf("directories cannot own FileVersions")
+		return fmt.Errorf("directories cannot own FileVersions")
 	}
-	return recordRegularVersion(tx, value)
+	return recordRegularVersions(tx, value)
 }
 
-// recordRegularVersion records content for a File the caller has already resolved as regular and
-// returns the ID of the version holding it.
-func recordRegularVersion(tx *gorm.DB, value *FileVersion) (int64, error) {
-	// Reuse the File's version of this content when it exists.
-	if err := value.BeforeSave(tx); err != nil {
-		return 0, err
-	}
-	var stored FileVersion
-	if err := tx.Where("file_id = ? AND signature = ?", value.FileID, value.Signature).Limit(1).Find(&stored).Error; err != nil {
-		return 0, fmt.Errorf("find archived content failed, %w", err)
-	}
-	if stored.ID == 0 {
-		if err := tx.Create(value).Error; err != nil {
-			return 0, fmt.Errorf("create FileVersion failed, %w", err)
-		}
-		return value.ID, nil
-	}
+// fileVersionKey is a File and one content it holds.
+type fileVersionKey struct {
+	fileID    int64
+	signature string
+}
 
-	// A repeated copy adds only a save time, not saved content; retain each evidenced save, including
-	// intermediate returns to this content state.
-	if err := recordVersionArchives(tx, stored.ID, value.FirstArchivedAtNS, value.LastArchivedAtNS); err != nil {
-		return 0, err
+// recordRegularVersions records content for Files the caller has already resolved as regular. Content that a File
+// already has keeps its version, which only gets the save times.
+func recordRegularVersions(tx *gorm.DB, values ...*FileVersion) error {
+	for chunk := range slices.Chunk(values, positionBatchSize) {
+		// The rows are copies, because the statement gives IDs in the order of the rows it wrote, not of all.
+		rows, saved := make([]FileVersion, 0, len(chunk)), make([]int64, 0, len(chunk))
+		for _, value := range chunk {
+			if err := value.BeforeSave(tx); err != nil {
+				return err
+			}
+			if rows = append(rows, *value); value.FirstArchivedAtNS != nil || value.LastArchivedAtNS != nil {
+				saved = append(saved, value.FileID)
+			}
+		}
+		if err := tx.Session(&gorm.Session{SkipHooks: true}).Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error; err != nil {
+			return fmt.Errorf("create FileVersions failed, %w", err)
+		}
+		if len(saved) == 0 {
+			continue
+		}
+
+		// Retain each evidenced save, also of content that was there, including intermediate returns to it. The
+		// Files alone name the versions: SQLite would look every pair of a File and a content up.
+		var stored []FileVersion
+		if err := tx.Select("id", "file_id", "signature").Where("file_id IN ?", saved).Find(&stored).Error; err != nil {
+			return fmt.Errorf("find archived content failed, %w", err)
+		}
+		ids := make(map[fileVersionKey]int64, len(stored))
+		for _, version := range stored {
+			ids[fileVersionKey{version.FileID, string(version.Signature)}] = version.ID
+		}
+		var saves []FileVersionArchive
+		for _, value := range chunk {
+			saves = append(saves, value.saves(ids[fileVersionKey{value.FileID, string(value.Signature)}])...)
+		}
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&saves).Error; err != nil {
+			return fmt.Errorf("record archive observations failed, %w", err)
+		}
 	}
-	return stored.ID, nil
+	return nil
 }
 
 func (l *Library) GetFileVersion(ctx context.Context, id int64) (*FileVersion, error) {

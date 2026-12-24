@@ -25,15 +25,14 @@ func TestFileVersionOwnsArchivedFactsWithoutCopyOwnership(t *testing.T) {
 	// Record first and repeated archival without changing the version's own restore metadata.
 	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
 		var err error
-		version, err = recordVersion(tx, &FileVersion{FileID: one.ID, Signature: signature, Size: 9, Mode: 0600, MtimeNS: 7, FirstArchivedAtNS: &first, LastArchivedAtNS: &first})
+		version, err = recordTestVersion(tx, &FileVersion{FileID: one.ID, Signature: signature, Size: 9, Mode: 0600, MtimeNS: 7, FirstArchivedAtNS: &first, LastArchivedAtNS: &first})
 		return err
 	}))
 	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
-		same, err := recordVersion(tx, &FileVersion{FileID: one.ID, Signature: signature, Size: 9, Mode: 0644, MtimeNS: 8, FirstArchivedAtNS: &later, LastArchivedAtNS: &later})
+		same, err := recordTestVersion(tx, &FileVersion{FileID: one.ID, Signature: signature, Size: 9, Mode: 0644, MtimeNS: 8, FirstArchivedAtNS: &later, LastArchivedAtNS: &later})
 		require.NoError(t, err)
 		require.Equal(t, version, same)
-		_, err = recordVersion(tx, &FileVersion{FileID: two.ID, Signature: signature, Size: 9, Mode: 0640})
-		return err
+		return recordVersion(tx, &FileVersion{FileID: two.ID, Signature: signature, Size: 9, Mode: 0640})
 	}))
 	saved, err := lib.GetFileVersion(ctx, version)
 	require.NoError(t, err)
@@ -100,7 +99,7 @@ func TestReturningToSavedContentReusesItsVersion(t *testing.T) {
 	for index, signature := range []string{"C1", "C2", "C1"} {
 		when := int64(100 + index)
 		require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
-			id, err := recordVersion(tx, &FileVersion{FileID: file.ID, Signature: []byte(signature),
+			id, err := recordTestVersion(tx, &FileVersion{FileID: file.ID, Signature: []byte(signature),
 				Size: 2, Mode: 0600, FirstArchivedAtNS: &when, LastArchivedAtNS: &when})
 			if err != nil {
 				return err

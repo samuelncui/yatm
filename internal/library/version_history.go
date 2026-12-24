@@ -7,7 +7,6 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // FileVersionArchive retains an evidenced successful save time, not a content or directory snapshot.
@@ -19,20 +18,6 @@ type FileVersionArchive struct {
 func (v *FileVersionArchive) BeforeSave(*gorm.DB) error {
 	if v.VersionID <= 0 || v.ArchivedAtNS == 0 {
 		return fmt.Errorf("archive observation requires a version and nonzero save time")
-	}
-	return nil
-}
-
-func recordVersionArchives(tx *gorm.DB, versionID int64, dates ...*int64) error {
-	// Repeated publication of an evidenced endpoint cannot create another observation; equal endpoints insert once.
-	for _, date := range dates {
-		if date == nil {
-			continue
-		}
-		observation := &FileVersionArchive{VersionID: versionID, ArchivedAtNS: *date}
-		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(observation).Error; err != nil {
-			return fmt.Errorf("record archive observation failed, version_id=%d, %w", versionID, err)
-		}
 	}
 	return nil
 }

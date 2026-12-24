@@ -175,8 +175,7 @@ func (l *Library) importLegacyJSON(ctx context.Context, r io.Reader, dryRun bool
 					}
 					mode = file.Mode
 				}
-				_, err = recordVersion(tx, &FileVersion{FileID: file.ID, Signature: signature, Size: v.Size, Mode: mode, MtimeNS: mtime})
-				return err
+				return recordVersion(tx, &FileVersion{FileID: file.ID, Signature: signature, Size: v.Size, Mode: mode, MtimeNS: mtime})
 			}); err != nil {
 				return err
 			}

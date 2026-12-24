@@ -337,17 +337,15 @@ func publishMediaFiles(tx *gorm.DB, mediaID int64, fresh bool, files []mediaComm
 		return 0, err
 	}
 
-	// Record each selected File's version before covered originals, so an Archive keeps the facts it
-	// chose. Each attempt writes its own copy: a repeated transaction must not reuse the ID a
-	// rolled-back attempt assigned.
+	// Record each selected File's version before covered originals, so an Archive keeps the facts it chose.
+	versions := make([]*FileVersion, 0, len(files))
 	for index := range files {
-		if files[index].version == nil {
-			continue
+		if files[index].version != nil {
+			versions = append(versions, files[index].version)
 		}
-		version := *files[index].version
-		if _, err := recordRegularVersion(tx, &version); err != nil {
-			return 0, err
-		}
+	}
+	if err := recordRegularVersions(tx, versions...); err != nil {
+		return 0, err
 	}
 
 	// The batch's own copies, the IDs it just inserted, scope the covered originals.

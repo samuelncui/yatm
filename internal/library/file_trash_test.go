@@ -99,8 +99,7 @@ func TestRetirementPrimitivesRollBackTheirDependentRows(t *testing.T) {
 			require.NoError(t, db.Create(&FileTrackingKey{FileID: file.ID, Kind: TrackingNative, KeyValue: []byte("key")}).Error)
 			version := &FileVersion{FileID: file.ID, Signature: []byte("saved")}
 			require.NoError(t, db.Create(version).Error)
-			date := int64(123)
-			require.NoError(t, recordVersionArchives(db, version.ID, &date))
+			require.NoError(t, db.Create(&FileVersionArchive{VersionID: version.ID, ArchivedAtNS: 123}).Error)
 			failure := errors.New("retirement failed")
 			require.NoError(t, db.Callback().Delete().Before("gorm:delete").Register("fail-retirement", func(tx *gorm.DB) {
 				if tx.Statement.Table == model {
