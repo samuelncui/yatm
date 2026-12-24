@@ -243,18 +243,9 @@ func (s *fileTree) ApplyPrimitive(ctx context.Context, p treeops.Primitive) (tre
 		return s.merge(ctx, source, p.Target)
 	}
 
-	// A planned parent was created by an earlier primitive of this root; resolve it by path.
-	parentRef := p.Target.Parent
-	if strings.HasPrefix(parentRef, "path:") {
-		parent, err := s.Stat(ctx, parentRef)
-		if err != nil {
-			return treeops.Receipt{}, err
-		}
-		parentRef = parent.Ref
-	}
-	parentID, err := strconv.ParseInt(parentRef, 10, 64)
+	parentID, err := s.parentID(ctx, p.Target)
 	if err != nil {
-		return treeops.Receipt{}, fmt.Errorf("target parent is missing: %q", p.Target.Path)
+		return treeops.Receipt{}, err
 	}
 
 	// The directory is checked and the row written below it in one transaction, so no merge or removal takes
@@ -283,6 +274,24 @@ func (s *fileTree) ApplyPrimitive(ctx context.Context, p treeops.Primitive) (tre
 		return treeops.Receipt{}, err
 	}
 	return treeops.Receipt{Node: logicalNode(&file, p.Target.Path), Changed: true}, nil
+}
+
+// parentID resolves the directory of a planned target; a planned parent was created by an earlier
+// primitive of this root, so it is resolved by path.
+func (s *fileTree) parentID(ctx context.Context, target treeops.Node) (int64, error) {
+	ref := target.Parent
+	if strings.HasPrefix(ref, "path:") {
+		parent, err := s.Stat(ctx, ref)
+		if err != nil {
+			return 0, err
+		}
+		ref = parent.Ref
+	}
+	id, err := strconv.ParseInt(ref, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("target parent is missing: %q", target.Path)
+	}
+	return id, nil
 }
 
 // checkSubtreeDepth refuses giving directory id that many ancestors when a descendant would then

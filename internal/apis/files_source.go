@@ -131,7 +131,7 @@ func (s *librarySource) navigation(ctx context.Context, parentID int64, projecti
 		inTrash := trashed
 		entry.InLibraryTrash = &inTrash
 		if projection[entity.FilesInclude_FILES_INCLUDE_OPERATIONS] {
-			entry.Operations = files.LibraryOperations(ancestor, trashed)
+			entry.Operations = files.LibraryOperations(ancestor, trashed, false)
 		}
 		breadcrumbs = append(breadcrumbs, entry)
 	}

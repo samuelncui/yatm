@@ -12,6 +12,7 @@ var WriteMethods = map[string]bool{
 	FilesService_MergeIdentical_FullMethodName:     true,
 	FilesService_Mkdir_FullMethodName:              true,
 	FilesService_Move_FullMethodName:               true,
+	FilesService_Copy_FullMethodName:               true,
 	FilesService_RelocateOriginal_FullMethodName:   true,
 	FilesService_Remove_FullMethodName:             true,
 	FilesService_RemoveVersion_FullMethodName:      true,

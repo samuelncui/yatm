@@ -137,6 +137,15 @@ func (s *locationTree) Purge(context.Context, []treeops.Node) error {
 	return fmt.Errorf("Location entries cannot be deleted permanently")
 }
 
+// SavedContents and Copy are not physical primitives: only Library Files are copied.
+func (s *locationTree) SavedContents(context.Context, []treeops.Node) (map[string][]byte, error) {
+	return nil, ErrCopyLocation
+}
+
+func (s *locationTree) Copy(context.Context, []treeops.Primitive) ([]treeops.Receipt, error) {
+	return nil, ErrCopyLocation
+}
+
 // Mergeable refuses every pair: a physical file never replaces another, so a taken name always
 // moves to the next numbered name.
 func (s *locationTree) Mergeable(context.Context, treeops.Node, treeops.Node) (bool, error) {

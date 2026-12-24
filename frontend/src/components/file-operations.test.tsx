@@ -15,12 +15,19 @@ import { EntryKind, FilesEntry } from "@/entity";
 import { locatedFile } from "./location-files";
 import { operationResponse } from "@/test/files-fixture";
 
-const { execute, notify, dismiss, report } = vi.hoisted(() => ({ execute: vi.fn(), notify: vi.fn(), dismiss: vi.fn(), report: vi.fn() }));
+const { execute, copy, notify, dismiss, report, succeed } = vi.hoisted(() => ({
+  execute: vi.fn(),
+  copy: vi.fn(),
+  notify: vi.fn(),
+  dismiss: vi.fn(),
+  report: vi.fn(),
+  succeed: vi.fn(),
+}));
 vi.mock("@/api", async (original) => ({
   ...(await original<typeof import("@/api")>()),
-  filesCli: { mkdir: execute, move: execute, remove: execute, keepIdentical: execute },
+  filesCli: { mkdir: execute, move: execute, copy, remove: execute, keepIdentical: execute },
 }));
-vi.mock("react-toastify", () => ({ toast: { info: notify, dismiss, error: report } }));
+vi.mock("react-toastify", () => ({ toast: { info: notify, dismiss, error: report, success: succeed } }));
 const location = LocationEntryRef.create({ locationId: 3n, path: "a.txt", facts: { mode: 420, sizeBytes: 4n, mtimeNs: 100n } });
 const references = [
   FileOperationRef.create({ target: { oneofKind: "fileId", fileId: 8n } }),
@@ -310,4 +317,26 @@ it("shares Keep streaming outcomes and refresh without converting its authoritat
   await act(async () => result.current.startKeep(request));
   expect(execute).toHaveBeenCalledWith(request);
   expect(refresh).toHaveBeenCalledTimes(1);
+});
+
+it("copies through Paste, keeps the clipboard and states what was left out", async () => {
+  copy.mockReset().mockImplementation(() => stream([operationResponse({ summary: { ...summary, unsavedCount: 2n, existingCount: 3n } })]));
+  succeed.mockReset();
+  const { result } = renderHook(() => useFileOperations(vi.fn()));
+  const source = filesEntryData(FilesEntry.create({ reference: references[0], kind: EntryKind.FILE, operations: [FileOperationKind.COPY] }));
+  const folder = (reference: FileOperationRef) =>
+    filesEntryData(FilesEntry.create({ reference, kind: EntryKind.DIRECTORY, operations: [FileOperationKind.MKDIR] }));
+  const clipboard = { kind: FileOperationKind.COPY, files: [source] };
+
+  // Only a Library folder can take a Library copy, and only of entries that offer it.
+  expect(canPasteFiles(clipboard, folder(references[0]))).toBe(true);
+  expect(canPasteFiles(clipboard, folder(references[1]))).toBe(false);
+  expect(canPasteFiles({ ...clipboard, files: [{ ...source, allowedOperations: [FileOperationKind.MOVE] }] }, folder(references[0]))).toBe(false);
+
+  act(() => result.current.setClipboard(clipboard));
+  await act(async () => result.current.paste(references[0]));
+  expect(copy).toHaveBeenCalledExactlyOnceWith({ sources: [references[0]], destination: references[0], name: "", dryrun: false });
+  expect(execute).not.toHaveBeenCalled();
+  expect(result.current.clipboard).toEqual(clipboard);
+  expect(succeed).toHaveBeenCalledExactlyOnceWith("Copy finished. Left out without a saved version: 2. Already there: 3.");
 });

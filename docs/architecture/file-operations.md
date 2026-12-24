@@ -4,13 +4,19 @@ What `internal/files` and `internal/treeops` decide: the shared planning and exe
 
 ## Shared Planning and Execution
 
-Named Files methods express creation, movement/rename and removal. All selections belong to one source. [The common engine](../../internal/treeops/plan.go) owns deduplication, bounded preflight, relative paths, conflicts, recursive directory merge and ordering. [Library](../../internal/library/file_tree.go) and [filesystem](../../internal/files/tree.go) adapters provide guarded primitives, not separate workflows. Ordinary operations finish within their request and stream individual outcomes plus a final summary.
+Named Files methods express creation, movement/rename, copying and removal. All selections belong to one source. [The common engine](../../internal/treeops/plan.go) owns deduplication, bounded preflight, relative paths, conflicts, recursive directory merge and ordering. [Library](../../internal/library/file_tree.go) and [filesystem](../../internal/files/tree.go) adapters provide guarded primitives, not separate workflows. Ordinary operations finish within their request and stream individual outcomes plus a final summary.
 
 Same-name directories merge recursively, unioning Library tags and distinct notes ([Library](library.md#annotation-search-and-cleanup)); a taken file name, a type conflict or a name another selected source takes receives the next [numbered name](contracts.md#numbered-names) even when signatures match, and no move refuses an existing name. A file meeting a directory, or a directory meeting a file, still takes a numbered name, and a Location Move refuses `merge_files`, since physical files never overwrite; the Library's [Merge into](library.md#shared-organization-interface) is its own primitive. A directory never merges into a directory that moves away in the same request, and with `merge_files` a file never merges into a File the same request selects as a source: either takes a numbered name, while a selected directory already in the destination stays in place and is merged into, whatever the order of the sources. Moving to the same location succeeds without mutation. [Execution](../../internal/treeops/run.go) reports actual per-primitive paths and outcomes, including entries left unprocessed after an earlier failure or cancellation. Physical partial success is not rolled back. No ordinary operation creates a Job.
 
+### Copy
+
+A Copy applies to Library entries only, and [Library](library.md#copy) owns what it stores. It takes the destination and replacement name of a move, merges directories and numbers taken names as a move does, and leaves its sources in place, with these differences. A file without a saved version is left out: selected itself it refuses the whole request, which names the first such File, and below a copied directory it is counted. A destination name, or a numbered form of it reached before a free one, that holds a File other than the source whose latest saved version has the same Signature is left alone and counted as already there, so repeating an interrupted copy finishes it and adds nothing twice; a File copied into its own directory therefore takes a numbered name the first time only. A name that another file of the same request is planned to take is numbered whatever the content, so one run never leaves out a File; an interrupted run of equal Files under one name is finished with one of them. A directory merges into any directory of its name that exists or that the same request creates, never into a selected source, so copying a directory beside itself takes a numbered name. A directory cannot be copied into itself or below itself. The plan states the files left out and already there, and a dry run reports them.
+
+[Execution](../../internal/treeops/run.go) commits consecutive copy primitives in batches of at most 1,000, each batch in one Library transaction, so every committed batch is a valid tree and a failed batch creates none of its entries.
+
 ## Source Read Contract
 
-A Library directory and a live Location are two implementations of one [`Source`](../../internal/files/files.go) interface that lists, searches and reads with the `FilesService` meanings; the shared execution above carries out the mutations (mkdir, move, remove). Where the two differ is the implementation's business: on a Location a move changes disk entries, while on the Library it changes logical organization without moving the physical original.
+A Library directory and a live Location are two implementations of one [`Source`](../../internal/files/files.go) interface that lists, searches and reads with the `FilesService` meanings; the shared execution above carries out the mutations (mkdir, move, copy, remove). Where the two differ is the implementation's business: on a Location a move changes disk entries, while on the Library it changes logical organization without moving the physical original.
 
 ## Physical File Operations
 
@@ -31,7 +37,7 @@ The final `completed` summary means execution settled, not universal success. Pa
 
 ## Offered Operations
 
-Listings and admission share [one operations function per source](../../internal/files/operations.go), so the web interface offers exactly what the server accepts: `FilesEntry.operations` is its result for the entry (Move, Remove, Mkdir, Scan, Archive, Admit and UpdateMetadata as the entry allows), and a request is accepted only for an operation the entry offers. [API](api.md#listing-projection) projects the result.
+Listings and admission share [one operations function per source](../../internal/files/operations.go), so the web interface offers exactly what the server accepts: `FilesEntry.operations` is its result for the entry (Move, Copy, Remove, Mkdir, Scan, Archive, Admit and UpdateMetadata as the entry allows), and a request is accepted only for an operation the entry offers. Copy is offered for a Library directory outside the Trash and for a File outside it that has a saved version; a Location entry offers none. [API](api.md#listing-projection) projects the result.
 
 ## Trash
 

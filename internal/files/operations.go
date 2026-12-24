@@ -13,10 +13,12 @@ import (
 // LibraryOperations lists what one Library entry offers. Listings show exactly this list and
 // admission accepts exactly this list, so the web interface never offers a refused operation.
 // Inside Trash an entry can be moved out or, with the permanent option, deleted for good; Trash
-// accepts no new entries and cannot itself be moved or removed.
-func LibraryOperations(file *library.File, inTrash bool) []entity.FileOperationKind {
+// accepts no new entries and cannot itself be moved or removed. A File can be copied only when it
+// has a saved version, which saved states.
+func LibraryOperations(file *library.File, inTrash, saved bool) []entity.FileOperationKind {
 	const (
 		move    = entity.FileOperationKind_FILE_OPERATION_KIND_MOVE
+		cp      = entity.FileOperationKind_FILE_OPERATION_KIND_COPY
 		mkdir   = entity.FileOperationKind_FILE_OPERATION_KIND_MKDIR
 		remove  = entity.FileOperationKind_FILE_OPERATION_KIND_REMOVE
 		scan    = entity.FileOperationKind_FILE_OPERATION_KIND_SCAN
@@ -34,7 +36,10 @@ func LibraryOperations(file *library.File, inTrash bool) []entity.FileOperationK
 	}
 	operations := []entity.FileOperationKind{move, remove, scan, archive, update}
 	if file.Kind == entity.FileKind_FILE_KIND_DIRECTORY {
-		operations = append(operations, mkdir)
+		return append(operations, mkdir, cp)
+	}
+	if saved {
+		operations = append(operations, cp)
 	}
 	return operations
 }
@@ -102,12 +107,16 @@ func (s *service) admitLibrary(ctx context.Context, spec *entity.FileOperationSp
 	if err != nil {
 		return err
 	}
+	saved, err := lib.ReadSavedFiles(ctx, ids)
+	if err != nil {
+		return err
+	}
 	offered := func(id int64) []entity.FileOperationKind {
 		if id == library.Root.ID {
-			return LibraryOperations(library.Root, false)
+			return LibraryOperations(library.Root, false, false)
 		}
 		if file := rows[id]; file != nil {
-			return LibraryOperations(file, trashed[id])
+			return LibraryOperations(file, trashed[id], saved[id])
 		}
 		return nil
 	}
@@ -123,12 +132,29 @@ func (s *service) admitLibrary(ctx context.Context, spec *entity.FileOperationSp
 			}
 		}
 	}
+	// A selection holding a File without a saved version copies nothing; the first by name is stated.
+	if spec.Kind == entity.FileOperationKind_FILE_OPERATION_KIND_COPY {
+		var unsaved []string
+		for _, source := range spec.Sources {
+			id := source.GetFileId()
+			if file := rows[id]; file != nil && file.Kind == entity.FileKind_FILE_KIND_REGULAR && !saved[id] && !trashed[id] {
+				unsaved = append(unsaved, file.Name)
+			}
+		}
+		if len(unsaved) != 0 {
+			return fmt.Errorf("%w, name=%q", ErrNoSavedVersion, slices.Min(unsaved))
+		}
+	}
+
 	for _, source := range spec.Sources {
 		id := source.GetFileId()
 		if rows[id] == nil {
 			continue
 		}
 		if id == library.TrashFileID {
+			if spec.Kind == entity.FileOperationKind_FILE_OPERATION_KIND_COPY {
+				return fmt.Errorf("Trash cannot be copied")
+			}
 			return fmt.Errorf("Trash cannot be moved or removed")
 		}
 		if !slices.Contains(offered(id), spec.Kind) {

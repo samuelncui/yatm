@@ -6,7 +6,7 @@ import type { FileData } from "@samuelncui/chonky";
 import { filesCli } from "@/api";
 import { FileOperationKind, FileOperationOutcome, FileOperationRef, FileOperationSpec, type FileOperationSummary, type KeepIdenticalRequest } from "@/entity";
 import { fileLocationReference } from "@/components/location-files";
-import { allowsFileOperation } from "@/components/files-browser";
+import { allowsFileOperation, inLibraryTrash } from "@/components/files-browser";
 import { errorMessage } from "@/tools";
 
 export function fileOperationReference(file: FileData): FileOperationRef {
@@ -21,13 +21,28 @@ function sameScope(left: FileOperationRef, right: FileOperationRef): boolean {
   return left.target.location.locationId === right.target.location.locationId;
 }
 
+/**
+ * Whether Copy can be asked for a Library entry: any one outside Trash. A File without a saved version is among
+ * them, so that a selection holding it is refused with the reason rather than copied without it.
+ */
+export const canRequestCopy = (file: FileData | null | undefined): boolean => allowsFileOperation(file, FileOperationKind.MOVE) && !inLibraryTrash(file);
+
+/** Refuses, as the server does, a selection holding a File the listing offers no Copy for, naming the first by name. */
+export function requireSavedVersions(files: FileData[]) {
+  const unsaved = files.filter((file) => !allowsFileOperation(file, FileOperationKind.COPY)).map((file) => file.name);
+  if (!unsaved.length) return;
+  const name = unsaved.sort()[0];
+  throw new Error(t`A File without a saved version cannot be copied, since there is nothing to restore: ${name}`);
+}
+
 type Clipboard = { kind: FileOperationKind; files: FileData[] };
 export function canPasteFiles(clipboard: Clipboard | undefined, destination: FileData | null | undefined): boolean {
-  if (clipboard?.kind !== FileOperationKind.MOVE || !clipboard.files.length || !destination?.isDir) return false;
+  const kind = clipboard?.kind;
+  if ((kind !== FileOperationKind.MOVE && kind !== FileOperationKind.COPY) || !clipboard?.files.length || !destination?.isDir) return false;
   if (!allowsFileOperation(destination, FileOperationKind.MKDIR)) return false;
   try {
     const target = fileOperationReference(destination);
-    return clipboard.files.every((file) => allowsFileOperation(file, FileOperationKind.MOVE) && sameScope(fileOperationReference(file), target));
+    return clipboard.files.every((file) => allowsFileOperation(file, kind) && sameScope(fileOperationReference(file), target));
   } catch {
     return false;
   }
@@ -35,6 +50,7 @@ export function canPasteFiles(clipboard: Clipboard | undefined, destination: Fil
 
 const operationLabels: Partial<Record<FileOperationKind, MessageDescriptor>> = {
   [FileOperationKind.MOVE]: msg`Moving…`,
+  [FileOperationKind.COPY]: msg`Copying…`,
   [FileOperationKind.REMOVE]: msg`Deleting…`,
   [FileOperationKind.MKDIR]: msg`Creating folder…`,
 };
@@ -107,6 +123,12 @@ export const useFileOperations = (onComplete: () => Promise<void>) => {
           summary.unprocessedCount > 0n ? t`${unprocessedCount} not processed` : "",
         ].filter(Boolean);
         if (issues.length) throw new Error([issues.join(" · "), entryError].filter(Boolean).join(": "));
+        // A copy succeeds while leaving files out, so its finished message states how many.
+        if (kind === FileOperationKind.COPY && mounted.current) {
+          const unsavedCount = String(summary.unsavedCount);
+          const existingCount = String(summary.existingCount);
+          toast.success(t`Copy finished. Left out without a saved version: ${unsavedCount}. Already there: ${existingCount}.`);
+        }
       } catch (error) {
         failure = new Error(errorMessage(error, t`File operation failed`));
       } finally {
@@ -134,7 +156,7 @@ export const useFileOperations = (onComplete: () => Promise<void>) => {
   const start = useCallback(
     async (spec: FileOperationSpec, permanent = false, mergeFiles = false) => {
       if (active.current) throw new Error(t`Another file operation is in progress`);
-      if (![FileOperationKind.MOVE, FileOperationKind.MKDIR, FileOperationKind.REMOVE].includes(spec.kind))
+      if (![FileOperationKind.MOVE, FileOperationKind.COPY, FileOperationKind.MKDIR, FileOperationKind.REMOVE].includes(spec.kind))
         throw new Error(t`This file operation is not supported`);
       const scope = spec.destination ?? spec.sources[0];
       if (!scope) throw new Error(t`Choose files or a destination first`);
@@ -144,9 +166,11 @@ export const useFileOperations = (onComplete: () => Promise<void>) => {
         () =>
           spec.kind === FileOperationKind.MKDIR
             ? filesCli.mkdir({ destination: spec.destination, name: spec.name, dryrun: false })
-            : spec.kind === FileOperationKind.MOVE
-              ? filesCli.move({ sources: spec.sources, destination: spec.destination, name: spec.name, dryrun: false, mergeFiles })
-              : filesCli.remove({ sources: spec.sources, dryrun: false, permanent }),
+            : spec.kind === FileOperationKind.COPY
+              ? filesCli.copy({ sources: spec.sources, destination: spec.destination, name: spec.name, dryrun: false })
+              : spec.kind === FileOperationKind.MOVE
+                ? filesCli.move({ sources: spec.sources, destination: spec.destination, name: spec.name, dryrun: false, mergeFiles })
+                : filesCli.remove({ sources: spec.sources, dryrun: false, permanent }),
         spec.kind === FileOperationKind.MOVE && spec.sources.length === 1 && !!spec.name,
       );
     },
@@ -156,7 +180,7 @@ export const useFileOperations = (onComplete: () => Promise<void>) => {
 
   const paste = useCallback(
     async (destination: FileOperationRef) => {
-      if (!clipboard?.files.length) throw new Error(t`Cut files first`);
+      if (!clipboard?.files.length) throw new Error(t`Cut or copy files first`);
       await start(FileOperationSpec.create({ kind: clipboard.kind, sources: clipboard.files.map(fileOperationReference), destination }));
       if (clipboard.kind === FileOperationKind.MOVE) setClipboard(undefined);
     },

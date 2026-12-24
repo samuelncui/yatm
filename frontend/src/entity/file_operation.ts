@@ -154,6 +154,18 @@ export interface FileOperationSummary {
      * @generated from protobuf field: int64 version_count = 11
      */
     versionCount: bigint;
+    /**
+     * A Copy states, from its plan on, the Files it leaves out because they have no saved version,
+     * and the Files it leaves alone because the destination already holds their content under that
+     * name. Otherwise zero.
+     *
+     * @generated from protobuf field: int64 unsaved_count = 12
+     */
+    unsavedCount: bigint;
+    /**
+     * @generated from protobuf field: int64 existing_count = 13
+     */
+    existingCount: bigint;
 }
 /**
  * @generated from protobuf message yatm.v1.FileOperationResult
@@ -187,6 +199,10 @@ export enum FileOperationKind {
      * @generated from protobuf enum value: FILE_OPERATION_KIND_MOVE = 2;
      */
     MOVE = 2,
+    /**
+     * @generated from protobuf enum value: FILE_OPERATION_KIND_COPY = 3;
+     */
+    COPY = 3,
     /**
      * @generated from protobuf enum value: FILE_OPERATION_KIND_REMOVE = 4;
      */
@@ -481,7 +497,9 @@ class FileOperationSummary$Type extends MessageType<FileOperationSummary> {
             { no: 8, name: "dryrun", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
             { no: 9, name: "file_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 10, name: "directory_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 11, name: "version_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
+            { no: 11, name: "version_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 12, name: "unsaved_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 13, name: "existing_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
         ]);
     }
     create(value?: PartialMessage<FileOperationSummary>): FileOperationSummary {
@@ -497,6 +515,8 @@ class FileOperationSummary$Type extends MessageType<FileOperationSummary> {
         message.fileCount = 0n;
         message.directoryCount = 0n;
         message.versionCount = 0n;
+        message.unsavedCount = 0n;
+        message.existingCount = 0n;
         if (value !== undefined)
             reflectionMergePartial<FileOperationSummary>(this, message, value);
         return message;
@@ -538,6 +558,12 @@ class FileOperationSummary$Type extends MessageType<FileOperationSummary> {
                     break;
                 case /* int64 version_count */ 11:
                     message.versionCount = reader.int64().toBigInt();
+                    break;
+                case /* int64 unsaved_count */ 12:
+                    message.unsavedCount = reader.int64().toBigInt();
+                    break;
+                case /* int64 existing_count */ 13:
+                    message.existingCount = reader.int64().toBigInt();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -584,6 +610,12 @@ class FileOperationSummary$Type extends MessageType<FileOperationSummary> {
         /* int64 version_count = 11; */
         if (message.versionCount !== 0n)
             writer.tag(11, WireType.Varint).int64(message.versionCount);
+        /* int64 unsaved_count = 12; */
+        if (message.unsavedCount !== 0n)
+            writer.tag(12, WireType.Varint).int64(message.unsavedCount);
+        /* int64 existing_count = 13; */
+        if (message.existingCount !== 0n)
+            writer.tag(13, WireType.Varint).int64(message.existingCount);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);

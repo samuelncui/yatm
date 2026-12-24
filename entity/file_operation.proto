@@ -10,6 +10,7 @@ enum FileOperationKind {
   FILE_OPERATION_KIND_UNSPECIFIED = 0;
   FILE_OPERATION_KIND_MKDIR = 1;
   FILE_OPERATION_KIND_MOVE = 2;
+  FILE_OPERATION_KIND_COPY = 3;
   FILE_OPERATION_KIND_REMOVE = 4;
   FILE_OPERATION_KIND_UPDATE_METADATA = 5;
   FILE_OPERATION_KIND_ADMIT = 6;
@@ -67,6 +68,11 @@ message FileOperationSummary {
   int64 file_count = 9;
   int64 directory_count = 10;
   int64 version_count = 11;
+  // A Copy states, from its plan on, the Files it leaves out because they have no saved version,
+  // and the Files it leaves alone because the destination already holds their content under that
+  // name. Otherwise zero.
+  int64 unsaved_count = 12;
+  int64 existing_count = 13;
 }
 message FileOperationResult {
   FileOperationEntry entry = 1;

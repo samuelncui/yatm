@@ -135,3 +135,11 @@ func objectEngine(t *testing.T, store *objectStore) *Engine {
 	require.NoError(t, err)
 	return engine
 }
+
+func (s *objectStore) SavedContents(context.Context, []Node) (map[string][]byte, error) {
+	return nil, fmt.Errorf("objects have no saved content")
+}
+
+func (s *objectStore) Copy(context.Context, []Primitive) ([]Receipt, error) {
+	return nil, fmt.Errorf("objects cannot be copied")
+}

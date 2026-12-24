@@ -175,6 +175,21 @@ func (l *Library) ReadFileRows(ctx context.Context, ids []int64) (map[int64]*Fil
 	return result, nil
 }
 
+// ReadSavedFiles states which of the Files have a saved version.
+func (l *Library) ReadSavedFiles(ctx context.Context, ids []int64) (map[int64]bool, error) {
+	result := make(map[int64]bool, len(ids))
+	for batch := range slices.Chunk(uniqueFileIDs(ids), batchSize) {
+		var saved []int64
+		if err := l.readDB().WithContext(ctx).Model(&FileVersion{}).Where("file_id IN ?", batch).Distinct().Pluck("file_id", &saved).Error; err != nil {
+			return nil, fmt.Errorf("read saved Files failed, %w", err)
+		}
+		for _, id := range saved {
+			result[id] = true
+		}
+	}
+	return result, nil
+}
+
 // CheckFileDirectory validates one logical Library directory from its row alone, without
 // physical-fact hydration. The root and Trash are directories.
 func (l *Library) CheckFileDirectory(ctx context.Context, id int64) error {

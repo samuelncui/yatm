@@ -26,6 +26,7 @@ const (
 	FilesService_UpdateMetadata_FullMethodName           = "/yatm.v1.FilesService/UpdateMetadata"
 	FilesService_Mkdir_FullMethodName                    = "/yatm.v1.FilesService/Mkdir"
 	FilesService_Move_FullMethodName                     = "/yatm.v1.FilesService/Move"
+	FilesService_Copy_FullMethodName                     = "/yatm.v1.FilesService/Copy"
 	FilesService_Remove_FullMethodName                   = "/yatm.v1.FilesService/Remove"
 	FilesService_GetVersion_FullMethodName               = "/yatm.v1.FilesService/GetVersion"
 	FilesService_ListVersions_FullMethodName             = "/yatm.v1.FilesService/ListVersions"
@@ -55,6 +56,9 @@ type FilesServiceClient interface {
 	UpdateMetadata(ctx context.Context, in *UpdateFilesMetadataRequest, opts ...grpc.CallOption) (*UpdateFilesMetadataResponse, error)
 	Mkdir(ctx context.Context, in *MkdirFilesRequest, opts ...grpc.CallOption) (FilesService_MkdirClient, error)
 	Move(ctx context.Context, in *MoveFilesRequest, opts ...grpc.CallOption) (FilesService_MoveClient, error)
+	// Copy makes new Library Files with the saved version, tags and Note of the sources. It reads and
+	// writes nothing on disks or Media.
+	Copy(ctx context.Context, in *CopyFilesRequest, opts ...grpc.CallOption) (FilesService_CopyClient, error)
 	Remove(ctx context.Context, in *RemoveFilesRequest, opts ...grpc.CallOption) (FilesService_RemoveClient, error)
 	GetVersion(ctx context.Context, in *GetFileVersionRequest, opts ...grpc.CallOption) (*GetFileVersionResponse, error)
 	ListVersions(ctx context.Context, in *ListFileVersionsRequest, opts ...grpc.CallOption) (*ListFileVersionsResponse, error)
@@ -236,8 +240,40 @@ func (x *filesServiceMoveClient) Recv() (*MoveFilesResponse, error) {
 	return m, nil
 }
 
+func (c *filesServiceClient) Copy(ctx context.Context, in *CopyFilesRequest, opts ...grpc.CallOption) (FilesService_CopyClient, error) {
+	stream, err := c.cc.NewStream(ctx, &FilesService_ServiceDesc.Streams[4], FilesService_Copy_FullMethodName, opts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &filesServiceCopyClient{stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+type FilesService_CopyClient interface {
+	Recv() (*CopyFilesResponse, error)
+	grpc.ClientStream
+}
+
+type filesServiceCopyClient struct {
+	grpc.ClientStream
+}
+
+func (x *filesServiceCopyClient) Recv() (*CopyFilesResponse, error) {
+	m := new(CopyFilesResponse)
+	if err := x.ClientStream.RecvMsg(m); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
 func (c *filesServiceClient) Remove(ctx context.Context, in *RemoveFilesRequest, opts ...grpc.CallOption) (FilesService_RemoveClient, error) {
-	stream, err := c.cc.NewStream(ctx, &FilesService_ServiceDesc.Streams[4], FilesService_Remove_FullMethodName, opts...)
+	stream, err := c.cc.NewStream(ctx, &FilesService_ServiceDesc.Streams[5], FilesService_Remove_FullMethodName, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -350,7 +386,7 @@ func (c *filesServiceClient) CloseIdenticalResult(ctx context.Context, in *Close
 }
 
 func (c *filesServiceClient) KeepIdentical(ctx context.Context, in *KeepIdenticalRequest, opts ...grpc.CallOption) (FilesService_KeepIdenticalClient, error) {
-	stream, err := c.cc.NewStream(ctx, &FilesService_ServiceDesc.Streams[5], FilesService_KeepIdentical_FullMethodName, opts...)
+	stream, err := c.cc.NewStream(ctx, &FilesService_ServiceDesc.Streams[6], FilesService_KeepIdentical_FullMethodName, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -421,6 +457,9 @@ type FilesServiceServer interface {
 	UpdateMetadata(context.Context, *UpdateFilesMetadataRequest) (*UpdateFilesMetadataResponse, error)
 	Mkdir(*MkdirFilesRequest, FilesService_MkdirServer) error
 	Move(*MoveFilesRequest, FilesService_MoveServer) error
+	// Copy makes new Library Files with the saved version, tags and Note of the sources. It reads and
+	// writes nothing on disks or Media.
+	Copy(*CopyFilesRequest, FilesService_CopyServer) error
 	Remove(*RemoveFilesRequest, FilesService_RemoveServer) error
 	GetVersion(context.Context, *GetFileVersionRequest) (*GetFileVersionResponse, error)
 	ListVersions(context.Context, *ListFileVersionsRequest) (*ListFileVersionsResponse, error)
@@ -464,6 +503,9 @@ func (UnimplementedFilesServiceServer) Mkdir(*MkdirFilesRequest, FilesService_Mk
 }
 func (UnimplementedFilesServiceServer) Move(*MoveFilesRequest, FilesService_MoveServer) error {
 	return status.Errorf(codes.Unimplemented, "method Move not implemented")
+}
+func (UnimplementedFilesServiceServer) Copy(*CopyFilesRequest, FilesService_CopyServer) error {
+	return status.Errorf(codes.Unimplemented, "method Copy not implemented")
 }
 func (UnimplementedFilesServiceServer) Remove(*RemoveFilesRequest, FilesService_RemoveServer) error {
 	return status.Errorf(codes.Unimplemented, "method Remove not implemented")
@@ -655,6 +697,27 @@ type filesServiceMoveServer struct {
 }
 
 func (x *filesServiceMoveServer) Send(m *MoveFilesResponse) error {
+	return x.ServerStream.SendMsg(m)
+}
+
+func _FilesService_Copy_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(CopyFilesRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(FilesServiceServer).Copy(m, &filesServiceCopyServer{stream})
+}
+
+type FilesService_CopyServer interface {
+	Send(*CopyFilesResponse) error
+	grpc.ServerStream
+}
+
+type filesServiceCopyServer struct {
+	grpc.ServerStream
+}
+
+func (x *filesServiceCopyServer) Send(m *CopyFilesResponse) error {
 	return x.ServerStream.SendMsg(m)
 }
 
@@ -1003,6 +1066,11 @@ var FilesService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "Move",
 			Handler:       _FilesService_Move_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "Copy",
+			Handler:       _FilesService_Copy_Handler,
 			ServerStreams: true,
 		},
 		{

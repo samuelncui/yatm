@@ -40,6 +40,17 @@ export const CutFilesAction = defineFileAction({
   hotkeys: ["ctrl+x", "command+x"],
   button: { name: "Cut", toolbar: true, contextMenu: true, group: "Actions", icon: ChonkyIconName.copy },
 });
+export const CopyFilesAction = defineFileAction({
+  id: "copy_library_files",
+  requiresSelection: true,
+  hotkeys: ["ctrl+c", "command+c"],
+  button: { name: "Copy", toolbar: true, contextMenu: true, group: "Actions", icon: ChonkyIconName.copy },
+});
+export const CopyToAction = defineFileAction({
+  id: "copy_to",
+  requiresSelection: true,
+  button: { name: "Copy to…", toolbar: true, contextMenu: true, group: "Actions", icon: ChonkyIconName.copy },
+});
 export const MergeIntoAction = defineFileAction({
   id: "merge_into",
   requiresSelection: true,

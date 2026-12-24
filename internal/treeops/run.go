@@ -3,6 +3,8 @@ package treeops
 import (
 	"context"
 	"fmt"
+
+	"gorm.io/gorm"
 )
 
 func (e *Engine) Roots(ctx context.Context) ([]Root, error) {
@@ -23,6 +25,9 @@ func (e *Engine) Totals(ctx context.Context) (int64, int64, error) {
 // holds the writer for tens of milliseconds; four times larger batches saved under 3% of a
 // million-entry deletion.
 const PurgeBatch = 4096
+
+// CopyBatch bounds the Copy entries one store commit creates; each new file is several rows.
+const CopyBatch = 1000
 
 func (e *Engine) Run(ctx context.Context, emit func(Result) error) error {
 	// Every primitive settles individually and reports its outcome as it settles.
@@ -97,8 +102,63 @@ func stepResult(item step, rootError string) Result {
 }
 
 func (e *Engine) runRoot(ctx context.Context, root *Root, settled func(step) error) error {
-	// Ordered primitives preserve their actual per-entry result before proceeding.
-	return e.each(ctx, root.ID, func(item step) error { return e.apply(ctx, item, settled) })
+	// Ordered primitives preserve their actual per-entry result before proceeding; consecutive
+	// copies share one commit per batch.
+	var pending []step
+	copyPending := func() error {
+		if len(pending) == 0 {
+			return nil
+		}
+		batch := pending
+		pending = pending[:0]
+		return e.applyCopies(ctx, batch, settled)
+	}
+	if err := e.each(ctx, root.ID, func(item step) error {
+		if item.Kind != Copy {
+			if err := copyPending(); err != nil {
+				return err
+			}
+			return e.apply(ctx, item, settled)
+		}
+		if pending = append(pending, item); len(pending) < CopyBatch {
+			return nil
+		}
+		return copyPending()
+	}); err != nil {
+		return err
+	}
+	return copyPending()
+}
+
+// applyCopies commits one batch and then records and reports each of its entries. A failed commit
+// leaves the whole batch uncreated.
+func (e *Engine) applyCopies(ctx context.Context, items []step, settled func(step) error) error {
+	primitives := make([]Primitive, 0, len(items))
+	for _, item := range items {
+		primitives = append(primitives, Primitive{ID: item.ID, Kind: item.Kind, Source: item.Source, Target: item.Target})
+	}
+
+	// Once admitted, a batch settles its commit and receipts before stopping.
+	ctx = context.WithoutCancel(ctx)
+	receipts, applyErr := e.store.Copy(ctx, primitives)
+	for index := range items {
+		item := &items[index]
+		if applyErr != nil {
+			item.Outcome = Failed
+			item.Error = fmt.Sprintf("%s %q to %q failed: %v", item.Kind, item.Source.Path, item.Target.Path, applyErr)
+			continue
+		}
+		item.Result, item.Outcome = receipts[index].Node, Succeeded
+	}
+	if err := e.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return tx.Save(&items).Error }); err != nil {
+		return err
+	}
+	for _, item := range items {
+		if err := settled(item); err != nil {
+			return err
+		}
+	}
+	return applyErr
 }
 
 func (e *Engine) apply(ctx context.Context, item step, settled func(step) error) error {

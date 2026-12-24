@@ -15,6 +15,7 @@ import (
 var rpcCommandBindings = map[string]string{
 	entity.FilesService_Mkdir_FullMethodName:             "mkdir",
 	entity.FilesService_Move_FullMethodName:              "mv",
+	entity.FilesService_Copy_FullMethodName:              "cp",
 	entity.FilesService_Remove_FullMethodName:            "rm",
 	entity.PreviewService_Get_FullMethodName:             "preview get",
 	entity.PreviewService_GetCapabilities_FullMethodName: "preview capabilities",

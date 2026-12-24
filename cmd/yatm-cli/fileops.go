@@ -50,6 +50,7 @@ func registerFileOperationCommands(root *flags.Command, rt *runtime) error {
 	// Ordinary file operations finish within the request and stream bounded JSON Lines results.
 	return addCommands(root,
 		commandSpec{name: "mv", description: "Move or rename selected entries, or with --merge-files merge Library files into the Files holding their names", handler: &fileMoveCommand{fileOperationRunCommand: fileOperationRunCommand{runtime: rt, kind: entity.FileOperationKind_FILE_OPERATION_KIND_MOVE}}},
+		commandSpec{name: "cp", description: "Copy Library Files and directories: new Files with the latest saved version, tags and Note, without originals", handler: &fileOperationRunCommand{runtime: rt, kind: entity.FileOperationKind_FILE_OPERATION_KIND_COPY}},
 		commandSpec{name: "mkdir", description: "Create a directory", handler: &fileOperationRunCommand{runtime: rt, kind: entity.FileOperationKind_FILE_OPERATION_KIND_MKDIR}},
 		commandSpec{name: "rm", description: "Move selected entries into Trash, or with --permanent delete entries inside the Library Trash for good", handler: &fileRemoveCommand{fileOperationRunCommand: fileOperationRunCommand{runtime: rt, kind: entity.FileOperationKind_FILE_OPERATION_KIND_REMOVE}}},
 	)
@@ -75,6 +76,12 @@ func (c *fileOperationRunCommand) Execute(_ []string) error {
 	if c.kind == entity.FileOperationKind_FILE_OPERATION_KIND_MOVE && c.Destination == nil {
 		return usageError(fmt.Errorf("mv requires destination"))
 	}
+	if c.kind == entity.FileOperationKind_FILE_OPERATION_KIND_COPY && !c.Library {
+		return usageError(fmt.Errorf("cp applies only to --library"))
+	}
+	if c.kind == entity.FileOperationKind_FILE_OPERATION_KIND_COPY && c.Destination == nil {
+		return usageError(fmt.Errorf("cp requires destination"))
+	}
 	if c.kind == entity.FileOperationKind_FILE_OPERATION_KIND_REMOVE && (c.Destination != nil || c.Name != "") {
 		return usageError(fmt.Errorf("rm does not accept destination or name"))
 	}
@@ -84,7 +91,8 @@ func (c *fileOperationRunCommand) Execute(_ []string) error {
 	if c.mergeFiles && !c.Library {
 		return usageError(fmt.Errorf("--merge-files applies only to mv --library"))
 	}
-	if c.kind == entity.FileOperationKind_FILE_OPERATION_KIND_MOVE && c.Name != "" && len(c.Sources) != 1 {
+	named := c.kind == entity.FileOperationKind_FILE_OPERATION_KIND_MOVE || c.kind == entity.FileOperationKind_FILE_OPERATION_KIND_COPY
+	if named && c.Name != "" && len(c.Sources) != 1 {
 		return usageError(fmt.Errorf("name requires exactly one source"))
 	}
 
@@ -115,6 +123,10 @@ func (c *fileOperationRunCommand) Execute(_ []string) error {
 		return executeFileOperation(ctx, c.runtime, entity.FilesService_Move_FullMethodName,
 			&entity.MoveFilesRequest{Sources: spec.Sources, Destination: spec.Destination, Name: spec.Name, Dryrun: c.DryRun, MergeFiles: c.mergeFiles},
 			(*entity.MoveFilesResponse).GetResult)
+	case entity.FileOperationKind_FILE_OPERATION_KIND_COPY:
+		return executeFileOperation(ctx, c.runtime, entity.FilesService_Copy_FullMethodName,
+			&entity.CopyFilesRequest{Sources: spec.Sources, Destination: spec.Destination, Name: spec.Name, Dryrun: c.DryRun},
+			(*entity.CopyFilesResponse).GetResult)
 	case entity.FileOperationKind_FILE_OPERATION_KIND_MKDIR:
 		return executeFileOperation(ctx, c.runtime, entity.FilesService_Mkdir_FullMethodName,
 			&entity.MkdirFilesRequest{Destination: spec.Destination, Name: spec.Name, Dryrun: c.DryRun},

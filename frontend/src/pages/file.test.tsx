@@ -230,6 +230,8 @@ import {
   RestoreLibraryAction,
   EditFileMetadataAction,
   ScanFilesAction,
+  CopyFilesAction,
+  CopyToAction,
   CutFilesAction,
   MergeIntoAction,
   CreateFolder,
@@ -2124,5 +2126,156 @@ describe("Library file browser search", () => {
     );
     expect(toastError).not.toHaveBeenCalled();
     expect(execute).not.toHaveBeenCalled();
+  });
+});
+
+describe("copy within the Library", () => {
+  const operationsWith = (values: Partial<FileOperations> = {}): FileOperations => ({
+    clipboard: undefined,
+    startKeep: vi.fn(),
+    start: vi.fn().mockResolvedValue(undefined),
+    setClipboard: vi.fn(),
+    paste: vi.fn(),
+    ...values,
+  });
+  const renderBrowser = (name: string, operations: FileOperations) =>
+    renderHook(() =>
+      useFileBrowser(createRef<FileBrowserHandle>(), name, vi.fn(), undefined, vi.fn(), undefined, undefined, FileScope.ALL, {
+        operations,
+        confirmRemove: true,
+      }),
+    );
+  const saved = { id: "8", operationReference: { target: { oneofKind: "fileId" as const, fileId: 8n } }, name: "a.txt" };
+  const copyable = { ...saved, allowedOperations: [FileOperationKind.MOVE, FileOperationKind.COPY] };
+  const unsaved = (id: string, name: string) => ({
+    id,
+    name,
+    operationReference: { target: { oneofKind: "fileId" as const, fileId: BigInt(id) } },
+    allowedOperations: [FileOperationKind.MOVE],
+  });
+  const refusal = (name: string) => `A File without a saved version cannot be copied, since there is nothing to restore: ${name}`;
+
+  it("is offered for Library entries outside Trash, never for Location entries", async () => {
+    const operations = operationsWith();
+    const library = renderBrowser("copy-actions", operations);
+    await waitFor(() => expect(library.result.current.files).toHaveLength(0));
+    for (const action of [CopyFilesAction, CopyToAction]) {
+      const offered = library.result.current.browserProps.fileActions.find((value) => value.id === action.id) as {
+        fileFilter: (file: unknown) => boolean;
+      };
+      expect(offered.fileFilter(copyable)).toBe(true);
+      expect(offered.fileFilter(unsaved("9", "draft.txt"))).toBe(true);
+      expect(offered.fileFilter({ ...copyable, inLibraryTrash: true })).toBe(false);
+    }
+    act(() => library.result.current.browserProps.onFileAction({ id: CopyFilesAction.id, state: { selectedFilesForAction: [copyable] } } as any));
+    await waitFor(() => expect(operations.setClipboard).toHaveBeenCalledExactlyOnceWith({ kind: FileOperationKind.COPY, files: [copyable] }));
+
+    localStorage.setItem("copy-location:source", JSON.stringify({ kind: "location", id: "4", name: "Photos" }));
+    const location = renderBrowser("copy-location", operations);
+    await waitFor(() => expect(locationEntries).toHaveBeenCalled());
+    const ids = location.result.current.browserProps.fileActions.map((value) => value.id);
+    expect(ids).not.toContain(CopyFilesAction.id);
+    expect(ids).not.toContain(CopyToAction.id);
+  });
+
+  it.each([
+    { name: "Alt", copy: true, ctrlKey: false, kind: FileOperationKind.COPY },
+    { name: "Ctrl", copy: false, ctrlKey: true, kind: FileOperationKind.COPY },
+    { name: "no modifier", copy: false, ctrlKey: false, kind: FileOperationKind.MOVE },
+  ])("dragging with $name starts that operation", async ({ copy, ctrlKey, kind }) => {
+    const operations = operationsWith();
+    const { result } = renderBrowser(`copy-drag-${String(copy)}-${String(ctrlKey)}`, operations);
+    await waitFor(() => expect(fileGet).toHaveBeenCalled());
+    const destination = {
+      id: "5",
+      isDir: true,
+      name: "Archive",
+      operationReference: { target: { oneofKind: "fileId" as const, fileId: 5n } },
+      allowedOperations: [FileOperationKind.MKDIR],
+    };
+    window.dispatchEvent(new MouseEvent("drop", { ctrlKey }));
+    act(() => result.current.browserProps.onFileAction({ id: ChonkyActions.MoveFiles.id, payload: { destination, files: [copyable], copy } } as any));
+    await waitFor(() => expect(operations.start).toHaveBeenCalledOnce());
+    expect(vi.mocked(operations.start).mock.calls[0][0].kind).toBe(kind);
+  });
+
+  it.each([
+    { name: "Copy of one File", action: CopyFilesAction.id, files: [unsaved("9", "draft.txt")] },
+    { name: "Copy of a mixed selection", action: CopyFilesAction.id, files: [unsaved("10", "later.txt"), copyable, unsaved("9", "draft.txt")] },
+    { name: "Copy to of a mixed selection", action: CopyToAction.id, files: [copyable, unsaved("9", "draft.txt")] },
+    { name: "a drag with the copy modifier", action: ChonkyActions.MoveFiles.id, files: [copyable, unsaved("9", "draft.txt")] },
+  ])("$name copies nothing and names the first File without a saved version", async ({ name, action, files }) => {
+    const operations = operationsWith();
+    toastError.mockClear();
+    const { result } = renderBrowser(`copy-refused-${name}`, operations);
+    await waitFor(() => expect(fileGet).toHaveBeenCalled());
+    const destination = { id: "5", isDir: true, name: "Archive", allowedOperations: [FileOperationKind.MKDIR] };
+    const data =
+      action === ChonkyActions.MoveFiles.id
+        ? { id: action, payload: { destination, files, copy: true } }
+        : { id: action, state: { selectedFilesForAction: files } };
+    act(() => result.current.browserProps.onFileAction(data as any));
+    await waitFor(() => expect(toastError).toHaveBeenCalledExactlyOnceWith(refusal("draft.txt")));
+    expect(operations.setClipboard).not.toHaveBeenCalled();
+    expect(operations.start).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("copies into the folder chosen for Copy to", async () => {
+    fileGet.mockImplementation(({ id }: { id: bigint }) =>
+      call({
+        children:
+          id === 0n
+            ? [
+                { id: 8n, parentId: 0n, name: "report.txt" },
+                { id: 5n, parentId: 0n, name: "Archive", kind: FileKind.DIRECTORY },
+              ]
+            : [],
+      }),
+    );
+    const operations = operationsWith();
+    function Page() {
+      const browser = useFileBrowser(createRef<FileBrowserHandle>(), "copy-to", vi.fn(), undefined, vi.fn(), undefined, undefined, FileScope.ALL, {
+        operations,
+        confirmRemove: true,
+      });
+      return (
+        <>
+          <button
+            disabled={browser.files.length < 2}
+            onClick={() =>
+              browser.browserProps.onFileAction({
+                id: CopyToAction.id,
+                state: { selectedFilesForAction: [{ ...browser.files[0], allowedOperations: [FileOperationKind.MOVE, FileOperationKind.COPY] }] },
+              } as any)
+            }
+          >
+            Copy selection
+          </button>
+          {browser.dialog}
+        </>
+      );
+    }
+    render(
+      <MemoryRouter>
+        <Page />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(screen.getByRole("button", { name: "Copy selection" })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: "Copy selection" }));
+    const chooser = await screen.findByRole("dialog", { name: "Copy to…" });
+    // The selection's own folder can take a copy, under a numbered name.
+    await within(chooser).findByRole("button", { name: "Archive" });
+    expect(within(chooser).getByRole("button", { name: "Choose" })).toBeEnabled();
+    await userEvent.dblClick(within(chooser).getByRole("button", { name: "Archive" }));
+    await waitFor(() => expect(within(chooser).getByRole("button", { name: "Choose" })).toBeEnabled());
+    await userEvent.click(within(chooser).getByRole("button", { name: "Choose" }));
+    await waitFor(() => expect(operations.start).toHaveBeenCalledOnce());
+    expect(vi.mocked(operations.start).mock.calls[0][0]).toEqual(
+      expect.objectContaining({
+        kind: FileOperationKind.COPY,
+        destination: expect.objectContaining({ target: { oneofKind: "fileId", fileId: 5n } }),
+      }),
+    );
   });
 });

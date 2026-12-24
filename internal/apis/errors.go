@@ -42,6 +42,8 @@ var statusCodes = []struct {
 	{executor.ErrMeasureExcluded, codes.FailedPrecondition},
 	{files.ErrKeepNotMember, codes.InvalidArgument},
 	{files.ErrMergeFilesLocation, codes.InvalidArgument},
+	{files.ErrCopyLocation, codes.InvalidArgument},
+	{files.ErrNoSavedVersion, codes.FailedPrecondition},
 }
 
 // StatusError maps a handler error to its gRPC status. An error that already carries a status,

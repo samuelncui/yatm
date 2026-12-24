@@ -275,6 +275,9 @@ msgstr "512 KiB (default)"
 msgid "A file operation is already in progress for this group."
 msgstr "A file operation is already in progress for this group."
 
+msgid "A File without a saved version cannot be copied, since there is nothing to restore: {name}"
+msgstr "A File without a saved version cannot be copied, since there is nothing to restore: {name}"
+
 msgid "A Hard disk that is a member of a storage pool, a RAID or LVM, or that holds LUKS data is refused, and so is one whose filesystem is registered in the Library."
 msgstr "A Hard disk that is a member of a storage pool, a RAID or LVM, or that holds LUKS data is refused, and so is one whose filesystem is registered in the Library."
 
@@ -919,9 +922,26 @@ msgstr "Continued line"
 msgid "Copied"
 msgstr "Copied"
 
+msgctxt "file action"
+msgid "Copy"
+msgstr "Copy"
+
+msgid "Copy files failed"
+msgstr "Copy files failed"
+
+msgid "Copy finished. Left out without a saved version: {unsavedCount}. Already there: {existingCount}."
+msgstr "Copy finished. Left out without a saved version: {unsavedCount}. Already there: {existingCount}."
+
 msgctxt "file browser"
 msgid "Copy path"
 msgstr "Copy path"
+
+msgid "Copy to…"
+msgstr "Copy to…"
+
+msgctxt "file action"
+msgid "Copy to…"
+msgstr "Copy to…"
 
 msgctxt "Job phase"
 msgid "copying from media"
@@ -930,6 +950,9 @@ msgstr "copying from media"
 msgctxt "Job phase"
 msgid "copying to media"
 msgstr "copying to media"
+
+msgid "Copying…"
+msgstr "Copying…"
 
 msgid "Could not add saved version"
 msgstr "Could not add saved version"
@@ -1236,8 +1259,8 @@ msgctxt "file action"
 msgid "Cut"
 msgstr "Cut"
 
-msgid "Cut files first"
-msgstr "Cut files first"
+msgid "Cut or copy files first"
+msgstr "Cut or copy files first"
 
 msgid "Damaged"
 msgstr "Damaged"

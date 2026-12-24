@@ -275,6 +275,9 @@ msgstr "512 KiB（默认）"
 msgid "A file operation is already in progress for this group."
 msgstr "此分组已有文件操作正在进行。"
 
+msgid "A File without a saved version cannot be copied, since there is nothing to restore: {name}"
+msgstr "没有已保存版本的文件无法复制，因为没有可恢复的内容：{name}"
+
 msgid "A Hard disk that is a member of a storage pool, a RAID or LVM, or that holds LUKS data is refused, and so is one whose filesystem is registered in the Library."
 msgstr "属于存储池、RAID 或 LVM 成员，或含有 LUKS 数据的硬盘会被拒绝，文件系统已登记在资料库中的硬盘也会被拒绝。"
 
@@ -919,9 +922,26 @@ msgstr "续行"
 msgid "Copied"
 msgstr "已复制"
 
+msgctxt "file action"
+msgid "Copy"
+msgstr "复制"
+
+msgid "Copy files failed"
+msgstr "复制失败"
+
+msgid "Copy finished. Left out without a saved version: {unsavedCount}. Already there: {existingCount}."
+msgstr "复制完成。没有已保存版本而未复制：{unsavedCount}；目标已有：{existingCount}。"
+
 msgctxt "file browser"
 msgid "Copy path"
 msgstr "复制路径"
+
+msgid "Copy to…"
+msgstr "复制到…"
+
+msgctxt "file action"
+msgid "Copy to…"
+msgstr "复制到…"
 
 msgctxt "Job phase"
 msgid "copying from media"
@@ -930,6 +950,9 @@ msgstr "正在从介质复制"
 msgctxt "Job phase"
 msgid "copying to media"
 msgstr "正在复制到介质"
+
+msgid "Copying…"
+msgstr "正在复制…"
 
 msgid "Could not add saved version"
 msgstr "无法添加已保存版本"
@@ -1236,8 +1259,8 @@ msgctxt "file action"
 msgid "Cut"
 msgstr "剪切"
 
-msgid "Cut files first"
-msgstr "请先剪切文件"
+msgid "Cut or copy files first"
+msgstr "请先剪切或复制文件"
 
 msgid "Damaged"
 msgstr "已损坏"

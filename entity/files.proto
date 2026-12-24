@@ -17,6 +17,9 @@ service FilesService {
   rpc UpdateMetadata(UpdateFilesMetadataRequest) returns (UpdateFilesMetadataResponse) {}
   rpc Mkdir(MkdirFilesRequest) returns (stream MkdirFilesResponse) {}
   rpc Move(MoveFilesRequest) returns (stream MoveFilesResponse) {}
+  // Copy makes new Library Files with the saved version, tags and Note of the sources. It reads and
+  // writes nothing on disks or Media.
+  rpc Copy(CopyFilesRequest) returns (stream CopyFilesResponse) {}
   rpc Remove(RemoveFilesRequest) returns (stream RemoveFilesResponse) {}
   rpc GetVersion(GetFileVersionRequest) returns (GetFileVersionResponse) {}
   rpc ListVersions(ListFileVersionsRequest) returns (ListFileVersionsResponse) {}
@@ -297,11 +300,20 @@ message MoveFilesRequest {
   // original still take a numbered name. Same-name folders merge either way.
   bool merge_files = 5;
 }
+// Library only. Sources lie outside the Trash; destination is an existing directory outside it, and
+// name an optional new name for a single source, as for Move.
+message CopyFilesRequest {
+  repeated FileOperationRef sources = 1;
+  FileOperationRef destination = 2;
+  string name = 3;
+  bool dryrun = 4;
+}
 // permanent is required for entries inside the Library Trash, which it removes for good, and
 // rejected anywhere else.
 message RemoveFilesRequest { repeated FileOperationRef sources = 1; bool dryrun = 2; bool permanent = 3; }
 message MkdirFilesResponse { FileOperationResult result = 1; }
 message MoveFilesResponse { FileOperationResult result = 1; }
+message CopyFilesResponse { FileOperationResult result = 1; }
 message RemoveFilesResponse { FileOperationResult result = 1; }
 message KeepIdenticalResponse { FileOperationResult result = 1; }
 

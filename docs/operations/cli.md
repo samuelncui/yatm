@@ -131,7 +131,7 @@ root. `/Photos/2026`, `Photos/2026`, `./Photos/2026` and `library:///Photos/2026
 select the same logical directory relative to that root. The CLI has no persistent
 working directory, never uses the client's `PWD` to resolve the operand, and never falls
 back from a failed lookup to filesystem paths. Positional path syntax applies only to `ls`; `du`,
-`mv`, `mkdir`, `rm` and other commands retain their existing arguments and flags.
+`mv`, `cp`, `mkdir`, `rm` and other commands retain their existing arguments and flags.
 
 `location://NAS/DCIM` selects `DCIM` relative to the registered root of the Location
 whose full, case-sensitive display name is exactly `NAS`. Both `location://NAS` and
@@ -178,6 +178,17 @@ adds only where the CLI differs: `archive write tape format` keeps `--confirm-fo
 because confirming the Tape barcode authorizes a write to a device rather than a dry-run decision,
 and a report needs no follow-up command — the
 same command without `--dryrun` performs the resolved work.
+
+## Copying Library entries
+
+`cp --library` takes the `--source`, `--destination`, `--name` and `--dryrun` of `mv --library` and has no Location form:
+
+```shell
+yatm-cli cp --library --source 42 --destination 7 --dryrun
+yatm-cli cp --library --source 42 --destination 7
+```
+
+It creates new Files with the latest saved version, tags and Note of the sources and no original, reading and writing nothing on disks or Media. A summary states `unsaved_count`, the files left out because they have no saved version, and `existing_count`, the files the destination already holds under that name with the same content, each omitted when zero; [Library and Volumes](library.md#organization-and-search) describes the workflow.
 
 ## Job creation options
 

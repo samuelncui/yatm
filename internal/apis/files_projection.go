@@ -46,6 +46,14 @@ func (s *filesService) libraryEntriesObserved(ctx context.Context, rows []*libra
 		}
 	}
 
+	saved := map[int64]bool{}
+	if projection[entity.FilesInclude_FILES_INCLUDE_OPERATIONS] {
+		saved, err = s.api.lib.ReadSavedFiles(ctx, ids)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+	}
+
 	// Assemble a coherent page without nested File, version, Preview or copy-count projections.
 	entries := make([]*entity.FilesEntry, 0, len(rows))
 	for _, file := range rows {
@@ -73,7 +81,7 @@ func (s *filesService) libraryEntriesObserved(ctx context.Context, rows []*libra
 			entry.InLibraryTrash = &inTrash
 		}
 		if projection[entity.FilesInclude_FILES_INCLUDE_OPERATIONS] {
-			entry.Operations = files.LibraryOperations(file, trashed[file.ID])
+			entry.Operations = files.LibraryOperations(file, trashed[file.ID], saved[file.ID])
 		}
 		entries = append(entries, entry)
 	}
@@ -97,7 +105,7 @@ func libraryRootEntry(projection filesProjection) *entity.FilesEntry {
 	entry := basicLibraryEntry(library.Root)
 	entry.Name = "Library"
 	if projection[entity.FilesInclude_FILES_INCLUDE_OPERATIONS] {
-		entry.Operations = files.LibraryOperations(library.Root, false)
+		entry.Operations = files.LibraryOperations(library.Root, false, false)
 	}
 	return entry
 }

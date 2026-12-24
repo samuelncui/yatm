@@ -30,6 +30,8 @@ const names: Record<string, MessageDescriptor> = {
   cut_files: msg({ message: "Cut", context: "file action" }),
   paste_files: msg({ message: "Paste", context: "file action" }),
   merge_into: msg({ message: "Merge into…", context: "file action" }),
+  copy_library_files: msg({ message: "Copy", context: "file action" }),
+  copy_to: msg({ message: "Copy to…", context: "file action" }),
   admit_location_files: msg({ message: "Add to Library", context: "file action" }),
   import_archive_positions: msg({ message: "Add to Library", context: "file action" }),
   scan_files: msg({ message: "Scan", context: "file action" }),

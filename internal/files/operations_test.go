@@ -51,7 +51,7 @@ func TestLibraryOperationsAgreeWithAdmission(t *testing.T) {
 		if entry.ID != 0 {
 			file, path = rows[entry.ID], paths[entry.ID]
 		}
-		offered := LibraryOperations(file, inTrash[entry.ID])
+		offered := LibraryOperations(file, inTrash[entry.ID], false)
 		service := &service{exe: f.exe, permanent: inTrash[entry.ID]}
 		for _, kind := range []entity.FileOperationKind{opMove, opRemove} {
 			if entry.ID == 0 {
@@ -65,8 +65,8 @@ func TestLibraryOperationsAgreeWithAdmission(t *testing.T) {
 	}
 
 	// Inside Trash an entry offers moving out and permanent deletion; Trash itself offers nothing.
-	require.Equal(t, []entity.FileOperationKind{opMove, opRemove}, LibraryOperations(rows[trashed.ID], inTrash[trashed.ID]))
-	require.Empty(t, LibraryOperations(rows[ancestors[0].ID], inTrash[ancestors[0].ID]))
+	require.Equal(t, []entity.FileOperationKind{opMove, opRemove}, LibraryOperations(rows[trashed.ID], inTrash[trashed.ID], false))
+	require.Empty(t, LibraryOperations(rows[ancestors[0].ID], inTrash[ancestors[0].ID], false))
 }
 
 func TestPlainRemoveNeverPurgesWhateverTheTrashIsCalled(t *testing.T) {

@@ -27,6 +27,12 @@ type service struct {
 // ErrMergeFilesLocation refuses merging files in a Location, where a file never replaces another.
 var ErrMergeFilesLocation = errors.New("merging files applies only to Library entries")
 
+// ErrCopyLocation refuses copying in a Location: a copy is a new Library File.
+var ErrCopyLocation = errors.New("copying applies only to Library entries")
+
+// ErrNoSavedVersion refuses copying a File that has nothing to restore.
+var ErrNoSavedVersion = errors.New("a File without a saved version cannot be copied, since there is nothing to restore")
+
 // ResultStream exposes request-bound results without coupling the shared engine to an RPC method.
 type ResultStream interface {
 	Context() context.Context
@@ -43,6 +49,12 @@ func Mkdir(exe *executor.Executor, req *entity.MkdirFilesRequest, stream ResultS
 // a moved Library file merges into the File holding its name when they do not both have an original.
 func Move(exe *executor.Executor, req *entity.MoveFilesRequest, stream ResultStream) error {
 	return (&service{exe: exe, mergeFiles: req.GetMergeFiles()}).execute(&entity.FileOperationSpec{Kind: entity.FileOperationKind_FILE_OPERATION_KIND_MOVE,
+		Sources: req.GetSources(), Destination: req.GetDestination(), Name: req.GetName()}, req.GetDryrun(), stream)
+}
+
+// Copy makes new Library Files and directories from the selected entries.
+func Copy(exe *executor.Executor, req *entity.CopyFilesRequest, stream ResultStream) error {
+	return (&service{exe: exe}).execute(&entity.FileOperationSpec{Kind: entity.FileOperationKind_FILE_OPERATION_KIND_COPY,
 		Sources: req.GetSources(), Destination: req.GetDestination(), Name: req.GetName()}, req.GetDryrun(), stream)
 }
 
@@ -64,6 +76,9 @@ func (s *service) execute(input *entity.FileOperationSpec, dryRun bool, stream R
 	}
 	if !logical && s.mergeFiles {
 		return ErrMergeFilesLocation
+	}
+	if !logical && spec.Kind == entity.FileOperationKind_FILE_OPERATION_KIND_COPY {
+		return ErrCopyLocation
 	}
 	if logical {
 		if err := s.admitLibrary(stream.Context(), spec); err != nil {
@@ -110,6 +125,8 @@ func (s *service) executeTree(spec *entity.FileOperationSpec, logical, dryRun bo
 	switch spec.Kind {
 	case entity.FileOperationKind_FILE_OPERATION_KIND_MOVE:
 		request.Kind = treeops.Move
+	case entity.FileOperationKind_FILE_OPERATION_KIND_COPY:
+		request.Kind = treeops.Copy
 	case entity.FileOperationKind_FILE_OPERATION_KIND_MKDIR:
 		request.Kind = treeops.Mkdir
 	case entity.FileOperationKind_FILE_OPERATION_KIND_REMOVE:
@@ -134,7 +151,12 @@ func (s *service) executeTree(spec *entity.FileOperationSpec, logical, dryRun bo
 	if err != nil {
 		return err
 	}
-	summary := &entity.FileOperationSummary{TotalItemCount: count, UnprocessedCount: count, TotalBytes: size, Dryrun: dryRun}
+	unsaved, existing, err := engine.Skipped(ctx)
+	if err != nil {
+		return err
+	}
+	summary := &entity.FileOperationSummary{TotalItemCount: count, UnprocessedCount: count, TotalBytes: size, Dryrun: dryRun,
+		UnsavedCount: unsaved, ExistingCount: existing}
 	if s.permanent {
 		if err := s.countPermanent(ctx, engine, summary); err != nil {
 			return err
@@ -243,7 +265,7 @@ func validateSpec(input *entity.FileOperationSpec) (*entity.FileOperationSpec, b
 		return nil, false, fmt.Errorf("select at most 1000 operation roots")
 	}
 	switch spec.Kind {
-	case entity.FileOperationKind_FILE_OPERATION_KIND_MOVE:
+	case entity.FileOperationKind_FILE_OPERATION_KIND_MOVE, entity.FileOperationKind_FILE_OPERATION_KIND_COPY:
 		if len(spec.Sources) == 0 || spec.Destination == nil {
 			return nil, false, fmt.Errorf("sources and destination are required")
 		}

@@ -38,6 +38,8 @@ type fileOperationStub struct {
 	removed func(*entity.RemoveFilesRequest)
 	// moved receives each Move request as sent, including its merge option.
 	moved func(*entity.MoveFilesRequest)
+	// copied receives each Copy request as sent.
+	copied func(*entity.CopyFilesRequest)
 }
 
 func (s *fileOperationStub) Get(ctx context.Context, request *entity.GetFileRequest) (*entity.GetFileResponse, error) {
@@ -59,6 +61,14 @@ func (s *fileOperationStub) Move(r *entity.MoveFilesRequest, stream entity.Files
 	}
 	return s.execute(&entity.FileOperationSpec{Kind: entity.FileOperationKind_FILE_OPERATION_KIND_MOVE, Sources: r.Sources, Destination: r.Destination, Name: r.Name}, operationTestStreamAdapter{stream.Context(), func(result *entity.FileOperationResult) error {
 		return stream.Send(&entity.MoveFilesResponse{Result: result})
+	}})
+}
+func (s *fileOperationStub) Copy(r *entity.CopyFilesRequest, stream entity.FilesService_CopyServer) error {
+	if s.copied != nil {
+		s.copied(r)
+	}
+	return s.execute(&entity.FileOperationSpec{Kind: entity.FileOperationKind_FILE_OPERATION_KIND_COPY, Sources: r.Sources, Destination: r.Destination, Name: r.Name}, operationTestStreamAdapter{stream.Context(), func(result *entity.FileOperationResult) error {
+		return stream.Send(&entity.CopyFilesResponse{Result: result})
 	}})
 }
 func (s *fileOperationStub) Remove(r *entity.RemoveFilesRequest, stream entity.FilesService_RemoveServer) error {
@@ -341,6 +351,37 @@ func TestMergeFilesFlagIsRefusedOutsideLibraryMove(t *testing.T) {
 		exit, _, stderr := executeTestCLI("http://127.0.0.1:1", "", args...)
 		require.Equal(t, exitUsage, exit, stderr)
 		require.Contains(t, stderr, "merge-files")
+	}
+}
+
+func TestCopySendsTheLibraryRequestAndPrintsItsCounts(t *testing.T) {
+	// cp sends the references, name and dry-run decision, and reports the counts of what it left.
+	var sent *entity.CopyFilesRequest
+	server, _ := newGRPCWebTestServer(t, func(server *grpc.Server) {
+		entity.RegisterFilesServiceServer(server, &fileOperationStub{
+			copied: func(r *entity.CopyFilesRequest) { sent = r },
+			execute: func(_ *entity.FileOperationSpec, stream operationTestStream) error {
+				return stream.Send(&entity.FileOperationResult{Summary: &entity.FileOperationSummary{Completed: true, UnsavedCount: 2, ExistingCount: 3}})
+			},
+		})
+	}, nil, nil)
+	exit, stdout, stderr := executeTestCLI(server.URL, "", "cp", "--library", "--source", "7", "--destination", "0", "--name", "new", "--dryrun")
+	require.Equal(t, exitSuccess, exit, stderr)
+	require.EqualValues(t, 7, sent.Sources[0].GetFileId())
+	require.EqualValues(t, 0, sent.Destination.GetFileId())
+	require.Equal(t, "new", sent.Name)
+	require.True(t, sent.Dryrun)
+	require.Regexp(t, `"unsaved_?[cC]ount": *"2"`, stdout)
+	require.Regexp(t, `"existing_?[cC]ount": *"3"`, stdout)
+
+	// A Location entry is never copied, and the command says so before any request.
+	for _, args := range [][]string{
+		{"cp", "--location", "4", "--source", "a.txt", "--destination", "."},
+		{"cp", "--library", "--source", "7"},
+		{"cp", "--library", "--source", "7", "--destination", "0", "--merge-files"},
+	} {
+		exit, _, stderr := executeTestCLI("http://127.0.0.1:1", "", args...)
+		require.Equal(t, exitUsage, exit, stderr)
 	}
 }
 

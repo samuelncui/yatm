@@ -15,7 +15,7 @@ methods, and [Interface contracts](contracts.md) owns the rules shared across su
 | [JobService](../../entity/job.proto) | Common catalog, get/list, delete/cancel and logs |
 | [ArchiveJobService](../../entity/job_archive.proto) | Estimate, Create, GetCreation, WriteMedia, progress, manifest pages |
 | [RestoreJobService](../../entity/job_restore.proto) | Estimate, Create, GetCreation, RestoreMedia, progress, Media/candidate pages |
-| [FilesService](../../entity/files.proto) | Projected List, explicit Measure, basic Get, annotations, Mkdir/Move/Remove, versions, copies, single-signature duplicates, retained identical Find results with bounded rows, [Library-defined sorting](library.md#identical-file-tools), Keep/Merge, inventory admission and original relocation |
+| [FilesService](../../entity/files.proto) | Projected List, explicit Measure, basic Get, annotations, Mkdir/Move/Copy/Remove, versions, copies, single-signature duplicates, retained identical Find results with bounded rows, [Library-defined sorting](library.md#identical-file-tools), Keep/Merge, inventory admission and original relocation |
 | [ScanJobService](../../entity/job_scan.proto) | Location/Library selections or one device as the source, content/result policies, GetCreation, progress and paged entries |
 | [CalibrationJobService](../../entity/job_calibration.proto) | Create and run a Calibration on the cartridge loaded in the device: the data it holds, or test data written over it, progress with measured moves and fitted parameters |
 | [LocationService](../../entity/location.proto) | Register/list/get/update/delete, access summary and administrator discovery of unregistered paths |
@@ -89,9 +89,9 @@ Handlers return domain errors; the interceptor matches these sentinels with `err
 | Sentinel | Code |
 | --- | --- |
 | Access excluded by administrator rules | PermissionDenied |
-| Location busy, Location unverified, stored Settings unusable, Media series with members, Media series that another Job writes | FailedPrecondition |
+| Location busy, Location unverified, stored Settings unusable, Media series with members, Media series that another Job writes, copying a File without a saved version | FailedPrecondition |
 | Location conflict | Aborted |
-| Invalid request (a malformed field, page limit, cursor, log filter or name), invalid Settings, invalid Media series record, Keep survivor not a group member | InvalidArgument |
+| Invalid request (a malformed field, page limit, cursor, log filter or name), invalid Settings, invalid Media series record, Keep survivor not a group member, copying Location files | InvalidArgument |
 | Missing catalog record, File or Job | NotFound |
 
 An error that already carries a gRPC status, directly or wrapped with `%w`, keeps its code.

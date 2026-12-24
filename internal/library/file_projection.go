@@ -50,9 +50,8 @@ func hydrateFileViews(tx *gorm.DB, files ...*File) error {
 		if len(missing) == 0 {
 			continue
 		}
-		var versions []*FileVersion
-		if err := projection.Table("file_versions AS v").Select("v.*").Where("v.file_id IN ?", missing).
-			Where("v.id = (SELECT latest.id FROM file_versions latest WHERE latest.file_id = v.file_id ORDER BY (SELECT MAX(archived_at_ns) FROM file_version_archives WHERE version_id = latest.id) DESC NULLS LAST, latest.id DESC LIMIT 1)").Scan(&versions).Error; err != nil {
+		versions, err := latestVersions(projection, missing)
+		if err != nil {
 			return err
 		}
 		for _, version := range versions {

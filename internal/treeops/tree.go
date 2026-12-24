@@ -20,6 +20,9 @@ type Node struct {
 	Protected               bool
 	Deletion                Deletion
 	FileID, Size            int64
+	// Content identifies the saved content a Copy gives a new file; the engine reads it from the
+	// store while planning a Copy and it is empty otherwise, and for a file without saved content.
+	Content []byte
 }
 
 type Kind string
@@ -40,6 +43,9 @@ const (
 	RemoveEmpty Kind = "remove_empty"
 	// Merge folds a file into the existing file at its target and removes the source.
 	Merge Kind = "merge"
+	// Copy makes the target from the source, which stays: a new file with its saved content and
+	// annotations, or a directory, existing or new, that takes its annotations.
+	Copy Kind = "copy"
 )
 
 // Primitive performs one guarded change, never a recursive merge or traversal.
@@ -64,7 +70,9 @@ type Receipt struct {
 // enumerates only the entries a merge places. Purge deletes Purge entries in one write; the engine
 // passes descendants before their directories. Mergeable reports whether a file may merge into the
 // existing file holding its target; its Merge primitive applies the same rule again and fails when
-// the pair no longer qualifies.
+// the pair no longer qualifies. SavedContents identifies the saved content of those nodes that are
+// files holding some, by Ref. Copy applies Copy primitives in the order given in one write, a
+// directory before what it holds, and returns one receipt for each.
 type Store interface {
 	Stat(context.Context, string) (Node, error)
 	WalkChildren(context.Context, Node, func(Node) error) error
@@ -73,6 +81,8 @@ type Store interface {
 	ApplyPrimitive(context.Context, Primitive) (Receipt, error)
 	Purge(context.Context, []Node) error
 	Mergeable(ctx context.Context, source, target Node) (bool, error)
+	SavedContents(context.Context, []Node) (map[string][]byte, error)
+	Copy(context.Context, []Primitive) ([]Receipt, error)
 }
 
 // Options describe unavoidable storage semantics, not alternative algorithms.
@@ -99,6 +109,9 @@ type Root struct {
 	Target Node  `gorm:"serializer:json;type:blob"`
 	Error  string
 	Purge  bool
+	// Unsaved counts the files a Copy leaves out because they have no saved content, and Existing
+	// those it leaves alone because the destination already holds their content under that name.
+	Unsaved, Existing int64
 }
 
 type step struct {

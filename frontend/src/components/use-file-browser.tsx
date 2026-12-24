@@ -32,12 +32,22 @@ import type { LocationNavigation } from "@/components/original-location-link";
 import { DirectoryReadError } from "@/components/directory-read-error";
 import { scanSelectionEntry } from "@/components/scan-selection";
 import { collectionOptions, type ScanPrefill } from "@/components/scan-input";
-import { canPasteFiles, countPermanentRemoval, fileOperationReference, useFileOperations, type FileOperations } from "@/components/file-operations";
+import {
+  canPasteFiles,
+  canRequestCopy,
+  countPermanentRemoval,
+  fileOperationReference,
+  requireSavedVersions,
+  useFileOperations,
+  type FileOperations,
+} from "@/components/file-operations";
 import {
   AddLocationFileAction,
   ScanFilesAction,
   AddToArchiveListAction,
   RestoreLibraryAction,
+  CopyFilesAction,
+  CopyToAction,
   CutFilesAction,
   MergeIntoAction,
   PasteFilesAction,
@@ -52,7 +62,7 @@ import {
 } from "@/actions";
 import { selectionAddMessage, selectionEntriesForFiles, type SelectionKind } from "@/components/selection-waitlist-state";
 import { useActionDialog } from "@/components/action-dialog";
-import { MergeDestinationDialog } from "@/components/merge-destination";
+import { LibraryFolderDialog } from "@/components/library-folder-dialog";
 import { ListPlaceholder } from "@/components/list-placeholder";
 import { useFilesMeasure } from "@/components/use-files-measure";
 import { DetailModal } from "@/components/file-detail";
@@ -148,6 +158,16 @@ export const useFileBrowser = (
   const [metadataFiles, setMetadataFiles] = useState<FileData[]>([]);
   const [liveDetails, setLiveDetails] = useState<FileData>();
   const [mergeSources, setMergeSources] = useState<FileData[]>();
+  const [copySources, setCopySources] = useState<FileData[]>();
+  // The drag backend reports only Alt (Option) as copying; Ctrl, the copy modifier elsewhere, is read from the drop itself.
+  const copyDrop = useRef(false);
+  useEffect(() => {
+    const read = (event: globalThis.DragEvent) => {
+      copyDrop.current = event.ctrlKey;
+    };
+    window.addEventListener("drop", read, true);
+    return () => window.removeEventListener("drop", read, true);
+  }, []);
   const { ask, dialog } = useActionDialog();
   const localOperations = useFileOperations(refreshAll);
   const operations = organization?.operations ?? localOperations;
@@ -587,6 +607,26 @@ export const useFileBrowser = (
           if (!selectedAllow(FileOperationKind.MOVE)) return;
           operations.setClipboard({ kind: FileOperationKind.MOVE, files: selected });
           return;
+        case CopyFilesAction.id:
+          if (source.kind !== "library" || !selected.length || !selected.every(canRequestCopy)) return;
+          runUIAction(
+            async () => {
+              requireSavedVersions(selected);
+              operations.setClipboard({ kind: FileOperationKind.COPY, files: selected });
+            },
+            t`Copy files failed`,
+          );
+          return;
+        case CopyToAction.id:
+          if (source.kind !== "library" || searchState || !selected.length || !selected.every(canRequestCopy)) return;
+          runUIAction(
+            async () => {
+              requireSavedVersions(selected);
+              setCopySources(selected);
+            },
+            t`Copy files failed`,
+          );
+          return;
         case MergeIntoAction.id:
           if (source.kind !== "library" || searchState || !selectedAllow(FileOperationKind.MOVE) || selected.some(inLibraryTrash)) return;
           setMergeSources(selected);
@@ -630,17 +670,19 @@ export const useFileBrowser = (
           return;
         case ChonkyActions.MoveFiles.id: {
           const { destination: target, files: movedFiles, copy } = data.payload;
-          if (copy || !movedFiles.length || !movedFiles.every((file) => allowsFileOperation(file, FileOperationKind.MOVE))) return;
+          // Dragging with the platform's copy modifier copies, which only the Library offers.
+          const kind = copy || copyDrop.current ? FileOperationKind.COPY : FileOperationKind.MOVE;
+          const copying = kind === FileOperationKind.COPY;
+          if (copying && source.kind !== "library") return;
+          if (!movedFiles.length || !movedFiles.every((file) => (copying ? canRequestCopy(file) : allowsFileOperation(file, kind)))) return;
           runUIAction(
-            async () =>
-              operations.start(
-                FileOperationSpec.create({
-                  kind: FileOperationKind.MOVE,
-                  sources: movedFiles.map(fileOperationReference),
-                  destination: await destination(target),
-                }),
-              ),
-            t`Move files failed`,
+            async () => {
+              if (copying) requireSavedVersions(movedFiles);
+              await operations.start(
+                FileOperationSpec.create({ kind, sources: movedFiles.map(fileOperationReference), destination: await destination(target) }),
+              );
+            },
+            copying ? t`Copy files failed` : t`Move files failed`,
           );
           return;
         }
@@ -838,6 +880,7 @@ export const useFileBrowser = (
       paste,
       // A rename moves the entry within its folder, so it needs a folder that accepts entries: never Trash.
       { ...RenameFileAction, fileFilter: (file: FileData | null) => writable && allows(FileOperationKind.MOVE)(file) },
+      ...(source.kind === "library" ? [{ ...CopyFilesAction, fileFilter: canRequestCopy }] : []),
       { ...CutFilesAction, fileFilter: allows(FileOperationKind.MOVE) },
       ChonkyActions.MoveFiles,
       remove,
@@ -849,6 +892,7 @@ export const useFileBrowser = (
     return [
       ...common,
       ...organize,
+      { ...CopyToAction, fileFilter: canRequestCopy },
       { ...MergeIntoAction, fileFilter: (file: FileData | null) => allows(FileOperationKind.MOVE)(file) && !inLibraryTrash(file) },
     ];
   }, [searchState, source.kind, organization, loadError, folderChain, operations.clipboard, measurement.state.running]);
@@ -934,8 +978,28 @@ export const useFileBrowser = (
     dialog: (
       <>
         {dialog}
+        {copySources && (
+          <LibraryFolderDialog
+            title={t`Copy to…`}
+            initialID={currentID}
+            excludeWithin={copySources.filter((file) => file.isDir).map((file) => file.id)}
+            onClose={() => setCopySources(undefined)}
+            onChoose={(id) => {
+              const sources = copySources.map(fileOperationReference);
+              setCopySources(undefined);
+              runUIAction(
+                async () =>
+                  operations.start(
+                    FileOperationSpec.create({ kind: FileOperationKind.COPY, sources, destination: await observedDestination(libraryDirectoryReference(id)) }),
+                  ),
+                t`Copy files failed`,
+              );
+            }}
+          />
+        )}
         {mergeSources && (
-          <MergeDestinationDialog
+          <LibraryFolderDialog
+            title={t`Merge into…`}
             initialID={currentID}
             exclude={[currentID]}
             excludeWithin={mergeSources.filter((file) => file.isDir).map((file) => file.id)}

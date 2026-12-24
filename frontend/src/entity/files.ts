@@ -864,6 +864,30 @@ export interface MoveFilesRequest {
     mergeFiles: boolean;
 }
 /**
+ * Library only. Sources lie outside the Trash; destination is an existing directory outside it, and
+ * name an optional new name for a single source, as for Move.
+ *
+ * @generated from protobuf message yatm.v1.CopyFilesRequest
+ */
+export interface CopyFilesRequest {
+    /**
+     * @generated from protobuf field: repeated yatm.v1.FileOperationRef sources = 1
+     */
+    sources: FileOperationRef[];
+    /**
+     * @generated from protobuf field: yatm.v1.FileOperationRef destination = 2
+     */
+    destination?: FileOperationRef;
+    /**
+     * @generated from protobuf field: string name = 3
+     */
+    name: string;
+    /**
+     * @generated from protobuf field: bool dryrun = 4
+     */
+    dryrun: boolean;
+}
+/**
  * permanent is required for entries inside the Library Trash, which it removes for good, and
  * rejected anywhere else.
  *
@@ -896,6 +920,15 @@ export interface MkdirFilesResponse {
  * @generated from protobuf message yatm.v1.MoveFilesResponse
  */
 export interface MoveFilesResponse {
+    /**
+     * @generated from protobuf field: yatm.v1.FileOperationResult result = 1
+     */
+    result?: FileOperationResult;
+}
+/**
+ * @generated from protobuf message yatm.v1.CopyFilesResponse
+ */
+export interface CopyFilesResponse {
     /**
      * @generated from protobuf field: yatm.v1.FileOperationResult result = 1
      */
@@ -3958,6 +3991,76 @@ class MoveFilesRequest$Type extends MessageType<MoveFilesRequest> {
  */
 export const MoveFilesRequest = new MoveFilesRequest$Type();
 // @generated message type with reflection information, may provide speed optimized methods
+class CopyFilesRequest$Type extends MessageType<CopyFilesRequest> {
+    constructor() {
+        super("yatm.v1.CopyFilesRequest", [
+            { no: 1, name: "sources", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => FileOperationRef },
+            { no: 2, name: "destination", kind: "message", T: () => FileOperationRef },
+            { no: 3, name: "name", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 4, name: "dryrun", kind: "scalar", T: 8 /*ScalarType.BOOL*/ }
+        ]);
+    }
+    create(value?: PartialMessage<CopyFilesRequest>): CopyFilesRequest {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.sources = [];
+        message.name = "";
+        message.dryrun = false;
+        if (value !== undefined)
+            reflectionMergePartial<CopyFilesRequest>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: CopyFilesRequest): CopyFilesRequest {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* repeated yatm.v1.FileOperationRef sources */ 1:
+                    message.sources.push(FileOperationRef.internalBinaryRead(reader, reader.uint32(), options));
+                    break;
+                case /* yatm.v1.FileOperationRef destination */ 2:
+                    message.destination = FileOperationRef.internalBinaryRead(reader, reader.uint32(), options, message.destination);
+                    break;
+                case /* string name */ 3:
+                    message.name = reader.string();
+                    break;
+                case /* bool dryrun */ 4:
+                    message.dryrun = reader.bool();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: CopyFilesRequest, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* repeated yatm.v1.FileOperationRef sources = 1; */
+        for (let i = 0; i < message.sources.length; i++)
+            FileOperationRef.internalBinaryWrite(message.sources[i], writer.tag(1, WireType.LengthDelimited).fork(), options).join();
+        /* yatm.v1.FileOperationRef destination = 2; */
+        if (message.destination)
+            FileOperationRef.internalBinaryWrite(message.destination, writer.tag(2, WireType.LengthDelimited).fork(), options).join();
+        /* string name = 3; */
+        if (message.name !== "")
+            writer.tag(3, WireType.LengthDelimited).string(message.name);
+        /* bool dryrun = 4; */
+        if (message.dryrun !== false)
+            writer.tag(4, WireType.Varint).bool(message.dryrun);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.CopyFilesRequest
+ */
+export const CopyFilesRequest = new CopyFilesRequest$Type();
+// @generated message type with reflection information, may provide speed optimized methods
 class RemoveFilesRequest$Type extends MessageType<RemoveFilesRequest> {
     constructor() {
         super("yatm.v1.RemoveFilesRequest", [
@@ -4112,6 +4215,52 @@ class MoveFilesResponse$Type extends MessageType<MoveFilesResponse> {
  * @generated MessageType for protobuf message yatm.v1.MoveFilesResponse
  */
 export const MoveFilesResponse = new MoveFilesResponse$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class CopyFilesResponse$Type extends MessageType<CopyFilesResponse> {
+    constructor() {
+        super("yatm.v1.CopyFilesResponse", [
+            { no: 1, name: "result", kind: "message", T: () => FileOperationResult }
+        ]);
+    }
+    create(value?: PartialMessage<CopyFilesResponse>): CopyFilesResponse {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        if (value !== undefined)
+            reflectionMergePartial<CopyFilesResponse>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: CopyFilesResponse): CopyFilesResponse {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* yatm.v1.FileOperationResult result */ 1:
+                    message.result = FileOperationResult.internalBinaryRead(reader, reader.uint32(), options, message.result);
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: CopyFilesResponse, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* yatm.v1.FileOperationResult result = 1; */
+        if (message.result)
+            FileOperationResult.internalBinaryWrite(message.result, writer.tag(1, WireType.LengthDelimited).fork(), options).join();
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.CopyFilesResponse
+ */
+export const CopyFilesResponse = new CopyFilesResponse$Type();
 // @generated message type with reflection information, may provide speed optimized methods
 class RemoveFilesResponse$Type extends MessageType<RemoveFilesResponse> {
     constructor() {
@@ -4715,6 +4864,7 @@ export const FilesService = new ServiceType("yatm.v1.FilesService", [
     { name: "UpdateMetadata", options: {}, I: UpdateFilesMetadataRequest, O: UpdateFilesMetadataResponse },
     { name: "Mkdir", serverStreaming: true, options: {}, I: MkdirFilesRequest, O: MkdirFilesResponse },
     { name: "Move", serverStreaming: true, options: {}, I: MoveFilesRequest, O: MoveFilesResponse },
+    { name: "Copy", serverStreaming: true, options: {}, I: CopyFilesRequest, O: CopyFilesResponse },
     { name: "Remove", serverStreaming: true, options: {}, I: RemoveFilesRequest, O: RemoveFilesResponse },
     { name: "GetVersion", options: {}, I: GetFileVersionRequest, O: GetFileVersionResponse },
     { name: "ListVersions", options: {}, I: ListFileVersionsRequest, O: ListFileVersionsResponse },

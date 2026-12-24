@@ -32,6 +32,8 @@ import type { GetFileVersionResponse } from "./files";
 import type { GetFileVersionRequest } from "./files";
 import type { RemoveFilesResponse } from "./files";
 import type { RemoveFilesRequest } from "./files";
+import type { CopyFilesResponse } from "./files";
+import type { CopyFilesRequest } from "./files";
 import type { MoveFilesResponse } from "./files";
 import type { MoveFilesRequest } from "./files";
 import type { MkdirFilesResponse } from "./files";
@@ -88,6 +90,13 @@ export interface IFilesServiceClient {
      * @generated from protobuf rpc: Move
      */
     move(input: MoveFilesRequest, options?: RpcOptions): ServerStreamingCall<MoveFilesRequest, MoveFilesResponse>;
+    /**
+     * Copy makes new Library Files with the saved version, tags and Note of the sources. It reads and
+     * writes nothing on disks or Media.
+     *
+     * @generated from protobuf rpc: Copy
+     */
+    copy(input: CopyFilesRequest, options?: RpcOptions): ServerStreamingCall<CopyFilesRequest, CopyFilesResponse>;
     /**
      * @generated from protobuf rpc: Remove
      */
@@ -214,45 +223,55 @@ export class FilesServiceClient implements IFilesServiceClient, ServiceInfo {
         return stackIntercept<MoveFilesRequest, MoveFilesResponse>("serverStreaming", this._transport, method, opt, input);
     }
     /**
+     * Copy makes new Library Files with the saved version, tags and Note of the sources. It reads and
+     * writes nothing on disks or Media.
+     *
+     * @generated from protobuf rpc: Copy
+     */
+    copy(input: CopyFilesRequest, options?: RpcOptions): ServerStreamingCall<CopyFilesRequest, CopyFilesResponse> {
+        const method = this.methods[7], opt = this._transport.mergeOptions(options);
+        return stackIntercept<CopyFilesRequest, CopyFilesResponse>("serverStreaming", this._transport, method, opt, input);
+    }
+    /**
      * @generated from protobuf rpc: Remove
      */
     remove(input: RemoveFilesRequest, options?: RpcOptions): ServerStreamingCall<RemoveFilesRequest, RemoveFilesResponse> {
-        const method = this.methods[7], opt = this._transport.mergeOptions(options);
+        const method = this.methods[8], opt = this._transport.mergeOptions(options);
         return stackIntercept<RemoveFilesRequest, RemoveFilesResponse>("serverStreaming", this._transport, method, opt, input);
     }
     /**
      * @generated from protobuf rpc: GetVersion
      */
     getVersion(input: GetFileVersionRequest, options?: RpcOptions): UnaryCall<GetFileVersionRequest, GetFileVersionResponse> {
-        const method = this.methods[8], opt = this._transport.mergeOptions(options);
+        const method = this.methods[9], opt = this._transport.mergeOptions(options);
         return stackIntercept<GetFileVersionRequest, GetFileVersionResponse>("unary", this._transport, method, opt, input);
     }
     /**
      * @generated from protobuf rpc: ListVersions
      */
     listVersions(input: ListFileVersionsRequest, options?: RpcOptions): UnaryCall<ListFileVersionsRequest, ListFileVersionsResponse> {
-        const method = this.methods[9], opt = this._transport.mergeOptions(options);
+        const method = this.methods[10], opt = this._transport.mergeOptions(options);
         return stackIntercept<ListFileVersionsRequest, ListFileVersionsResponse>("unary", this._transport, method, opt, input);
     }
     /**
      * @generated from protobuf rpc: RemoveVersion
      */
     removeVersion(input: RemoveFileVersionRequest, options?: RpcOptions): UnaryCall<RemoveFileVersionRequest, RemoveFileVersionResponse> {
-        const method = this.methods[10], opt = this._transport.mergeOptions(options);
+        const method = this.methods[11], opt = this._transport.mergeOptions(options);
         return stackIntercept<RemoveFileVersionRequest, RemoveFileVersionResponse>("unary", this._transport, method, opt, input);
     }
     /**
      * @generated from protobuf rpc: ListCopies
      */
     listCopies(input: ListContentCopiesRequest, options?: RpcOptions): UnaryCall<ListContentCopiesRequest, ListContentCopiesResponse> {
-        const method = this.methods[11], opt = this._transport.mergeOptions(options);
+        const method = this.methods[12], opt = this._transport.mergeOptions(options);
         return stackIntercept<ListContentCopiesRequest, ListContentCopiesResponse>("unary", this._transport, method, opt, input);
     }
     /**
      * @generated from protobuf rpc: ListDuplicates
      */
     listDuplicates(input: ListContentDuplicatesRequest, options?: RpcOptions): UnaryCall<ListContentDuplicatesRequest, ListContentDuplicatesResponse> {
-        const method = this.methods[12], opt = this._transport.mergeOptions(options);
+        const method = this.methods[13], opt = this._transport.mergeOptions(options);
         return stackIntercept<ListContentDuplicatesRequest, ListContentDuplicatesResponse>("unary", this._transport, method, opt, input);
     }
     /**
@@ -261,42 +280,42 @@ export class FilesServiceClient implements IFilesServiceClient, ServiceInfo {
      * @generated from protobuf rpc: FindIdentical
      */
     findIdentical(input: FindIdenticalRequest, options?: RpcOptions): UnaryCall<FindIdenticalRequest, FindIdenticalResponse> {
-        const method = this.methods[13], opt = this._transport.mergeOptions(options);
+        const method = this.methods[14], opt = this._transport.mergeOptions(options);
         return stackIntercept<FindIdenticalRequest, FindIdenticalResponse>("unary", this._transport, method, opt, input);
     }
     /**
      * @generated from protobuf rpc: ListIdenticalRows
      */
     listIdenticalRows(input: ListIdenticalRowsRequest, options?: RpcOptions): UnaryCall<ListIdenticalRowsRequest, ListIdenticalRowsResponse> {
-        const method = this.methods[14], opt = this._transport.mergeOptions(options);
+        const method = this.methods[15], opt = this._transport.mergeOptions(options);
         return stackIntercept<ListIdenticalRowsRequest, ListIdenticalRowsResponse>("unary", this._transport, method, opt, input);
     }
     /**
      * @generated from protobuf rpc: LookupIdenticalPositions
      */
     lookupIdenticalPositions(input: LookupIdenticalPositionsRequest, options?: RpcOptions): UnaryCall<LookupIdenticalPositionsRequest, LookupIdenticalPositionsResponse> {
-        const method = this.methods[15], opt = this._transport.mergeOptions(options);
+        const method = this.methods[16], opt = this._transport.mergeOptions(options);
         return stackIntercept<LookupIdenticalPositionsRequest, LookupIdenticalPositionsResponse>("unary", this._transport, method, opt, input);
     }
     /**
      * @generated from protobuf rpc: CloseIdenticalResult
      */
     closeIdenticalResult(input: CloseIdenticalResultRequest, options?: RpcOptions): UnaryCall<CloseIdenticalResultRequest, CloseIdenticalResultResponse> {
-        const method = this.methods[16], opt = this._transport.mergeOptions(options);
+        const method = this.methods[17], opt = this._transport.mergeOptions(options);
         return stackIntercept<CloseIdenticalResultRequest, CloseIdenticalResultResponse>("unary", this._transport, method, opt, input);
     }
     /**
      * @generated from protobuf rpc: KeepIdentical
      */
     keepIdentical(input: KeepIdenticalRequest, options?: RpcOptions): ServerStreamingCall<KeepIdenticalRequest, KeepIdenticalResponse> {
-        const method = this.methods[17], opt = this._transport.mergeOptions(options);
+        const method = this.methods[18], opt = this._transport.mergeOptions(options);
         return stackIntercept<KeepIdenticalRequest, KeepIdenticalResponse>("serverStreaming", this._transport, method, opt, input);
     }
     /**
      * @generated from protobuf rpc: MergeIdentical
      */
     mergeIdentical(input: MergeIdenticalRequest, options?: RpcOptions): UnaryCall<MergeIdenticalRequest, MergeIdenticalResponse> {
-        const method = this.methods[18], opt = this._transport.mergeOptions(options);
+        const method = this.methods[19], opt = this._transport.mergeOptions(options);
         return stackIntercept<MergeIdenticalRequest, MergeIdenticalResponse>("unary", this._transport, method, opt, input);
     }
     /**
@@ -305,14 +324,14 @@ export class FilesServiceClient implements IFilesServiceClient, ServiceInfo {
      * @generated from protobuf rpc: ImportPositions
      */
     importPositions(input: ImportPositionsRequest, options?: RpcOptions): UnaryCall<ImportPositionsRequest, ImportPositionsResponse> {
-        const method = this.methods[19], opt = this._transport.mergeOptions(options);
+        const method = this.methods[20], opt = this._transport.mergeOptions(options);
         return stackIntercept<ImportPositionsRequest, ImportPositionsResponse>("unary", this._transport, method, opt, input);
     }
     /**
      * @generated from protobuf rpc: RelocateOriginal
      */
     relocateOriginal(input: RelocateOriginalRequest, options?: RpcOptions): UnaryCall<RelocateOriginalRequest, RelocateOriginalResponse> {
-        const method = this.methods[20], opt = this._transport.mergeOptions(options);
+        const method = this.methods[21], opt = this._transport.mergeOptions(options);
         return stackIntercept<RelocateOriginalRequest, RelocateOriginalResponse>("unary", this._transport, method, opt, input);
     }
 }

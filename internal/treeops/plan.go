@@ -46,11 +46,11 @@ func (e *Engine) Prepare(ctx context.Context, request Request) error {
 		})
 		if err != nil {
 			// A failed plan is reported as its root's failed entry, never purged.
-			root.Error, root.Purge = err.Error(), false
+			root.Error, root.Purge, root.Unsaved, root.Existing = err.Error(), false, 0, 0
 			if err := e.db.WithContext(ctx).Create(&step{RootID: root.ID, Source: root.Source, Target: root.Target, Outcome: Failed, Error: root.Error}).Error; err != nil {
 				return err
 			}
-		} else if !root.Purge {
+		} else if !root.Purge && request.Kind != Copy {
 			var count int64
 			if err := e.db.WithContext(ctx).Model(&step{}).Where("root_id = ?", root.ID).Count(&count).Error; err != nil {
 				return err
@@ -141,13 +141,13 @@ func (e *Engine) planRoot(ctx context.Context, root *Root, request Request, dest
 	if request.Kind == Delete {
 		return e.planDelete(ctx, root)
 	}
-	if request.Kind == Move {
+	if request.Kind == Move || request.Kind == Copy {
 		inside, err := e.covered(ctx, destination.Ref, map[string]Node{root.Source.Ref: root.Source})
 		if err != nil {
 			return err
 		}
 		if inside {
-			return fmt.Errorf("cannot move a directory into itself")
+			return fmt.Errorf("cannot %s a directory into itself", request.Kind)
 		}
 	}
 
@@ -172,16 +172,21 @@ func (e *Engine) planRoot(ctx context.Context, root *Root, request Request, dest
 		if err != nil {
 			return err
 		}
+		last := index == len(names)-1
+		if target.Ref == root.Source.Ref && (request.Kind == Move || request.Kind == Copy) && !last {
+			return fmt.Errorf("cannot %s a directory into itself", request.Kind)
+		}
 		if target.Ref == root.Source.Ref && request.Kind == Move {
-			if index != len(names)-1 {
-				return fmt.Errorf("cannot move a directory into itself")
-			}
 			root.Target = target
 			return nil
 		}
-		if index == len(names)-1 && request.Kind == Move {
+		if last && request.Kind == Move {
 			root.Target = target
 			return e.planMove(ctx, root, root.Source, destination, target, 0, selected)
+		}
+		if last && request.Kind == Copy {
+			root.Target = target
+			return e.planCopy(ctx, root, destination, name, selected)
 		}
 		if target.Exists && !target.Directory {
 			return fmt.Errorf("target is not a directory: %q", target.Path)
@@ -387,7 +392,9 @@ func (e *Engine) children(ctx context.Context, source Node, depth int, use func(
 func (e *Engine) add(ctx context.Context, rootID int64, kind Kind, source, target Node) error {
 	// Reserve complete target slots across roots before any physical mutation begins. A step without
 	// a kind leaves its source in place and claims no slot, so another root may merge into that source.
-	if target.Ref != "" && kind != RemoveEmpty && kind != "" {
+	// Copied directories of one name merge into one target, so they share its slot.
+	shared := kind == Copy && source.Directory
+	if target.Ref != "" && kind != RemoveEmpty && kind != "" && !shared {
 		conflict, err := e.reserved(ctx, target.Ref, rootID)
 		if err != nil {
 			return err

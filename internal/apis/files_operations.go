@@ -27,6 +27,12 @@ func (s *filesService) Move(req *entity.MoveFilesRequest, stream entity.FilesSer
 	}})
 }
 
+func (s *filesService) Copy(req *entity.CopyFilesRequest, stream entity.FilesService_CopyServer) error {
+	return files.Copy(s.api.exe, req, fileOperationStream{context: stream.Context(), send: func(result *entity.FileOperationResult) error {
+		return stream.Send(&entity.CopyFilesResponse{Result: result})
+	}})
+}
+
 func (s *filesService) Remove(req *entity.RemoveFilesRequest, stream entity.FilesService_RemoveServer) error {
 	return files.Remove(s.api.exe, req, fileOperationStream{context: stream.Context(), send: func(result *entity.FileOperationResult) error {
 		return stream.Send(&entity.RemoveFilesResponse{Result: result})
