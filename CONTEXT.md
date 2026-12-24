@@ -88,6 +88,61 @@ Optional software compression of each archived file as YATM writes it to Media. 
 _Avoid_: encoding, packing, hardware compression (for this concept)
 _Chinese_: 压缩
 
+**Media series**:
+An ordered set of Media that protect each other with erasure-coded parity, with fixed k, m, shard size and code. Each new Media may join one; Media outside a series keep their current behavior.
+_Avoid_: chain, parity group (for the whole set), redundancy set
+_Chinese_: 介质序列
+
+**Series number**:
+A Media's place in its Media series, counted from 1.
+_Avoid_: chain index, slot
+_Chinese_: 序号
+
+**Media header**:
+The first object of a Media series member, recording its series facts.
+_Avoid_: label, volume header
+_Chinese_: 介质头
+
+**Parity area**:
+The part of a Media series member after its Media header that holds parity shards protecting earlier members.
+_Avoid_: parity region, redundancy block
+_Chinese_: 冗余区
+
+**Data area**:
+The part of a Media series member after its parity area: its data Tape files or data objects in write order, byte for byte as on the Media, divided into k data shards.
+_Avoid_: payload, data segment
+_Chinese_: 数据区
+
+**Data shard**:
+One slice of size S of a member's data area.
+_Avoid_: block, segment, chunk
+_Chinese_: 数据分片
+
+**Parity shard**:
+Parity of size S computed for one parity group and stored in a later member's parity area or on a closing Media.
+_Avoid_: parity block, redundancy chunk
+_Chinese_: 冗余分片
+
+**Parity group**:
+k data shards on k consecutive members and the m parity shards computed from them, each on a different Media; any k of them recover the rest.
+_Avoid_: codeword, stripe
+_Chinese_: 冗余组
+
+**Seal**:
+The point after which a member takes no more data, so that the parity group it completes can be computed: when its data area is full or its Media has no space, when the next member starts, or when the series closes.
+_Avoid_: finalize, close (for one member)
+_Chinese_: 封存
+
+**Close the series**:
+Writing every remaining parity shard to closing Media, after which the series accepts no member.
+_Avoid_: seal (for the whole series), finish
+_Chinese_: 结束序列
+
+**Closing Media**:
+A Media written when its series closes, holding only parity shards.
+_Avoid_: tail Media, parity Media
+_Chinese_: 结束盘
+
 **Position map**:
 Spatial facts about a Tape's recorded layout, with their source. It is derived from the current observations of one read Session and is never stored.
 _Avoid_: cartridge position table, index, physical guarantee

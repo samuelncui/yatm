@@ -93,6 +93,7 @@ The source tree therefore follows the business modules above:
 | `internal/transfer/` | The transfer engine: buffering, hashing, signature-cache policy, result batches and the disk turns of file I/O; the framed PAX tar codec (`framedtar/`) | `internal/fileio`, and `internal/compression` in `framedtar/`; never `internal/media`, Library or Settings |
 | `internal/fileio/` | Native file reads and exclusive output publication, portable metadata and the managed signature record (`signature/`) | Operating system interfaces only |
 | `internal/lto/` | The [table of LTO formats](tape.md#lto-formats) | No other YATM package |
+| `internal/parity/` | Parity coding and the placement of a Media series' shards | No other YATM package |
 | `internal/media/readplan/` | Software read ordering of one frozen selection in a disposable index | `entity`, temporary resources; never `internal/media`, Tape I/O or locators |
 | `internal/apis/`, `cmd/` | Transport and process composition; `cmd/httpd` and Demo build and migrate the Settings module and pass it to the Executor and the API | Public module interfaces; no duplicate domain state |
 

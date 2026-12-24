@@ -18,6 +18,7 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/jessevdk/go-flags v1.5.0
 	github.com/klauspost/compress v1.21.0
+	github.com/klauspost/reedsolomon v1.14.2
 	github.com/lestrrat-go/file-rotatelogs v2.4.0+incompatible
 	github.com/minio/sha256-simd v1.0.1
 	github.com/moby/sys/mountinfo v0.6.2
@@ -63,7 +64,7 @@ require (
 	github.com/jinzhu/inflection v1.0.0 // indirect
 	github.com/jinzhu/now v1.1.5 // indirect
 	github.com/json-iterator/go v1.1.12 // indirect
-	github.com/klauspost/cpuid/v2 v2.2.5 // indirect
+	github.com/klauspost/cpuid/v2 v2.3.0 // indirect
 	github.com/leodido/go-urn v1.2.1 // indirect
 	github.com/lestrrat-go/strftime v1.0.6 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect

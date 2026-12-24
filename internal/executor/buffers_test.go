@@ -60,7 +60,7 @@ func TestBuffersAreSizedInOnePlace(t *testing.T) {
 	found := make(map[string]bool)
 	// Each system has files of its own, and Linux is the one that serves Tapes.
 	for _, system := range []string{"linux", "darwin"} {
-		for _, directory := range []string{".", "archive", "restore", "scan", "../transfer", "../transfer/framedtar", "../media", "../compression", "../fileio"} {
+		for _, directory := range []string{".", "archive", "restore", "scan", "../transfer", "../transfer/framedtar", "../media", "../parity", "../compression", "../fileio"} {
 			findSizes(t, system, directory, found)
 		}
 	}
