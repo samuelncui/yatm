@@ -376,7 +376,7 @@ func TestIdenticalRetainedPagesDoNotCollectAgain(t *testing.T) {
 		_, _, err := snapshot.SortedRows(offset, 1, true, entity.IdenticalSortKey_IDENTICAL_SORT_KEY_FILE_ID, entity.IdenticalSortOrder_IDENTICAL_SORT_ORDER_UNSPECIFIED)
 		require.NoError(t, err)
 	}
-	groups := identicalGroups(t, snapshot)
+	groups := listIdenticalGroups(t, snapshot)
 	_, err = snapshot.Members(groups[0].ID, "", 1)
 	require.NoError(t, err)
 	require.Equal(t, afterFind, collects)
@@ -399,8 +399,7 @@ func TestIdenticalRowIndexBuildBatchesSmallGroups(t *testing.T) {
 			if group%5 == 0 {
 				name = "." + name
 			}
-			nodes = append(nodes, identicalNode{FileID: id, Component: int64(group*2 + 1), Name: name,
-				Kind: entity.FileKind_FILE_KIND_REGULAR})
+			nodes = append(nodes, identicalNode{FileID: id, Component: int64(group*2 + 1), Name: name})
 			edges = append(edges, identicalEdge{FileID: id, Signature: []byte(fmt.Sprintf("group-%03d", group))})
 		}
 	}

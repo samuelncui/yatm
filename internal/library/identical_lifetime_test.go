@@ -33,7 +33,7 @@ func TestIdenticalConstructionFailureCleansStaging(t *testing.T) {
 				if stage == "canceled" {
 					cancel()
 				} else {
-					require.NoError(t, db.Callback().Query().Before("gorm:query").Register("audit:query", func(tx *gorm.DB) {
+					fail := func(tx *gorm.DB) {
 						// A filesystem denial during cleanup must not hide the catalog failure.
 						if stage == "cleanup failure" {
 							if os.Geteuid() == 0 {
@@ -50,7 +50,9 @@ func TestIdenticalConstructionFailureCleansStaging(t *testing.T) {
 							require.NoError(t, os.Chmod(directory, 0500))
 						}
 						tx.AddError(failure)
-					}))
+					}
+					require.NoError(t, db.Callback().Query().Before("gorm:query").Register("audit:query", fail))
+					require.NoError(t, db.Callback().Row().Before("gorm:row").Register("audit:row", fail))
 				}
 
 				// Failed migration or catalog collection closes SQLite before attempting removal.

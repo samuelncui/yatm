@@ -95,11 +95,11 @@ func (s *IdenticalSnapshot) stageComponent(db *gorm.DB, scope IdenticalScope, se
 			return fmt.Errorf("label identical component failed, %w", err)
 		}
 	}
-	var err error
-	s.Revision, err = s.fingerprint(0)
+	tokens, err := s.fingerprints([]int64{minimum.ID})
 	if err != nil {
 		return fmt.Errorf("fingerprint identical component failed, %w", err)
 	}
+	s.Revision = tokens[minimum.ID]
 	var group struct {
 		Name  string
 		Count int64
@@ -120,15 +120,7 @@ func (s *IdenticalSnapshot) expandComponentSignature(tx *gorm.DB, scope Identica
 	var after int64
 	for {
 		var ids []int64
-		request := tx.Model(&FileLocation{}).Where("signature = ? AND file_id > ?", signature, after)
-		if scope.Source == IdenticalLocations {
-			roots := make([]int64, 0, len(scope.Roots))
-			for _, root := range scope.Roots {
-				roots = append(roots, root.LocationID)
-			}
-			request = request.Where("location_id IN ?", roots).
-				Where("path <> ? AND NOT (path >= ? AND path < ?)", LocationTrashDirectory, LocationTrashDirectory+"/", LocationTrashDirectory+"0")
-		}
+		request := scope.inScope(tx.Model(&FileLocation{})).Where("signature = ? AND file_id > ?", signature, after)
 		if err := request.Order("file_id").Limit(identicalBatch).Pluck("file_id", &ids).Error; err != nil {
 			return fmt.Errorf("find identical original peers failed, %w", err)
 		}
@@ -203,22 +195,17 @@ func (s *IdenticalSnapshot) stageComponentFile(tx *gorm.DB, scope IdenticalScope
 			}
 			parent = ancestor.ParentID
 		}
-		node = identicalNode{FileID: id, Component: id, Name: row.Name, Kind: row.Kind}
+		node = identicalNode{FileID: id, Component: id, Name: row.Name}
 	} else {
 		var original FileLocation
-		roots := make([]int64, 0, len(scope.Roots))
-		for _, root := range scope.Roots {
-			roots = append(roots, root.LocationID)
-		}
-		if err := tx.Where("file_id = ? AND location_id IN ? AND signature IS NOT NULL AND length(signature)>0", id, roots).
+		if err := scope.inScope(tx).Where("file_id = ? AND signature IS NOT NULL AND length(signature)>0", id).
 			Limit(1).Find(&original).Error; err != nil {
 			return fmt.Errorf("read identical Location original failed, %w", err)
 		}
-		if original.FileID == 0 || IsLocationTrashPath(original.Path) {
+		if original.FileID == 0 {
 			return nil
 		}
-		node = identicalNode{FileID: id, Component: id, Name: filepath.Base(original.Path),
-			Kind: entity.FileKind_FILE_KIND_REGULAR, Original: &original}
+		node = identicalNode{FileID: id, Component: id, Name: filepath.Base(original.Path), Original: &original}
 	}
 
 	// Retain unsigned Library originals for fingerprints without treating them as matching evidence.

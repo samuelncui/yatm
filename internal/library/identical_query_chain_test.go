@@ -3,11 +3,9 @@ package library
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/resource"
 	"github.com/stretchr/testify/require"
 )
 
@@ -38,7 +36,7 @@ func TestIdenticalLongTransitiveChain(t *testing.T) {
 	defer full.Close()
 	require.Equal(t, int64(1), full.GroupCount)
 	require.Equal(t, int64(length+1), full.AllRows)
-	groups := identicalGroups(t, full)
+	groups := listIdenticalGroups(t, full)
 	require.Len(t, groups, 1)
 	require.Equal(t, int64(length), groups[0].Count)
 	rows, _, err := full.SortedRows(length, 1, true, entity.IdenticalSortKey_IDENTICAL_SORT_KEY_FILE_ID, entity.IdenticalSortOrder_IDENTICAL_SORT_ORDER_UNSPECIFIED)
@@ -54,7 +52,7 @@ func TestIdenticalLongTransitiveChain(t *testing.T) {
 }
 
 func TestIdenticalDisconnectedGraphOracle(t *testing.T) {
-	// Two unresolved components have branches and cycles; a third settles in one reduction.
+	// Two components have branches and cycles, a third is one pair, and one File stands alone.
 	db, lib := newTestLibrary(t)
 	files := make([]*File, 17)
 	for i := range files {
@@ -103,131 +101,15 @@ func TestIdenticalDisconnectedGraphOracle(t *testing.T) {
 		}
 	}
 
-	// Compare every staged File, including the isolated one, with the oracle.
+	// Compare every staged File with the oracle; the isolated one shares nothing and is not staged.
 	snapshot, err := lib.OpenIdenticalSnapshot(context.Background(), IdenticalScope{Source: IdenticalLibrary})
 	require.NoError(t, err)
 	defer snapshot.Close()
 	require.Equal(t, int64(3), snapshot.GroupCount)
 	var nodes []identicalNode
 	require.NoError(t, snapshot.db.Order("file_id").Find(&nodes).Error)
-	require.Len(t, nodes, len(files))
+	require.Len(t, nodes, len(files)-1)
 	for _, node := range nodes {
 		require.Equal(t, want[node.FileID], node.Component, "File ID %d", node.FileID)
-		if node.FileID <= files[13].ID {
-			require.True(t, node.Expanded, "long component File ID %d", node.FileID)
-		} else {
-			require.False(t, node.Expanded, "settled or isolated File ID %d", node.FileID)
-		}
-	}
-}
-
-func BenchmarkIdenticalLongChainConnect(b *testing.B) {
-	// Time only graph connection; staging cost is the same for every grouping algorithm.
-	for _, length := range []int{16, 64, 128, 512} {
-		b.Run(fmt.Sprintf("files-%d", length), func(b *testing.B) {
-			for range b.N {
-				b.StopTimer()
-				db, err := resource.OpenSQLite(filepath.Join(b.TempDir(), "chain.sqlite"))
-				if err != nil {
-					b.Fatal(err)
-				}
-				if err := db.AutoMigrate(&identicalNode{}, &identicalEdge{}, &identicalMinimum{}, &identicalComponentSignature{}); err != nil {
-					b.Fatal(err)
-				}
-				nodes := make([]identicalNode, 0, length)
-				edges := make([]identicalEdge, 0, 2*length-1)
-				for i := 0; i < length; i++ {
-					id := int64(i + 1)
-					nodes = append(nodes, identicalNode{FileID: id, Component: id, Kind: entity.FileKind_FILE_KIND_REGULAR})
-					edges = append(edges, identicalEdge{FileID: id, Signature: []byte(fmt.Sprintf("edge-%03d", i))})
-					if i > 0 {
-						edges = append(edges, identicalEdge{FileID: id, VersionID: 1, Signature: []byte(fmt.Sprintf("edge-%03d", i-1))})
-					}
-				}
-				if err := db.CreateInBatches(&nodes, identicalBatch).Error; err != nil {
-					b.Fatal(err)
-				}
-				if err := db.CreateInBatches(&edges, identicalBatch).Error; err != nil {
-					b.Fatal(err)
-				}
-				b.StartTimer()
-				snapshot := &IdenticalSnapshot{db: db}
-				if err := snapshot.connect(); err != nil {
-					b.Fatal(err)
-				}
-				b.StopTimer()
-				var last identicalNode
-				if err := db.Where("file_id = ?", length).First(&last).Error; err != nil || last.Component != 1 {
-					b.Fatalf("last chain member has component %d: %v", last.Component, err)
-				}
-				sqlDB, err := db.DB()
-				if err != nil {
-					b.Fatal(err)
-				}
-				if err := sqlDB.Close(); err != nil {
-					b.Fatal(err)
-				}
-			}
-		})
-	}
-}
-
-func BenchmarkIdenticalManySmallGroupsConnect(b *testing.B) {
-	// A chain must not turn unrelated small groups into per-component database work.
-	for _, chainLength := range []int{0, 128} {
-		b.Run(fmt.Sprintf("chain-%d", chainLength), func(b *testing.B) {
-			for range b.N {
-				b.StopTimer()
-				const length = 512
-				db, err := resource.OpenSQLite(filepath.Join(b.TempDir(), "pairs.sqlite"))
-				if err != nil {
-					b.Fatal(err)
-				}
-				if err := db.AutoMigrate(&identicalNode{}, &identicalEdge{}, &identicalMinimum{}, &identicalComponentSignature{}); err != nil {
-					b.Fatal(err)
-				}
-				nodes := make([]identicalNode, 0, length)
-				edges := make([]identicalEdge, 0, length+chainLength)
-				for i := range length {
-					id := int64(i + 1)
-					nodes = append(nodes, identicalNode{FileID: id, Component: id, Kind: entity.FileKind_FILE_KIND_REGULAR})
-					if i < chainLength {
-						edges = append(edges, identicalEdge{FileID: id, Signature: []byte(fmt.Sprintf("edge-%03d", i))})
-						if i > 0 {
-							edges = append(edges, identicalEdge{FileID: id, VersionID: 1, Signature: []byte(fmt.Sprintf("edge-%03d", i-1))})
-						}
-					} else {
-						edges = append(edges, identicalEdge{FileID: id, Signature: []byte(fmt.Sprintf("pair-%03d", i/2))})
-					}
-				}
-				if err := db.CreateInBatches(&nodes, identicalBatch).Error; err != nil {
-					b.Fatal(err)
-				}
-				if err := db.CreateInBatches(&edges, identicalBatch).Error; err != nil {
-					b.Fatal(err)
-				}
-				b.StartTimer()
-				if err := (&IdenticalSnapshot{db: db}).connect(); err != nil {
-					b.Fatal(err)
-				}
-				b.StopTimer()
-				var count int64
-				if err := db.Model(&identicalNode{}).Where("component = ?", int64(chainLength+1)).Count(&count).Error; err != nil || count != 2 {
-					b.Fatalf("first independent pair has %d members: %v", count, err)
-				}
-				if chainLength > 0 {
-					if err := db.Model(&identicalNode{}).Where("component = ?", 1).Count(&count).Error; err != nil || count != int64(chainLength) {
-						b.Fatalf("chain has %d members: %v", count, err)
-					}
-				}
-				sqlDB, err := db.DB()
-				if err != nil {
-					b.Fatal(err)
-				}
-				if err := sqlDB.Close(); err != nil {
-					b.Fatal(err)
-				}
-			}
-		})
 	}
 }

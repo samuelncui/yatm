@@ -1,6 +1,8 @@
 package library
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strconv"
 
@@ -59,6 +61,9 @@ func (s *IdenticalSnapshot) materializeRows() error {
 	if err := s.db.AutoMigrate(&identicalGroupIndex{}, &identicalRowIndex{}); err != nil {
 		return fmt.Errorf("create identical row indexes failed, %w", err)
 	}
+	// The revision, which binds the cursors of the result, covers the token of every group.
+	revision := sha256.New()
+	revision.Write([]byte(s.scope))
 	var after int64
 	for {
 		var groups []identicalGroupIndex
@@ -72,11 +77,17 @@ func (s *IdenticalSnapshot) materializeRows() error {
 		if len(groups) == 0 {
 			break
 		}
+		components := make([]int64, len(groups))
+		for i, group := range groups {
+			components[i] = group.Component
+		}
+		tokens, err := s.fingerprints(components)
+		if err != nil {
+			return fmt.Errorf("fingerprint identical groups failed, %w", err)
+		}
 		for i := range groups {
-			groups[i].Fingerprint, err = s.fingerprint(groups[i].Component)
-			if err != nil {
-				return err
-			}
+			groups[i].Fingerprint = tokens[groups[i].Component]
+			revision.Write([]byte(groups[i].Fingerprint))
 		}
 		if err := s.db.Create(&groups).Error; err != nil {
 			return fmt.Errorf("index identical groups failed, %w", err)
@@ -84,6 +95,8 @@ func (s *IdenticalSnapshot) materializeRows() error {
 		s.GroupCount += int64(len(groups))
 		after = groups[len(groups)-1].Component
 	}
+
+	s.Revision = hex.EncodeToString(revision.Sum(nil))
 
 	// Build each complete projection in one SQLite write to bound transaction cost.
 	for _, includeHidden := range []bool{true, false} {

@@ -78,7 +78,7 @@ func TestIdenticalLargeCatalogPerformance(t *testing.T) {
 			require.NoError(t, snapshot.db.Model(&identicalEdge{}).Count(&edges).Error)
 			require.NoError(t, snapshot.db.Model(&identicalGroupIndex{}).Count(&indexedGroups).Error)
 			require.NoError(t, snapshot.db.Model(&identicalRowIndex{}).Count(&indexedRows).Error)
-			require.Equal(t, int64(count), nodes)
+			require.Equal(t, members, nodes, "only members of groups are staged")
 			require.Equal(t, snapshot.GroupCount, indexedGroups)
 			require.Equal(t, snapshot.AllRows+snapshot.VisibleRows, indexedRows)
 			t.Logf("SnapshotDB nodes=%d edges=%d groups=%d rows=%d", nodes, edges, indexedGroups, indexedRows)

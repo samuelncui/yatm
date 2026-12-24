@@ -30,7 +30,7 @@ func TestIdenticalHistoricalComponentsAndScope(t *testing.T) {
 	snapshot, err := lib.OpenIdenticalSnapshot(ctx, IdenticalScope{Source: IdenticalLibrary})
 	require.NoError(t, err)
 	defer snapshot.Close()
-	groups := identicalGroups(t, snapshot)
+	groups := listIdenticalGroups(t, snapshot)
 	require.Len(t, groups, 1)
 	require.Equal(t, int64(3), groups[0].Count)
 	var ids []int64
@@ -51,7 +51,7 @@ func TestIdenticalHistoricalComponentsAndScope(t *testing.T) {
 	physical, err := lib.OpenIdenticalSnapshot(ctx, IdenticalScope{Source: IdenticalLocations, Roots: []IdenticalRoot{{LocationID: location.ID}, {LocationID: location.ID}}})
 	require.NoError(t, err)
 	defer physical.Close()
-	groups = identicalGroups(t, physical)
+	groups = listIdenticalGroups(t, physical)
 	require.Empty(t, groups)
 }
 
@@ -84,7 +84,7 @@ func TestIdenticalLocationPaginationAndStaleCursors(t *testing.T) {
 	defer snapshot.Close()
 	require.Zero(t, writes)
 	require.LessOrEqual(t, reads, 3, "Location snapshot uses only bounded original pages")
-	groups := identicalGroups(t, snapshot)
+	groups := listIdenticalGroups(t, snapshot)
 	require.Len(t, groups, 1)
 	require.Equal(t, int64(270), groups[0].Count)
 	group, err := snapshot.Group(groups[0].ID)
@@ -153,7 +153,7 @@ func TestIdenticalBoundedEvidence(t *testing.T) {
 	defer snapshot.Close()
 
 	// Groups are complete components and the displayed evidence only includes actual links.
-	groups := identicalGroups(t, snapshot)
+	groups := listIdenticalGroups(t, snapshot)
 	require.Len(t, groups, 2)
 	require.NotEqual(t, groups[0].ID, groups[1].ID)
 	members, err := snapshot.Members(groups[0].ID, "", 1)
@@ -163,8 +163,39 @@ func TestIdenticalBoundedEvidence(t *testing.T) {
 	require.Equal(t, []byte("group-0"), members.Members[0].Evidence[0].Signature)
 }
 
+func TestIdenticalLeavesOutAnOriginalRemovedDuringTheSearch(t *testing.T) {
+	// The members of a group are read after all signatures, and one original disappears in between.
+	db, lib := newTestLibrary(t)
+	location := locationTestSource(t, lib)
+	var ids []int64
+	for _, name := range []string{"a", "b", "c"} {
+		file := &File{Name: name}
+		createFileRows(t, db, file)
+		require.NoError(t, db.Create(&FileLocation{FileID: file.ID, LocationID: location.ID, Path: name, Signature: []byte("same")}).Error)
+		ids = append(ids, file.ID)
+	}
+	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:remove", func(tx *gorm.DB) {
+		if _, members := tx.Statement.Dest.(*[]*FileLocation); members {
+			require.NoError(t, db.Session(&gorm.Session{NewDB: true}).Exec("DELETE FROM file_locations WHERE file_id = ?", ids[1]).Error)
+		}
+	}))
+	snapshot, err := lib.OpenIdenticalSnapshot(context.Background(), IdenticalScope{Source: IdenticalLocations, Roots: []IdenticalRoot{{LocationID: location.ID}}})
+	require.NoError(t, err)
+	defer snapshot.Close()
+	groups := listIdenticalGroups(t, snapshot)
+	require.Len(t, groups, 1)
+	require.EqualValues(t, 2, groups[0].Count)
+	require.NoError(t, snapshot.WalkMembers(groups[0].ID, func(members []IdenticalMember) error {
+		for _, member := range members {
+			require.NotNil(t, member.Original)
+			require.NotEqual(t, ids[1], member.FileID)
+		}
+		return nil
+	}))
+}
+
 func TestIdenticalLargeGroupAndCancellation(t *testing.T) {
-	// One popular signature exercises disk reductions without pairwise member expansion.
+	// One popular signature makes a group that is read in several pages.
 	db, lib := newTestLibrary(t)
 	location := locationTestSource(t, lib)
 	files := make([]*File, 5000)
@@ -181,7 +212,7 @@ func TestIdenticalLargeGroupAndCancellation(t *testing.T) {
 	snapshot, err := lib.OpenIdenticalSnapshot(context.Background(), scope)
 	require.NoError(t, err)
 	defer snapshot.Close()
-	groups := identicalGroups(t, snapshot)
+	groups := listIdenticalGroups(t, snapshot)
 	require.Len(t, groups, 1)
 	require.Equal(t, int64(5000), groups[0].Count)
 	present, err := snapshot.HasMember(groups[0].ID, files[4999].ID)
@@ -238,7 +269,7 @@ func TestIdenticalGroupFingerprintOnlyTracksRelatedIdentity(t *testing.T) {
 				return snapshot
 			}
 			initial := open()
-			groups := identicalGroups(t, initial)
+			groups := listIdenticalGroups(t, initial)
 			require.Len(t, groups, 2)
 			group := groups[0]
 
@@ -273,6 +304,11 @@ func TestIdenticalGroupFingerprintOnlyTracksRelatedIdentity(t *testing.T) {
 			require.NoError(t, db.Save(&originals[0]).Error)
 			changed := open()
 			changedFingerprint, err := groupFingerprint(changed, group.ID)
+			if source == IdenticalLocations {
+				// Nothing else holds the new content, and Locations know no saved version that still connects the File.
+				require.ErrorContains(t, err, "no longer exists")
+				return
+			}
 			require.NoError(t, err)
 			require.NotEqual(t, fingerprint, changedFingerprint)
 		})
@@ -285,11 +321,15 @@ func groupFingerprint(s *IdenticalSnapshot, groupID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return s.fingerprint(id)
+	tokens, err := s.fingerprints([]int64{id})
+	if err == nil && tokens[id] == "" {
+		err = fmt.Errorf("identical group no longer exists")
+	}
+	return tokens[id], err
 }
 
-// identicalGroups lists every group of a full snapshot through its retained row headers.
-func identicalGroups(t *testing.T, s *IdenticalSnapshot) []IdenticalGroup {
+// listIdenticalGroups lists every group of a full snapshot through its retained row headers.
+func listIdenticalGroups(t *testing.T, s *IdenticalSnapshot) []IdenticalGroup {
 	t.Helper()
 	var groups []IdenticalGroup
 	for offset := int64(0); offset < s.AllRows; {

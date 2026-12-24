@@ -7,10 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"sort"
 	"strconv"
 
-	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/resource"
 	"gorm.io/gorm"
 )
@@ -66,17 +66,12 @@ type IdenticalMemberPage struct {
 }
 
 type identicalNode struct {
-	FileID     int64 `gorm:"primaryKey;autoIncrement:false"`
-	ParentID   int64 `gorm:"index"`
-	Component  int64 `gorm:"index;index:idx_identical_frontier,priority:1"`
-	Expanded   bool  `gorm:"index:idx_identical_frontier,priority:2"`
-	Unresolved bool  `gorm:"index"`
-	Name       string
-	Size       *int64
-	Path       string
-	Kind       entity.FileKind
-	Excluded   bool          `gorm:"index"`
-	Original   *FileLocation `gorm:"serializer:json"`
+	FileID    int64 `gorm:"primaryKey;autoIncrement:false"`
+	Component int64 `gorm:"index"`
+	Name      string
+	Size      *int64
+	Path      string
+	Original  *FileLocation `gorm:"serializer:json"`
 }
 type identicalEdge struct {
 	FileID    int64  `gorm:"primaryKey;autoIncrement:false"`
@@ -202,21 +197,12 @@ func (l *Library) OpenIdenticalSnapshot(
 			returnErr = errors.Join(returnErr, s.Close())
 		}
 	}()
-	if err := s.db.AutoMigrate(
-		&identicalNode{}, &identicalEdge{}, &identicalMinimum{}, &identicalComponentSignature{},
-	); err != nil {
+	if err := s.db.AutoMigrate(&identicalNode{}, &identicalEdge{}); err != nil {
 		return nil, err
 	}
 
 	// Failed staging is simply discarded.
-	if err := s.collect(l.readDB().WithContext(ctx), scope); err != nil {
-		return nil, err
-	}
-	if err := s.connect(); err != nil {
-		return nil, err
-	}
-	s.Revision, err = s.fingerprint(0)
-	if err != nil {
+	if err := s.collect(ctx, l, scope); err != nil {
 		return nil, err
 	}
 	if err := s.materializeRows(); err != nil {
@@ -236,28 +222,25 @@ func (s *IdenticalSnapshot) groupID(id string) (int64, error) {
 	return n, nil
 }
 
-func (s *IdenticalSnapshot) fingerprint(id int64) (string, error) {
-	hash := sha256.New()
-	hash.Write([]byte(s.scope))
-	request := s.db.Table("identical_nodes AS n").
-		Select("n.file_id,n.original,e.version_id,e.signature").
+// fingerprints returns the token of each group, which covers its members with their recorded originals and
+// signatures. A group without members has none.
+func (s *IdenticalSnapshot) fingerprints(groups []int64) (map[int64]string, error) {
+	rows, err := s.db.Table("identical_nodes AS n").
+		Select("n.component,n.file_id,n.original,e.version_id,e.signature").
 		Joins("JOIN identical_edges AS e ON e.file_id=n.file_id").
-		Order("n.file_id,e.version_id")
-	if id != 0 {
-		request = request.Where("n.component = ?", id)
-	}
-	rows, err := request.Rows()
+		Where("n.component IN ?", groups).
+		Order("n.component,n.file_id,e.version_id").Rows()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer rows.Close()
-	found := false
+	hashes := make(map[int64]hash.Hash, len(groups))
 	for rows.Next() {
-		var fileID, versionID int64
+		var group, fileID, versionID int64
 		var original *string
 		var signature []byte
-		if err := rows.Scan(&fileID, &original, &versionID, &signature); err != nil {
-			return "", err
+		if err := rows.Scan(&group, &fileID, &original, &versionID, &signature); err != nil {
+			return nil, err
 		}
 		var identity struct {
 			LocationID int64  `json:"location_id"`
@@ -265,20 +248,24 @@ func (s *IdenticalSnapshot) fingerprint(id int64) (string, error) {
 		}
 		if original != nil {
 			if err := json.Unmarshal([]byte(*original), &identity); err != nil {
-				return "", err
+				return nil, err
 			}
 		}
+		if hashes[group] == nil {
+			hashes[group] = sha256.New()
+			hashes[group].Write([]byte(s.scope))
+		}
 		data, _ := json.Marshal([]any{fileID, identity, versionID, signature})
-		hash.Write(data)
-		found = true
+		hashes[group].Write(data)
 	}
 	if err := rows.Err(); err != nil {
-		return "", err
+		return nil, err
 	}
-	if !found && id != 0 {
-		return "", fmt.Errorf("identical group no longer exists")
+	tokens := make(map[int64]string, len(hashes))
+	for group, sum := range hashes {
+		tokens[group] = hex.EncodeToString(sum.Sum(nil))
 	}
-	return hex.EncodeToString(hash.Sum(nil)), nil
+	return tokens, nil
 }
 
 // Members loads only the requested member page and its matching evidence.
