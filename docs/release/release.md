@@ -150,7 +150,7 @@ into a release archive. Local `make release` calls the same collector; set
 `FRONTEND_ARTIFACT_DIRECTORY` to reuse a previously collected artifact with matching inputs.
 Preview native-object caching follows the [native build guide](../../previewworker/build/README.md#native-compiler-cache).
 
-Release validation requires exactly nine main archives, three optional helper archives and three matching source archives. Each main archive still passes `build/release/check-release.mjs`; `build/release/check-candidate-set.mjs` additionally verifies the complete platform set, matching identities, helper file boundaries and corresponding-source checksums. Linux E2E receives the extracted helper through `YATM_TEST_PREVIEW_HELPER` so native Preview acceptance cannot silently skip.
+Release validation requires exactly eight main archives, two optional helper archives and two matching source archives. Each main archive still passes `build/release/check-release.mjs`; `build/release/check-candidate-set.mjs` additionally verifies the complete platform set, matching identities, helper file boundaries and corresponding-source checksums. Linux E2E receives the extracted helper through `YATM_TEST_PREVIEW_HELPER` so native Preview acceptance cannot silently skip.
 
 Release builds require clean committed source and a matching `RELEASE_COMMIT`. Inputs are exported
 from that commit, so ignored workstation files cannot enter recursive copies. The platform matrix

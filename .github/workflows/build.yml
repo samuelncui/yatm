@@ -159,8 +159,6 @@ jobs:
       matrix:
         include:
           - goos: darwin
-            goarch: amd64
-          - goos: darwin
             goarch: arm64
 
           - goos: freebsd
@@ -256,8 +254,6 @@ jobs:
         include:
           - runner: ubuntu-22.04
             target: linux-amd64
-          - runner: macos-15-intel
-            target: darwin-amd64
           - runner: macos-15
             target: darwin-arm64
     runs-on: ${{ matrix.runner }}

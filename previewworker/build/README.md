@@ -12,13 +12,13 @@ implementation.
 
 ## Native Build
 
-Supported build hosts are Linux amd64, macOS amd64 and macOS arm64. Use Go 1.26.8, Node 24, a native
-C/C++ compiler, make, pkg-config, curl, tar and shasum; Linux additionally requires patchelf,
-macOS requires the Xcode command-line tools, and every amd64 target requires nasm for FFmpeg's
-assembly. The helper uses go-astiav v0.42.0, FFmpeg 8.0, libwebp
-1.6.0, zlib 1.3.1, LibRaw 0.22.2 and IJG JPEG 9f. Native source archives are checksum-verified by
-the [build script](build.sh). Optional system-library discovery, network protocols, capture devices
-and FFmpeg command-line programs are disabled.
+Supported build hosts are Linux amd64 and macOS arm64. Use Go 1.26.8, Node 24, a native C/C++
+compiler, make, pkg-config, curl, tar and shasum; Linux additionally requires patchelf, macOS
+requires the Xcode command-line tools, and every amd64 target requires nasm for FFmpeg's assembly.
+The helper uses go-astiav v0.42.0, FFmpeg 8.0, libwebp 1.6.0, zlib 1.3.1, LibRaw 0.22.2 and IJG JPEG
+9f. Native source archives are checksum-verified by the [build script](build.sh). Optional
+system-library discovery, network protocols, capture devices and FFmpeg command-line programs are
+disabled.
 
 The included [configure patch](ffmpeg-sysctl-header.patch) checks the `sysctl` header as well as its
 symbol; some cross sysroots retain the legacy symbol without that header. The corresponding-source
@@ -71,13 +71,11 @@ Linux LibRaw links reject unresolved symbols. The Zig cross build explicitly lin
 libc++ and libc++abi into the private LibRaw library and includes their notices; it does not require
 the target host's libstdc++.
 
-On Apple Silicon, `PREVIEW_TARGET=darwin-amd64` builds the Intel macOS target using the Xcode
-compiler. Rosetta is required to run helper tests and the relocated capability probe. macOS builds
-default `MACOSX_DEPLOYMENT_TARGET` to `15.0`, matching the CI baseline. Release CI prepares the
-checksum-pinned CC0 camera fixtures and sets `YATM_TEST_RAW_DIRECTORY` for every runnable native
-target, as documented in the [worker tests](../README.md#local-tests). Local and offline builds may
-provide the same external directory; the source package includes the inventory and download tool,
-without bundling camera files or requiring a download during an offline rebuild.
+macOS builds default `MACOSX_DEPLOYMENT_TARGET` to `15.0`, matching the CI baseline. Release CI
+prepares the checksum-pinned CC0 camera fixtures and sets `YATM_TEST_RAW_DIRECTORY` for every
+runnable native target, as documented in the [worker tests](../README.md#local-tests). Local and
+offline builds may provide the same external directory; the source package includes the inventory and
+download tool, without bundling camera files or requiring a download during an offline rebuild.
 
 Use the optional helper installation described in the [installation
 guide](../../docs/operations/install.md#preview-helper), or verify its checksum and extract it

@@ -43,7 +43,7 @@ GOOS="${TARGET%-*}"
 GOARCH="${TARGET#*-}"
 case "$GOOS-$GOARCH" in
   linux-amd64) command -v patchelf >/dev/null ;;
-  darwin-amd64|darwin-arm64) command -v install_name_tool >/dev/null ;;
+  darwin-arm64) command -v install_name_tool >/dev/null ;;
   *) echo "Unsupported Preview target: $TARGET" >&2; exit 1 ;;
 esac
 # nasm builds FFmpeg's x86 assembly, without which it decodes and scales much slower.
@@ -58,12 +58,6 @@ FFMPEG_TARGET=()
 RUNNABLE=true
 if [[ "$TARGET" != "$HOST_TARGET" ]]; then
   case "$HOST_TARGET:$TARGET" in
-    darwin-arm64:darwin-amd64)
-      arch -x86_64 /usr/bin/true || { echo 'Intel macOS helper validation requires Rosetta.' >&2; exit 1; }
-      export CC='clang -arch x86_64' CXX='clang++ -arch x86_64'
-      WEBP_TARGET=(--host=x86_64-apple-darwin)
-      FFMPEG_TARGET=(--enable-cross-compile --target-os=darwin --arch=x86_64)
-      ;;
     *:linux-amd64)
       [[ "$(zig version)" == 0.17.1 ]] || { echo 'Cross compilation requires Zig 0.17.1.' >&2; exit 1; }
       command -v llvm-objcopy >/dev/null

@@ -5,12 +5,12 @@ import { checkArchiveNames, expectedArchives } from './check-candidate-set.mjs';
 const version = 'v1.0.0-alpha.2';
 test('candidate set includes matching optional source archives and excludes ARMv5', () => {
   const names = expectedArchives(version);
-  assert.equal(names.length, 15);
-  assert.equal(names.filter(name => name.startsWith('yatm-preview-source-')).length, 3);
+  assert.equal(names.length, 12);
+  assert.equal(names.filter(name => name.startsWith('yatm-preview-source-')).length, 2);
   assert(!names.some(name => name.includes('arm5')));
   checkArchiveNames([...names, ...names.map(name => `${name}.sha256`), 'SHA256SUMS'], version);
 });
-for (const target of ['linux-amd64', 'darwin-amd64', 'darwin-arm64']) {
+for (const target of ['linux-amd64', 'darwin-arm64']) {
   test(`reject missing corresponding source for ${target}`, () => {
     assert.throws(() => checkArchiveNames(expectedArchives(version).filter(name => name !== `yatm-preview-source-${target}-${version}.tar.gz`), version), /Candidate set/);
   });
@@ -77,7 +77,7 @@ function archive(t, files, basename = 'fixture.tar.gz', root) {
   fs.writeFileSync(`${output}.sha256`, `${crypto.createHash('sha256').update(fs.readFileSync(output)).digest('hex')}  ${basename}\n`);
   return output;
 }
-for (const target of ['linux-amd64', 'darwin-amd64', 'darwin-arm64']) {
+for (const target of ['linux-amd64', 'darwin-arm64']) {
   test(`accepts owned helper members for ${target}`, t => {
     const members = readArchive(archive(t, helperFiles(target)));
     assert.deepEqual(checkPreviewMembers(members, version, commit, target), dependencies);
