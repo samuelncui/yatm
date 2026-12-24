@@ -124,10 +124,10 @@ The SQLite Catalog always uses WAL, so Catalog reads proceed during a write and 
 Keep the SQLite database on a local disk even when the service runs on a NAS. Do not place it on an
 SMB/NFS share; [Backups](#backups) explains how to copy it safely.
 
-When a PostgreSQL server runs on the same host, connect through its Unix socket, for example
-`postgres://yatm:CHANGE_ME@/yatm?host=/var/run/postgresql` in `database.dsn`, with the socket
-directory of your server. Every statement then skips the network stack, so recording many files takes
-clearly less time. Socket connections follow the `local` lines of the server's
+When a PostgreSQL server runs on the same host, YATM can also connect through its Unix socket, for
+example `postgres://yatm:CHANGE_ME@/yatm?host=/var/run/postgresql` in `database.dsn`, with the socket
+directory of your server. The server then needs no TCP port for YATM; the speed is about the same.
+Socket connections follow the `local` lines of the server's
 [`pg_hba.conf`](https://www.postgresql.org/docs/current/auth-pg-hba-conf.html), which many
 distributions set to `peer`; allow the role to use its password there.
 
