@@ -67,6 +67,7 @@ func TestRestoreUnreadableExistingOutputDoesNotStopIndependentItems(t *testing.T
 			}
 			source := &copyItems{failures: new(mediapkg.ReadFailures), runner: runner, mediaID: blocked.MediaID, batch: 1,
 				session: &testReadSession{root: "/media", capabilities: mediapkg.Capabilities{Read: mediapkg.AccessConcurrentRandom}}}
+			require.NoError(t, runner.checkStaged(ctx, blocked.MediaID))
 			items, err := source.nextPage(ctx)
 			if scenario.writeFailure {
 				require.ErrorIs(t, err, writeErr)
@@ -82,7 +83,7 @@ func TestRestoreUnreadableExistingOutputDoesNotStopIndependentItems(t *testing.T
 			var output File
 			require.NoError(t, runner.db.First(&output, blocked.ItemID).Error)
 			require.Contains(t, output.ResultDetail.GetMessage(), "permission denied")
-			require.Equal(t, scenario.ready, output.staged())
+			require.False(t, output.staged(), "bytes that cannot be verified are not published")
 			var stored Copy
 			require.NoError(t, runner.db.First(&stored, blocked.ID).Error)
 			require.Equal(t, entity.CopyStatus_COPY_STATUS_PENDING, stored.Status)

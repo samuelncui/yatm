@@ -466,27 +466,14 @@ func (s *copyItems) advance(copy *copyCandidate) {
 // reuseOutput settles verified local content without moving the Tape. A complete plan calls
 // it before assigning ranks; ordinary paging calls it during resolution. Each checks only once.
 func (s *copyItems) reuseOutput(ctx context.Context, copy *copyCandidate) (bool, error) {
-	// A ready output retains its owning Media finalization obligation.
+	// The attempt checked what earlier ones staged before it began to read. A ready output retains its
+	// owning Media finalization obligation.
 	output := copy.file
 	if output.staged() {
 		if output.OutputReadMediaID != s.mediaID {
 			return false, fmt.Errorf("pending Restore output requires finalization of Media %d", output.OutputReadMediaID)
 		}
-		// Bytes this Job staged keep the metadata it applied; only a changed output is read again.
-		unchanged, err := outputUnchanged(s.outputs, copy, output)
-		if err != nil {
-			return false, err
-		}
-		if !unchanged {
-			matched, _, err := s.runner.outputMatches(ctx, s.outputs, output.Path, output.ResultDetail.GetActualSignature(), output.ResultDetail.GetActualSize())
-			if err != nil {
-				return false, err
-			}
-			if !matched {
-				return false, &restoreItemError{fmt.Errorf("pending Restore output changed: %q", output.Path)}
-			}
-		}
-		return true, s.runner.stageOutput(ctx, copy, output.ResultDetail.GetActualSignature(), output.ResultDetail.GetActualSize(), output.ResultDamaged)
+		return true, nil
 	}
 
 	// Reuse only verified native outputs without reading Media again.

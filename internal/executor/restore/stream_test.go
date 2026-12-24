@@ -186,6 +186,7 @@ func TestRestoreReusedReadyOutputRetainsDamage(t *testing.T) {
 	require.NoError(t, runner.stageOutput(ctx, copy, signature, int64(len(content)), true))
 
 	// A later explicit Media attempt verifies and reuses these bytes without promoting them.
+	require.NoError(t, runner.checkStaged(ctx, copy.MediaID))
 	source := &copyItems{failures: new(mediapkg.ReadFailures), runner: runner, mediaID: copy.MediaID, session: &testReadSession{root: "/media"}, batch: 1}
 	item, err := source.resolve(ctx, pageOf(t, source, copy))
 	require.NoError(t, err)
@@ -239,26 +240,30 @@ func TestRestoreRetryTrustsUnchangedStagedOutput(t *testing.T) {
 	modified := time.Unix(0, copy.MtimeNS)
 	require.NoError(t, os.Chtimes(target, modified, modified))
 	source := &copyItems{failures: new(mediapkg.ReadFailures), runner: runner, mediaID: copy.MediaID, session: &testReadSession{root: "/media"}, batch: 1}
-	reused, err := source.reuseOutput(ctx, pageOf(t, source, copy))
+	retry := func() (bool, error) {
+		require.NoError(t, runner.checkStaged(ctx, copy.MediaID))
+		return source.reuseOutput(ctx, pageOf(t, source, copy))
+	}
+	reused, err := retry()
 	require.NoError(t, err)
 	require.True(t, reused)
 
 	// A changed mtime is not trusted: content verification rejects the different bytes.
 	changed := modified.Add(time.Second)
 	require.NoError(t, os.Chtimes(target, changed, changed))
-	_, err = source.reuseOutput(ctx, pageOf(t, source, copy))
+	_, err = retry()
 	var local *restoreItemError
 	require.ErrorAs(t, err, &local)
-	require.ErrorContains(t, err, "pending Restore output changed")
+	require.ErrorContains(t, err, "reserved Restore output changed")
 
 	// A changed size is not trusted either, while verified original bytes are still reused.
 	require.NoError(t, os.WriteFile(target, []byte("longer"), 0o600))
 	require.NoError(t, os.Chtimes(target, modified, modified))
-	_, err = source.reuseOutput(ctx, pageOf(t, source, copy))
-	require.ErrorContains(t, err, "pending Restore output changed")
+	_, err = retry()
+	require.ErrorContains(t, err, "reserved Restore output changed")
 	require.NoError(t, os.WriteFile(target, []byte("saved"), 0o600))
 	require.NoError(t, os.Chtimes(target, changed, changed))
-	reused, err = source.reuseOutput(ctx, pageOf(t, source, copy))
+	reused, err = retry()
 	require.NoError(t, err)
 	require.True(t, reused)
 }

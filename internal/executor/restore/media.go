@@ -78,6 +78,11 @@ func (a *jobRestoreRunner) restoreMedia(ctx context.Context, target *entity.Read
 	if stored.Identity != target.ExpectedIdentity || !proto.Equal(stored.Profile, target.ExpectedProfile) {
 		return fmt.Errorf("Media read identity differs from the frozen expectation, media_id=%d identity=%q", stored.ID, stored.Identity)
 	}
+	// Finalizing the Media publishes everything staged from it, whether or not the read comes to it, so
+	// what earlier attempts staged is checked before anything is read.
+	if err := a.checkStaged(ctx, stored.ID); err != nil {
+		return err
+	}
 	session, err := a.exe.OpenReadSession(ctx, a.job.ID, a.logger, a.state.MediaWait, target, stored.Name, identified)
 	if err != nil {
 		return err

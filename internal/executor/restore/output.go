@@ -217,25 +217,78 @@ func (a *jobRestoreRunner) outputMatches(
 	return len(signature) > 0 && bytes.Equal(facts.Signature, signature), true, nil
 }
 
-// outputUnchanged trusts an output staged by this Job without reading it: verified bytes received
-// the selected version's mode/mtime before staging, so an unchanged size, mode and mtime suffice.
-// Damaged bytes keep no version metadata and are always verified by content.
-func outputUnchanged(outputs *executor.RestoreOutputs, copy *copyCandidate, output *File) (bool, error) {
-	if output.ResultDamaged || copy.FileVersionID == 0 {
-		return false, nil
+// checkStaged looks again at the outputs that earlier attempts staged and that have no result yet, before
+// this one reads: those of the loaded Media and those of its pending files. The
+// Job was idle meanwhile, so only an output that still holds its verified bytes stays staged and can be
+// published. Any other is pending again: a missing or empty one is written and read again, and other
+// content fails its file when the read comes to it.
+func (a *jobRestoreRunner) checkStaged(ctx context.Context, mediaID int64) error {
+	due := a.db.Model(&Copy{}).Select("1").Where("copies.item_id = files.item_id AND copies.status = ? AND copies.media_id = ?",
+		entity.CopyStatus_COPY_STATUS_PENDING, mediaID)
+	for after, more := int64(0), true; more; {
+		var files []File
+		if err := a.db.WithContext(ctx).Where("item_id > ? AND output_stage >= ? AND result_completed = ? AND (output_read_media_id = ? OR EXISTS (?))",
+			after, entity.RestoreOutputStage_RESTORE_OUTPUT_STAGE_READY, false, mediaID, due).
+			Order("item_id").Limit(batchSize).Find(&files).Error; err != nil {
+			return fmt.Errorf("query staged Restore outputs failed, %w", err)
+		}
+		if len(files) == 0 {
+			return nil
+		}
+		more = len(files) == batchSize
+		outputs, err := a.exe.OpenRestoreOutputs(ctx, a.destination)
+		if err != nil {
+			return err
+		}
+
+		// Only unsafe paths and cancellation stop the check; an output that cannot be read is not verified.
+		var changed []int64
+		for i := range files {
+			after = files[i].ItemID
+			held, err := a.holdsStaged(ctx, outputs, &files[i])
+			var local *restoreItemError
+			if err != nil && !errors.As(err, &local) {
+				return err
+			}
+			if !held {
+				a.logger.WithContext(ctx).WithError(err).Warnf("Restore output changed since it was verified, path=%q", files[i].Path)
+				changed = append(changed, files[i].ItemID)
+			}
+		}
+		if len(changed) == 0 {
+			continue
+		}
+		if err := a.db.WithContext(ctx).Model(&File{}).Where("item_id IN ?", changed).Updates(map[string]any{
+			"output_stage": entity.RestoreOutputStage_RESTORE_OUTPUT_STAGE_PENDING, "result_damaged": false, "result_detail": nil,
+		}).Error; err != nil {
+			return fmt.Errorf("record changed Restore outputs failed, %w", err)
+		}
 	}
-	filename, err := outputs.Path(output.Path)
+	return nil
+}
+
+// holdsStaged reports whether an output still holds the bytes this Job verified before it staged them.
+// Verified bytes received the selected version's mode/mtime before staging, so an unchanged size, mode and
+// mtime suffice. Damaged bytes and those of a migrated Job keep no version metadata and are always verified
+// by content.
+func (a *jobRestoreRunner) holdsStaged(ctx context.Context, outputs *executor.RestoreOutputs, file *File) (bool, error) {
+	filename, err := outputs.Path(file.Path)
 	if err != nil {
 		return false, err
 	}
-	// The content verification that follows a mismatch reports inspection failures.
-	info, err := os.Lstat(filename)
-	if err != nil {
-		return false, nil
+	signature, size := file.ResultDetail.GetActualSignature(), file.ResultDetail.GetActualSize()
+	if !file.ResultDamaged && file.Selected.GetFileVersionId() != 0 {
+		info, err := os.Lstat(filename)
+		if err == nil && info.Mode().IsRegular() && info.Size() == size &&
+			info.Mode()&restoredModeBits == fs.FileMode(file.Selected.GetMode())&restoredModeBits &&
+			info.ModTime().UnixNano() == file.Selected.GetMtimeNs() {
+			return true, nil
+		}
 	}
-	return info.Mode().IsRegular() && info.Size() == output.ResultDetail.GetActualSize() &&
-		info.Mode()&restoredModeBits == fs.FileMode(copy.Mode)&restoredModeBits &&
-		info.ModTime().UnixNano() == copy.MtimeNS, nil
+
+	// The content verification that follows a mismatch reports inspection failures.
+	matched, _, err := a.outputMatches(ctx, outputs, file.Path, signature, size)
+	return matched, err
 }
 
 // restoredModeBits are the mode bits a Restore applies from the selected version.

@@ -35,7 +35,7 @@ Copy/File joins consume its ranks, independently of transfer handoff size and re
 waits for source closure to choose its next order. LOGICAL keeps the existing manifest keyset stream, indexed by storage order, then path. Only
 Tape copies have a storage order, so random-read Media uses ordinary path order.
 
-An empty file is read through its Media like any other file, so the transfer engine applies its archived mode, mtime and extended attributes, which only the Media stores, and the read records the copy's health. A native LTFS or Volume copy whose placement names a compression algorithm is read through the transfer engine's [decoder](media-io.md#compressed-streams), so the hash and size describe its uncompressed content. [Copy completion](../../internal/executor/restore/stream.go) compares the signature of the engine's real hash and size with the selected signature, restores the version's own mode/mtime, and records the read as the copy's health: an equal signature is healthy and any other damaged, kept as pending until the Session finalizes and published to the Library copy then, without replacing the copy's recorded content. It then records the output as ready. The output retains its read source and stage, but Library association and item/alternative completion wait for successful Session Finalize. A later attempt on the same Media trusts a ready, undamaged output whose fresh `Lstat` still shows a regular file with the recorded size and the version's mode/mtime, without reading its content again; any difference, and every damaged output, falls back to a full content verification that rejects changed bytes. Outputs this Job did not stage keep the content-read adoption rule. Failed physical finalization retains complete bytes without claiming success; a later attempt cannot adopt its own unfinalized output as an unrelated preexisting file. Completion is per item/version, not every version of its File. Metadata restoration may invalidate disposable signature caches; completed targets are not reread to rebuild caches. Restore does not share Archive's STAGED/submit state machine.
+An empty file is read through its Media like any other file, so the transfer engine applies its archived mode, mtime and extended attributes, which only the Media stores, and the read records the copy's health. A native LTFS or Volume copy whose placement names a compression algorithm is read through the transfer engine's [decoder](media-io.md#compressed-streams), so the hash and size describe its uncompressed content. [Copy completion](../../internal/executor/restore/stream.go) compares the signature of the engine's real hash and size with the selected signature, restores the version's own mode/mtime, and records the read as the copy's health: an equal signature is healthy and any other damaged, kept as pending until the Session finalizes and published to the Library copy then, without replacing the copy's recorded content. It then records the output as ready. The output retains its read source and stage, but Library association and item/alternative completion wait for successful Session Finalize. The [next operation checks it](#staged-outputs) before it reads. Failed physical finalization retains complete bytes without claiming success; a later attempt cannot adopt its own unfinalized output as an unrelated preexisting file. Completion is per item/version, not every version of its File. Metadata restoration may invalidate disposable signature caches; completed targets are not reread to rebuild caches. Restore does not share Archive's STAGED/submit state machine.
 Finalize receives the read/stop cause; native tar unloads in every case, as the
 [Backend sequencing](tape-formats.md#backend-sequencing) release rule states. The original read error and physical-release error remain
 independently visible.
@@ -50,6 +50,20 @@ Sequential tar reads use logical Tape file/header order. [Media/I/O](media-io.md
 Candidate listing reports missing catalog Media explicitly, including its ID; it never silently removes a frozen candidate from the response. Catalog metadata must be restored before that candidate can be used.
 
 A transfer stop cause propagated to an unopened copy candidate is attempt unavailability, as it is for an unopened [Scan](scan.md#read-failures-and-incomplete-results) endpoint: the copy keeps PENDING and no copy-health observation is manufactured.
+
+### Staged Outputs
+
+Finalizing a Media publishes every output staged from it that has no result yet, whether an earlier
+operation staged it or this one, and whether or not the read came to it. The Job was idle in between, so
+[each operation](../../internal/executor/restore/output.go) checks what earlier ones staged before it reads:
+the outputs of the loaded Media and those of its pending files. An undamaged output whose
+fresh `Lstat` still shows a regular file with the recorded size and the version's mode/mtime is trusted
+without reading it again; any difference, and every damaged output, needs a full content verification
+against the recorded signature. An output that does not hold its recorded bytes,
+or cannot be read, is pending again: the same operation restores a missing or empty one from the loaded Media,
+and other content fails that item alone and stays in place. So nothing gets a result whose bytes were not
+verified since the Job was last idle. An output that this Job did not stage is adopted only after a content
+read.
 
 ## Restore Outcomes
 
