@@ -373,10 +373,16 @@ func latestVersionFact(name string) clause.Expr {
 	return clause.Expr{SQL: "SELECT " + name + " FROM file_versions WHERE file_id = files.id ORDER BY " + latestFirst(versionLastArchivedSQL("file_versions")) + " LIMIT 1"}
 }
 
-// fileFactColumn is a fact that every original has, or that of the latest saved version of a File without an
-// original. Only code-owned column names reach it.
+// fileFact is a fact of a File: that of its original, which every original has, or else that of its latest saved
+// version. original is the SQL that reads it from the original, or NULL without one.
+func fileFact(name, original string) string {
+	return fmt.Sprintf("COALESCE(%s, (%s))", original, latestVersionFact(name).SQL)
+}
+
+// fileFactColumn is a fileFact as a column that a query over files compares and sorts. Only code-owned column names
+// reach it.
 func fileFactColumn(name string) clause.Column {
-	expression := fmt.Sprintf("COALESCE((SELECT %s FROM file_locations WHERE file_id = files.id), (%s))", name, latestVersionFact(name).SQL)
+	expression := fileFact(name, "(SELECT "+name+" FROM file_locations WHERE file_id = files.id)")
 	switch name {
 	case "size":
 		expression = fmt.Sprintf("(CASE WHEN files.kind = %d THEN 0 ELSE %s END)", entity.FileKind_FILE_KIND_DIRECTORY, expression)

@@ -62,6 +62,9 @@ func TestMeasureLibraryAllPagesOverlapAndUnknown(t *testing.T) {
 	unknown := &library.File{Name: "outside-filter", ParentID: child.ID}
 	require.NoError(t, api.lib.SaveFile(context.Background(), unknown))
 	stream := &measureTestStream{ctx: context.Background()}
+	require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:subtree", func(tx *gorm.DB) {
+		require.NotContains(t, tx.Statement.SQL.String(), "RECURSIVE descendants", "a page must not find everything below the directory again")
+	}))
 
 	// Matching parent and descendants are each streamed, but their bytes are counted once globally.
 	require.NoError(t, (&filesService{api: api}).Measure(&entity.MeasureFilesRequest{

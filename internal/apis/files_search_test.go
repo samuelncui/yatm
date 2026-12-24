@@ -189,16 +189,12 @@ func TestLibrarySearchCatalogContentAndPagination(t *testing.T) {
 			catalog, err := api.lib.ListFileRows(ctx, 0, entity.FileScope_FILE_SCOPE_ALL, true, test.query, "", 100)
 			require.NoError(t, err)
 			var catalogIDs []int64
-			idsToMatch := make([]int64, 0, len(files))
-			for _, file := range files {
-				idsToMatch = append(idsToMatch, file.ID)
-			}
 			for _, result := range catalog.Files {
 				catalogIDs = append(catalogIDs, result.ID)
 			}
 			require.Equal(t, test.want, catalogIDs)
 
-			// Unpaged Library reads and measurement batches use the same complete predicate.
+			// Unpaged Library reads and measurements use the same complete predicate.
 			all, err := api.lib.ListAllFileRows(ctx, 0, entity.FileScope_FILE_SCOPE_ALL, false, test.query)
 			require.NoError(t, err)
 			var allIDs []int64
@@ -208,12 +204,13 @@ func TestLibrarySearchCatalogContentAndPagination(t *testing.T) {
 			require.Equal(t, test.want, allIDs)
 			compiled, err := api.lib.CompileFilesQuery(test.query)
 			require.NoError(t, err)
-			matches, err := api.lib.MatchFileQueryRows(ctx, idsToMatch, entity.FileScope_FILE_SCOPE_ALL, compiled)
+			measured, err := api.lib.ListFileQueryRows(ctx, 0, entity.FileScope_FILE_SCOPE_ALL, false, compiled, "", 100)
 			require.NoError(t, err)
-			require.Len(t, matches, len(test.want))
-			for _, id := range test.want {
-				require.True(t, matches[id])
+			var measuredIDs []int64
+			for _, file := range measured.Files {
+				measuredIDs = append(measuredIDs, file.ID)
 			}
+			require.Equal(t, test.want, measuredIDs)
 
 			// Changing display includes cannot change membership or the query-bound continuation.
 			var ids []int64

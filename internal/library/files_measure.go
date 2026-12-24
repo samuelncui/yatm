@@ -9,28 +9,50 @@ import (
 	"github.com/samuelncui/yatm/entity"
 )
 
-// MatchFileQueryRows shares catalog filtering with Search without recompiling each traversal batch.
-func (l *Library) MatchFileQueryRows(ctx context.Context, ids []int64, scope entity.FileScope, query *FilesQuery) (map[int64]bool, error) {
-	// Empty traversal batches require no catalog read.
-	result := make(map[int64]bool, len(ids))
-	if len(ids) == 0 {
-		return result, nil
+// DirectoryContent is what all regular Files below a Library directory add up to, at any depth.
+type DirectoryContent struct {
+	ParentID int64
+	Bytes    int64
+	// Unknown counts the Files without a recorded size.
+	Unknown int64
+}
+
+// MeasureDirectories returns the content of a Library directory and of every directory below it, by ID.
+func (l *Library) MeasureDirectories(ctx context.Context, directory int64) (map[int64]*DirectoryContent, error) {
+	const below = `WITH RECURSIVE below(id, parent_id) AS (
+		SELECT id, parent_id FROM files WHERE parent_id = @directory AND kind = @kind
+		UNION SELECT files.id, files.parent_id FROM files JOIN below ON files.parent_id = below.id WHERE files.kind = @kind
+	) `
+	names := map[string]any{"directory": directory, "kind": entity.FileKind_FILE_KIND_DIRECTORY, "regular": entity.FileKind_FILE_KIND_REGULAR}
+	db := l.readDB().WithContext(ctx)
+	contents := map[int64]*DirectoryContent{directory: {}}
+	var directories []struct{ ID, ParentID int64 }
+	if err := db.Raw(below+"SELECT id, parent_id FROM below", names).Scan(&directories).Error; err != nil {
+		return nil, fmt.Errorf("list directories to measure failed, id=%d, %w", directory, err)
+	}
+	for _, row := range directories {
+		contents[row.ID] = &DirectoryContent{ParentID: row.ParentID}
 	}
 
-	// Traversal supplies at most one page, and omitted status never invokes its query chain.
-	db := filterFileScope(l.readDB().WithContext(ctx).Model(ModelFile), scope).
-		Where("files.id IN ?", ids)
-	if query.catalog != nil {
-		db = db.Where(query.catalog)
+	// The database adds up the Files of each directory, and every directory above it takes the sum.
+	var sums []struct{ ParentID, Bytes, Unknown int64 }
+	if err := db.Raw(below+`SELECT parent_id, COALESCE(SUM(size), 0) AS bytes, COUNT(*) - COUNT(size) AS unknown FROM (
+		SELECT files.parent_id, `+fileFact("size", "original.size")+` AS size
+		FROM (SELECT id FROM below UNION ALL SELECT @directory) AS measured JOIN files ON files.parent_id = measured.id
+		LEFT JOIN file_locations AS original ON original.file_id = files.id WHERE files.kind = @regular
+	) AS sizes GROUP BY parent_id`, names).Scan(&sums).Error; err != nil {
+		return nil, fmt.Errorf("measure Library directories failed, id=%d, %w", directory, err)
 	}
-	var matches []int64
-	if err := db.Pluck("files.id", &matches).Error; err != nil {
-		return nil, err
+	for _, sum := range sums {
+		for id, content := sum.ParentID, contents[sum.ParentID]; content != nil; id, content = content.ParentID, contents[content.ParentID] {
+			content.Bytes += sum.Bytes
+			content.Unknown += sum.Unknown
+			if id == directory {
+				break
+			}
+		}
 	}
-	for _, id := range matches {
-		result[id] = true
-	}
-	return result, nil
+	return contents, nil
 }
 
 // ReadLocationBoundaries loads only registrations overlapping this measurement's root.

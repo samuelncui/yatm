@@ -173,8 +173,10 @@ The [Executor](jobs.md#location-observation-and-tracking) owns what a Location l
 [Files.Measure](../../internal/apis/files_measure.go) answers one complete
 directory/query scope, independently of Search pagination. Matching directories include
 all accessible descendants without reapplying the root filter; overlapping matches
-contribute once to the final total. Bounded postorder traversal streams per-root known
-bytes/completeness and a final deduplicated summary. Cancellation or a failed stream
+contribute once to the final total. It streams known bytes and completeness of every
+match and a final deduplicated summary. In the Library the database adds up the Files of
+each directory in one statement, and only the directories are held in memory; a Location is
+walked in bounded postorder. Cancellation or a failed stream
 cannot produce a completed total. Unknown facts and inaccessible ranges retain known
 subtotals with an incomplete result. Library measurement uses stored original attributes
 or the latest saved version; Location measurement includes dot entries, omits entries

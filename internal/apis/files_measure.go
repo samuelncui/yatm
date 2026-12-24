@@ -2,7 +2,9 @@ package apis
 
 import (
 	"context"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/samuelncui/yatm/entity"
@@ -38,7 +40,7 @@ func (s *filesService) Measure(req *entity.MeasureFilesRequest, stream entity.Fi
 		if err := s.api.lib.CheckFileDirectory(ctx, source.FileId); err != nil {
 			return err
 		}
-		summary, err = s.measureLibraryDirectory(ctx, source.FileId, scope, compiled, req.Recursive, false, 0, send)
+		summary, err = s.measureLibraryDirectory(ctx, source.FileId, scope, compiled, req.Recursive, send)
 	case *entity.FileOperationRef_Location:
 		if source.Location == nil || req.Recursive {
 			return status.Error(codes.InvalidArgument, "Location measurement requires a single directory scope")
@@ -70,75 +72,95 @@ func mergeMeasurement(total, item *entity.FilesMeasurement) {
 	}
 }
 
+// measureLibraryDirectory sends the size of every entry that the query selects, a directory with all it holds, and
+// returns the size of all of them together.
 func (s *filesService) measureLibraryDirectory(ctx context.Context, parent int64, scope entity.FileScope, query *library.FilesQuery,
-	recursive, included bool, depth int, send func(*entity.FilesMeasurement) error) (*entity.FilesMeasurement, error) {
-	// Bound ancestry memory independently of imported catalog shape.
-	total := &entity.FilesMeasurement{Complete: true}
-	if depth > 512 {
-		total.Complete, total.Error = false, "directory depth exceeds measurement limit"
-		return total, nil
+	recursive bool, send func(*entity.FilesMeasurement) error) (*entity.FilesMeasurement, error) {
+	directories, err := s.api.lib.MeasureDirectories(ctx, parent)
+	if err != nil {
+		return nil, err
+	}
+	if scope, err = s.api.lib.ResolveFileScope(ctx, scope); err != nil {
+		return nil, err
 	}
 
-	// Walk Catalog rows without making selection depend on the original's current accessibility.
+	// Measure each selected entry, and keep what the selected Files of one directory add up to.
+	selected := make(map[int64]bool)
+	files := make(map[int64]*library.DirectoryContent)
+	// Below a directory, a recursive listing would find everything under it again for every page.
+	parents := []int64{parent}
+	if recursive && parent != 0 {
+		parents, recursive = slices.Sorted(maps.Keys(directories)), false
+	}
 	cursor := ""
-	for {
-		if err := ctx.Err(); err != nil {
+	for len(parents) > 0 {
+		page, err := s.api.lib.ListFileQueryRows(ctx, parents[0], scope, recursive, query, cursor, 256)
+		if err != nil {
 			return nil, err
 		}
-		page, err := s.api.lib.ListFileRows(ctx, parent, entity.FileScope_FILE_SCOPE_ALL, false, "", cursor, 256)
+		entries, _, facts, err := s.libraryEntries(ctx, page.Files, filesProjection{entity.FilesInclude_FILES_INCLUDE_ATTRIBUTES: true}, false)
 		if err != nil {
-			total.Complete, total.Error = false, err.Error()
-			return total, nil
+			return nil, err
 		}
-
-		// Match and read attributes in bounded batches, never through per-file details or status hydration.
-		ids := make([]int64, 0, len(page.Files))
-		for _, file := range page.Files {
-			ids = append(ids, file.ID)
-		}
-		matches := map[int64]bool{}
-		if depth == 0 || recursive {
-			matches, err = s.api.lib.MatchFileQueryRows(ctx, ids, scope, query)
-			if err != nil {
+		for index, file := range page.Files {
+			content := directories[file.ID]
+			switch {
+			case file.Kind != entity.FileKind_FILE_KIND_DIRECTORY:
+				content = &library.DirectoryContent{Unknown: 1}
+				if known := facts[file.ID]; known != nil && known.Size != nil {
+					content = &library.DirectoryContent{Bytes: *known.Size}
+				}
+				if files[file.ParentID] == nil {
+					files[file.ParentID] = new(library.DirectoryContent)
+				}
+				files[file.ParentID].Bytes += content.Bytes
+				files[file.ParentID].Unknown += content.Unknown
+			case content == nil:
+				// The directory was created after the measurement.
+				content = new(library.DirectoryContent)
+			default:
+				selected[file.ID] = true
+			}
+			if err := send(contentMeasurement(entries[index].Reference, content)); err != nil {
 				return nil, err
 			}
 		}
-		projection := filesProjection{entity.FilesInclude_FILES_INCLUDE_ATTRIBUTES: true}
-		entries, _, facts, err := s.libraryEntries(ctx, page.Files, projection, false)
-		if err != nil {
-			return nil, err
+		if cursor = page.NextCursor; cursor == "" {
+			parents = parents[1:]
 		}
-
-		// Postorder yields directory totals while overlap is naturally counted once in its parent's total.
-		for index, file := range page.Files {
-			selected := matches[file.ID]
-			if !selected && !included && (!recursive || file.Kind != entity.FileKind_FILE_KIND_DIRECTORY) {
-				continue
-			}
-			item := &entity.FilesMeasurement{Reference: entries[index].Reference, Complete: true}
-			if file.Kind == entity.FileKind_FILE_KIND_DIRECTORY {
-				nested, err := s.measureLibraryDirectory(ctx, file.ID, scope, query, recursive, included || selected, depth+1, send)
-				if err != nil {
-					return nil, err
-				}
-				mergeMeasurement(item, nested)
-			} else if facts[file.ID] == nil || facts[file.ID].Size == nil {
-				item.Complete, item.Error = false, "size is unknown"
-			} else {
-				item.KnownBytes = *facts[file.ID].Size
-			}
-			mergeMeasurement(total, item)
-			if selected {
-				if err := send(item); err != nil {
-					return nil, err
-				}
-			}
-		}
-		if page.NextCursor == "" {
-			return total, nil
-		}
-		cursor = page.NextCursor
 	}
+
+	// What lies below a selected directory counts with that directory alone.
+	covered := func(id int64) bool {
+		for ; id != parent && directories[id] != nil; id = directories[id].ParentID {
+			if selected[id] {
+				return true
+			}
+		}
+		return false
+	}
+	total := new(library.DirectoryContent)
+	for id := range selected {
+		if !covered(directories[id].ParentID) {
+			total.Bytes += directories[id].Bytes
+			total.Unknown += directories[id].Unknown
+		}
+	}
+	for id, content := range files {
+		if !covered(id) {
+			total.Bytes += content.Bytes
+			total.Unknown += content.Unknown
+		}
+	}
+	return contentMeasurement(nil, total), nil
+}
+
+func contentMeasurement(reference *entity.FileOperationRef, content *library.DirectoryContent) *entity.FilesMeasurement {
+	measurement := &entity.FilesMeasurement{Reference: reference, KnownBytes: content.Bytes, Complete: content.Unknown == 0}
+	if !measurement.Complete {
+		measurement.Error = "size is unknown"
+	}
+	return measurement
 }
 
 func (s *filesService) measureLocationDirectory(ctx context.Context, measurement *executor.LocationMeasurement, relative string, query *library.FilesQuery,
