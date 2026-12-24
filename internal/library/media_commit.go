@@ -10,7 +10,6 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/resource"
-	"google.golang.org/protobuf/proto"
 	"gorm.io/gorm"
 )
 
@@ -30,7 +29,7 @@ const mediaCommitBatchSize = 200 * positionBatchSize
 // originals whose content they cover, so every commit leaves a valid Library. A failure keeps the
 // committed batches, and a repeat of the same files continues after the copies the Media holds.
 // A new Media's ID reaches requested when its first batch commits, also when a later batch fails;
-// requested keeps no ID while nothing is committed.
+// requested keeps no ID while nothing is committed. A Media series member that is lost takes no copies.
 func (l *Library) CommitMedia(
 	ctx context.Context,
 	requested *Media,
@@ -139,14 +138,20 @@ func (c *mediaCommit) flush() error {
 	if err := resource.WriteTransaction(c.db, func(tx *gorm.DB) error {
 		// The first batch resolves the Media; a repeated transaction starts again from the committed state.
 		next = c.state
-		adopted := false
+		adopted, stored := false, new(Media)
 		if next.media == nil {
 			var err error
 			if adopted, err = next.resolve(tx, c.requested); err != nil {
 				return err
 			}
-		} else if err := lockRow(tx).Select("id").First(&Media{}, next.media.ID).Error; err != nil {
+			stored = next.media
+		} else if err := lockRow(tx).Select("id", "profile").First(stored, next.media.ID).Error; err != nil {
 			return fmt.Errorf("lock Media for commit failed, media_id=%d, %w", next.media.ID, err)
+		}
+
+		// The copies of a lost member are missing, so it takes no new ones.
+		if stored.Profile.GetSeries().GetLost() {
+			return fmt.Errorf("%w, Media %d is lost and takes no copies", ErrInvalidSeries, stored.ID)
 		}
 
 		// A repeat continues after the copies an interrupted commit published. A new Media whose
@@ -207,7 +212,7 @@ func (s *mediaCommitState) resolve(tx *gorm.DB, requested *Media) (bool, error) 
 		return false, fmt.Errorf("read Media for commit failed, identity=%q, %w", requested.Identity, found.Error)
 	}
 	if found.RowsAffected != 0 {
-		if !proto.Equal(stored.Profile, requested.Profile) {
+		if !stored.Profile.EqualExceptSeries(requested.Profile) {
 			return false, fmt.Errorf("Media identity is already registered, kind=%s identity=%q", requested.Kind, requested.Identity)
 		}
 		s.media, s.repeating = stored, true
@@ -435,8 +440,7 @@ func validateMediaFile(media *Media, file *MediaFile, previous string) error {
 	}
 
 	// Immutable cartridge facts select the required physical placement representation.
-	tape := media.Profile.GetTape()
-	if err := validateStorageMetadata(tape, file.StorageMetadata, file.StoredSize); err != nil {
+	if err := validateStorageMetadata(media.Profile, file.StorageMetadata, file.StoredSize); err != nil {
 		return fmt.Errorf("Media storage position is invalid, path=%q, %w", file.Path, err)
 	}
 	return nil

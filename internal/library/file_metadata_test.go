@@ -294,6 +294,8 @@ func TestFileMetadataEnforcesPublicBounds(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidPage)
 	_, _, err = lib.ListMediaPage(ctx, &entity.MediaFilter{Query: nul})
 	require.ErrorIs(t, err, ErrInvalidPage)
+	_, _, err = lib.ListSeriesPage(ctx, nul, false, nil, nil)
+	require.ErrorIs(t, err, ErrInvalidPage)
 	require.Error(t, lib.EditFileMetadata(ctx, []int64{1}, FileMetadataEdit{
 		AddTags: []string{"same"}, RemoveTags: []string{" SAME "},
 	}))

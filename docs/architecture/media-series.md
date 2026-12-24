@@ -43,6 +43,29 @@ offsite copy.
   another linear code such as one with local parity shards, therefore needs no change to how earlier
   members are read or rebuilt.
 
+## Library Records
+
+Following [Persistence](persistence.md), only values queried on their own are columns, the rest are
+typed fields, and derivable facts are not stored.
+
+- The series table holds the ID, name, k, m, S, code, and the creation and closing times. Creating a
+  series in the write dialog creates its row.
+- The parity shard table holds one row per parity shard written to Media: its series, group and
+  index; the holding Media and the shard's place there (a Tape file number, or a path under
+  `.yatm/parity/`); the payload length and SHA-256; its health with check time and Job, which Media
+  Scan records separately from Position health; and, in a typed field, the group's data shards with
+  their Media, series numbers, shard indexes, valid lengths and coefficients; those without data are left
+  out. Parity shards are not Positions,
+  because they are no File's copy.
+- The Media table has series and series-number columns. Its typed profile holds the write state
+  (writing or sealed), whether it is a closing Media, whether it is lost, the data object list, and
+  each data shard's group and valid length.
+- A Position on a member locates its copy by tar object and offset: the Tape file number, or
+  the object path under `.yatm/data/`.
+- Which bytes of the data area a data shard holds follows from the data object list and S, and
+  scratch state from the files present and the parity shard table; neither is stored.
+- Library JSONL backups and imports carry these tables, columns and profile facts.
+
 ## Later Work
 
 These follow Media series and are tracked in [TODO](../../TODO.md):

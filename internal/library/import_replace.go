@@ -54,4 +54,4 @@ func (l *Library) replaceCatalog(ctx context.Context, included map[string]struct
 
 // sequencedTables have IDs that the database gives, and that an import writes itself. An import continues
 // their sequences after its records and before it derives rows from them.
-var sequencedTables = []string{"files", "file_versions", "locations", "media", "positions"}
+var sequencedTables = []string{"files", "file_versions", "locations", "media", "media_series", "parity_shards", "positions"}

@@ -77,6 +77,8 @@ message MediaProfile {
         VolumeProfile volume = 5;
         DiscProfile disc = 6;
     }
+    // Present only on a Media series member.
+    SeriesMemberProfile series = 7;
 }
 
 message TapeProfile {
@@ -97,6 +99,156 @@ message VolumeProfile {
 
 message DiscProfile {}
 
+// The parity code of a Media series.
+enum SeriesCode {
+    SERIES_CODE_UNSPECIFIED = 0;
+    // Cauchy Reed–Solomon over GF(2^8).
+    SERIES_CODE_CAUCHY_REED_SOLOMON_GF256 = 1;
+}
+
+// SeriesParams are the coding parameters a Media series fixes, stored in media_series.params.
+message SeriesParams {
+    // Data shards per parity group.
+    uint32 k = 1;
+    // Parity shards per parity group.
+    uint32 m = 2;
+    int64 shard_size_bytes = 3;
+    SeriesCode code = 4;
+}
+
+enum SeriesWriteState {
+    SERIES_WRITE_STATE_UNSPECIFIED = 0;
+    SERIES_WRITE_STATE_WRITING = 1;
+    // The member takes no more data.
+    SERIES_WRITE_STATE_SEALED = 2;
+}
+
+// A Media series member's series facts. Its series and series number are Media columns.
+message SeriesMemberProfile {
+    SeriesWriteState write_state = 1;
+    // A closing Media holds only parity shards.
+    bool closing = 2;
+    // Deleting the member kept its record and marked it lost.
+    bool lost = 3;
+    // The data area: one object per write, in write order.
+    repeated SeriesDataObject data_objects = 4;
+    // Each recorded data shard with the parity group it belongs to.
+    repeated SeriesDataShard data_shards = 5;
+}
+
+// Where a Media series object sits on its Media.
+message SeriesPlace {
+    oneof place {
+        // A Tape file on a tar Tape, counted from 0.
+        uint64 tape_file = 1;
+        // A file under .yatm/ on other Media, relative to the Media root.
+        string path = 2;
+    }
+    // The first byte of the Tape file, counted from the beginning of partition zero as
+    // TarMetadata.offset_bytes; zero for a path. A Tape file without a record may lie between two
+    // recorded ones, so the recorded lengths do not give it.
+    uint64 offset_bytes = 3;
+}
+
+message SeriesDataObject {
+    SeriesPlace place = 1;
+    int64 length_bytes = 2;
+}
+
+message SeriesDataShard {
+    // The shard's place in the data area, from 1 to k.
+    uint32 index = 1;
+    int64 group = 2;
+    // The bytes of the shard the Media holds; the rest count as zeros.
+    int64 valid_length_bytes = 3;
+}
+
+// An ordered set of Media that protect each other with erasure-coded parity.
+message MediaSeries {
+    int64 id = 1;
+    string name = 2;
+    // Data shards per parity group.
+    uint32 k = 3;
+    // Parity shards per parity group.
+    uint32 m = 4;
+    int64 shard_size_bytes = 5;
+    SeriesCode code = 6;
+    int64 created_at_ns = 7;
+    // Absent while the series is open.
+    optional int64 closed_at_ns = 8;
+}
+
+// The data shards a parity shard was computed from: one per member of its parity group that holds
+// data. Data shards that would fall before member 1 are absent. The parity shard is the sum of each
+// data shard times its coefficient, a shorter data shard counting as zeros past its valid length.
+message ParityGroupData {
+    repeated GroupDataShard data_shards = 1;
+}
+
+message GroupDataShard {
+    int64 media_id = 1;
+    int64 series_number = 2;
+    // The shard's place in its member's data area, from 1 to k.
+    uint32 index = 3;
+    int64 valid_length_bytes = 4;
+    // The factor of this data shard in the parity shard, from 1 to 255 in GF(2^8) with the polynomial
+    // x^8 + x^4 + x^3 + x^2 + 1. It differs per parity shard of one group.
+    uint32 coefficient = 5;
+}
+
+// The facts in the Media header of a Media series member, which its first object stores as JSON.
+message SeriesMediaHeader {
+    // closed_at_ns is always absent.
+    MediaSeries series = 1;
+    int64 series_number = 2;
+    MediaKind media_kind = 3;
+    string media_identity = 4;
+    // The record policy of a tar Tape; absent on other Media.
+    TarFormat tar = 5;
+    // The parity shards of the parity area, in its order.
+    repeated SeriesParityShard parity_shards = 6;
+    // A closing Media holds only parity shards.
+    bool closing = 7;
+    int64 written_at_ns = 8;
+}
+
+// A parity shard of a Media series and the member that holds it.
+message SeriesParityShard {
+    int64 group = 1;
+    // The shard's index within its parity group, from 1 to m.
+    uint32 index = 2;
+    int64 series_number = 3;
+}
+
+// The facts in the shard header of a parity shard, which its object stores as JSON before the payload.
+message ParityShardHeader {
+    // closed_at_ns is always absent.
+    MediaSeries series = 1;
+    int64 group = 2;
+    uint32 index = 3;
+    // The data shards the payload was computed from, as in ParityGroupData.
+    repeated ParityShardSource data_shards = 4;
+    // The group's other parity shards with the members planned to hold them when this one was written.
+    repeated SeriesParityShard other_parity_shards = 5;
+    int64 payload_bytes = 6;
+    // Lower-case hexadecimal digits.
+    string payload_sha256 = 7;
+}
+
+// One data shard of a parity shard and the member that holds it.
+message ParityShardSource {
+    int64 series_number = 1;
+    MediaKind media_kind = 2;
+    string media_identity = 3;
+    // The shard's place in the member's data area, from 1 to k.
+    uint32 index = 4;
+    int64 valid_length_bytes = 5;
+    // As GroupDataShard.coefficient.
+    uint32 coefficient = 6;
+    // The member's data area, which locates the shard on its Media.
+    repeated SeriesDataObject data_objects = 7;
+}
+
 message Media {
 
     int64 id = 1;
@@ -111,6 +263,13 @@ message Media {
     int64 written_bytes = 20;
     // Responses omit profile.tape.encryption_key; this reports whether the Library retains that key.
     bool encryption_key_saved = 24;
+    // The Media series this Media belongs to and its series number; zero outside a series. Responses omit
+    // profile.series and report its facts below.
+    int64 series_id = 25;
+    int64 series_number = 26;
+    SeriesWriteState write_state = 27;
+    bool closing = 28;
+    bool lost = 29;
 }
 
 message MediaFilter {

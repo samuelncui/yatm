@@ -56,6 +56,40 @@ A content's Media count, which an Archive [Target Media count](archive.md#target
 
 The version keeps this original's mode/mtime and content facts, not another File's organization or history. Initial archive dates use the earliest/latest evidenced dates from matching saved content, never copy mtime or discovery time; absent evidence leaves the version undated. A version stores no dates: its first and last save times are computed from `file_version_archives`. Existing versions are untouched by coverage reconciliation, so more copies do not create more versions or advance archive dates. Later original changes, unlinking or copy removal retain the saved version.
 
+## Media Series Records
+
+[MediaSeries](../../internal/library/media_series.go) records a [Media series](media-series.md): ID,
+name, coding parameters and creation time, with a closing time that is absent while the series is
+open. The parameters, k, m, shard size and code, are one typed Protobuf BLOB, `params`, which JSONL
+backups carry under the same name. Cauchy Reed–Solomon over GF(2^8) is the only code. The Library
+refuses a name that is empty after trimming or longer than 256 bytes, k or m below 1, k + m above 256
+and a shard size that is not positive. A series without members can be deleted; one with members cannot.
+
+A member is a Media row whose nullable `series_id` and `series_number` columns are set, unique together.
+Its typed profile adds its series facts: the write state (writing or sealed), whether it is a closing
+Media, whether it is lost, its data objects in write order with each one's place and length, and each
+data shard's parity group and valid length. The columns and the facts are present together. A place is
+a Tape file on a tar Tape and otherwise a path under `.yatm/data/` for a data object or `.yatm/parity/`
+for a parity shard; a closing Media holds no data object or data shard. Media responses report the
+series columns, the write state and the closing and lost flags, never the data object list.
+
+[ParityShard](../../internal/library/parity_shard.go) holds one row per parity shard written to Media,
+unique by series, group and index (1 to m): the holding member and the shard's place on it, the payload
+length and SHA-256, its health with check time and Job, and, in a typed field, the group's data shards
+with their Media, series numbers, shard indexes and valid lengths. Its health uses the Position health
+values except the pending differences. A shard is recorded only on a member of its series and within the
+series' k, m and shard size; a new one is healthy with its record time as its check time. Parity shards
+are not Positions, because they are no File's copy. Data shard bytes and boundaries derive from the data
+object list, and scratch state from the files present and the parity shard table; neither is stored.
+
+Media Delete keeps a member registered unless the request selects every member of its series: its
+profile records it lost, after which it takes no data object and no copies, and then the member's copies
+and the parity shards it holds become missing, which removes them from Restore candidates and Target Media
+counts. Repeating an interrupted deletion does the rest. What a Restore or a Media Scan that was reading the
+member meanwhile found makes none of them healthy again. When the request selects every member,
+lost ones included, the Library deletes the series'
+parity shards and its members like other Media; the series record stays until it is deleted.
+
 ## Registered Originals
 
 [Location](../../internal/library/location.go) stores name, Executor/canonical root, preferred Restore destination flag, one configuration for Ignore text and mmap content reads, revision and nanosecond observation/configuration times. Values queried separately, including Restore preference, remain columns. Mmap defaults off. Every Location supports live originals; preference is not write authorization. A Location's entries have exactly one shape per layer: the recorded association is one [FileLocation](../../internal/library/file_location.go), a listed entry is one [entity.LocationEntry](../../entity/location.proto), and what a read observed is one [library.ObservedEntry](../../internal/library/observed_entry.go) - the manifest a Scan publishes and the `before` facts its result compares with, never a stored entity. Readers return the association itself and read retained evidence separately. A Location name is nonblank and at most 200 bytes. Duplicate roots on an Executor conflict: registering a Location, changing its root and importing one check that no other Location of the Executor has the root path, one check and write at a time, since no index holds it. Registration is immediately browsable and usable, including after an import. Name changes do not reorganize Files. [The upgrade guide](../operations/migration.md#what-changes) owns explicit installer conversion.
@@ -177,7 +211,7 @@ Explicit [Trim](../../internal/library/library.go) removes dangling inventory an
 
 ## Backup and Legacy Compatibility
 
-[Library metadata backups](../../internal/library/jsonl.go) export Files/versions, Media/Positions, Locations/originals and tracking evidence using the [version 1 JSONL format](persistence.md#published-data-formats). Each Location record includes its complete JSON configuration. Tape Media records include their saved encryption keys, so a backup must be protected like those keys. The header declares only its format, version and included Library entities. A snapshot ends with an `end` record, and an import without one is rejected and rolls back all changes. Settings and operation receipts are outside this boundary, and import always preserves the target installation's Settings. Location data requires its complete File/Location/FileLocation group. Imports validate live relationships and roll back replacement on invalid input, including cross-batch conflicts. Media-only replacements preserve the immutable identity, kind and profile of retained Position owners; reused numeric IDs cannot redirect archived copies. This also applies to legacy Tape-only imports. A dry run replays the import, in one transaction it rolls back, into an empty disposable SQLite staging Catalog of the current schema and checks the retained Position owners against their identities read from the Library, so it validates the same records and derived rebuilds without the Catalog writer and leaves the Library unchanged.
+[Library metadata backups](../../internal/library/jsonl.go) export Files/versions, Media with their Media series and parity shards, Positions, Locations/originals and tracking evidence using the [version 1 JSONL format](persistence.md#published-data-formats). Each Location record includes its complete JSON configuration. Tape Media records include their saved encryption keys, so a backup must be protected like those keys. The header declares only its format, version and included Library entities. A snapshot ends with an `end` record, and an import without one is rejected and rolls back all changes. Settings and operation receipts are outside this boundary, and import always preserves the target installation's Settings. Location data requires its complete File/Location/FileLocation group. Imports validate live relationships and roll back replacement on invalid input, including cross-batch conflicts. Media-only replacements preserve the immutable identity, kind and profile of retained Position owners; reused numeric IDs cannot redirect archived copies. This also applies to legacy Tape-only imports. A dry run replays the import, in one transaction it rolls back, into an empty disposable SQLite staging Catalog of the current schema and checks the retained Position owners against their identities read from the Library, so it validates the same records and derived rebuilds without the Catalog writer and leaves the Library unchanged.
 
 A backup holds each copy and each original with its whole path and no directories; an import derives the directories from the paths, so their IDs may change, and issues fresh Location revisions. Physical Position IDs come from the imported records. Compare derived directories by Media and path and exclude Location revisions when verifying a metadata roundtrip. Location configuration, including empty or whitespace-only Ignore text, is preserved; default rules apply only to new registrations.
 

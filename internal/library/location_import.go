@@ -50,6 +50,9 @@ func validateCatalogImport(ctx context.Context, tx *gorm.DB) error {
 		{&FileLocation{}, "LEFT JOIN files ON files.id = file_locations.file_id LEFT JOIN locations ON locations.id = file_locations.location_id", "locations.id IS NULL OR NOT file_locations.is_dir AND (files.id IS NULL OR files.kind != ?)", "original reference", []any{entity.FileKind_FILE_KIND_REGULAR}},
 		{&FileTrackingKey{}, "LEFT JOIN files ON files.id = file_tracking_keys.file_id", "files.id IS NULL OR files.kind != ?", "tracking reference", []any{entity.FileKind_FILE_KIND_REGULAR}},
 		{&Position{}, "LEFT JOIN media ON media.id = positions.media_id", "media.id IS NULL", "Position Media reference", nil},
+		{&Media{}, "LEFT JOIN media_series ON media_series.id = media.series_id", "media.series_id IS NOT NULL AND media_series.id IS NULL", "Media series reference", nil},
+		{&ParityShard{}, "LEFT JOIN media_series ON media_series.id = parity_shards.series_id LEFT JOIN media ON media.id = parity_shards.media_id",
+			"media_series.id IS NULL OR media.id IS NULL OR media.series_id IS NULL OR media.series_id <> parity_shards.series_id", "parity shard reference", nil},
 	}
 	for _, check := range checks {
 		var count int64

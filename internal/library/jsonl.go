@@ -34,6 +34,8 @@ const (
 	recordTypeFileVersion        = "file_version"
 	recordTypeFileVersionArchive = "file_version_archive"
 	recordTypeTracking           = "file_tracking_key"
+	recordTypeSeries             = "media_series"
+	recordTypeParityShard        = "parity_shard"
 )
 
 type jsonlOutputRecord struct {
@@ -57,6 +59,16 @@ const (
 	libraryImportLegacyJSON
 )
 
+// PositionRecord returns the line, without its end, that a Position has in a Library JSONL backup. The
+// file list of a parity shard holds the same lines.
+func PositionRecord(position *Position) ([]byte, error) {
+	line, err := json.Marshal(jsonlOutputRecord{Type: recordTypePosition, Data: position})
+	if err != nil {
+		return nil, fmt.Errorf("encode library position record failed, id=%d, %w", position.ID, err)
+	}
+	return line, nil
+}
+
 // Export reads every selected entity from one consistent metadata snapshot.
 func (l *Library) Export(ctx context.Context, w io.Writer, types []entity.LibraryEntityType) error {
 	return l.readDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -70,7 +82,8 @@ func (l *Library) exportSnapshot(ctx context.Context, w io.Writer, types []entit
 	for _, kind := range types {
 		switch kind {
 		case entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_MEDIA:
-			selected[recordTypeMedia] = struct{}{}
+			selected[recordTypeMedia], selected[recordTypeSeries] = struct{}{}, struct{}{}
+			selected[recordTypeParityShard] = struct{}{}
 		case entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_POSITION:
 			selected[recordTypePosition] = struct{}{}
 		case entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_FILE:
@@ -114,6 +127,10 @@ func (l *Library) exportSnapshot(ctx context.Context, w io.Writer, types []entit
 			err = l.exportJSONLFiles(ctx, encoder)
 		case recordTypeMedia:
 			err = exportJSONLRows(ctx, l.db, encoder, name, func(v *Media) int64 { return v.ID })
+		case recordTypeSeries:
+			err = exportJSONLRows(ctx, l.db, encoder, name, func(v *MediaSeries) int64 { return v.ID })
+		case recordTypeParityShard:
+			err = exportJSONLRows(ctx, l.db, encoder, name, func(v *ParityShard) int64 { return v.ID })
 		case recordTypePosition:
 			// The path of a copy says which directories are above it, so an import makes them again.
 			err = exportJSONLRows(ctx, l.db.Where("is_dir = ?", false), encoder, name, func(v *Position) int64 { return v.ID })
@@ -133,7 +150,7 @@ func (l *Library) exportSnapshot(ctx context.Context, w io.Writer, types []entit
 	return encoder.Encode(jsonlOutputRecord{Type: recordTypeEnd})
 }
 
-var catalogRecordOrder = []string{recordTypeMedia, recordTypeFile, recordTypeFileVersion, recordTypeFileVersionArchive, recordTypePosition, recordTypeLocation, recordTypeFileLocation, recordTypeTracking}
+var catalogRecordOrder = []string{recordTypeSeries, recordTypeMedia, recordTypeParityShard, recordTypeFile, recordTypeFileVersion, recordTypeFileVersionArchive, recordTypePosition, recordTypeLocation, recordTypeFileLocation, recordTypeTracking}
 
 func (l *Library) exportOriginalRelations(ctx context.Context, encoder *json.Encoder, name string) error {
 	var after int64
@@ -339,6 +356,18 @@ func importCatalogRecord(ctx context.Context, tx *gorm.DB, record *jsonlInputRec
 			return err
 		}
 		return tx.Create(media).Error
+	case recordTypeSeries:
+		series := new(MediaSeries)
+		if err := decodeCatalogJSON(record.Data, series, "created_at_ns"); err != nil {
+			return err
+		}
+		if series.ID <= 0 {
+			return fmt.Errorf("Media series ID is required")
+		}
+		if err := validateSeries(series); err != nil {
+			return err
+		}
+		return tx.Create(series).Error
 	case recordTypeLocation:
 		source := new(Location)
 		if err := decodeCatalogJSON(record.Data, source, "created_at_ns"); err != nil {
@@ -373,6 +402,8 @@ func importCatalogRecord(ctx context.Context, tx *gorm.DB, record *jsonlInputRec
 		required = []string{"mtime_ns"}
 	case recordTypeTracking:
 		value = new(FileTrackingKey)
+	case recordTypeParityShard:
+		value = new(ParityShard)
 	default:
 		return fmt.Errorf("unknown Library entity %q", record.Type)
 	}
@@ -409,6 +440,16 @@ func importCatalogRecord(ctx context.Context, tx *gorm.DB, record *jsonlInputRec
 		if row.Kind != TrackingNative {
 			return fmt.Errorf("unsupported tracking evidence %q", row.Kind)
 		}
+	case *ParityShard:
+		if row.ID <= 0 {
+			return fmt.Errorf("parity shard ID is required")
+		}
+		if err := validateParityShard(row); err != nil {
+			return err
+		}
+		if row.HealthDetail != nil {
+			row.HealthDetail.JobId = 0
+		}
 	}
 
 	// Reference validation runs after all records, within the same import transaction.
@@ -437,7 +478,7 @@ func validateImportedPositionStorage(ctx context.Context, tx *gorm.DB) error {
 		// The completed relationship check guarantees every row has its immutable Media profile.
 		for _, row := range rows {
 			if err := validateStorageMetadata(
-				row.MediaProfile.GetTape(), row.StorageMetadata, row.StoredSize,
+				row.MediaProfile, row.StorageMetadata, row.StoredSize,
 			); err != nil {
 				return fmt.Errorf("invalid imported Position storage, id=%d, %w", row.ID, err)
 			}
@@ -514,6 +555,14 @@ func validateJSONLHeader(header *jsonlInputRecord) (map[string]struct{}, error) 
 	if positions && !media {
 		return nil, fmt.Errorf("Position import requires the Media group")
 	}
+	_, series := included[recordTypeSeries]
+	_, parity := included[recordTypeParityShard]
+	if (series || parity) && !media {
+		return nil, fmt.Errorf("Media series import requires the Media group")
+	}
+	if parity && !series {
+		return nil, fmt.Errorf("parity shard import requires Media series")
+	}
 	return included, nil
 }
 
@@ -545,9 +594,12 @@ func clearImportedEntities(tx *gorm.DB, included map[string]struct{}) error {
 			return err
 		}
 	}
+	// Media series and their parity shards belong to the Media group.
 	if _, media := included[recordTypeMedia]; media {
-		if err := clearImportedModel(tx, ModelMedia, "Media"); err != nil {
-			return err
+		for _, model := range []any{&ParityShard{}, &MediaSeries{}, ModelMedia} {
+			if err := clearImportedModel(tx, model, "Media"); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

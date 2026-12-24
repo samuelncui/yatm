@@ -24,11 +24,15 @@ message TapeBytePosition {
   uint32 offset_bytes = 3;
 }
 
-// Where a tar member starts on Tape. The copy's stored size says how far it reaches.
+// Where a tar member starts on Media: in a Tape file of a tar Tape, or in a data object of a Media series
+// member that keeps its objects as files. The copy's stored size says how far it reaches.
 message TarMetadata {
   uint64 tape_file = 1;
-  // The first byte of the member's first frame, counted from the beginning of partition zero.
+  // The first byte of the member's first frame, counted from the beginning of partition zero, or from
+  // the first byte of the data object at object_path.
   uint64 offset_bytes = 5;
+  // The data object's path, .yatm/data/<write>.tar.zst or .tar.lz4; empty on a tar Tape.
+  string object_path = 7;
 }
 
 message StorageMetadata {

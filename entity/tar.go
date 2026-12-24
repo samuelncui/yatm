@@ -6,12 +6,42 @@ import (
 	"fmt"
 	"math"
 	"math/bits"
+	"strconv"
+	"strings"
 )
 
-// TarStorageOrder encodes the physical Tape file and the member's first byte offset.
+// SeriesDirectory is the directory at the root of a Media with files that holds the objects of a Media
+// series member.
+const SeriesDirectory = ".yatm"
+
+// DataObjectNumber returns the write number in the path of a Media series member's data object,
+// .yatm/data/<write>.tar.zst or .tar.lz4; known is false for any other path.
+func DataObjectNumber(path string) (number uint64, known bool) {
+	name, found := strings.CutPrefix(path, SeriesDirectory+"/data/")
+	if !found {
+		return 0, false
+	}
+	digits, found := strings.CutSuffix(name, ".tar.zst")
+	if !found {
+		if digits, found = strings.CutSuffix(name, ".tar.lz4"); !found {
+			return 0, false
+		}
+	}
+
+	// Each number has one spelling.
+	number, err := strconv.ParseUint(digits, 10, 64)
+	return number, err == nil && number > 0 && strconv.FormatUint(number, 10) == digits
+}
+
+// TarStorageOrder encodes the physical Tape file, or the write number of the data object, and the
+// member's first byte offset.
 func TarStorageOrder(value *TarMetadata) []byte {
+	object := value.GetTapeFile()
+	if value.GetObjectPath() != "" {
+		object, _ = DataObjectNumber(value.GetObjectPath())
+	}
 	order := make([]byte, 16)
-	binary.BigEndian.PutUint64(order, value.GetTapeFile())
+	binary.BigEndian.PutUint64(order, object)
 	binary.BigEndian.PutUint64(order[8:], value.GetOffsetBytes())
 	return order
 }
@@ -27,6 +57,11 @@ func ValidateTarMember(value *TarMetadata, storedSize *int64) error {
 	}
 	if value.OffsetBytes > math.MaxUint64-uint64(*storedSize) {
 		return fmt.Errorf("tar member ends beyond the byte offset range")
+	}
+	if path := value.ObjectPath; path != "" {
+		if _, known := DataObjectNumber(path); !known || value.TapeFile != 0 {
+			return fmt.Errorf("tar member locator names no data object, object_path=%q tape_file=%d", path, value.TapeFile)
+		}
 	}
 	return nil
 }

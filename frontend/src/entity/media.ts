@@ -131,6 +131,12 @@ export interface MediaProfile {
     } | {
         oneofKind: undefined;
     };
+    /**
+     * Present only on a Media series member.
+     *
+     * @generated from protobuf field: yatm.v1.SeriesMemberProfile series = 7
+     */
+    series?: SeriesMemberProfile;
 }
 /**
  * @generated from protobuf message yatm.v1.TapeProfile
@@ -183,6 +189,379 @@ export interface VolumeProfile {
 export interface DiscProfile {
 }
 /**
+ * SeriesParams are the coding parameters a Media series fixes, stored in media_series.params.
+ *
+ * @generated from protobuf message yatm.v1.SeriesParams
+ */
+export interface SeriesParams {
+    /**
+     * Data shards per parity group.
+     *
+     * @generated from protobuf field: uint32 k = 1
+     */
+    k: number;
+    /**
+     * Parity shards per parity group.
+     *
+     * @generated from protobuf field: uint32 m = 2
+     */
+    m: number;
+    /**
+     * @generated from protobuf field: int64 shard_size_bytes = 3
+     */
+    shardSizeBytes: bigint;
+    /**
+     * @generated from protobuf field: yatm.v1.SeriesCode code = 4
+     */
+    code: SeriesCode;
+}
+/**
+ * A Media series member's series facts. Its series and series number are Media columns.
+ *
+ * @generated from protobuf message yatm.v1.SeriesMemberProfile
+ */
+export interface SeriesMemberProfile {
+    /**
+     * @generated from protobuf field: yatm.v1.SeriesWriteState write_state = 1
+     */
+    writeState: SeriesWriteState;
+    /**
+     * A closing Media holds only parity shards.
+     *
+     * @generated from protobuf field: bool closing = 2
+     */
+    closing: boolean;
+    /**
+     * Deleting the member kept its record and marked it lost.
+     *
+     * @generated from protobuf field: bool lost = 3
+     */
+    lost: boolean;
+    /**
+     * The data area: one object per write, in write order.
+     *
+     * @generated from protobuf field: repeated yatm.v1.SeriesDataObject data_objects = 4
+     */
+    dataObjects: SeriesDataObject[];
+    /**
+     * Each recorded data shard with the parity group it belongs to.
+     *
+     * @generated from protobuf field: repeated yatm.v1.SeriesDataShard data_shards = 5
+     */
+    dataShards: SeriesDataShard[];
+}
+/**
+ * Where a Media series object sits on its Media.
+ *
+ * @generated from protobuf message yatm.v1.SeriesPlace
+ */
+export interface SeriesPlace {
+    /**
+     * @generated from protobuf oneof: place
+     */
+    place: {
+        oneofKind: "tapeFile";
+        /**
+         * A Tape file on a tar Tape, counted from 0.
+         *
+         * @generated from protobuf field: uint64 tape_file = 1
+         */
+        tapeFile: bigint;
+    } | {
+        oneofKind: "path";
+        /**
+         * A file under .yatm/ on other Media, relative to the Media root.
+         *
+         * @generated from protobuf field: string path = 2
+         */
+        path: string;
+    } | {
+        oneofKind: undefined;
+    };
+    /**
+     * The first byte of the Tape file, counted from the beginning of partition zero as
+     * TarMetadata.offset_bytes; zero for a path. A Tape file without a record may lie between two
+     * recorded ones, so the recorded lengths do not give it.
+     *
+     * @generated from protobuf field: uint64 offset_bytes = 3
+     */
+    offsetBytes: bigint;
+}
+/**
+ * @generated from protobuf message yatm.v1.SeriesDataObject
+ */
+export interface SeriesDataObject {
+    /**
+     * @generated from protobuf field: yatm.v1.SeriesPlace place = 1
+     */
+    place?: SeriesPlace;
+    /**
+     * @generated from protobuf field: int64 length_bytes = 2
+     */
+    lengthBytes: bigint;
+}
+/**
+ * @generated from protobuf message yatm.v1.SeriesDataShard
+ */
+export interface SeriesDataShard {
+    /**
+     * The shard's place in the data area, from 1 to k.
+     *
+     * @generated from protobuf field: uint32 index = 1
+     */
+    index: number;
+    /**
+     * @generated from protobuf field: int64 group = 2
+     */
+    group: bigint;
+    /**
+     * The bytes of the shard the Media holds; the rest count as zeros.
+     *
+     * @generated from protobuf field: int64 valid_length_bytes = 3
+     */
+    validLengthBytes: bigint;
+}
+/**
+ * An ordered set of Media that protect each other with erasure-coded parity.
+ *
+ * @generated from protobuf message yatm.v1.MediaSeries
+ */
+export interface MediaSeries {
+    /**
+     * @generated from protobuf field: int64 id = 1
+     */
+    id: bigint;
+    /**
+     * @generated from protobuf field: string name = 2
+     */
+    name: string;
+    /**
+     * Data shards per parity group.
+     *
+     * @generated from protobuf field: uint32 k = 3
+     */
+    k: number;
+    /**
+     * Parity shards per parity group.
+     *
+     * @generated from protobuf field: uint32 m = 4
+     */
+    m: number;
+    /**
+     * @generated from protobuf field: int64 shard_size_bytes = 5
+     */
+    shardSizeBytes: bigint;
+    /**
+     * @generated from protobuf field: yatm.v1.SeriesCode code = 6
+     */
+    code: SeriesCode;
+    /**
+     * @generated from protobuf field: int64 created_at_ns = 7
+     */
+    createdAtNs: bigint;
+    /**
+     * Absent while the series is open.
+     *
+     * @generated from protobuf field: optional int64 closed_at_ns = 8
+     */
+    closedAtNs?: bigint;
+}
+/**
+ * The data shards a parity shard was computed from: one per member of its parity group that holds
+ * data. Data shards that would fall before member 1 are absent. The parity shard is the sum of each
+ * data shard times its coefficient, a shorter data shard counting as zeros past its valid length.
+ *
+ * @generated from protobuf message yatm.v1.ParityGroupData
+ */
+export interface ParityGroupData {
+    /**
+     * @generated from protobuf field: repeated yatm.v1.GroupDataShard data_shards = 1
+     */
+    dataShards: GroupDataShard[];
+}
+/**
+ * @generated from protobuf message yatm.v1.GroupDataShard
+ */
+export interface GroupDataShard {
+    /**
+     * @generated from protobuf field: int64 media_id = 1
+     */
+    mediaId: bigint;
+    /**
+     * @generated from protobuf field: int64 series_number = 2
+     */
+    seriesNumber: bigint;
+    /**
+     * The shard's place in its member's data area, from 1 to k.
+     *
+     * @generated from protobuf field: uint32 index = 3
+     */
+    index: number;
+    /**
+     * @generated from protobuf field: int64 valid_length_bytes = 4
+     */
+    validLengthBytes: bigint;
+    /**
+     * The factor of this data shard in the parity shard, from 1 to 255 in GF(2^8) with the polynomial
+     * x^8 + x^4 + x^3 + x^2 + 1. It differs per parity shard of one group.
+     *
+     * @generated from protobuf field: uint32 coefficient = 5
+     */
+    coefficient: number;
+}
+/**
+ * The facts in the Media header of a Media series member, which its first object stores as JSON.
+ *
+ * @generated from protobuf message yatm.v1.SeriesMediaHeader
+ */
+export interface SeriesMediaHeader {
+    /**
+     * closed_at_ns is always absent.
+     *
+     * @generated from protobuf field: yatm.v1.MediaSeries series = 1
+     */
+    series?: MediaSeries;
+    /**
+     * @generated from protobuf field: int64 series_number = 2
+     */
+    seriesNumber: bigint;
+    /**
+     * @generated from protobuf field: yatm.v1.MediaKind media_kind = 3
+     */
+    mediaKind: MediaKind;
+    /**
+     * @generated from protobuf field: string media_identity = 4
+     */
+    mediaIdentity: string;
+    /**
+     * The record policy of a tar Tape; absent on other Media.
+     *
+     * @generated from protobuf field: yatm.v1.TarFormat tar = 5
+     */
+    tar?: TarFormat;
+    /**
+     * The parity shards of the parity area, in its order.
+     *
+     * @generated from protobuf field: repeated yatm.v1.SeriesParityShard parity_shards = 6
+     */
+    parityShards: SeriesParityShard[];
+    /**
+     * A closing Media holds only parity shards.
+     *
+     * @generated from protobuf field: bool closing = 7
+     */
+    closing: boolean;
+    /**
+     * @generated from protobuf field: int64 written_at_ns = 8
+     */
+    writtenAtNs: bigint;
+}
+/**
+ * A parity shard of a Media series and the member that holds it.
+ *
+ * @generated from protobuf message yatm.v1.SeriesParityShard
+ */
+export interface SeriesParityShard {
+    /**
+     * @generated from protobuf field: int64 group = 1
+     */
+    group: bigint;
+    /**
+     * The shard's index within its parity group, from 1 to m.
+     *
+     * @generated from protobuf field: uint32 index = 2
+     */
+    index: number;
+    /**
+     * @generated from protobuf field: int64 series_number = 3
+     */
+    seriesNumber: bigint;
+}
+/**
+ * The facts in the shard header of a parity shard, which its object stores as JSON before the payload.
+ *
+ * @generated from protobuf message yatm.v1.ParityShardHeader
+ */
+export interface ParityShardHeader {
+    /**
+     * closed_at_ns is always absent.
+     *
+     * @generated from protobuf field: yatm.v1.MediaSeries series = 1
+     */
+    series?: MediaSeries;
+    /**
+     * @generated from protobuf field: int64 group = 2
+     */
+    group: bigint;
+    /**
+     * @generated from protobuf field: uint32 index = 3
+     */
+    index: number;
+    /**
+     * The data shards the payload was computed from, as in ParityGroupData.
+     *
+     * @generated from protobuf field: repeated yatm.v1.ParityShardSource data_shards = 4
+     */
+    dataShards: ParityShardSource[];
+    /**
+     * The group's other parity shards with the members planned to hold them when this one was written.
+     *
+     * @generated from protobuf field: repeated yatm.v1.SeriesParityShard other_parity_shards = 5
+     */
+    otherParityShards: SeriesParityShard[];
+    /**
+     * @generated from protobuf field: int64 payload_bytes = 6
+     */
+    payloadBytes: bigint;
+    /**
+     * Lower-case hexadecimal digits.
+     *
+     * @generated from protobuf field: string payload_sha256 = 7
+     */
+    payloadSha256: string;
+}
+/**
+ * One data shard of a parity shard and the member that holds it.
+ *
+ * @generated from protobuf message yatm.v1.ParityShardSource
+ */
+export interface ParityShardSource {
+    /**
+     * @generated from protobuf field: int64 series_number = 1
+     */
+    seriesNumber: bigint;
+    /**
+     * @generated from protobuf field: yatm.v1.MediaKind media_kind = 2
+     */
+    mediaKind: MediaKind;
+    /**
+     * @generated from protobuf field: string media_identity = 3
+     */
+    mediaIdentity: string;
+    /**
+     * The shard's place in the member's data area, from 1 to k.
+     *
+     * @generated from protobuf field: uint32 index = 4
+     */
+    index: number;
+    /**
+     * @generated from protobuf field: int64 valid_length_bytes = 5
+     */
+    validLengthBytes: bigint;
+    /**
+     * As GroupDataShard.coefficient.
+     *
+     * @generated from protobuf field: uint32 coefficient = 6
+     */
+    coefficient: number;
+    /**
+     * The member's data area, which locates the shard on its Media.
+     *
+     * @generated from protobuf field: repeated yatm.v1.SeriesDataObject data_objects = 7
+     */
+    dataObjects: SeriesDataObject[];
+}
+/**
  * @generated from protobuf message yatm.v1.Media
  */
 export interface Media {
@@ -228,6 +607,29 @@ export interface Media {
      * @generated from protobuf field: bool encryption_key_saved = 24
      */
     encryptionKeySaved: boolean;
+    /**
+     * The Media series this Media belongs to and its series number; zero outside a series. Responses omit
+     * profile.series and report its facts below.
+     *
+     * @generated from protobuf field: int64 series_id = 25
+     */
+    seriesId: bigint;
+    /**
+     * @generated from protobuf field: int64 series_number = 26
+     */
+    seriesNumber: bigint;
+    /**
+     * @generated from protobuf field: yatm.v1.SeriesWriteState write_state = 27
+     */
+    writeState: SeriesWriteState;
+    /**
+     * @generated from protobuf field: bool closing = 28
+     */
+    closing: boolean;
+    /**
+     * @generated from protobuf field: bool lost = 29
+     */
+    lost: boolean;
 }
 /**
  * @generated from protobuf message yatm.v1.MediaFilter
@@ -463,6 +865,42 @@ export enum CompressionLevel {
      */
     BEST = 4
 }
+/**
+ * The parity code of a Media series.
+ *
+ * @generated from protobuf enum yatm.v1.SeriesCode
+ */
+export enum SeriesCode {
+    /**
+     * @generated from protobuf enum value: SERIES_CODE_UNSPECIFIED = 0;
+     */
+    UNSPECIFIED = 0,
+    /**
+     * Cauchy Reed–Solomon over GF(2^8).
+     *
+     * @generated from protobuf enum value: SERIES_CODE_CAUCHY_REED_SOLOMON_GF256 = 1;
+     */
+    CAUCHY_REED_SOLOMON_GF256 = 1
+}
+/**
+ * @generated from protobuf enum yatm.v1.SeriesWriteState
+ */
+export enum SeriesWriteState {
+    /**
+     * @generated from protobuf enum value: SERIES_WRITE_STATE_UNSPECIFIED = 0;
+     */
+    UNSPECIFIED = 0,
+    /**
+     * @generated from protobuf enum value: SERIES_WRITE_STATE_WRITING = 1;
+     */
+    WRITING = 1,
+    /**
+     * The member takes no more data.
+     *
+     * @generated from protobuf enum value: SERIES_WRITE_STATE_SEALED = 2;
+     */
+    SEALED = 2
+}
 // @generated message type with reflection information, may provide speed optimized methods
 class Capabilities$Type extends MessageType<Capabilities> {
     constructor() {
@@ -670,7 +1108,8 @@ class MediaProfile$Type extends MessageType<MediaProfile> {
             { no: 3, name: "label", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
             { no: 4, name: "tape", kind: "message", oneof: "kind", T: () => TapeProfile },
             { no: 5, name: "volume", kind: "message", oneof: "kind", T: () => VolumeProfile },
-            { no: 6, name: "disc", kind: "message", oneof: "kind", T: () => DiscProfile }
+            { no: 6, name: "disc", kind: "message", oneof: "kind", T: () => DiscProfile },
+            { no: 7, name: "series", kind: "message", T: () => SeriesMemberProfile }
         ]);
     }
     create(value?: PartialMessage<MediaProfile>): MediaProfile {
@@ -715,6 +1154,9 @@ class MediaProfile$Type extends MessageType<MediaProfile> {
                         disc: DiscProfile.internalBinaryRead(reader, reader.uint32(), options, (message.kind as any).disc)
                     };
                     break;
+                case /* yatm.v1.SeriesMemberProfile series */ 7:
+                    message.series = SeriesMemberProfile.internalBinaryRead(reader, reader.uint32(), options, message.series);
+                    break;
                 default:
                     let u = options.readUnknownField;
                     if (u === "throw")
@@ -745,6 +1187,9 @@ class MediaProfile$Type extends MessageType<MediaProfile> {
         /* yatm.v1.DiscProfile disc = 6; */
         if (message.kind.oneofKind === "disc")
             DiscProfile.internalBinaryWrite(message.kind.disc, writer.tag(6, WireType.LengthDelimited).fork(), options).join();
+        /* yatm.v1.SeriesMemberProfile series = 7; */
+        if (message.series)
+            SeriesMemberProfile.internalBinaryWrite(message.series, writer.tag(7, WireType.LengthDelimited).fork(), options).join();
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -947,6 +1392,922 @@ class DiscProfile$Type extends MessageType<DiscProfile> {
  */
 export const DiscProfile = new DiscProfile$Type();
 // @generated message type with reflection information, may provide speed optimized methods
+class SeriesParams$Type extends MessageType<SeriesParams> {
+    constructor() {
+        super("yatm.v1.SeriesParams", [
+            { no: 1, name: "k", kind: "scalar", T: 13 /*ScalarType.UINT32*/ },
+            { no: 2, name: "m", kind: "scalar", T: 13 /*ScalarType.UINT32*/ },
+            { no: 3, name: "shard_size_bytes", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 4, name: "code", kind: "enum", T: () => ["yatm.v1.SeriesCode", SeriesCode, "SERIES_CODE_"] }
+        ]);
+    }
+    create(value?: PartialMessage<SeriesParams>): SeriesParams {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.k = 0;
+        message.m = 0;
+        message.shardSizeBytes = 0n;
+        message.code = 0;
+        if (value !== undefined)
+            reflectionMergePartial<SeriesParams>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: SeriesParams): SeriesParams {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* uint32 k */ 1:
+                    message.k = reader.uint32();
+                    break;
+                case /* uint32 m */ 2:
+                    message.m = reader.uint32();
+                    break;
+                case /* int64 shard_size_bytes */ 3:
+                    message.shardSizeBytes = reader.int64().toBigInt();
+                    break;
+                case /* yatm.v1.SeriesCode code */ 4:
+                    message.code = reader.int32();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: SeriesParams, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* uint32 k = 1; */
+        if (message.k !== 0)
+            writer.tag(1, WireType.Varint).uint32(message.k);
+        /* uint32 m = 2; */
+        if (message.m !== 0)
+            writer.tag(2, WireType.Varint).uint32(message.m);
+        /* int64 shard_size_bytes = 3; */
+        if (message.shardSizeBytes !== 0n)
+            writer.tag(3, WireType.Varint).int64(message.shardSizeBytes);
+        /* yatm.v1.SeriesCode code = 4; */
+        if (message.code !== 0)
+            writer.tag(4, WireType.Varint).int32(message.code);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.SeriesParams
+ */
+export const SeriesParams = new SeriesParams$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class SeriesMemberProfile$Type extends MessageType<SeriesMemberProfile> {
+    constructor() {
+        super("yatm.v1.SeriesMemberProfile", [
+            { no: 1, name: "write_state", kind: "enum", T: () => ["yatm.v1.SeriesWriteState", SeriesWriteState, "SERIES_WRITE_STATE_"] },
+            { no: 2, name: "closing", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
+            { no: 3, name: "lost", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
+            { no: 4, name: "data_objects", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => SeriesDataObject },
+            { no: 5, name: "data_shards", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => SeriesDataShard }
+        ]);
+    }
+    create(value?: PartialMessage<SeriesMemberProfile>): SeriesMemberProfile {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.writeState = 0;
+        message.closing = false;
+        message.lost = false;
+        message.dataObjects = [];
+        message.dataShards = [];
+        if (value !== undefined)
+            reflectionMergePartial<SeriesMemberProfile>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: SeriesMemberProfile): SeriesMemberProfile {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* yatm.v1.SeriesWriteState write_state */ 1:
+                    message.writeState = reader.int32();
+                    break;
+                case /* bool closing */ 2:
+                    message.closing = reader.bool();
+                    break;
+                case /* bool lost */ 3:
+                    message.lost = reader.bool();
+                    break;
+                case /* repeated yatm.v1.SeriesDataObject data_objects */ 4:
+                    message.dataObjects.push(SeriesDataObject.internalBinaryRead(reader, reader.uint32(), options));
+                    break;
+                case /* repeated yatm.v1.SeriesDataShard data_shards */ 5:
+                    message.dataShards.push(SeriesDataShard.internalBinaryRead(reader, reader.uint32(), options));
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: SeriesMemberProfile, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* yatm.v1.SeriesWriteState write_state = 1; */
+        if (message.writeState !== 0)
+            writer.tag(1, WireType.Varint).int32(message.writeState);
+        /* bool closing = 2; */
+        if (message.closing !== false)
+            writer.tag(2, WireType.Varint).bool(message.closing);
+        /* bool lost = 3; */
+        if (message.lost !== false)
+            writer.tag(3, WireType.Varint).bool(message.lost);
+        /* repeated yatm.v1.SeriesDataObject data_objects = 4; */
+        for (let i = 0; i < message.dataObjects.length; i++)
+            SeriesDataObject.internalBinaryWrite(message.dataObjects[i], writer.tag(4, WireType.LengthDelimited).fork(), options).join();
+        /* repeated yatm.v1.SeriesDataShard data_shards = 5; */
+        for (let i = 0; i < message.dataShards.length; i++)
+            SeriesDataShard.internalBinaryWrite(message.dataShards[i], writer.tag(5, WireType.LengthDelimited).fork(), options).join();
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.SeriesMemberProfile
+ */
+export const SeriesMemberProfile = new SeriesMemberProfile$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class SeriesPlace$Type extends MessageType<SeriesPlace> {
+    constructor() {
+        super("yatm.v1.SeriesPlace", [
+            { no: 1, name: "tape_file", kind: "scalar", oneof: "place", T: 4 /*ScalarType.UINT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 2, name: "path", kind: "scalar", oneof: "place", T: 9 /*ScalarType.STRING*/ },
+            { no: 3, name: "offset_bytes", kind: "scalar", T: 4 /*ScalarType.UINT64*/, L: 0 /*LongType.BIGINT*/ }
+        ]);
+    }
+    create(value?: PartialMessage<SeriesPlace>): SeriesPlace {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.place = { oneofKind: undefined };
+        message.offsetBytes = 0n;
+        if (value !== undefined)
+            reflectionMergePartial<SeriesPlace>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: SeriesPlace): SeriesPlace {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* uint64 tape_file */ 1:
+                    message.place = {
+                        oneofKind: "tapeFile",
+                        tapeFile: reader.uint64().toBigInt()
+                    };
+                    break;
+                case /* string path */ 2:
+                    message.place = {
+                        oneofKind: "path",
+                        path: reader.string()
+                    };
+                    break;
+                case /* uint64 offset_bytes */ 3:
+                    message.offsetBytes = reader.uint64().toBigInt();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: SeriesPlace, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* uint64 tape_file = 1; */
+        if (message.place.oneofKind === "tapeFile")
+            writer.tag(1, WireType.Varint).uint64(message.place.tapeFile);
+        /* string path = 2; */
+        if (message.place.oneofKind === "path")
+            writer.tag(2, WireType.LengthDelimited).string(message.place.path);
+        /* uint64 offset_bytes = 3; */
+        if (message.offsetBytes !== 0n)
+            writer.tag(3, WireType.Varint).uint64(message.offsetBytes);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.SeriesPlace
+ */
+export const SeriesPlace = new SeriesPlace$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class SeriesDataObject$Type extends MessageType<SeriesDataObject> {
+    constructor() {
+        super("yatm.v1.SeriesDataObject", [
+            { no: 1, name: "place", kind: "message", T: () => SeriesPlace },
+            { no: 2, name: "length_bytes", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
+        ]);
+    }
+    create(value?: PartialMessage<SeriesDataObject>): SeriesDataObject {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.lengthBytes = 0n;
+        if (value !== undefined)
+            reflectionMergePartial<SeriesDataObject>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: SeriesDataObject): SeriesDataObject {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* yatm.v1.SeriesPlace place */ 1:
+                    message.place = SeriesPlace.internalBinaryRead(reader, reader.uint32(), options, message.place);
+                    break;
+                case /* int64 length_bytes */ 2:
+                    message.lengthBytes = reader.int64().toBigInt();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: SeriesDataObject, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* yatm.v1.SeriesPlace place = 1; */
+        if (message.place)
+            SeriesPlace.internalBinaryWrite(message.place, writer.tag(1, WireType.LengthDelimited).fork(), options).join();
+        /* int64 length_bytes = 2; */
+        if (message.lengthBytes !== 0n)
+            writer.tag(2, WireType.Varint).int64(message.lengthBytes);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.SeriesDataObject
+ */
+export const SeriesDataObject = new SeriesDataObject$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class SeriesDataShard$Type extends MessageType<SeriesDataShard> {
+    constructor() {
+        super("yatm.v1.SeriesDataShard", [
+            { no: 1, name: "index", kind: "scalar", T: 13 /*ScalarType.UINT32*/ },
+            { no: 2, name: "group", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 3, name: "valid_length_bytes", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
+        ]);
+    }
+    create(value?: PartialMessage<SeriesDataShard>): SeriesDataShard {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.index = 0;
+        message.group = 0n;
+        message.validLengthBytes = 0n;
+        if (value !== undefined)
+            reflectionMergePartial<SeriesDataShard>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: SeriesDataShard): SeriesDataShard {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* uint32 index */ 1:
+                    message.index = reader.uint32();
+                    break;
+                case /* int64 group */ 2:
+                    message.group = reader.int64().toBigInt();
+                    break;
+                case /* int64 valid_length_bytes */ 3:
+                    message.validLengthBytes = reader.int64().toBigInt();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: SeriesDataShard, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* uint32 index = 1; */
+        if (message.index !== 0)
+            writer.tag(1, WireType.Varint).uint32(message.index);
+        /* int64 group = 2; */
+        if (message.group !== 0n)
+            writer.tag(2, WireType.Varint).int64(message.group);
+        /* int64 valid_length_bytes = 3; */
+        if (message.validLengthBytes !== 0n)
+            writer.tag(3, WireType.Varint).int64(message.validLengthBytes);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.SeriesDataShard
+ */
+export const SeriesDataShard = new SeriesDataShard$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class MediaSeries$Type extends MessageType<MediaSeries> {
+    constructor() {
+        super("yatm.v1.MediaSeries", [
+            { no: 1, name: "id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 2, name: "name", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 3, name: "k", kind: "scalar", T: 13 /*ScalarType.UINT32*/ },
+            { no: 4, name: "m", kind: "scalar", T: 13 /*ScalarType.UINT32*/ },
+            { no: 5, name: "shard_size_bytes", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 6, name: "code", kind: "enum", T: () => ["yatm.v1.SeriesCode", SeriesCode, "SERIES_CODE_"] },
+            { no: 7, name: "created_at_ns", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 8, name: "closed_at_ns", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
+        ]);
+    }
+    create(value?: PartialMessage<MediaSeries>): MediaSeries {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.id = 0n;
+        message.name = "";
+        message.k = 0;
+        message.m = 0;
+        message.shardSizeBytes = 0n;
+        message.code = 0;
+        message.createdAtNs = 0n;
+        if (value !== undefined)
+            reflectionMergePartial<MediaSeries>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: MediaSeries): MediaSeries {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* int64 id */ 1:
+                    message.id = reader.int64().toBigInt();
+                    break;
+                case /* string name */ 2:
+                    message.name = reader.string();
+                    break;
+                case /* uint32 k */ 3:
+                    message.k = reader.uint32();
+                    break;
+                case /* uint32 m */ 4:
+                    message.m = reader.uint32();
+                    break;
+                case /* int64 shard_size_bytes */ 5:
+                    message.shardSizeBytes = reader.int64().toBigInt();
+                    break;
+                case /* yatm.v1.SeriesCode code */ 6:
+                    message.code = reader.int32();
+                    break;
+                case /* int64 created_at_ns */ 7:
+                    message.createdAtNs = reader.int64().toBigInt();
+                    break;
+                case /* optional int64 closed_at_ns */ 8:
+                    message.closedAtNs = reader.int64().toBigInt();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: MediaSeries, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* int64 id = 1; */
+        if (message.id !== 0n)
+            writer.tag(1, WireType.Varint).int64(message.id);
+        /* string name = 2; */
+        if (message.name !== "")
+            writer.tag(2, WireType.LengthDelimited).string(message.name);
+        /* uint32 k = 3; */
+        if (message.k !== 0)
+            writer.tag(3, WireType.Varint).uint32(message.k);
+        /* uint32 m = 4; */
+        if (message.m !== 0)
+            writer.tag(4, WireType.Varint).uint32(message.m);
+        /* int64 shard_size_bytes = 5; */
+        if (message.shardSizeBytes !== 0n)
+            writer.tag(5, WireType.Varint).int64(message.shardSizeBytes);
+        /* yatm.v1.SeriesCode code = 6; */
+        if (message.code !== 0)
+            writer.tag(6, WireType.Varint).int32(message.code);
+        /* int64 created_at_ns = 7; */
+        if (message.createdAtNs !== 0n)
+            writer.tag(7, WireType.Varint).int64(message.createdAtNs);
+        /* optional int64 closed_at_ns = 8; */
+        if (message.closedAtNs !== undefined)
+            writer.tag(8, WireType.Varint).int64(message.closedAtNs);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.MediaSeries
+ */
+export const MediaSeries = new MediaSeries$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class ParityGroupData$Type extends MessageType<ParityGroupData> {
+    constructor() {
+        super("yatm.v1.ParityGroupData", [
+            { no: 1, name: "data_shards", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => GroupDataShard }
+        ]);
+    }
+    create(value?: PartialMessage<ParityGroupData>): ParityGroupData {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.dataShards = [];
+        if (value !== undefined)
+            reflectionMergePartial<ParityGroupData>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ParityGroupData): ParityGroupData {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* repeated yatm.v1.GroupDataShard data_shards */ 1:
+                    message.dataShards.push(GroupDataShard.internalBinaryRead(reader, reader.uint32(), options));
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: ParityGroupData, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* repeated yatm.v1.GroupDataShard data_shards = 1; */
+        for (let i = 0; i < message.dataShards.length; i++)
+            GroupDataShard.internalBinaryWrite(message.dataShards[i], writer.tag(1, WireType.LengthDelimited).fork(), options).join();
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.ParityGroupData
+ */
+export const ParityGroupData = new ParityGroupData$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class GroupDataShard$Type extends MessageType<GroupDataShard> {
+    constructor() {
+        super("yatm.v1.GroupDataShard", [
+            { no: 1, name: "media_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 2, name: "series_number", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 3, name: "index", kind: "scalar", T: 13 /*ScalarType.UINT32*/ },
+            { no: 4, name: "valid_length_bytes", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 5, name: "coefficient", kind: "scalar", T: 13 /*ScalarType.UINT32*/ }
+        ]);
+    }
+    create(value?: PartialMessage<GroupDataShard>): GroupDataShard {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.mediaId = 0n;
+        message.seriesNumber = 0n;
+        message.index = 0;
+        message.validLengthBytes = 0n;
+        message.coefficient = 0;
+        if (value !== undefined)
+            reflectionMergePartial<GroupDataShard>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: GroupDataShard): GroupDataShard {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* int64 media_id */ 1:
+                    message.mediaId = reader.int64().toBigInt();
+                    break;
+                case /* int64 series_number */ 2:
+                    message.seriesNumber = reader.int64().toBigInt();
+                    break;
+                case /* uint32 index */ 3:
+                    message.index = reader.uint32();
+                    break;
+                case /* int64 valid_length_bytes */ 4:
+                    message.validLengthBytes = reader.int64().toBigInt();
+                    break;
+                case /* uint32 coefficient */ 5:
+                    message.coefficient = reader.uint32();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: GroupDataShard, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* int64 media_id = 1; */
+        if (message.mediaId !== 0n)
+            writer.tag(1, WireType.Varint).int64(message.mediaId);
+        /* int64 series_number = 2; */
+        if (message.seriesNumber !== 0n)
+            writer.tag(2, WireType.Varint).int64(message.seriesNumber);
+        /* uint32 index = 3; */
+        if (message.index !== 0)
+            writer.tag(3, WireType.Varint).uint32(message.index);
+        /* int64 valid_length_bytes = 4; */
+        if (message.validLengthBytes !== 0n)
+            writer.tag(4, WireType.Varint).int64(message.validLengthBytes);
+        /* uint32 coefficient = 5; */
+        if (message.coefficient !== 0)
+            writer.tag(5, WireType.Varint).uint32(message.coefficient);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.GroupDataShard
+ */
+export const GroupDataShard = new GroupDataShard$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class SeriesMediaHeader$Type extends MessageType<SeriesMediaHeader> {
+    constructor() {
+        super("yatm.v1.SeriesMediaHeader", [
+            { no: 1, name: "series", kind: "message", T: () => MediaSeries },
+            { no: 2, name: "series_number", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 3, name: "media_kind", kind: "enum", T: () => ["yatm.v1.MediaKind", MediaKind, "MEDIA_KIND_"] },
+            { no: 4, name: "media_identity", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 5, name: "tar", kind: "message", T: () => TarFormat },
+            { no: 6, name: "parity_shards", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => SeriesParityShard },
+            { no: 7, name: "closing", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
+            { no: 8, name: "written_at_ns", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
+        ]);
+    }
+    create(value?: PartialMessage<SeriesMediaHeader>): SeriesMediaHeader {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.seriesNumber = 0n;
+        message.mediaKind = 0;
+        message.mediaIdentity = "";
+        message.parityShards = [];
+        message.closing = false;
+        message.writtenAtNs = 0n;
+        if (value !== undefined)
+            reflectionMergePartial<SeriesMediaHeader>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: SeriesMediaHeader): SeriesMediaHeader {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* yatm.v1.MediaSeries series */ 1:
+                    message.series = MediaSeries.internalBinaryRead(reader, reader.uint32(), options, message.series);
+                    break;
+                case /* int64 series_number */ 2:
+                    message.seriesNumber = reader.int64().toBigInt();
+                    break;
+                case /* yatm.v1.MediaKind media_kind */ 3:
+                    message.mediaKind = reader.int32();
+                    break;
+                case /* string media_identity */ 4:
+                    message.mediaIdentity = reader.string();
+                    break;
+                case /* yatm.v1.TarFormat tar */ 5:
+                    message.tar = TarFormat.internalBinaryRead(reader, reader.uint32(), options, message.tar);
+                    break;
+                case /* repeated yatm.v1.SeriesParityShard parity_shards */ 6:
+                    message.parityShards.push(SeriesParityShard.internalBinaryRead(reader, reader.uint32(), options));
+                    break;
+                case /* bool closing */ 7:
+                    message.closing = reader.bool();
+                    break;
+                case /* int64 written_at_ns */ 8:
+                    message.writtenAtNs = reader.int64().toBigInt();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: SeriesMediaHeader, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* yatm.v1.MediaSeries series = 1; */
+        if (message.series)
+            MediaSeries.internalBinaryWrite(message.series, writer.tag(1, WireType.LengthDelimited).fork(), options).join();
+        /* int64 series_number = 2; */
+        if (message.seriesNumber !== 0n)
+            writer.tag(2, WireType.Varint).int64(message.seriesNumber);
+        /* yatm.v1.MediaKind media_kind = 3; */
+        if (message.mediaKind !== 0)
+            writer.tag(3, WireType.Varint).int32(message.mediaKind);
+        /* string media_identity = 4; */
+        if (message.mediaIdentity !== "")
+            writer.tag(4, WireType.LengthDelimited).string(message.mediaIdentity);
+        /* yatm.v1.TarFormat tar = 5; */
+        if (message.tar)
+            TarFormat.internalBinaryWrite(message.tar, writer.tag(5, WireType.LengthDelimited).fork(), options).join();
+        /* repeated yatm.v1.SeriesParityShard parity_shards = 6; */
+        for (let i = 0; i < message.parityShards.length; i++)
+            SeriesParityShard.internalBinaryWrite(message.parityShards[i], writer.tag(6, WireType.LengthDelimited).fork(), options).join();
+        /* bool closing = 7; */
+        if (message.closing !== false)
+            writer.tag(7, WireType.Varint).bool(message.closing);
+        /* int64 written_at_ns = 8; */
+        if (message.writtenAtNs !== 0n)
+            writer.tag(8, WireType.Varint).int64(message.writtenAtNs);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.SeriesMediaHeader
+ */
+export const SeriesMediaHeader = new SeriesMediaHeader$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class SeriesParityShard$Type extends MessageType<SeriesParityShard> {
+    constructor() {
+        super("yatm.v1.SeriesParityShard", [
+            { no: 1, name: "group", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 2, name: "index", kind: "scalar", T: 13 /*ScalarType.UINT32*/ },
+            { no: 3, name: "series_number", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
+        ]);
+    }
+    create(value?: PartialMessage<SeriesParityShard>): SeriesParityShard {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.group = 0n;
+        message.index = 0;
+        message.seriesNumber = 0n;
+        if (value !== undefined)
+            reflectionMergePartial<SeriesParityShard>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: SeriesParityShard): SeriesParityShard {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* int64 group */ 1:
+                    message.group = reader.int64().toBigInt();
+                    break;
+                case /* uint32 index */ 2:
+                    message.index = reader.uint32();
+                    break;
+                case /* int64 series_number */ 3:
+                    message.seriesNumber = reader.int64().toBigInt();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: SeriesParityShard, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* int64 group = 1; */
+        if (message.group !== 0n)
+            writer.tag(1, WireType.Varint).int64(message.group);
+        /* uint32 index = 2; */
+        if (message.index !== 0)
+            writer.tag(2, WireType.Varint).uint32(message.index);
+        /* int64 series_number = 3; */
+        if (message.seriesNumber !== 0n)
+            writer.tag(3, WireType.Varint).int64(message.seriesNumber);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.SeriesParityShard
+ */
+export const SeriesParityShard = new SeriesParityShard$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class ParityShardHeader$Type extends MessageType<ParityShardHeader> {
+    constructor() {
+        super("yatm.v1.ParityShardHeader", [
+            { no: 1, name: "series", kind: "message", T: () => MediaSeries },
+            { no: 2, name: "group", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 3, name: "index", kind: "scalar", T: 13 /*ScalarType.UINT32*/ },
+            { no: 4, name: "data_shards", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => ParityShardSource },
+            { no: 5, name: "other_parity_shards", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => SeriesParityShard },
+            { no: 6, name: "payload_bytes", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 7, name: "payload_sha256", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
+        ]);
+    }
+    create(value?: PartialMessage<ParityShardHeader>): ParityShardHeader {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.group = 0n;
+        message.index = 0;
+        message.dataShards = [];
+        message.otherParityShards = [];
+        message.payloadBytes = 0n;
+        message.payloadSha256 = "";
+        if (value !== undefined)
+            reflectionMergePartial<ParityShardHeader>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ParityShardHeader): ParityShardHeader {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* yatm.v1.MediaSeries series */ 1:
+                    message.series = MediaSeries.internalBinaryRead(reader, reader.uint32(), options, message.series);
+                    break;
+                case /* int64 group */ 2:
+                    message.group = reader.int64().toBigInt();
+                    break;
+                case /* uint32 index */ 3:
+                    message.index = reader.uint32();
+                    break;
+                case /* repeated yatm.v1.ParityShardSource data_shards */ 4:
+                    message.dataShards.push(ParityShardSource.internalBinaryRead(reader, reader.uint32(), options));
+                    break;
+                case /* repeated yatm.v1.SeriesParityShard other_parity_shards */ 5:
+                    message.otherParityShards.push(SeriesParityShard.internalBinaryRead(reader, reader.uint32(), options));
+                    break;
+                case /* int64 payload_bytes */ 6:
+                    message.payloadBytes = reader.int64().toBigInt();
+                    break;
+                case /* string payload_sha256 */ 7:
+                    message.payloadSha256 = reader.string();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: ParityShardHeader, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* yatm.v1.MediaSeries series = 1; */
+        if (message.series)
+            MediaSeries.internalBinaryWrite(message.series, writer.tag(1, WireType.LengthDelimited).fork(), options).join();
+        /* int64 group = 2; */
+        if (message.group !== 0n)
+            writer.tag(2, WireType.Varint).int64(message.group);
+        /* uint32 index = 3; */
+        if (message.index !== 0)
+            writer.tag(3, WireType.Varint).uint32(message.index);
+        /* repeated yatm.v1.ParityShardSource data_shards = 4; */
+        for (let i = 0; i < message.dataShards.length; i++)
+            ParityShardSource.internalBinaryWrite(message.dataShards[i], writer.tag(4, WireType.LengthDelimited).fork(), options).join();
+        /* repeated yatm.v1.SeriesParityShard other_parity_shards = 5; */
+        for (let i = 0; i < message.otherParityShards.length; i++)
+            SeriesParityShard.internalBinaryWrite(message.otherParityShards[i], writer.tag(5, WireType.LengthDelimited).fork(), options).join();
+        /* int64 payload_bytes = 6; */
+        if (message.payloadBytes !== 0n)
+            writer.tag(6, WireType.Varint).int64(message.payloadBytes);
+        /* string payload_sha256 = 7; */
+        if (message.payloadSha256 !== "")
+            writer.tag(7, WireType.LengthDelimited).string(message.payloadSha256);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.ParityShardHeader
+ */
+export const ParityShardHeader = new ParityShardHeader$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class ParityShardSource$Type extends MessageType<ParityShardSource> {
+    constructor() {
+        super("yatm.v1.ParityShardSource", [
+            { no: 1, name: "series_number", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 2, name: "media_kind", kind: "enum", T: () => ["yatm.v1.MediaKind", MediaKind, "MEDIA_KIND_"] },
+            { no: 3, name: "media_identity", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 4, name: "index", kind: "scalar", T: 13 /*ScalarType.UINT32*/ },
+            { no: 5, name: "valid_length_bytes", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 6, name: "coefficient", kind: "scalar", T: 13 /*ScalarType.UINT32*/ },
+            { no: 7, name: "data_objects", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => SeriesDataObject }
+        ]);
+    }
+    create(value?: PartialMessage<ParityShardSource>): ParityShardSource {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.seriesNumber = 0n;
+        message.mediaKind = 0;
+        message.mediaIdentity = "";
+        message.index = 0;
+        message.validLengthBytes = 0n;
+        message.coefficient = 0;
+        message.dataObjects = [];
+        if (value !== undefined)
+            reflectionMergePartial<ParityShardSource>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ParityShardSource): ParityShardSource {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* int64 series_number */ 1:
+                    message.seriesNumber = reader.int64().toBigInt();
+                    break;
+                case /* yatm.v1.MediaKind media_kind */ 2:
+                    message.mediaKind = reader.int32();
+                    break;
+                case /* string media_identity */ 3:
+                    message.mediaIdentity = reader.string();
+                    break;
+                case /* uint32 index */ 4:
+                    message.index = reader.uint32();
+                    break;
+                case /* int64 valid_length_bytes */ 5:
+                    message.validLengthBytes = reader.int64().toBigInt();
+                    break;
+                case /* uint32 coefficient */ 6:
+                    message.coefficient = reader.uint32();
+                    break;
+                case /* repeated yatm.v1.SeriesDataObject data_objects */ 7:
+                    message.dataObjects.push(SeriesDataObject.internalBinaryRead(reader, reader.uint32(), options));
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: ParityShardSource, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* int64 series_number = 1; */
+        if (message.seriesNumber !== 0n)
+            writer.tag(1, WireType.Varint).int64(message.seriesNumber);
+        /* yatm.v1.MediaKind media_kind = 2; */
+        if (message.mediaKind !== 0)
+            writer.tag(2, WireType.Varint).int32(message.mediaKind);
+        /* string media_identity = 3; */
+        if (message.mediaIdentity !== "")
+            writer.tag(3, WireType.LengthDelimited).string(message.mediaIdentity);
+        /* uint32 index = 4; */
+        if (message.index !== 0)
+            writer.tag(4, WireType.Varint).uint32(message.index);
+        /* int64 valid_length_bytes = 5; */
+        if (message.validLengthBytes !== 0n)
+            writer.tag(5, WireType.Varint).int64(message.validLengthBytes);
+        /* uint32 coefficient = 6; */
+        if (message.coefficient !== 0)
+            writer.tag(6, WireType.Varint).uint32(message.coefficient);
+        /* repeated yatm.v1.SeriesDataObject data_objects = 7; */
+        for (let i = 0; i < message.dataObjects.length; i++)
+            SeriesDataObject.internalBinaryWrite(message.dataObjects[i], writer.tag(7, WireType.LengthDelimited).fork(), options).join();
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.ParityShardSource
+ */
+export const ParityShardSource = new ParityShardSource$Type();
+// @generated message type with reflection information, may provide speed optimized methods
 class Media$Type extends MessageType<Media> {
     constructor() {
         super("yatm.v1.Media", [
@@ -959,7 +2320,12 @@ class Media$Type extends MessageType<Media> {
             { no: 17, name: "created_at_ns", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 19, name: "capacity_bytes", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 20, name: "written_bytes", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 24, name: "encryption_key_saved", kind: "scalar", T: 8 /*ScalarType.BOOL*/ }
+            { no: 24, name: "encryption_key_saved", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
+            { no: 25, name: "series_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 26, name: "series_number", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 27, name: "write_state", kind: "enum", T: () => ["yatm.v1.SeriesWriteState", SeriesWriteState, "SERIES_WRITE_STATE_"] },
+            { no: 28, name: "closing", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
+            { no: 29, name: "lost", kind: "scalar", T: 8 /*ScalarType.BOOL*/ }
         ]);
     }
     create(value?: PartialMessage<Media>): Media {
@@ -972,6 +2338,11 @@ class Media$Type extends MessageType<Media> {
         message.capacityBytes = 0n;
         message.writtenBytes = 0n;
         message.encryptionKeySaved = false;
+        message.seriesId = 0n;
+        message.seriesNumber = 0n;
+        message.writeState = 0;
+        message.closing = false;
+        message.lost = false;
         if (value !== undefined)
             reflectionMergePartial<Media>(this, message, value);
         return message;
@@ -1010,6 +2381,21 @@ class Media$Type extends MessageType<Media> {
                     break;
                 case /* bool encryption_key_saved */ 24:
                     message.encryptionKeySaved = reader.bool();
+                    break;
+                case /* int64 series_id */ 25:
+                    message.seriesId = reader.int64().toBigInt();
+                    break;
+                case /* int64 series_number */ 26:
+                    message.seriesNumber = reader.int64().toBigInt();
+                    break;
+                case /* yatm.v1.SeriesWriteState write_state */ 27:
+                    message.writeState = reader.int32();
+                    break;
+                case /* bool closing */ 28:
+                    message.closing = reader.bool();
+                    break;
+                case /* bool lost */ 29:
+                    message.lost = reader.bool();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -1053,6 +2439,21 @@ class Media$Type extends MessageType<Media> {
         /* bool encryption_key_saved = 24; */
         if (message.encryptionKeySaved !== false)
             writer.tag(24, WireType.Varint).bool(message.encryptionKeySaved);
+        /* int64 series_id = 25; */
+        if (message.seriesId !== 0n)
+            writer.tag(25, WireType.Varint).int64(message.seriesId);
+        /* int64 series_number = 26; */
+        if (message.seriesNumber !== 0n)
+            writer.tag(26, WireType.Varint).int64(message.seriesNumber);
+        /* yatm.v1.SeriesWriteState write_state = 27; */
+        if (message.writeState !== 0)
+            writer.tag(27, WireType.Varint).int32(message.writeState);
+        /* bool closing = 28; */
+        if (message.closing !== false)
+            writer.tag(28, WireType.Varint).bool(message.closing);
+        /* bool lost = 29; */
+        if (message.lost !== false)
+            writer.tag(29, WireType.Varint).bool(message.lost);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);

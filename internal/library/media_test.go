@@ -34,12 +34,21 @@ func TestLibraryRuntimeSchemaContainsOnlyDeclaredTables(t *testing.T) {
 	slices.Sort(tables)
 
 	// Online catalog tables are Library-owned; execution manifests remain in Job bundles.
-	require.Equal(t, []string{"catalog_metadata", "file_locations", "file_tags", "file_tracking_keys", "file_version_archives", "file_versions", "files", "locations", "media", "positions"}, tables)
+	require.Equal(t, []string{"catalog_metadata", "file_locations", "file_tags", "file_tracking_keys", "file_version_archives", "file_versions", "files", "locations", "media", "media_series", "parity_shards", "positions"}, tables)
 	require.True(t, db.Migrator().HasColumn(ModelFile, "note"))
 	for _, index := range []string{"idx_files_search_name"} {
 		require.True(t, db.Migrator().HasIndex(ModelFile, index), index)
 	}
 	require.True(t, db.Migrator().HasIndex(ModelFileTag, "idx_file_tags_tag_file"))
+
+	// Media series members are unique by series number; parity shards by series, group and index.
+	for _, column := range []string{"series_id", "series_number"} {
+		require.True(t, db.Migrator().HasColumn(ModelMedia, column), column)
+	}
+	require.True(t, db.Migrator().HasIndex(ModelMedia, "idx_media_series_number"))
+	for _, index := range []string{"idx_parity_shards_group", "idx_parity_shards_media"} {
+		require.True(t, db.Migrator().HasIndex(&ParityShard{}, index), index)
+	}
 }
 
 func TestLibraryAutoMigrateRejectsIncompatibleDraftWithoutReplacingFiles(t *testing.T) {

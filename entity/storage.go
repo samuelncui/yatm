@@ -54,7 +54,7 @@ func WithCompression(metadata *StorageMetadata, algorithm string) *StorageMetada
 }
 
 // StorageOrder derives the key that sorts a copy's reads into physical order from its placement:
-// the member's first Tape file and byte for tar, and the first extent of the file's content for
+// the member's object and first byte for tar, and the first extent of the file's content for
 // LTFS. It is empty for a copy with no sequential placement. No table stores it except as an index
 // column derived with this function.
 func StorageOrder(metadata *StorageMetadata) []byte {

@@ -496,7 +496,7 @@ func validateScanEntry(media *Media, entry *entity.ScanEntry) error {
 	if !fs.FileMode(entry.Mode).IsRegular() {
 		return fmt.Errorf("Scan entry is not a regular file, path=%q mode=%#o", entry.Path, entry.Mode)
 	}
-	return validateStorageMetadata(media.Profile.GetTape(), entry.Storage.GetMetadata(), entry.StoredSizeBytes)
+	return validateStorageMetadata(media.Profile, entry.Storage.GetMetadata(), entry.StoredSizeBytes)
 }
 
 // observedEntry is the Scan entry a pending changed copy's observation states at the copy's path.

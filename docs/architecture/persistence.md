@@ -7,7 +7,7 @@ Durable stores and recovery.
 | Store | Runtime tables | Authoritative data |
 | --- | --- | --- |
 | Executor catalog | `jobs` | Job identity, kind, timestamps and revisions |
-| Library catalog | `catalog_metadata`, `files`, `file_tags`, `file_versions`, `file_version_archives`, `media`, `positions`, `locations`, `file_locations`, `file_tracking_keys` | Format identity, organization, saved content/dates, copy health, originals and tracking |
+| Library catalog | `catalog_metadata`, `files`, `file_tags`, `file_versions`, `file_version_archives`, `media`, `media_series`, `parity_shards`, `positions`, `locations`, `file_locations`, `file_tracking_keys` | Format identity, organization, saved content/dates, Media series and their parity shards, copy health, originals and tracking |
 | Settings store | `settings` | Independently stored Library, Preview, Job, Device and Compression settings groups, one `key`/`value` row each |
 | Archive Job database | `job`, `config`, `items` | Specification, frozen inputs, copy results and submission checkpoints |
 | Restore Job database | `job`, `config`, `files`, `media`, `copies` | One selected version/output per File row; the Media the Job may read; separate Media candidates with frozen placements |
@@ -50,7 +50,8 @@ the whole transaction after a deadlock (40P01) or a serialization failure (40001
 times; a nested transaction never repeats alone. Each body derives its results from its own reads. A
 JSON Lines import, which consumes its input stream, runs once and reports such an error; file-tree
 organization repeats only one primitive's short transaction and records its outcome in the temporary
-manifest after the commit. A change of a [tree of paths](#paths) locks the row of its owner.
+manifest after the commit. A change of a [tree of paths](#paths) locks the row of its owner, and a change
+of a [Media series](media-series.md) member's facts, which are part of its profile, the row of that Media.
 
 No foreign key ties a row to the File or the saved version it refers to, so a transaction that deletes one
 of these runs beside no other write transaction, as every transaction does on SQLite: on PostgreSQL an
@@ -199,7 +200,7 @@ Library and Job commits are separate. A successful Library commit remains author
 
 [Media publication](../../internal/library/media_commit.go), which ends an Archive and applies a Media Scan of a medium without a record, reads and validates its ordered files outside the Catalog and commits them in batches of 200,000. The first batch creates a new Media record. Each batch commits its files' Positions with the versions and save times an Archive selected, the directories above them, the Media's written bytes and capacity, and the versions of the originals whose content its copies hold, so every committed batch is a valid Library: each Position is a verified copy, and the totals count exactly the committed files. A failure or crash keeps the committed batches. Repeating the same publication skips the leading files whose path the Media already holds with the same signature and size, and ends with the Catalog one uninterrupted publication produces; a held path with other content fails it. A new Media whose identity and profile are already registered continues only when it holds the publication's first copy; otherwise the identity is taken. A new Scan of a medium whose publication failed compares with the copies the committed batches recorded. An Archive does not repeat a publication: its next Media attempt resets the STAGED rows and copies those files again, so the copies the committed batches published stay as valid additional copies. A Tape or Volume record the first batch created is written again only by APPEND, and a Disc is never written again.
 
-Media deletion removes each Media's copies in pages of 1,000, each its own write together with the directories it leaves empty, and then the Media row; an interruption leaves that Media with the rest of its copies under their directories, and deleting it again continues. Its dry run counts on the reader pool. Unregistering a Location likewise removes its originals with their tracking keys and the directories they leave empty in batches of 1,000, each one write, and then the Location row, and [Trim](library.md#trim) deletes each batch of 1,000 as one write.
+Media deletion removes each Media's copies in pages of 1,000, each its own write together with the directories it leaves empty, and then the Media row; an interruption leaves that Media with the rest of its copies under their directories, and deleting it again continues. A Media series member it keeps has its profile marked lost first, which every publication to the member checks under the same row lock, then its copies marked missing in ID pages of 1,000, each its own write, and then the parity shards it holds; deleting every member of a series removes its parity shards before its members, so a repeat continues in each case. Its dry run counts on the reader pool. Unregistering a Location likewise removes its originals with their tracking keys and the directories they leave empty in batches of 1,000, each one write, and then the Location row, and [Trim](library.md#trim) deletes each batch of 1,000 as one write.
 
 [Restore](restore.md#restore-outcomes) publishes Library associations before its Job checkpoint, and a [Media Scan](scan.md#media-scans) applies the copy health its read observed once Session Finalize confirms the medium. Detailed per-item results remain in each Job bundle.
 

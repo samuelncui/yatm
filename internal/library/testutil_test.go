@@ -28,6 +28,7 @@ func openTestLibraryDB(t *testing.T) *gorm.DB {
 // which asks for something that no index holds, such as a whole path.
 var wholeTreeReads = []resourcetest.WholeRead{
 	{SQL: "COUNT(*) AS file_count", Reason: "the number and the newest time of a Media's copies cover them all"},
+	{SQL: "SELECT COALESCE(MAX(written_at_ns), 0) FROM `positions`", Reason: "the last write of a series member is the newest of its copies"},
 	{SQL: "COALESCE(SUM(COALESCE(stored_size, size)), 0)", Reason: "a Media's written bytes add up all of its copies"},
 	{SQL: "SELECT COUNT(*) AS files, COALESCE(SUM(size), 0) AS size FROM `positions`", Reason: "the progress of a Scan is measured against all copies of the Media"},
 	{SQL: "SELECT `signature` FROM `positions` WHERE media_id = ? AND is_dir = ?", Reason: "a changed Media covers originals with all of its copies"},

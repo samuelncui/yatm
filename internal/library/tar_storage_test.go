@@ -194,3 +194,47 @@ func TestTarStoredSizePublicationAndImport(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(2062+337+10062), applied.WrittenBytes)
 }
+
+func TestDataObjectLocatorRoundTrip(t *testing.T) {
+	// Every Media that keeps a Media series member's objects as files takes positions in them, whether or not
+	// its record belongs to a series; a tar Tape takes none.
+	ctx := context.Background()
+	metadata := entity.WithCompression((&entity.TarMetadata{ObjectPath: ".yatm/data/2.tar.lz4", OffsetBytes: 4097}).Pack(), "lz4")
+	file := func() *MediaFile {
+		return &MediaFile{Path: "photos/a.txt", Mode: 0o640, Size: 9000, StoredSize: proto.Int64(1550), StorageMetadata: proto.Clone(metadata).(*entity.StorageMetadata)}
+	}
+	for name, media := range map[string]*Media{
+		"Volume": {Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: "0b5ae8f7", Name: "one", Profile: entity.NewVolumeProfile("", false)},
+		"Disc":   {Kind: entity.MediaKind_MEDIA_KIND_DISC, Identity: "2026-01-02", Name: "two", Profile: entity.NewDiscProfile("two")},
+		"LTFS":   {Kind: entity.MediaKind_MEDIA_KIND_TAPE, Identity: "ABC001", Name: "three", Profile: entity.NewTapeProfile(nil, "")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, source := newTestLibrary(t)
+			_, target := newTestLibrary(t)
+			stored, err := source.CommitMedia(ctx, media, mediaFileSource(file()))
+			require.NoError(t, err)
+			var backup bytes.Buffer
+			require.NoError(t, source.Export(ctx, &backup, []entity.LibraryEntityType{entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_MEDIA, entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_POSITION}))
+			exported := bytes.Clone(backup.Bytes())
+			require.NoError(t, target.Import(ctx, &backup, false))
+			positions, err := target.ListMediaFilePositions(ctx, stored.ID, "", 10)
+			require.NoError(t, err)
+			require.Len(t, positions, 1)
+			require.True(t, proto.Equal(metadata, positions[0].StorageMetadata))
+			require.Equal(t, entity.TarStorageOrder(metadata.GetTar()), positions[0].StorageOrder())
+
+			// A parity shard's file list has the line the backup has.
+			line, err := PositionRecord(positions[0])
+			require.NoError(t, err)
+			require.Contains(t, string(exported), "\n"+string(line)+"\n")
+			require.Contains(t, string(line), `"objectPath":".yatm/data/2.tar.lz4"`)
+		})
+	}
+	_, lib := newTestLibrary(t)
+	_, err := lib.CommitMedia(ctx, tarTestMedia(), mediaFileSource(file()))
+	require.ErrorContains(t, err, "another Media format")
+	onVolume := file()
+	onVolume.StorageMetadata.GetTar().ObjectPath = ""
+	_, err = lib.CommitMedia(ctx, &Media{Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: "0b5ae8f7", Name: "one", Profile: entity.NewVolumeProfile("", false)}, mediaFileSource(onVolume))
+	require.ErrorContains(t, err, "another Media format")
+}

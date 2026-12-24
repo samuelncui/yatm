@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,6 +31,10 @@ type Media struct {
 	CreatedAtNS   int64                `json:"created_at_ns,string"`
 	CapacityBytes int64                `json:"capacity_bytes,omitempty"`
 	WrittenBytes  int64                `json:"written_bytes,omitempty"`
+	// SeriesID and SeriesNumber place a Media series member, unique within its series; both are absent
+	// outside a series, and the member's other series facts are in Profile.
+	SeriesID     *int64 `gorm:"index:idx_media_series_number,unique,priority:1" json:"series_id,omitempty"`
+	SeriesNumber *int64 `gorm:"index:idx_media_series_number,unique,priority:2" json:"series_number,omitempty"`
 }
 
 type mediaJSON struct {
@@ -41,6 +46,8 @@ type mediaJSON struct {
 	CreatedAtNS   int64            `json:"created_at_ns,string"`
 	CapacityBytes int64            `json:"capacity_bytes,omitempty"`
 	WrittenBytes  int64            `json:"written_bytes,omitempty"`
+	SeriesID      *int64           `json:"series_id,omitempty"`
+	SeriesNumber  *int64           `json:"series_number,omitempty"`
 }
 
 func (value Media) MarshalJSON() ([]byte, error) {
@@ -53,6 +60,7 @@ func (value Media) MarshalJSON() ([]byte, error) {
 		ID: value.ID, Kind: value.Kind, Identity: value.Identity, Name: value.Name, Profile: profile,
 		CreatedAtNS:   value.CreatedAtNS,
 		CapacityBytes: value.CapacityBytes, WrittenBytes: value.WrittenBytes,
+		SeriesID: value.SeriesID, SeriesNumber: value.SeriesNumber,
 	})
 }
 
@@ -74,6 +82,7 @@ func (value *Media) UnmarshalJSON(data []byte) error {
 		ID: decoded.ID, Kind: decoded.Kind, Identity: decoded.Identity, Name: decoded.Name, Profile: profile,
 		CreatedAtNS:   decoded.CreatedAtNS,
 		CapacityBytes: decoded.CapacityBytes, WrittenBytes: decoded.WrittenBytes,
+		SeriesID: decoded.SeriesID, SeriesNumber: decoded.SeriesNumber,
 	}
 	return nil
 }
@@ -236,12 +245,16 @@ func (l *Library) CreateMedia(ctx context.Context, value *Media) (*Media, error)
 type MediaDeleteResult struct {
 	Media     int64
 	Positions int64
+	// Lost counts the Media series members kept and marked lost.
+	Lost int64
 }
 
 // DeleteMedia removes Library metadata without changing physical Media files. Each Media loses its
 // copies, with the directories they leave empty, in bounded writes before its own row, so an
 // interruption leaves that Media with the rest of its copies under their directories and deleting it
-// again continues. A dry run counts the same rows without deleting them.
+// again continues. A Media series member is kept and marked lost instead, unless the request
+// selects every member of its series (WhollySelectedSeries): then the series' parity shards are deleted
+// and its members are deleted like other Media. A dry run counts the same rows without changing them.
 func (l *Library) DeleteMedia(ctx context.Context, dryRun bool, ids ...int64) (*MediaDeleteResult, error) {
 	result := new(MediaDeleteResult)
 	if len(ids) == 0 {
@@ -250,28 +263,43 @@ func (l *Library) DeleteMedia(ctx context.Context, dryRun bool, ids ...int64) (*
 
 	// Resolve the retained selection on the reader pool; an absent Media removes nothing.
 	read := l.readDB().WithContext(ctx)
+	deleted, lost, series, err := resolveMediaDeletion(read, ids)
+	if err != nil {
+		return nil, err
+	}
+
+	// A dry run counts what the deletion would change.
 	if dryRun {
-		if err := read.Model(ModelMedia).Where("id IN ?", ids).Count(&result.Media).Error; err != nil {
-			return nil, fmt.Errorf("resolve Media deletion failed, %w", err)
-		}
-		if result.Media == 0 {
+		result.Media, result.Lost = int64(len(deleted)), int64(len(lost))
+		if len(deleted) == 0 {
 			return result, nil
 		}
-		found := read.Model(ModelMedia).Select("id").Where("id IN ?", ids)
-		if err := read.Model(ModelPosition).Where("media_id IN (?)", found).Count(&result.Positions).Error; err != nil {
+		if err := read.Model(ModelPosition).Where("media_id IN ?", deleted).Count(&result.Positions).Error; err != nil {
 			return nil, fmt.Errorf("count Media positions failed, %w", err)
 		}
 		return result, nil
 	}
-	var found []int64
-	if err := read.Model(ModelMedia).Where("id IN ?", ids).Order("id").Pluck("id", &found).Error; err != nil {
-		return nil, fmt.Errorf("resolve Media deletion failed, %w", err)
+
+	// Keep each partially selected member as lost.
+	for _, mediaID := range lost {
+		if err := l.MarkMediaLost(ctx, mediaID); err != nil {
+			return nil, err
+		}
+		result.Lost++
+	}
+
+	// A wholly selected series loses its parity shards before its members, so a failure leaves the
+	// members for a repeated deletion.
+	write := l.db.WithContext(ctx)
+	for _, seriesID := range series {
+		if err := write.Where("series_id = ?", seriesID).Delete(&ParityShard{}).Error; err != nil {
+			return nil, fmt.Errorf("delete Media series parity shards failed, series_id=%d, %w", seriesID, err)
+		}
 	}
 
 	// Delete each Media's copies in pages, each with the directories it leaves empty, then the Media row; an
 	// interruption never leaves a copy without its directories, nor a directory without a copy.
-	write := l.db.WithContext(ctx)
-	for _, mediaID := range found {
+	for _, mediaID := range deleted {
 		var after treeRow
 		for more := true; more; {
 			var copies []*Position
@@ -319,6 +347,62 @@ func deletePositions(tx *gorm.DB, copies []*Position) (int64, error) {
 	}
 	removed, err := positionTable.removeEmpty(tx, directories)
 	return int64(len(ids)) + removed, err
+}
+
+// WhollySelectedSeries returns the Media series whose every member is among ids; deleting ids deletes
+// those series' members. A caller removes their scratch files before the deletion, so a failed removal
+// leaves the members for a repeated deletion.
+func (l *Library) WhollySelectedSeries(ctx context.Context, ids ...int64) ([]int64, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	_, _, series, err := resolveMediaDeletion(l.readDB().WithContext(ctx), ids)
+	return series, err
+}
+
+// resolveMediaDeletion splits the existing selected Media into those deleted, the Media series members
+// kept as lost and the series whose every member is selected. A member is deleted only with every
+// other member of its series.
+func resolveMediaDeletion(read *gorm.DB, ids []int64) (deleted, lost, series []int64, err error) {
+	// Read the selection with its series columns.
+	var found []*Media
+	if err := read.Select("id", "series_id").Where("id IN ?", ids).Order("id").Find(&found).Error; err != nil {
+		return nil, nil, nil, fmt.Errorf("resolve Media deletion failed, %w", err)
+	}
+	selected := make(map[int64]struct{}, len(found))
+	for _, media := range found {
+		selected[media.ID] = struct{}{}
+	}
+
+	// Decide each series once from its complete member list.
+	whole := make(map[int64]bool)
+	for _, media := range found {
+		if media.SeriesID == nil {
+			deleted = append(deleted, media.ID)
+			continue
+		}
+		complete, known := whole[*media.SeriesID]
+		if !known {
+			var members []int64
+			if err := read.Model(ModelMedia).Where("series_id = ?", *media.SeriesID).Pluck("id", &members).Error; err != nil {
+				return nil, nil, nil, fmt.Errorf("resolve Media series members failed, series_id=%d, %w", *media.SeriesID, err)
+			}
+			complete = !slices.ContainsFunc(members, func(member int64) bool {
+				_, ok := selected[member]
+				return !ok
+			})
+			whole[*media.SeriesID] = complete
+			if complete {
+				series = append(series, *media.SeriesID)
+			}
+		}
+		if complete {
+			deleted = append(deleted, media.ID)
+		} else {
+			lost = append(lost, media.ID)
+		}
+	}
+	return deleted, lost, series, nil
 }
 
 // GetMediaStats returns bounded aggregates for one Media.
@@ -388,7 +472,9 @@ func validateMedia(value *Media) error {
 	default:
 		return fmt.Errorf("unsupported Media kind, kind=%s", value.Kind)
 	}
-	return nil
+
+	// A Media series member records its place in the series with its series facts.
+	return validateSeriesMember(value)
 }
 
 // KeepsSignature reports whether an Archive keeps the original's recorded content identity: the copy

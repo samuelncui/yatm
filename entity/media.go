@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 )
 
 // Tape format names that Tape device settings and write requests accept; a profile holds the
@@ -49,6 +52,77 @@ func (x *MediaProfile) MediaKind() MediaKind {
 	default:
 		return MediaKind_MEDIA_KIND_UNSPECIFIED
 	}
+}
+
+// EqualExceptSeries reports whether both profiles describe the same Media: writing its Media series
+// changes a member's series facts, everything else stays as FORMAT made it.
+func (x *MediaProfile) EqualExceptSeries(other *MediaProfile) bool {
+	if x == nil || other == nil {
+		return x == other
+	}
+	left, right := proto.Clone(x).(*MediaProfile), proto.Clone(other).(*MediaProfile)
+	left.Series, right.Series = nil, nil
+	return proto.Equal(left, right)
+}
+
+// DataAreaBytes returns the length of the member's data area: the sum of its data objects.
+func (x *SeriesMemberProfile) DataAreaBytes() int64 {
+	var total int64
+	for _, object := range x.GetDataObjects() {
+		total += object.GetLengthBytes()
+	}
+	return total
+}
+
+// DataAreaPiece is the part of a data-area range that one data object holds.
+type DataAreaPiece struct {
+	Place *SeriesPlace
+	// Offset is where the part starts within the object; on a Tape it lies at Place.OffsetBytes + Offset.
+	Offset, Length int64
+}
+
+// DataAreaRange maps length bytes of the member's data area at offset to the data objects that hold
+// them, in order. The range must lie within the recorded data area: what is beyond counts as zeros and
+// has no place.
+func (x *SeriesMemberProfile) DataAreaRange(offset, length int64) ([]DataAreaPiece, error) {
+	if total := x.DataAreaBytes(); offset < 0 || length < 0 || offset > total-length {
+		return nil, fmt.Errorf("data area holds %d bytes, not %d at offset %d", total, length, offset)
+	}
+	var pieces []DataAreaPiece
+	for _, object := range x.GetDataObjects() {
+		if length == 0 {
+			break
+		}
+		if offset >= object.LengthBytes {
+			offset -= object.LengthBytes
+			continue
+		}
+		n := min(length, object.LengthBytes-offset)
+		pieces = append(pieces, DataAreaPiece{Place: object.Place, Offset: offset, Length: n})
+		offset, length = 0, length-n
+	}
+	return pieces, nil
+}
+
+// DataAreaOffset returns where in the member's data area the copy at locator starts; known is false when
+// none of the member's data objects holds it.
+func (x *SeriesMemberProfile) DataAreaOffset(locator *TarMetadata) (offset int64, known bool) {
+	for _, object := range x.GetDataObjects() {
+		// A Tape locator counts from the beginning of the partition, a path locator from the object.
+		var inside uint64
+		switch place := object.GetPlace().GetPlace().(type) {
+		case *SeriesPlace_TapeFile:
+			known = locator.GetObjectPath() == "" && place.TapeFile == locator.GetTapeFile() && locator.GetOffsetBytes() >= object.Place.OffsetBytes
+			inside = locator.GetOffsetBytes() - object.Place.OffsetBytes
+		case *SeriesPlace_Path:
+			known, inside = locator.GetObjectPath() == place.Path, locator.GetOffsetBytes()
+		}
+		if known {
+			return offset + int64(inside), inside < uint64(object.LengthBytes)
+		}
+		offset += object.LengthBytes
+	}
+	return 0, false
 }
 
 // NewTapeProfile returns a Tape profile: tar when tar is set, LTFS otherwise.
@@ -134,3 +208,42 @@ func ValidateVolumeIdentity(value string) error {
 	}
 	return nil
 }
+
+var (
+	_ = sql.Scanner(&SeriesParams{})
+	_ = driver.Valuer(&SeriesParams{})
+	_ = sql.Scanner(&SeriesPlace{})
+	_ = driver.Valuer(&SeriesPlace{})
+	_ = sql.Scanner(&ParityGroupData{})
+	_ = driver.Valuer(&ParityGroupData{})
+)
+
+func (x *SeriesParams) Scan(src any) error { return Scan(x, src) }
+func (x *SeriesParams) Value() (driver.Value, error) {
+	if x == nil {
+		return nil, nil
+	}
+	return Value(x)
+}
+func (x *SeriesParams) MarshalJSON() ([]byte, error)    { return protoNames.Marshal(x) }
+func (x *SeriesParams) UnmarshalJSON(data []byte) error { return protojson.Unmarshal(data, x) }
+
+func (x *SeriesPlace) Scan(src any) error { return Scan(x, src) }
+func (x *SeriesPlace) Value() (driver.Value, error) {
+	if x == nil {
+		return nil, nil
+	}
+	return Value(x)
+}
+func (x *SeriesPlace) MarshalJSON() ([]byte, error)    { return protoNames.Marshal(x) }
+func (x *SeriesPlace) UnmarshalJSON(data []byte) error { return protojson.Unmarshal(data, x) }
+
+func (x *ParityGroupData) Scan(src any) error { return Scan(x, src) }
+func (x *ParityGroupData) Value() (driver.Value, error) {
+	if x == nil {
+		return nil, nil
+	}
+	return Value(x)
+}
+func (x *ParityGroupData) MarshalJSON() ([]byte, error)    { return protoNames.Marshal(x) }
+func (x *ParityGroupData) UnmarshalJSON(data []byte) error { return protojson.Unmarshal(data, x) }

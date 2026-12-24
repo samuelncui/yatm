@@ -79,9 +79,10 @@ type pathTree struct {
 	directories map[string]int64
 }
 
-// lockRow reads the row of a Media or a Location for a transaction that changes its tree and keeps other such
-// transactions waiting until this one ends. A transaction takes it before it touches a row of the tree, and
-// takes the rows of two Locations in the order of their IDs. SQLite, which has one writer, needs no lock.
+// lockRow reads the row of a Media or a Location for a transaction that changes its tree, or the series facts
+// in a Media's profile, and keeps other such transactions waiting until this one ends. A transaction takes it
+// before it touches a row of the tree, and takes the rows of two Locations in the order of their IDs.
+// SQLite, which has one writer, needs no lock.
 func lockRow(tx *gorm.DB) *gorm.DB {
 	return tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate})
 }

@@ -1,6 +1,7 @@
 package entity
 
 import (
+	"bytes"
 	"math"
 	"testing"
 
@@ -84,4 +85,28 @@ func TestTarRecordSizeLimit(t *testing.T) {
 	}
 	require.NoError(t, ValidateTarFormat(&TarFormat{RecordBytes: proto.Uint32(4 << 20)}))
 	require.Error(t, ValidateTarFormat(&TarFormat{RecordBytes: proto.Uint32(8 << 20)}))
+}
+
+func TestTarMemberOfADataObject(t *testing.T) {
+	// A data object's path names its write in one spelling.
+	for path, want := range map[string]uint64{
+		".yatm/data/1.tar.zst": 1, ".yatm/data/12.tar.lz4": 12, ".yatm/data/0.tar.zst": 0, ".yatm/data/01.tar.zst": 0,
+		".yatm/data/1.tar": 0, ".yatm/data/1.tar.zst.tmp": 0, ".yatm/data/a/1.tar.zst": 0, ".yatm/parity/1-1.tar.zst": 0, "data/1.tar.zst": 0,
+	} {
+		number, known := DataObjectNumber(path)
+		require.Equal(t, want != 0, known, path)
+		if known {
+			require.Equal(t, want, number)
+		}
+		require.Equal(t, known, ValidateTarMember(&TarMetadata{ObjectPath: path, OffsetBytes: 7}, proto.Int64(1)) == nil, path)
+	}
+	require.Error(t, ValidateTarMember(&TarMetadata{ObjectPath: ".yatm/data/1.tar.zst", TapeFile: 1}, proto.Int64(1)))
+
+	// Copies read in write order, then by offset; a string order would put write 10 before write 9.
+	order := func(path string, offset uint64) []byte {
+		return TarStorageOrder(&TarMetadata{ObjectPath: path, OffsetBytes: offset})
+	}
+	first, second, third := order(".yatm/data/9.tar.zst", 5), order(".yatm/data/9.tar.zst", 600), order(".yatm/data/10.tar.lz4", 0)
+	require.Negative(t, bytes.Compare(first, second))
+	require.Negative(t, bytes.Compare(second, third))
 }

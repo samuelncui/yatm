@@ -163,10 +163,10 @@ func TestExportLibrarySelectionsRoundTrip(t *testing.T) {
 		types    string
 		entities []string
 	}{
-		{"default", *typesOpt, []string{"media", "file", "file_version", "file_version_archive", "position"}},
+		{"default", *typesOpt, []string{"media_series", "media", "parity_shard", "file", "file_version", "file_version_archive", "position"}},
 		{"file only", "file", []string{"file", "file_version", "file_version_archive"}},
-		{"inventory only", " media , POSITION ", []string{"media", "position"}},
-		{"duplicates", "file,media,position,FILE,media", []string{"media", "file", "file_version", "file_version_archive", "position"}},
+		{"inventory only", " media , POSITION ", []string{"media_series", "media", "parity_shard", "position"}},
+		{"duplicates", "file,media,position,FILE,media", []string{"media_series", "media", "parity_shard", "file", "file_version", "file_version_archive", "position"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			// Invoke the actual command, omitting --types to verify its registered default.

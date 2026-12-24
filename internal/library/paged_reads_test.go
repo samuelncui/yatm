@@ -14,11 +14,12 @@ import (
 )
 
 func TestLibraryPagedReadsDoNotSort(t *testing.T) {
-	// A Media with several copies, a directory of Files and originals with signatures.
+	// A series member with several copies, a directory of Files and originals with signatures.
 	ctx := context.Background()
 	db, lib := newTestLibrary(t)
 	location := locationTestSource(t, lib)
 	media := &Media{Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: "paged", Profile: entity.NewVolumeProfile("", false)}
+	media.Profile.Series = &entity.SeriesMemberProfile{}
 	require.NoError(t, db.Create(media).Error)
 	directory := &File{Name: "directory", Kind: entity.FileKind_FILE_KIND_DIRECTORY}
 	createFileRows(t, db, directory)
@@ -55,6 +56,7 @@ func TestLibraryPagedReadsDoNotSort(t *testing.T) {
 	require.NoError(t, err)
 	_, err = lib.ImportArchivePositionSelection(ctx, nil, &media.ID)
 	require.NoError(t, err)
+	require.NoError(t, lib.MarkMediaLost(ctx, media.ID))
 	require.NoError(t, db.Model(ModelPosition).Where("media_id = ?", media.ID).
 		Update("health_status", entity.PositionHealth_POSITION_HEALTH_PENDING_VANISHED).Error)
 	resolved, err := lib.ResolveDifferences(ctx, media.ID, entity.ScanContentChoice_SCAN_CONTENT_CHOICE_UNSPECIFIED,

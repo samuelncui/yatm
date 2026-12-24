@@ -81,7 +81,7 @@ func TestLibraryJSONLRoundTrip(t *testing.T) {
 	require.NoError(t, json.Unmarshal(lines[0], header))
 	require.Equal(t, "yatm-library-backup", header.Format)
 	require.Equal(t, jsonlFormatVersion, header.Version)
-	require.Equal(t, []string{recordTypeMedia, recordTypeFile, recordTypeFileVersion, recordTypeFileVersionArchive, recordTypePosition}, header.Entities)
+	require.Equal(t, []string{recordTypeSeries, recordTypeMedia, recordTypeParityShard, recordTypeFile, recordTypeFileVersion, recordTypeFileVersionArchive, recordTypePosition}, header.Entities)
 	var headerFields map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(lines[0], &headerFields))
 	for _, name := range []string{"settings", "preview", "job"} {

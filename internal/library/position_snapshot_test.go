@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/samuelncui/yatm/entity"
 	"github.com/stretchr/testify/require"
 )
 
@@ -47,4 +48,27 @@ func TestMediaCopyPagesKeepTheirOrderAcrossPages(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, found, 1)
 	require.Equal(t, stored[0].Path, found[stored[0].ID].Path)
+}
+
+func TestMarkMediaLostMarksEveryPageOfCopies(t *testing.T) {
+	// A member holds more copies than one write marks; some are marked already, as an interrupted marking leaves them.
+	ctx := context.Background()
+	db, lib := newTestLibrary(t)
+	media := &Media{Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: "member", Profile: entity.NewVolumeProfile("", false)}
+	media.Profile.Series = &entity.SeriesMemberProfile{}
+	require.NoError(t, db.Create(media).Error)
+	stored := make([]*Position, 2*positionBatchSize+1)
+	for index := range stored {
+		stored[index] = &Position{MediaID: media.ID, Path: fmt.Sprintf("files/%05d", index)}
+		if index < positionBatchSize {
+			stored[index].HealthStatus = entity.PositionHealth_POSITION_HEALTH_MISSING
+		}
+	}
+	require.NoError(t, db.CreateInBatches(stored, batchSize).Error)
+
+	require.NoError(t, lib.MarkMediaLost(ctx, media.ID))
+	var missing int64
+	require.NoError(t, db.Model(ModelPosition).Where("media_id = ? AND health_status = ?",
+		media.ID, entity.PositionHealth_POSITION_HEALTH_MISSING).Count(&missing).Error)
+	require.EqualValues(t, len(stored), missing)
 }

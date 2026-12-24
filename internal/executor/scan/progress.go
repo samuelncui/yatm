@@ -364,7 +364,7 @@ type contentListing struct {
 // other Media, or one that does not read content, has none and reports what it found.
 func (r *runner) startListing(ctx context.Context, config *Config) error {
 	profile := config.Media.GetProfile()
-	packed := profile.GetTape().GetTar() != nil
+	packed := profile.GetTape().GetTar() != nil || profile.GetSeries() != nil
 	if !packed || !readsContent(config) || config.Media.GetMediaId() == 0 {
 		return nil
 	}

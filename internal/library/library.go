@@ -80,7 +80,7 @@ func (l *Library) AutoMigrate() error {
 	}
 	// Organization, originals and saved content have separate authoritative records.
 	return l.db.AutoMigrate(ModelFile, ModelFileTag, ModelMedia, ModelPosition, &Location{},
-		&FileLocation{}, &FileVersion{}, &FileVersionArchive{}, &FileTrackingKey{})
+		&FileLocation{}, &FileVersion{}, &FileVersionArchive{}, &FileTrackingKey{}, &MediaSeries{}, &ParityShard{})
 }
 
 // TrimResult reports the rows one trim removed, or would remove under a dry run.
