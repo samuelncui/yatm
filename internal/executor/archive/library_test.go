@@ -3,6 +3,7 @@ package archive
 import (
 	"context"
 	"crypto/sha256"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 )
 
@@ -177,7 +179,7 @@ func TestLibraryArchivePublishesActualTransferredContent(t *testing.T) {
 }
 
 func TestArchiveCapacityRefusalStillRecordsRelocatedLocation(t *testing.T) {
-	// A page that ends at a refused target still links the Job to the Location it read from.
+	// A file that the Media refuses still gets its outcome from the Location that holds its original now.
 	exe := setupTestExecutor(t, executor.Scripts{})
 	ctx := context.Background()
 	content := []byte("relocated before refusal")
@@ -216,7 +218,17 @@ func TestArchiveCapacityRefusalStillRecordsRelocatedLocation(t *testing.T) {
 
 	value, err := exe.GetJobRunner(ctx, created.Job.Id)
 	require.NoError(t, err)
-	items, err := (&copySource{failures: new(mediapkg.ReadFailures), runner: value.(*jobArchiveRunner), session: capacityBoundarySession{}, reservations: new(mediapkg.Reservations), pageSize: batchSize}).nextPage(ctx)
-	require.NoError(t, err)
-	require.Len(t, items, 1)
+	var refused []*copyItem
+	report := func(results []transfer.Result) error {
+		for _, result := range results {
+			refused = append(refused, result.Job.(*copyItem))
+		}
+		return nil
+	}
+	items, err := (&copySource{failures: new(mediapkg.ReadFailures), runner: value.(*jobArchiveRunner), session: capacityBoundarySession{}, reservations: new(mediapkg.Reservations), pageSize: batchSize, report: report}).nextPage(ctx)
+	require.ErrorIs(t, err, io.EOF)
+	require.Empty(t, items)
+	require.Len(t, refused, 1)
+	require.ErrorIs(t, refused[0].preparedErr, mediapkg.ErrTargetNoSpace)
+	require.Equal(t, filepath.Join(movedRoot, "relocated.txt"), refused[0].Source())
 }

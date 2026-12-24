@@ -284,8 +284,8 @@ func discDataCost(size int64) int64 {
 func stagingDataCost(size int64) int64 { return roundUp(size, 4096) + 4096 }
 
 // Finalize burns the accepted copies when copying ended normally or at a capacity boundary. Nothing
-// counts as written before the burn: any other stop, a cancel even after a file reported the full
-// disc, a failed burn or a burned disc that reports no identity leaves every copy pending and
+// counts as written before the burn: any other stop, also one after a file that does not fit was
+// refused, a failed burn or a burned disc that reports no identity leaves every copy pending and
 // creates no Disc. The burned disc is identified once, and the Disc takes the identity, label and
 // format it reports.
 func (s *discWriteSession) Finalize(ctx context.Context, copyErr error) (_ *WriteResult, returnErr error) {
@@ -294,7 +294,7 @@ func (s *discWriteSession) Finalize(ctx context.Context, copyErr error) (_ *Writ
 			s.logger.WithContext(ctx).WithError(err).Warnf("remove Disc staging directory failed, path=%q", s.staging.Directory)
 		}
 	}()
-	if errors.Is(copyErr, context.Canceled) || copyErr != nil && !IsTargetNoSpace(copyErr) {
+	if copyErr != nil && !onlyFull(copyErr) {
 		return nil, errors.Join(ErrFinalizeUnusable, fmt.Errorf("Disc not burned after the write stopped"))
 	}
 	if len(s.copies) == 0 {

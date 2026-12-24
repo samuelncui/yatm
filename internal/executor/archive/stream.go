@@ -44,9 +44,9 @@ type copySource struct {
 	hardStopped <-chan struct{}
 	// failures orders the files handed to the engine for the reporter's I/O failure limit.
 	failures *mediapkg.ReadFailures
-	// unread is the file that the engine never gets, because its original failed to resolve. It takes its
-	// place in read order once the files before it are handed to the engine, and report records it like a
-	// result of the engine.
+	// unread is the file that the engine never gets: its original failed to resolve, or the Media refused it,
+	// and reading it would serve nothing. It takes its place in read order once the files before it are
+	// handed to the engine, and report records it like a result of the engine.
 	unread *transfer.Result
 	report func([]transfer.Result) error
 
@@ -71,6 +71,13 @@ type skippedItem struct {
 // exhausted or the Media reported its capacity boundary.
 func (s *copySource) nextPage(ctx context.Context) ([]transfer.Item, error) {
 	for {
+		if unread := s.unread; unread != nil {
+			s.unread = nil
+			s.failures.Issue([]transfer.Item{unread.Job})
+			if err := s.report([]transfer.Result{*unread}); err != nil {
+				return nil, err
+			}
+		}
 		if s.stopped {
 			return nil, io.EOF
 		}
@@ -79,13 +86,6 @@ func (s *copySource) nextPage(ctx context.Context) ([]transfer.Item, error) {
 				return nil, err
 			}
 			s.settling = false
-		}
-		if unread := s.unread; unread != nil {
-			s.unread = nil
-			s.failures.Issue([]transfer.Item{unread.Job})
-			if err := s.report([]transfer.Result{*unread}); err != nil {
-				return nil, err
-			}
 		}
 		for s.index == len(s.page) {
 			if err := s.loadPage(ctx); err != nil {
@@ -163,7 +163,7 @@ func (s *copySource) loadPage(ctx context.Context) error {
 
 // prepareItems resolves the source path and the Media target of the next bounded prefix.
 // An original that fails to resolve ends the batch before it, and a target that reports its capacity
-// boundary ends the batch after the file that does not fit.
+// boundary ends the batch before the file that does not fit.
 func (s *copySource) prepareItems(ctx context.Context) ([]*copyItem, error) {
 	// Keep resolution state bounded to the current manifest page.
 	if s.prepared == nil {
@@ -220,7 +220,7 @@ func (s *copySource) prepareItems(ctx context.Context) ([]*copyItem, error) {
 					"resolve archive Media target failed, path=%q, %w", item.item.TargetPath, err,
 				)
 			}
-			s.prepared = append(s.prepared, item)
+			s.unread = &transfer.Result{Job: item}
 			break
 		}
 		item.mediaTarget = target
@@ -312,8 +312,8 @@ type copyItem struct {
 	item    *Item
 	useMmap bool
 
-	// mediaTarget is the target the engine is asked to write; preparedErr holds a target outcome
-	// preparation already decided, which the item reports without a copy.
+	// mediaTarget is the target the engine is asked to write; preparedErr is why the Media refused the file,
+	// which then never reaches the engine.
 	mediaTarget mediapkg.TargetRef
 	preparedErr error
 }
@@ -332,7 +332,7 @@ func (c *copyItem) ReadMode() transfer.ReadMode {
 }
 
 func (c *copyItem) Targets() []string {
-	if c.preparedErr != nil || c.mediaTarget.Listed {
+	if c.mediaTarget.Listed {
 		return nil
 	}
 	return []string{c.mediaTarget.Identifier(c.item.TargetPath)}
@@ -340,15 +340,12 @@ func (c *copyItem) Targets() []string {
 
 // TargetEncoder compresses a native target the Media stores as a compressed copy.
 func (c *copyItem) TargetEncoder() (string, func(io.Writer) (io.WriteCloser, error)) {
-	if c.preparedErr != nil {
-		return "", nil
-	}
 	return c.mediaTarget.Encoder()
 }
 
 // ContentTargets aligns the selected endpoint with its frozen display identifier.
 func (c *copyItem) ContentTargets() []transfer.ContentTarget {
-	if c.preparedErr != nil || c.mediaTarget.Listed {
+	if c.mediaTarget.Listed {
 		return nil
 	}
 	return []transfer.ContentTarget{c.mediaTarget.Content}
@@ -372,10 +369,11 @@ type reporter struct {
 	// failures stops the copy once originals fail with I/O errors too many times in a row.
 	failures mediapkg.ReadFailures
 
-	mutex   sync.Mutex
+	mutex sync.Mutex
+	// fileErr is the first failure of a file for its own reason.
 	fileErr error
-	// noSpaceErr keeps the first no-space outcome after an earlier file failed for its own reason,
-	// because Finalize and the capacity checkpoint still need it.
+	// noSpaceErr is the first no-space outcome, which Finalize and the capacity checkpoint need too. The file
+	// that does not fit is known before the files ahead of it are read, so it hides none of their failures.
 	noSpaceErr error
 }
 
@@ -419,11 +417,13 @@ func (r *reporter) onResults(results []transfer.Result) error {
 		if result.Err != nil {
 			// An item the engine could not process keeps its PENDING row, because it produced no durable
 			// result this attempt. Its target can have failed beside its original, which ends the Media for
-			// every file behind it too.
+			// every file behind it too; a full Media is a reason of its own.
 			cause := result.Err
 			for _, target := range result.Targets {
 				switch {
 				case target.Err == nil, errors.Is(target.Err, cause):
+				case mediapkg.IsTargetNoSpace(target.Err):
+					r.recordError(fmt.Errorf("archive file was not written, path=%q, %w", item.item.TargetPath, target.Err))
 				default:
 					cause = errors.Join(cause, target.Err)
 				}
@@ -479,18 +479,15 @@ func (r *reporter) Close() error {
 }
 
 // err reports the first file of this attempt that failed on its own, or a result no durable row
-// can express, with the first no-space outcome when another failure came first.
+// can express, and the first no-space outcome.
 func (r *reporter) err() error {
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
-	if r.noSpaceErr == nil {
-		return r.fileErr
-	}
 	return errors.Join(r.fileErr, r.noSpaceErr)
 }
 
 // recordError keeps the first per-item error that no durable result can express, and the first
-// no-space outcome if an earlier error was not one.
+// no-space outcome apart from it.
 func (r *reporter) recordError(err error) {
 	if err == nil {
 		return
@@ -498,10 +495,12 @@ func (r *reporter) recordError(err error) {
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
 	switch {
+	case mediapkg.IsTargetNoSpace(err):
+		if r.noSpaceErr == nil {
+			r.noSpaceErr = err
+		}
 	case r.fileErr == nil:
 		r.fileErr = err
-	case r.noSpaceErr == nil && mediapkg.IsTargetNoSpace(err) && !mediapkg.IsTargetNoSpace(r.fileErr):
-		r.noSpaceErr = err
 	}
 }
 
@@ -528,7 +527,7 @@ func (a *jobArchiveRunner) acceptCopyResult(c *copyItem, result transfer.Result)
 	item := c.item
 	outcome := itemOutcome{id: item.ID, source: item.Data.GetSourcePath()}
 	if c.preparedErr != nil {
-		// An item whose target path could not be resolved reached its outcome without a copy.
+		// The Media refused the file before the copy.
 		return outcome, c.preparedErr
 	}
 	var target transfer.TargetResult

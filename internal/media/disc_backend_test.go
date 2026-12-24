@@ -3,8 +3,10 @@ package media
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/samuelncui/yatm/internal/compression"
@@ -127,14 +129,17 @@ func TestDiscWriteFinalizeBurnsOnlyAcceptedCopiesAfterNormalEnd(t *testing.T) {
 	require.ErrorIs(t, err, ErrFinalizeUnusable)
 	require.NoDirExists(t, s.staging.Directory)
 
-	// A cancel also stops the burn when a file that did not fit already reported the full disc.
-	s = newTestDiscWriteSession(t, 1<<40, 1<<40)
-	target, err = s.Target("one.txt", 1)
-	require.NoError(t, err)
-	target.Copied("/source/one.txt")
-	result, err = s.Finalize(context.Background(), errors.Join(context.Canceled, ErrTargetNoSpace))
-	require.Nil(t, result)
-	require.ErrorIs(t, err, ErrFinalizeUnusable)
+	// Any other stop prevents the burn also when a file that does not fit already reported the full disc.
+	for _, stop := range []error{context.Canceled, syscall.EIO, errors.New("record result failed")} {
+		s = newTestDiscWriteSession(t, 1<<40, 1<<40)
+		target, err = s.Target("one.txt", 1)
+		require.NoError(t, err)
+		target.Copied("/source/one.txt")
+		result, err = s.Finalize(context.Background(), errors.Join(fmt.Errorf("copy failed, %w", stop), ErrTargetNoSpace))
+		require.Nil(t, result, "%v", stop)
+		require.ErrorIs(t, err, ErrFinalizeUnusable)
+		require.NoDirExists(t, s.staging.Directory)
+	}
 
 	// Nothing accepted: no burn runs and no file is published, so no Disc is created.
 	s = newTestDiscWriteSession(t, 1<<40, 1<<40)

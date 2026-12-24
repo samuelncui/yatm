@@ -39,10 +39,10 @@ A target that refuses only the file's own name (an existing or aliasing name, or
 or not representable on the target) or cannot hold its [metadata](media-io.md#transfer-and-integrity) fails only
 that file, and no space follows the capacity rule below.
 
-The first file that does not fit ends writing to that Media. Later items, including smaller ones
-that would fit in the remaining space, are not attempted and stay PENDING for another explicit Media
-choice. This is deliberate: files of one directory usually belong together, and filling leftover
-space with later files would spread such a group over more Tapes than necessary for a Restore.
+The first file that does not fit ends writing to that Media and is not read. Later items, including
+smaller ones that would fit in the remaining space, are not attempted and stay PENDING for another
+explicit Media choice. This is deliberate: files of one directory usually belong together, and filling
+leftover space with later files would spread such a group over more Tapes than necessary for a Restore.
 
 An error or operator cancellation [returns the Job to READY](jobs.md#shared-lifecycle); another explicit load-Media operation processes the remaining items.
 

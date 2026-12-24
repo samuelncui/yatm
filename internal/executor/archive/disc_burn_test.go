@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
+	"gorm.io/gorm"
 )
 
 // discBurnFixture stands in for a Disc device and its scripts. The loaded disc is an image file that
@@ -296,4 +298,49 @@ func TestDiscBurnStagesCompressedCopiesBesideAFolderNamedLikeThePathList(t *test
 	require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, written.Status, written.Error)
 	require.Contains(t, f.list(t), "path-list/notes.txt.yatm.zst")
 	require.FileExists(t, filepath.Join(f.device+".tree", "path-list", "notes.txt.yatm.zst"))
+}
+
+func TestDiscIsNotBurnedAfterAnotherStopThanItsCapacity(t *testing.T) {
+	// A file that does not fit is refused while the files before it are still to be copied. When the copy then
+	// ends because its results cannot be recorded, the disc stays blank and every file pending.
+	f := newDiscBurnFixtureWithCapacity(t, 32<<20)
+	root, files := publishOriginals(t, f.exe, "a.txt", "b.txt", "z.txt")
+	require.NoError(t, os.Truncate(filepath.Join(root, "z.txt"), 1<<30))
+	id := createTargetJob(t, f.exe, nil, files...).ID
+	value, err := f.exe.GetJobRunner(t.Context(), id)
+	require.NoError(t, err)
+	require.NoError(t, value.(*jobArchiveRunner).db.Callback().Update().Before("gorm:update").Register("test:stage", func(tx *gorm.DB) {
+		if _, batch := tx.Statement.Clauses["FROM"]; batch {
+			_ = tx.AddError(errors.New("results cannot be recorded"))
+		}
+	}))
+
+	job := f.burn(t, id, zstdOn(), false)
+	require.Equal(t, entity.JobStatus_JOB_STATUS_READY, job.Status)
+	require.Contains(t, job.Error, "results cannot be recorded")
+	require.Contains(t, job.Error, "Disc not burned after the write stopped")
+	require.NoFileExists(t, filepath.Join(f.work, "list"))
+	for name, status := range archivedStates(t, f.exe, id) {
+		require.Equal(t, entity.CopyStatus_COPY_STATUS_PENDING, status, name)
+	}
+}
+
+func TestAFullDiscNamesTheOriginalThatCannotBeRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	// The file that does not fit is known before the one ahead of it is opened; the Job states both.
+	f := newDiscBurnFixtureWithCapacity(t, 32<<20)
+	root, files := publishOriginals(t, f.exe, "a.txt", "b.txt", "z.txt")
+	require.NoError(t, os.Truncate(filepath.Join(root, "z.txt"), 1<<30))
+	require.NoError(t, os.Chmod(filepath.Join(root, "b.txt"), 0))
+	id := createTargetJob(t, f.exe, nil, files...).ID
+
+	job := f.burn(t, id, zstdOn(), false)
+	require.Contains(t, job.Error, "b.txt")
+	require.Contains(t, job.Error, "permission denied")
+	require.Contains(t, job.Error, "z.txt")
+	require.Contains(t, job.Error, "does not fit")
+	require.Equal(t, map[string]entity.CopyStatus{"a.txt": entity.CopyStatus_COPY_STATUS_SUBMITTED,
+		"b.txt": entity.CopyStatus_COPY_STATUS_PENDING, "z.txt": entity.CopyStatus_COPY_STATUS_PENDING}, archivedStates(t, f.exe, id))
 }

@@ -1000,17 +1000,12 @@ func TestArchiveSourceRejectsFirstFileBeyondMediaCapacity(t *testing.T) {
 	runner := value.(*jobArchiveRunner)
 	reporter := startTestReporter(t, runner)
 
-	// The refused file is still handed over, so the engine reports one outcome for it and no item
-	// is silently dropped.
-	items, err := (&copySource{failures: new(mediapkg.ReadFailures),
+	// The refused file gets one outcome without being handed over, so it is neither read nor silently dropped.
+	items, err := (&copySource{failures: &reporter.failures, report: reporter.onResults,
 		runner: runner, session: capacityBoundarySession{}, reservations: new(mediapkg.Reservations), pageSize: batchSize,
 	}).nextPage(ctx)
-	require.NoError(t, err)
-	require.Len(t, items, 1)
-	target := items[0].(*copyItem)
-	require.Empty(t, target.Targets())
-
-	require.NoError(t, reporter.onResults([]transfer.Result{{Job: target, Size: target.item.Size, Mode: 0o644}}))
+	require.ErrorIs(t, err, io.EOF)
+	require.Empty(t, items)
 	err = reporter.err()
 	require.ErrorIs(t, err, mediapkg.ErrTargetNoSpace)
 	require.ErrorContains(t, err, "large.bin")
@@ -1036,33 +1031,23 @@ func TestArchiveSourceStopsHandingOverItemsAfterCapacityBoundary(t *testing.T) {
 	require.NoError(t, err)
 	runner := value.(*jobArchiveRunner)
 	reporter := startTestReporter(t, runner)
-	source := &copySource{failures: new(mediapkg.ReadFailures), reservations: new(mediapkg.Reservations), runner: runner, session: new(capacityAfterOneSession), pageSize: batchSize}
+	source := &copySource{failures: &reporter.failures, reservations: new(mediapkg.Reservations), runner: runner, session: new(capacityAfterOneSession), pageSize: batchSize, report: reporter.onResults}
 
 	items, err := source.nextPage(ctx)
 	require.NoError(t, err)
-	require.Len(t, items, 2)
+	require.Len(t, items, 1)
 	first := items[0].(*copyItem)
 	require.Equal(t, "a.bin", first.item.TargetPath)
 	require.Equal(t, []string{"a.bin"}, first.Targets())
 
-	// The second file does not fit: it is still handed over, so it receives one outcome and
-	// its target failure surfaces ErrTargetNoSpace. Nothing is silently dropped.
-	second := items[1].(*copyItem)
-	require.Equal(t, "b.bin", second.item.TargetPath)
-	require.Empty(t, second.Targets())
-
-	content := []byte("a")
-	require.NoError(t, reporter.onResults([]transfer.Result{{
-		Job: second, Size: int64(len(content)), Mode: 0o644,
-	}}))
-	failure := reporter.err()
-	require.ErrorIs(t, failure, mediapkg.ErrTargetNoSpace)
-	require.ErrorContains(t, failure, "b.bin")
-
-	// The later PENDING suffix is never read.
+	// The second file does not fit. The engine never gets it, because it would read the whole file for
+	// nothing, but its outcome surfaces ErrTargetNoSpace. The later PENDING suffix is not read either.
 	items, err = source.nextPage(ctx)
 	require.ErrorIs(t, err, io.EOF)
 	require.Empty(t, items)
+	failure := reporter.err()
+	require.ErrorIs(t, failure, mediapkg.ErrTargetNoSpace)
+	require.ErrorContains(t, failure, "b.bin")
 
 	// The refused file and the unread suffix keep their PENDING rows for the next attempt.
 	var pending []*Item
@@ -1186,24 +1171,32 @@ func TestArchiveStepBackStopsWhenNothingIsOpen(t *testing.T) {
 	source, _ := newStepBackSource(t, 2, batchSize, 0)
 
 	// Nothing is open to return capacity, so the refused file ends the Media as before.
-	items, err := source.nextPage(ctx)
-	require.NoError(t, err)
-	require.Len(t, items, 1)
-	require.ErrorIs(t, items[0].(*copyItem).preparedErr, mediapkg.ErrTargetNoSpace)
-	require.True(t, source.stopped)
-	_, err = source.nextPage(ctx)
+	var refused []error
+	report := func(results []transfer.Result) error {
+		for _, result := range results {
+			refused = append(refused, result.Job.(*copyItem).preparedErr)
+		}
+		return nil
+	}
+	source.report = report
+	_, err := source.nextPage(ctx)
 	require.ErrorIs(t, err, io.EOF)
+	require.Len(t, refused, 1)
+	require.ErrorIs(t, refused[0], mediapkg.ErrTargetNoSpace)
+	require.ErrorContains(t, refused[0], "a.bin")
 
 	// Once the open copies settle and the file still does not fit, the Media stops too.
 	source, _ = newStepBackSource(t, 2, batchSize, 1)
-	items, err = source.nextPage(ctx)
+	source.report = report
+	items, err := source.nextPage(ctx)
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 	items[0].(*copyItem).mediaTarget.Encoding.Settle(1)
-	items, err = source.nextPage(ctx)
-	require.NoError(t, err)
-	require.Len(t, items, 1)
-	require.ErrorIs(t, items[0].(*copyItem).preparedErr, mediapkg.ErrTargetNoSpace)
+	_, err = source.nextPage(ctx)
+	require.ErrorIs(t, err, io.EOF)
+	require.Len(t, refused, 2)
+	require.ErrorIs(t, refused[1], mediapkg.ErrTargetNoSpace)
+	require.ErrorContains(t, refused[1], "b.bin")
 }
 
 func TestArchiveStepBackWaitEndsWithCancelAndHardStop(t *testing.T) {

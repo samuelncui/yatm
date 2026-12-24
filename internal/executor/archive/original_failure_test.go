@@ -127,6 +127,12 @@ func TestArchiveDoesNotBlameTheFilesBehindAStop(t *testing.T) {
 	require.ErrorIs(t, both.err(), syscall.EIO)
 	require.ErrorIs(t, both.err(), transfer.ErrTargetDropToReadonly)
 	require.NotContains(t, both.err().Error(), "behind.txt")
+	full := startTestReporter(t, runner)
+	_ = full.onResults([]transfer.Result{{Job: &copyItem{runner: runner, item: runnerItem(t, runner, 1)}, Err: syscall.EIO,
+		Targets: []transfer.TargetResult{{Path: "failed.txt", Err: transfer.ErrTargetNoSpace}}}})
+	require.ErrorIs(t, full.err(), syscall.EIO)
+	require.ErrorIs(t, full.noSpaceErr, transfer.ErrTargetNoSpace)
+	require.NotErrorIs(t, full.noSpaceErr, syscall.EIO, "a full Media is finished as one")
 
 	// A failed endpoint write stops the engine itself, which gives the files behind it back with that
 	// failure, in any order with the file that failed.
