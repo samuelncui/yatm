@@ -26,6 +26,9 @@ func catalogCacheOptions() map[string][]string {
 	return map[string][]string{"_pragma": {"cache_size(" + catalogCacheSize + ")"}}
 }
 
+// sqliteJobOptions are the connection options of a Job database.
+const sqliteJobOptions = "_pragma=synchronous(NORMAL)"
+
 func sqliteConnectionOptions() map[string][]string {
 	return map[string][]string{"_pragma": {"busy_timeout(5000)", "synchronous(FULL)"}}
 }

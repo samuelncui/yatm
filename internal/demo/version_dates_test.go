@@ -22,10 +22,11 @@ func requireDatedRestoreFixtures(t *testing.T, lib *library.Library, fileIDs ...
 		require.Less(t, *versions[0].LastArchivedAtNS, *versions[1].LastArchivedAtNS)
 		require.Less(t, *versions[1].LastArchivedAtNS, cutoff)
 		require.Greater(t, *versions[2].LastArchivedAtNS, cutoff)
-		match, err := lib.ResolveRestoreVersion(context.Background(), fileID, &entity.RestoreVersionPolicy{
+		resolved, err := lib.ResolveRestoreVersions(context.Background(), []int64{fileID}, &entity.RestoreVersionPolicy{
 			BeforeAtNs: &cutoff,
 		})
 		require.NoError(t, err)
+		match := resolved[fileID]
 		require.Equal(t, versions[1].ID, match.Version.Id)
 		require.Equal(t, versions[1].LastArchivedAtNS, match.ArchivedAtNs)
 

@@ -9,6 +9,7 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor/observation"
 	"github.com/samuelncui/yatm/internal/library"
+	"github.com/samuelncui/yatm/internal/resource"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -73,7 +74,7 @@ func (e *Executor) stageLiveSelections(ctx context.Context, db *gorm.DB, locatio
 	if err := flush(); err != nil {
 		return err
 	}
-	store := observation.NewMatchStore(db.Model(&observation.Item{}).Where("directory = ?", false))
+	store := observation.NewMatchStore(db.Model(&observation.Item{}), "directory", false)
 	if err := e.MatchLocationObservations(ctx, location, store, nil); err != nil {
 		return err
 	}
@@ -86,23 +87,13 @@ func (e *Executor) stageLiveSelections(ctx context.Context, db *gorm.DB, locatio
 	return err
 }
 
-// freezeSelectionFileIDs records one committed batch's File IDs on its staging rows in one statement.
+// freezeSelectionFileIDs records one committed batch's File IDs on its staging rows.
 func freezeSelectionFileIDs(ctx context.Context, db *gorm.DB, originals []*library.FileLocation) error {
-	if len(originals) == 0 {
-		return nil
-	}
-	paths := make([]string, 0, len(originals))
-	args := make([]any, 0, 2*len(originals))
-	var cases strings.Builder
-	cases.WriteString("CASE path")
+	rows := make([]*observation.Item, 0, len(originals))
 	for _, original := range originals {
-		cases.WriteString(" WHEN ? THEN ?")
-		args = append(args, original.Path, original.FileID)
-		paths = append(paths, original.Path)
+		rows = append(rows, &observation.Item{Path: original.Path, FileID: original.FileID})
 	}
-	cases.WriteString(" END")
-	return db.WithContext(ctx).Model(&observation.Item{}).Where("path IN ?", paths).
-		Update("matched_file_id", gorm.Expr(cases.String(), args...)).Error
+	return resource.UpdateRows(db.WithContext(ctx), rows, "path", "matched_file_id")
 }
 
 func selectedFileObservation(tracker *Tracker, location *library.Location, ref *entity.LocationEntryRef, info os.FileInfo) (*observation.Item, error) {

@@ -9,8 +9,10 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/resource"
+	"github.com/samuelncui/yatm/internal/resource/resourcetest"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestMatchingUsesCompleteOrderedRounds(t *testing.T) {
@@ -49,7 +51,7 @@ func TestMatchingUsesCompleteOrderedRounds(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, db.AutoMigrate(&Item{}))
 			require.NoError(t, db.Create(&tc.items).Error)
-			store := NewMatchStore(db.Model(&Item{}))
+			store := NewMatchStore(db.Model(&Item{}), "directory", false)
 			require.NoError(t, Match(context.Background(), store, candidatePage(tc.old), logrus.New()))
 
 			// Check the complete one-to-one assignment, including observations left for new Files.
@@ -74,7 +76,9 @@ func TestMatchingPagesKeepFileIDAndPathOrder(t *testing.T) {
 		old = append(old, Original{FileID: int64(index), Signature: []byte("same")})
 		require.NoError(t, db.Create(&Item{Path: fmt.Sprintf("%04d", index), Signature: []byte("same")}).Error)
 	}
-	store := NewMatchStore(db.Model(&Item{}))
+	resourcetest.CheckPagedReads(t, db, resourcetest.SortExcuse{Plan: "idx_observations_signature (observed_signature=?",
+		Reason: "only the observations of one content are sorted"})
+	store := NewMatchStore(db.Model(&Item{}), "directory", false)
 	require.NoError(t, Match(context.Background(), store, candidatePage(old), logrus.New()))
 
 	// First eligible File and first eligible normalized path win independently of insertion order.
@@ -98,5 +102,51 @@ func candidatePage(rows []Original) Candidates {
 			}
 		}
 		return page, nil
+	}
+}
+
+// Without its own index a candidate lookup reads every unassigned observation again.
+func TestMatchingLooksUpItemsByKey(t *testing.T) {
+	ctx := context.Background()
+	db, err := resource.OpenSQLite(filepath.Join(t.TempDir(), "plans.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resource.CloseDB(db) })
+	require.NoError(t, db.AutoMigrate(&Item{}))
+	store := NewMatchStore(db.Model(&Item{}), "directory", false)
+	plans := resourcetest.RecordPlans(t, db)
+
+	_, err = store.FindCandidate(ctx, MatchCriteria{Kind: MatchNative,
+		Evidence: Evidence{Scope: "filesystem", Key: []byte("inode"), BirthNS: 1, Generation: 2}})
+	require.NoError(t, err)
+	recorded := plans()
+	require.Len(t, recorded, 1)
+	require.Contains(t, recorded[0], "(observed_native_scope=? AND observed_native_key=?)")
+}
+
+// A repeated Scan matches every original at its path, so what each of them costs decides how long it takes.
+func TestMatchingReadsUnmovedOriginalsByPage(t *testing.T) {
+	db, err := resource.OpenSQLite(filepath.Join(t.TempDir(), "state.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resource.CloseDB(db) })
+	require.NoError(t, db.AutoMigrate(&Item{}))
+	var old []Original
+	var items []Item
+	for index := range BatchSize {
+		name := fmt.Sprintf("%04d", index)
+		old = append(old, Original{FileID: int64(index + 1), Path: name, Signature: []byte("signature " + name)})
+		items = append(items, Item{Path: name})
+	}
+	require.NoError(t, db.CreateInBatches(items, 100).Error)
+
+	reads, writes := 0, 0
+	require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:reads", func(*gorm.DB) { reads++ }))
+	require.NoError(t, db.Callback().Update().After("gorm:update").Register("test:writes", func(*gorm.DB) { writes++ }))
+	require.NoError(t, Match(context.Background(), NewMatchStore(db.Model(&Item{}), "directory", false), candidatePage(old), nil))
+	require.Equal(t, 1, writes, "the claims of a page together")
+	require.Equal(t, len(relocationMatchers)+1, reads, "the claims of a page in each round, and its paths once")
+	var assigned []int64
+	require.NoError(t, db.Model(&Item{}).Order("path").Pluck("matched_file_id", &assigned).Error)
+	for index, fileID := range assigned {
+		require.EqualValues(t, index+1, fileID)
 	}
 }

@@ -16,52 +16,37 @@ func reconcileCoveredVersions(tx, originals *gorm.DB) error {
 		Where("positions.signature = file_locations.signature AND positions.is_dir = ?", false)
 	versions := tx.Model(&FileVersion{}).Select("1").
 		Where("file_versions.file_id = file_locations.file_id AND file_versions.signature = file_locations.signature")
-	// Evaluate the scope once: a recorded version changes only its own File's candidacy, so the
-	// candidates found first are exactly the Files that each need one.
-	var ids []int64
-	if err := originals.Model(&FileLocation{}).
+	covered := originals.Model(&FileLocation{}).
+		Select("file_locations.file_id, file_locations.signature, file_locations.size, file_locations.mode, file_locations.mtime_ns").
 		Joins("JOIN files ON files.id = file_locations.file_id").
 		Where("files.kind = ? AND file_locations.signature IS NOT NULL", entity.FileKind_FILE_KIND_REGULAR).
 		Where("EXISTS (?) AND NOT EXISTS (?)", copies, versions).
-		Order("file_locations.file_id").Pluck("file_locations.file_id", &ids).Error; err != nil {
-		return fmt.Errorf("find covered originals failed, %w", err)
+		Order("file_locations.file_id")
+
+	// The database selects and records them in one statement, since there may be one for every File. Another
+	// transaction may be recording the same content; the version is then its own.
+	var ids []int64
+	if err := tx.Raw("INSERT INTO file_versions (file_id, signature, size, mode, mtime_ns) ? ON CONFLICT DO NOTHING RETURNING id", covered).
+		Scan(&ids).Error; err != nil {
+		return fmt.Errorf("retain covered originals failed, %w", err)
 	}
 
-	// Record them in File order, reading their original facts in bounded batches.
+	// Existing archive dates of the same content are evidence; copy mtimes and the association time are not. A
+	// matching signature must not hide contradictory content facts, so the size must match too.
 	for batch := range slices.Chunk(ids, batchSize) {
-		var values []*FileLocation
-		if err := tx.Where("file_id IN ?", batch).Order("file_id").Find(&values).Error; err != nil {
-			return fmt.Errorf("read covered originals failed, %w", err)
-		}
-		for _, original := range values {
-			version, err := versionFromCoverage(tx, original)
-			if err != nil {
-				return err
-			}
-			if _, err := recordRegularVersion(tx, version); err != nil {
-				return fmt.Errorf("retain covered original failed, file_id=%d, %w", original.FileID, err)
+		contents := tx.Model(&FileVersion{}).Select("signature").Where("id IN ?", batch)
+		for _, endpoint := range []string{"MIN", "MAX"} {
+			dates := tx.Table("file_versions AS saved").
+				Select("saved.signature, saved.size, "+endpoint+"(archive.archived_at_ns) AS archived_at_ns").
+				Joins("JOIN file_version_archives AS archive ON archive.version_id = saved.id").
+				Where("saved.signature IN (?)", contents).Group("saved.signature, saved.size")
+			if err := tx.Exec("INSERT INTO file_version_archives (version_id, archived_at_ns) "+
+				"SELECT version.id, dates.archived_at_ns FROM file_versions AS version "+
+				"JOIN (?) AS dates ON dates.signature = version.signature AND dates.size = version.size "+
+				"WHERE version.id IN ? ON CONFLICT DO NOTHING", dates, batch).Error; err != nil {
+				return fmt.Errorf("record evidenced archive dates failed, %w", err)
 			}
 		}
 	}
 	return nil
-}
-
-func versionFromCoverage(tx *gorm.DB, original *FileLocation) (*FileVersion, error) {
-	// A matching signature must not hide contradictory content facts on any candidate copy.
-	version := &FileVersion{FileID: original.FileID, Signature: original.Signature,
-		Size: original.Size, Mode: original.Mode, MtimeNS: original.MtimeNS}
-
-	// Existing archive dates are evidence; copy mtimes and the association time are not.
-	var dates struct {
-		FirstArchivedAtNS *int64
-		LastArchivedAtNS  *int64
-	}
-	if err := tx.Model(&FileVersionArchive{}).
-		Select("MIN(file_version_archives.archived_at_ns) AS first_archived_at_ns, MAX(file_version_archives.archived_at_ns) AS last_archived_at_ns").
-		Joins("JOIN file_versions ON file_versions.id = file_version_archives.version_id").
-		Where("file_versions.signature = ? AND file_versions.size = ?", version.Signature, version.Size).Scan(&dates).Error; err != nil {
-		return nil, fmt.Errorf("read evidenced archive dates failed, file_id=%d, %w", original.FileID, err)
-	}
-	version.FirstArchivedAtNS, version.LastArchivedAtNS = dates.FirstArchivedAtNS, dates.LastArchivedAtNS
-	return version, nil
 }

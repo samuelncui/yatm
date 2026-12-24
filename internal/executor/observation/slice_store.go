@@ -4,9 +4,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"slices"
 	"sort"
-
-	"github.com/samuelncui/yatm/entity"
 )
 
 // sliceStore applies the manifest matching contract to one small request-owned batch of files.
@@ -21,13 +20,24 @@ func NewSliceStore(items []*Item) MatchStore {
 	return &sliceStore{items: sorted}
 }
 
-func (s *sliceStore) FileClaimed(_ context.Context, fileID int64) (bool, error) {
+func (s *sliceStore) Claimed(_ context.Context, fileIDs []int64) (map[int64]bool, error) {
+	claimed := make(map[int64]bool)
 	for _, item := range s.items {
-		if item.FileID == fileID {
-			return true, nil
+		if item.FileID != 0 && slices.Contains(fileIDs, item.FileID) {
+			claimed[item.FileID] = true
 		}
 	}
-	return false, nil
+	return claimed, nil
+}
+
+func (s *sliceStore) AtPaths(_ context.Context, paths []string) (map[string]*MatchCandidate, error) {
+	found := make(map[string]*MatchCandidate, len(paths))
+	for _, item := range s.items {
+		if item.FileID == 0 && slices.Contains(paths, item.Path) {
+			found[item.Path] = item.candidate()
+		}
+	}
+	return found, nil
 }
 
 func (s *sliceStore) FindCandidate(_ context.Context, criteria MatchCriteria) (*MatchCandidate, error) {
@@ -37,8 +47,6 @@ func (s *sliceStore) FindCandidate(_ context.Context, criteria MatchCriteria) (*
 		}
 		matched := false
 		switch criteria.Kind {
-		case MatchPath:
-			matched = item.Path == criteria.Path
 		case MatchSignature:
 			matched = len(item.Signature) != 0 && bytes.Equal(item.Signature, criteria.Signature)
 		case MatchNative:
@@ -47,25 +55,28 @@ func (s *sliceStore) FindCandidate(_ context.Context, criteria MatchCriteria) (*
 			return nil, fmt.Errorf("unsupported continuity match kind %d", criteria.Kind)
 		}
 		if matched {
-			// The signature names the content hash; an item without one has none.
-			hash, _ := entity.SignatureSHA256(item.Signature)
-			return &MatchCandidate{ID: item.ID, Path: item.Path, Size: item.Size, Hash: hash}, nil
+			return item.candidate(), nil
 		}
 	}
 	return nil, nil
 }
 
-func (s *sliceStore) Assign(_ context.Context, id, fileID int64, signature []byte) error {
-	for _, item := range s.items {
-		if item.ID == id {
-			item.FileID = fileID
-			if len(signature) != 0 {
-				item.Signature = signature
-			}
-			return nil
+func (i *Item) candidate() *MatchCandidate {
+	return (&matchRow{ID: i.ID, Path: i.Path, Size: i.Size, Signature: i.Signature}).candidate()
+}
+
+func (s *sliceStore) Assign(_ context.Context, claims []Claim) error {
+	for _, claim := range claims {
+		index := slices.IndexFunc(s.items, func(item *Item) bool { return item.ID == claim.ID })
+		if index < 0 {
+			return fmt.Errorf("observation %d is not staged", claim.ID)
+		}
+		item := s.items[index]
+		if item.FileID = claim.FileID; len(claim.Signature) != 0 {
+			item.Signature = claim.Signature
 		}
 	}
-	return fmt.Errorf("observation %d is not staged", id)
+	return nil
 }
 
 func (s *sliceStore) Pending(_ context.Context, after string, limit int) ([]Pending, error) {

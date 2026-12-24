@@ -114,7 +114,12 @@ func compileFileMatch(db *gorm.DB, field, value string) (clause.Expression, erro
 		case "original":
 			return clause.Expr{SQL: "EXISTS (?)", Vars: []any{db.Model(&FileLocation{}).Select("1").Where("file_locations.file_id = files.id")}}, nil
 		case "archive":
-			return clause.Expr{SQL: "EXISTS (?)", Vars: []any{db.Model(ModelPosition).Select("1").Where("positions.signature = ? AND positions.is_dir = ?", fileFactColumn("signature"), false)}}, nil
+			// The content of the original counts, or the latest saved one of a File without an original. An unsigned
+			// original never falls back to history. A directory on Media has no signature to match.
+			original := db.Model(&FileLocation{}).Select("1").Where("file_locations.file_id = files.id")
+			current := original.Session(&gorm.Session{}).Joins("JOIN positions ON positions.signature = file_locations.signature")
+			saved := db.Model(ModelPosition).Select("1").Where("positions.signature = (?)", latestVersionFact("signature"))
+			return clause.Expr{SQL: "(EXISTS (?) OR NOT EXISTS (?) AND EXISTS (?))", Vars: []any{current, original, saved}}, nil
 		case "unknown":
 			return clause.Expr{SQL: "EXISTS (?)", Vars: []any{db.Model(&FileLocation{}).Select("1").Where("file_locations.file_id = files.id AND signature IS NULL")}}, nil
 		case "duplicates":
@@ -363,9 +368,15 @@ func escapeLike(value string, wildcard bool) string {
 	return escaped.String()
 }
 
-// Only code-owned column names reach this expression. A current unsigned original never falls back to history.
+// latestVersionFact reads a column of a File's latest saved version. Only code-owned column names reach it.
+func latestVersionFact(name string) clause.Expr {
+	return clause.Expr{SQL: "SELECT " + name + " FROM file_versions WHERE file_id = files.id ORDER BY " + latestFirst(versionLastArchivedSQL("file_versions")) + " LIMIT 1"}
+}
+
+// fileFactColumn is a fact that every original has, or that of the latest saved version of a File without an
+// original. Only code-owned column names reach it.
 func fileFactColumn(name string) clause.Column {
-	expression := fmt.Sprintf("(CASE WHEN EXISTS (SELECT 1 FROM file_locations WHERE file_id = files.id) THEN (SELECT %s FROM file_locations WHERE file_id = files.id) ELSE (SELECT %s FROM file_versions WHERE file_id = files.id ORDER BY (SELECT MAX(archived_at_ns) FROM file_version_archives WHERE version_id = file_versions.id) DESC NULLS LAST, id DESC LIMIT 1) END)", name, name)
+	expression := fmt.Sprintf("COALESCE((SELECT %s FROM file_locations WHERE file_id = files.id), (%s))", name, latestVersionFact(name).SQL)
 	switch name {
 	case "size":
 		expression = fmt.Sprintf("(CASE WHEN files.kind = %d THEN 0 ELSE %s END)", entity.FileKind_FILE_KIND_DIRECTORY, expression)

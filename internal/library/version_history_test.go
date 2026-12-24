@@ -29,6 +29,11 @@ func saveVersionAt(t *testing.T, db *gorm.DB, fileID int64, content string, date
 	return version
 }
 
+func resolveRestoreVersion(ctx context.Context, lib *Library, fileID int64, policy *entity.RestoreVersionPolicy) (*entity.RestoreVersionResolution, error) {
+	resolutions, err := lib.ResolveRestoreVersions(ctx, []int64{fileID}, policy)
+	return resolutions[fileID], err
+}
+
 func TestRestoreVersionPolicyResolvesRepeatedContentHistory(t *testing.T) {
 	// Returning to A more than once must retain its middle save, not just first/last endpoints.
 	ctx := context.Background()
@@ -46,7 +51,7 @@ func TestRestoreVersionPolicyResolvesRepeatedContentHistory(t *testing.T) {
 		{100, 100, 0}, {199, 100, 0}, {200, 200, 1}, {350, 300, 2}, {450, 400, 3}, {500, 500, 4},
 	} {
 		t.Run(fmt.Sprint(test.cutoff), func(t *testing.T) {
-			result, err := lib.ResolveRestoreVersion(ctx, file.ID, &entity.RestoreVersionPolicy{BeforeAtNs: &test.cutoff})
+			result, err := resolveRestoreVersion(ctx, lib, file.ID, &entity.RestoreVersionPolicy{BeforeAtNs: &test.cutoff})
 			require.NoError(t, err)
 			require.Equal(t, entity.RestoreVersionMatch_RESTORE_VERSION_MATCH_MATCHED, result.Match)
 			require.Equal(t, ids[test.version], result.Version.Id)
@@ -59,7 +64,7 @@ func TestRestoreVersionPolicyResolvesRepeatedContentHistory(t *testing.T) {
 	var count int64
 	require.NoError(t, db.Model(&FileVersionArchive{}).Count(&count).Error)
 	require.EqualValues(t, 5, count)
-	latest, err := lib.ResolveRestoreVersion(ctx, file.ID, nil)
+	latest, err := resolveRestoreVersion(ctx, lib, file.ID, nil)
 	require.NoError(t, err)
 	require.Equal(t, ids[4], latest.Version.Id)
 	require.EqualValues(t, 500, latest.GetArchivedAtNs())
@@ -73,11 +78,11 @@ func TestRestoreVersionPolicyDistinguishesNoMatchReasons(t *testing.T) {
 	require.NoError(t, lib.SaveFile(ctx, file))
 	cutoff := int64(100)
 	policy := &entity.RestoreVersionPolicy{BeforeAtNs: &cutoff}
-	result, err := lib.ResolveRestoreVersion(ctx, file.ID, policy)
+	result, err := resolveRestoreVersion(ctx, lib, file.ID, policy)
 	require.NoError(t, err)
 	require.Equal(t, entity.RestoreVersionMatch_RESTORE_VERSION_MATCH_NO_SAVED_VERSION, result.Match)
 	saveVersionAt(t, db, file.ID, "later", 200)
-	result, err = lib.ResolveRestoreVersion(ctx, file.ID, policy)
+	result, err = resolveRestoreVersion(ctx, lib, file.ID, policy)
 	require.NoError(t, err)
 	require.Equal(t, entity.RestoreVersionMatch_RESTORE_VERSION_MATCH_AFTER_CUTOFF, result.Match)
 	require.Nil(t, result.Version)
@@ -85,21 +90,21 @@ func TestRestoreVersionPolicyDistinguishesNoMatchReasons(t *testing.T) {
 	// Unknown timestamps neither qualify nor prove that every saved version is newer.
 	undated := &FileVersion{FileID: file.ID, Signature: []byte("undated")}
 	require.NoError(t, db.Create(undated).Error)
-	result, err = lib.ResolveRestoreVersion(ctx, file.ID, policy)
+	result, err = resolveRestoreVersion(ctx, lib, file.ID, policy)
 	require.NoError(t, err)
 	require.Equal(t, entity.RestoreVersionMatch_RESTORE_VERSION_MATCH_DATE_UNKNOWN, result.Match)
 	require.Nil(t, result.Version)
 	later := int64(300)
 	undated.LastArchivedAtNS = &later
 	require.NoError(t, db.Save(undated).Error)
-	result, err = lib.ResolveRestoreVersion(ctx, file.ID, policy)
+	result, err = resolveRestoreVersion(ctx, lib, file.ID, policy)
 	require.NoError(t, err)
 	require.Equal(t, entity.RestoreVersionMatch_RESTORE_VERSION_MATCH_DATE_UNKNOWN, result.Match)
 	cutoff = 0
-	_, err = lib.ResolveRestoreVersion(ctx, file.ID, policy)
+	_, err = resolveRestoreVersion(ctx, lib, file.ID, policy)
 	require.NoError(t, err)
 	cutoff = -1
-	_, err = lib.ResolveRestoreVersion(ctx, file.ID, policy)
+	_, err = resolveRestoreVersion(ctx, lib, file.ID, policy)
 	require.NoError(t, err)
 }
 
@@ -113,14 +118,14 @@ func TestRestoreVersionPolicyUsesOnlyEvidencedEndpointsAndStableTies(t *testing.
 	require.NoError(t, db.Create(&FileVersion{FileID: file.ID, Signature: []byte("A"), FirstArchivedAtNS: &first, LastArchivedAtNS: &last}).Error)
 	b := saveVersionAt(t, db, file.ID, "B", 200)
 	cutoff := int64(350)
-	result, err := lib.ResolveRestoreVersion(ctx, file.ID, &entity.RestoreVersionPolicy{BeforeAtNs: &cutoff})
+	result, err := resolveRestoreVersion(ctx, lib, file.ID, &entity.RestoreVersionPolicy{BeforeAtNs: &cutoff})
 	require.NoError(t, err)
 	require.Equal(t, b.ID, result.Version.Id)
 	require.EqualValues(t, 200, result.GetArchivedAtNs())
 
 	// Equal observed timestamps use descending version ID, consistently with latest selection.
 	c := saveVersionAt(t, db, file.ID, "C", 200)
-	result, err = lib.ResolveRestoreVersion(ctx, file.ID, &entity.RestoreVersionPolicy{BeforeAtNs: &cutoff})
+	result, err = resolveRestoreVersion(ctx, lib, file.ID, &entity.RestoreVersionPolicy{BeforeAtNs: &cutoff})
 	require.NoError(t, err)
 	require.Equal(t, c.ID, result.Version.Id)
 }

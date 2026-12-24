@@ -221,9 +221,10 @@ func TestArchiveTarStorageUsesExistingBatchAndFinalizationPass(t *testing.T) {
 	session, err := mediapkg.NewTarWriteSession(device, mediapkg.TarSessionOptions{Media: archiveStorageDescriptor(),
 		Mode: tape.RecordMode{MaximumBytes: 512 << 10}, TapeFile: 1, Release: func(context.Context) error { return nil }})
 	require.NoError(t, err)
-	// Each persisted batch is one transaction; group its statements by that transaction.
+	// Each persisted batch is one statement in its transaction.
 	var lock sync.Mutex
 	statements := make(map[gorm.ConnPool][]string)
+	var batches []int
 	record := func(kind string) func(*gorm.DB) {
 		return func(tx *gorm.DB) {
 			if _, ok := tx.Statement.ConnPool.(*sql.Tx); !ok {
@@ -231,6 +232,7 @@ func TestArchiveTarStorageUsesExistingBatchAndFinalizationPass(t *testing.T) {
 			}
 			lock.Lock()
 			statements[tx.Statement.ConnPool] = append(statements[tx.Statement.ConnPool], kind)
+			batches = append(batches, int(tx.RowsAffected))
 			lock.Unlock()
 		}
 	}
@@ -246,12 +248,8 @@ func TestArchiveTarStorageUsesExistingBatchAndFinalizationPass(t *testing.T) {
 	require.NoError(t, (&copySource{failures: new(mediapkg.ReadFailures), reservations: new(mediapkg.Reservations), runner: runner, session: session, pageSize: 3}).consume(ctx, engine))
 	require.NoError(t, reporter.Close())
 	require.NoError(t, reporter.err())
-	var batches []int
 	for _, kinds := range statements {
-		for _, kind := range kinds {
-			require.Equal(t, "update", kind, "storage joins each existing STAGED update without another query")
-		}
-		batches = append(batches, len(kinds))
+		require.Equal(t, []string{"update"}, kinds, "storage joins the STAGED update of a batch without another statement")
 	}
 	sort.Ints(batches)
 	require.Equal(t, []int{1, 4, 4}, batches)

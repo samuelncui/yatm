@@ -3,6 +3,7 @@ package library
 import (
 	"context"
 	"crypto/sha256"
+	"fmt"
 	"io/fs"
 	"testing"
 	"time"
@@ -350,4 +351,59 @@ func TestCheckScanSetsAsideMovesOntoHeldPathsAndDuplicateAdditions(t *testing.T)
 	))
 	require.NoError(t, err)
 	require.Empty(t, setAside)
+}
+
+func TestApplyScanRebuildsOnlyWhenTheInventoryChanged(t *testing.T) {
+	// A Volume holds more copies than one write of their health takes.
+	ctx := context.Background()
+	db, lib := newTestLibrary(t)
+	modified := time.Unix(10, 0)
+	files := make([]*MediaFile, positionBatchSize+2)
+	for index := range files {
+		hash := sha256.Sum256(fmt.Appendf(nil, "%d", index))
+		files[index] = &MediaFile{Path: fmt.Sprintf("dir/%05d", index), Size: 5, Mode: 0o644, ModTime: modified, Hash: hash[:]}
+	}
+	media, err := lib.CommitMedia(ctx, &Media{Kind: entity.MediaKind_MEDIA_KIND_VOLUME,
+		Identity: "11111111-1111-1111-1111-111111111111", Profile: entity.NewVolumeProfile("", false)}, mediaFileSource(files...))
+	require.NoError(t, err)
+	ids := positionIDs(t, lib, media.ID)
+	directory := func() *Position {
+		stored := new(Position)
+		require.NoError(t, db.Where("media_id = ? AND is_dir = ?", media.ID, true).First(stored).Error)
+		return stored
+	}
+	before := directory()
+
+	// One copy was marked missing and one has a pending difference; every copy is then found as recorded.
+	require.NoError(t, db.Model(ModelPosition).Where("id = ?", ids["dir/00000"]).
+		Update("health_status", entity.PositionHealth_POSITION_HEALTH_MISSING).Error)
+	require.NoError(t, db.Model(ModelPosition).Where("id = ?", ids["dir/00001"]).
+		Update("health_status", entity.PositionHealth_POSITION_HEALTH_PENDING_VANISHED).Error)
+	unchanged := func(mtime time.Time) []*ScanApplication {
+		applications := make([]*ScanApplication, 0, len(files))
+		for _, file := range files {
+			applications = append(applications, &ScanApplication{Action: ScanUpdate, PositionID: ids[file.Path],
+				Health: entity.PositionHealth_POSITION_HEALTH_HEALTHY,
+				Entry:  &entity.ScanEntry{Path: file.Path, SizeBytes: 5, Mode: 0o644, MtimeNs: mtime.UnixNano()}})
+		}
+		return applications
+	}
+	applied, err := lib.ApplyScan(ctx, media.ID, 7, scanApplications(unchanged(modified)...))
+	require.NoError(t, err)
+
+	// Each copy records this check, and the derived directory stays the row it was.
+	var checked []*Position
+	require.NoError(t, db.Where("media_id = ? AND is_dir = ?", media.ID, false).Find(&checked).Error)
+	for _, position := range checked {
+		require.Equal(t, entity.PositionHealth_POSITION_HEALTH_HEALTHY, position.HealthStatus, position.Path)
+		require.Equal(t, int64(7), position.HealthDetail.GetJobId(), position.Path)
+	}
+	require.Equal(t, before.ID, directory().ID)
+	require.Equal(t, media.WrittenBytes, applied.WrittenBytes)
+
+	// A later mtime changes what the directory derives from its copies.
+	later := modified.Add(time.Hour)
+	_, err = lib.ApplyScan(ctx, media.ID, 8, scanApplications(unchanged(later)...))
+	require.NoError(t, err)
+	require.Equal(t, later.UnixNano(), directory().FileDetail.GetMtimeNs())
 }

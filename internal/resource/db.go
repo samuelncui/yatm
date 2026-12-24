@@ -78,11 +78,13 @@ func OpenSQLite(filename string) (*gorm.DB, error) {
 	return NewDBConn("sqlite", filename)
 }
 
-// OpenWALSQLite opens a writable SQLite file in WAL mode, so a commit costs one fsync and
-// readers proceed alongside the writer. The mode persists in the file; its -wal and -shm
-// sidecars belong to it.
-func OpenWALSQLite(filename string) (*gorm.DB, error) {
-	db, err := OpenSQLite(filename)
+// OpenJobSQLite opens a Job's writable SQLite file in WAL mode, so readers proceed alongside the writer,
+// with synchronous=NORMAL, so no commit waits for the disk: SQLite flushes at its checkpoints. A power loss
+// can take back the last commits, never the file's consistency. The mode persists in the file; its -wal
+// and -shm sidecars belong to it.
+func OpenJobSQLite(filename string) (*gorm.DB, error) {
+	// The options are part of the DSN, because every connection of the pool needs them.
+	db, err := OpenSQLite(filename + "?" + sqliteJobOptions)
 	if err != nil {
 		return nil, err
 	}

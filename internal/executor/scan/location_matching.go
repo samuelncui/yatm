@@ -19,6 +19,6 @@ func (r *locationStage) matchRelocations(ctx context.Context) error {
 		return nil
 	}
 
-	store := observation.NewMatchStore(r.db.Model(&Entry{}).Where("location_id = ?", r.source.ID))
+	store := observation.NewMatchStore(r.db.Model(&Entry{}), "location_id", r.source.ID)
 	return r.exe.MatchLocationObservations(ctx, r.source, store, r.logger)
 }

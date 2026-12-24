@@ -13,6 +13,7 @@ import (
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/resource"
 	"github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/proto"
 	"gorm.io/gorm"
@@ -288,28 +289,32 @@ func (r *runner) matchRecordedCopies(ctx context.Context, mediaID int64, listed 
 			observed[row.Path] = row
 		}
 		err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			var absent []*Entry
 			for _, position := range page {
 				prior := &entity.ObservedEntry{Path: position.Path, SizeBytes: position.Size, Mode: position.FileDetail.GetMode(),
 					MtimeNs: position.FileDetail.GetMtimeNs(), Signature: position.Signature}
 				if row, ok := observed[position.Path]; ok {
 					updates := map[string]any{}
 					prior = comparedAsStored(position, prior, row, updates)
-					updates["matched_detail"] = &entity.ScanMatchedDetail{PositionId: position.ID, Prior: prior}
-					if err := tx.Model(&Entry{ID: row.ID}).Updates(updates).Error; err != nil {
-						return err
+					if len(updates) != 0 {
+						if err := tx.Model(&Entry{ID: row.ID}).Updates(updates).Error; err != nil {
+							return err
+						}
 					}
+					row.MatchedDetail = &entity.ScanMatchedDetail{PositionId: position.ID, Prior: prior}
 					continue
 				}
-				absent := &Entry{Path: position.Path, MatchedChange: entity.ScanChange_SCAN_CHANGE_REMOVED,
+				entry := &Entry{Path: position.Path, MatchedChange: entity.ScanChange_SCAN_CHANGE_REMOVED,
 					MatchedDetail: &entity.ScanMatchedDetail{PositionId: position.ID, Prior: prior}}
 				if !listed {
-					absent.MatchedChange, absent.ObservedUnread = entity.ScanChange_SCAN_CHANGE_UNSPECIFIED, true
+					entry.MatchedChange, entry.ObservedUnread = entity.ScanChange_SCAN_CHANGE_UNSPECIFIED, true
 				}
-				if err := tx.Create(absent).Error; err != nil {
-					return err
-				}
+				absent = append(absent, entry)
 			}
-			return nil
+			if err := resource.UpdateRows(tx, rows, "id", "matched_detail"); err != nil {
+				return err
+			}
+			return tx.CreateInBatches(absent, batchSize).Error
 		})
 		page = page[:0]
 		return err
@@ -494,9 +499,11 @@ func (r *runner) pairMovedCopies(ctx context.Context, mediaID int64) error {
 
 // addedCopy returns the first added entry of a signature in path order, or an entry without an ID.
 func (r *runner) addedCopy(ctx context.Context, signature []byte) (Entry, error) {
+	// The unary plus keeps SQLite on the index of the signature, which names few entries: the path index has the
+	// order but reads every entry before the first match.
 	var added Entry
 	err := r.db.WithContext(ctx).Select("id", "observed_detail").
-		Where("location_id = 0 AND matched_change = ? AND observed_signature = ?", entity.ScanChange_SCAN_CHANGE_ADDED, signature).
+		Where("+location_id = 0 AND +matched_change = ? AND observed_signature = ?", entity.ScanChange_SCAN_CHANGE_ADDED, signature).
 		Order("path").Limit(1).Find(&added).Error
 	return added, err
 }

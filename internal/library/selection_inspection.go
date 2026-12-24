@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/samuelncui/yatm/entity"
@@ -85,6 +86,21 @@ func (l *Library) InspectSelection(ctx context.Context, request *entity.Selectio
 			}
 			return nil
 		}
+		// Count the selected versions without a copy that Restore may read, one page of contents at a time.
+		var page [][]byte
+		countMissing := func() error {
+			found, err := view.contentHasCopy(ctx, page, func(db *gorm.DB) *gorm.DB {
+				return db.Where("positions.health_status IN ?", RestoreCandidateHealth(request.AllowDamagedCopies))
+			})
+			if err != nil {
+				return err
+			}
+			missing := slices.DeleteFunc(page, func(signature []byte) bool { return found[string(signature)] })
+			reply.MissingCopyCount += int64(len(missing))
+
+			page = page[:0]
+			return nil
+		}
 		addVersion := func(version *FileVersion, name string) error {
 			// Keep missing copies separate from an absent version or date-policy match.
 			if err := add(name, version.Size); err != nil {
@@ -94,25 +110,15 @@ func (l *Library) InspectSelection(ctx context.Context, request *entity.Selectio
 				reply.MissingCopyCount++
 				return nil
 			}
-
-			// A copy of the selected content that Restore may read.
-			allowed := RestoreCandidateHealth(request.AllowDamagedCopies)
-			var candidates int64
-			err := tx.Model(&Position{}).
-				Where("positions.signature = ? AND positions.is_dir = ? AND positions.health_status IN ?", version.Signature, false, allowed).
-				Count(&candidates).Error
-			if err != nil {
-				return err
+			if page = append(page, version.Signature); len(page) < batchSize {
+				return nil
 			}
-			if candidates == 0 {
-				reply.MissingCopyCount++
-			}
-			return nil
+			return countMissing()
 		}
 
 		// Resolve the same automatic policy and explicit overrides used by Restore indexing.
 		if request.Restore {
-			return view.WalkRestoreSelections(ctx, request.Selections, request.FileVersionIds, request.VersionPolicy,
+			if err := view.WalkRestoreSelections(ctx, request.Selections, request.FileVersionIds, request.VersionPolicy,
 				func(item *RestoreSelectionItem) error {
 					if item.Direct {
 						reply.ResolvedVersions = append(reply.ResolvedVersions, item.Resolution)
@@ -130,7 +136,10 @@ func (l *Library) InspectSelection(ctx context.Context, request *entity.Selectio
 						return nil
 					}
 					return addVersion(item.Version, item.Path)
-				})
+				}); err != nil {
+				return err
+			}
+			return countMissing()
 		}
 
 		// Backup estimates retain original availability independently of saved-version policy.
@@ -167,4 +176,21 @@ func (l *Library) InspectSelection(ctx context.Context, request *entity.Selectio
 		})
 	}(l.readDB().WithContext(ctx))
 	return reply, err
+}
+
+// contentHasCopy reports which contents of a bounded page have a copy that condition admits.
+func (l *Library) contentHasCopy(ctx context.Context, signatures [][]byte, condition func(*gorm.DB) *gorm.DB) (map[string]bool, error) {
+	found := make(map[string]bool, len(signatures))
+	if len(signatures) == 0 {
+		return found, nil
+	}
+	var held [][]byte
+	if err := l.readDB().WithContext(ctx).Model(ModelPosition).Scopes(condition).Distinct("positions.signature").
+		Where("positions.signature IN ? AND positions.is_dir = ?", signatures, false).Pluck("positions.signature", &held).Error; err != nil {
+		return nil, fmt.Errorf("find copies of selected content failed, %w", err)
+	}
+	for _, signature := range held {
+		found[string(signature)] = true
+	}
+	return found, nil
 }

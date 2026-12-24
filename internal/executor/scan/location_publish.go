@@ -44,7 +44,8 @@ func (r *locationStage) absent(sourceID int64) library.ObservationManifest {
 				ids = append(ids, row.MatchedDetail.GetPrior().GetFileId())
 			}
 			var matched []int64
-			if err := r.db.WithContext(ctx).Model(&Entry{}).Where("location_id = ? AND matched_file_id IN ?", sourceID, ids).
+			// The unary plus keeps SQLite on the File index instead of reading the Location for every page.
+			if err := r.db.WithContext(ctx).Model(&Entry{}).Where("+location_id = ? AND matched_file_id IN ?", sourceID, ids).
 				Pluck("matched_file_id", &matched).Error; err != nil {
 				return err
 			}

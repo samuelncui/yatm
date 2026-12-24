@@ -35,6 +35,39 @@ func versionLastArchivedSQL(alias string) string {
 	return fmt.Sprintf("(SELECT MAX(archived_at_ns) FROM file_version_archives WHERE version_id = %s.id)", alias)
 }
 
+// latestVersions reads the most recently saved version of each of the Files, by File ID, and leaves out a File
+// without one; the caller bounds the IDs to one batch.
+func latestVersions(tx *gorm.DB, fileIDs []int64) (map[int64]*FileVersion, error) {
+	versions, err := versionsLatestFirst(tx, fileIDs)
+	if err != nil {
+		return nil, err
+	}
+	latest := make(map[int64]*FileVersion, len(fileIDs))
+	for _, version := range versions {
+		if latest[version.FileID] == nil {
+			latest[version.FileID] = version
+		}
+	}
+	return latest, nil
+}
+
+// latestFirst orders the versions of a File from the most recently saved one; lastArchived is the SQL of their last
+// save time. A version that no save time is known of comes last, and of equal ones the newer row first.
+func latestFirst(lastArchived string) string { return lastArchived + " DESC NULLS LAST, id DESC" }
+
+// versionsLatestFirst reads the versions of the Files, those of one File together and the latest first.
+func versionsLatestFirst(tx *gorm.DB, fileIDs []int64) ([]*FileVersion, error) {
+	if len(fileIDs) == 0 {
+		return nil, nil
+	}
+	var versions []*FileVersion
+	if err := tx.Select(versionDatesSelect).Where("file_id IN ?", fileIDs).
+		Order("file_id, " + latestFirst("last_archived_at_ns")).Find(&versions).Error; err != nil {
+		return nil, fmt.Errorf("read saved versions of Files failed, %w", err)
+	}
+	return versions, nil
+}
+
 func (v *FileVersion) BeforeSave(*gorm.DB) error {
 	if v.FileID <= 0 || len(v.Signature) == 0 {
 		return fmt.Errorf("FileVersion requires a File and nonempty content signature")
@@ -112,11 +145,15 @@ func (l *Library) GetFileVersion(ctx context.Context, id int64) (*FileVersion, e
 
 // LatestFileVersion selects saved content by its most recent successful archive, not row creation order.
 func (l *Library) LatestFileVersion(ctx context.Context, fileID int64) (*FileVersion, error) {
-	var version FileVersion
-	if err := l.readDB().WithContext(ctx).Select(versionDatesSelect).Where("file_id = ?", fileID).Order(versionLastArchivedSQL("file_versions") + " DESC NULLS LAST, id DESC").First(&version).Error; err != nil {
-		return nil, fmt.Errorf("File %d has no saved version: %w", fileID, err)
+	versions, err := latestVersions(l.readDB().WithContext(ctx), []int64{fileID})
+	if err != nil {
+		return nil, err
 	}
-	return &version, nil
+	version := versions[fileID]
+	if version == nil {
+		return nil, fmt.Errorf("File %d has no saved version: %w", fileID, gorm.ErrRecordNotFound)
+	}
+	return version, nil
 }
 
 func (l *Library) ListFileVersions(ctx context.Context, fileID, after int64, limit int) ([]*FileVersion, bool, error) {

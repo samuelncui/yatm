@@ -133,7 +133,7 @@ func logicalNode(file *File, display string) treeops.Node {
 }
 
 func (s *fileTree) WalkChildren(ctx context.Context, parent treeops.Node, visit func(treeops.Node) error) error {
-	// Logical traversal retains stable File-ID pages without materializing a complete directory.
+	// Logical traversal visits stable File-ID pages and keeps only the IDs of the directory.
 	if !parent.Exists || !parent.Directory {
 		return fmt.Errorf("source is not a directory")
 	}
@@ -141,16 +141,26 @@ func (s *fileTree) WalkChildren(ctx context.Context, parent treeops.Node, visit 
 	if err != nil {
 		return err
 	}
-	var after int64
-	for {
+	// The children are listed once: the parent index holds them in name order, so a query paging by ID would
+	// sort every remaining child again for each page.
+	db := s.db.WithContext(ctx)
+	var ids []int64
+	if err := db.Model(&fileRow{}).Where("parent_id = ?", parentID).Order("id").Pluck("id", &ids).Error; err != nil {
+		return err
+	}
+	for page := range slices.Chunk(ids, treeops.PageSize) {
 		var rows []*fileRow
-		if err := s.db.WithContext(ctx).Where("parent_id = ? AND id > ?", parentID, after).
-			Order("id").Limit(treeops.PageSize).Find(&rows).Error; err != nil {
+		if err := db.Where("id IN ?", page).Order("id").Find(&rows).Error; err != nil {
 			return err
 		}
 		for _, row := range rows {
 			if err := ctx.Err(); err != nil {
 				return err
+			}
+
+			// An entry that left the directory since the listing is no longer its child.
+			if row.ParentID != parentID {
+				continue
 			}
 			child := logicalNode(row.file(), displayChild(parent.Path, row.Name))
 			if parent.FileID == TrashFileID || parent.Deletion == treeops.Purge {
@@ -160,11 +170,8 @@ func (s *fileTree) WalkChildren(ctx context.Context, parent treeops.Node, visit 
 				return err
 			}
 		}
-		if len(rows) < treeops.PageSize {
-			return nil
-		}
-		after = rows[len(rows)-1].ID
 	}
+	return nil
 }
 
 func displayChild(parent, name string) string {

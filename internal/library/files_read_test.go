@@ -1,13 +1,16 @@
 package library
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/resource/resourcetest"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm/logger"
 )
@@ -65,10 +68,21 @@ func TestFileReadProjectionCosts(t *testing.T) {
 
 	// Duplicate candidates use the same persisted row shape without loading presentation facts.
 	trace.queries = nil
+	plans := resourcetest.RecordPlans(t, db)
 	duplicates, _, err := lib.ListContentDuplicates(ctx, []byte("duplicates"), 0, 60)
 	require.NoError(t, err)
 	require.Len(t, duplicates, 60)
 	require.Len(t, trace.queries, 1)
+	// The content names the Files; reading every File to ask for its content takes a second for a million.
+	// Plans are recorded on SQLite alone.
+	if db.Dialector.Name() != "sqlite" {
+		return
+	}
+	plan := strings.Join(plans(), "\n")
+	require.Contains(t, plan, "idx_file_locations_signature (signature=?)")
+	require.Contains(t, plan, "idx_file_versions_signature (signature=?)")
+	require.Contains(t, plan, "SEARCH files USING INTEGER PRIMARY KEY (rowid=?)")
+	require.NotContains(t, plan, "SCAN files")
 }
 
 func TestFilePresentationIsLoadedExplicitly(t *testing.T) {
@@ -154,4 +168,54 @@ func TestFileReadRecursiveCursorAndNavigation(t *testing.T) {
 	queries := strings.Join(trace.queries, "\n")
 	require.NotContains(t, queries, "file_locations")
 	require.NotContains(t, queries, "file_versions")
+}
+
+func TestRecursiveRootListingHoldsEveryFile(t *testing.T) {
+	// A tree with nested directories, Trash and saved and unsaved Files at several depths.
+	ctx := context.Background()
+	db, lib := newTestLibrary(t)
+	require.NoError(t, db.Create(&fileRow{ID: TrashFileID, Name: TrashName, Kind: entity.FileKind_FILE_KIND_DIRECTORY}).Error)
+	photos := &File{Name: "photos", Kind: entity.FileKind_FILE_KIND_DIRECTORY}
+	createFileRows(t, db, photos)
+	year := &File{Name: "year", ParentID: photos.ID, Kind: entity.FileKind_FILE_KIND_DIRECTORY}
+	createFileRows(t, db, year)
+	saved := &File{Name: "report-saved", ParentID: year.ID}
+	createFileRows(t, db, saved, &File{Name: "report-plain", ParentID: photos.ID}, &File{Name: "report-root"},
+		&File{Name: "report-trashed", ParentID: TrashFileID})
+	require.NoError(t, db.Create(&FileVersion{FileID: saved.ID, Signature: []byte("content")}).Error)
+
+	// The root holds what its own entries hold with everything below each directory among them.
+	for _, scope := range []entity.FileScope{entity.FileScope_FILE_SCOPE_ALL, entity.FileScope_FILE_SCOPE_SAVED} {
+		for _, query := range []string{"", "report", "absent"} {
+			page, err := lib.ListAllFileRows(ctx, 0, scope, false, query)
+			require.NoError(t, err)
+			expected := page.Files
+			entries, err := lib.ListAllFileRows(ctx, 0, scope, false, "")
+			require.NoError(t, err)
+			for _, entry := range entries.Files {
+				below, err := lib.ListAllFileRows(ctx, entry.ID, scope, true, query)
+				require.NoError(t, err)
+				expected = append(expected, below.Files...)
+			}
+			slices.SortFunc(expected, func(a, b *File) int {
+				return cmp.Or(strings.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
+			})
+
+			all, err := lib.ListAllFileRows(ctx, 0, scope, true, query)
+			require.NoError(t, err)
+			require.Equal(t, expected, all.Files, "scope=%s query=%q", scope, query)
+
+			// Pages of one row each yield the same listing.
+			paged := make([]*File, 0, len(expected))
+			for cursor := ""; ; {
+				page, err := lib.ListFileRows(ctx, 0, scope, true, query, cursor, 1)
+				require.NoError(t, err)
+				paged = append(paged, page.Files...)
+				if cursor = page.NextCursor; cursor == "" {
+					break
+				}
+			}
+			require.Equal(t, expected, paged, "scope=%s query=%q", scope, query)
+		}
+	}
 }

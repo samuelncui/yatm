@@ -138,9 +138,9 @@ func (a *jobRestoreRunner) queryFiles(ctx context.Context, param *entity.ListRes
 	query := filtered()
 	if hasCursor {
 		if page.Descending() {
-			query = query.Where("media_id < ? OR (media_id = ? AND id < ?)", mediaID, mediaID, itemID)
+			query = query.Where("(media_id, id) < (?, ?)", mediaID, itemID)
 		} else {
-			query = query.Where("media_id > ? OR (media_id = ? AND id > ?)", mediaID, mediaID, itemID)
+			query = query.Where("(media_id, id) > (?, ?)", mediaID, itemID)
 		}
 	}
 	var copies []*Copy

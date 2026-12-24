@@ -193,7 +193,7 @@ func TestLibraryNanosecondArchiveCutoffAndMerge(t *testing.T) {
 	for _, test := range []struct{ cutoff, wantID, wantTime int64 }{
 		{base + 1, a.ID, base + 1}, {base + 2, b.ID, base + 2}, {base + 3, a.ID, base + 3},
 	} {
-		result, err := lib.ResolveRestoreVersion(context.Background(), file.ID, &entity.RestoreVersionPolicy{BeforeAtNs: &test.cutoff})
+		result, err := resolveRestoreVersion(context.Background(), lib, file.ID, &entity.RestoreVersionPolicy{BeforeAtNs: &test.cutoff})
 		require.NoError(t, err)
 		require.Equal(t, test.wantID, result.Version.Id)
 		require.Equal(t, test.wantTime, result.GetArchivedAtNs())
@@ -209,7 +209,7 @@ func TestLibraryNanosecondArchiveCutoffAndMerge(t *testing.T) {
 	for _, cutoff := range []int64{math.MinInt64, -1, 0} {
 		policy := &entity.RestoreVersionPolicy{BeforeAtNs: &cutoff}
 		require.NoError(t, ValidateRestoreVersionSelection(policy, true))
-		result, err := lib.ResolveRestoreVersion(context.Background(), other.ID, policy)
+		result, err := resolveRestoreVersion(context.Background(), lib, other.ID, policy)
 		require.NoError(t, err)
 		require.Equal(t, min(cutoff, -1), result.GetArchivedAtNs())
 		var selected []*RestoreSelectionItem
@@ -240,7 +240,7 @@ func TestLibraryNanosecondArchiveEndpoints(t *testing.T) {
 				version.LastArchivedAtNS = &stamp
 			}
 			require.NoError(t, db.Create(version).Error)
-			result, err := lib.ResolveRestoreVersion(context.Background(), file.ID, &entity.RestoreVersionPolicy{BeforeAtNs: &cutoff})
+			result, err := resolveRestoreVersion(context.Background(), lib, file.ID, &entity.RestoreVersionPolicy{BeforeAtNs: &cutoff})
 			require.NoError(t, err)
 			require.Equal(t, entity.RestoreVersionMatch_RESTORE_VERSION_MATCH_MATCHED, result.Match)
 			require.NotNil(t, result.Version)

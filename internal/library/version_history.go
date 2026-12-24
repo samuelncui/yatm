@@ -3,7 +3,6 @@ package library
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 
 	"github.com/samuelncui/yatm/entity"
@@ -38,34 +37,42 @@ func recordVersionArchives(tx *gorm.DB, versionID int64, dates ...*int64) error 
 	return nil
 }
 
-// ResolveRestoreVersion resolves saved content without replacing a missing temporal match with newer content.
-func (l *Library) ResolveRestoreVersion(
-	ctx context.Context,
-	fileID int64,
-	policy *entity.RestoreVersionPolicy,
-) (*entity.RestoreVersionResolution, error) {
-	// Keep ordinary latest selection unchanged, including versions with unknown dates.
-	if fileID <= 0 {
-		return nil, fmt.Errorf("invalid Restore File ID %d", fileID)
-	}
-	latest, err := l.LatestFileVersion(ctx, fileID)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return &entity.RestoreVersionResolution{FileId: fileID, Match: entity.RestoreVersionMatch_RESTORE_VERSION_MATCH_NO_SAVED_VERSION}, nil
-	}
+// ResolveRestoreVersions resolves the saved content of each of a bounded page of Files, by File ID.
+func (l *Library) ResolveRestoreVersions(
+	ctx context.Context, fileIDs []int64, policy *entity.RestoreVersionPolicy,
+) (map[int64]*entity.RestoreVersionResolution, error) {
+	latest, err := latestVersions(l.readDB().WithContext(ctx), fileIDs)
 	if err != nil {
 		return nil, err
 	}
-	if policy == nil || policy.BeforeAtNs == nil {
-		return &entity.RestoreVersionResolution{FileId: fileID, Version: latest.ToEntity(), ArchivedAtNs: latest.LastArchivedAtNS,
-			Match: entity.RestoreVersionMatch_RESTORE_VERSION_MATCH_MATCHED}, nil
+	resolutions := make(map[int64]*entity.RestoreVersionResolution, len(fileIDs))
+	for _, fileID := range fileIDs {
+		version := latest[fileID]
+		switch {
+		case version == nil:
+			resolutions[fileID] = &entity.RestoreVersionResolution{FileId: fileID, Match: entity.RestoreVersionMatch_RESTORE_VERSION_MATCH_NO_SAVED_VERSION}
+		case policy == nil || policy.BeforeAtNs == nil:
+			// Ordinary latest selection includes versions with unknown dates.
+			resolutions[fileID] = &entity.RestoreVersionResolution{FileId: fileID, Version: version.ToEntity(), ArchivedAtNs: version.LastArchivedAtNS,
+				Match: entity.RestoreVersionMatch_RESTORE_VERSION_MATCH_MATCHED}
+		default:
+			if resolutions[fileID], err = l.resolveRestoreCutoff(ctx, fileID, *policy.BeforeAtNs); err != nil {
+				return nil, err
+			}
+		}
 	}
+	return resolutions, nil
+}
 
+// resolveRestoreCutoff resolves the content a File with saved versions had last been saved with at a cutoff,
+// without replacing a missing match with newer content.
+func (l *Library) resolveRestoreCutoff(ctx context.Context, fileID, cutoff int64) (*entity.RestoreVersionResolution, error) {
 	// Read only the newest eligible observation; the version relation scopes the indexed history.
 	db := l.readDB().WithContext(ctx)
 	var observed FileVersionArchive
 	if err := db.Model(&FileVersionArchive{}).Select("file_version_archives.*").
 		Joins("JOIN file_versions ON file_versions.id = file_version_archives.version_id").
-		Where("file_versions.file_id = ? AND file_version_archives.archived_at_ns <= ?", fileID, policy.GetBeforeAtNs()).
+		Where("file_versions.file_id = ? AND file_version_archives.archived_at_ns <= ?", fileID, cutoff).
 		Order("file_version_archives.archived_at_ns DESC, file_version_archives.version_id DESC").Limit(1).Find(&observed).Error; err != nil {
 		return nil, fmt.Errorf("resolve archive history failed, file_id=%d, %w", fileID, err)
 	}
@@ -98,7 +105,7 @@ func (l *Library) exportVersionArchives(ctx context.Context, encoder *json.Encod
 	for {
 		var rows []*FileVersionArchive
 		if err := l.db.WithContext(ctx).
-			Where("version_id > ? OR (version_id = ? AND archived_at_ns > ?)", versionID, versionID, archivedAt).
+			Where("(version_id, archived_at_ns) > (?, ?)", versionID, archivedAt).
 			Order("version_id, archived_at_ns").Limit(batchSize).Find(&rows).Error; err != nil {
 			return fmt.Errorf("export archive observations failed, %w", err)
 		}

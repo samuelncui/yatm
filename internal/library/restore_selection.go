@@ -81,22 +81,49 @@ func (l *Library) WalkRestoreSelections(ctx context.Context, selections []*entit
 		}
 	}
 
-	// Explicit versions replace the automatic policy for their File, not merely the same version ID.
-	return l.WalkFileSelections(ctx, selections, func(file *File, target string) error {
-		if _, found := overridden[file.ID]; found {
-			return nil
+	// Resolve one page of Files at a time.
+	type selectedFile struct {
+		file   *File
+		target string
+	}
+	page := make([]selectedFile, 0, batchSize)
+	flush := func() error {
+		ids := make([]int64, 0, len(page))
+		for _, selected := range page {
+			ids = append(ids, selected.file.ID)
 		}
-		resolution, err := l.ResolveRestoreVersion(ctx, file.ID, policy)
+		resolutions, err := l.ResolveRestoreVersions(ctx, ids, policy)
 		if err != nil {
 			return err
 		}
-		_, isDirect := direct[file.ID]
-		item := &RestoreSelectionItem{File: file, Resolution: resolution, Path: target, Direct: isDirect}
-		if version := resolution.Version; version != nil {
-			item.Version = &FileVersion{ID: version.Id, FileID: version.FileId, Signature: version.Signature,
-				Size: version.SizeBytes, Mode: version.Mode, MtimeNS: version.MtimeNs,
-				FirstArchivedAtNS: version.FirstArchivedAtNs, LastArchivedAtNS: version.LastArchivedAtNs}
+		for _, selected := range page {
+			resolution := resolutions[selected.file.ID]
+			_, isDirect := direct[selected.file.ID]
+			item := &RestoreSelectionItem{File: selected.file, Resolution: resolution, Path: selected.target, Direct: isDirect}
+			if version := resolution.Version; version != nil {
+				item.Version = &FileVersion{ID: version.Id, FileID: version.FileId, Signature: version.Signature,
+					Size: version.SizeBytes, Mode: version.Mode, MtimeNS: version.MtimeNs,
+					FirstArchivedAtNS: version.FirstArchivedAtNs, LastArchivedAtNS: version.LastArchivedAtNs}
+			}
+			if err := yield(item); err != nil {
+				return err
+			}
 		}
-		return yield(item)
-	})
+		page = page[:0]
+		return nil
+	}
+
+	// Explicit versions replace the automatic policy for their File, not merely the same version ID.
+	if err := l.WalkFileSelections(ctx, selections, func(file *File, target string) error {
+		if _, found := overridden[file.ID]; found {
+			return nil
+		}
+		if page = append(page, selectedFile{file, target}); len(page) < batchSize {
+			return nil
+		}
+		return flush()
+	}); err != nil || len(page) == 0 {
+		return err
+	}
+	return flush()
 }

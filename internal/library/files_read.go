@@ -116,20 +116,23 @@ func (l *Library) listFileQuery(ctx context.Context, parent int64, scope entity.
 		}
 	}
 
-	// Recursive membership stays in the database; only the requested rows are materialized.
+	// Recursive membership stays in the database; only the requested rows are materialized. Every File is
+	// under the root, so a recursive listing from there names no members: the clause would list them all
+	// for every page.
 	db := filterFileScope(l.readDB().WithContext(ctx).Model(ModelFile), scope)
-	if recursive {
+	switch {
+	case !recursive:
+		db = db.Where("parent_id = ?", parent)
+	case parent != 0:
 		db = db.Where(`files.id IN (WITH RECURSIVE descendants(id) AS (
 			SELECT id FROM files WHERE parent_id = ? UNION SELECT files.id FROM files JOIN descendants ON files.parent_id = descendants.id
 		) SELECT id FROM descendants)`, parent)
-	} else {
-		db = db.Where("parent_id = ?", parent)
 	}
 	if expression != nil {
 		db = db.Where(expression)
 	}
 	if present {
-		db = db.Where("name > ? OR (name = ? AND id > ?)", after, after, afterID)
+		db = db.Where("(name, id) > (?, ?)", after, afterID)
 	}
 
 	// Filter the complete predicate before the look-ahead row determines continuation.

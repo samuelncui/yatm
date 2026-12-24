@@ -383,16 +383,18 @@ func (s *contentStream) nextRow(ctx context.Context) (*Entry, error) {
 
 // loadPage preserves the SQL baseline; callers freeze its high-water before any permutation.
 func (s *contentStream) loadPage(ctx context.Context, limit int) ([]*Entry, error) {
-	query := s.runner.scopeQuery(ctx, s.scope).Where("observed_unread = ? AND published = ?", true, false)
+	query := s.runner.scopeQuery(ctx, s.scope).Where("published = ?", false)
 	order := "id"
 	if s.source.byStorage {
-		order = "observed_order, path, id"
+		// The unary plus and the lower bound make SQLite read a page through the index of the storage
+		// order; the index of unread entries would sort all of them again for every page.
+		query, order = query.Where("+observed_unread = ?", true), "observed_order, path, id"
 		if s.cursor > 0 {
-			query = query.Where("observed_order > ? OR (observed_order = ? AND path > ?) OR (observed_order = ? AND path = ? AND id > ?)",
-				s.cursorOrder, s.cursorOrder, s.cursorPath, s.cursorOrder, s.cursorPath, s.cursor)
+			query = query.Where("observed_order >= ? AND (observed_order > ? OR path > ? OR (path = ? AND id > ?))",
+				s.cursorOrder, s.cursorOrder, s.cursorPath, s.cursorPath, s.cursor)
 		}
 	} else {
-		query = query.Where("id > ?", s.cursor)
+		query = query.Where("observed_unread = ? AND id > ?", true, s.cursor)
 	}
 	var page []*Entry
 	if err := query.Order(order).Limit(limit).Find(&page).Error; err != nil {

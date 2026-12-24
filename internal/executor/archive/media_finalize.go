@@ -58,22 +58,24 @@ func (a *jobArchiveRunner) reconcileWriteResult(ctx context.Context, result *med
 }
 
 func finalizeStagedPaths(tx *gorm.DB, result *mediapkg.WriteResult) (int64, error) {
-	// Every result reconciles storage; staged Media paths are final.
-	var cursor, missing int64
+	// Every result reconciles storage; staged Media paths are final. Page by target path, the order that
+	// the status index has.
+	var cursor string
+	var missing int64
 	for {
 		// Reuse the existing bounded path-update pass instead of a second inventory or per-file lookup.
 		var items []*Item
 		if err := tx.Select("id", "target_path", "media_path", "result").Where(
-			"status = ? AND id > ?", entity.CopyStatus_COPY_STATUS_STAGED, cursor,
-		).Order("id").Limit(batchSize).Find(&items).Error; err != nil {
-			return 0, fmt.Errorf("query staged Archive paths failed, cursor=%d, %w", cursor, err)
+			"status = ? AND target_path > ?", entity.CopyStatus_COPY_STATUS_STAGED, cursor,
+		).Order("target_path").Limit(batchSize).Find(&items).Error; err != nil {
+			return 0, fmt.Errorf("query staged Archive paths failed, cursor=%q, %w", cursor, err)
 		}
 		if len(items) == 0 {
 			return missing, nil
 		}
 		for _, item := range items {
 			// Native nil positioning awaits Inventory; tar's private validator rejects missing evidence.
-			cursor = item.ID
+			cursor = item.TargetPath
 			finalized, err := result.FinalizeStorage(storagePosition(item.Result.Storage), item.Result.StoredSizeBytes)
 			if err != nil {
 				return 0, errors.Join(errInvalidFinalInventory, err)

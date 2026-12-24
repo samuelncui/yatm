@@ -212,7 +212,7 @@ func mergeSourceVersions(tx *gorm.DB, sourceIDs []int64, targetID int64) error {
 	for {
 		var versions []FileVersion
 		if err := tx.Select("id", "file_id", "signature").
-			Where("file_id IN ? AND (file_id > ? OR (file_id = ? AND id > ?))", sourceIDs, afterFile, afterFile, afterID).
+			Where("file_id IN ? AND (file_id, id) > (?, ?)", sourceIDs, afterFile, afterID).
 			Order("file_id, id").Limit(batchSize).Find(&versions).Error; err != nil {
 			return err
 		}
@@ -269,8 +269,7 @@ func mergeVersionArchives(tx *gorm.DB, merged map[int64]int64) error {
 	var afterVersion, afterTime int64
 	for {
 		var observations []FileVersionArchive
-		if err := tx.Where("version_id IN ? AND (version_id > ? OR (version_id = ? AND archived_at_ns > ?))",
-			sources, afterVersion, afterVersion, afterTime).
+		if err := tx.Where("version_id IN ? AND (version_id, archived_at_ns) > (?, ?)", sources, afterVersion, afterTime).
 			Order("version_id, archived_at_ns").Limit(batchSize).Find(&observations).Error; err != nil {
 			return err
 		}

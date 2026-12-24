@@ -45,10 +45,10 @@ func (l *Library) ListContentDuplicates(ctx context.Context, signature []byte, a
 		return nil, false, fmt.Errorf("%w of duplicate content", ErrInvalidPage)
 	}
 	db := l.readDB().WithContext(ctx)
-	originals := db.Model(&FileLocation{}).Select("1").Where("file_locations.file_id = files.id AND signature = ?", signature)
-	versions := db.Model(&FileVersion{}).Select("1").Where("file_versions.file_id = files.id AND signature = ?", signature)
+	originals := db.Model(&FileLocation{}).Select("file_id").Where("signature = ?", signature)
+	versions := db.Model(&FileVersion{}).Select("file_id").Where("signature = ?", signature)
 	var rows []*fileRow
-	if err := db.Where("id > ? AND (EXISTS (?) OR EXISTS (?))", after, originals, versions).Order("id").Limit(limit + 1).Find(&rows).Error; err != nil {
+	if err := db.Where("id > ? AND id IN (? UNION ?)", after, originals, versions).Order("id").Limit(limit + 1).Find(&rows).Error; err != nil {
 		return nil, false, err
 	}
 	files := fileViews(rows)

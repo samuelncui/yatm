@@ -46,9 +46,7 @@ func (r *runner) comparePages(ctx context.Context, scope *Scope, where string, d
 	}()
 	var after int64
 	for {
-		// The unary plus keeps SQLite from paging through the (location_id, path) index, which
-		// would read and sort the whole scope again for every page; the ID range reads one page.
-		query := r.db.WithContext(ctx).Where("+location_id = ? AND id > ? AND matched_change != ?", scope.LocationID, after, entity.ScanChange_SCAN_CHANGE_REMOVED)
+		query := r.scopeQuery(ctx, scope).Where("id > ? AND matched_change != ?", after, entity.ScanChange_SCAN_CHANGE_REMOVED)
 		if where != "" {
 			query = query.Where(where)
 		}

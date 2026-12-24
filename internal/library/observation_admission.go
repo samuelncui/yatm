@@ -44,8 +44,10 @@ func (l *Library) SignatureCandidates(ctx context.Context, locationID int64, sig
 	if len(signatures) > 1000 || limit <= 0 || limit > 1000 {
 		return nil, fmt.Errorf("invalid signature candidate bounds")
 	}
+	// The unary plus keeps SQLite on the signature index: through a Location index it would read every
+	// original of the Location for each page of signatures.
 	var rows []*FileLocation
-	err := l.readDB().WithContext(ctx).Where("location_id = ? AND file_id > ? AND signature IN ?",
+	err := l.readDB().WithContext(ctx).Where("+location_id = ? AND file_id > ? AND signature IN ?",
 		locationID, after, signatures).Order("file_id").Limit(limit).Find(&rows).Error
 	return rows, err
 }

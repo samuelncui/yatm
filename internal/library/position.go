@@ -302,16 +302,17 @@ func rebuildMediaPositionIndex(ctx context.Context, tx *gorm.DB, mediaID int64) 
 		if len(positions) == 0 {
 			return nil
 		}
-		result := tx.Clauses(clause.OnConflict{
-			Columns: []clause.Column{{Name: "id"}}, UpdateAll: true,
-		}).CreateInBatches(positions, batchSize)
-		if result.Error != nil {
-			return fmt.Errorf("write Position index failed, media_id=%d, %w", mediaID, result.Error)
+		if err := tx.CreateInBatches(positions, batchSize).Error; err != nil {
+			return fmt.Errorf("write Position index failed, media_id=%d, %w", mediaID, err)
 		}
 		positions = positions[:0]
 		return nil
 	}
 	yield := func(position *Position) error {
+		// A file's row already holds the parent path its own path gives, so only the directories are written.
+		if !position.IsDir {
+			return nil
+		}
 		positions = append(positions, position)
 		if len(positions) == batchSize {
 			return flush()
@@ -319,29 +320,15 @@ func rebuildMediaPositionIndex(ctx context.Context, tx *gorm.DB, mediaID int64) 
 		return nil
 	}
 
-	var cursorPath string
-	var cursorID int64
+	// The tree is built in path order, which is listed once, so that no page by path depends on the
+	// database reading that order from an index.
 	source := func(_ context.Context, emit func(*Position) error) error {
-		for {
-			var files []*Position
-			result := tx.Where(
-				"media_id = ? AND is_dir = ? AND (path > ? OR (path = ? AND id > ?))",
-				mediaID, false, cursorPath, cursorPath, cursorID,
-			).Order("path ASC, id ASC").Limit(batchSize).Find(&files)
-			if result.Error != nil {
-				return fmt.Errorf("read physical Positions failed, media_id=%d, %w", mediaID, result.Error)
-			}
-			if len(files) == 0 {
-				return nil
-			}
-			for _, file := range files {
-				if err := emit(file); err != nil {
-					return err
-				}
-				cursorPath = file.Path
-				cursorID = file.ID
-			}
+		var ids []int64
+		if err := tx.Model(ModelPosition).Where("media_id = ? AND is_dir = ?", mediaID, false).
+			Order("path").Pluck("id", &ids).Error; err != nil {
+			return fmt.Errorf("list physical Positions failed, media_id=%d, %w", mediaID, err)
 		}
+		return readListedPositions(tx, ids, emit)
 	}
 	if err := BuildPositionTree(ctx, source, yield); err != nil {
 		return err

@@ -293,6 +293,27 @@ func (r *runner) walkInventory(
 ) (skipped []SkippedEntry, _ error) {
 	var failures mediapkg.ReadFailures
 	var stoppedAtSkipped bool
+
+	// Rows are recorded together, since each commit takes its time, but no less than once a second, so that
+	// the progress moves on through large files. Whatever ends the listing, the rows it has are recorded.
+	var rows []*Entry
+	flushed := time.Now()
+	flush := func() error {
+		if len(rows) == 0 {
+			return nil
+		}
+		if err := r.db.WithContext(context.WithoutCancel(ctx)).CreateInBatches(rows, batchSize).Error; err != nil {
+			return err
+		}
+		counts := executor.Counts{Files: int64(len(rows))}
+		for _, row := range rows {
+			counts.Bytes += row.ObservedSize
+		}
+		r.advanceCounts(counts)
+		r.advanceResults(addedResults(rows))
+		rows, flushed = nil, time.Now()
+		return nil
+	}
 	err := session.WalkInventory(ctx, func(file *mediapkg.InventoryEntry) error {
 		// An entry the listing could not read is skipped, and the entry that stops the listing is
 		// skipped too, so the result knows where the listing ended.
@@ -324,15 +345,17 @@ func (r *runner) walkInventory(
 				return err
 			}
 		}
-		if err := r.db.WithContext(ctx).Create(row).Error; err != nil {
-			return err
+		if rows = append(rows, row); len(rows) == batchSize || time.Since(flushed) >= time.Second {
+			if err := flush(); err != nil {
+				return err
+			}
 		}
-		r.advanceCounts(executor.Counts{Files: 1, Bytes: row.ObservedSize})
-		r.advanceResults(addedResults([]*Entry{row}))
 
 		// The file that reaches the limit keeps its own finding; the limit then stops the listing.
 		return failures.Next(err)
 	})
+	err = errors.Join(err, flush())
+
 	// A stop that left no skipped row of its own, at a file that has its row or inside the Backend's
 	// walker, is carried by the listing root, so every stop makes the result incomplete.
 	if err != nil && !stoppedAtSkipped {
@@ -459,8 +482,10 @@ func recordHash(entry *Entry, hash []byte) {
 	entry.ObservedSignature, _ = entity.NewFileSignature(hash, entry.ObservedSize)
 }
 
+// scopeQuery selects the entries of a scope. The unary plus keeps SQLite from paging through the
+// (location_id, path) index, which would read and sort the whole scope again for every page in ID order.
 func (r *runner) scopeQuery(ctx context.Context, scope *Scope) *gorm.DB {
-	return r.db.WithContext(ctx).Where("location_id = ?", scope.LocationID)
+	return r.db.WithContext(ctx).Where("+location_id = ?", scope.LocationID)
 }
 
 func (r *runner) eachEntry(ctx context.Context, scope *Scope, use func(*Entry) error) error {

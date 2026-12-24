@@ -180,7 +180,7 @@ func reportKeepPlan(ctx context.Context, stage *gorm.DB, summary *entity.FileOpe
 // keepPage reads staged copies in (Location, File) keyset order.
 func keepPage(stage *gorm.DB, afterLocation, afterFile int64) ([]keepMember, error) {
 	var rows []keepMember
-	err := stage.Where("location_id > ? OR (location_id = ? AND file_id > ?)", afterLocation, afterLocation, afterFile).
+	err := stage.Where("(location_id, file_id) > (?, ?)", afterLocation, afterFile).
 		Order("location_id, file_id").Limit(256).Find(&rows).Error
 	return rows, err
 }

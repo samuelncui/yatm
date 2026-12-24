@@ -332,18 +332,19 @@ func (a *jobArchiveRunner) settleSkipped(ctx context.Context, mediaID int64, ski
 // recordArchivedContent keeps each submitted item's content facts as the copy read them, the same
 // facts Library publication recorded, because the copy result itself is dropped at submission.
 func recordArchivedContent(tx *gorm.DB) error {
-	var cursor int64
+	// Page by target path, the order that the status index has.
+	var cursor string
 	for {
 		var items []*Item
-		if err := tx.Where("status = ? AND id > ?", entity.CopyStatus_COPY_STATUS_STAGED, cursor).
-			Order("id").Limit(batchSize).Find(&items).Error; err != nil {
+		if err := tx.Where("status = ? AND target_path > ?", entity.CopyStatus_COPY_STATUS_STAGED, cursor).
+			Order("target_path").Limit(batchSize).Find(&items).Error; err != nil {
 			return fmt.Errorf("query staged Archive items failed, %w", err)
 		}
 		if len(items) == 0 {
 			return nil
 		}
 		for _, item := range items {
-			cursor = item.ID
+			cursor = item.TargetPath
 			result := item.Result
 			if item.Data == nil || result == nil {
 				return fmt.Errorf("staged Archive item is incomplete, id=%d", item.ID)

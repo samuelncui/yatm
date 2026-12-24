@@ -9,6 +9,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestOriginalPublicationRetainsExistingCoverageAsOwnVersion(t *testing.T) {
@@ -264,4 +265,62 @@ func TestCoveredVersionReadsAllCopyPages(t *testing.T) {
 	original, err := readOriginal(ctx, lib, observation.FileID)
 	require.NoError(t, err)
 	require.Empty(t, contentHash(original.Signature))
+}
+
+func TestCoveredVersionsTakeDatesOfTheSameContentOnly(t *testing.T) {
+	// Two Files saved this signature, one of them with another size, which contradicts the original.
+	ctx := context.Background()
+	db, lib := newTestLibrary(t)
+	location := locationTestSource(t, lib)
+	observation := observedTestEntry("original", "content")
+	for index, saved := range []struct{ size, first, last int64 }{{observation.Size, 300, 400}, {observation.Size + 1, 100, 900}} {
+		file := &File{Name: fmt.Sprintf("saved-%d", index)}
+		require.NoError(t, lib.SaveFile(ctx, file))
+		require.NoError(t, db.Create(&FileVersion{FileID: file.ID, Signature: observation.Signature, Size: saved.size,
+			FirstArchivedAtNS: &saved.first, LastArchivedAtNS: &saved.last}).Error)
+	}
+	require.NoError(t, db.Create(&Position{MediaID: 1, Path: "copy", Signature: observation.Signature, Size: observation.Size}).Error)
+
+	_, err := lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(observation), nil, nil)
+	require.NoError(t, err)
+	versions, _, err := lib.ListFileVersions(ctx, observation.FileID, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, versions, 1)
+	require.EqualValues(t, 300, *versions[0].FirstArchivedAtNS)
+	require.EqualValues(t, 400, *versions[0].LastArchivedAtNS)
+}
+
+func TestCoveredVersionsNeedNoStatementPerFile(t *testing.T) {
+	// A Media can cover every original of a Library, and each statement is a round trip on PostgreSQL.
+	ctx := context.Background()
+	db, lib := newTestLibrary(t)
+	location := locationTestSource(t, lib)
+	rows := make([]*ObservedEntry, batchSize)
+	for index := range rows {
+		rows[index] = observedTestEntry(fmt.Sprintf("%04d", index), fmt.Sprintf("content %d", index))
+	}
+	_, err := lib.PublishAnalyzed(ctx, location.ID, observedTestManifest(rows...), nil, nil)
+	require.NoError(t, err)
+	copies := make([]*Position, len(rows))
+	for index, row := range rows {
+		copies[index] = &Position{MediaID: 1, Path: row.Path, Signature: row.Signature, Size: row.Size}
+	}
+	require.NoError(t, db.CreateInBatches(copies, 100).Error)
+
+	statements := 0
+	count := func(tx *gorm.DB) {
+		// GORM builds a subquery through the same callbacks.
+		if !tx.DryRun {
+			statements++
+		}
+	}
+	require.NoError(t, db.Callback().Create().After("gorm:create").Register("test:count", count))
+	require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:count", count))
+	require.NoError(t, db.Callback().Row().After("gorm:row").Register("test:count", count))
+	require.NoError(t, db.Callback().Raw().After("gorm:raw").Register("test:count", count))
+	require.NoError(t, db.Transaction(func(tx *gorm.DB) error { return reconcileCoveredVersions(tx, tx) }))
+	require.Equal(t, 3, statements, "the versions of a batch, and its first and last dates")
+	var versions int64
+	require.NoError(t, db.Model(&FileVersion{}).Count(&versions).Error)
+	require.EqualValues(t, len(rows), versions)
 }

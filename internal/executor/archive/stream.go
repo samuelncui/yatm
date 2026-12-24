@@ -11,6 +11,7 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/resource"
 	"github.com/samuelncui/yatm/internal/transfer"
 	"gorm.io/gorm"
 )
@@ -466,21 +467,14 @@ func (r *reporter) recordError(err error) {
 // performs a bounded number of database writes instead of one per item. An item with no
 // durable result keeps its PENDING row and reports its own error through the runner.
 func (a *jobArchiveRunner) flushOutcomes(ctx context.Context, batch []itemOutcome) error {
-	staged := 0
-	err := a.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		for _, outcome := range batch {
-			if err := tx.Model(&Item{}).Where("id = ?", outcome.id).
-				Updates(map[string]any{
-					"status": entity.CopyStatus_COPY_STATUS_STAGED, "media_path": outcome.mediaPath, "result": outcome.copyResult,
-				}).Error; err != nil {
-				return fmt.Errorf("stage archive item failed, id=%d, %w", outcome.id, err)
-			}
-			staged++
-		}
-		return nil
-	})
-	if err != nil {
-		return fmt.Errorf("stage archive copy results failed, count=%d, %w", staged, err)
+	rows := make([]*Item, 0, len(batch))
+	for _, outcome := range batch {
+		rows = append(rows, &Item{ID: outcome.id, Status: entity.CopyStatus_COPY_STATUS_STAGED, MediaPath: outcome.mediaPath, Result: outcome.copyResult})
+	}
+	if err := a.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return resource.UpdateRows(tx, rows, "id", "status", "media_path", "result")
+	}); err != nil {
+		return fmt.Errorf("stage archive copy results failed, count=%d, %w", len(batch), err)
 	}
 	return nil
 }
