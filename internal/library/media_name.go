@@ -22,7 +22,8 @@ func (l *Library) RenameMedia(ctx context.Context, id int64, name string) (*Medi
 	}
 
 	db := l.db.WithContext(ctx)
-	result := db.Model(ModelMedia).Where("id = ?", id).Update("name", name)
+	// GORM writes the new value into its model, so the shared one is not it.
+	result := db.Model(&Media{}).Where("id = ?", id).Update("name", name)
 	if result.Error != nil {
 		return nil, fmt.Errorf("rename Media failed, id=%d, %w", id, result.Error)
 	}
