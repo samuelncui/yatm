@@ -28,6 +28,10 @@ disc_devices: []
 paths:
   # to save logs and write reports
   work: ./
+  # Scratch directories of Media series, which hold data and parity shards unencrypted; they may be one
+  # directory. When you change one, stop the service and move the files of open series along.
+  # data_shard_scratch: /srv/scratch
+  # parity_shard_scratch: /srv/scratch
   # Administrator boundaries; register original/restore directories in Settings -> Locations.
   # An explicit empty list denies access. Ignore uses ordered gitignore rules.
   access:

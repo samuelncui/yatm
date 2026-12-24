@@ -15,7 +15,7 @@ type Buffers struct {
 	// Transfer is what the transfer run holds between its sources and its targets.
 	Transfer int64
 	// Media is what a Session holds at its Media, beyond the transfer run, where files are packed into one
-	// object, or read from one.
+	// object, or read from one. A Media series member's local data shards are written from it as well.
 	Media int64
 }
 
@@ -41,4 +41,10 @@ func (b Buffers) Packed() Buffers {
 	run := max(b.Transfer/4, 2*b.Turn, transfer.MinBufferMemory)
 	b.Media, b.Transfer = b.Transfer-run, run
 	return b
+}
+
+// Window returns how much of each shard a parity computation holds at once: a disk turn, as long as the
+// 2m + 1 windows it holds fit the buffer memory.
+func (b Buffers) Window(m int) int64 {
+	return min(b.Turn, (b.Transfer+b.Media)/int64(2*m+1))
 }

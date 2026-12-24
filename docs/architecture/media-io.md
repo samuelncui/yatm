@@ -305,7 +305,8 @@ divides it:
 | Transfer run | All of it; a quarter, at least two disk turns, beside the next ones | Content between the sources and the targets of the run |
 | Session of a tar Tape or a Media series member | The rest | What the codec packed for the Tape file or object, the [parity area](media-series.md#writing-the-objects) included, or records read ahead |
 
-At the default size a Tape of 140 MB/s goes on for more than 5 seconds without its source.
+At the default size a Tape of 140 MB/s goes on for more than 5 seconds without its source, and a member's
+also without its scratch disk.
 
 A parity area is written before the run reads any file. Each parity shard then takes two disk turns of the
 run's share: one is read from the scratch disk while the other is hashed and packed.
@@ -318,6 +319,9 @@ to the engine's buffer. Compressed content is copied once more, because an encod
   and one goroutine writes the object straight out of it. A ring that ran empty fills up before the next
   write, so a source slower than the Tape stops it once for each buffer of data, not for each record. A
   cancellation or a failure drops what the Media has not taken, and those files stay pending.
+- For a member a third goroutine follows with what the Media accepted and writes the
+  [local data shards](media-series.md#local-encoding) from it, a disk turn at a time. The space is free again
+  behind it, so the Media waits for the scratch disk only when that is the whole buffer behind.
 - [Behind a Tape](../../internal/media/record_ahead.go) records are read ahead into the buffer up to the next
   filemark, and at most as many as the Session has read in a row, so scattered files cost little extra
   reading. A full buffer drains by half before the Tape starts again. The Session borrows each record where it
@@ -339,7 +343,8 @@ and neither does a linear target, which one lane writes on a device of its own.
   device to its whole disk through partitions, device-mapper, LVM and md; macOS groups the volumes of
   one APFS container. Anything else, including filesystems spanning several disks such as ZFS and
   btrfs, network filesystems, FUSE (LTFS) and other operating systems, is one group per mount point
-  without special handling. The Job log names each group once.
+  without special handling. The Job log names each group once. Scratch on the same ZFS pool as the
+  originals therefore forms a separate group; keep scratch on its own disk.
 - **Turns.** Each group has one token. Its holder does one turn of sequential I/O and is never
   preempted; the token passes by smooth weighted round robin among the streams that wait for it, and a
   stream with nothing to do does not wait. A turn covers disk I/O alone: no file holds one while it waits
@@ -354,8 +359,9 @@ and neither does a linear target, which one lane writes on a device of its own.
 - **Streams.** A file of at least one turn is one stream. A run's smaller files share one stream per
   direction and device: they join its turn until the turn's bytes are spent, so small files keep the
   run's concurrency and a turn covers several of them.
-- **Weights** are set in code: 1, and 16 for the reads that feed a Tape. Those streams ask for turns only
-  while their buffer has room, so the high weight keeps the Tape moving and leaves the rest of
+- **Weights** are set in code: 1, and 16 for the reads that feed a Tape and for the
+  [local data shards](media-series.md#local-encoding) it waits for. Those streams ask for turns only
+  while their buffer has room or data, so the high weight keeps the Tape moving and leaves the rest of
   the disk's time to others.
 - **Sizes.** The [Job execution settings](settings.md#execution-settings) hold the turn size, 64 MiB by
   default. Hard disks and SSDs are treated alike.

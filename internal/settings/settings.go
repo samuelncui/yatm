@@ -269,6 +269,7 @@ func DefaultJobExecution() *entity.JobExecutionSettings {
 
 // ValidateJob rejects limits that an attempt cannot run with.
 func ValidateJob(value *entity.JobSettings) error {
+	// Each pipeline limit stays within what the transfer engine can run with.
 	settings := value.GetExecution()
 	if settings.GetReadBatch() < 1 {
 		return fmt.Errorf("Job execution read batch must be at least 1")

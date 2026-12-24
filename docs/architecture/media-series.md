@@ -129,7 +129,7 @@ then records the member through the Job, then takes files; an APPEND only takes 
   [Tape](tape-formats.md#tar-writes). A file that does not fit the rest of the k·S bytes stops the write as
   a full Media does.
 - Every byte the Media accepted into the data object also goes to the Job, for the
-  local data shards, with end blocks, the frame that fills a Tape file's last record and
+  [local data shards](#local-encoding), with end blocks, the frame that fills a Tape file's last record and
   a cut tail. The result tells the data object's place and how many of those bytes the Media kept. A
   failure of the Job's copy withholds the publication of the write; its Tape file still ends normally.
 - A filesystem without space keeps the object with the part it took, and the complete files before the
@@ -156,6 +156,99 @@ for ordinary copies. The inventory of a recorded member lists the files of its r
 On a Media whose record has no series facts, a Media header that names this Media makes it a member:
 its inventory lists the files of the data objects it holds, passing over the parity area. Another
 Media's header, or any other content of `.yatm/`, is ignored.
+
+## Local Encoding
+
+- While a member's data area is written, the Job also appends every byte the Media accepted to the
+  data-shard scratch directory, one file per data shard. A [shard
+  file](../../internal/parity/shard_file.go) holds the shard in blocks of 1 MiB, the last one
+  possibly shorter, each followed by its CRC32C; a parity shard's file ends with a 76-byte footer of
+  the payload length, the payload's SHA-256, a SHA-256 of the lengths of the k data shards it was computed
+  from and the CRC32C of all three, and has a temporary name until
+  it is complete. The local bytes always equal the Media's: they are truncated to what the Media
+  accepted, and back to their earlier length after a write that published nothing. The local files are
+  synced before the Library records the data object. They are written straight from the Session's
+  [buffer](media-io.md#buffers), and their disk serves them like the reads that feed the Tape, so the Tape
+  waits for the disk only when that falls the whole buffer behind.
+- A member is sealed at the earliest of three events: its data area is full or its Media has no space,
+  the next member starts, or the series closes. A sealed member accepts no more writes. Sealing
+  completes exactly one parity group, whose m parity shards the background then computes unless they are
+  there already.
+- That group needs only the member's first data shard besides those of earlier members. Once a write has
+  filled it, [the background computes the group](../../internal/executor/series_ahead.go) beside the write,
+  with what time the write leaves of the scratch disks. The parity shards keep their temporary names until
+  the Library records the write, and are dropped when the write keeps less than that data shard. It needs the
+  free space for them beside the rest of the member's data area. Where it is skipped or fails, sealing the
+  member starts the computation as usual.
+- The computation proceeds by window, a disk turn unless 2m + 1 of them exceed the buffer memory: it
+  reads the k data shards' window, checks CRC32C and accumulates m parity buffers in memory, while the
+  buffers of the window before are written to the parity-shard scratch directory. Absent data shards
+  count as zeros through the same step. It never reads the k shards concurrently.
+- Once all m parity shards of the group are on disk and its last member is sealed, the group's k data
+  shard files are deleted, whole files only. Until its parity shards reach later Media, the group is protected by the local parity
+  shards and the members' data.
+- A local parity shard counts only while the Library records data shards of the lengths it was computed from.
+  After an older Library backup was imported, one that belongs to later data is removed, and its group is
+  computed again from the data shards, or refused when they are gone.
+- A process restart recomputes an unfinished group. A CRC32C mismatch reports an error, stops the
+  computation and refuses later writes to the series; repairing local shards is later work. Damage in the
+  last, partly filled block of the member that still takes data is not noticed, because a crash during a
+  write leaves the same mismatch and opening the series therefore gives that block a new CRC32C. A local data
+  shard that is missing or cannot be read, as while its disk is not mounted, stops the computation too, but
+  the next write to the series looks at the disk again.
+- The next member's parity area needs the first parity shard of the group the previous member
+  completed, so the next member waits for that computation when it has not ended yet. The Media may already
+  be loaded, but the Job holds no device while it waits, can be canceled, and reports the bytes and the
+  remaining time: at most 0.5–1 hour per LTO-5 member written back to back on scratch disks that the write
+  leaves no time, none when they could compute beside it or the previous member sealed long before.
+- A member writes its parity area first and is registered in the Library once the parity area is
+  written, even if no file follows. The local copies of those parity shards are deleted after that
+  commit.
+- LTFS Tapes and Discs register a member only when the write ends, so its local data shards exist before
+  its record. Opening a series removes those of a member that was never registered.
+- A failure of the data-shard scratch directory makes the write unusable: nothing of it is published and
+  its files stay pending. Its message is that of the scratch directory, never that of a full Media.
+
+The I/O passes, with v the Tape speed and everything on one pool; originals are read once:
+
+| Step | I/O |
+| --- | --- |
+| Parity area | 1 read (v) |
+| Data area | 1 read of originals and 1 local write (2v) |
+| Computation beside the data area or after sealing | Reads k shards and writes m shards, one member's capacity in all (about 1.5 TB on LTO-5), not bound to the Tape speed |
+| Amortized per data byte | 3 + 2m/k |
+
+## Scratch Directories
+
+The service's configuration names the data-shard and the parity-shard scratch directories,
+`paths.data_shard_scratch` and `paths.parity_shard_scratch`; both are optional, and a change takes a
+restart. They may be the same directory or on separate disks, so that a computation reads one disk while
+it writes the other. Each series keeps its files in its own `series-<id>` directory within each. The
+service moves none of these: whoever changes a configured directory moves them while the service is
+stopped.
+
+Each step checks the free space of the directory it fills before it starts: a member write, a computation
+and closing a series. Both directories must be configured and exist before a Job starts a member or
+closes a series. The service starts without them, and creates only the directories of series
+within them: a missing one may be a disk that is not mounted. Scratch holds plaintext; Tape encryption
+stays in the drive. Each open series needs its own scratch.
+
+Peaks, in shards and for LTO-5:
+
+| | Data-shard directory | Parity-shard directory | Parity-shard directory when closing | One shared directory | Between members |
+| --- | --- | --- | --- | --- | --- |
+| Formula | k(k+1)/2 | m(m+1)/2 | mk + m(m−1)/2 | k(k+1)/2 + m(m+1)/2 | k(k−1)/2 + m(m+1)/2 |
+| 4+2 | 2.5 TB | 0.75 TB | 2.25 TB | 3.25 TB | 2.25 TB |
+| 6+2 | 3.94 TB | 0.56 TB | 2.44 TB | 4.5 TB | 3.38 TB |
+| 6+3 | 3.5 TB | 1.0 TB | 3.5 TB | 4.5 TB | 3.5 TB |
+| 8+3 | 4.91 TB | 0.82 TB | 3.68 TB | 5.73 TB | 4.64 TB |
+
+The ordinary peak occurs while a member's group is computed. Closing computes every unwritten
+parity shard first, so a separate parity-shard directory needs the closing column; because each
+group's data shards go as soon as it is computed, one shared directory stays within the ordinary peak
+whenever k = 1 or k ≥ 2m − 2, which includes these configurations. An unsealed last member that waits
+nearly full holds the ordinary peak all the time, k(k+1)/2 data shards and m(m+1)/2 parity shards: its group
+was computed beside the write, and the group's data shards stay until the member is sealed.
 
 ## Library Records
 

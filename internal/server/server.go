@@ -189,7 +189,10 @@ func executorPaths(paths config.Paths) executor.Paths {
 	if paths.Access == nil {
 		access = nil
 	}
-	return executor.Paths{Work: paths.Work, Access: access, Source: paths.Source, Target: paths.Target}
+	return executor.Paths{
+		Work: paths.Work, Access: access, Source: paths.Source, Target: paths.Target,
+		DataShardScratch: paths.DataShardScratch, ParityShardScratch: paths.ParityShardScratch,
+	}
 }
 
 // executorScripts maps the configured scripts onto the Executor's script settings.

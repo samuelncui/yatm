@@ -35,6 +35,9 @@ type Paths struct {
 	Access []AccessRange `yaml:"access"`
 	Source string        `yaml:"source,omitempty"`
 	Target string        `yaml:"target,omitempty"`
+	// DataShardScratch and ParityShardScratch are the scratch directories of Media series.
+	DataShardScratch   string `yaml:"data_shard_scratch,omitempty"`
+	ParityShardScratch string `yaml:"parity_shard_scratch,omitempty"`
 }
 
 // AccessRange is one configured root the service may read and its ignore pattern.

@@ -36,6 +36,11 @@ func TestBuffersDivideTheBufferMemory(t *testing.T) {
 			require.NoError(t, engine.Close())
 		}
 		require.GreaterOrEqual(t, whole.Packed().Media, 2*whole.Turn)
+		for m := 1; m < 256; m++ {
+			require.LessOrEqual(t, whole.Window(m)*int64(2*m+1), memory)
+			require.LessOrEqual(t, whole.Window(m), whole.Turn)
+			require.Positive(t, whole.Window(m))
+		}
 		require.Equal(t, whole.Packed(), SessionBuffers(settings, mediapkg.Capabilities{Buffered: true}))
 		require.Equal(t, whole, SessionBuffers(settings, mediapkg.Capabilities{}))
 	}

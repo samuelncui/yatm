@@ -126,6 +126,8 @@ type Executor struct {
 	disks            *devicepkg.HardDisks
 	// diskTurns gives the file I/O of every Job turns on each disk.
 	diskTurns *transfer.Scheduler
+	// series owns the writes to Media series and the background computation of their parity shards.
+	series *seriesManager
 
 	runnersLock sync.Mutex
 	runners     map[int64]Runner
@@ -152,6 +154,10 @@ type Paths struct {
 	Access []AccessRange `yaml:"access"`
 	Source string        `yaml:"source,omitempty"`
 	Target string        `yaml:"target,omitempty"`
+	// DataShardScratch and ParityShardScratch are the scratch directories of Media series, which may be
+	// one directory; empty is not configured.
+	DataShardScratch   string `yaml:"data_shard_scratch,omitempty"`
+	ParityShardScratch string `yaml:"parity_shard_scratch,omitempty"`
 }
 
 type AccessRange struct {
@@ -211,6 +217,7 @@ func New(
 
 		diskTurns: transfer.NewScheduler(transfer.NewGrouper()),
 	}
+	value.series = newSeriesManager(tools.ShutdownContext, value)
 
 	value.tapes = devicepkg.NewTapes(value.queue, devices, scripts.Tapes, paths.Work)
 	value.discs = devicepkg.NewDiscs(value.queue, nil, scripts.Discs, paths.Work)
@@ -647,8 +654,9 @@ func (e *Executor) endAttempt(jobID int64) {
 		}
 	}
 
-	// Release every lease the attempt still holds; retained ones stay unavailable.
+	// Release every lease and Media series the attempt still holds; retained leases stay unavailable.
 	current.leases.Release()
+	e.series.release(jobID)
 
 	// Readers and new starts observe settlement only after its final catalog revision exists.
 	if !current.startedAt.IsZero() {

@@ -3,6 +3,7 @@ package transfer
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"slices"
 	"sync"
@@ -344,6 +345,54 @@ func TestSchedulerTokenTurns(t *testing.T) {
 		}
 		if holder(a.token) != a || holder(b.token) != b {
 			t.Fatal("streams of two groups do not hold their tokens together")
+		}
+	})
+}
+
+func TestSchedulerParityShards(t *testing.T) {
+	const k, m, tapeWeight = 4, 2, 4
+
+	t.Run("steady", func(t *testing.T) {
+		// One stream per shard file beside the Tape-feed stream: while every shard stream is active, each
+		// ten turns hold four Tape turns.
+		sims := []*simStream{{name: "tape", weight: tapeWeight, turns: 1000}}
+		for i := range k + m {
+			sims = append(sims, &simStream{name: fmt.Sprintf("shard%d", i), weight: 1, turns: 100})
+		}
+		order := simulate(t, sims...)
+		for i := 0; i < 900; i += k + m + tapeWeight {
+			if got := count(order[i : i+k+m+tapeWeight])["tape"]; got != tapeWeight {
+				t.Fatalf("turns %d-%d hold %d Tape turns, want %d", i, i+k+m+tapeWeight-1, got, tapeWeight)
+			}
+		}
+	})
+
+	t.Run("per file", func(t *testing.T) {
+		// Each shard file is its own stream, opened when the previous file of its position closes, for
+		// twenty parity groups. While every shard position is active the Tape-feed stream keeps its 4/10.
+		const files, turns = 20, 6
+		sims := []*simStream{{name: "tape", weight: tapeWeight, turns: 1000}}
+		for i := range k + m {
+			var chain *simStream
+			for range files {
+				chain = &simStream{name: fmt.Sprintf("shard%d", i), weight: 1, turns: turns, next: chain}
+			}
+			sims = append(sims, chain)
+		}
+		order := simulate(t, sims...)
+
+		// The window ends at the first shard position to finish.
+		end, seen := 0, make(map[string]int)
+		for i, name := range order {
+			if seen[name]++; name != "tape" && seen[name] == files*turns {
+				end = i + 1
+				break
+			}
+		}
+		got := count(order[:end])["tape"]
+		want := end * tapeWeight / (k + m + tapeWeight)
+		if got < want-1 || got > want+1 {
+			t.Fatalf("Tape took %d of %d turns, want %d±1", got, end, want)
 		}
 	})
 }

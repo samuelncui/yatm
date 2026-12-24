@@ -11,8 +11,9 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
-// TapeFeedWeight is the weight of the reads that feed a Tape. They ask for turns only while their buffer has
-// room, so a high weight keeps the Tape streaming and leaves the rest of the disk's time to others.
+// TapeFeedWeight is the weight of the reads that feed a Tape, and of the writes that a Tape waits for.
+// They ask for turns only while their buffer has room or data, so a high weight keeps the Tape streaming
+// and leaves the rest of the disk's time to others.
 const TapeFeedWeight = 16
 
 // DiskSchedule is how a run's file I/O takes turns on each disk.
