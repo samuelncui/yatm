@@ -11,6 +11,9 @@ import (
 
 func (l *Library) ImportLocationPaths(ctx context.Context, executorID, source, target string) error {
 	// Explicit configuration conversion creates missing registrations without overwriting existing preferences.
+	// Each lookup and its creation exclude other registrations of the same root.
+	l.locationRoots.Lock()
+	defer l.locationRoots.Unlock()
 	db := l.db.WithContext(ctx)
 	for _, item := range []struct {
 		name, root string

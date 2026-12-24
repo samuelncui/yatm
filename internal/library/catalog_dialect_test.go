@@ -1,10 +1,12 @@
 package library
 
 import (
+	"bytes"
 	"context"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/stretchr/testify/require"
@@ -13,7 +15,7 @@ import (
 )
 
 // These tests state Catalog behavior that a database dialect could change. They run on SQLite and,
-// when YATM_TEST_MYSQL_DSN names a server, on MySQL.
+// when YATM_TEST_POSTGRES_DSN names a server, on PostgreSQL.
 
 func TestCatalogNamesCompareByteForByte(t *testing.T) {
 	// Names differing in case, accents or Unicode normalization are distinct siblings.
@@ -50,7 +52,6 @@ func TestCatalogPathUniquenessCoversTheFullPath(t *testing.T) {
 	require.Error(t, db.Create(&FileLocation{FileID: 4, LocationID: 1, Path: shared + "a"}).Error)
 
 	// Positions are unique per Media, and an ignored conflict on the path index writes nothing.
-	// MySQL reports the matched duplicate as affected, since sessions count matched rows.
 	position := func(path string, size int64) *Position {
 		return &Position{MediaID: 1, Path: path, Size: size}
 	}
@@ -59,11 +60,7 @@ func TestCatalogPathUniquenessCoversTheFullPath(t *testing.T) {
 	require.Error(t, db.Create(position(shared+"a", 2)).Error)
 	ignored := db.Clauses(clause.OnConflict{DoNothing: true}).Create(position(shared+"a", 3))
 	require.NoError(t, ignored.Error)
-	if db.Dialector.Name() == "mysql" {
-		require.EqualValues(t, 1, ignored.RowsAffected)
-	} else {
-		require.Zero(t, ignored.RowsAffected)
-	}
+	require.Zero(t, ignored.RowsAffected)
 	var stored []Position
 	require.NoError(t, db.Order("path").Find(&stored).Error)
 	require.Len(t, stored, 2)
@@ -127,4 +124,63 @@ func TestConcurrentMkdirCreatesOneDirectory(t *testing.T) {
 	require.Len(t, children, 1)
 	require.Equal(t, "shared", children[0].Name)
 	require.Len(t, listTestChildren(t, lib, children[0].ID), 1)
+}
+
+// Rows an import writes with their IDs do not take the IDs of rows created later.
+func TestCatalogCreatesRowsAfterAnImport(t *testing.T) {
+	ctx := context.Background()
+	_, source := newTestLibrary(t)
+	media, err := source.CommitMedia(ctx, testTapeMedia("ABC001"), mediaFileSource(testLTFSFile("a.txt", 1, time.Time{}, nil)))
+	require.NoError(t, err)
+	_, err = source.CreateArchiveFile(ctx, "selected.txt")
+	require.NoError(t, err)
+	require.NoError(t, source.CreateLocation(ctx, &Location{Name: "Disk", ExecutorID: "local", RootPath: "/imported"}))
+	var exported bytes.Buffer
+	require.NoError(t, source.Export(ctx, &exported, allEntityTypes()))
+
+	_, target := newTestLibrary(t)
+	require.NoError(t, target.Import(ctx, &exported, false))
+	created, err := target.CommitMedia(ctx, testTapeMedia("ABC002"), mediaFileSource(testLTFSFile("b.txt", 1, time.Time{}, nil)))
+	require.NoError(t, err)
+	require.Greater(t, created.ID, media.ID)
+	_, err = target.CreateArchiveFile(ctx, "later.txt")
+	require.NoError(t, err)
+	require.NoError(t, target.CreateLocation(ctx, &Location{Name: "Other", ExecutorID: "local", RootPath: "/other"}))
+}
+
+// An export reads one snapshot, so a row written while it streams is in none of its pages.
+func TestPostgresExportReadsOneSnapshot(t *testing.T) {
+	ctx := context.Background()
+	db, lib := newTestLibrary(t)
+	if db.Dialector.Name() != "postgres" {
+		t.Skip("PostgreSQL only")
+	}
+	createFileRows(t, db, &File{Name: "before", Kind: entity.FileKind_FILE_KIND_REGULAR})
+
+	var exported bytes.Buffer
+	wrote := false
+	require.NoError(t, lib.Export(ctx, writerFunc(func(data []byte) (int, error) {
+		// The first File record follows the first read of the transaction.
+		if !wrote && bytes.Contains(data, []byte(`"type":"file"`)) {
+			wrote = true
+			createFileRows(t, db, &File{Name: "during", Kind: entity.FileKind_FILE_KIND_REGULAR})
+		}
+		return exported.Write(data)
+	}), allEntityTypes()))
+	require.Contains(t, exported.String(), `"before"`)
+	require.NotContains(t, exported.String(), `"during"`)
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(data []byte) (int, error) { return f(data) }
+
+func allEntityTypes() []entity.LibraryEntityType {
+	types := make([]entity.LibraryEntityType, 0, len(entity.LibraryEntityType_name))
+	for value := range entity.LibraryEntityType_name {
+		if value != int32(entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_UNSPECIFIED) {
+			types = append(types, entity.LibraryEntityType(value))
+		}
+	}
+	return types
 }

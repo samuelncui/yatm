@@ -18,13 +18,13 @@ var (
 
 type Position struct {
 	ID          int64  `gorm:"primaryKey;autoIncrement" json:"id,omitempty"`
-	MediaID     int64  `gorm:"index:idx_positions_media_parent,priority:1;index:idx_positions_media_files,priority:1" json:"media_id,omitempty"`
-	Path        string `gorm:"type:varchar(4096);index:idx_positions_media_parent,priority:3,length:380" json:"path,omitempty"`
+	MediaID     int64  `gorm:"index:idx_positions_media_parent,priority:1;index:idx_positions_media_files,priority:1;index:idx_positions_media_path,unique,priority:1" json:"media_id,omitempty"`
+	Path        string `gorm:"type:varchar(4096);index:idx_positions_media_parent,priority:3;index:idx_positions_media_path,unique,priority:2" json:"path,omitempty"`
 	IsDir       bool   `gorm:"not null;default:false;index:idx_positions_media_files,priority:2" json:"is_dir,omitempty"`
 	WrittenAtNS int64  `gorm:"index:idx_positions_media_files,priority:3" json:"written_at_ns,string"`
 
 	// ParentPath is derived from Path on save for the directory index; it is not exported.
-	ParentPath string `gorm:"type:varchar(4096);index:idx_positions_media_parent,priority:2,length:380" json:"-"`
+	ParentPath string `gorm:"type:varchar(4096);index:idx_positions_media_parent,priority:2" json:"-"`
 
 	// Content: the signature identifies it, and Size is the content size SQL sums.
 	Signature []byte `gorm:"type:varbinary(256);index:idx_positions_signature" json:"signature,omitempty"`
@@ -34,13 +34,13 @@ type Position struct {
 	StoredSize *int64 `json:"stored_size,omitempty"`
 
 	// FileDetail holds the file attributes of the copy on its Media.
-	FileDetail *entity.PositionFile `gorm:"type:bytes;size:16777215" json:"file_detail,omitempty"`
+	FileDetail *entity.PositionFile `gorm:"type:bytes" json:"file_detail,omitempty"`
 	// StorageMetadata holds where and how the copy sits on its Media; the read order derives from it.
-	StorageMetadata *entity.StorageMetadata `gorm:"type:bytes;size:16777215" json:"storage_metadata,omitempty"`
+	StorageMetadata *entity.StorageMetadata `gorm:"type:bytes" json:"storage_metadata,omitempty"`
 
 	// Health is the latest read of the copy's content; only its status is filtered by SQL.
 	HealthStatus entity.PositionHealth        `gorm:"not null;default:2;index:idx_positions_health" json:"health_status,omitempty"`
-	HealthDetail *entity.PositionHealthDetail `gorm:"type:bytes;size:16777215" json:"health_detail,omitempty"`
+	HealthDetail *entity.PositionHealthDetail `gorm:"type:bytes" json:"health_detail,omitempty"`
 }
 
 func (position *Position) BeforeSave(*gorm.DB) error {

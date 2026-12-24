@@ -33,6 +33,8 @@ func TestErrorInterceptorsMapSentinelsAndKeepStatuses(t *testing.T) {
 			message: "invalid request: log cursor must not be negative"},
 		{name: "invalid device input", err: fmt.Errorf("%w: inspect Tape device is empty", devicepkg.ErrInvalidInput), code: codes.InvalidArgument,
 			message: "invalid request: inspect Tape device is empty"},
+		{name: "Location root taken", err: fmt.Errorf("%w, root_path=%q", library.ErrLocationRootTaken, "/data"), code: codes.Aborted,
+			message: `another Location has this root path, root_path="/data"`},
 		{name: "merging Location files", err: files.ErrMergeFilesLocation, code: codes.InvalidArgument},
 		{name: "invalid Library page", err: fmt.Errorf("list Tags failed, %w, cursor is truncated", library.ErrInvalidPage), code: codes.InvalidArgument,
 			message: "list Tags failed, invalid page, cursor is truncated"},

@@ -120,19 +120,19 @@ jobs:
           path: ${{ runner.temp }}/shared-frontend
           if-no-files-found: error
 
-  mysql-check:
+  postgres-check:
     needs: prepare
     if: ${{ !inputs.publish }}
     runs-on: ubuntu-latest
     services:
-      mysql:
-        image: mysql:8.0
+      postgres:
+        image: postgres:17
         env:
-          MYSQL_ROOT_PASSWORD: yatmtest
+          POSTGRES_PASSWORD: yatmtest
         ports:
-          - 3306:3306
+          - 5432:5432
         options: >-
-          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -pyatmtest --silent"
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
           --health-interval 5s --health-timeout 5s --health-retries 30
     steps:
       - uses: actions/checkout@v7
@@ -142,11 +142,15 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: '1.26.8'
-      # Each test creates its own utf8mb4_0900_bin database on this disposable server.
-      - name: Run the Go tests with MySQL Catalogs
+      # Each test creates its own byte-ordered database on this disposable server, which need not be durable.
+      - name: Stop the test server waiting for its disk
+        run: |
+          docker exec "${{ job.services.postgres.id }}" psql -U postgres -c 'ALTER SYSTEM SET fsync = off' \
+            -c 'ALTER SYSTEM SET synchronous_commit = off' -c 'ALTER SYSTEM SET full_page_writes = off' -c 'SELECT pg_reload_conf()'
+      - name: Run the Go tests with PostgreSQL Catalogs
         env:
-          YATM_TEST_MYSQL_DSN: root:yatmtest@tcp(127.0.0.1:3306)/
-        run: make test-mysql
+          YATM_TEST_POSTGRES_DSN: postgres://postgres:yatmtest@127.0.0.1:5432/postgres?sslmode=disable
+        run: make test-postgres
 
   build:
     needs: [prepare, source-check]
@@ -333,7 +337,7 @@ jobs:
           if-no-files-found: error
 
   validate:
-    needs: [build, preview-build, mysql-check]
+    needs: [build, preview-build, postgres-check]
     runs-on: ubuntu-latest
     env:
       RELEASE_VERSION: ${{ inputs.version }}

@@ -15,7 +15,7 @@ import (
 )
 
 // positionBatchSize bounds the Positions one publication INSERT writes. Its 12 columns per row stay
-// well below the bound parameters SQLite (32,766) and MySQL (65,535) accept in one statement.
+// well below the bound parameters SQLite (32,766) and PostgreSQL (65,535) accept in one statement.
 const positionBatchSize = 1000
 
 // mediaCommitBatchSize bounds the files one CommitMedia transaction publishes and holds in memory.

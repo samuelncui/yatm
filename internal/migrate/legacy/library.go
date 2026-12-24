@@ -84,7 +84,7 @@ type stagedLibraryMedia struct {
 	Kind          entity.MediaKind     `gorm:"not null;index:idx_media_kind_identity,unique,priority:1"`
 	Identity      string               `gorm:"type:varchar(128);not null;index:idx_media_kind_identity,unique,priority:2"`
 	Name          string               `gorm:"type:varchar(256)"`
-	Profile       *entity.MediaProfile `gorm:"type:bytes;size:16777215;not null"`
+	Profile       *entity.MediaProfile `gorm:"type:bytes;not null"`
 	CreatedAtNS   int64
 	CapacityBytes int64
 	WrittenBytes  int64
@@ -116,9 +116,6 @@ func prepareLibrary(ctx context.Context, db *gorm.DB, indexRoot string, report *
 	if err := db.WithContext(ctx).AutoMigrate(
 		&stagedLibraryFile{}, &stagedLibraryMedia{}, &stagedLibraryPosition{}, &stagedLibraryVersion{},
 	); err != nil {
-		return fmt.Errorf("create current Library staging tables failed, %w", err)
-	}
-	if err := library.CreatePositionPathIndex(db.WithContext(ctx), "positions_staging"); err != nil {
 		return fmt.Errorf("create current Library staging tables failed, %w", err)
 	}
 

@@ -6,9 +6,9 @@ listen: 127.0.0.1:8080
 # debug port binding
 debug_listen: 127.0.0.1:8081
 
-# Catalog database: sqlite, or mysql (8.0.17 or later) with a DSN such as
-# user:password@tcp(127.0.0.1:3306)/yatm naming a database created with
-# CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin.
+# Catalog database: sqlite; postgres (15 or later) with a DSN such as
+# postgres://user:password@127.0.0.1:5432/yatm naming a database created with
+# TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER libc LC_COLLATE 'C' LC_CTYPE 'C'.
 database:
   dialect: sqlite
   dsn: ./tapes.db

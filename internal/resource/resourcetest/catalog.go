@@ -4,25 +4,26 @@ package resourcetest
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
 
-	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/samuelncui/yatm/internal/resource"
 	"github.com/stretchr/testify/require"
-	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
-// MySQLEnv names a MySQL server DSN without a database. When it is set, every Catalog test
-// database is a new MySQL database on that server instead of a SQLite file.
-const MySQLEnv = "YATM_TEST_MYSQL_DSN"
+// PostgresEnv names a PostgreSQL server as a URL, with a database to connect to while creating others.
+// When it is set, every Catalog test database is a new database on that server instead of a SQLite
+// file.
+const PostgresEnv = "YATM_TEST_POSTGRES_DSN"
 
 // Dialect reports the Catalog dialect OpenCatalog uses.
 func Dialect() string {
-	if os.Getenv(MySQLEnv) != "" {
-		return "mysql"
+	if os.Getenv(PostgresEnv) != "" {
+		return "postgres"
 	}
 	return "sqlite"
 }
@@ -49,8 +50,8 @@ func OpenCatalogDSN(t testing.TB) (*gorm.DB, string) {
 	t.Helper()
 	dsn := NewCatalogDSN(t)
 	open := resource.OpenSQLite
-	if Dialect() == "mysql" {
-		open = func(dsn string) (*gorm.DB, error) { return resource.NewDBConn("mysql", dsn) }
+	if Dialect() != "sqlite" {
+		open = func(dsn string) (*gorm.DB, error) { return resource.NewDBConn(Dialect(), dsn) }
 	}
 	db, err := open(dsn)
 	require.NoError(t, err)
@@ -59,29 +60,41 @@ func OpenCatalogDSN(t testing.TB) (*gorm.DB, string) {
 }
 
 // NewCatalogDSN prepares an empty Catalog database owned by t without opening it, for a test that
-// hands the DSN to a separate process. A MySQL database is dropped when t ends; its cleanup is
+// hands the DSN to a separate process. A PostgreSQL database is dropped when t ends; its cleanup is
 // registered first, so connections the test closes in later cleanups end before the drop.
 func NewCatalogDSN(t testing.TB) string {
 	t.Helper()
-	server := os.Getenv(MySQLEnv)
-	if server == "" {
-		return filepath.Join(t.TempDir(), "catalog.db")
+	if server := os.Getenv(PostgresEnv); server != "" {
+		return newPostgresDSN(t, server)
 	}
+	return filepath.Join(t.TempDir(), "catalog.db")
+}
 
-	// Create a uniquely named database with the required collation on the shared server.
-	cfg, err := mysqldriver.ParseDSN(server)
+// newPostgresDSN creates a database on the server and returns the server's URL naming it.
+func newPostgresDSN(t testing.TB, server string) string {
+	t.Helper()
+	address, err := url.Parse(server)
 	require.NoError(t, err)
-	suffix := make([]byte, 8)
-	_, err = rand.Read(suffix)
+	require.Contains(t, []string{"postgres", "postgresql"}, address.Scheme, PostgresEnv+" must be a URL")
+	name := newDatabaseName(t)
+
+	// The server's own database need not suit a Catalog, so it is not opened as one. FORCE ends the
+	// connections a separate process may still hold.
+	admin, err := gorm.Open(postgres.Open(server))
 	require.NoError(t, err)
-	cfg.DBName = "yatm_test_" + hex.EncodeToString(suffix)
-	admin, err := gorm.Open(mysql.Open(server))
-	require.NoError(t, err)
-	require.NoError(t, admin.Exec("CREATE DATABASE `"+cfg.DBName+"` CHARACTER SET utf8mb4 COLLATE "+
-		resource.MySQLCollation).Error)
+	require.NoError(t, admin.Exec("CREATE DATABASE "+name+" "+resource.PostgresDatabaseOptions).Error)
 	t.Cleanup(func() {
-		_ = admin.Exec("DROP DATABASE IF EXISTS `" + cfg.DBName + "`").Error
+		_ = admin.Exec("DROP DATABASE IF EXISTS " + name + " WITH (FORCE)").Error
 		_ = resource.CloseDB(admin)
 	})
-	return cfg.FormatDSN()
+	address.Path = "/" + name
+	return address.String()
+}
+
+func newDatabaseName(t testing.TB) string {
+	t.Helper()
+	suffix := make([]byte, 8)
+	_, err := rand.Read(suffix)
+	require.NoError(t, err)
+	return "yatm_test_" + hex.EncodeToString(suffix)
 }

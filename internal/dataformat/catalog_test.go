@@ -17,8 +17,8 @@ func openCatalog(t *testing.T) (*gorm.DB, func() string) {
 	return db, func() string { return catalogState(t, db, dsn) }
 }
 
-// catalogState captures every stored byte: the SQLite file, or each MySQL table's definition and
-// checksum, so a test can prove an operation changed nothing.
+// catalogState captures every stored byte: the SQLite file, or each PostgreSQL table's definition and
+// rows, so a test can prove an operation changed nothing.
 func catalogState(t *testing.T, db *gorm.DB, dsn string) string {
 	t.Helper()
 	if db.Dialector.Name() == "sqlite" {
@@ -30,19 +30,20 @@ func catalogState(t *testing.T, db *gorm.DB, dsn string) string {
 	require.NoError(t, err)
 	var state strings.Builder
 	for _, table := range tables {
-		var definition struct {
-			Table       string `gorm:"column:Table"`
-			CreateTable string `gorm:"column:Create Table"`
-		}
-		require.NoError(t, db.Raw("SHOW CREATE TABLE `"+table+"`").Scan(&definition).Error)
-		var checksum struct {
-			Table    string `gorm:"column:Table"`
-			Checksum int64  `gorm:"column:Checksum"`
-		}
-		require.NoError(t, db.Raw("CHECKSUM TABLE `"+table+"`").Scan(&checksum).Error)
-		fmt.Fprintf(&state, "%s\n%d\n", definition.CreateTable, checksum.Checksum)
+		fmt.Fprintln(&state, postgresTableState(t, db, table))
 	}
 	return state.String()
+}
+
+func postgresTableState(t *testing.T, db *gorm.DB, table string) string {
+	t.Helper()
+	var columns, indexes, rows []string
+	require.NoError(t, db.Raw("SELECT concat_ws(' ', column_name, data_type, is_nullable, column_default) FROM information_schema.columns "+
+		"WHERE table_schema = current_schema() AND table_name = ? ORDER BY ordinal_position", table).Scan(&columns).Error)
+	require.NoError(t, db.Raw("SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND tablename = ? ORDER BY indexname", table).
+		Scan(&indexes).Error)
+	require.NoError(t, db.Raw("SELECT stored::text FROM "+table+" AS stored ORDER BY 1").Scan(&rows).Error)
+	return strings.Join(append(append(append([]string{table}, columns...), indexes...), rows...), "\n")
 }
 
 func TestCatalogInitialization(t *testing.T) {

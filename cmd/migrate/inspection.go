@@ -128,10 +128,7 @@ func sqliteFileAt(dsn, root string) (string, url.Values, error) {
 func openMigrationDB(conf *config.Config, readOnly bool) (*gorm.DB, error) {
 	// A read-only open must not create a missing database or accept an in-memory DSN.
 	if conf.Database.Dialect != "sqlite" {
-		if conf.Database.Dialect != "mysql" {
-			return nil, errors.New("unsupported database dialect")
-		}
-		return resource.NewDBConn(conf.Database.Dialect, conf.Database.DSN)
+		return nil, errors.New("migration supports only a SQLite Catalog")
 	}
 	path, values, err := sqliteFile(conf.Database.DSN)
 	if err != nil {

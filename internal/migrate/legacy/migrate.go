@@ -897,39 +897,24 @@ func Commit(ctx context.Context, db *gorm.DB, workRoot string) error {
 		if err := finishLibraryStaging(ctx, db); err != nil {
 			return fmt.Errorf("finalize prepared Library model: %w", err)
 		}
-		var err error
-		if db.Dialector.Name() == "mysql" {
-			err = db.WithContext(ctx).Exec(
-				"RENAME TABLE jobs TO jobs_legacy, jobs_staging TO jobs, " +
-					"files TO files_legacy, files_staging TO files, " +
-					"tapes TO tapes_legacy, media_staging TO media, " +
-					"positions TO positions_legacy, positions_staging TO positions, file_versions_staging TO file_versions",
-			).Error
-		} else {
-			err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-				for _, table := range stagingTableSwaps {
-					if err := tx.Migrator().RenameTable(table.active, table.backup); err != nil {
-						return err
-					}
-				}
-				for _, table := range stagingTableSwaps {
-					if err := tx.Migrator().RenameTable(table.staged, table.final); err != nil {
-						return err
-					}
-				}
-				if err := tx.Migrator().RenameTable("file_versions_staging", "file_versions"); err != nil {
+		err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			for _, table := range stagingTableSwaps {
+				if err := tx.Migrator().RenameTable(table.active, table.backup); err != nil {
 					return err
 				}
-				return dataformat.MarkCatalog(tx)
-			})
-		}
-		if err != nil {
-			return fmt.Errorf("activate current data failed, %w", err)
-		}
-		if db.Dialector.Name() == "mysql" {
-			if err := dataformat.MarkCatalog(db.WithContext(ctx)); err != nil {
+			}
+			for _, table := range stagingTableSwaps {
+				if err := tx.Migrator().RenameTable(table.staged, table.final); err != nil {
+					return err
+				}
+			}
+			if err := tx.Migrator().RenameTable("file_versions_staging", "file_versions"); err != nil {
 				return err
 			}
+			return dataformat.MarkCatalog(tx)
+		})
+		if err != nil {
+			return fmt.Errorf("activate current data failed, %w", err)
 		}
 	}
 

@@ -296,7 +296,7 @@ func (s *fileTree) removeEmpty(ctx context.Context, source, target treeops.Node)
 	// Merge metadata only after the shared engine moved all children into the surviving directory.
 	// Merging the source's tags and Note into the target and removing the source is one fact: a
 	// repeat after only the merge would append the Note again.
-	err := resource.WriteTransaction(s.lib.db.WithContext(ctx), func(tx *gorm.DB) error {
+	err := resource.ExclusiveTransaction(s.lib.db.WithContext(ctx), func(tx *gorm.DB) error {
 		// A Job can add a child after the plan, such as a Scan publishing into Unforged; removing
 		// the source would orphan it, so the directory stays and a repeat merges the newcomer.
 		var child []int64
@@ -343,7 +343,7 @@ func (s *fileTree) Mergeable(ctx context.Context, source, target treeops.Node) (
 // everything it held now belongs to the target. These rows form one fact: a failure leaves both
 // Files unchanged.
 func (s *fileTree) merge(ctx context.Context, source, target treeops.Node) (treeops.Receipt, error) {
-	err := resource.WriteTransaction(s.lib.db.WithContext(ctx), func(tx *gorm.DB) error {
+	err := resource.ExclusiveTransaction(s.lib.db.WithContext(ctx), func(tx *gorm.DB) error {
 		// Planning applied the same original rule; an original gained since then fails the merge.
 		original, err := mergeOriginal(tx, source.FileID, target.FileID)
 		if err != nil {
@@ -391,7 +391,7 @@ func (s *fileTree) Purge(ctx context.Context, nodes []treeops.Node) error {
 	for _, node := range nodes {
 		ids = append(ids, node.FileID)
 	}
-	return resource.WriteTransaction(s.lib.db.WithContext(ctx), func(tx *gorm.DB) error { return deleteFileRows(ctx, tx, ids) })
+	return resource.ExclusiveTransaction(s.lib.db.WithContext(ctx), func(tx *gorm.DB) error { return deleteFileRows(ctx, tx, ids) })
 }
 
 // CountPermanentRemoval counts what a permanent Remove of the given entries deletes, with one

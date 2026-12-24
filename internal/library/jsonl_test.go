@@ -464,6 +464,15 @@ func TestLibraryJSONLImportRejectsInvalidSnapshots(t *testing.T) {
 			want: "insert library file records failed",
 		},
 		{
+			name: "two Locations of one root",
+			snapshot: "{\"type\":\"header\",\"format\":\"yatm-library-backup\",\"version\":1," +
+				"\"entities\":[\"file\",\"file_version\",\"file_version_archive\",\"location\",\"file_location\",\"file_tracking_key\"]}\n" +
+				"{\"type\":\"location\",\"data\":{\"id\":1,\"name\":\"a\",\"executor_id\":\"local\",\"root_path\":\"/data\",\"config\":{},\"created_at_ns\":\"0\"}}\n" +
+				"{\"type\":\"location\",\"data\":{\"id\":2,\"name\":\"b\",\"executor_id\":\"local\",\"root_path\":\"/data\",\"config\":{},\"created_at_ns\":\"0\"}}\n" +
+				"{\"type\":\"end\"}\n",
+			want: "another Location has this root path",
+		},
+		{
 			name: "trailing record",
 			snapshot: "{\"type\":\"header\",\"format\":\"yatm-library-backup\",\"version\":1}\n" +
 				"{\"type\":\"end\"}\n{\"type\":\"end\"}\n",

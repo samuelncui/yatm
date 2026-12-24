@@ -24,7 +24,7 @@ type Media struct {
 	Kind          entity.MediaKind     `gorm:"not null;index:idx_media_kind_identity,unique,priority:1" json:"kind,omitempty"`
 	Identity      string               `gorm:"type:varchar(128);not null;index:idx_media_kind_identity,unique,priority:2" json:"identity,omitempty"`
 	Name          string               `gorm:"type:varchar(256)" json:"name,omitempty"`
-	Profile       *entity.MediaProfile `gorm:"type:bytes;size:16777215;not null" json:"profile,omitempty"`
+	Profile       *entity.MediaProfile `gorm:"type:bytes;not null" json:"profile,omitempty"`
 	CreatedAtNS   int64                `json:"created_at_ns,string"`
 	CapacityBytes int64                `json:"capacity_bytes,omitempty"`
 	WrittenBytes  int64                `json:"written_bytes,omitempty"`
@@ -183,6 +183,9 @@ func (l *Library) ListMediaPage(ctx context.Context, filter *entity.MediaFilter)
 	query := l.readDB().WithContext(ctx)
 	if filter != nil && len(filter.Kinds) > 0 {
 		query = query.Where("kind IN ?", filter.Kinds)
+	}
+	if !validText(filter.GetQuery()) {
+		return nil, false, fmt.Errorf("%w, Media query is not valid UTF-8 text", ErrInvalidPage)
 	}
 	if text := strings.TrimSpace(filter.GetQuery()); text != "" {
 		query = query.Where(clause.Or(containsExpression("name", text), containsExpression("identity", text)))

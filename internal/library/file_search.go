@@ -37,8 +37,8 @@ type filePathState struct {
 func (l *Library) ListTags(ctx context.Context, prefix, cursor string, limit int64) (*TagPage, error) {
 	// Canonicalize the prefix and validate the opaque page cursor.
 	prefix = strings.ToLower(strings.TrimSpace(prefix))
-	if !utf8.ValidString(prefix) {
-		return nil, fmt.Errorf("%w, Tag prefix is not valid UTF-8", ErrInvalidPage)
+	if !validText(prefix) {
+		return nil, fmt.Errorf("%w, Tag prefix is not valid UTF-8 text", ErrInvalidPage)
 	}
 	if utf8.RuneCountInString(prefix) > maxTagRunes {
 		return nil, fmt.Errorf("%w, Tag prefix exceeds %d characters", ErrInvalidPage, maxTagRunes)

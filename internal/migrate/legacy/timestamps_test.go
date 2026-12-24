@@ -24,9 +24,6 @@ func TestPreparePreservesNanosecondInstants(t *testing.T) {
 	// Distinct source instants within one millisecond must survive the released legacy adapter.
 	ctx := context.Background()
 	db := newLegacyTestDB(t)
-	if db.Dialector.Name() == "mysql" {
-		t.Skip("the released MySQL schema stores DATETIME(3), so its instants never carry nanoseconds")
-	}
 	seedLegacyTimestampRows(t, db)
 	root := t.TempDir()
 	report, err := prepareLegacy(ctx, db, root)
@@ -143,11 +140,7 @@ func TestPrepareRejectsOutOfRangeLegacyInstants(t *testing.T) {
 				seedLegacyTimestampRows(t, db)
 				stamp := time.Date(year, 1, 2, 3, 4, 5, 123456789, time.UTC)
 				require.NoError(t, db.Table(field.table).Where("id = ?", 1).Update(field.column, stamp).Error)
-				text := "TEXT"
-				if db.Dialector.Name() == "mysql" {
-					text = "CHAR"
-				}
-				query := "SELECT CAST(" + field.column + " AS " + text + ") FROM " + field.table + " WHERE id = 1"
+				query := "SELECT CAST(" + field.column + " AS TEXT) FROM " + field.table + " WHERE id = 1"
 				var before string
 				require.NoError(t, db.Raw(query).Scan(&before).Error)
 				root := t.TempDir()

@@ -34,52 +34,60 @@ Durable Job bundles, recovery material and retained verification evidence are ou
 Same-filesystem atomic staging retains its publishing owner's lifetime. LTFS mount points are removed
 only after unmount; expiry never recursively follows them or external Restore output paths.
 
-## MySQL Catalog
+## PostgreSQL Catalog
 
-MySQL 8.0.17 or later is supported: it adds the `utf8mb4_0900_bin` collation to the functional
-index key parts and recursive common table expressions of 8.0.13. The database's default collation
-must be `utf8mb4_0900_bin`, so Catalog tables compare names and paths by code point without
-padding, as SQLite compares bytes; `utf8mb4_bin` would treat names differing only by trailing
-spaces as equal. Startup refuses any other collation before format admission. Each session uses
-`utf8mb4_0900_bin` literals,
-`READ COMMITTED` isolation, affected-row counts of matched rows as in SQLite, and parsed
-`DATETIME` values, which only the v0.1.x import reads.
-Reads and writes share one pool of at most 16 connections, recycled after five minutes, so writes
-run concurrently. Protobuf values and other values that can exceed 64 KiB (Settings values, Media
-profiles, Position storage metadata, file and health details and Location configuration) are `mediumblob`/`mediumtext`;
-SQLite keeps `blob`/`text`.
+PostgreSQL 15 or later is supported. The database's encoding must be `UTF8`, and its default collation and
+character type `C` of the `libc` provider, so Catalog tables compare names and paths byte by byte and a
+search ignores the case of A to Z alone, as on SQLite; `CREATE DATABASE <name> TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER libc
+LC_COLLATE 'C' LC_CTYPE 'C'` creates one. Startup refuses any other database or an older server before
+format admission. The DSN is an ordinary PostgreSQL connection string. [Each session](../../internal/resource/postgres.go) uses
+`READ COMMITTED` isolation and plans every execution of a statement anew, so that a plan made while a table
+was empty does not outlive that. Reads and writes share one pool of at most 16 connections, recycled
+after five minutes. Binary columns are `bytea`.
 
 Catalog write transactions use [one entry](../../internal/resource/transaction.go) that repeats
-the whole transaction after a MySQL deadlock (1213) or lock wait timeout (1205), at most three
-more times; a nested transaction never repeats alone. Each body derives its results from its own
-reads. A Library import, which consumes its input stream, runs once and reports such an error;
-file-tree organization repeats only one primitive's short transaction and records its outcome in
-the temporary manifest after the commit. Check-then-insert paths
-rely on unique constraints rather than locking reads: a directory creation that loses to a
-concurrent one adopts the committed directory, while Trash containers fail the
-losing request with the constraint error. Settings saves are single upserts, and Job state and
-revision changes stay serialized by the Executor's in-process revision lock. `ON DUPLICATE KEY
-UPDATE` ignores a conflict target, so Catalog upserts either target only the primary key or
-ignore every duplicate, as SQLite does.
+the whole transaction after a deadlock (40P01) or a serialization failure (40001), at most three more
+times; a nested transaction never repeats alone. Each body derives its results from its own reads. A
+JSON Lines import, which consumes its input stream, runs once and reports such an error; file-tree
+organization repeats only one primitive's short transaction and records its outcome in the temporary
+manifest after the commit.
 
-The automatic installer and `yatm-migrate` install, upgrade and validate backups of SQLite
-Catalogs only. Back up a MySQL Catalog with `mysqldump` while the service is stopped, together
-with the Job bundles, or keep the Library alone with a metadata export, which excludes Settings
-and Jobs. No tool moves an existing SQLite Catalog to MySQL with its Settings and Jobs; a metadata
-export imported into a new MySQL Catalog carries the Library alone.
+No foreign key ties a row to the File or the saved version it refers to, so a transaction that deletes one
+of these runs beside no other write transaction, as every transaction does on SQLite: on PostgreSQL an
+advisory lock, which the other ones share, is taken before anything else. An import, Trim, a merge, a permanent
+removal and the removal of a saved version therefore wait until a running publication batch has committed,
+and later writers wait for them. Two publications still run together and do not see each other's uncommitted
+rows: when a Scan records an original while an Archive commits a copy of the same content, neither may
+record the saved version of that original, and the next Scan of it does.
+
+Other check-then-insert paths rely on unique constraints rather than locking reads: a directory creation that
+loses to a concurrent one adopts the committed directory, while Trash containers fail the losing request
+with the constraint error. A statement that fails aborts its transaction, so a name is allocated by an
+insert that skips a taken one. Settings saves are single upserts, and Job state and revision changes stay
+serialized by the Executor's in-process revision lock.
+
+A metadata export reads one `REPEATABLE READ` snapshot. An import writes rows with their IDs and then
+moves the ID sequences past them, never back.
+
+Models, queries and their results are the same on SQLite and PostgreSQL. Only
+[`internal/resource`](../../internal/resource) knows which one a Catalog uses, and owns what differs between
+them: connections, startup checks, write transactions, snapshots, ID sequences and text matching.
+
+The automatic installer and `yatm-migrate` install, upgrade and validate backups of SQLite Catalogs
+only. The [installation guide](../operations/install.md#postgresql-catalog-backup) backs a PostgreSQL
+Catalog up with its Job bundles; a metadata export keeps the Library alone and excludes Settings and
+Jobs. No tool moves an existing SQLite Catalog to PostgreSQL with its Settings and Jobs; a metadata export
+imported into a new PostgreSQL Catalog carries the Library alone.
 
 ## Paths
 
 The [path limits](contracts.md#path-limits) bound every stored path; they are the common `PATH_MAX` and `NAME_MAX`, and the indexes below rely on them.
 
-`file_locations(location_id, path)`, `positions(media_id, path)` and
-`locations(executor_id, root_path)` are unique over the complete path. SQLite uses unique indexes
-over the full value. A MySQL index key holds at most 3072 bytes, so MySQL uses a same-named unique
-functional index over `SHA2(path, 256)` and a `<name>_prefix` index over the first 750 characters
-(600 for roots) for ordering, paging and equality lookups; `idx_positions_media_parent` keeps
-380-character prefixes. The [path indexes](../../internal/library/path_index.go) are created
-after AutoMigrate and an existing index of the same name is kept, so existing Catalogs are not
-rebuilt. Prefix matches use byte ranges (`path >= 'dir/' AND path < 'dir0'`), never `LIKE` or
+`file_locations(location_id, path)` and `positions(media_id, path)` are unique over the complete path.
+SQLite and PostgreSQL use unique indexes over the full value. PostgreSQL limits an index entry to about
+2,700 bytes, and a longer path is refused. A Location's root path is unique among those of its Executor
+without an index, so it may take the whole path limit; [Library](library.md#registered-originals) owns
+that check. Prefix matches use byte ranges (`path >= 'dir/' AND path < 'dir0'`), never `LIKE` or
 `substr`, whose case and length semantics differ between dialects.
 
 ## Derived Tape Data

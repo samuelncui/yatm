@@ -64,7 +64,7 @@ type Module struct {
 
 type row struct {
 	Key   string `gorm:"primaryKey;type:varchar(128)"`
-	Value []byte `gorm:"type:bytes;size:16777215;not null"`
+	Value []byte `gorm:"type:bytes;not null"`
 }
 
 func (row) TableName() string { return "settings" }

@@ -88,7 +88,7 @@ func startBinaryInstallationWith(t *testing.T, adjust func(*config.Config)) (*cl
 		defer cancel()
 		_, err := connection.run(ctx, "status")
 		return err == nil
-	}, 2*time.Minute, 100*time.Millisecond) // A first start creates the Catalog schema; a remote MySQL takes longest.
+	}, 2*time.Minute, 100*time.Millisecond) // A first start creates the Catalog schema; a remote server database takes longest.
 	return connection, root
 }
 

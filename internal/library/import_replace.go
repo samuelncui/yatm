@@ -8,12 +8,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// transactionOnce runs fn in one Catalog transaction. A JSONL import consumes its input stream,
-// so it cannot repeat the transaction.
-func transactionOnce(db *gorm.DB, fn func(tx *gorm.DB) error) error { return db.Transaction(fn) }
-
-// replaceCatalog runs one import replacement. A real import applies it in a single write
-// transaction, so invalid input leaves the Library unchanged. A dry run applies the same
+// replaceCatalog runs one import replacement. A real import applies it in a single exclusive
+// transaction, transact, so invalid input leaves the Library unchanged. A dry run applies the same
 // replacement to an empty staging Catalog of the current schema and discards it, so it holds
 // no Catalog writer and reports exactly what the real import would. The staging Catalog is
 // private, so the dry run applies it in one transaction that it rolls back instead of committing
@@ -23,7 +19,7 @@ func transactionOnce(db *gorm.DB, fn func(tx *gorm.DB) error) error { return db.
 // the dry run snapshots from the live Catalog on its reader. Groups the import leaves in
 // place are never revalidated by it, so the staging Catalog starts empty. The staging
 // Catalog is SQLite for every Catalog dialect: the checks are dialect-independent queries,
-// and a MySQL Catalog's required collation gives names the same binary semantics.
+// and a PostgreSQL Catalog's required collation gives names the same binary semantics.
 func (l *Library) replaceCatalog(ctx context.Context, included map[string]struct{}, dryRun bool,
 	transact func(*gorm.DB, func(*gorm.DB) error) error, apply func(tx *gorm.DB, owners map[int64]*Media) error) (rerr error) {
 	if !dryRun {
@@ -55,3 +51,7 @@ func (l *Library) replaceCatalog(ctx context.Context, included map[string]struct
 		return ErrImportDryRun
 	})
 }
+
+// sequencedTables have IDs that the database gives, and that an import writes itself. An import continues
+// their sequences after its records and before it derives rows from them.
+var sequencedTables = []string{"files", "file_versions", "locations", "media", "positions"}

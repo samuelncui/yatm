@@ -281,6 +281,19 @@ func TestFileMetadataEnforcesPublicBounds(t *testing.T) {
 		AddTags: []string{strings.Repeat("界", maxTagRunes+1)},
 	}))
 	require.Error(t, lib.EditFileMetadata(ctx, []int64{1}, FileMetadataEdit{}))
+
+	// PostgreSQL holds no NUL character, so no database gets one.
+	nul := "a\x00b"
+	require.ErrorContains(t, lib.EditFileMetadata(ctx, []int64{1}, FileMetadataEdit{Note: &nul}), "not valid UTF-8 text")
+	require.ErrorContains(t, lib.EditFileMetadata(ctx, []int64{1}, FileMetadataEdit{AddTags: []string{nul}}), "not valid UTF-8 text")
+	_, err := lib.ListFileRows(ctx, 0, entity.FileScope_FILE_SCOPE_ALL, true, nul, "", 100)
+	require.ErrorContains(t, err, "query must be valid UTF-8 text")
+	_, err = lib.ListTags(ctx, nul, "", 10)
+	require.ErrorIs(t, err, ErrInvalidPage)
+	_, _, err = lib.ListLocations(ctx, LocationListFilter{Query: nul, Limit: 10})
+	require.ErrorIs(t, err, ErrInvalidPage)
+	_, _, err = lib.ListMediaPage(ctx, &entity.MediaFilter{Query: nul})
+	require.ErrorIs(t, err, ErrInvalidPage)
 	require.Error(t, lib.EditFileMetadata(ctx, []int64{1}, FileMetadataEdit{
 		AddTags: []string{"same"}, RemoveTags: []string{" SAME "},
 	}))

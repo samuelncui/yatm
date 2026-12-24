@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/dataformat"
 	"github.com/samuelncui/yatm/internal/executor"
@@ -20,7 +19,6 @@ import (
 	"github.com/samuelncui/yatm/internal/library"
 	legacypb "github.com/samuelncui/yatm/internal/migrate/legacy/pb"
 	"github.com/samuelncui/yatm/internal/resource"
-	"github.com/samuelncui/yatm/internal/resource/resourcetest"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -34,7 +32,7 @@ func TestPrepareCommitAndCleanup(t *testing.T) {
 	// Build representative legacy Archive and Restore rows, including an interrupted item. Cleanup
 	// validates against the installation backup, which supports only SQLite.
 	ctx := context.Background()
-	db := newSQLiteLegacyTestDB(t)
+	db := newLegacyTestDB(t)
 
 	root := t.TempDir()
 	hash := sha256.Sum256([]byte("restore"))
@@ -699,33 +697,19 @@ func TestEmptyLegacyInstanceCreatesFinalJobDirectory(t *testing.T) {
 	require.DirExists(t, filepath.Join(root, "jobs"))
 }
 
-// newLegacyTestDB creates the released v0.1.x tables in a Catalog database of the tested dialect.
+// newLegacyTestDB creates the released v0.1.x tables in a SQLite Catalog, the one the import supports.
 func newLegacyTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	return migrateLegacyTables(t, openLegacyTestDB(t))
 }
 
-// openLegacyTestDB opens an empty Catalog database that accepts the released fixtures.
+// openLegacyTestDB opens an empty SQLite database that accepts the released fixtures.
 func openLegacyTestDB(t *testing.T) *gorm.DB {
-	t.Helper()
-	db, dsn := resourcetest.OpenCatalogDSN(t)
-	if db.Dialector.Name() == "mysql" {
-		// Fixtures keep unset time.Time fields, which MySQL stores as zero dates only outside
-		// NO_ZERO_DATE; the import itself writes no dates.
-		cfg, err := mysqldriver.ParseDSN(dsn)
-		require.NoError(t, err)
-		cfg.Params = map[string]string{"sql_mode": "'STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION'"}
-		db = resourcetest.Reopen(t, cfg.FormatDSN())
-	}
-	return db
-}
-
-// newSQLiteLegacyTestDB is for the installation backup, which supports only SQLite.
-func newSQLiteLegacyTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db, err := resource.OpenSQLite(filepath.Join(t.TempDir(), "main.db"))
 	require.NoError(t, err)
-	return migrateLegacyTables(t, db)
+	t.Cleanup(func() { _ = resource.CloseDB(db) })
+	return db
 }
 
 func migrateLegacyTables(t *testing.T, db *gorm.DB) *gorm.DB {

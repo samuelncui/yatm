@@ -2,6 +2,7 @@ package library
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"slices"
@@ -392,8 +393,11 @@ func (a *archiveAdmission) parent(batch *archiveImportBatch, directories []strin
 	return parentID, nil
 }
 
+// errImportNameTaken rolls back a multi-row insert that skipped a File whose name is taken.
+var errImportNameTaken = errors.New("imported File name is taken")
+
 // archiveImportBatch writes one admission batch, assuming that the names it gives are free. The
-// unique parent/name index rejects a taken one; the batch then reads what the parent holds and
+// unique parent/name index skips a taken one; the batch then reads what the parent holds and
 // resolves the name along its numbered names: a directory joins the first directory, and a File's
 // copy merges into the first regular File or takes the first free name, past any other entry.
 type archiveImportBatch struct {
@@ -435,15 +439,15 @@ func (b *archiveImportBatch) directory(parentID int64, name string) (int64, erro
 	var id int64
 	_, err := entity.ResolveName(name, func(candidate string) (bool, error) {
 		row := &fileRow{ParentID: parentID, Name: candidate, Kind: entity.FileKind_FILE_KIND_DIRECTORY}
-		err := resource.ExpectUniqueViolation(b.tx).Create(row).Error
-		if err == nil {
+		result := b.tx.Clauses(uniqueFileName).Create(row)
+		if result.Error != nil {
+			return false, fmt.Errorf("create imported directory failed, %w", result.Error)
+		}
+		if result.RowsAffected > 0 {
 			id = row.ID
 			b.counted.Directories++
 			b.learn(row)
 			return false, nil
-		}
-		if !resource.UniqueViolation(err) {
-			return false, fmt.Errorf("create imported directory failed, %w", err)
 		}
 		var held fileRow
 		if err := b.tx.Select("id", "kind").Where("parent_id = ? AND name = ?", parentID, candidate).Take(&held).Error; err != nil {
@@ -475,10 +479,10 @@ func (b *archiveImportBatch) flush() error {
 	return b.insert(files)
 }
 
-// insert writes Files in multi-row statements. A statement the unique index rejects is written
-// again after its Files are resolved: first against the names this batch knows, then, if a
-// concurrent writer took one meanwhile, against names read again. A File that merges into another
-// is left out of the statement.
+// insert writes Files in multi-row statements, each in a nested transaction. A statement that skipped a
+// taken name is rolled back and written again after its Files are resolved: first against the names
+// this batch knows, then, if a concurrent writer took one meanwhile, against names read again. A File
+// that merges into another is left out of the statement.
 func (b *archiveImportBatch) insert(files []*archiveImportFile) error {
 	for chunk := range slices.Chunk(files, positionBatchSize) {
 		for attempt := 0; ; attempt++ {
@@ -491,12 +495,23 @@ func (b *archiveImportBatch) insert(files []*archiveImportFile) error {
 			if len(rows) == 0 {
 				break
 			}
-			err := resource.ExpectUniqueViolation(b.tx).Create(rows).Error
+			err := b.tx.Transaction(func(nested *gorm.DB) error {
+				result := nested.Clauses(uniqueFileName).Create(rows)
+				if result.Error == nil && result.RowsAffected < int64(len(rows)) {
+					return errImportNameTaken
+				}
+				return result.Error
+			})
 			if err == nil {
 				break
 			}
-			if !resource.UniqueViolation(err) {
+			if !errors.Is(err, errImportNameTaken) {
 				return fmt.Errorf("create imported Files failed, %w", err)
+			}
+
+			// The rolled back rows lose the IDs the statement gave some of them.
+			for _, row := range rows {
+				row.ID = 0
 			}
 			if err := b.rename(chunk, attempt > 0); err != nil {
 				return err

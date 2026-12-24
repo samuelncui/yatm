@@ -5,6 +5,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // fileRow is the persisted File identity. File adds read-only presentation facts for callers.
@@ -78,6 +79,21 @@ func createFileRow(tx *gorm.DB, file *File) error {
 	}
 	row.apply(file)
 	return nil
+}
+
+// uniqueFileName skips the insert of a File whose parent already holds its name. A statement that fails on
+// the unique index would leave a transaction of some dialects unable to run anything else.
+var uniqueFileName = clause.OnConflict{Columns: []clause.Column{{Name: "parent_id"}, {Name: "name"}}, DoNothing: true}
+
+// insertFileRow creates file unless its parent already holds its name, and reports whether it did.
+func insertFileRow(tx *gorm.DB, file *File) (bool, error) {
+	row := fileRowFromFile(file)
+	result := tx.Clauses(uniqueFileName).Create(row)
+	if result.Error != nil || result.RowsAffected == 0 {
+		return false, result.Error
+	}
+	row.apply(file)
+	return true, nil
 }
 
 func saveFileRow(tx *gorm.DB, file *File) error {

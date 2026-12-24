@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/resource"
 	"gorm.io/gorm"
 )
 
@@ -60,7 +61,7 @@ const (
 func (l *Library) Export(ctx context.Context, w io.Writer, types []entity.LibraryEntityType) error {
 	return l.readDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		return (&Library{db: tx}).exportSnapshot(ctx, w, types)
-	})
+	}, resource.Snapshot)
 }
 
 func (l *Library) exportSnapshot(ctx context.Context, w io.Writer, types []entity.LibraryEntityType) error {
@@ -219,7 +220,7 @@ func (l *Library) importJSONL(ctx context.Context, input io.Reader, dryRun bool)
 
 	// Retain all-or-nothing import, including relationships derived from imported coverage.
 	// A dry run replays the same work in a disposable Catalog instead of holding the writer.
-	return l.replaceCatalog(ctx, included, dryRun, transactionOnce, func(tx *gorm.DB, owners map[int64]*Media) error {
+	return l.replaceCatalog(ctx, included, dryRun, resource.ExclusiveTransactionOnce, func(tx *gorm.DB, owners map[int64]*Media) error {
 		if err := clearImportedEntities(tx, included); err != nil {
 			return err
 		}
@@ -233,6 +234,9 @@ func (l *Library) importJSONL(ctx context.Context, input io.Reader, dryRun bool)
 			}
 			if record.Type == recordTypeEnd {
 				if err := validateJSONLEnd(scanner, number); err != nil {
+					return err
+				}
+				if err := resource.ContinueSequences(tx, sequencedTables...); err != nil {
 					return err
 				}
 				if err := validateRetainedImportMedia(tx, owners); err != nil {
@@ -341,6 +345,9 @@ func importCatalogRecord(ctx context.Context, tx *gorm.DB, record *jsonlInputRec
 			return fmt.Errorf("Location configuration is required")
 		}
 		if err := validateLocation(source); err != nil {
+			return err
+		}
+		if err := checkLocationRoot(tx, source); err != nil {
 			return err
 		}
 		source.Revision = 0

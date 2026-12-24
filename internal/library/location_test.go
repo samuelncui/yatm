@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
@@ -32,6 +33,80 @@ func TestLocationNameUsesThePathComponentRule(t *testing.T) {
 		s := &Location{Name: name, ExecutorID: "local", RootPath: filepath.Join(t.TempDir(), "source")}
 		require.ErrorContains(t, lib.CreateLocation(context.Background(), s), "invalid Location name", "%q", name)
 	}
+}
+
+func TestLocationRootBelongsToOneLocation(t *testing.T) {
+	ctx := context.Background()
+	_, lib := newTestLibrary(t)
+	first := locationTestSource(t, lib)
+
+	// The same executor cannot register the root again; the error names it.
+	again := &Location{Name: "Again", ExecutorID: "local", RootPath: first.RootPath}
+	err := lib.CreateLocation(ctx, again)
+	require.ErrorIs(t, err, ErrLocationRootTaken)
+	require.ErrorContains(t, err, first.RootPath)
+
+	// Another executor has its own paths.
+	require.NoError(t, lib.CreateLocation(ctx, &Location{Name: "Elsewhere", ExecutorID: "other", RootPath: first.RootPath}))
+
+	// A change to a root in use is refused and leaves the Location as it was.
+	second := locationTestSource(t, lib)
+	root := second.RootPath
+	second.RootPath = first.RootPath
+	_, err = lib.UpdateLocation(ctx, second)
+	require.ErrorIs(t, err, ErrLocationRootTaken)
+	stored, err := lib.GetLocation(ctx, second.ID)
+	require.NoError(t, err)
+	require.Equal(t, root, stored.RootPath)
+
+	// Saving a Location with its own root succeeds.
+	stored.Name = "Renamed"
+	_, err = lib.UpdateLocation(ctx, stored)
+	require.NoError(t, err)
+
+	// Importing configured directories reuses the registration of each root.
+	require.NoError(t, lib.ImportLocationPaths(ctx, "local", first.RootPath, root))
+	locations, _, err := lib.ListLocations(ctx, LocationListFilter{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, locations, 3)
+}
+
+func TestLocationRootOfMaximumLength(t *testing.T) {
+	ctx := context.Background()
+	_, lib := newTestLibrary(t)
+	root := "/" + strings.Repeat("r/", (entity.MaxPathBytes-2)/2) + "rr"[:entity.MaxPathBytes-1-(entity.MaxPathBytes-2)/2*2]
+	require.Len(t, root, entity.MaxPathBytes)
+	source := &Location{Name: "Deep", ExecutorID: "local", RootPath: root}
+	require.NoError(t, lib.CreateLocation(ctx, source))
+	require.ErrorIs(t, lib.CreateLocation(ctx, &Location{Name: "Again", ExecutorID: "local", RootPath: root}), ErrLocationRootTaken)
+}
+
+func TestConcurrentLocationRegistrationsOfOneRoot(t *testing.T) {
+	ctx := context.Background()
+	_, lib := newTestLibrary(t)
+	root := filepath.Join(t.TempDir(), "source")
+
+	// Exactly one of the registrations succeeds.
+	results := make([]error, 8)
+	var group sync.WaitGroup
+	for i := range results {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			results[i] = lib.CreateLocation(ctx, &Location{Name: "Race", ExecutorID: "local", RootPath: root})
+		}()
+	}
+	group.Wait()
+
+	succeeded := 0
+	for _, err := range results {
+		if err == nil {
+			succeeded++
+			continue
+		}
+		require.ErrorIs(t, err, ErrLocationRootTaken)
+	}
+	require.Equal(t, 1, succeeded)
 }
 
 func TestLocationConfigStoredAsProtobuf(t *testing.T) {

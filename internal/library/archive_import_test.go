@@ -432,7 +432,7 @@ func admittedTree(t *testing.T, db *gorm.DB, lib *Library) []string {
 }
 
 func TestImportArchivePositionSelectionRepeatsADeadlockedBatch(t *testing.T) {
-	// A MySQL deadlock rolls the batch back and runs it again; the repeat builds its rows afresh and
+	// A PostgreSQL deadlock rolls the batch back and runs it again; the repeat builds its rows afresh and
 	// admits what one undisturbed admission does.
 	ctx := context.Background()
 	prepare := func(t *testing.T) (*gorm.DB, *Library, *Media) {

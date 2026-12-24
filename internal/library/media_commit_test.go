@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -351,7 +350,7 @@ func TestCommitMediaRejectsASelectedFileThatIsGone(t *testing.T) {
 }
 
 func TestCommitMediaRepeatsADeadlockedBatchWithFreshVersions(t *testing.T) {
-	// A MySQL deadlock rolls the batch back and runs it again; the repeat inserts its versions
+	// A PostgreSQL deadlock rolls the batch back and runs it again; the repeat inserts its versions
 	// without the IDs the rolled-back attempt assigned, and ends like one undisturbed commit.
 	ctx := context.Background()
 	db, lib := newTestLibrary(t)
@@ -461,6 +460,19 @@ func TestCommitMediaAcceptsLTFSV1FilesWithoutAStorageOrder(t *testing.T) {
 func TestPositionMediaIndexes(t *testing.T) {
 	db, _ := newTestLibrary(t)
 
+	// The PostgreSQL driver reports the columns of an index without their order, so read the definitions.
+	if db.Dialector.Name() == "postgres" {
+		var definitions []string
+		require.NoError(t, db.Raw("SELECT indexdef FROM pg_indexes WHERE tablename = 'positions' AND indexname LIKE 'idx_positions_media_%' "+
+			"ORDER BY indexname").Scan(&definitions).Error)
+		require.Len(t, definitions, 3)
+		require.Contains(t, definitions[0], "(media_id, is_dir, written_at_ns)")
+		require.Contains(t, definitions[1], "(media_id, parent_path, path)")
+		require.Contains(t, definitions[2], "UNIQUE INDEX idx_positions_media_path")
+		require.Contains(t, definitions[2], "(media_id, path)")
+		return
+	}
+
 	// Keep path and bounded file scans on the durable Media-owned indexes.
 	indexes, err := db.Migrator().GetIndexes(&Position{})
 	require.NoError(t, err)
@@ -474,18 +486,7 @@ func TestPositionMediaIndexes(t *testing.T) {
 	require.Equal(t, []string{"media_id", "is_dir", "written_at_ns"}, columns["idx_positions_media_files"])
 	require.True(t, unique["idx_positions_media_path"])
 
-	// SQLite indexes the full path; MySQL makes its hash unique and orders by a path prefix index.
-	if db.Dialector.Name() != "mysql" {
-		require.Equal(t, []string{"media_id", "path"}, columns["idx_positions_media_path"])
-		return
-	}
-	var expression string
-	require.NoError(t, db.Raw("SELECT EXPRESSION FROM information_schema.statistics WHERE table_schema = DATABASE() "+
-		"AND table_name = 'positions' AND index_name = 'idx_positions_media_path' AND seq_in_index = 2").
-		Scan(&expression).Error)
-	require.Contains(t, strings.ToLower(expression), "sha2(`path`,256)")
-	require.Equal(t, []string{"media_id", "path"}, columns["idx_positions_media_path_prefix"])
-	require.False(t, unique["idx_positions_media_path_prefix"])
+	require.Equal(t, []string{"media_id", "path"}, columns["idx_positions_media_path"])
 }
 
 func BenchmarkCommitMediaAppend(b *testing.B) {

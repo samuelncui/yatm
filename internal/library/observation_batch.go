@@ -84,9 +84,10 @@ func (l *Library) publishObservationBatch(ctx context.Context, locationID int64,
 			results = append(results, original)
 			admitted = append(admitted, original.FileID)
 		}
-		// Only published originals can gain coverage from this observation batch.
+		// Only published originals can gain coverage from this observation batch. Naming their Files too keeps
+		// PostgreSQL from reading every File while a first Scan fills the table faster than its statistics.
 		if covered = append(covered, admitted...); len(covered) != 0 {
-			if err := reconcileCoveredVersions(tx, tx.Where("file_id IN ?", covered)); err != nil {
+			if err := reconcileCoveredVersions(tx, tx.Where("file_id IN ? AND files.id IN ?", covered, covered)); err != nil {
 				return err
 			}
 		}

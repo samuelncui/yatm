@@ -251,7 +251,7 @@ func (l *Library) ReadFileFacts(ctx context.Context, ids []int64, attributes, st
 			var versions []struct{ FileID, Size, MtimeNS int64 }
 			if err := l.readDB().WithContext(ctx).Table("file_versions v").Select("v.file_id, v.size, v.mtime_ns").
 				Where("v.file_id IN ? AND NOT EXISTS (SELECT 1 FROM file_locations o WHERE o.file_id = v.file_id)", batch).
-				Where("v.id = (SELECT latest.id FROM file_versions latest WHERE latest.file_id = v.file_id ORDER BY (SELECT MAX(archived_at_ns) FROM file_version_archives WHERE version_id = latest.id) DESC, latest.id DESC LIMIT 1)").Scan(&versions).Error; err != nil {
+				Where("v.id = (SELECT latest.id FROM file_versions latest WHERE latest.file_id = v.file_id ORDER BY (SELECT MAX(archived_at_ns) FROM file_version_archives WHERE version_id = latest.id) DESC NULLS LAST, latest.id DESC LIMIT 1)").Scan(&versions).Error; err != nil {
 				return nil, err
 			}
 			for _, version := range versions {
@@ -281,7 +281,7 @@ func (l *Library) ReadFileFacts(ctx context.Context, ids []int64, attributes, st
 			EXISTS (SELECT 1 FROM positions p WHERE p.signature = file_locations.signature AND p.is_dir = @directory) AS current_copies,
 			EXISTS (SELECT 1 FROM positions p WHERE p.signature = file_locations.signature AND p.is_dir = @directory AND p.health_status = @healthy) AS current_archive,
 			EXISTS (SELECT 1 FROM positions p WHERE p.signature = file_locations.signature AND p.is_dir = @directory AND p.health_status <> @healthy) AS current_bad_copies,
-			EXISTS (SELECT 1 FROM file_versions v WHERE v.id = (SELECT latest.id FROM file_versions latest WHERE latest.file_id = files.id ORDER BY (SELECT MAX(archived_at_ns) FROM file_version_archives WHERE version_id = latest.id) DESC,latest.id DESC LIMIT 1)
+			EXISTS (SELECT 1 FROM file_versions v WHERE v.id = (SELECT latest.id FROM file_versions latest WHERE latest.file_id = files.id ORDER BY (SELECT MAX(archived_at_ns) FROM file_version_archives WHERE version_id = latest.id) DESC NULLS LAST,latest.id DESC LIMIT 1)
 			AND NOT EXISTS (SELECT 1 FROM positions p WHERE p.signature = v.signature AND p.is_dir = @directory AND p.health_status = @healthy)) AS latest_unavailable`,
 			sql.Named("directory", false), sql.Named("healthy", entity.PositionHealth_POSITION_HEALTH_HEALTHY)).
 			Joins("LEFT JOIN file_locations ON file_locations.file_id = files.id").Where("files.id IN ?", batch).Scan(&rows).Error; err != nil {

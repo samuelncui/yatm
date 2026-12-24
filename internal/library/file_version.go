@@ -113,7 +113,7 @@ func (l *Library) GetFileVersion(ctx context.Context, id int64) (*FileVersion, e
 // LatestFileVersion selects saved content by its most recent successful archive, not row creation order.
 func (l *Library) LatestFileVersion(ctx context.Context, fileID int64) (*FileVersion, error) {
 	var version FileVersion
-	if err := l.readDB().WithContext(ctx).Select(versionDatesSelect).Where("file_id = ?", fileID).Order(versionLastArchivedSQL("file_versions") + " DESC, id DESC").First(&version).Error; err != nil {
+	if err := l.readDB().WithContext(ctx).Select(versionDatesSelect).Where("file_id = ?", fileID).Order(versionLastArchivedSQL("file_versions") + " DESC NULLS LAST, id DESC").First(&version).Error; err != nil {
 		return nil, fmt.Errorf("File %d has no saved version: %w", fileID, err)
 	}
 	return &version, nil

@@ -23,6 +23,7 @@ var statusCodes = []struct {
 }{
 	{executor.ErrAccessExcluded, codes.PermissionDenied},
 	{library.ErrLocationConflict, codes.Aborted},
+	{library.ErrLocationRootTaken, codes.Aborted},
 	{library.ErrLocationUnverified, codes.FailedPrecondition},
 	{settingspkg.ErrInvalid, codes.InvalidArgument},
 	{settingspkg.ErrStored, codes.FailedPrecondition},

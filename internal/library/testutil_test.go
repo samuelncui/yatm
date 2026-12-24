@@ -6,8 +6,9 @@ import (
 	"strconv"
 	"testing"
 
-	mysqldriver "github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/resource"
 	"github.com/samuelncui/yatm/internal/resource/resourcetest"
 	settingspkg "github.com/samuelncui/yatm/internal/settings"
 	"github.com/samuelncui/yatm/internal/treeops"
@@ -63,6 +64,8 @@ func createFileRows(t testing.TB, db *gorm.DB, files ...*File) {
 	for _, file := range files {
 		require.NoError(t, createFileRow(db, file))
 	}
+	// A fixture may give its own IDs; rows created later must not take them.
+	require.NoError(t, resource.ContinueSequences(db, sequencedTables...))
 }
 
 func mergeFiles(ctx context.Context, lib *Library, targetID int64, sourceIDs ...int64) error {
@@ -80,7 +83,7 @@ func trashFiles(ctx context.Context, lib *Library, ids ...int64) error {
 	return err
 }
 
-// deadlockOnce makes the first insert into table fail like a MySQL deadlock after it ran, so the
+// deadlockOnce makes the first insert into table fail like a PostgreSQL deadlock after it ran, so the
 // enclosing write transaction rolls back and runs again. It returns the IDs each insert's rows
 // carried before the statement, one slice per statement.
 func deadlockOnce(t *testing.T, db *gorm.DB, table string) *[][]int64 {
@@ -104,7 +107,7 @@ func deadlockOnce(t *testing.T, db *gorm.DB, table string) *[][]int64 {
 	}))
 	require.NoError(t, db.Callback().Create().After("gorm:create").Register(after, func(tx *gorm.DB) {
 		if tx.Statement.Table == table && len(seen) == 1 {
-			tx.AddError(&mysqldriver.MySQLError{Number: 1213, Message: "injected deadlock"})
+			tx.AddError(&pgconn.PgError{Code: "40P01", Message: "injected deadlock"})
 		}
 	}))
 	t.Cleanup(func() {

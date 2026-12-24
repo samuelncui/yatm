@@ -608,7 +608,7 @@ func TestCleanupFailedJobIgnoresCanceledContext(t *testing.T) {
 
 func TestExecutorRefusesLegacySchema(t *testing.T) {
 	db := resourcetest.OpenCatalog(t)
-	require.NoError(t, db.Exec("CREATE TABLE jobs (id INTEGER PRIMARY KEY, status INTEGER, priority INTEGER, state BLOB, create_time DATETIME, update_time DATETIME)").Error)
+	require.NoError(t, db.Exec("CREATE TABLE jobs (id INTEGER PRIMARY KEY, status INTEGER, priority INTEGER, state TEXT, create_time TEXT, update_time TEXT)").Error)
 
 	exe := New(db, &library.Library{}, nil, nil, Paths{Work: t.TempDir()}, Scripts{}, nil)
 	require.ErrorContains(t, exe.AutoMigrate(), "yatm-migrate")

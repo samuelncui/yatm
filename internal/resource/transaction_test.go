@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	mysqldriver "github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -14,10 +14,10 @@ func TestWriteTransactionRepeatsOnlyAbortedOutermostTransactions(t *testing.T) {
 	db, err := OpenSQLite(filepath.Join(t.TempDir(), "catalog.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, CloseDB(db)) })
-	deadlock := &mysqldriver.MySQLError{Number: mysqlDeadlock}
-	timeout := &mysqldriver.MySQLError{Number: mysqlLockWaitTimeout}
+	deadlock := &pgconn.PgError{Code: postgresDeadlock}
+	serialization := &pgconn.PgError{Code: postgresSerializationFailure}
 
-	// A deadlock or lock wait timeout repeats the whole transaction until it succeeds.
+	// A deadlock or serialization failure repeats the whole transaction until it succeeds.
 	attempts := 0
 	require.NoError(t, WriteTransaction(db, func(*gorm.DB) error {
 		attempts++
@@ -25,7 +25,7 @@ func TestWriteTransactionRepeatsOnlyAbortedOutermostTransactions(t *testing.T) {
 			return deadlock
 		}
 		if attempts == 2 {
-			return timeout
+			return serialization
 		}
 		return nil
 	}))

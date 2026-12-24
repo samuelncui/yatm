@@ -2,7 +2,9 @@ package library
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strconv"
 	"testing"
@@ -11,6 +13,7 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/resource"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sync/errgroup"
 	"gorm.io/gorm"
 )
 
@@ -91,6 +94,41 @@ func TestTrimKeepsAFileSavedAfterItsSelection(t *testing.T) {
 	var names []string
 	require.NoError(t, db.Model(ModelFile).Pluck("name", &names).Error)
 	require.Equal(t, []string{"saved"}, names)
+}
+
+func TestTrimAndAnArchiveLeaveNoVersionWithoutItsFile(t *testing.T) {
+	// An Archive publishes raw inputs while Trim removes Files without a version. Either the Archive is first
+	// and the Files stay, or Trim is and the publication fails.
+	ctx := context.Background()
+	db, lib := newTestLibrary(t)
+	for round := range 5 {
+		inputs := make([]*fileRow, 500)
+		for index := range inputs {
+			inputs[index] = &fileRow{Name: fmt.Sprintf("%d-%03d", round, index), Kind: entity.FileKind_FILE_KIND_REGULAR}
+		}
+		require.NoError(t, db.CreateInBatches(inputs, batchSize).Error)
+		files := make([]*MediaFile, len(inputs))
+		for index, input := range inputs {
+			hash := sha256.Sum256([]byte(input.Name))
+			files[index] = &MediaFile{Expected: &entity.ExpectedFile{FileId: input.ID}, Path: input.Name, Size: 1, Mode: 0o644, Hash: hash[:], WriteTime: time.Unix(1, 0)}
+		}
+
+		var group errgroup.Group
+		var published error
+		group.Go(func() error {
+			_, published = lib.CommitMedia(ctx, &Media{Kind: entity.MediaKind_MEDIA_KIND_VOLUME, Identity: fmt.Sprintf("00000000-0000-0000-0000-%012d", round+1),
+				Profile: entity.NewVolumeProfile("", false)}, mediaFileSource(files...))
+			return nil
+		})
+		group.Go(func() error { _, err := lib.Trim(ctx, false, true, false); return err })
+		require.NoError(t, group.Wait())
+		if published != nil {
+			require.ErrorContains(t, published, "selected Archive File is missing")
+		}
+		var orphans int64
+		require.NoError(t, db.Model(&FileVersion{}).Where("NOT EXISTS (SELECT 1 FROM files WHERE files.id = file_versions.file_id)").Count(&orphans).Error)
+		require.Zero(t, orphans, "round %d", round)
+	}
 }
 
 func TestDeleteLocationRemovesEachBatchAsOneWrite(t *testing.T) {

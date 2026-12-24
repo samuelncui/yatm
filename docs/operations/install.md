@@ -113,7 +113,7 @@ sudo systemctl show yatm-httpd.service --property MainPID,WorkingDirectory,Fragm
 /opt/yatm/yatm-cli --server http://127.0.0.1:8080 --timeout 3s status
 ```
 
-Compare each program's reported version/commit with the package `VERSION` and `COMMIT`, and confirm that the readiness endpoint belongs to the unit's `MainPID`; the automatic installer performs [these checks](upgrade.md#readiness-checks). Review paths, database settings, listener/domain, optional Tape devices/scripts, and Preview settings before starting. Manual commands above are for a new installation only. If installing elsewhere, update the service and scripts for that location. The Catalog uses SQLite or [MySQL 8.0.17 or later](../architecture/persistence.md#mysql-catalog); per-Job state uses SQLite bundles. A MySQL Catalog needs a database created with `CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin`, and its backup is a Library metadata export or a `mysqldump` taken while the service is stopped.
+Compare each program's reported version/commit with the package `VERSION` and `COMMIT`, and confirm that the readiness endpoint belongs to the unit's `MainPID`; the automatic installer performs [these checks](upgrade.md#readiness-checks). Review paths, database settings, listener/domain, optional Tape devices/scripts, and Preview settings before starting. Manual commands above are for a new installation only. If installing elsewhere, update the service and scripts for that location. The Catalog uses SQLite or [PostgreSQL 15 or later](../architecture/persistence.md#postgresql-catalog); per-Job state uses SQLite bundles. A PostgreSQL Catalog needs a database created with `TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER libc LC_COLLATE 'C' LC_CTYPE 'C'`, has its own [backup steps](#postgresql-catalog-backup), and limits an index entry to about 2,700 bytes, so a [longer path](../architecture/persistence.md#paths) is refused.
 
 Automatic upgrade and the documented offline migration cover standard SQLite layouts contained in the installation backup. External databases, Job storage, scripts or captured indexes need a layout-specific migration procedure and coordinated backup before Prepare or Commit; the contained-layout command sequence does not cover them. See the [offline migration scope](offline-migration.md#offline-migration). Other platform archives use manual installation and carry explicit runtime-validation or experimental labels.
 
@@ -122,6 +122,13 @@ Automatic upgrade and the documented offline migration cover standard SQLite lay
 The SQLite Catalog always uses WAL, so Catalog reads proceed during a write and a long Library write does not stall the UI or other Jobs.
 Keep the SQLite database on a local disk even when the service runs on a NAS. Do not place it on an
 SMB/NFS share; [Backups](#backups) explains how to copy it safely.
+
+When a PostgreSQL server runs on the same host, connect through its Unix socket, for example
+`postgres://yatm:CHANGE_ME@/yatm?host=/var/run/postgresql` in `database.dsn`, with the socket
+directory of your server. Every statement then skips the network stack, so recording many files takes
+clearly less time. Socket connections follow the `local` lines of the server's
+[`pg_hba.conf`](https://www.postgresql.org/docs/current/auth-pg-hba-conf.html), which many
+distributions set to `peer`; allow the role to use its password there.
 
 `paths.access` defines administrator-approved directory roots and optional ordered gitignore exclusions. Daily original/Restore directory choices live in **Settings → Locations**, not YAML. `paths.work` owns execution artifacts and is relative to the service working directory when not absolute. A relative `preview.root` resolves under it, defaulting to `previews`; an absolute Preview root is used directly. Restore destinations are not archive Media. See [Location configuration and migration](#locations).
 
@@ -146,8 +153,87 @@ File contents on Tape or Volume Media are archived copies, not backups; see
 [Archive, Restore and Scan](jobs.md).
 
 To back up a running installation, export Library metadata or stop the service and copy the
-complete installation. Installation backups leave out Previews: a Scan regenerates them from originals, but content whose only copy is on Tape needs a Restore first. Copying only a live main database file is not a backup: WAL sidecars may
+complete installation; a [PostgreSQL Catalog](#postgresql-catalog-backup) is outside the installation
+and needs its own dump. Installation backups leave out Previews: a Scan regenerates them from originals, but content whose only copy is on Tape needs a Restore first. Copying only a live main database file is not a backup: WAL sidecars may
 contain committed data.
+
+### PostgreSQL Catalog Backup
+
+With `database.dialect: postgres`, a backup is a dump of the database together with a copy of the
+installation directory, both taken while the service is stopped. The installer takes neither: it
+installs and upgrades only installations with a SQLite Catalog. Use the `pg_dump` and `pg_restore` of
+the server's major version. A newer `pg_dump` can write a dump that the older server does not load,
+and an older one refuses to dump.
+
+The commands use the role and database `yatm` on `127.0.0.1:5432`; take yours from `database.dsn` in
+`/opt/yatm/config.yaml`. `pg_dump` and `pg_restore` ask for the role's password unless
+[`.pgpass`](https://www.postgresql.org/docs/current/libpq-pgpass.html) has it.
+
+#### Back Up
+
+Let running Jobs finish, then run:
+
+```shell
+sudo systemctl stop yatm-httpd.service
+sudo install -d -m 700 /var/backups/yatm
+sudo pg_dump --format=custom --file=/var/backups/yatm/catalog.dump \
+  "postgres://yatm@127.0.0.1:5432/yatm"
+sudo tar --create --gzip --acls --xattrs --numeric-owner \
+  --file=/var/backups/yatm/installation.tar.gz --directory=/opt/yatm .
+sudo systemctl start yatm-httpd.service
+```
+
+The backup is complete only when both `pg_dump` and `tar` succeed. The next run overwrites these two files, so keep
+a copy of each backup elsewhere, and keep it private: it holds the database password and the Media
+encryption keys. The two files belong together; do not combine a dump and an installation copy taken
+at different times.
+
+The commands cover what is inside `/opt/yatm`. Copy a `paths.work`, `preview.root` or configured script that is
+kept elsewhere at the same time, and put it back at the same path. Originals and Media are not part of
+this backup.
+
+#### Restore
+
+Restore into a new, empty database and an empty `/opt/yatm`, on a server of the same PostgreSQL major
+version. On a machine that still has the installation, stop the service and move `/opt/yatm` aside
+first. With the two backup files in `/var/backups/yatm`:
+
+1. Create the role and the database, with the password of `database.dsn`. Skip the first command if
+   the role exists. If the server still has the old database, choose another database name here, in
+   the `pg_restore` and `vacuumdb` commands below, and in `database.dsn` after unpacking. YATM refuses
+   to start on a database with another encoding, collation or character type, so create it exactly like this:
+
+   ```shell
+   sudo -u postgres psql -c "CREATE ROLE yatm LOGIN PASSWORD 'CHANGE_ME'"
+   sudo -u postgres psql -c "CREATE DATABASE yatm OWNER yatm TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER libc LC_COLLATE 'C' LC_CTYPE 'C'"
+   ```
+
+2. Unpack the installation and load the dump:
+
+   ```shell
+   sudo install -d /opt/yatm
+   sudo tar --extract --gzip --acls --xattrs --numeric-owner \
+     --file=/var/backups/yatm/installation.tar.gz --directory=/opt/yatm
+   sudo pg_restore --exit-on-error --single-transaction --no-owner \
+     --dbname="postgres://yatm@127.0.0.1:5432/yatm" /var/backups/yatm/catalog.dump
+   sudo -u postgres vacuumdb --analyze-only --dbname=yatm
+   ```
+
+   `pg_restore` loads everything or nothing: an error, such as tables that already exist, leaves the
+   database as it was.
+
+3. Start the service and check it:
+
+   ```shell
+   sudo systemctl daemon-reload
+   sudo systemctl enable /opt/yatm/yatm-httpd.service
+   sudo systemctl start yatm-httpd.service
+   systemctl status yatm-httpd.service
+   /opt/yatm/yatm-cli --server http://127.0.0.1:8080 status
+   /opt/yatm/yatm-cli --server http://127.0.0.1:8080 job list
+   ```
+
+   Then open the UI and check the Library, Jobs and **Settings**.
 
 ## Optional Agent Skill
 

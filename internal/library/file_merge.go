@@ -25,17 +25,18 @@ func (l *Library) RemoveFileVersion(ctx context.Context, fileID, versionID int64
 		return 1, nil
 	}
 
-	// Archive dates go first, bound to the owned version, so an interruption leaves a version that a repeat removes.
-	db := l.db.WithContext(ctx)
-	if err := db.Where("version_id IN (?)", owned(db.Model(&FileVersion{}).Select("id"))).Delete(&FileVersionArchive{}).Error; err != nil {
+	// An Archive that saves the same content meanwhile adds a date to the version, or a new version.
+	if err := resource.ExclusiveTransaction(l.db.WithContext(ctx), func(tx *gorm.DB) error {
+		if err := tx.Where("version_id IN (?)", owned(tx.Model(&FileVersion{}).Select("id"))).Delete(&FileVersionArchive{}).Error; err != nil {
+			return err
+		}
+		result := owned(tx).Delete(&FileVersion{})
+		if result.Error == nil && result.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return result.Error
+	}); err != nil {
 		return 0, err
-	}
-	result := owned(db).Delete(&FileVersion{})
-	if result.Error != nil {
-		return 0, result.Error
-	}
-	if result.RowsAffected == 0 {
-		return 0, gorm.ErrRecordNotFound
 	}
 	return 1, nil
 }
@@ -62,7 +63,7 @@ func (l *Library) MergeFileMembers(ctx context.Context, targetID int64,
 
 	// Version reassignment, source retirement and annotations must commit together on write failure.
 	var merged int64
-	err := resource.WriteTransaction(l.db.WithContext(ctx), func(tx *gorm.DB) error {
+	err := resource.ExclusiveTransaction(l.db.WithContext(ctx), func(tx *gorm.DB) error {
 		merged = 0
 		var row fileRow
 		if err := tx.First(&row, targetID).Error; err != nil {

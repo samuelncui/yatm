@@ -44,7 +44,8 @@ func CheckCatalog(db *gorm.DB) (bool, error) {
 		return false, fmt.Errorf("inspect Catalog tables failed, %w", err)
 	}
 	for _, table := range tables {
-		if db.Dialector.Name() == "sqlite" && strings.HasPrefix(table, "sqlite_") {
+		// SQLite keeps tables of its own under this prefix.
+		if strings.HasPrefix(table, "sqlite_") {
 			continue
 		}
 		return false, ErrUnsupportedCatalog

@@ -10,6 +10,10 @@ nothing detects or converts that data. Install the new Alpha fresh instead; see
 
 ## Step-by-Step Upgrade
 
+An installation with a PostgreSQL Catalog cannot use these steps, because the installer refuses it.
+Before changing its programs by hand, take a
+[PostgreSQL Catalog backup](install.md#postgresql-catalog-backup).
+
 1. **Read the release notes** for every release between the installed version
    (`cat /opt/yatm/VERSION`) and the target on the
    [releases page](https://github.com/samuelncui/yatm/releases). They name Settings or Tape script

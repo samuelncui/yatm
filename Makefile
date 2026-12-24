@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help build backend backend-linux frontend release release-check preview generate demo demo-dev check test-race test-mysql test-decoders test-e2e test-performance-tools performance-collect performance-check
+.PHONY: help build backend backend-linux frontend release release-check preview generate demo demo-dev check test-race test-postgres test-decoders test-e2e test-performance-tools performance-collect performance-check
 
 PERF_TIER ?= fast
 
@@ -18,7 +18,7 @@ help:
 	  '  demo-dev      Start the Demo backend and Vite hot reload' \
 	  '  check         Run full integration checks (use affected runners during review)' \
 	  '  test-race     Run Go race checks' \
-	  '  test-mysql    Run Go tests on MySQL Catalogs (YATM_TEST_MYSQL_DSN, or a local Docker mysql:8.0)' \
+	  '  test-postgres Run Go tests on PostgreSQL Catalogs (YATM_TEST_POSTGRES_DSN, or a local Docker postgres:17)' \
 	  '  test-decoders Decode compressed frames with released zstd and lz4 versions' \
 	  '  test-e2e      Run CLI E2E against explicitly selected candidate binaries' \
 	  '  test-package-tools Check the local/SSH package-acceptance controller' \
@@ -81,8 +81,8 @@ release-check:
 test-race:
 	go test -race ./...
 
-test-mysql:
-	./dev/test-mysql.sh
+test-postgres:
+	./dev/test-postgres.sh
 
 test-decoders:
 	./dev/test-decoders.sh

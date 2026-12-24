@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/resource"
 	"gorm.io/gorm"
 )
 
@@ -108,20 +107,20 @@ func (l *Library) mkdir(ctx context.Context, tx *gorm.DB, parentID int64, name s
 		Mode:     uint32(fs.ModeDir | (fs.ModePerm & perm)),
 		ModTime:  time.Now(),
 	}
-	createErr := createFileRow(resource.ExpectUniqueViolation(tx), dir)
-	if createErr == nil {
+	created, err := insertFileRow(tx, dir)
+	if err != nil {
+		return nil, fmt.Errorf("create fail, err= %w", err)
+	}
+	if created {
 		return dir, nil
 	}
-	if !resource.UniqueViolation(createErr) {
-		return nil, fmt.Errorf("create fail, err= %w", createErr)
-	}
 
-	// The unique parent/name index rejects a name a concurrent writer committed after the read
-	// above; that entry is then classified like one that already existed.
+	// A concurrent writer committed the name after the read above; that entry is then classified like
+	// one that already existed.
 	if origin, err := existingMkdirEntry(tx, parentID, name); origin != nil || err != nil {
 		return origin, err
 	}
-	return nil, fmt.Errorf("create fail, err= %w", createErr)
+	return nil, fmt.Errorf("create fail, the name is taken, parent_id=%d name=%q", parentID, name)
 }
 
 // existingMkdirEntry returns nil, nil when no entry holds the name.

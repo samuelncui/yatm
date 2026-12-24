@@ -62,7 +62,7 @@ func (s *locationService) Create(ctx context.Context, req *entity.CreateLocation
 	source := &library.Location{Name: req.Location.Name, ExecutorID: "local", RootPath: root, RestoreTarget: req.Location.RestoreTarget,
 		Config: &entity.LocationConfig{Ignore: exclusions, UseMmap: req.Location.Config.GetUseMmap()}}
 
-	// Unique root conflicts cannot overwrite an existing registration or index.
+	// A root that another registration has is refused and overwrites neither that one nor its index.
 	if err := s.api.lib.CreateLocation(ctx, source); err != nil {
 		return nil, err
 	}

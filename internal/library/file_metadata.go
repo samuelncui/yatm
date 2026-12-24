@@ -56,9 +56,12 @@ func (l *Library) mGetFileTags(ctx context.Context, tx *gorm.DB, ids ...int64) (
 	return results, nil
 }
 
+// validText reports whether every database can hold a text: PostgreSQL refuses a NUL character.
+func validText(value string) bool { return utf8.ValidString(value) && !strings.ContainsRune(value, 0) }
+
 func validateFileNote(note string) error {
-	if !utf8.ValidString(note) {
-		return fmt.Errorf("File note is not valid UTF-8")
+	if !validText(note) {
+		return fmt.Errorf("File note is not valid UTF-8 text")
 	}
 	if utf8.RuneCountInString(note) > maxNoteRunes {
 		return fmt.Errorf("File note exceeds %d characters", maxNoteRunes)
@@ -155,8 +158,8 @@ func normalizeTags(tags []string) ([]string, error) {
 	seen := make(map[string]struct{}, len(tags))
 	normalized := make([]string, 0, len(tags))
 	for _, value := range tags {
-		if !utf8.ValidString(value) {
-			return nil, fmt.Errorf("Tag is not valid UTF-8")
+		if !validText(value) {
+			return nil, fmt.Errorf("Tag is not valid UTF-8 text")
 		}
 		tag := strings.ToLower(strings.TrimSpace(value))
 		if tag == "" {
@@ -287,6 +290,8 @@ func (l *Library) mergeFileMetadata(
 	return l.mergeSourceMetadata(ctx, tx, []*File{source}, target)
 }
 
+// deleteFileRows deletes Files with their saved versions, tags and original associations in an exclusive
+// transaction.
 func deleteFileRows(ctx context.Context, tx *gorm.DB, ids []int64) error {
 	// Delete dependent Tag relations before their File identities.
 	ids = uniqueFileIDs(ids)

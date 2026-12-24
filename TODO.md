@@ -9,4 +9,3 @@ behavior or authorize API/data changes.
 - [ ] Accept Volumes on a real hard disk: FORMAT, APPEND, Restore and Media Scan with the bundled `ext4` and `btrfs-zoned` Script groups, including mounting a `btrfs-zoned` FORMAT with the default DUP metadata profile on a Linux 5.18 or later kernel ([Devices](docs/architecture/devices.md#hard-disks)).
 - [ ] Accept the read and write error rules on physical Tape: LTFS reads after an I/O error, and tar medium-error relocation on a defective cartridge ([Jobs](docs/architecture/jobs.md#read-failures), [Tape formats](docs/architecture/tape-formats.md)).
 - [ ] Research letting one File appear in several Library folders. Deferred by the developer; if resumed, the preferred direction is several names for one regular File, like a hard link, rather than shortcut entries.
-- [ ] Confirm that multi-row INSERT ID back-fill on a MySQL Catalog stays correct with concurrent writers under InnoDB's interleaved auto-increment mode.

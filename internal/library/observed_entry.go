@@ -9,7 +9,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/resource"
 	"gorm.io/gorm"
 )
 
@@ -54,8 +53,8 @@ func createImportedFile(tx *gorm.DB, logicalPath string) (*File, error) {
 // names of name: a directory joins the first directory, and a leaf attaches to the first regular
 // File that nothing binds to a live entry yet, so a repeat reaches the File the first one created.
 // Independent Jobs allocate names concurrently, so the unique parent/name index decides: when it
-// rejects a name, the entry holding it is read, and an entry the node cannot reuse makes it try the
-// next numbered name. A directory component usually exists already, so it is read before inserting.
+// holds a name already, the entry is read, and an entry the node cannot reuse makes it try the next
+// numbered name. A directory component usually exists already, so it is read before inserting.
 func importedFileNode(tx *gorm.DB, parentID int64, name string, directory bool) (*File, error) {
 	// Reject invalid names before resolving or creating any logical node.
 	if !utf8.ValidString(name) {
@@ -93,8 +92,7 @@ func importedFileNode(tx *gorm.DB, parentID int64, name string, directory bool) 
 			}
 		}
 		file.Name = candidate
-		err := createFileRow(resource.ExpectUniqueViolation(tx), file)
-		if err == nil || !resource.UniqueViolation(err) {
+		if created, err := insertFileRow(tx, file); err != nil || created {
 			return false, err
 		}
 		if directory {

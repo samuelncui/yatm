@@ -2,6 +2,7 @@ package library
 
 import (
 	"context"
+	"sync"
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/dataformat"
@@ -19,6 +20,9 @@ type Library struct {
 	db     *gorm.DB
 	reader *gorm.DB
 	work   string
+
+	// locationRoots serializes a check of a Location's root path with the write that follows it.
+	locationRoots sync.Mutex
 
 	// settings reads the Library Settings group on the Library's own connection; settingsAt
 	// reads it on a transaction. Both are nil for a Library without a Settings source.
@@ -75,11 +79,8 @@ func (l *Library) AutoMigrate() error {
 		return err
 	}
 	// Organization, originals and saved content have separate authoritative records.
-	if err := l.db.AutoMigrate(ModelFile, ModelFileTag, ModelMedia, ModelPosition, &Location{},
-		&FileLocation{}, &FileVersion{}, &FileVersionArchive{}, &FileTrackingKey{}); err != nil {
-		return err
-	}
-	return createPathIndexes(l.db)
+	return l.db.AutoMigrate(ModelFile, ModelFileTag, ModelMedia, ModelPosition, &Location{},
+		&FileLocation{}, &FileVersion{}, &FileVersionArchive{}, &FileTrackingKey{})
 }
 
 // TrimResult reports the rows one trim removed, or would remove under a dry run.
@@ -142,7 +143,7 @@ func (l *Library) Trim(ctx context.Context, position, file, dryRun bool) (*TrimR
 		// A running Archive can save a selected File after the selection, such as the raw input it
 		// publishes; that File and its new version stay.
 		var removed int64
-		if err := resource.WriteTransaction(l.db.WithContext(ctx), func(tx *gorm.DB) error {
+		if err := resource.ExclusiveTransaction(l.db.WithContext(ctx), func(tx *gorm.DB) error {
 			var unsaved []int64
 			if err := unsavedFiles(tx).Where("id IN ?", ids).Pluck("id", &unsaved).Error; err != nil {
 				return err

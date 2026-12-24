@@ -71,8 +71,8 @@ func parseFilesQuery(query string) (querystring.Condition, error) {
 	if query == "" {
 		return nil, nil
 	}
-	if !utf8.ValidString(query) || utf8.RuneCountInString(query) > maxFileSearchRunes {
-		return nil, fmt.Errorf("query must be valid UTF-8 and at most %d characters", maxFileSearchRunes)
+	if !validText(query) || utf8.RuneCountInString(query) > maxFileSearchRunes {
+		return nil, fmt.Errorf("query must be valid UTF-8 text and at most %d characters", maxFileSearchRunes)
 	}
 	return querystring.Parse(query)
 }
@@ -116,16 +116,21 @@ func (l *Library) MatchLiveQuery(ctx context.Context, query *FilesQuery, rows []
 
 	// A small derived table keeps SQLite parameter counts bounded on either driver.
 	const pageSize = 64
+
+	// The first SELECT gives the columns their names and types and no row; the observed rows follow it.
+	const columns = "SELECT files.id AS row_index, files.id, o.location_id, files.name, files.note, files.kind, o.size, o.mtime_ns, " +
+		"o.signature, 1 = 0 AS has_original, 1 = 0 AS has_archive, 1 = 0 AS has_unknown " +
+		"FROM files JOIN file_locations o ON o.file_id = files.id WHERE 1 = 0"
 	for start := 0; start < len(rows); start += pageSize {
 		end := start + pageSize
 		if end > len(rows) {
 			end = len(rows)
 		}
-		selects := make([]string, 0, end-start)
+		selects := append(make([]string, 0, end-start+1), columns)
 		values := make([]any, 0, (end-start)*12)
 		for index := start; index < end; index++ {
 			row := rows[index]
-			selects = append(selects, "SELECT ? AS row_index, ? AS id, ? AS location_id, ? AS name, ? AS note, ? AS kind, ? AS size, ? AS mtime_ns, ? AS signature, ? AS has_original, ? AS has_archive, ? AS has_unknown")
+			selects = append(selects, "SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?")
 			kind := row.Kind
 			if kind == entity.EntryKind_ENTRY_KIND_UNSPECIFIED {
 				kind = entity.EntryKind_ENTRY_KIND_FILE

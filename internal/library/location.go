@@ -21,6 +21,8 @@ import (
 var (
 	ErrLocationConflict   = errors.New("Location changed; reload and retry")
 	ErrLocationUnverified = errors.New("Location root is not usable for access")
+	// ErrLocationRootTaken marks a root path that another Location of the same executor has.
+	ErrLocationRootTaken = errors.New("another Location has this root path")
 )
 
 // LocationTrashDirectory is the reserved, browsable recycle bin of a Location.
@@ -47,7 +49,7 @@ type Location struct {
 	Name          string                 `gorm:"type:varchar(256);not null" json:"name"`
 	ExecutorID    string                 `gorm:"type:varchar(128);not null" json:"executor_id"`
 	RootPath      string                 `gorm:"type:varchar(4096);not null" json:"root_path"`
-	Config        *entity.LocationConfig `gorm:"type:bytes;size:16777215" json:"config"`
+	Config        *entity.LocationConfig `gorm:"type:bytes" json:"config"`
 	RestoreTarget bool                   `json:"restore_target"`
 	CreatedAtNS   int64                  `gorm:"autoCreateTime:nano" json:"created_at_ns,string"`
 	// Revision is the time of the last change, kept strictly increasing; edits check it, and the
@@ -111,6 +113,21 @@ func maxLocationRevision(previous, now int64) int64 {
 	return previous + 1
 }
 
+// checkLocationRoot refuses a root path that another Location of the same executor has. No index
+// holds this: PostgreSQL limits an index entry to less than a root path may take. A caller that
+// writes concurrently holds locationRoots from this check through its write.
+func checkLocationRoot(db *gorm.DB, s *Location) error {
+	var others int64
+	if err := db.Model(&Location{}).Where("executor_id = ? AND root_path = ? AND id <> ?", s.ExecutorID, s.RootPath, s.ID).
+		Count(&others).Error; err != nil {
+		return fmt.Errorf("check Location root failed, root_path=%q, %w", s.RootPath, err)
+	}
+	if others > 0 {
+		return fmt.Errorf("%w, root_path=%q", ErrLocationRootTaken, s.RootPath)
+	}
+	return nil
+}
+
 // GetLocationForJob reads the Location a Job is about to admit.
 func (l *Library) GetLocationForJob(ctx context.Context, id int64) (*Location, error) {
 	var source Location
@@ -161,7 +178,7 @@ func validateLocation(s *Location) error {
 }
 
 func (l *Library) CreateLocation(ctx context.Context, s *Location) error {
-	// Validate the registration; database uniqueness resolves root conflicts.
+	// Validate the registration before looking at others.
 	if err := validateLocation(s); err != nil {
 		return err
 	}
@@ -171,7 +188,13 @@ func (l *Library) CreateLocation(ctx context.Context, s *Location) error {
 
 	// Registration records the path, but does not claim a complete directory observation.
 	s.ID = 0
-	if err := l.db.WithContext(ctx).Create(s).Error; err != nil {
+	l.locationRoots.Lock()
+	defer l.locationRoots.Unlock()
+	db := l.db.WithContext(ctx)
+	if err := checkLocationRoot(db, s); err != nil {
+		return err
+	}
+	if err := db.Create(s).Error; err != nil {
 		return fmt.Errorf("register Location failed, %w", err)
 	}
 	return nil
@@ -211,6 +234,9 @@ func (l *Library) ListLocations(ctx context.Context, filter LocationListFilter) 
 	if filter.RestoreTarget != nil {
 		query = query.Where("restore_target = ?", *filter.RestoreTarget)
 	}
+	if !validText(filter.Query) {
+		return nil, false, fmt.Errorf("%w, Location query is not valid UTF-8 text", ErrInvalidPage)
+	}
 	if text := strings.TrimSpace(filter.Query); text != "" {
 		query = query.Where(clause.Or(containsExpression("name", text), containsExpression("root_path", text)))
 	}
@@ -238,6 +264,8 @@ func (l *Library) UpdateLocation(ctx context.Context, s *Location) (*Location, e
 	// agree with it, so an entry whose root moved away simply stops confirming instead of being
 	// assumed. Dropping it instead made an Ignore edit silently unconfirm every File of the
 	// Location until an operator scanned the whole tree again.
+	l.locationRoots.Lock()
+	defer l.locationRoots.Unlock()
 	db := l.db.WithContext(ctx)
 	var stored Location
 	if err := db.First(&stored, s.ID).Error; err != nil {
@@ -245,6 +273,9 @@ func (l *Library) UpdateLocation(ctx context.Context, s *Location) (*Location, e
 	}
 	stored.Name, stored.RootPath, stored.Config = s.Name, s.RootPath, s.Config
 	stored.RestoreTarget = s.RestoreTarget
+	if err := checkLocationRoot(db, &stored); err != nil {
+		return s, err
+	}
 	if err := db.Save(&stored).Error; err != nil {
 		return s, err
 	}

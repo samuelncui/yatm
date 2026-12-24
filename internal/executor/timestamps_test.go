@@ -61,7 +61,7 @@ func TestJobNanosecondsRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	for _, column := range columns {
 		if column.Name() == "deleted_at_ns" {
-			require.Contains(t, strings.ToLower(column.DatabaseTypeName()), "bigint")
+			require.Contains(t, []string{"bigint", "int8"}, strings.ToLower(column.DatabaseTypeName()))
 			declared, _ := column.ColumnType()
 			require.NotContains(t, strings.ToLower(declared), "unsigned")
 		}
