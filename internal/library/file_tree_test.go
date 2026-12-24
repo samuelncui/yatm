@@ -742,3 +742,44 @@ func TestMkdirReusesADirectoryCommittedAfterItsRead(t *testing.T) {
 	require.Equal(t, committed, dir.ID)
 	require.Empty(t, logged.String())
 }
+
+func TestMoveRefusesAFolderTakingTheTrashName(t *testing.T) {
+	// The Library root name of Trash belongs to it, whether or not the Trash exists yet and
+	// whatever the folder holds.
+	for _, test := range []struct {
+		name         string
+		trash, child bool
+	}{
+		{name: "empty folder", trash: true},
+		{name: "folder with a file", trash: true, child: true},
+		{name: "before the first removal"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := context.Background()
+			db, lib := newTestLibrary(t)
+			if test.trash {
+				_, err := lib.newTrash(ctx, db)
+				require.NoError(t, err)
+			}
+			folder, err := lib.MkdirAll(ctx, 0, "holds/"+TrashName, 0o755)
+			require.NoError(t, err)
+			note := "mine"
+			require.NoError(t, lib.EditFileMetadata(ctx, []int64{folder.ID}, FileMetadataEdit{Note: &note}))
+			if test.child {
+				require.NoError(t, createFileRow(db, &File{ParentID: folder.ID, Name: "file.txt"}))
+			}
+
+			folder.ParentID = 0
+			require.ErrorContains(t, lib.MoveFile(ctx, folder), "is reserved for Trash")
+			stored, err := lib.GetByPath(ctx, 0, "holds/"+TrashName)
+			require.NoError(t, err)
+			require.NotNil(t, stored)
+			require.Equal(t, note, stored.Note)
+			if test.trash {
+				trash, err := lib.GetFile(ctx, TrashFileID)
+				require.NoError(t, err)
+				require.Empty(t, trash.Note)
+			}
+		})
+	}
+}

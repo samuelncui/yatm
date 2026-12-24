@@ -59,7 +59,8 @@ type Receipt struct {
 // Store implements storage primitives, not organization policy. WalkChildren owns
 // its bounded enumeration resources until it returns and propagates visit errors.
 // It must not follow symbolic links or perform admission. CheckTree validates the subtree of a
-// selected directory that a move to target, or a removal with no target, changes; the engine itself
+// selected directory that a move to target, or a removal with no target, changes, and that the
+// directory may take target; the engine itself
 // enumerates only the entries a merge places. Purge deletes Purge entries in one write; the engine
 // passes descendants before their directories. Mergeable reports whether a file may merge into the
 // existing file holding its target; its Merge primitive applies the same rule again and fails when

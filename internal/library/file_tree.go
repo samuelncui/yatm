@@ -215,10 +215,15 @@ func (s *fileTree) ResolveChild(ctx context.Context, parent treeops.Node, name s
 	return logicalNode(row.file(), childPath), nil
 }
 
-// CheckTree refuses moving a directory deeper when a descendant would then exceed the File ancestry
-// bound; a directory moved no deeper keeps its subtree within the bound it met. Display paths name
-// every ancestor, so their separators count the ancestors.
+// CheckTree refuses a directory taking the root name of Trash, which would merge it into the Trash,
+// and moving a directory deeper when a descendant would then exceed the File ancestry bound; a
+// directory moved no deeper keeps its subtree within the bound it met. Display paths name every
+// ancestor, so their separators count the ancestors.
 func (s *fileTree) CheckTree(ctx context.Context, source, target treeops.Node) error {
+	if target.Parent == "0" && target.Name == TrashName {
+		return errReservedTrashName
+	}
+
 	ancestors := strings.Count(target.Path, "/")
 	if ancestors <= strings.Count(source.Path, "/") {
 		return nil
