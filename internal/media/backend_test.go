@@ -9,9 +9,9 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/device/tape"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 )
 
@@ -23,7 +23,7 @@ func (testContentSource) Open(context.Context) (fs.File, error) {
 
 type testContentTarget struct{}
 
-func (testContentTarget) Open(context.Context, acp.ContentMetadata) (acp.ContentWriter, error) {
+func (testContentTarget) Open(context.Context, transfer.ContentMetadata) (transfer.ContentWriter, error) {
 	return nil, nil
 }
 
@@ -52,8 +52,8 @@ func TestReferencesRequireExactlyOneVariant(t *testing.T) {
 func TestIsTargetNoSpace(t *testing.T) {
 	// Every target-full identity is recognized through wrapping; other failures are not.
 	for _, err := range []error{
-		ErrTargetNoSpace, ErrCapacityBoundary, acp.ErrTargetNoSpace, syscall.ENOSPC,
-		fmt.Errorf("write, %w", syscall.ENOSPC), errors.Join(errors.New("other"), acp.ErrTargetNoSpace),
+		ErrTargetNoSpace, ErrCapacityBoundary, transfer.ErrTargetNoSpace, syscall.ENOSPC,
+		fmt.Errorf("write, %w", syscall.ENOSPC), errors.Join(errors.New("other"), transfer.ErrTargetNoSpace),
 	} {
 		require.True(t, IsTargetNoSpace(err), err)
 	}

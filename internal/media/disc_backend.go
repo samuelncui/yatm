@@ -181,7 +181,7 @@ func (d *discBackend) OpenWrite(
 		return nil, err
 	}
 
-	// ACP marks each compressed copy with an extended attribute on its staged file and treats a
+	// The engine marks each compressed copy with an extended attribute on its staged file and treats a
 	// failed mark as the copy's error, so a work filesystem without them fails the session here.
 	files := filepath.Join(staging.Directory, "files")
 	if err := os.Mkdir(files, 0o700); err != nil {
@@ -252,7 +252,7 @@ func (s *discWriteSession) Target(relative string, size int64) (TargetRef, error
 	}
 	s.mu.Unlock()
 
-	// A copy stored as is is listed: ACP reads and hashes the original, and the burn reads it again.
+	// A copy stored as is is listed: the engine reads and hashes the original, and the burn reads it again.
 	if admission.Suffix == "" {
 		return TargetRef{Listed: true, MediaPath: mediaPath, Copied: func(source string) { s.accept(mediaPath, source) }}, nil
 	}

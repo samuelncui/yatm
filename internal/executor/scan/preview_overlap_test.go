@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/fileio/signature"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"

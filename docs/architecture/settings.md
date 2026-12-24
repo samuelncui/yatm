@@ -4,7 +4,7 @@ What the Settings module decides: the typed settings groups and the `settings` t
 
 ## Groups and Storage
 
-Global configuration uses `settings(key, value)`. The independent typed groups in the [Settings module](../../internal/settings/settings.go) bind `general`, `library`, `preview`, `jobs`, `devices` and `compression` to protobuf JSON values, defaults and validation. The DEVICE group occupies one `devices` row; its configured-device entries are preferences, not hardware authorization or persisted capability reports. The process composition root migrates the `settings` table after the Library, and Library migration does not create it. Reads never insert defaults, and each save replaces one complete group. A malformed stored group is reported instead of becoming defaults. Fields unknown to the running build are ignored on read and omitted by the next save, so Settings stay readable across builds. Visibility of Files without saved versions (Library group) and Trash-removal confirmation (General group) default on and remain independent; preference changes never collect files. Queries resolve visibility before filtering/paging, and jobs freeze the resolved scope. Library metadata backups do not contain Settings.
+Global configuration uses `settings(key, value)`. The independent typed groups in the [Settings module](../../internal/settings/settings.go) bind `general`, `library`, `preview`, `jobs`, `devices` and `compression` to protobuf JSON values, defaults and validation. The DEVICE group occupies one `devices` row; its configured-device entries are preferences, not hardware authorization or persisted capability reports. The process composition root migrates the `settings` table after the Library, and Library migration does not create it. Reads never insert defaults, and each save replaces one complete group. A malformed stored group is reported instead of becoming defaults. Fields unknown to the running build are ignored on read and omitted by the next save. A stored group that lacks a value the running build requires is reported as unusable until it is saved again. Visibility of Files without saved versions (Library group) and Trash-removal confirmation (General group) default on and remain independent; preference changes never collect files. Queries resolve visibility before filtering/paging, and jobs freeze the resolved scope. Library metadata backups do not contain Settings.
 
 ## Device Settings
 
@@ -64,7 +64,7 @@ Every write carries concrete compression options ([Media targets](jobs.md#media-
 
 `TapeDeviceSettings.compression` holds one write's `CompressionOptions` (`enabled`, `algorithm`,
 `level`, `workers`); an absent field uses the built-in value. The algorithm is a string, `zstd` or `lz4`,
-the same names a copy's storage metadata and ACP's encoder use. Validation rejects any other algorithm
+the same names a copy's storage metadata and the transfer engine's encoder use. Validation rejects any other algorithm
 name, an unspecified or unknown level and workers outside 1 to 256; a Disc entry has no such field. The read-only
 `DeviceSettings.builtin_compression` has every field set (off, `zstd`, Default, and
 `runtime.GOMAXPROCS(0)` clamped to 1 to 256) and follows the `builtin_read_parameters` rule: Get and
@@ -86,7 +86,10 @@ for a write.
 
 The typed `jobs` Settings group supplies one complete set of pipeline limits. Defaults are
 `read_batch=256`, `read_buffer_max=4096`, `write_buffer_max=4096`,
-`write_batch_size=256` and `flush_interval_ms=1000`. Read batch and write batch must be at
-least 1; each buffer is limited to 1–1,000,000 items; the write batch cannot exceed the
-write buffer; and the flush interval must be at least 100 milliseconds. Queue counts are item counts, not byte or memory limits. A malformed saved
-group is an error rather than permission to substitute defaults.
+`write_batch_size=256`, `flush_interval_ms=1000`, `disk_turn_mib=64` and `buffer_memory_mib=1024`.
+Read batch and write batch must be at least 1; each buffer is limited to 1–1,000,000 items; the write
+batch cannot exceed the write buffer; and the flush interval must be at least 100 milliseconds. Queue
+counts are item counts, not byte or memory limits. A [disk turn](media-io.md#disk-scheduling) is
+1–1024 MiB; the buffer memory, which bounds the file content one running operation holds, is
+32–65536 MiB and at least four disk turns. [Media I/O](media-io.md#buffers) divides it. A malformed saved group is an error rather than permission
+to substitute defaults.

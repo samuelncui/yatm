@@ -19,7 +19,7 @@ func TestEntryPersistenceBoundsSQLIndependentlyOfResultBatch(t *testing.T) {
 	require.NoError(t, db.AutoMigrate(&Entry{}))
 	r := &runner{db: db}
 
-	// A valid large ACP batch exceeds SQLite's parameter limit as one INSERT.
+	// A valid large result batch exceeds SQLite's parameter limit as one INSERT.
 	rows := make([]*Entry, 2000)
 	for i := range rows {
 		rows[i] = &Entry{ID: int64(i + 1), Path: fmt.Sprintf("file-%04d", i), ObservedSize: int64(i)}

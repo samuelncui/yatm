@@ -3,6 +3,8 @@ package media
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -12,17 +14,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
-	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/compression"
+	"github.com/samuelncui/yatm/internal/fileio/signature"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 )
 
 // compressedCopyItem encodes one source into frames of its algorithm, as an Archive copy does.
 type compressedCopyItem struct {
-	*acp.SimpleJob
+	*transfer.SimpleJob
 	algorithm compression.Algorithm
 }
 
@@ -32,15 +34,15 @@ func (i *compressedCopyItem) TargetEncoder() (string, func(io.Writer) (io.WriteC
 	}
 }
 
-// writeCompressedCopy runs a real ACP copy whose encoder is the compression package, so the file
+// writeCompressedCopy runs a real transfer copy whose encoder is the compression package, so the file
 // carries the managed signature entry the Archive writer leaves. It returns the stored size.
 func writeCompressedCopy(t *testing.T, target string, plain []byte, algorithm compression.Algorithm) int64 {
 	t.Helper()
 	source := filepath.Join(t.TempDir(), "source")
 	require.NoError(t, os.WriteFile(source, plain, 0o644))
-	item := &compressedCopyItem{SimpleJob: &acp.SimpleJob{Path: source, Dsts: []string{target}}, algorithm: algorithm}
+	item := &compressedCopyItem{SimpleJob: &transfer.SimpleJob{Path: source, Dsts: []string{target}}, algorithm: algorithm}
 	var failure error
-	stream, err := acp.NewStream(t.Context(), func(results []acp.Result) error {
+	stream, err := transfer.NewStream(t.Context(), func(results []transfer.Result) error {
 		for _, result := range results {
 			failure = errors.Join(failure, result.Err)
 			for _, written := range result.Targets {
@@ -48,7 +50,7 @@ func writeCompressedCopy(t *testing.T, target string, plain []byte, algorithm co
 			}
 		}
 		return nil
-	}, acp.WithHashPolicy(acp.HashReadRefresh))
+	}, transfer.WithHashPolicy(transfer.HashReadRefresh))
 	require.NoError(t, err)
 	require.NoError(t, stream.Submit(item))
 	require.NoError(t, stream.Close())
@@ -234,4 +236,46 @@ func algorithmNamed(name string) compression.Algorithm {
 		return compression.LZ4
 	}
 	return compression.Zstd
+}
+
+// A compressed copy marked by ACP v0.3.0 is still recognized by its signature entry.
+func TestInspectCopyRecognizesACopyMarkedByAnEarlierRelease(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "fileio", "signature", "testdata", "earlier_entries.json"))
+	require.NoError(t, err)
+	var fixtures []struct {
+		Name    string `json:"name"`
+		Content string `json:"content"`
+		MtimeNS int64  `json:"mtime_ns"`
+		Xattr   string `json:"xattr"`
+	}
+	require.NoError(t, json.Unmarshal(data, &fixtures))
+	attribute := "user.acp.signature"
+	if runtime.GOOS == "darwin" {
+		attribute = "acp.signature"
+	}
+
+	for _, fixture := range fixtures {
+		// Only the encoded entry marks a copy; the file's name does not.
+		filename := filepath.Join(t.TempDir(), fixture.Name)
+		require.NoError(t, os.WriteFile(filename, []byte(fixture.Content), 0o644))
+		at := time.Unix(0, fixture.MtimeNS)
+		require.NoError(t, os.Chtimes(filename, at, at))
+		value, err := hex.DecodeString(fixture.Xattr)
+		require.NoError(t, err)
+		require.NoError(t, unix.Setxattr(filename, attribute, value, 0))
+		info, err := os.Lstat(filename)
+		require.NoError(t, err)
+
+		entry := &InventoryEntry{Path: fixture.Name, Info: info}
+		InspectCopy(filename, entry)
+		require.NoError(t, entry.Signature.Err)
+		require.Equal(t, signature.Fresh, entry.Signature.Status, fixture.Name)
+		if fixture.Name != "encoded" {
+			require.Nil(t, entry.StoredSize, fixture.Name)
+			continue
+		}
+		require.Equal(t, "zstd", entry.Storage.Metadata.GetCompression())
+		require.EqualValues(t, len(fixture.Content), *entry.StoredSize)
+		require.EqualValues(t, 31, entry.Info.Size())
+	}
 }

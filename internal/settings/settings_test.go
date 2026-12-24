@@ -65,7 +65,7 @@ func TestStoredSettingsMustDecodeAndValidate(t *testing.T) {
 	for name, document := range map[string]string{
 		"malformed":     "invalid",
 		"unknown field": `{"execution":{"readBatch":1},"draftRevision":2}`,
-		"invalid value": `{"execution":{"readBatch":1,"readBufferMax":1,"writeBufferMax":1,"writeBatchSize":1,"flushIntervalMs":99}}`,
+		"invalid value": `{"execution":{"readBatch":1,"readBufferMax":1,"writeBufferMax":1,"writeBatchSize":1,"flushIntervalMs":99,"diskTurnMib":64,"bufferMemoryMib":512}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			// Persist one valid group before replacing its bytes with an unusable document.
@@ -103,5 +103,7 @@ func protoEqualJob(left, right *entity.JobSettings) bool {
 		left.GetExecution().GetReadBufferMax() == right.GetExecution().GetReadBufferMax() &&
 		left.GetExecution().GetWriteBufferMax() == right.GetExecution().GetWriteBufferMax() &&
 		left.GetExecution().GetWriteBatchSize() == right.GetExecution().GetWriteBatchSize() &&
-		left.GetExecution().GetFlushIntervalMs() == right.GetExecution().GetFlushIntervalMs()
+		left.GetExecution().GetFlushIntervalMs() == right.GetExecution().GetFlushIntervalMs() &&
+		left.GetExecution().GetDiskTurnMib() == right.GetExecution().GetDiskTurnMib() &&
+		left.GetExecution().GetBufferMemoryMib() == right.GetExecution().GetBufferMemoryMib()
 }

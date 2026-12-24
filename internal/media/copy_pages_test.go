@@ -1,4 +1,4 @@
-package executor
+package media
 
 import (
 	"context"
@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 )
 
@@ -19,7 +19,7 @@ func TestCopyPagesPreservesIndependentFailures(t *testing.T) {
 		page, pipeline bool
 	}{{"page", true, false}, {"pipeline", false, true}, {"both", true, true}, {"success", false, false}} {
 		t.Run(test.name, func(t *testing.T) {
-			// Real ACP result delivery races with loading the next caller-owned page.
+			// Real engine result delivery races with loading the next caller-owned page.
 			path := filepath.Join(t.TempDir(), "source")
 			require.NoError(t, os.WriteFile(path, []byte("content"), 0600))
 			pageErr := errors.New("load next Archive page failed")
@@ -27,22 +27,22 @@ func TestCopyPagesPreservesIndependentFailures(t *testing.T) {
 			delivered := make(chan struct{})
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			engine, err := acp.NewStream(ctx, func([]acp.Result) error {
+			engine, err := transfer.NewStream(ctx, func([]transfer.Result) error {
 				close(delivered)
 				if test.pipeline {
 					return pipelineErr
 				}
 				return nil
-			}, acp.WithResultBatch(1), acp.WithHashPolicy(acp.HashRead))
+			}, transfer.WithResultBatch(1), transfer.WithHashPolicy(transfer.HashRead))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = engine.Close() })
 
-			// The second page returns its own failure after the first result has reached ACP's callback.
+			// The second page returns its own failure after the first result has reached the engine's callback.
 			calls := 0
-			err = RunCopyPages(ctx, engine, new(ReadFailures), func(ctx context.Context) ([]acp.Item, error) {
+			err = RunCopyPages(ctx, engine, new(ReadFailures), func(ctx context.Context) ([]transfer.Item, error) {
 				calls++
 				if calls == 1 {
-					return []acp.Item{&acp.SimpleJob{Path: path}}, nil
+					return []transfer.Item{&transfer.SimpleJob{Path: path}}, nil
 				}
 				select {
 				case <-delivered:

@@ -19,7 +19,7 @@ YATM_DEMO_RESET=1 make demo
 
 Reset replaces only a validated Demo root whose basename begins with `yatm-demo` and which is below
 a temporary directory. Never place valuable files there. The fixture uses normal Library tables,
-Job runners, made-up Hard disks of the Volume stand-in provider and scripts, and ACP transfers; it has no production mock branch and must never be
+Job runners, made-up Hard disks of the Volume stand-in provider and scripts, and real transfers; it has no production mock branch and must never be
 used for a physical Tape operation.
 
 The default fixture keeps five Locations and twelve Jobs. Setup retains only Jobs needed by current

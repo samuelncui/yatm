@@ -12,10 +12,10 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/compression"
 	"github.com/samuelncui/yatm/internal/device/tape"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
@@ -189,15 +189,15 @@ func TestTarCompressedInventoryVoidAndTruncatedTail(t *testing.T) {
 				writeTarTestMember(t, s, "first.txt", tarTestText(6000, 50), nil)
 				ref, err := s.Target("bad.txt", 9000)
 				require.NoError(t, err)
-				w, err := ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarTestInfo{name: "bad.txt", size: 9000}})
+				w, err := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarTestInfo{name: "bad.txt", size: 9000}})
 				require.NoError(t, err)
 				_, err = w.Write(tarTestText(5000, 51))
 				require.NoError(t, err)
-				require.ErrorIs(t, w.Finish(fmt.Errorf("%w, %w", acp.ErrSourceRead, syscall.EIO)), acp.ErrMemberSettled)
+				require.ErrorIs(t, w.Finish(fmt.Errorf("%w, %w", transfer.ErrSourceRead, syscall.EIO)), transfer.ErrMemberSettled)
 				writeTarTestMember(t, s, "next.txt", tarTestText(7000, 52), nil)
 				ref, err = s.Target("tail.bin", 100000)
 				require.NoError(t, err)
-				w, err = ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarTestInfo{name: "tail.bin", size: 100000}})
+				w, err = ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarTestInfo{name: "tail.bin", size: 100000}})
 				require.NoError(t, err)
 				_, err = w.Write(randomTarBytes(100000, 53))
 				err = errors.Join(err, w.Finish(err))
@@ -278,7 +278,7 @@ func TestTarCompressedDecodeFailureEndsOnlyItsMember(t *testing.T) {
 					err = errors.Join(err, reader.Close())
 				}
 				require.ErrorIs(t, err, compression.ErrCorrupt)
-				require.ErrorIs(t, err, acp.ErrMemberSettled)
+				require.ErrorIs(t, err, transfer.ErrMemberSettled)
 				require.False(t, tape.IsMediumError(err))
 				require.NotErrorIs(t, err, syscall.EIO)
 				require.NotErrorIs(t, err, ErrReadUnavailable)
@@ -310,8 +310,8 @@ func TestTarCompressedEarlierFileDamageSparesTheSelectedMember(t *testing.T) {
 	}
 }
 
-func TestTarCompressedReadThroughACPContinuesPastDamage(t *testing.T) {
-	// ACP restores every member but the damaged one, which fails as damage rather than an I/O error.
+func TestTarCompressedReadThroughTransferContinuesPastDamage(t *testing.T) {
+	// The engine restores every member but the damaged one, which fails as damage rather than an I/O error.
 	ctx := context.Background()
 	d := &tarPositionDevice{tarTestDevice: &tarTestDevice{records: []tarTestRecord{{mark: true}}}, bits: 64}
 	members := []tarCompressedMember{
@@ -331,18 +331,18 @@ func TestTarCompressedReadThroughACPContinuesPastDamage(t *testing.T) {
 		require.NoError(t, err)
 		items = append(items, &tarStreamItem{source: file.Path, name: filepath.Join(root, filepath.Base(file.Path)), content: ref.Content})
 	}
-	results := make(map[string]acp.Result)
-	engine, err := acp.NewStream(ctx, func(values []acp.Result) error {
+	results := make(map[string]transfer.Result)
+	engine, err := transfer.NewStream(ctx, func(values []transfer.Result) error {
 		for _, value := range values {
 			results[value.Job.Source()] = value
 		}
 		return nil
-	}, acp.WithHashPolicy(acp.HashRead), acp.SetFromDevice(DeviceOptions(AccessSequential)...))
+	}, transfer.WithHashPolicy(transfer.HashRead), transfer.SetFromDevice(DeviceOptions(AccessSequential)...))
 	require.NoError(t, err)
 	tarStreamResults(t, engine, results, items...)
 	failed := tarResultErr(results[files[0].Path])
 	require.ErrorIs(t, failed, compression.ErrCorrupt)
-	require.ErrorIs(t, failed, acp.ErrMemberSettled)
+	require.ErrorIs(t, failed, transfer.ErrMemberSettled)
 	require.False(t, tape.IsMediumError(failed))
 	for i, member := range members[1:] {
 		require.NoError(t, tarResultErr(results[files[i+1].Path]))
@@ -379,7 +379,7 @@ func TestTarCompressedReaderRequiresFramesToEndAtTheLocator(t *testing.T) {
 	require.NoError(t, err)
 	err = read(session, 1, files[1].Storage.Metadata.GetTar().EndOffsetBytes-1)
 	require.ErrorIs(t, err, compression.ErrTruncated)
-	require.ErrorIs(t, err, acp.ErrMemberSettled)
+	require.ErrorIs(t, err, transfer.ErrMemberSettled)
 	readPositionMember(t, session, ReadRequest{Path: files[2].Path, Storage: files[2].Storage}, members[2].data)
 
 	// Frames that continue past the member's end disagree with the locator and stop the lane.
@@ -387,7 +387,7 @@ func TestTarCompressedReaderRequiresFramesToEndAtTheLocator(t *testing.T) {
 	require.NoError(t, err)
 	err = read(session, 0, files[1].Storage.Metadata.GetTar().EndOffsetBytes)
 	require.ErrorContains(t, err, "continue past its locator end")
-	require.NotErrorIs(t, err, acp.ErrMemberSettled)
+	require.NotErrorIs(t, err, transfer.ErrMemberSettled)
 	_, err = session.Source(ReadRequest{Path: files[2].Path, Storage: files[2].Storage})
 	require.NoError(t, err)
 	require.Error(t, read(session, 2, files[2].Storage.Metadata.GetTar().EndOffsetBytes))

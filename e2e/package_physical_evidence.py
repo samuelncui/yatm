@@ -183,14 +183,14 @@ def check_restore_database(path, positions, selected_paths, media_id):
 
 
 def signature_entry(data):
-    """Decode ACP's Protobuf SignatureEntry (size, mtime_ns, sha256; decoded only for an encoded file)."""
+    """Decode the Protobuf signature entry (size, mtime_ns, sha256; decoded only for an encoded file)."""
     fields, offset = {}, 0
 
     def varint():
         nonlocal offset
         value = shift = 0
         while True:
-            require(offset < len(data) and shift < 64, "Invalid restored ACP signature xattr.")
+            require(offset < len(data) and shift < 64, "Invalid restored signature xattr.")
             byte = data[offset]
             offset += 1
             value |= (byte & 0x7F) << shift
@@ -205,16 +205,16 @@ def signature_entry(data):
             fields[number] = varint()
         elif kind == 2:
             length = varint()
-            require(offset + length <= len(data), "Invalid restored ACP signature xattr.")
+            require(offset + length <= len(data), "Invalid restored signature xattr.")
             fields[number] = data[offset:offset + length]
             offset += length
         else:
-            require(False, "Invalid restored ACP signature xattr.")
+            require(False, "Invalid restored signature xattr.")
     return fields
 
 
 def check_signature(data, size, digest):
-    require(0 < len(data) <= 512 and not data.startswith(b"ACPS"), "Invalid restored ACP signature xattr.")
+    require(0 < len(data) <= 512 and not data.startswith(b"ACPS"), "Invalid restored signature xattr.")
     entry = signature_entry(data)
     require(entry.get(1, 0) == size and entry.get(3, b"").hex() == digest and 4 not in entry,
             "Restored signature xattr differs from source size/SHA-256.")

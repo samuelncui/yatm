@@ -257,10 +257,13 @@ func clone[T proto.Message](value T) T {
 	return proto.Clone(value).(T)
 }
 
-// DefaultJobExecution returns the pipeline limits used before the operator saves the group.
+// DefaultJobExecution returns the pipeline limits used before the operator saves the group. The disk turn
+// comes from the transfer layer's BenchmarkScheduler, among candidates of 32 to 512 MiB. The buffer memory
+// carries an LTO-5 Tape at full speed through a stop of 5 to 7 seconds.
 func DefaultJobExecution() *entity.JobExecutionSettings {
 	return &entity.JobExecutionSettings{
 		ReadBatch: 256, ReadBufferMax: 4096, WriteBufferMax: 4096, WriteBatchSize: 256, FlushIntervalMs: 1000,
+		DiskTurnMib: 64, BufferMemoryMib: 1024,
 	}
 }
 
@@ -284,6 +287,15 @@ func ValidateJob(value *entity.JobSettings) error {
 	}
 	if settings.GetFlushIntervalMs() < 100 {
 		return fmt.Errorf("Job execution flush interval must be at least 100 milliseconds")
+	}
+	if settings.GetDiskTurnMib() < 1 || settings.GetDiskTurnMib() > 1024 {
+		return fmt.Errorf("Job execution disk turn must be between 1 and 1024 MiB")
+	}
+	if settings.GetBufferMemoryMib() < 32 || settings.GetBufferMemoryMib() > 65536 {
+		return fmt.Errorf("Job execution buffer memory must be between 32 and 65536 MiB")
+	}
+	if settings.GetBufferMemoryMib() < 4*settings.GetDiskTurnMib() {
+		return fmt.Errorf("Job execution buffer memory must hold at least four disk turns")
 	}
 	return nil
 }

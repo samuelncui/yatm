@@ -245,7 +245,7 @@ func parseTarMember(r io.Reader) (*tarReadMember, error) {
 		return nil, err
 	}
 
-	// Decode raw PAX attributes; ACP owns their ordinary selection and generic limits.
+	// Decode raw PAX attributes; the engine owns their ordinary selection and generic limits.
 	xattrs := make(map[string][]byte)
 	for key, value := range header.PAXRecords {
 		if strings.HasPrefix(key, "GNU.sparse.") {
@@ -506,7 +506,7 @@ type tarReadSession struct {
 }
 
 // tarMemberError marks a medium error or a decode failure that fail recorded: it ended only its
-// member, so ACP keeps admitting later members. Every lane-wide failure is returned unchanged.
+// member, so the engine keeps admitting later members. Every lane-wide failure is returned unchanged.
 func tarMemberError(err error) error {
 	if !tape.IsMediumError(err) && !tarFrameDamage(err) {
 		return err

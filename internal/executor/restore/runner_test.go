@@ -16,16 +16,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
-	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/executor/executortest"
+	"github.com/samuelncui/yatm/internal/fileio/signature"
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	previewpkg "github.com/samuelncui/yatm/internal/preview"
 	"github.com/samuelncui/yatm/internal/resource"
 	settingspkg "github.com/samuelncui/yatm/internal/settings"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -292,7 +292,7 @@ func TestRestoreSourceOrdersCopiesByStorageOrder(t *testing.T) {
 
 // newTestCopyItems builds a manifest pager over one test Media.
 func newTestCopyItems(runner *jobRestoreRunner, mediaID int64, capabilities mediapkg.Capabilities) *copyItems {
-	return &copyItems{failures: new(executor.ReadFailures),
+	return &copyItems{failures: new(mediapkg.ReadFailures),
 		runner: runner, mediaID: mediaID,
 		session: &testReadSession{root: "/media", capabilities: capabilities},
 		batch:   batchSize,
@@ -359,7 +359,7 @@ func TestRestoreCompletionUsesResolvedSource(t *testing.T) {
 	require.False(t, strings.Contains(strings.ToLower(output.String()), "record not found"), output.String())
 }
 
-// completeTestCopy reports one successful ACP completion through the attempt's results callback,
+// completeTestCopy reports one successful transfer completion through the attempt's results callback,
 // drains the writer, and returns the attempt's terminal error.
 func completeTestCopy(
 	t *testing.T,
@@ -373,9 +373,9 @@ func completeTestCopy(
 	t.Helper()
 	buffer := startTestBuffer(t, runner)
 	job := nativeJob(source, target, copy)
-	if err := buffer.onResults([]acp.Result{{
+	if err := buffer.onResults([]transfer.Result{{
 		Job: job, Size: int64(len(content)), Mode: 0o644, SHA256: hash,
-		Targets: []acp.TargetResult{{Path: target}},
+		Targets: []transfer.TargetResult{{Path: target}},
 	}}); err != nil {
 		return err
 	}
@@ -486,7 +486,7 @@ func TestRestoreSourceReturnsEOF(t *testing.T) {
 	db, err := resource.OpenSQLite(filepath.Join(t.TempDir(), "state.db"))
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(&Copy{}))
-	source := &copyItems{failures: new(executor.ReadFailures),
+	source := &copyItems{failures: new(mediapkg.ReadFailures),
 		runner: &jobRestoreRunner{db: db}, mediaID: 1,
 		session: &testReadSession{capabilities: mediapkg.Capabilities{Read: mediapkg.AccessConcurrentRandom}},
 		batch:   batchSize,

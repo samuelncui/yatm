@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	settingspkg "github.com/samuelncui/yatm/internal/settings"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 	"gorm.io/gorm"
@@ -49,20 +49,20 @@ func contentEntries(t *testing.T, r *runner, locationID int64, contents ...strin
 }
 
 // completedResult reports the content facts a complete read observes for one entry. The item is
-// the entry's own ACP item, which is what the results callback asserts Result.Job back to.
-func completedResult(t *testing.T, entry *Entry) acp.Result {
+// the entry's own transfer item, which is what the results callback asserts Result.Job back to.
+func completedResult(t *testing.T, entry *Entry) transfer.Result {
 	t.Helper()
 	content, err := os.ReadFile(entry.ObservedDetail.GetSourcePath())
 	require.NoError(t, err)
 	info, err := os.Stat(entry.ObservedDetail.GetSourcePath())
 	require.NoError(t, err)
 	hash := sha256.Sum256(content)
-	return acp.Result{Job: boundItem(entry), Size: info.Size(), Mode: info.Mode(),
+	return transfer.Result{Job: boundItem(entry), Size: info.Size(), Mode: info.Mode(),
 		ModTime: info.ModTime(), SHA256: hash[:]}
 }
 
 // flushLimits is one content-phase configuration: the manifest page, the shared writer's queue
-// capacity and batch size, and the ACP flush interval.
+// capacity and batch size, and the result flush interval.
 func flushLimits(readBatch, writeBufferMax, intervalMs int) *Config {
 	return frozenLimits(&Config{Spec: contentSpec(entity.ScanResultPolicy_SCAN_RESULT_POLICY_REPORT_ONLY)})
 }
@@ -71,6 +71,7 @@ func flushSettings(readBatch, writeBufferMax, intervalMS int) *entity.JobExecuti
 	return &entity.JobExecutionSettings{
 		ReadBatch: int32(readBatch), ReadBufferMax: 16, WriteBufferMax: int32(writeBufferMax),
 		WriteBatchSize: int32(writeBufferMax), FlushIntervalMs: int32(intervalMS),
+		DiskTurnMib: 64, BufferMemoryMib: 512,
 	}
 }
 
@@ -136,7 +137,7 @@ func recordStatements(t *testing.T, db *gorm.DB) *statementRecorder {
 }
 
 func TestContentHashPolicyFollowsSignaturePolicyAndSession(t *testing.T) {
-	// One ACP policy value expresses each combination of Scan signature policy and source.
+	// One hash policy value expresses each combination of Scan signature policy and source.
 	const uuid = "11111111-1111-1111-1111-111111111111"
 	location := &entity.ScanJobSpec{Selections: scanLocationSelections(1), SignaturePolicy: entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_FILL_MISSING,
 		ResultPolicy: entity.ScanResultPolicy_SCAN_RESULT_POLICY_PUBLISH_ORIGINALS}
@@ -146,17 +147,17 @@ func TestContentHashPolicyFollowsSignaturePolicyAndSession(t *testing.T) {
 		name    string
 		spec    *entity.ScanJobSpec
 		session mediapkg.ReadSession
-		want    acp.HashPolicy
+		want    transfer.HashPolicy
 	}{
-		{"Location observes its own content and refreshes the cache", location, nil, acp.HashReadRefresh},
-		{"Media fill-missing reuses the cache", media, &checkSession{}, acp.HashCachedOrReadRefresh},
-		{"Forced Media read cannot reuse a stored hash", forced, &checkSession{}, acp.HashReadRefresh},
-		{"Location without signature cache writes reads only", noCache(location), nil, acp.HashRead},
-		{"Location with an explicit signature cache choice refreshes", withCache(location), nil, acp.HashReadRefresh},
-		{"Media fill-missing without signature cache reuses without refreshing", noCache(media), &checkSession{}, acp.HashCachedOrRead},
-		{"Forced Media read without signature cache reads only", noCache(forced), &checkSession{}, acp.HashRead},
-		{"Media without a signature cache are read completely", media, &sequentialCheckSession{checkSession{}}, acp.HashRead},
-		{"Media without a signature cache are never given one", withCache(forced), &sequentialCheckSession{checkSession{}}, acp.HashRead},
+		{"Location observes its own content and refreshes the cache", location, nil, transfer.HashReadRefresh},
+		{"Media fill-missing reuses the cache", media, &checkSession{}, transfer.HashCachedOrReadRefresh},
+		{"Forced Media read cannot reuse a stored hash", forced, &checkSession{}, transfer.HashReadRefresh},
+		{"Location without signature cache writes reads only", noCache(location), nil, transfer.HashRead},
+		{"Location with an explicit signature cache choice refreshes", withCache(location), nil, transfer.HashReadRefresh},
+		{"Media fill-missing without signature cache reuses without refreshing", noCache(media), &checkSession{}, transfer.HashCachedOrRead},
+		{"Forced Media read without signature cache reads only", noCache(forced), &checkSession{}, transfer.HashRead},
+		{"Media without a signature cache are read completely", media, &sequentialCheckSession{checkSession{}}, transfer.HashRead},
+		{"Media without a signature cache are never given one", withCache(forced), &sequentialCheckSession{checkSession{}}, transfer.HashRead},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			config := frozenLimits(&Config{Spec: tc.spec})
@@ -182,7 +183,7 @@ func withCache(spec *entity.ScanJobSpec) *entity.ScanJobSpec {
 }
 
 func TestContentKnownOnlyNeverReadsContent(t *testing.T) {
-	// A cache-only miss stays unknown: the phase returns before ACP could hash it.
+	// A cache-only miss stays unknown: the phase returns before the engine could hash it.
 	r := newProgressRunner(t)
 	entry := contentEntries(t, r, 1, "content")[0]
 	config := frozenLimits(&Config{Spec: &entity.ScanJobSpec{Selections: scanLocationSelections(1), SignaturePolicy: entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY,
@@ -253,22 +254,22 @@ func TestContentFlushPersistsBatchedStatements(t *testing.T) {
 	}
 }
 
-// openContentRun starts one real ACP run over a content stream, so a test observes the engine's
+// openContentRun starts one real transfer run over a content stream, so a test observes the engine's
 // own result buffering and flush cadence instead of simulating them.
-func openContentRun(ctx context.Context, t *testing.T, r *runner, stream *contentStream) *acp.StreamCopyer {
+func openContentRun(ctx context.Context, t *testing.T, r *runner, stream *contentStream) *transfer.StreamCopyer {
 	t.Helper()
 	settings := settingspkg.DefaultJobExecution()
-	options := []acp.Option{
-		acp.WithHashPolicy(acp.HashRead),
-		acp.WithLogger(r.logger),
-		acp.WithEventHandler(stream.eventHandler()),
+	options := []transfer.Option{
+		transfer.WithHashPolicy(transfer.HashRead),
+		transfer.WithLogger(r.logger),
+		transfer.WithEventHandler(stream.eventHandler()),
 	}
-	engine, err := acp.NewStream(ctx, stream.onResults, append(options, executor.ACPOptions(settings)...)...)
+	engine, err := transfer.NewStream(ctx, stream.onResults, append(options, r.exe.TransferOptions(settings, executor.NewBuffers(settings))...)...)
 	require.NoError(t, err)
 	return engine
 }
 
-func TestContentResultsFollowTheACPFlushInterval(t *testing.T) {
+func TestContentResultsFollowTheTransferFlushInterval(t *testing.T) {
 	// A single success result below the result buffer limit is still persisted by the flush
 	// interval while the run is open, which is what bounds the loss of an unclean stop.
 	r := newProgressRunner(t)
@@ -313,7 +314,7 @@ func TestContentCallbackOnlyEnqueuesAcceptedResults(t *testing.T) {
 		<-released
 	}))
 
-	results := make([]acp.Result, 0, len(entries))
+	results := make([]transfer.Result, 0, len(entries))
 	for _, entry := range entries {
 		results = append(results, completedResult(t, entry))
 	}
@@ -386,12 +387,12 @@ func TestContentItemFailureIsThatFilesFinding(t *testing.T) {
 			require.NoError(t, err)
 
 			// The callback stops the feed on a lost device and enqueues no result for that file.
-			callbackErr := stream.onResults([]acp.Result{{Job: boundItem(entry), Err: tc.cause}})
+			callbackErr := stream.onResults([]transfer.Result{{Job: boundItem(entry), Err: tc.cause}})
 			if tc.wantErr == nil {
 				require.NoError(t, callbackErr)
 			} else {
 				require.ErrorIs(t, callbackErr, tc.wantErr)
-				require.ErrorIs(t, stream.onResults([]acp.Result{{Job: boundItem(entry), Err: tc.cause}}), tc.wantErr,
+				require.ErrorIs(t, stream.onResults([]transfer.Result{{Job: boundItem(entry), Err: tc.cause}}), tc.wantErr,
 					"a lost device stops the feed")
 			}
 			require.NoError(t, stream.writer.Close())
@@ -410,25 +411,25 @@ func TestContentItemFailureIsThatFilesFinding(t *testing.T) {
 func TestContentReadStopsAfterConsecutiveIOFailures(t *testing.T) {
 	// Each failing file keeps its finding; the file that reaches the limit stops the feed.
 	r := newProgressRunner(t)
-	contents := make([]string, executor.ReadFailureLimit)
+	contents := make([]string, mediapkg.ReadFailureLimit)
 	for i := range contents {
 		contents[i] = fmt.Sprintf("content-%d", i)
 	}
 	entries := contentEntries(t, r, 1, contents...)
-	require.Len(t, entries, executor.ReadFailureLimit)
+	require.Len(t, entries, mediapkg.ReadFailureLimit)
 	config := tapeScanConfig()
 	stream, err := openTestContentStream(t, context.Background(), r, config, &Scope{LocationID: 1}, &endpointReadSession{})
 	require.NoError(t, err)
 	damaged := &fs.PathError{Op: "read", Path: "content", Err: syscall.EIO}
 	for i, entry := range entries {
 		item := boundItem(entry)
-		stream.failures.Issue([]acp.Item{item})
-		err := stream.onResults([]acp.Result{{Job: item, Err: damaged}})
+		stream.failures.Issue([]transfer.Item{item})
+		err := stream.onResults([]transfer.Result{{Job: item, Err: damaged}})
 		if i < len(entries)-1 {
 			require.NoError(t, err, i)
 			continue
 		}
-		require.ErrorIs(t, err, executor.ErrReadFailureLimit)
+		require.ErrorIs(t, err, mediapkg.ErrReadFailureLimit)
 	}
 	require.NoError(t, stream.writer.Close())
 	for _, entry := range entries {
@@ -439,10 +440,10 @@ func TestContentReadStopsAfterConsecutiveIOFailures(t *testing.T) {
 }
 
 func TestOriginalReadLimitLeavesUnstartedFilesUnchecked(t *testing.T) {
-	// ACP hands the callback's stop error to every accepted item it can no longer start. On original
+	// The engine hands the callback's stop error to every accepted item it can no longer start. On original
 	// files that error is the read limit itself, which stops the scope instead of becoming a finding.
 	r := newProgressRunner(t)
-	contents := make([]string, executor.ReadFailureLimit+1)
+	contents := make([]string, mediapkg.ReadFailureLimit+1)
 	for i := range contents {
 		contents[i] = fmt.Sprintf("content-%d", i)
 	}
@@ -450,22 +451,22 @@ func TestOriginalReadLimitLeavesUnstartedFilesUnchecked(t *testing.T) {
 	stream, err := openTestContentStream(t, context.Background(), r, flushLimits(8, 8, 1000), &Scope{LocationID: 1}, nil)
 	require.NoError(t, err)
 	damaged := &fs.PathError{Op: "read", Path: "content", Err: syscall.EIO}
-	for i, entry := range entries[:executor.ReadFailureLimit] {
+	for i, entry := range entries[:mediapkg.ReadFailureLimit] {
 		item := boundItem(entry)
-		stream.failures.Issue([]acp.Item{item})
-		err := stream.onResults([]acp.Result{{Job: item, Err: damaged}})
-		if i < executor.ReadFailureLimit-1 {
+		stream.failures.Issue([]transfer.Item{item})
+		err := stream.onResults([]transfer.Result{{Job: item, Err: damaged}})
+		if i < mediapkg.ReadFailureLimit-1 {
 			require.NoError(t, err, i)
 		} else {
-			require.ErrorIs(t, err, executor.ErrReadFailureLimit)
+			require.ErrorIs(t, err, mediapkg.ErrReadFailureLimit)
 		}
 	}
-	unstarted := boundItem(entries[executor.ReadFailureLimit])
-	stream.failures.Issue([]acp.Item{unstarted})
-	_ = stream.onResults([]acp.Result{{Job: unstarted, Err: executor.ErrReadFailureLimit}})
-	require.ErrorIs(t, stream.writer.Close(), executor.ErrReadFailureLimit)
+	unstarted := boundItem(entries[mediapkg.ReadFailureLimit])
+	stream.failures.Issue([]transfer.Item{unstarted})
+	_ = stream.onResults([]transfer.Result{{Job: unstarted, Err: mediapkg.ErrReadFailureLimit}})
+	require.ErrorIs(t, stream.writer.Close(), mediapkg.ErrReadFailureLimit)
 
-	for _, entry := range entries[:executor.ReadFailureLimit] {
+	for _, entry := range entries[:mediapkg.ReadFailureLimit] {
 		var stored Entry
 		require.NoError(t, r.db.First(&stored, entry.ID).Error)
 		require.Equal(t, entity.ScanFinding_SCAN_FINDING_UNREADABLE, stored.MatchedFinding)
@@ -509,7 +510,7 @@ func TestContentCancellationAccountsForEveryAcceptedItem(t *testing.T) {
 	defer cancel()
 
 	// Stop the feed as soon as the first content results are ready to be written, which is
-	// after ACP accepted them and while later items are still in flight.
+	// after the engine accepted them and while later items are still in flight.
 	var once sync.Once
 	require.NoError(t, r.db.Callback().Create().Before("gorm:create").Register("test:cancel-on-first-flush", func(tx *gorm.DB) {
 		rows, ok := tx.Statement.Dest.(*[]*Entry)
@@ -532,17 +533,17 @@ func TestContentCancellationAccountsForEveryAcceptedItem(t *testing.T) {
 	var accepted atomic.Int64
 	handler := stream.eventHandler()
 	settings := flushSettings(2, 16, 100)
-	options := []acp.Option{
-		acp.WithHashPolicy(acp.HashRead),
-		acp.WithLogger(r.logger),
-		acp.WithEventHandler(func(event acp.Event) {
-			if value, ok := event.(*acp.EventUpdateCount); ok {
+	options := []transfer.Option{
+		transfer.WithHashPolicy(transfer.HashRead),
+		transfer.WithLogger(r.logger),
+		transfer.WithEventHandler(func(event transfer.Event) {
+			if value, ok := event.(*transfer.EventUpdateCount); ok {
 				accepted.Store(value.Files)
 			}
 			handler(event)
 		}),
 	}
-	engine, err := acp.NewStream(ctx, stream.onResults, append(options, executor.ACPOptions(settings)...)...)
+	engine, err := transfer.NewStream(ctx, stream.onResults, append(options, r.exe.TransferOptions(settings, executor.NewBuffers(settings))...)...)
 	require.NoError(t, err)
 	runErr := stream.consume(ctx, engine)
 	require.NoError(t, stream.writer.Close(), "the drain still persists the results the stopped run accepted")
@@ -570,7 +571,7 @@ func TestContentCancellationAccountsForEveryAcceptedItem(t *testing.T) {
 	require.LessOrEqual(t, persisted, int(accepted.Load()))
 }
 
-// boundItem is a manifest entry as ACP's native-path item.
+// boundItem is a manifest entry as the engine's native-path item.
 func boundItem(entry *Entry) *contentItem {
 	item := &contentItem{Entry: entry}
 	item.bind(mediapkg.SourceRef{Path: entry.ObservedDetail.GetSourcePath()})

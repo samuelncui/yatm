@@ -9,17 +9,23 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/library"
+	"github.com/samuelncui/yatm/internal/transfer"
 )
 
 // VerifyObservedContent reads actual bytes when satisfying a Restore from an existing output.
-// The caller has already observed filename as an ordinary file.
-func VerifyObservedContent(ctx context.Context, filename string) (*entity.ExpectedFile, error) {
+// The caller has already observed filename as an ordinary file. Within an attempt the read takes its
+// turns on the disk like the attempt's other reads.
+func (e *Executor) VerifyObservedContent(ctx context.Context, filename string) (*entity.ExpectedFile, error) {
+	var options []transfer.Option
+	if settings, err := JobExecutionSettings(ctx); err == nil {
+		options = e.TransferOptions(settings, NewBuffers(settings))
+	}
+
 	// One caller-owned item carries the content facts back through the results callback.
 	source := &observedHash{filename: filename}
-	engine, err := acp.NewStream(ctx, source.accept, acp.WithHashPolicy(acp.HashReadRefresh))
+	engine, err := transfer.NewStream(ctx, source.accept, append(options, transfer.WithHashPolicy(transfer.HashReadRefresh))...)
 	if err != nil {
 		return nil, err
 	}
@@ -35,12 +41,12 @@ func VerifyObservedContent(ctx context.Context, filename string) (*entity.Expect
 	}
 	result := source.expected()
 	if result == nil {
-		return nil, fmt.Errorf("ACP returned no content facts")
+		return nil, fmt.Errorf("the transfer engine returned no content facts")
 	}
 	return result, nil
 }
 
-// observedHash is one observed file as an ACP item. It is pure data for the pipeline: everything
+// observedHash is one observed file as a transfer item. It is pure data for the pipeline: everything
 // it learns about its own outcome arrives through the results callback.
 type observedHash struct {
 	filename string
@@ -50,15 +56,15 @@ type observedHash struct {
 	err    error
 }
 
-// Source returns the exact file ACP reads.
+// Source returns the exact file the engine reads.
 func (s *observedHash) Source() string { return s.filename }
 
 // Targets is empty: this item is hashed without being written anywhere.
 func (s *observedHash) Targets() []string { return nil }
 
-// accept records the content facts ACP actually read. The callback performs no persistence, so it
+// accept records the content facts the engine actually read. The callback performs no persistence, so it
 // never returns a cancellation error.
-func (s *observedHash) accept(results []acp.Result) error {
+func (s *observedHash) accept(results []transfer.Result) error {
 	for _, result := range results {
 		s.complete(result)
 	}
@@ -66,7 +72,7 @@ func (s *observedHash) accept(results []acp.Result) error {
 }
 
 // complete records the item's outcome, which its caller reads after the run ends.
-func (s *observedHash) complete(result acp.Result) {
+func (s *observedHash) complete(result transfer.Result) {
 	if result.Err != nil {
 		s.fail(result.Err)
 		return

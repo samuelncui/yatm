@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/device/tape"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
@@ -155,7 +155,7 @@ func tarPositionObject(options TarSessionOptions, offset uint64) uint64 {
 	return 1 + offset/uint64(options.Mode.MaximumBytes)
 }
 
-func readPositionMember(t *testing.T, session ReadSession, request ReadRequest, want []byte) acp.ContentMetadata {
+func readPositionMember(t *testing.T, session ReadSession, request ReadRequest, want []byte) transfer.ContentMetadata {
 	t.Helper()
 	// The endpoint must validate its header before yielding bytes and its padding at Close.
 	source, err := session.Source(request)
@@ -368,7 +368,7 @@ func TestTarReadMediumErrorRelocatesAcrossTapeFilesBySpace(t *testing.T) {
 	require.NoError(t, err)
 	_, err = io.ReadAll(reader)
 	require.True(t, tape.IsMediumError(err))
-	require.ErrorIs(t, reader.Close(), acp.ErrMemberSettled)
+	require.ErrorIs(t, reader.Close(), transfer.ErrMemberSettled)
 
 	traced := len(d.trace)
 	readPositionMember(t, session, ReadRequest{Path: files[3].Path, Storage: files[3].Storage}, data[3])
@@ -403,7 +403,7 @@ func TestTarReadSpaceDisagreementStopsLane(t *testing.T) {
 			reader, err := source.Content.Open(context.Background())
 			require.Nil(t, reader)
 			require.ErrorIs(t, err, ErrReadUnavailable)
-			require.NotErrorIs(t, err, acp.ErrMemberSettled)
+			require.NotErrorIs(t, err, transfer.ErrMemberSettled)
 			require.ErrorContains(t, err, "member locator")
 			require.Equal(t, tc.trace, d.trace)
 
@@ -470,7 +470,7 @@ func TestTarReadPositionFailureStopsUnstartedSources(t *testing.T) {
 					t.Fatalf("Close error=%v", closeErr)
 				}
 			}
-			if !errors.Is(err, cause) || errors.Is(err, tape.ErrUncertain) || errors.Is(err, acp.ErrMemberSettled) {
+			if !errors.Is(err, cause) || errors.Is(err, tape.ErrUncertain) || errors.Is(err, transfer.ErrMemberSettled) {
 				t.Fatalf("first failure=%v", err)
 			}
 			if kind == "LOCATE rejection" && !errors.Is(err, ErrReadUnavailable) {
@@ -480,7 +480,7 @@ func TestTarReadPositionFailureStopsUnstartedSources(t *testing.T) {
 			// Reopening an unstarted source preserves the cause and emits no query, motion or data command.
 			commands := tarCommands(d)
 			_, nextErr := source.Content.Open(context.Background())
-			if !errors.Is(nextErr, ErrReadUnavailable) || !errors.Is(nextErr, cause) || errors.Is(nextErr, acp.ErrMemberSettled) ||
+			if !errors.Is(nextErr, ErrReadUnavailable) || !errors.Is(nextErr, cause) || errors.Is(nextErr, transfer.ErrMemberSettled) ||
 				tarCommands(d) != commands {
 				t.Fatalf("next error=%v", nextErr)
 			}
@@ -516,9 +516,9 @@ func TestTarReadPositionCommandFailureScope(t *testing.T) {
 				t.Fatal(err)
 			}
 			reader, err := source.Content.Open(context.Background())
-			// Only the member-only medium error lets ACP keep admitting later members.
+			// Only the member-only medium error lets the engine keep admitting later members.
 			if reader != nil || !errors.Is(err, cause) || errors.Is(err, ErrReadUnavailable) != test.unavailable || errors.Is(err, tape.ErrUncertain) ||
-				errors.Is(err, acp.ErrMemberSettled) == test.unavailable || tape.IsMediumError(err) == test.unavailable {
+				errors.Is(err, transfer.ErrMemberSettled) == test.unavailable || tape.IsMediumError(err) == test.unavailable {
 				t.Fatalf("first READ failure=%v reader=%v", err, reader)
 			}
 
@@ -526,7 +526,7 @@ func TestTarReadPositionCommandFailureScope(t *testing.T) {
 			commands := tarCommands(d)
 			if test.unavailable {
 				_, err = source.Content.Open(context.Background())
-				if !errors.Is(err, ErrReadUnavailable) || !errors.Is(err, cause) || errors.Is(err, acp.ErrMemberSettled) ||
+				if !errors.Is(err, ErrReadUnavailable) || !errors.Is(err, cause) || errors.Is(err, transfer.ErrMemberSettled) ||
 					tarCommands(d) != commands {
 					t.Fatalf("stopped lane issued a command: %v", err)
 				}
@@ -585,8 +585,8 @@ func TestTarReadMediumErrorEndsOnlyItsMember(t *testing.T) {
 			require.ErrorIs(t, closeErr, cause)
 			require.Equal(t, test.stopped, errors.Is(closeErr, ErrReadUnavailable))
 			s := session.(*tarReadSession)
-			require.Equal(t, !test.stopped, errors.Is(closeErr, acp.ErrMemberSettled))
-			require.Equal(t, !test.stopped, errors.Is(readErr, acp.ErrMemberSettled))
+			require.Equal(t, !test.stopped, errors.Is(closeErr, transfer.ErrMemberSettled))
+			require.Equal(t, !test.stopped, errors.Is(readErr, transfer.ErrMemberSettled))
 			require.Equal(t, !test.stopped, tape.IsMediumError(readErr))
 
 			if test.stopped {
@@ -597,7 +597,7 @@ func TestTarReadMediumErrorEndsOnlyItsMember(t *testing.T) {
 				require.NoError(t, err)
 				_, err = next.Content.Open(context.Background())
 				require.ErrorIs(t, err, ErrReadUnavailable)
-				require.NotErrorIs(t, err, acp.ErrMemberSettled)
+				require.NotErrorIs(t, err, transfer.ErrMemberSettled)
 				require.Equal(t, commands, tarCommands(d))
 			} else {
 				// The next member is reached only by LOCATE to the object its offset names; the third follows it.
@@ -636,10 +636,10 @@ func TestTarReadMediumErrorRelocation(t *testing.T) {
 			require.NoError(t, err)
 			_, err = io.ReadAll(reader)
 			require.ErrorIs(t, err, medium)
-			require.ErrorIs(t, err, acp.ErrMemberSettled)
+			require.ErrorIs(t, err, transfer.ErrMemberSettled)
 			closeErr := reader.Close()
 			require.ErrorIs(t, closeErr, medium)
-			require.ErrorIs(t, closeErr, acp.ErrMemberSettled)
+			require.ErrorIs(t, closeErr, transfer.ErrMemberSettled)
 			require.True(t, tape.IsMediumError(closeErr))
 
 			traced := len(d.trace)
@@ -658,7 +658,7 @@ func TestTarReadMediumErrorRelocation(t *testing.T) {
 			file, err := next.Content.Open(context.Background())
 			require.Nil(t, file)
 			require.ErrorIs(t, err, ErrReadUnavailable)
-			require.NotErrorIs(t, err, acp.ErrMemberSettled)
+			require.NotErrorIs(t, err, transfer.ErrMemberSettled)
 			require.Equal(t, []string{"LOCATE 5"}, d.trace[traced:], "a failed LOCATE never falls back to SPACE")
 
 			// The failed attempt stops the lane without another command.
@@ -701,7 +701,7 @@ func TestTarReadMediumErrorWhileSkippingLocatesSelectedMember(t *testing.T) {
 			require.NoError(t, err)
 			_, err = source.Content.Open(context.Background())
 			require.ErrorIs(t, err, ErrReadUnavailable)
-			require.NotErrorIs(t, err, acp.ErrMemberSettled)
+			require.NotErrorIs(t, err, transfer.ErrMemberSettled)
 			require.Equal(t, []uint64{3}, d.locates)
 			require.Equal(t, 2, d.reads)
 			commands := tarCommands(d)

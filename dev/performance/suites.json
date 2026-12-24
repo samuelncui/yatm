@@ -449,6 +449,63 @@
           }
         }
       ]
+    },
+    "transfer": {
+      "harness": [
+        "internal/executor/archive/transfer_benchmark_test.go",
+        "internal/executor/archive/transfer_cold_linux_test.go",
+        "internal/executor/archive/transfer_cold_darwin_test.go"
+      ],
+      "suites": [
+        {
+          "package": "./internal/executor/archive",
+          "bench": "^BenchmarkTransfer$",
+          "benchtime": "1x",
+          "timeout": "3h",
+          "benchmarks": [
+            "BenchmarkTransfer/tar/large/off/archive",
+            "BenchmarkTransfer/tar/large/off/restore",
+            "BenchmarkTransfer/tar/large/off/scan",
+            "BenchmarkTransfer/tar/large/zstd/archive",
+            "BenchmarkTransfer/tar/large/zstd/restore",
+            "BenchmarkTransfer/tar/large/zstd/scan",
+            "BenchmarkTransfer/tar/large/lz4/archive",
+            "BenchmarkTransfer/tar/large/lz4/restore",
+            "BenchmarkTransfer/tar/large/lz4/scan",
+            "BenchmarkTransfer/tar/small/off/archive",
+            "BenchmarkTransfer/tar/small/off/restore",
+            "BenchmarkTransfer/tar/small/off/scan",
+            "BenchmarkTransfer/tar/small/zstd/archive",
+            "BenchmarkTransfer/tar/small/zstd/restore",
+            "BenchmarkTransfer/tar/small/zstd/scan",
+            "BenchmarkTransfer/tar/small/lz4/archive",
+            "BenchmarkTransfer/tar/small/lz4/restore",
+            "BenchmarkTransfer/tar/small/lz4/scan",
+            "BenchmarkTransfer/volume/large/off/archive",
+            "BenchmarkTransfer/volume/large/off/restore",
+            "BenchmarkTransfer/volume/large/off/scan",
+            "BenchmarkTransfer/volume/large/zstd/archive",
+            "BenchmarkTransfer/volume/large/zstd/restore",
+            "BenchmarkTransfer/volume/large/zstd/scan",
+            "BenchmarkTransfer/volume/large/lz4/archive",
+            "BenchmarkTransfer/volume/large/lz4/restore",
+            "BenchmarkTransfer/volume/large/lz4/scan",
+            "BenchmarkTransfer/volume/small/off/archive",
+            "BenchmarkTransfer/volume/small/off/restore",
+            "BenchmarkTransfer/volume/small/off/scan",
+            "BenchmarkTransfer/volume/small/zstd/archive",
+            "BenchmarkTransfer/volume/small/zstd/restore",
+            "BenchmarkTransfer/volume/small/zstd/scan",
+            "BenchmarkTransfer/volume/small/lz4/archive",
+            "BenchmarkTransfer/volume/small/lz4/restore",
+            "BenchmarkTransfer/volume/small/lz4/scan"
+          ],
+          "metrics": [
+            "MB/s",
+            "cpu-s/op"
+          ]
+        }
+      ]
     }
   }
 }

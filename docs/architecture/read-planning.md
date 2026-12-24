@@ -9,11 +9,11 @@ The Device's LOGICAL/AUTO preference and parameters are frozen at admission and 
 Attempt's Tape settings, with the hook that publishes the prepared-read record. LOGICAL retains the
 manifest order, eligible member seek and the same per-member cost decisions as AUTO. AUTO plans
 all selected pending reads on the loaded Media after identification and Session preparation, before
-feeding ACP. Verified local Restore outputs are excluded first. Other cartridges and explicit Media
+feeding the transfer engine. Verified local Restore outputs are excluded first. Other cartridges and explicit Media
 attempts get their own plan; Library edits do not retarget a Job's frozen content or locators.
 A Media Scan plans its complete content read after its inventory walk; a Location Scan keeps its
-enumeration/read flow. `read_batch` controls delivery to ACP,
-not optimization scope. Native source paths remain native ACP inputs.
+enumeration/read flow. `read_batch` controls delivery to the transfer engine,
+not optimization scope. Native source paths remain native transfer inputs.
 Native paths can still supply Media extents for planning.
 
 LTFS plans with the extents frozen with the selection. A copy whose record has none, such as a
@@ -24,12 +24,12 @@ the order key of their first block, the recorded key or the one built in the sam
 reported start, in a disposable SQLite index under `Work/temporary`. It reads them in that LOGICAL
 order, records the reason in the Device read-optimization status and the read-order log, and
 makes no cost plan. A Media Scan's LOGICAL order is the storage order its listing recorded; AUTO
-keeps it because the listed files have no ranges. No Job or Library locator is rewritten, and ACP
+keeps it because the listed files have no ranges. No Job or Library locator is rewritten, and the transfer engine
 still receives the original native paths. Extents must fit the declared file length; sparse holes
 remain valid.
 
 The [planner](../../internal/media/readplan/plan.go) orders one complete selection in a disposable
-SQLite index under `Work/temporary`; Job and Library locators are never rewritten and ACP receives the
+SQLite index under `Work/temporary`; Job and Library locators are never rewritten and the engine receives the
 original sources. Providers must quote every member transition, a certified incoming-independent exit
 state, spatial neighbourhood coordinates and the terminal action. The search starts from the complete
 LOGICAL route and keeps only a lower complete-route estimate that covers every member exactly once;
@@ -117,7 +117,7 @@ LTFS unmount time separate.
 
 ## LTFS Reads
 
-LTFS uses the same planner with its existing file extents and native ACP paths. The
+LTFS uses the same planner with its existing file extents and native transfer paths. The
 [LTFS Backend](../../internal/media/ltfs_backend.go) acquires the optional device facts under the
 lease before mount, from the Device settings the attempt froze; that raw descriptor closes before LTFS
 owns physical I/O. That pre-mount step reads only the geometry facts; it does not read the

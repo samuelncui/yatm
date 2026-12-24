@@ -536,6 +536,12 @@ msgctxt "file browser"
 msgid "Browser menu: {shortcut}"
 msgstr "浏览器菜单：{shortcut}"
 
+msgid "Buffer memory (MiB)"
+msgstr "缓冲内存（MiB）"
+
+msgid "Buffer memory must hold at least four disk turns."
+msgstr "缓冲内存至少要能装下四轮。"
+
 msgctxt "Device field"
 msgid "Buffered writes"
 msgstr "缓冲写入"
@@ -1291,6 +1297,9 @@ msgstr "放弃"
 msgid "Discard unsaved changes?"
 msgstr "放弃未保存的更改？"
 
+msgid "Disk turn (MiB)"
+msgstr "磁盘每轮大小（MiB）"
+
 msgid "Does not publish Library or inventory changes. Selected reads and Preview generation still run."
 msgstr "不会发布资料库或清单的变更。所选的读取和预览生成仍会执行。"
 
@@ -1476,6 +1485,9 @@ msgstr "文件操作正在进行"
 
 msgid "File operation result is missing"
 msgstr "缺少文件操作结果"
+
+msgid "File reads and writes"
+msgstr "文件读写"
 
 msgid "File reference is missing"
 msgstr "缺少文件引用"
@@ -2187,6 +2199,9 @@ msgstr "已开始读取介质，但任务列表无法刷新"
 msgctxt "Device field"
 msgid "Medium present"
 msgstr "已装入介质"
+
+msgid "Memory for file content per running operation. More of it keeps a Tape moving through longer pauses of a disk."
+msgstr "每个运行中的操作用来缓冲文件内容的内存。越大，磁盘停顿时磁带能撑得越久。"
 
 msgid "Merge"
 msgstr "合并"
@@ -4034,6 +4049,9 @@ msgstr "请等待排序完成后再合并文件。"
 
 msgid "Wait for the current operation to finish before sorting."
 msgstr "请等待当前操作完成后再排序。"
+
+msgid "What one file reads or writes on a disk before another file's turn."
+msgstr "一个文件在一块磁盘上连续读写多少后，轮到下一个文件。"
 
 msgid "When both files have an original, both are kept and the moved file takes a numbered name."
 msgstr "若两个文件都有原件，则两者都会保留，被移动的文件将使用带编号的名称。"

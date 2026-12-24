@@ -16,20 +16,20 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
-	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/compression"
 	devicepkg "github.com/samuelncui/yatm/internal/device"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/executor/executortest"
 	scanjob "github.com/samuelncui/yatm/internal/executor/scan"
+	"github.com/samuelncui/yatm/internal/fileio/signature"
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/samuelncui/yatm/internal/preview"
 	previewpkg "github.com/samuelncui/yatm/internal/preview"
 	"github.com/samuelncui/yatm/internal/resource"
 	settingspkg "github.com/samuelncui/yatm/internal/settings"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -175,6 +175,10 @@ func setupTestExecutorWithDiscs(
 	lib := library.NewWithSettings(libraryDB, settings.LibraryReader)
 	require.NoError(t, lib.AutoMigrate())
 	require.NoError(t, settings.AutoMigrate())
+	execution := settingspkg.DefaultJobExecution()
+	execution.DiskTurnMib, execution.BufferMemoryMib = 1, 32
+	_, err = settings.Job.Save(t.Context(), &entity.JobSettings{Execution: execution})
+	require.NoError(t, err)
 
 	// Initialize the complete storage layout and optional Preview dependency.
 	exe := executor.NewWithCatalog(mainDB, mainDB, lib, settings, []string{"/dev/nst0"}, discDevices, executor.Paths{
@@ -241,7 +245,7 @@ func archiveFixtureItems(t *testing.T, exe *executor.Executor, sources []*archiv
 			if err != nil {
 				return err
 			}
-			if info.IsDir() || info.Name() == ".DS_Store" || info.Mode()&acp.UnexpectFileMode != 0 {
+			if info.IsDir() || info.Name() == ".DS_Store" || !info.Mode().IsRegular() {
 				return nil
 			}
 			if !info.Mode().IsRegular() {
@@ -258,7 +262,7 @@ func archiveFixtureItems(t *testing.T, exe *executor.Executor, sources []*archiv
 			if err := entity.ValidateRelativePath(target); err != nil {
 				return err
 			}
-			expected, err := executor.VerifyObservedContent(ctx, filename)
+			expected, err := exe.VerifyObservedContent(ctx, filename)
 			if err != nil {
 				return err
 			}
@@ -655,7 +659,7 @@ func TestStageCopyResultRecordsPathOnlyAfterSuccess(t *testing.T) {
 	closeErr := errors.New("close failed")
 	removeErr := errors.New("remove failed")
 	joinedErr := fmt.Errorf("copy target failed: %w", errors.Join(
-		fmt.Errorf("write target: %w", errors.Join(acp.ErrTargetNoSpace, writeErr)),
+		fmt.Errorf("write target: %w", errors.Join(transfer.ErrTargetNoSpace, writeErr)),
 		fmt.Errorf("close target: %w", closeErr),
 		fmt.Errorf("remove temporary target: %w", removeErr),
 	))
@@ -664,20 +668,20 @@ func TestStageCopyResultRecordsPathOnlyAfterSuccess(t *testing.T) {
 		err    error
 		causes []error
 	}{
-		{name: "bare no space", err: acp.ErrTargetNoSpace},
+		{name: "bare no space", err: transfer.ErrTargetNoSpace},
 		{name: "joined write and cleanup failures", err: joinedErr, causes: []error{writeErr, closeErr, removeErr}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			// Drain the failed completion before checking its retained diagnostics and durable row.
 			reporter := startTestReporter(t, runner)
-			failed := acp.Result{
+			failed := transfer.Result{
 				Job: target, Size: item.Size, Mode: 0o644,
-				Targets: []acp.TargetResult{{Path: "target", Err: test.err}},
+				Targets: []transfer.TargetResult{{Path: "target", Err: test.err}},
 			}
-			require.NoError(t, reporter.onResults([]acp.Result{failed}))
+			require.NoError(t, reporter.onResults([]transfer.Result{failed}))
 			require.NoError(t, reporter.Close())
 			require.ErrorIs(t, reporter.err(), mediapkg.ErrTargetNoSpace)
-			require.ErrorIs(t, reporter.err(), acp.ErrTargetNoSpace)
+			require.ErrorIs(t, reporter.err(), transfer.ErrTargetNoSpace)
 			require.ErrorIs(t, reporter.err(), test.err)
 			for _, cause := range test.causes {
 				require.ErrorIs(t, reporter.err(), cause)
@@ -702,13 +706,13 @@ func TestStageCopyResultRecordsPathOnlyAfterSuccess(t *testing.T) {
 
 	// A later successful completion is what stages the row, in its own attempt.
 	hash := sha256.Sum256(content)
-	success := acp.Result{
+	success := transfer.Result{
 		Job: target, Size: int64(len(content)), Mode: 0o644,
 		WriteTime: time.Unix(0, 1), SHA256: hash[:],
-		Targets: []acp.TargetResult{{Path: "target"}},
+		Targets: []transfer.TargetResult{{Path: "target"}},
 	}
 	reporter := startTestReporter(t, runner)
-	require.NoError(t, reporter.onResults([]acp.Result{success}))
+	require.NoError(t, reporter.onResults([]transfer.Result{success}))
 	require.NoError(t, reporter.Close())
 	require.NoError(t, runner.db.First(item, item.ID).Error)
 	require.Equal(t, entity.CopyStatus_COPY_STATUS_STAGED, item.Status)
@@ -731,10 +735,10 @@ func TestCommitStagedMediaNamesTheMediaOfAFailedPublication(t *testing.T) {
 	require.NoError(t, runner.db.First(item).Error)
 	hash := sha256.Sum256(content)
 	reporter := startTestReporter(t, runner)
-	require.NoError(t, reporter.onResults([]acp.Result{{
+	require.NoError(t, reporter.onResults([]transfer.Result{{
 		Job:  &copyItem{runner: runner, item: item, mediaTarget: mediapkg.TargetRef{Path: "target", MediaPath: item.TargetPath}},
 		Size: int64(len(content)), Mode: 0o644, WriteTime: time.Unix(0, 1), SHA256: hash[:],
-		Targets: []acp.TargetResult{{Path: "target"}},
+		Targets: []transfer.TargetResult{{Path: "target"}},
 	}}))
 	require.NoError(t, reporter.Close())
 
@@ -778,7 +782,7 @@ func newItemTestRunner(t *testing.T, items ...*Item) *jobArchiveRunner {
 	for _, item := range items {
 		require.NoError(t, db.Create(item).Error)
 	}
-	runner := &jobArchiveRunner{db: db, logger: logrus.New()}
+	runner := &jobArchiveRunner{exe: new(executor.Executor), db: db, logger: logrus.New()}
 	runner.progress = executor.NewMediaOperationProgress(&runner.lock, runner.progressTotals)
 	return runner
 }
@@ -793,10 +797,10 @@ func TestArchiveReporterPersistsTheBatchItReceives(t *testing.T) {
 	reporter := startTestReporter(t, runner)
 	target := &copyItem{runner: runner, item: runnerItem(t, runner, 1), mediaTarget: mediapkg.TargetRef{Path: "file.txt"}}
 
-	require.NoError(t, reporter.onResults([]acp.Result{{
+	require.NoError(t, reporter.onResults([]transfer.Result{{
 		Job: target, Size: 4, Mode: 0o644, WriteTime: time.Unix(0, 1),
 		SHA256:  sha256Sum([]byte("data")),
-		Targets: []acp.TargetResult{{Path: "file.txt"}},
+		Targets: []transfer.TargetResult{{Path: "file.txt"}},
 	}}))
 	require.NoError(t, reporter.Close())
 	require.Equal(t, entity.CopyStatus_COPY_STATUS_STAGED, readItemStatus(t, runner, 1))
@@ -818,10 +822,10 @@ func TestArchiveReporterReportsAFailedFlush(t *testing.T) {
 
 	// The asynchronous write may fail before Enqueue returns. Either observation must retain
 	// the same terminal failure, rather than depend on the scheduler.
-	err := reporter.onResults([]acp.Result{{
+	err := reporter.onResults([]transfer.Result{{
 		Job: target, Size: 4, Mode: 0o644, WriteTime: time.Unix(0, 1),
 		SHA256:  sha256Sum([]byte("data")),
-		Targets: []acp.TargetResult{{Path: "file.txt"}},
+		Targets: []transfer.TargetResult{{Path: "file.txt"}},
 	}})
 	if err != nil {
 		require.ErrorIs(t, err, failure)
@@ -891,8 +895,8 @@ func (s *recordingSession) targets() []string {
 	return append([]string(nil), s.target...)
 }
 
-func TestArchiveCopyConsumesItemsThroughACP(t *testing.T) {
-	// ACP drives the caller-owned items end to end: the manifest is copied, every item
+func TestArchiveCopyConsumesItemsThroughTransfer(t *testing.T) {
+	// The engine drives the caller-owned items end to end: the manifest is copied, every item
 	// reaches exactly one terminal callback, and the buffered result is persisted by the
 	// flush path after Run returns.
 	ctx := context.Background()
@@ -912,16 +916,16 @@ func TestArchiveCopyConsumesItemsThroughACP(t *testing.T) {
 
 	root := t.TempDir()
 	session := &recordingSession{db: runner.db, root: root}
-	engine, err := acp.NewStream(
+	engine, err := transfer.NewStream(
 		ctx,
 		reporter.onResults,
-		acp.WithHashPolicy(acp.HashReadRefresh),
-		acp.WithLogger(runner.logger),
+		transfer.WithHashPolicy(transfer.HashReadRefresh),
+		transfer.WithLogger(runner.logger),
 	)
 	require.NoError(t, err)
-	require.NoError(t, (&copySource{failures: new(executor.ReadFailures), reservations: new(mediapkg.Reservations), runner: runner, session: session, pageSize: batchSize}).consume(ctx, engine))
+	require.NoError(t, (&copySource{failures: new(mediapkg.ReadFailures), reservations: new(mediapkg.Reservations), runner: runner, session: session, pageSize: batchSize}).consume(ctx, engine))
 
-	// ACP wrote the targets and reported both requested items in request order.
+	// The engine wrote the targets and reported both requested items in request order.
 	require.Equal(t, []string{"a.txt", "b.txt"}, session.targets())
 	for name, content := range map[string]string{"a.txt": "first", "b.txt": "second"} {
 		copied, err := os.ReadFile(filepath.Join(root, name))
@@ -957,10 +961,10 @@ func TestArchiveResultsArePersistedByTheSharedWriter(t *testing.T) {
 	target := &copyItem{runner: runner, item: runnerItem(t, runner, 1), mediaTarget: mediapkg.TargetRef{Path: "file.txt"}}
 	baseline := counting.count()
 
-	require.NoError(t, reporter.onResults([]acp.Result{{
+	require.NoError(t, reporter.onResults([]transfer.Result{{
 		Job: target, Size: 4, Mode: 0o644, WriteTime: time.Unix(0, 1),
 		SHA256:  sha256Sum([]byte("data")),
-		Targets: []acp.TargetResult{{Path: "file.txt"}},
+		Targets: []transfer.TargetResult{{Path: "file.txt"}},
 	}}))
 	require.NoError(t, reporter.Close())
 	require.Greater(t, counting.count(), baseline, "the batch reaches the database")
@@ -999,9 +1003,9 @@ func TestArchiveSourceRejectsFirstFileBeyondMediaCapacity(t *testing.T) {
 	runner := value.(*jobArchiveRunner)
 	reporter := startTestReporter(t, runner)
 
-	// The refused file is still handed over, so ACP reports one outcome for it and no item
+	// The refused file is still handed over, so the engine reports one outcome for it and no item
 	// is silently dropped.
-	items, err := (&copySource{failures: new(executor.ReadFailures),
+	items, err := (&copySource{failures: new(mediapkg.ReadFailures),
 		runner: runner, session: capacityBoundarySession{}, reservations: new(mediapkg.Reservations), pageSize: batchSize,
 	}).nextPage(ctx)
 	require.NoError(t, err)
@@ -1009,7 +1013,7 @@ func TestArchiveSourceRejectsFirstFileBeyondMediaCapacity(t *testing.T) {
 	target := items[0].(*copyItem)
 	require.Empty(t, target.Targets())
 
-	require.NoError(t, reporter.onResults([]acp.Result{{Job: target, Size: target.item.Size, Mode: 0o644}}))
+	require.NoError(t, reporter.onResults([]transfer.Result{{Job: target, Size: target.item.Size, Mode: 0o644}}))
 	err = reporter.err()
 	require.ErrorIs(t, err, mediapkg.ErrTargetNoSpace)
 	require.ErrorContains(t, err, "large.bin")
@@ -1035,7 +1039,7 @@ func TestArchiveSourceStopsHandingOverItemsAfterCapacityBoundary(t *testing.T) {
 	require.NoError(t, err)
 	runner := value.(*jobArchiveRunner)
 	reporter := startTestReporter(t, runner)
-	source := &copySource{failures: new(executor.ReadFailures), reservations: new(mediapkg.Reservations), runner: runner, session: new(capacityAfterOneSession), pageSize: batchSize}
+	source := &copySource{failures: new(mediapkg.ReadFailures), reservations: new(mediapkg.Reservations), runner: runner, session: new(capacityAfterOneSession), pageSize: batchSize}
 
 	items, err := source.nextPage(ctx)
 	require.NoError(t, err)
@@ -1051,7 +1055,7 @@ func TestArchiveSourceStopsHandingOverItemsAfterCapacityBoundary(t *testing.T) {
 	require.Empty(t, second.Targets())
 
 	content := []byte("a")
-	require.NoError(t, reporter.onResults([]acp.Result{{
+	require.NoError(t, reporter.onResults([]transfer.Result{{
 		Job: second, Size: int64(len(content)), Mode: 0o644,
 	}}))
 	failure := reporter.err()
@@ -1091,13 +1095,13 @@ func newStepBackSource(t *testing.T, count int, pageSize int, free int64) (*copy
 	require.NoError(t, err)
 	session := &reservingSession{free: free}
 	return &copySource{
-		failures: new(executor.ReadFailures), runner: value.(*jobArchiveRunner), session: session,
+		failures: new(mediapkg.ReadFailures), runner: value.(*jobArchiveRunner), session: session,
 		reservations: session.Reservations(), hardStopped: make(chan struct{}), pageSize: pageSize,
 	}, session
 }
 
 type pageResult struct {
-	items []acp.Item
+	items []transfer.Item
 	err   error
 }
 
@@ -1217,7 +1221,7 @@ func TestArchiveStepBackWaitEndsWithCancelAndHardStop(t *testing.T) {
 	got := requirePage(t, done)
 	require.Equal(t, context.Canceled, got.err)
 
-	// ACP drops its unstarted copies on a hard stop, so their reservations never settle: the wait ends
+	// The engine drops its unstarted copies on a hard stop, so their reservations never settle: the wait ends
 	// with the stop and RunCopyPages can close the engine.
 	source, _ = newStepBackSource(t, 2, batchSize, 1)
 	stopped := make(chan struct{})
@@ -1262,7 +1266,7 @@ func TestArchiveUnwrittenLogReflectsTargetResult(t *testing.T) {
 		err  error
 		want []string
 	}{
-		{name: "no space", err: fmt.Errorf("target refused: %w", acp.ErrTargetNoSpace),
+		{name: "no space", err: fmt.Errorf("target refused: %w", transfer.ErrTargetNoSpace),
 			want: []string{"archive file not written", "reason=no_space"}},
 		{name: "capacity boundary", err: fmt.Errorf("target refused: %w", mediapkg.ErrCapacityBoundary),
 			want: []string{"archive file not written", "reason=no_space"}},
@@ -1311,9 +1315,9 @@ func TestArchiveCompletedItemLogsOneTerminalOutcome(t *testing.T) {
 
 	// A refused target path reports the capacity boundary as the item's own outcome.
 	failed := &copyItem{runner: runner, item: item, preparedErr: fmt.Errorf("no space, %w", mediapkg.ErrTargetNoSpace)}
-	require.NoError(t, reporter.onResults([]acp.Result{{Job: failed, Size: 7}}))
+	require.NoError(t, reporter.onResults([]transfer.Result{{Job: failed, Size: 7}}))
 	// An item abandoned by a graceful stop is counted as unprocessed, not as a result.
-	require.NoError(t, reporter.onResults([]acp.Result{{
+	require.NoError(t, reporter.onResults([]transfer.Result{{
 		Job: failed, Err: fmt.Errorf("abandoned, %w", mediapkg.ErrTargetNoSpace),
 	}}))
 

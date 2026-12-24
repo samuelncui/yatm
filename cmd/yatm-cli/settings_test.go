@@ -17,7 +17,7 @@ import (
 func TestCLIJobExecutionSettings(t *testing.T) {
 	// Capture the typed update while the stub rejects unsupported limits like the real service.
 	settings := &stubSettingsService{
-		job: &entity.JobSettings{Execution: &entity.JobExecutionSettings{ReadBatch: 256, ReadBufferMax: 4096, WriteBufferMax: 4096, WriteBatchSize: 256, FlushIntervalMs: 1000}},
+		job: &entity.JobSettings{Execution: &entity.JobExecutionSettings{ReadBatch: 256, ReadBufferMax: 4096, WriteBufferMax: 4096, WriteBatchSize: 256, FlushIntervalMs: 1000, DiskTurnMib: 64, BufferMemoryMib: 512}},
 		update: func(request *entity.SettingsValue) (*entity.SettingsValue, error) {
 			job := request.GetJob()
 			if job.GetExecution().GetReadBatch() < 1 {
@@ -34,13 +34,13 @@ func TestCLIJobExecutionSettings(t *testing.T) {
 
 	// The group's command reads and writes only that typed group.
 	filename := filepath.Join(t.TempDir(), "execution.json")
-	require.NoError(t, os.WriteFile(filename, []byte(`{"readBatch":8,"readBufferMax":64,"writeBufferMax":32,"writeBatchSize":16,"flushIntervalMs":250}`), 0o600))
+	require.NoError(t, os.WriteFile(filename, []byte(`{"readBatch":8,"readBufferMax":64,"writeBufferMax":32,"writeBatchSize":16,"flushIntervalMs":250,"diskTurnMib":32,"bufferMemoryMib":256}`), 0o600))
 	exit, stdout, stderr := executeTestCLI(server.URL, "", "settings", "job", "--execution-json", filename)
 	require.Equal(t, exitSuccess, exit, stderr)
 	require.Empty(t, stderr)
-	require.JSONEq(t, `{"execution":{"read_batch":8,"read_buffer_max":64,"write_buffer_max":32,"write_batch_size":16,"flush_interval_ms":250}}`, stdout)
+	require.JSONEq(t, `{"execution":{"read_batch":8,"read_buffer_max":64,"write_buffer_max":32,"write_batch_size":16,"flush_interval_ms":250,"disk_turn_mib":32,"buffer_memory_mib":256}}`, stdout)
 	require.Equal(t, 1, recorder.count(entity.SettingsService_Update_FullMethodName))
-	require.True(t, proto.Equal(&entity.JobExecutionSettings{ReadBatch: 8, ReadBufferMax: 64, WriteBufferMax: 32, WriteBatchSize: 16, FlushIntervalMs: 250}, settings.updated.GetJob().Execution))
+	require.True(t, proto.Equal(&entity.JobExecutionSettings{ReadBatch: 8, ReadBufferMax: 64, WriteBufferMax: 32, WriteBatchSize: 16, FlushIntervalMs: 250, DiskTurnMib: 32, BufferMemoryMib: 256}, settings.updated.GetJob().Execution))
 
 	// Malformed JSON and a value the service rejects are usage errors; the rejection keeps its Connect code.
 	require.NoError(t, os.WriteFile(filename, []byte(`{"readBatch":`), 0o600))
@@ -51,7 +51,7 @@ func TestCLIJobExecutionSettings(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(stderr), &malformed))
 	require.Equal(t, "usage", malformed.Code)
 	rejected := filepath.Join(t.TempDir(), "rejected.json")
-	require.NoError(t, os.WriteFile(rejected, []byte(`{"readBatch":0,"readBufferMax":64,"writeBufferMax":32,"writeBatchSize":16,"flushIntervalMs":250}`), 0o600))
+	require.NoError(t, os.WriteFile(rejected, []byte(`{"readBatch":0,"readBufferMax":64,"writeBufferMax":32,"writeBatchSize":16,"flushIntervalMs":250,"diskTurnMib":32,"bufferMemoryMib":256}`), 0o600))
 	exit, stdout, stderr = executeTestCLI(server.URL, "", "settings", "job", "--execution-json", rejected)
 	require.Equal(t, exitUsage, exit)
 	require.Empty(t, stdout)

@@ -10,10 +10,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/executor"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 )
@@ -106,11 +105,11 @@ func TestRestoreEndpointFailureCannotPublishOrAdoptOutput(t *testing.T) {
 			}
 			session := &endpointReadSession{source: source}
 			transfer := func() error {
-				// Drive the same pager, ACP stream and result writer as a Media attempt.
+				// Drive the same pager, transfer stream and result writer as a Media attempt.
 				buffer := startTestBuffer(t, runner)
-				items := &copyItems{failures: new(executor.ReadFailures), runner: runner, mediaID: candidate.MediaID, session: session, batch: 1}
-				engine, err := acp.NewStream(ctx, buffer.onResults, acp.WithHashPolicy(acp.HashReadRefresh),
-					acp.Overwrite(true), acp.SetFromDevice(mediapkg.DeviceOptions(session.Capabilities().Read)...))
+				items := &copyItems{failures: new(mediapkg.ReadFailures), runner: runner, mediaID: candidate.MediaID, session: session, batch: 1}
+				engine, err := transfer.NewStream(ctx, buffer.onResults, transfer.WithHashPolicy(transfer.HashReadRefresh),
+					transfer.Overwrite(true), transfer.SetFromDevice(mediapkg.DeviceOptions(session.Capabilities().Read)...))
 				require.NoError(t, err)
 				return errors.Join(items.consume(ctx, engine), buffer.Close())
 			}
@@ -161,9 +160,9 @@ func TestRestoreReadsEmptyFileForItsArchivedMetadata(t *testing.T) {
 	session := &endpointReadSession{source: source}
 
 	buffer := startTestBuffer(t, runner)
-	items := &copyItems{failures: new(executor.ReadFailures), runner: runner, mediaID: candidate.MediaID, session: session, batch: 1}
-	engine, err := acp.NewStream(ctx, buffer.onResults, acp.WithHashPolicy(acp.HashReadRefresh),
-		acp.Overwrite(true), acp.SetFromDevice(mediapkg.DeviceOptions(session.Capabilities().Read)...))
+	items := &copyItems{failures: new(mediapkg.ReadFailures), runner: runner, mediaID: candidate.MediaID, session: session, batch: 1}
+	engine, err := transfer.NewStream(ctx, buffer.onResults, transfer.WithHashPolicy(transfer.HashReadRefresh),
+		transfer.Overwrite(true), transfer.SetFromDevice(mediapkg.DeviceOptions(session.Capabilities().Read)...))
 	require.NoError(t, err)
 	require.NoError(t, errors.Join(items.consume(ctx, engine), buffer.Close()))
 	require.EqualValues(t, 1, source.opens.Load(), "the empty file is read through its Media")

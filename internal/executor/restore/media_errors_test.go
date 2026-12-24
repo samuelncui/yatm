@@ -38,7 +38,7 @@ func TestRestoreMediaPreservesItemAndLateCheckpointFailures(t *testing.T) {
 	require.NoError(t, os.WriteFile(filename, []byte("different bytes"), 0600))
 	require.NoError(t, runner.db.Model(&File{}).Where("item_id = ?", changed.ItemID).Update("output_read_media_id", changed.MediaID).Error)
 
-	// Delay the last checkpoint until ACP has returned from its asynchronous result handoff.
+	// Delay the last checkpoint until the engine has returned from its asynchronous result handoff.
 	checkpointErr := errors.New("late Restore checkpoint failure")
 	synctest.Test(t, func(t *testing.T) {
 		entered, release := make(chan struct{}), make(chan struct{})

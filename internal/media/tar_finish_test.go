@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/hashicorp/go-multierror"
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/internal/device/tape"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 )
 
@@ -100,7 +100,7 @@ func TestTarWriteFinishSettlesWarningJoinedWithIndependentFailure(t *testing.T) 
 			writeTarPositionMember(t, session, "first", 1)
 			ref, err := session.Target("later", 1)
 			require.NoError(t, err)
-			_, cause := ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "later", size: 1}}})
+			_, cause := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "later", size: 1}}})
 			require.ErrorIs(t, cause, ErrTargetNoSpace)
 			cause = fmt.Errorf("transfer stopped: %w", &multierror.Error{
 				Errors: []error{cause, errors.Join(ErrCapacityBoundary, extra)},
@@ -194,7 +194,7 @@ func TestTarStorageCutoffTracksOnlyCompletedMembers(t *testing.T) {
 			first, err := session.Target("first", int64(size))
 			require.NoError(t, err)
 			require.Nil(t, storageOf(first))
-			writer, err := first.Content.Open(context.Background(), acp.ContentMetadata{
+			writer, err := first.Content.Open(context.Background(), transfer.ContentMetadata{
 				Info: tarWritePositionInfo{tarTestInfo{name: "first", size: int64(size)}},
 			})
 			require.NoError(t, err)
@@ -212,7 +212,7 @@ func TestTarStorageCutoffTracksOnlyCompletedMembers(t *testing.T) {
 			// A later active member fills a record but cannot confirm itself before successful Finish.
 			later, err := session.Target("later", 8192)
 			require.NoError(t, err)
-			active, err := later.Content.Open(context.Background(), acp.ContentMetadata{
+			active, err := later.Content.Open(context.Background(), transfer.ContentMetadata{
 				Info: tarWritePositionInfo{tarTestInfo{name: "later", size: 8192}},
 			})
 			require.NoError(t, err)

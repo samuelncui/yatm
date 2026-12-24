@@ -17,7 +17,7 @@ const resultWriterConcurrency = 8
 var errResultWriterClosed = errors.New("result writer is closed, it accepts no more results")
 
 // ResultWriter persists the results a Job runner accepts, outside the caller's results callback.
-// ACP owns the queue and the batch: it hands the callback one batch of at most the configured write
+// The engine owns the queue and the batch: it hands the callback one batch of at most the configured write
 // batch size at a time, the callback only starts a write of that batch, and a semaphore keeps at
 // most resultWriterConcurrency writes in flight, which is the one place where the callback waits.
 //
@@ -75,7 +75,7 @@ func (w *ResultWriter[T]) Enqueue(items ...T) error {
 
 	if len(items) > 0 {
 		// Waiting here is what bounds concurrent writes; the results feed behind it is what
-		// applies backpressure to ACP.
+		// applies backpressure to the engine.
 		w.sem <- struct{}{}
 		w.writers.Add(1)
 		go func() {

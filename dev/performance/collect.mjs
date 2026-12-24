@@ -47,6 +47,7 @@ export function validateTier(tier) {
     localPath(suite.package);
     if (packages.has(suite.package) || !suite.bench?.startsWith("^") || !suite.bench.endsWith("$") || !suite.benchmarks?.length || new Set(suite.benchmarks).size !== suite.benchmarks.length) throw new Error("Each benchmark package needs one anchored selector and complete unique benchmark inventory");
     if (suite.benchtime !== undefined && suite.benchtime !== "1x") throw new Error("Suite benchtime override must be 1x for a fresh operation");
+    if (suite.timeout !== undefined && !/^[1-9]\d*h$/.test(suite.timeout)) throw new Error("Suite timeout override must be a whole number of hours");
     packages.add(suite.package);
   }
   for (const env of [tier.env, ...(tier.structural ?? []).map((check) => check.env), ...(tier.quality ?? []).map((check) => check.env)]) {
@@ -173,8 +174,11 @@ export function collect(config, run = command, checkIdle = idle) {
       for (const side of ["baseline", "candidate"]) {
         if (!record.scope.executedPackages.includes(suite.package)) record.scope.executedPackages.push(suite.package);
         save();
-        const args = ["-test.run=^$", `-test.bench=${suite.bench}`, "-test.benchmem", `-test.benchtime=${suite.benchtime}`, "-test.count=1", `-test.cpu=${config.cpu}`, "-test.parallel=1", "-test.timeout=30m"];
-        const stdout = run(join(workspace, `${side}-${index}.test`), args, { cwd: join(workspace, side, localPath(suite.package)), env: fixtureEnvs[side] });
+        // A suite that moves gigabytes may extend Go's 30-minute timeout; its process then gets ten more minutes.
+        const args = ["-test.run=^$", `-test.bench=${suite.bench}`, "-test.benchmem", `-test.benchtime=${suite.benchtime}`, "-test.count=1", `-test.cpu=${config.cpu}`, "-test.parallel=1", `-test.timeout=${suite.timeout ?? "30m"}`];
+        const settings = { cwd: join(workspace, side, localPath(suite.package)), env: fixtureEnvs[side] };
+        if (suite.timeout) settings.timeout = (Number.parseInt(suite.timeout, 10) * 60 + 10) * 60 * 1000;
+        const stdout = run(join(workspace, `${side}-${index}.test`), args, settings);
         const text = `pkg: ${suite.importPath}\n${stdout}\n`;
         appendFileSync(join(output, `${side}.bench`), text);
         if (!/^PASS\s*$/m.test(stdout)) throw new Error("Benchmark suite did not complete");

@@ -7,11 +7,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/device/tape/tapetest"
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 )
 
@@ -62,7 +62,7 @@ func TestTarWritesForceDriveCompressionOffAndRestore(t *testing.T) {
 	source, err := read.Source(mediapkg.ReadRequest{Path: member.Path, Storage: member.Storage})
 	require.NoError(t, err)
 	destination := filepath.Join(t.TempDir(), "restored")
-	runTarFixtureStream(t, &tarFixtureItem{SimpleJob: &acp.SimpleJob{Path: member.Path, Dsts: []string{destination}}, source: source.Content})
+	runTarFixtureStream(t, &tarFixtureItem{SimpleJob: &transfer.SimpleJob{Path: member.Path, Dsts: []string{destination}}, source: source.Content})
 	actual, err := os.ReadFile(destination)
 	require.NoError(t, err)
 	require.Equal(t, data, actual)

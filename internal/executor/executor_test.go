@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	devicepkg "github.com/samuelncui/yatm/internal/device"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/resource/resourcetest"
 	settingspkg "github.com/samuelncui/yatm/internal/settings"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -380,24 +380,27 @@ func TestAttemptsFreezeJobSettingsAtAdmission(t *testing.T) {
 	waitJobReleased(t, exe, job.ID)
 }
 
-func TestACPOptionsCarryEveryExecutionLimit(t *testing.T) {
-	// The default settings form a runnable ACP configuration.
-	discard := func([]acp.Result) error { return nil }
-	engine, err := acp.NewStream(context.Background(), discard, ACPOptions(settingspkg.DefaultJobExecution())...)
+func TestTransferOptionsCarryEveryExecutionLimit(t *testing.T) {
+	// The default settings form a runnable transfer configuration.
+	exe := setupTestExecutor(t)
+	discard := func([]transfer.Result) error { return nil }
+	engine, err := transfer.NewStream(context.Background(), discard, exe.TransferOptions(settingspkg.DefaultJobExecution(), NewBuffers(settingspkg.DefaultJobExecution()))...)
 	require.NoError(t, err)
 	require.NoError(t, engine.Close())
 	require.NoError(t, engine.Wait())
 
-	// Clearing one limit is rejected by its own ACP option, so each setting reaches the engine.
+	// Clearing one limit is rejected by its own engine option, so each setting reaches the engine.
 	for name, unset := range map[string]func(*entity.JobExecutionSettings){
 		"read buffer":           func(s *entity.JobExecutionSettings) { s.ReadBufferMax = 0 },
 		"result buffer":         func(s *entity.JobExecutionSettings) { s.WriteBufferMax = 0 },
 		"result batch":          func(s *entity.JobExecutionSettings) { s.WriteBatchSize = 0 },
 		"result flush interval": func(s *entity.JobExecutionSettings) { s.FlushIntervalMs = 0 },
+		"disk turn":             func(s *entity.JobExecutionSettings) { s.DiskTurnMib = 0 },
+		"buffer memory":         func(s *entity.JobExecutionSettings) { s.BufferMemoryMib = 0 },
 	} {
 		settings := settingspkg.DefaultJobExecution()
 		unset(settings)
-		_, err := acp.NewStream(context.Background(), discard, ACPOptions(settings)...)
+		_, err := transfer.NewStream(context.Background(), discard, exe.TransferOptions(settings, NewBuffers(settings))...)
 		require.ErrorContains(t, err, name)
 	}
 }
@@ -671,19 +674,6 @@ func TestCreateJobRejectsNegativePriorityBeforeAnyData(t *testing.T) {
 	var jobs int64
 	require.NoError(t, exe.db.Model(&Job{}).Count(&jobs).Error)
 	require.Zero(t, jobs)
-}
-
-// useTapes serves the configured Tape drives again with scripts and, when given, provider. A handle
-// opened before keeps the scripts it was opened with.
-func (e *Executor) useTapes(scripts devicepkg.TapeScripts, provider devicepkg.TapeProvider) {
-	var devices []string
-	for _, listed := range e.tapes.List(context.Background()) {
-		devices = append(devices, listed.Device)
-	}
-	e.tapes = devicepkg.NewTapes(e.queue, devices, scripts, e.paths.Work)
-	if provider != nil {
-		e.tapes.UseProvider(provider)
-	}
 }
 
 // mustTape is the Tape drive the backend's attempt holds.

@@ -8,14 +8,14 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"gorm.io/gorm"
 )
 
-// copySource pages the PENDING manifest and hands each page to ACP as caller-owned items.
+// copySource pages the PENDING manifest and hands each page to the engine as caller-owned items.
 // It stops handing over items once a copy target reports its capacity boundary, unless compressed
 // copies still hold reservations that may make the refused file fit.
 type copySource struct {
@@ -38,11 +38,11 @@ type copySource struct {
 	settling bool
 	// reservations is the Media's compressed-copy reservations.
 	reservations *mediapkg.Reservations
-	// hardStopped closes when ACP stops hard; a wait for reservations ends with it, since ACP drops
+	// hardStopped closes when the engine stops hard; a wait for reservations ends with it, since the engine drops
 	// the copies it had not started and their reservations never settle.
 	hardStopped <-chan struct{}
-	// failures orders the files handed to ACP for the reporter's I/O failure limit.
-	failures *executor.ReadFailures
+	// failures orders the files handed to the engine for the reporter's I/O failure limit.
+	failures *mediapkg.ReadFailures
 
 	// target is the Job's target Media count, or zero without one. mediaID is the chosen Media's
 	// registered ID, zero for a new Media; content holds the current page's Catalog Media per
@@ -63,7 +63,7 @@ type skippedItem struct {
 
 // nextPage returns the next bounded page of prepared items, or io.EOF once the manifest is
 // exhausted or the Media reported its capacity boundary.
-func (s *copySource) nextPage(ctx context.Context) ([]acp.Item, error) {
+func (s *copySource) nextPage(ctx context.Context) ([]transfer.Item, error) {
 	for {
 		if s.stopped {
 			return nil, io.EOF
@@ -89,7 +89,7 @@ func (s *copySource) nextPage(ctx context.Context) ([]acp.Item, error) {
 		if len(batch) == 0 && s.settling {
 			continue
 		}
-		items := make([]acp.Item, 0, len(batch))
+		items := make([]transfer.Item, 0, len(batch))
 		for _, item := range batch {
 			items = append(items, item)
 		}
@@ -97,9 +97,9 @@ func (s *copySource) nextPage(ctx context.Context) ([]acp.Item, error) {
 	}
 }
 
-func (s *copySource) consume(ctx context.Context, engine *acp.StreamCopyer) error {
+func (s *copySource) consume(ctx context.Context, engine *transfer.StreamCopyer) error {
 	s.hardStopped = engine.HardStopped()
-	return executor.RunCopyPages(ctx, engine, s.failures, s.nextPage)
+	return mediapkg.RunCopyPages(ctx, engine, s.failures, s.nextPage)
 }
 
 // loadPage reads the next short manifest page after the previous page is fully translated.
@@ -236,7 +236,7 @@ func (s *copySource) skips(item *Item) bool {
 	return true
 }
 
-// resolveSource chooses the physical source path once before the item enters ACP.
+// resolveSource chooses the physical source path once before the item enters the engine.
 func (s *copySource) resolveSource(ctx context.Context, copy *copyItem) error {
 	item := copy.item
 	if item.Data.FileId == 0 {
@@ -273,7 +273,7 @@ func (s *copySource) resolveSource(ctx context.Context, copy *copyItem) error {
 		return nil
 	}
 
-	// Record a relocated original before its bytes enter ACP.
+	// Record a relocated original before its bytes enter the engine.
 	item.Data.SourcePath = filename
 	if err := s.runner.db.WithContext(ctx).Model(&Item{}).
 		Where("id = ? AND status = ?", item.ID, entity.CopyStatus_COPY_STATUS_PENDING).
@@ -283,7 +283,7 @@ func (s *copySource) resolveSource(ctx context.Context, copy *copyItem) error {
 	return nil
 }
 
-// copyItem is the caller-owned ACP item. It keeps its own manifest row, the resolved target
+// copyItem is the caller-owned transfer item. It keeps its own manifest row, the resolved target
 // path, and the outcome preparation could not resolve, so the results callback recovers all of
 // it from Result.Job alone.
 type copyItem struct {
@@ -291,23 +291,23 @@ type copyItem struct {
 	item    *Item
 	useMmap bool
 
-	// mediaTarget is the target ACP is asked to write; preparedErr holds a target outcome
+	// mediaTarget is the target the engine is asked to write; preparedErr holds a target outcome
 	// preparation already decided, which the item reports without a copy.
 	mediaTarget mediapkg.TargetRef
 	preparedErr error
 }
 
-var _ acp.Item = (*copyItem)(nil)
+var _ transfer.Item = (*copyItem)(nil)
 
 func (c *copyItem) Source() string {
 	return c.item.Data.GetSourcePath()
 }
 
-func (c *copyItem) ReadMode() acp.ReadMode {
+func (c *copyItem) ReadMode() transfer.ReadMode {
 	if c.useMmap {
-		return acp.ReadMapped
+		return transfer.ReadMapped
 	}
-	return acp.ReadBuffered
+	return transfer.ReadBuffered
 }
 
 func (c *copyItem) Targets() []string {
@@ -326,11 +326,11 @@ func (c *copyItem) TargetEncoder() (string, func(io.Writer) (io.WriteCloser, err
 }
 
 // ContentTargets aligns the selected endpoint with its frozen display identifier.
-func (c *copyItem) ContentTargets() []acp.ContentTarget {
+func (c *copyItem) ContentTargets() []transfer.ContentTarget {
 	if c.preparedErr != nil || c.mediaTarget.Listed {
 		return nil
 	}
-	return []acp.ContentTarget{c.mediaTarget.Content}
+	return []transfer.ContentTarget{c.mediaTarget.Content}
 }
 
 // itemOutcome is one copy result waiting for the writer.
@@ -341,7 +341,7 @@ type itemOutcome struct {
 	copyResult *entity.ArchiveCopyResult
 }
 
-// reporter is the result path of one copy attempt. The results callback validates what ACP
+// reporter is the result path of one copy attempt. The results callback validates what the engine
 // reports, hands the outcomes a durable row can express to the writer, and returns; the shared
 // writer stages each batch outside the feed. A result no durable row can express is kept as the attempt's error
 // and the run continues, because its PENDING row is what a later attempt retries.
@@ -349,7 +349,7 @@ type reporter struct {
 	runner *jobArchiveRunner
 	writer *executor.ResultWriter[itemOutcome]
 	// failures stops the copy once originals fail with I/O errors too many times in a row.
-	failures executor.ReadFailures
+	failures mediapkg.ReadFailures
 
 	mutex   sync.Mutex
 	fileErr error
@@ -370,9 +370,9 @@ func newReporter(ctx context.Context, runner *jobArchiveRunner) (*reporter, erro
 
 // onResults validates one batch of results and hands the outcomes it can persist to the writer. A
 // result that carries an error arrives on its own and is classified as it arrives; successes arrive
-// in batches and keep the batch they arrived in. A staging failure is reported to ACP, which stops
+// in batches and keep the batch they arrived in. A staging failure is reported to the engine, which stops
 // the feed exactly like a caller cancellation.
-func (r *reporter) onResults(results []acp.Result) error {
+func (r *reporter) onResults(results []transfer.Result) error {
 	batch := make([]itemOutcome, 0, len(results))
 	var stop error
 	for _, result := range results {
@@ -385,7 +385,7 @@ func (r *reporter) onResults(results []acp.Result) error {
 		item.mediaTarget.Encoding.Abandon()
 		// A failed original only fails its file, unless too many fail in a row; a failed Media
 		// write ends writing to that Media. Either stop keeps this item's own outcome.
-		readErr, writeErr := executor.SplitCopyFailure(result)
+		readErr, writeErr := mediapkg.SplitCopyFailure(result)
 		if err := r.failures.Observe(result.Job, readErr); err != nil && stop == nil {
 			stop = err
 		}
@@ -393,7 +393,7 @@ func (r *reporter) onResults(results []acp.Result) error {
 			stop = fmt.Errorf("archive Media write failed, path=%q, %w", item.item.TargetPath, writeErr)
 		}
 		if result.Err != nil {
-			// An item ACP could not process, or one a graceful stop abandoned, keeps its
+			// An item the engine could not process, or one a graceful stop abandoned, keeps its
 			// PENDING row, because it produced no durable result this attempt.
 			item.runner.logUnwritten(item.item, result.Err)
 			continue
@@ -413,11 +413,12 @@ func (r *reporter) onResults(results []acp.Result) error {
 }
 
 // stopsMediaWrite reports a target failure that describes the Media rather than this file. A
-// target refusing the file's own name, or a member the endpoint settled, fails only that file;
-// no space already ends writing through the capacity rule.
+// target refusing the file's own name or metadata, or a member the endpoint settled, fails only that
+// file; no space already ends writing through the capacity rule.
 func stopsMediaWrite(err error) bool {
 	switch {
-	case errors.Is(err, acp.ErrMemberSettled), mediapkg.IsTargetNoSpace(err), mediapkg.IsTargetNameRefused(err):
+	case errors.Is(err, transfer.ErrMemberSettled), errors.Is(err, transfer.ErrTargetMetadata),
+		mediapkg.IsTargetNoSpace(err), mediapkg.IsTargetNameRefused(err):
 		return false
 	}
 	return true
@@ -484,9 +485,9 @@ func (a *jobArchiveRunner) flushOutcomes(ctx context.Context, batch []itemOutcom
 	return nil
 }
 
-// acceptCopyResult records one successful ACP transfer result.
+// acceptCopyResult records one successful transfer result.
 // It returns the row to persist, or the error that leaves the item PENDING.
-func (a *jobArchiveRunner) acceptCopyResult(c *copyItem, result acp.Result) (itemOutcome, error) {
+func (a *jobArchiveRunner) acceptCopyResult(c *copyItem, result transfer.Result) (itemOutcome, error) {
 	// Reject unwritten targets while retaining their original diagnostic causes.
 	item := c.item
 	outcome := itemOutcome{id: item.ID, source: item.Data.GetSourcePath()}
@@ -494,9 +495,9 @@ func (a *jobArchiveRunner) acceptCopyResult(c *copyItem, result acp.Result) (ite
 		// An item whose target path could not be resolved reached its outcome without a copy.
 		return outcome, c.preparedErr
 	}
-	var target acp.TargetResult
+	var target transfer.TargetResult
 	if c.mediaTarget.Listed {
-		// A listed copy is only read and hashed, so ACP reports no target.
+		// A listed copy is only read and hashed, so the engine reports no target.
 		if len(result.Targets) != 0 || len(result.SHA256) == 0 {
 			return outcome, fmt.Errorf("archive listed file has inconsistent result, source=%q", item.Data.SourcePath)
 		}
@@ -509,7 +510,7 @@ func (a *jobArchiveRunner) acceptCopyResult(c *copyItem, result acp.Result) (ite
 		}
 		target = result.Targets[0]
 		if target.Err != nil {
-			if errors.Is(target.Err, acp.ErrTargetNoSpace) {
+			if errors.Is(target.Err, transfer.ErrTargetNoSpace) {
 				return outcome, fmt.Errorf(
 					"archive Media has no space for file, path=%q, %w",
 					item.TargetPath, errors.Join(mediapkg.ErrTargetNoSpace, target.Err),
@@ -538,7 +539,7 @@ func (a *jobArchiveRunner) acceptCopyResult(c *copyItem, result acp.Result) (ite
 	if err != nil {
 		return outcome, err
 	}
-	// A compressed tar member reports its placement and the bytes its frames occupy, and ACP the bytes
+	// A compressed tar member reports its placement and the bytes its frames occupy, and the engine the bytes
 	// of a compressed native copy, which names its algorithm; nil means stored as is.
 	position, stored := c.mediaTarget.Position()
 	storage := position.GetMetadata()

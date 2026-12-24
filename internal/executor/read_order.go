@@ -74,7 +74,7 @@ func logReadOrderRealized(ctx context.Context, logger *logrus.Logger, operation 
 		WithField("realized_ms", elapsed.Milliseconds()).Info(operation + " read order completed")
 }
 
-// CloseReadOrder releases a planned attempt's sequence once ACP has drained every accepted source.
+// CloseReadOrder releases a planned attempt's sequence once the engine has drained every accepted source.
 // A read that completed without error logs its realized time beside the estimates first. It joins
 // the close error to err and returns the result; a nil sequence returns err unchanged.
 func CloseReadOrder(ctx context.Context, logger *logrus.Logger, operation string, sequence *readplan.Sequence,

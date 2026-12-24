@@ -8,9 +8,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/device/tape"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/sirupsen/logrus"
 )
 
@@ -18,10 +18,10 @@ import (
 // name: the writer padded that member after its source failed, and inventory drops both.
 const tarVoidRecord = "YATM.void"
 
-// tarSettled marks a failure that ended only its own member and left the Session usable, so ACP
-// keeps admitting later members.
+// tarSettled marks a failure that ended only its own member and left the Session usable, so the
+// copy engine keeps admitting later members.
 func tarSettled(err error) error {
-	return fmt.Errorf("%w, %w", acp.ErrMemberSettled, err)
+	return fmt.Errorf("%w, %w", transfer.ErrMemberSettled, err)
 }
 
 // tarRecordDevice supplies qualified record evidence and serialized Tape navigation.

@@ -3,16 +3,17 @@ package scan
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/executor/executortest"
+	"github.com/samuelncui/yatm/internal/fileio/signature"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/resource"
 	"github.com/stretchr/testify/require"
@@ -186,6 +187,64 @@ func TestAnalyzeForceRehashesMetadataStableContent(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.EqualValues(t, 6, rows[0].Size)
+}
+
+func TestLocationScanOfALogBeingWritten(t *testing.T) {
+	// On a busy host the log can stand still for as long as its read takes, which says nothing.
+	for attempt := 0; !scanLogBeingWritten(t); attempt++ {
+		require.Less(t, attempt, 20, "the log never grew during its read")
+	}
+}
+
+// scanLogBeingWritten scans a Location while a program appends to a log there, and reports whether the log
+// grew before its read ended.
+func scanLogBeingWritten(t *testing.T) bool {
+	exe, source := setupAnalyze(t)
+	writeAnalyzeFile(t, source, "app.log", "a line of the log\n")
+	writeAnalyzeFile(t, source, "steady.txt", "steady")
+	filename := filepath.Join(source.RootPath, "app.log")
+	require.NoError(t, os.Truncate(filename, 32<<20))
+	log, err := os.OpenFile(filename, os.O_APPEND|os.O_WRONLY, 0)
+	require.NoError(t, err)
+	stop, stopped := make(chan struct{}), make(chan error, 1)
+	go func() {
+		for {
+			select {
+			case <-stop:
+				stopped <- log.Close()
+				return
+			default:
+			}
+			if _, err := log.WriteString("a line of the log\n"); err != nil {
+				stopped <- errors.Join(err, log.Close())
+				return
+			}
+		}
+	}()
+	r := runAnalyze(t, exe, source.ID, false)
+	close(stop)
+	require.NoError(t, <-stopped)
+
+	// The Scan completes whatever the log does.
+	require.Equal(t, entity.JobPhase_JOB_PHASE_COMPLETED, r.Phase())
+	var entry Entry
+	require.NoError(t, r.db.Where("path = ?", "app.log").First(&entry).Error)
+	if entry.MatchedFinding != entity.ScanFinding_SCAN_FINDING_UNREADABLE {
+		return false
+	}
+	require.Contains(t, entry.ObservedDetail.GetFailure(), "content size mismatch")
+	requireResultsMatch(t, r)
+
+	// No hash it could compute describes the size it saw, so neither the Library nor the file itself keeps a
+	// signature of the log. The file beside it is recorded.
+	rows, err := exe.Lib().LocationOriginalsPage(context.Background(), source.ID, "", 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, "steady.txt", rows[0].Path)
+	_, status, err := signature.Read(filename)
+	require.NoError(t, err)
+	require.Equal(t, signature.Missing, status)
+	return true
 }
 
 func TestLocationChangeFollowsReadContent(t *testing.T) {

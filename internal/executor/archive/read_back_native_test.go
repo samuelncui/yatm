@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/executor"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/stretchr/testify/require"
 )
@@ -83,7 +82,7 @@ func TestReadBackSourceResolutionFollowsTheReadRules(t *testing.T) {
 			disc := &discReadBack{dir: dir, sourceErrs: map[string]error{"b.txt": test.err}}
 
 			_, err := runner.readBackStaged(withJobSettings(ctx), ctx, disc)
-			require.NotErrorIs(t, err, executor.ErrReadFailureLimit)
+			require.NotErrorIs(t, err, mediapkg.ErrReadFailureLimit)
 			require.NotContains(t, stagedPaths(t, runner), "b.txt")
 			if test.stop == nil {
 				require.Equal(t, test.staged, stagedPaths(t, runner))
@@ -100,7 +99,7 @@ func TestReadBackSourceResolutionIOFailuresReachTheLimit(t *testing.T) {
 	dir := t.TempDir()
 	items := []*Item{plainDiscItem(t, dir, 1, "00.txt")}
 	sourceErrs := map[string]error{}
-	for index := 1; index <= executor.ReadFailureLimit+2; index++ {
+	for index := 1; index <= mediapkg.ReadFailureLimit+2; index++ {
 		path := fmt.Sprintf("%02d.txt", index)
 		items = append(items, plainDiscItem(t, dir, int64(index+1), path))
 		sourceErrs[path] = fmt.Errorf("lstat failed: %w", syscall.EIO)
@@ -108,11 +107,11 @@ func TestReadBackSourceResolutionIOFailuresReachTheLimit(t *testing.T) {
 	runner := newItemTestRunner(t, items...)
 
 	_, err := runner.readBackStaged(withJobSettings(ctx), ctx, &discReadBack{dir: dir, sourceErrs: sourceErrs})
-	require.ErrorIs(t, err, executor.ErrReadFailureLimit)
+	require.ErrorIs(t, err, mediapkg.ErrReadFailureLimit)
 	require.Equal(t, []string{"00.txt"}, stagedPaths(t, runner))
 }
 
-func TestReadBackKeepsNothingFromAPageACPRejected(t *testing.T) {
+func TestReadBackKeepsNothingFromAPageTheEngineRejected(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	dir := t.TempDir()
@@ -128,7 +127,7 @@ func TestReadBackKeepsNothingFromAPageACPRejected(t *testing.T) {
 		}
 	}}
 
-	// ACP rejects the whole second page, whose files never get a result.
+	// The engine rejects the whole second page, whose files never get a result.
 	_, err := runner.readBackStaged(withReadBatch(ctx, 2), context.Background(), disc)
 	require.ErrorIs(t, err, context.Canceled)
 	require.True(t, disc.finalized)

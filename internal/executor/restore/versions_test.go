@@ -95,7 +95,7 @@ func TestRestoreCompletionIsPerItemNotFile(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(target), 0755))
 	require.NoError(t, os.WriteFile(target, content, 0644))
 
-	// A valid ACP completion cannot complete another content item merely sharing its File ID.
+	// A valid transfer completion cannot complete another content item merely sharing its File ID.
 	require.NoError(t, completeTestCopy(t, runner, first, source, target, signatureHash(first.Signature), content))
 	require.NoError(t, runner.finalizeOutputs(ctx, media.ID))
 	require.NoError(t, runner.db.First(&firstRow, first.ID).Error)

@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/fileio/signature"
 	"github.com/samuelncui/yatm/internal/preview"
 	"github.com/stretchr/testify/require"
 )
@@ -219,7 +219,7 @@ func TestMediaScanPreviewsFollowTheContentRead(t *testing.T) {
 }
 
 func TestScanKnownOnlyUsesValidXattrWithoutHashFallback(t *testing.T) {
-	// Populate a real disposable cache through ACP before running cache-only acquisition.
+	// Populate a real disposable cache through the transfer layer before running cache-only acquisition.
 	previews := &scanPreviewer{}
 	exe, location := setupAnalyzeWithPreview(t, previews)
 	writeAnalyzeFile(t, location, "cached.jpg", "before")

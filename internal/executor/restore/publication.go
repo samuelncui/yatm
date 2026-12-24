@@ -8,7 +8,7 @@ import (
 )
 
 func (a *jobRestoreRunner) beginOutput(ctx context.Context, copy *copyCandidate) error {
-	// Record the created output and its source before ACP writes bytes, including attempts whose
+	// Record the created output and its source before the engine writes bytes, including attempts whose
 	// completion checkpoint fails; a recorded source makes this path the item's own.
 	value := &File{ItemID: copy.ItemID, Path: copy.TargetPath, OutputStage: entity.RestoreOutputStage_RESTORE_OUTPUT_STAGE_PENDING,
 		OutputReadMediaID: copy.MediaID}

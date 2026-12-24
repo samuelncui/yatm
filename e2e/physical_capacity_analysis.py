@@ -359,7 +359,7 @@ def analyze_samples(source, prefix, plot=True, gap_factor=2, job_log=None):
                     summary["stalls"]["count"] += 1
                     summary["stalls"]["observed_seconds"] += span["elapsed_seconds"]
                     summary["stalls"]["first"] = summary["stalls"]["first"] or span
-                    event = ("stall", span["start_ns"], "No observed ACP increment; not proof of a physical stop")
+                    event = ("stall", span["start_ns"], "No observed transfer increment; not proof of a physical stop")
                 elif metric.startswith("write_") and metric != "write_5" and span["valid"] and span["delta"] > 0:
                     event = ("error-increment", span["start_ns"], str(span["delta"]))
                 elif metric == "tapealert_active" and point["value"] is not None and point["value"] > 0:

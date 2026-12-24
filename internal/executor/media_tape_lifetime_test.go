@@ -73,7 +73,7 @@ func TestTapeSessionConstructionReleasesOwnedResources(t *testing.T) {
 				unmount += "printf index > \"$TAPE_DIR/ABC001.schema\"\n"
 			}
 			scripts.Umount = writeExecutorTestScript(t, "unmount", unmount)
-			exe.useTapes(scripts, fixture)
+			exe.UseTapes(scripts, fixture)
 			require.NoError(t, exe.beginAttempt(1, func(error) {}))
 			t.Cleanup(func() { exe.endAttempt(1) })
 			tapeDir := filepath.Join(exe.jobWorkPath(1), "tapes", "ABC001")
@@ -207,7 +207,7 @@ func TestLTFSFailureBeforeMountUnloadsOnlyAMatchingSettledCartridge(t *testing.T
 			if test.cancel {
 				encrypt = fmt.Sprintf("touch %q\n%s", started, encrypt)
 			}
-			exe.useTapes(devicepkg.TapeScripts{
+			exe.UseTapes(devicepkg.TapeScripts{
 				ReadInfo: writeExecutorTestScript(t, "identity", fmt.Sprintf(`printf '{"barcode":"%s"}' > "$OUT"`, test.barcode)),
 				Encrypt:  writeExecutorTestScript(t, "encrypt", encrypt),
 				Mount:    writeExecutorTestScript(t, "mount", "exit 1"),

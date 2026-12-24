@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/internal/device/tape"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 )
 
@@ -34,7 +34,7 @@ func TestTarCapacityInFlightWriteCannotAdvanceFullReturnPrefix(t *testing.T) {
 	require.NoError(t, err)
 	ref, err := session.Target("member", 3584)
 	require.NoError(t, err)
-	writer, err := ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "member", size: 3584}}})
+	writer, err := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "member", size: 3584}}})
 	require.NoError(t, err)
 	done := make(chan error, 1)
 	go func() { _, err := writer.Write(make([]byte, 3584)); done <- err }()

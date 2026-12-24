@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/resource/resourcetest"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protojson"
 	"gorm.io/plugin/soft_delete"
@@ -141,7 +141,7 @@ func TestLocationTimestampErrorsRetainRowsAndFailWorkflows(t *testing.T) {
 			_, err = selectedFileObservation(NewTracker(), reader.Location, &entity.LocationEntryRef{Path: "file"}, info)
 			require.ErrorContains(t, err, "outside the signed Unix nanosecond range")
 			hash := &observedHash{filename: "file"}
-			hash.complete(acp.Result{Size: 7, Mode: 0644, ModTime: info.stamp, SHA256: make([]byte, 32)})
+			hash.complete(transfer.Result{Size: 7, Mode: 0644, ModTime: info.stamp, SHA256: make([]byte, 32)})
 			require.ErrorContains(t, hash.failure(), "outside the signed Unix nanosecond range")
 			require.Nil(t, hash.expected())
 		})

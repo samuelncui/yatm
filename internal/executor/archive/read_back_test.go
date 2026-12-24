@@ -13,16 +13,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/sirupsen/logrus"
 	"github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/require"
 )
 
-// fakeReadBack is a sequential read Session, as ACP requires of content sources, whose files hold their own path
+// fakeReadBack is a sequential read Session, as the engine requires of content sources, whose files hold their own path
 // as content unless the test gives them other content or a read error. opened lists the files the
 // read-back entered, in order.
 type fakeReadBack struct {
@@ -73,8 +73,8 @@ func (c fakeContent) Open(context.Context) (fs.File, error) {
 	}
 	err := c.err
 	if err != nil {
-		// A failed file leaves the Session usable, as a tar member's failure does, so ACP goes on.
-		err = fmt.Errorf("%w, %w", acp.ErrMemberSettled, err)
+		// A failed file leaves the Session usable, as a tar member's failure does, so the engine goes on.
+		err = fmt.Errorf("%w, %w", transfer.ErrMemberSettled, err)
 	}
 	return &fakeFile{reader: bytes.NewReader(c.content), err: err}, nil
 }
@@ -141,7 +141,7 @@ func TestReadBackStopsAtTheReadFailureLimit(t *testing.T) {
 	ctx := context.Background()
 	paths := []string{"00.txt"}
 	errs := map[string]error{}
-	for index := 1; index <= executor.ReadFailureLimit+2; index++ {
+	for index := 1; index <= mediapkg.ReadFailureLimit+2; index++ {
 		path := fmt.Sprintf("%02d.txt", index)
 		paths = append(paths, path)
 		errs[path] = fmt.Errorf("read failed: %w", syscall.EIO)
@@ -152,8 +152,8 @@ func TestReadBackStopsAtTheReadFailureLimit(t *testing.T) {
 	// The limit stops the read-back like any other read: the file that reaches it and the files before
 	// it were read, and the files after it return to pending.
 	_, err := runner.readBackStaged(withJobSettings(ctx), ctx, readBack)
-	require.ErrorIs(t, err, executor.ErrReadFailureLimit)
-	require.GreaterOrEqual(t, len(readBack.opened), executor.ReadFailureLimit+1)
+	require.ErrorIs(t, err, mediapkg.ErrReadFailureLimit)
+	require.GreaterOrEqual(t, len(readBack.opened), mediapkg.ReadFailureLimit+1)
 	require.Equal(t, []string{"00.txt"}, stagedPaths(t, runner))
 }
 
@@ -166,14 +166,14 @@ func TestReadBackDecodeFailureNeitherCountsNorResetsTheRun(t *testing.T) {
 		paths = append(paths, path)
 		errs[path] = fmt.Errorf("read failed: %w", syscall.EIO)
 	}
-	errs["07.txt"] = acp.ErrEncodedContent
+	errs["07.txt"] = transfer.ErrEncodedContent
 	runner := newReadBackTestRunner(t, paths...)
 	readBack := &fakeReadBack{errs: errs}
 
 	// Six I/O failures, a copy that does not decode and six more are twelve in a row: the decode
 	// failure shows damage on the Media, not a read that delivered bytes, so it does not break the run.
 	_, err := runner.readBackStaged(withJobSettings(ctx), ctx, readBack)
-	require.ErrorIs(t, err, executor.ErrReadFailureLimit)
+	require.ErrorIs(t, err, mediapkg.ErrReadFailureLimit)
 	require.Equal(t, []string{"00.txt"}, stagedPaths(t, runner))
 }
 
@@ -197,7 +197,7 @@ func TestReadBackStopsWhenTheDeviceIsGone(t *testing.T) {
 	}
 }
 
-func TestReadBackWarnsOnceForFilesACPNeverStarted(t *testing.T) {
+func TestReadBackWarnsOnceForFilesTheEngineNeverStarted(t *testing.T) {
 	ctx := context.Background()
 	var paths []string
 	for index := 0; index < 40; index++ {
@@ -211,7 +211,7 @@ func TestReadBackWarnsOnceForFilesACPNeverStarted(t *testing.T) {
 
 	_, err := runner.readBackStaged(withJobSettings(ctx), ctx, readBack)
 	require.ErrorIs(t, err, syscall.ENODEV)
-	require.Less(t, len(readBack.opened), len(paths), "ACP must skip files after the lost device")
+	require.Less(t, len(readBack.opened), len(paths), "the engine must skip files after the lost device")
 	var unconfirmed []string
 	summaries := 0
 	for _, entry := range hook.AllEntries() {
@@ -234,7 +234,7 @@ func TestReadBackWarnsOnceForFilesACPNeverStarted(t *testing.T) {
 func TestReadBackHardStopReturnsEveryStagedFile(t *testing.T) {
 	closed := make(chan struct{})
 	close(closed)
-	// The decision comes from ACP's hard stop, whatever the result counts say.
+	// The decision comes from the engine's hard stop, whatever the result counts say.
 	require.ErrorContains(t, (&readBack{hardStopped: closed}).resetUnread(), "hard stop")
 	// Without a hard stop and without a stop cause nothing is reset, so no database is needed.
 	require.NoError(t, (&readBack{hardStopped: make(chan struct{})}).resetUnread())
@@ -320,10 +320,11 @@ func withJobSettings(ctx context.Context) context.Context { return withReadBatch
 func withReadBatch(ctx context.Context, readBatch int32) context.Context {
 	return executor.WithJobExecutionSettings(ctx, &entity.JobExecutionSettings{
 		ReadBatch: readBatch, ReadBufferMax: 4096, WriteBufferMax: 4096, WriteBatchSize: 256, FlushIntervalMs: 100,
+		DiskTurnMib: 64, BufferMemoryMib: 512,
 	})
 }
 
-// fakeInfo is the file facts ACP reads from a content source.
+// fakeInfo is the file facts the engine reads from a content source.
 type fakeInfo struct{ size int64 }
 
 func (i fakeInfo) Name() string       { return "file" }

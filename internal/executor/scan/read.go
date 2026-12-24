@@ -11,20 +11,20 @@ import (
 	"sync"
 	"time"
 
-	"github.com/samuelncui/acp"
-	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
+	"github.com/samuelncui/yatm/internal/fileio/signature"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/samuelncui/yatm/internal/media/readplan"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/proto"
 )
 
 // contentStream owns the content phase's manifest paging and its shared result writer. It is the
-// results callback of one ACP run: every outcome is validated against its own entry and handed to
+// results callback of one transfer run: every outcome is validated against its own entry and handed to
 // the writer, which persists the batch outside the read pipeline, so the callback never waits for
-// a database write. ACP owns the result queue and the batch.
+// a database write. The engine owns the result queue and the batch.
 type contentStream struct {
 	runner *runner
 	scope  *Scope
@@ -41,7 +41,7 @@ type contentStream struct {
 	// and its terminal error is what the phase reports.
 	writer *executor.ResultWriter[contentWrite]
 	// failures stops the read once files fail with I/O errors too many times in a row.
-	failures executor.ReadFailures
+	failures mediapkg.ReadFailures
 
 	// lock guards the run counters.
 	lock      sync.Mutex
@@ -50,7 +50,7 @@ type contentStream struct {
 	// stopped is the first stop the results callback returned.
 	stopped error
 
-	// totals is the attempt's durable denominator and completed base, read before ACP starts.
+	// totals is the attempt's durable denominator and completed base, read before the engine starts.
 	totals contentTotals
 	// settled tells a following Preview which rows have saved content facts; nil without Preview.
 	settled *settledRows
@@ -70,13 +70,13 @@ type contentWrite struct {
 	loaded resultCounts
 }
 
-// contentItem is one manifest entry as an ACP item. It carries its own row, which is the state
+// contentItem is one manifest entry as a transfer item. It carries its own row, which is the state
 // the results callback recovers by asserting Result.Job back to this type.
 type contentItem struct {
 	*Entry
-	// ACPSource binds the row's Media or original-file source once the item is resolved.
-	*mediapkg.ACPSource
-	// stored hashes the stored bytes of a compressed copy as ACP decodes them.
+	// BoundSource binds the row's Media or original-file source once the item is resolved.
+	*mediapkg.BoundSource
+	// stored hashes the stored bytes of a compressed copy as the engine decodes them.
 	stored mediapkg.StoredHash
 	// loaded removes the row's result contribution before the content stage changes it.
 	loaded resultCounts
@@ -91,9 +91,9 @@ func newContentItem(row *Entry) *contentItem {
 func (i *contentItem) Targets() []string { return nil }
 
 // bind attaches the resolved source of the row's copy; the stored bytes of a compressed copy are
-// hashed as ACP decodes them.
+// hashed as the engine decodes them.
 func (i *contentItem) bind(ref mediapkg.SourceRef) {
-	i.ACPSource = mediapkg.NewACPSource(i.Path, ref, i.ObservedDetail.GetStorage(), i.ObservedSize, &i.stored)
+	i.BoundSource = mediapkg.NewBoundSource(i.Path, ref, i.ObservedDetail.GetStorage(), i.ObservedSize, &i.stored)
 }
 
 // observeStored records on the row the signature of the stored bytes of a compressed copy that a
@@ -110,16 +110,16 @@ func (i *contentItem) observeStored() {
 	i.observed().Storage = storage
 }
 
-// Indexed Preview input can contain originals from several Locations in one ACP stream.
+// Indexed Preview input can contain originals from several Locations in one transfer stream.
 type indexedContentItem struct {
 	*contentItem
-	mode acp.ReadMode
+	mode transfer.ReadMode
 }
 
-func (i *indexedContentItem) ReadMode() acp.ReadMode { return i.mode }
+func (i *indexedContentItem) ReadMode() transfer.ReadMode { return i.mode }
 
 // newContentStream opens the content phase's manifest stream. The writer is created first, so an
-// invalid execution setting fails before ACP can read anything.
+// invalid execution setting fails before the engine can read anything.
 func newContentStream(
 	ctx context.Context, r *runner, scope *Scope, source *contentSource, settings *entity.JobExecutionSettings,
 ) (*contentStream, error) {
@@ -127,7 +127,7 @@ func newContentStream(
 		runner: r, scope: scope, source: source, ctx: ctx, pageLimit: int(settings.GetReadBatch()),
 	}
 	// A write survives the operator's stop: a cancelled attempt still persists what it reported.
-	// ACP owns the result queue and the batch, so the phase passes its write limits to the engine
+	// The engine owns the result queue and the batch, so the phase passes its write limits to the engine
 	// in readContent instead of queueing results itself.
 	writer, err := executor.NewResultWriter(context.WithoutCancel(ctx), stream.writeBatch)
 	if err != nil {
@@ -153,35 +153,35 @@ func (r *runner) readContent(ctx context.Context, config *Config, scope *Scope, 
 	if err != nil {
 		return err
 	}
-	// Start timing before ACP can read the first bytes or report its first progress event.
+	// Start timing before the engine can read the first bytes or report its first progress event.
 	stream, err := newContentStream(ctx, r, scope, source, settings)
 	if err != nil {
 		return err
 	}
 	// The writer drains accepted results on every return path, including a phase that returns
-	// before it ever feeds ACP. Close is idempotent, so the run path below reads its error again.
+	// before it ever feeds the engine. Close is idempotent, so the run path below reads its error again.
 	defer func() { _ = stream.writer.Close() }()
 	stream.totals, stream.settled = totals, settled
 	r.publishContentStage(stream)
 
-	// Reading is the only Scan phase that can expose ACP throughput.
+	// Reading is the only Scan phase that can expose transfer throughput.
 	r.setPhase(entity.JobPhase_JOB_PHASE_PROCESSING_CONTENT)
-	// The work path opens the stage window before ACP can report its first sample.
+	// The work path opens the stage window before the engine can report its first sample.
 	r.sampleContentStage()
 
-	// Cache-only misses remain unknown; they must never reach ACP's hashing fallback.
+	// Cache-only misses remain unknown; they must never reach the engine's hashing fallback.
 	if config.Spec.SignaturePolicy == entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY {
 		return nil
 	}
-	options := []acp.Option{
-		acp.WithHashPolicy(source.hash),
-		acp.WithLogger(r.logger),
-		acp.WithEventHandler(stream.eventHandler()),
+	options := []transfer.Option{
+		transfer.WithHashPolicy(source.hash),
+		transfer.WithLogger(r.logger),
+		transfer.WithEventHandler(stream.eventHandler()),
 	}
-	options = append(options, executor.ACPOptions(settings)...)
+	options = append(options, r.exe.TransferOptions(settings, executor.SessionBuffers(settings, source.session))...)
 	options = append(options, source.options...)
 	// An invalid stored setting is an option error, so it fails before the attempt opens a window.
-	engine, err := acp.NewStream(ctx, stream.onResults, options...)
+	engine, err := transfer.NewStream(ctx, stream.onResults, options...)
 	if err != nil {
 		return err
 	}
@@ -197,9 +197,10 @@ func (r *runner) readContent(ctx context.Context, config *Config, scope *Scope, 
 	} else if writeErr != nil && !errors.Is(runErr, writeErr) {
 		runErr = errors.Join(runErr, writeErr)
 	}
-	// ACP reports the first source failure as its own error, so a stop the callback decided on the
-	// way, such as the member failure that ended a tar read, joins it. A failed write fails the
-	// read whatever stopped it, because accepted results were not all persisted.
+	// The engine's own error is the first that ended its run. The failure of a content endpoint, such as a tar
+	// member, is one, while that of an ordinary file is only its item's result. So the stop the callback
+	// decided joins an error that does not hold it. A failed write fails the read whatever stopped it,
+	// because accepted results were not all persisted.
 	if stopped := stream.stopCause(); stopped != nil && writeErr == nil && !errors.Is(runErr, stopped) {
 		runErr = errors.Join(runErr, stopped)
 	}
@@ -220,13 +221,13 @@ func (r *runner) readContent(ctx context.Context, config *Config, scope *Scope, 
 	return runErr
 }
 
-func (s *contentStream) consume(ctx context.Context, engine *acp.StreamCopyer) (rerr error) {
-	// Release the disposable route only after ACP has drained every accepted source; a complete
+func (s *contentStream) consume(ctx context.Context, engine *transfer.StreamCopyer) (rerr error) {
+	// Release the disposable route only after the engine has drained every accepted source; a complete
 	// planned read logs its realized time beside the estimates.
 	defer func() {
 		rerr = executor.CloseReadOrder(ctx, s.runner.logger, "Scan", s.sequence, s.readStarted, rerr)
 	}()
-	return executor.RunCopyPages(ctx, engine, &s.failures, s.nextPage)
+	return mediapkg.RunCopyPages(ctx, engine, &s.failures, s.nextPage)
 }
 
 // onResults validates one batch of results and hands what it accepts to the writer. It performs no
@@ -234,7 +235,7 @@ func (s *contentStream) consume(ctx context.Context, engine *acp.StreamCopyer) (
 // full queue is the one place where it blocks. The recorded write error is what stops the feed,
 // exactly like a caller cancellation: items already past the read stage still finish, and the
 // items still inside the read pipeline are delivered as failures with this error.
-func (s *contentStream) onResults(results []acp.Result) error {
+func (s *contentStream) onResults(results []transfer.Result) error {
 	batch := make([]contentWrite, 0, len(results))
 	var stop error
 	for _, result := range results {
@@ -262,7 +263,7 @@ func (s *contentStream) onResults(results []acp.Result) error {
 			// An unopened member stays unread: its stop is the one that left it unopened.
 			continue
 		}
-		// Only the failure ACP reported can end the read; a result Scan cannot record, such as a
+		// Only the failure the engine reported can end the read; a result Scan cannot record, such as a
 		// modification time it cannot represent, is the file's own.
 		if err := s.source.stop(item, result.Err); err != nil {
 			if stop == nil {
@@ -288,7 +289,7 @@ func (s *contentStream) onResults(results []acp.Result) error {
 	return stop
 }
 
-// noteStop keeps the first stop the callback returned, which ACP may not report as its own error.
+// noteStop keeps the first stop the callback returned, which the engine may not report as its own error.
 func (s *contentStream) noteStop(stop error) {
 	if stop == nil {
 		return
@@ -302,8 +303,8 @@ func (s *contentStream) noteStop(stop error) {
 
 // nextPage returns the next manifest page in deterministic physical read order. Paging preserves
 // Tape locality without loading the whole manifest.
-func (s *contentStream) nextPage(ctx context.Context) ([]acp.Item, error) {
-	// Optional setup remains inside the feed owner, so even preparation failure drains ACP.
+func (s *contentStream) nextPage(ctx context.Context) ([]transfer.Item, error) {
+	// Optional setup remains inside the feed owner, so even preparation failure drains the engine.
 	if !s.orderChecked {
 		s.orderChecked = true
 		if err := s.prepareSequence(ctx); err != nil {
@@ -478,7 +479,7 @@ func (s *contentStream) loadOrderedPage(ctx context.Context) ([]*Entry, error) {
 	return selected, nil
 }
 
-func (s *contentStream) nextOrderedPage(ctx context.Context) ([]acp.Item, error) {
+func (s *contentStream) nextOrderedPage(ctx context.Context) ([]transfer.Item, error) {
 	for {
 		page, err := s.loadOrderedPage(ctx)
 		if err != nil {
@@ -502,25 +503,25 @@ func (s *contentStream) nextOrderedPage(ctx context.Context) ([]acp.Item, error)
 	}
 }
 
-// accept validates one ACP result, updates the in-memory entry and returns the result to persist.
+// accept validates one transfer result, updates the in-memory entry and returns the result to persist.
 // It performs no I/O beyond the in-memory validation and no database write, so a slow consumer can
 // never stall the read pipeline. The second value is false for an item that has no result to
 // persist, which is what a graceful stop abandons.
-func (s *contentStream) accept(row *Entry, result acp.Result) (contentWrite, bool) {
-	// An item ACP could not process, and an item a graceful stop abandoned, arrive as failures.
+func (s *contentStream) accept(row *Entry, result transfer.Result) (contentWrite, bool) {
+	// An item the engine could not process, and an item a graceful stop abandoned, arrive as failures.
 	if result.Err != nil {
 		return s.failed(row, result.Err)
 	}
-	// The hash policy decides whether ACP may answer from the cache instead of an actual read.
+	// The hash policy decides whether the engine may answer from the cache instead of an actual read.
 	if len(result.SHA256) != 32 {
-		return s.failed(row, fmt.Errorf("Scan ACP result has no SHA-256"))
+		return s.failed(row, fmt.Errorf("Scan transfer result has no SHA-256"))
 	}
 	mtime, err := entity.Nanoseconds(result.ModTime)
 	if err != nil {
 		return s.failed(row, err)
 	}
 	// The read records what it observed and decides nothing about it; a Media read stamps the
-	// content it read. A hash ACP answered from a cache entry, such as a compressed copy's marker,
+	// content it read. A hash the engine answered from a cache entry, such as a compressed copy's marker,
 	// was not read and is no check.
 	row.ObservedSize = result.Size
 	detail := row.observed()
@@ -537,7 +538,7 @@ func (s *contentStream) accept(row *Entry, result acp.Result) (contentWrite, boo
 	return contentWrite{row: row}, true
 }
 
-// failed classifies one item ACP could not process at all. Items a graceful stop abandons arrive
+// failed classifies one item the engine could not process at all. Items a graceful stop abandons arrive
 // through the same callback; they are counted without inventing a per-file finding and without a
 // result to persist.
 func (s *contentStream) failed(row *Entry, cause error) (contentWrite, bool) {
@@ -588,7 +589,7 @@ func (r *runner) logFileFailure(row *Entry, cause error) {
 	r.logResult("Scan content file failed", time.Time{}, cause, logrus.Fields{"path": row.Path, "location_id": row.LocationID})
 }
 
-// writeBatch persists accepted results using bounded SQL statements independently of ACP batches.
+// writeBatch persists accepted results using bounded SQL statements independently of engine batches.
 // The whole batch is persisted
 // before the first classification or persistence failure is reported, so a failed run never loses
 // the results it already reported.
@@ -655,9 +656,9 @@ func (s *contentStream) counters() (int64, int64) {
 
 // eventHandler keeps runtime progress observable for a single large file without publishing
 // catalog revisions. Item failures arrive through the item callbacks instead.
-func (s *contentStream) eventHandler() acp.EventHandler {
-	return func(event acp.Event) {
-		value, ok := event.(*acp.EventUpdateProgress)
+func (s *contentStream) eventHandler() transfer.EventHandler {
+	return func(event transfer.Event) {
+		value, ok := event.(*transfer.EventUpdateProgress)
 		if !ok {
 			return
 		}

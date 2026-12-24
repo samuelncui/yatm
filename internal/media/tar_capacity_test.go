@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/internal/device/tape"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 )
 
@@ -51,7 +51,7 @@ func TestTarCapacityUsesObservedMetadataAndCapturedPAX(t *testing.T) {
 			require.NoError(t, err)
 			ref, err := session.Target("member", math.MaxInt64)
 			require.NoError(t, err)
-			metadata := acp.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "member", size: 1}}}
+			metadata := transfer.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "member", size: 1}}}
 			writer, err := ref.Content.Open(context.Background(), metadata)
 			require.NoError(t, err)
 			_, err = writer.Write([]byte{1})
@@ -100,7 +100,7 @@ func TestTarCapacityPackedMembersChargeSharedRecordsOnce(t *testing.T) {
 	}
 	ref, err := session.Target("refused", 0)
 	require.NoError(t, err)
-	_, cause := ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "refused"}}})
+	_, cause := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "refused"}}})
 	require.ErrorIs(t, cause, ErrTargetNoSpace)
 	result, err := session.Finalize(context.Background(), cause)
 	require.NoError(t, err)
@@ -228,7 +228,7 @@ func TestTarCapacityPositiveBudgetCannotOverrideWriteWarning(t *testing.T) {
 	require.NoError(t, err)
 	ref, err := session.Target("member", 3584)
 	require.NoError(t, err)
-	writer, err := ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "member", size: 3584}}})
+	writer, err := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "member", size: 3584}}})
 	require.NoError(t, err)
 	_, cause := writer.Write(make([]byte, 3584))
 	require.ErrorIs(t, cause, tape.ErrEarlyWarning)
@@ -237,7 +237,7 @@ func TestTarCapacityPositiveBudgetCannotOverrideWriteWarning(t *testing.T) {
 	require.Equal(t, uint64(4096), session.tarWriteSession.capacity.reservedBytes)
 	ref, err = session.Target("later", 1)
 	require.NoError(t, err)
-	_, err = ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "later", size: 1}}})
+	_, err = ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "later", size: 1}}})
 	require.ErrorIs(t, err, tape.ErrEarlyWarning)
 	result, err := session.Finalize(context.Background(), cause)
 	require.NoError(t, err)
@@ -267,7 +267,7 @@ func TestTarCapacityIssuedObserverDoesNotBlockWrite(t *testing.T) {
 	<-issued
 	ref, err := session.Target("member", 3584)
 	require.NoError(t, err)
-	writer, err := ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "member", size: 3584}}})
+	writer, err := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "member", size: 3584}}})
 	require.NoError(t, err)
 
 	// The query's start prefix excludes this return even if the device already reflected its bytes.

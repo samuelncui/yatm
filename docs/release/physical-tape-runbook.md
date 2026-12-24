@@ -66,7 +66,7 @@ findmnt -T "$TEST_PARENT" > "$EVIDENCE_ROOT/filesystem.txt"
 df -Pk "$TEST_PARENT" > "$EVIDENCE_ROOT/space.txt"
 ```
 
-Compare these hashes with the reviewed transfer manifest. Record the YATM and ACP source
+Compare these hashes with the reviewed transfer manifest. Record the YATM source
 identities, any reviewed working-tree changes, toolchains/build flags, extracted program hashes,
 LTFS build/version, adapter hashes and any transferred regression inputs. The private host record
 also identifies drive model/firmware,
@@ -145,7 +145,7 @@ Require a passed report for the selected case, with both FORMAT and APPEND parti
 
 1. FORMAT writes a small file and a file larger than 1 MiB; APPEND adds different small content
    to the same Media. This precheck and the physical fixture use the same size-only 1 MiB
-   placement rule, which remains effective for ACP's temporary write filenames.
+   placement rule, which remains effective for the transfer engine's temporary write filenames.
 2. After normal unmount, parse each Job's actual final captured `.schema`; obtain partition roles
    independently from the FORMAT log. Compare exported Library Positions with actual Media paths,
    sizes, complete extents and 17-byte partition/block/offset storage order. Both partition letters

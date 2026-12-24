@@ -14,18 +14,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/media"
 	"github.com/samuelncui/yatm/internal/media/readplan"
 	"github.com/samuelncui/yatm/internal/resource"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
-// This codec-neutral provider exercises actual ACP source boundaries, not physical measurement.
+// This codec-neutral provider exercises actual transfer source boundaries, not physical measurement.
 type orderedScanSession struct {
 	media.ReadSession
 	lock           sync.Mutex
@@ -138,7 +137,7 @@ type orderedScanReader struct {
 }
 
 func (r *orderedScanReader) Xattrs() (map[string][]byte, error) {
-	if source, ok := r.File.(acp.XattrReader); ok {
+	if source, ok := r.File.(transfer.XattrReader); ok {
 		return source.Xattrs()
 	}
 	return nil, nil
@@ -190,11 +189,11 @@ func scanOrderFixture(t *testing.T, names ...string) (*runner, []*Entry, *ordere
 	}
 	return r, rows, session
 }
-func startOrderedScan(t *testing.T, ctx context.Context, r *runner, session *orderedScanSession, batch int) (*contentStream, *acp.StreamCopyer) {
+func startOrderedScan(t *testing.T, ctx context.Context, r *runner, session *orderedScanSession, batch int) (*contentStream, *transfer.StreamCopyer) {
 	t.Helper()
 	stream, err := openTestContentStream(t, ctx, r, tapeScanConfig(), &Scope{}, session, flushSettings(batch, 100, 3600000))
 	require.NoError(t, err)
-	engine, err := acp.NewStream(ctx, stream.onResults, acp.WithHashPolicy(acp.HashReadRefresh), acp.SetFromDevice(media.DeviceOptions(media.AccessSequential)...), acp.WithResultBatch(100), acp.WithResultBuffer(100), acp.WithResultFlushInterval(time.Hour))
+	engine, err := transfer.NewStream(ctx, stream.onResults, transfer.WithHashPolicy(transfer.HashReadRefresh), transfer.SetFromDevice(media.DeviceOptions(media.AccessSequential)...), transfer.WithResultBatch(100), transfer.WithResultBuffer(100), transfer.WithResultFlushInterval(time.Hour))
 	require.NoError(t, err)
 	return stream, engine
 }
@@ -277,7 +276,7 @@ func TestScanReadSequenceKeepsNativePaths(t *testing.T) {
 	for _, prebound := range []bool{false, true} {
 		for _, available := range []bool{false, true} {
 			t.Run(fmt.Sprintf("prebound=%t/ranges=%t", prebound, available), func(t *testing.T) {
-				// LTFS can provide geometry while ACP owns ordinary native reads, including inventory-bound paths.
+				// LTFS can provide geometry while the engine owns ordinary native reads, including inventory-bound paths.
 				r, rows, session := scanOrderFixture(t, "a", "b", "c", "d")
 				session.available = available
 				root := t.TempDir()
@@ -291,7 +290,7 @@ func TestScanReadSequenceKeepsNativePaths(t *testing.T) {
 					}
 				}
 
-				// Observe the real feeder's submissions while the normal ACP pipeline verifies all native content.
+				// Observe the real feeder's submissions while the normal transfer pipeline verifies all native content.
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				defer cancel()
 				stream, engine := startOrderedScan(t, ctx, r, session, 2)
@@ -302,7 +301,7 @@ func TestScanReadSequenceKeepsNativePaths(t *testing.T) {
 				})
 				var submitted []string
 				native := true
-				runErr := executor.RunCopyPages(ctx, engine, new(executor.ReadFailures), func(ctx context.Context) ([]acp.Item, error) {
+				runErr := media.RunCopyPages(ctx, engine, new(media.ReadFailures), func(ctx context.Context) ([]transfer.Item, error) {
 					items, err := stream.nextPage(ctx)
 					for _, item := range items {
 						submitted = append(submitted, item.Source())
@@ -383,7 +382,7 @@ type panicOrderInfo struct {
 
 func (i panicOrderInfo) Size() int64 { panic(i.cause) }
 func TestScanOrderedFatalEngineEndsTheFeedWithoutResults(t *testing.T) {
-	// A fatal reader panic must end the feed even when ACP suppresses individual results.
+	// A fatal reader panic must end the feed even when the engine suppresses individual results.
 	r, _, session := scanOrderFixture(t, "a", "b", "c")
 	session.available = false
 	failure := errors.New("source Read panic")
@@ -461,28 +460,28 @@ func TestScanOrderedReadFailureAndCancellationStopFuturePlanning(t *testing.T) {
 	}
 }
 func TestScanReadLimitCountsFilesFedThroughPages(t *testing.T) {
-	// The feed issues every page in read order, so member-only I/O failures of files handed to ACP
+	// The feed issues every page in read order, so member-only I/O failures of files handed to the engine
 	// page by page still reach the limit and stop the Scan.
-	names := make([]string, executor.ReadFailureLimit+2)
+	names := make([]string, media.ReadFailureLimit+2)
 	for i := range names {
 		names[i] = fmt.Sprintf("m%02d", i)
 	}
 	r, _, session := scanOrderFixture(t, names...)
 	session.memberReadErrs = map[string]error{}
 	for _, name := range names {
-		session.memberReadErrs[name] = fmt.Errorf("%w, %w", acp.ErrMemberSettled, syscall.EIO)
+		session.memberReadErrs[name] = fmt.Errorf("%w, %w", transfer.ErrMemberSettled, syscall.EIO)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_, err := runOrderedScan(t, ctx, r, session, 2)
-	require.ErrorIs(t, err, executor.ErrReadFailureLimit)
-	require.GreaterOrEqual(t, len(session.opened), executor.ReadFailureLimit)
+	require.ErrorIs(t, err, media.ErrReadFailureLimit)
+	require.GreaterOrEqual(t, len(session.opened), media.ReadFailureLimit)
 }
 
 func TestScanReadSequenceSettledMemberFailureKeepsLaterPages(t *testing.T) {
-	// A tar member medium error ends only its member: ACP admits later members, so the feed
+	// A tar member medium error ends only its member: the engine admits later members, so the feed
 	// must too, and the pages after the failed member are still checked.
-	settled := fmt.Errorf("%w, tar member medium error", acp.ErrMemberSettled)
+	settled := fmt.Errorf("%w, tar member medium error", transfer.ErrMemberSettled)
 	for _, test := range []struct {
 		boundary string
 		closes   int
@@ -562,7 +561,7 @@ func requireScanReadSequenceCleanup(t *testing.T, stream *contentStream) {
 		return
 	}
 	require.NoError(t, err)
-	require.Empty(t, entries, "Scan cannot retain a disposable route after ACP drains")
+	require.Empty(t, entries, "Scan cannot retain a disposable route after the engine drains")
 }
 
 func TestScanReadSequenceDoesNotDependOnHandoffBatch(t *testing.T) {

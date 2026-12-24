@@ -327,10 +327,9 @@ export interface JobSettings {
     execution?: JobExecutionSettings;
 }
 /**
- * Job pipeline batching, buffering and delivery cadence. Every limit is an ACP option: the read
- * batch is the manifest page, and the read buffer, the result queue, the result batch and the
- * flush interval are the engine's, so the result writer of an attempt only persists the batches
- * ACP hands over.
+ * Job pipeline batching, buffering and delivery cadence. The read batch is the manifest page, and
+ * the read buffer, the result queue, the result batch and the flush interval are the transfer
+ * engine's, so the result writer of an attempt only persists the batches the engine hands over.
  *
  * @generated from protobuf message yatm.v1.JobExecutionSettings
  */
@@ -355,6 +354,18 @@ export interface JobExecutionSettings {
      * @generated from protobuf field: int32 flush_interval_ms = 5
      */
     flushIntervalMs: number;
+    /**
+     * One turn of sequential I/O that a file does on its disk before another file's turn, in MiB.
+     *
+     * @generated from protobuf field: int32 disk_turn_mib = 6
+     */
+    diskTurnMib: number;
+    /**
+     * The most file content one Media or Scan operation buffers, in MiB; at least four disk turns.
+     *
+     * @generated from protobuf field: int32 buffer_memory_mib = 7
+     */
+    bufferMemoryMib: number;
 }
 /**
  * Generation preferences; storage paths remain deployment resources.
@@ -1519,7 +1530,9 @@ class JobExecutionSettings$Type extends MessageType<JobExecutionSettings> {
             { no: 2, name: "read_buffer_max", kind: "scalar", T: 5 /*ScalarType.INT32*/ },
             { no: 3, name: "write_buffer_max", kind: "scalar", T: 5 /*ScalarType.INT32*/ },
             { no: 4, name: "write_batch_size", kind: "scalar", T: 5 /*ScalarType.INT32*/ },
-            { no: 5, name: "flush_interval_ms", kind: "scalar", T: 5 /*ScalarType.INT32*/ }
+            { no: 5, name: "flush_interval_ms", kind: "scalar", T: 5 /*ScalarType.INT32*/ },
+            { no: 6, name: "disk_turn_mib", kind: "scalar", T: 5 /*ScalarType.INT32*/ },
+            { no: 7, name: "buffer_memory_mib", kind: "scalar", T: 5 /*ScalarType.INT32*/ }
         ]);
     }
     create(value?: PartialMessage<JobExecutionSettings>): JobExecutionSettings {
@@ -1529,6 +1542,8 @@ class JobExecutionSettings$Type extends MessageType<JobExecutionSettings> {
         message.writeBufferMax = 0;
         message.writeBatchSize = 0;
         message.flushIntervalMs = 0;
+        message.diskTurnMib = 0;
+        message.bufferMemoryMib = 0;
         if (value !== undefined)
             reflectionMergePartial<JobExecutionSettings>(this, message, value);
         return message;
@@ -1552,6 +1567,12 @@ class JobExecutionSettings$Type extends MessageType<JobExecutionSettings> {
                     break;
                 case /* int32 flush_interval_ms */ 5:
                     message.flushIntervalMs = reader.int32();
+                    break;
+                case /* int32 disk_turn_mib */ 6:
+                    message.diskTurnMib = reader.int32();
+                    break;
+                case /* int32 buffer_memory_mib */ 7:
+                    message.bufferMemoryMib = reader.int32();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -1580,6 +1601,12 @@ class JobExecutionSettings$Type extends MessageType<JobExecutionSettings> {
         /* int32 flush_interval_ms = 5; */
         if (message.flushIntervalMs !== 0)
             writer.tag(5, WireType.Varint).int32(message.flushIntervalMs);
+        /* int32 disk_turn_mib = 6; */
+        if (message.diskTurnMib !== 0)
+            writer.tag(6, WireType.Varint).int32(message.diskTurnMib);
+        /* int32 buffer_memory_mib = 7; */
+        if (message.bufferMemoryMib !== 0)
+            writer.tag(7, WireType.Varint).int32(message.bufferMemoryMib);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);

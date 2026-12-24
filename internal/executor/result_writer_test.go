@@ -65,7 +65,7 @@ func TestResultWriterEnqueuePerformsNoIO(t *testing.T) {
 }
 
 func TestResultWriterBlocksTheProducerWhileEveryWriterIsBusy(t *testing.T) {
-	// The writer bound is the whole capacity of the result path: ACP's result queue is what holds
+	// The writer bound is the whole capacity of the result path: the engine's result queue is what holds
 	// results meanwhile, so a longer burst waits here instead of growing memory.
 	ctx := context.Background()
 	release := make(chan struct{})
@@ -101,7 +101,7 @@ func TestResultWriterBlocksTheProducerWhileEveryWriterIsBusy(t *testing.T) {
 }
 
 func TestResultWriterPersistsEveryAcceptedBatch(t *testing.T) {
-	// The batches ACP hands over are persisted as they arrive, and every accepted item reaches the
+	// The batches the engine hands over are persisted as they arrive, and every accepted item reaches the
 	// database exactly once.
 	ctx := context.Background()
 	recorder := new(batchRecorder)

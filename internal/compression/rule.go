@@ -89,7 +89,7 @@ func (r Rule) Content(name string, size int64) bool {
 // Suffixed reports whether an LTFS, Volume or Disc copy is stored compressed as name plus the algorithm's
 // suffix. An original whose suffixed base name would exceed the component limit is written as is.
 // An original ending in `.zst` or `.lz4` is excluded only while the built-in excluded list is in
-// use; no name decides what a copy is, since its ACP signature entry does.
+// use; no name decides what a copy is, since its signature entry does.
 func (r Rule) Suffixed(name string, size int64) bool {
 	if len(path.Base(name))+len(r.suffix) > entity.MaxNameBytes {
 		return false

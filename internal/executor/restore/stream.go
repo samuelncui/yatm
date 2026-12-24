@@ -12,11 +12,11 @@ import (
 	"slices"
 	"time"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/media"
 	"github.com/samuelncui/yatm/internal/media/readplan"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -58,11 +58,11 @@ func (a *jobRestoreRunner) loadCopyRows(
 	return copies, nil
 }
 
-// copyJob is one caller-owned Restore item: the frozen candidate it transfers and the paths ACP
+// copyJob is one caller-owned Restore item: the frozen candidate it transfers and the paths the engine
 // must use. It is pure data, so the results callback recovers the candidate by asserting
 // Result.Job back to this type.
 type copyJob struct {
-	*media.ACPSource
+	*media.BoundSource
 	target string
 	copy   *copyCandidate
 }
@@ -88,16 +88,16 @@ type copyItems struct {
 	exhausted   bool
 	sequence    *readplan.Sequence
 	readStarted time.Time
-	// failures orders the files handed to ACP for the buffer's I/O failure limit.
-	failures *executor.ReadFailures
+	// failures orders the files handed to the engine for the buffer's I/O failure limit.
+	failures *media.ReadFailures
 	// unresolved is the copy whose source failed to resolve in the page being built. It takes its
-	// place in read order once the items before it are handed to ACP.
+	// place in read order once the items before it are handed to the engine.
 	unresolved *resolution
 	// carry holds the candidates of a page left unresolved behind that copy.
 	carry []*copyCandidate
 }
 
-// resolution stands for one source resolution in the read order of the files handed to ACP.
+// resolution stands for one source resolution in the read order of the files handed to the engine.
 type resolution struct {
 	copy *copyCandidate
 	err  error
@@ -108,8 +108,8 @@ func (r *resolution) Targets() []string { return nil }
 
 // nextPage returns the next bounded page of transferable candidates, or io.EOF once the
 // manifest is exhausted.
-func (s *copyItems) nextPage(ctx context.Context) ([]acp.Item, error) {
-	// Prepare the complete selected-Media order before ACP can move the source.
+func (s *copyItems) nextPage(ctx context.Context) ([]transfer.Item, error) {
+	// Prepare the complete selected-Media order before the engine can move the source.
 	if !s.prepared {
 		if s.session.Capabilities().Read == media.AccessSequential {
 			if err := s.prepareSequence(ctx); err != nil {
@@ -139,8 +139,8 @@ func (s *copyItems) nextPage(ctx context.Context) ([]acp.Item, error) {
 
 // resolvePage resolves enough ranks to fill one handoff, up to the first copy whose source fails to
 // resolve; local skips never discard later ranks.
-func (s *copyItems) resolvePage(ctx context.Context) ([]acp.Item, error) {
-	items := make([]acp.Item, 0, min(s.batch, batchSize))
+func (s *copyItems) resolvePage(ctx context.Context) ([]transfer.Item, error) {
+	items := make([]transfer.Item, 0, min(s.batch, batchSize))
 	for len(items) < s.batch && s.unresolved == nil {
 		page, err := s.takeCandidates(ctx, s.batch-len(items))
 		if err != nil {
@@ -194,7 +194,7 @@ func (s *copyItems) settleUnresolved() error {
 // observeResolution records one source resolution as a read outcome and returns the stop it
 // shows: the read failure limit or a lost device. A failure of any other kind stays the copy's own.
 func (s *copyItems) observeResolution(item *resolution) error {
-	s.failures.Issue([]acp.Item{item})
+	s.failures.Issue([]transfer.Item{item})
 	stop := s.failures.Observe(item, item.err)
 	if stop == nil && media.IsReadUnavailable(item.err) {
 		stop = fmt.Errorf("restore stopped, a device is unavailable, %w", item.err)
@@ -202,13 +202,13 @@ func (s *copyItems) observeResolution(item *resolution) error {
 	return stop
 }
 
-func (s *copyItems) consume(ctx context.Context, engine *acp.StreamCopyer) (rerr error) {
-	// Always release a partially consumed order after ACP has drained accepted work; a complete
+func (s *copyItems) consume(ctx context.Context, engine *transfer.StreamCopyer) (rerr error) {
+	// Always release a partially consumed order after the engine has drained accepted work; a complete
 	// planned read logs its realized time beside the estimates.
 	defer func() {
 		rerr = executor.CloseReadOrder(ctx, s.runner.logger, "Restore", s.sequence, s.readStarted, rerr)
 	}()
-	s.stopped = executor.RunCopyPages(ctx, engine, s.failures, s.nextPage)
+	s.stopped = media.RunCopyPages(ctx, engine, s.failures, s.nextPage)
 	return errors.Join(s.stopped, s.failure)
 }
 
@@ -377,7 +377,7 @@ func (a *jobRestoreRunner) hasUnorderedCopies(ctx context.Context, mediaID int64
 }
 
 func (s *copyItems) nextCandidates(ctx context.Context, limit int) ([]*copyCandidate, error) {
-	// Bound SQL membership and frozen File joins independently of the ACP handoff size.
+	// Bound SQL membership and frozen File joins independently of the engine handoff size.
 	limit = min(limit, batchSize)
 
 	// Media without a cost plan retain their ordinary indexed manifest query.
@@ -473,7 +473,7 @@ func (s *copyItems) reuseOutput(ctx context.Context, copy *copyCandidate) (bool,
 	}
 
 	// Other content at an unclaimed name is a conflict decided when the output is created; a
-	// claimed path holds only this Job's empty output until ACP replaces it.
+	// claimed path holds only this Job's empty output until the engine replaces it.
 	if exists && output.OutputReadMediaID != 0 && !s.runner.emptyOutput(copy.TargetPath) {
 		return false, &restoreItemError{fmt.Errorf("reserved Restore output changed: %q", copy.TargetPath)}
 	}
@@ -482,7 +482,7 @@ func (s *copyItems) reuseOutput(ctx context.Context, copy *copyCandidate) (bool,
 }
 
 // resolve binds one pending read without repeating output checks already done by complete planning.
-func (s *copyItems) resolve(ctx context.Context, copy *copyCandidate) (acp.Item, error) {
+func (s *copyItems) resolve(ctx context.Context, copy *copyCandidate) (transfer.Item, error) {
 	if s.sequence == nil {
 		reused, err := s.reuseOutput(ctx, copy)
 		if err != nil || reused {
@@ -505,7 +505,7 @@ func (s *copyItems) resolve(ctx context.Context, copy *copyCandidate) (acp.Item,
 		s.unresolved = &resolution{copy: copy, err: err}
 		return nil, &restoreItemError{fmt.Errorf("resolve Restore Media source failed, path=%q, %w", copy.MediaPath, err)}
 	}
-	// Create and record the output before ACP enters its transfer lifecycle.
+	// Create and record the output before the engine enters its transfer lifecycle.
 	if err := s.runner.claimOutput(ctx, copy); err != nil {
 		return nil, err
 	}
@@ -513,8 +513,8 @@ func (s *copyItems) resolve(ctx context.Context, copy *copyCandidate) (acp.Item,
 		return nil, err
 	}
 	return &copyJob{
-		ACPSource: media.NewACPSource(copy.MediaPath, source, copy.StorageMetadata, copy.Size, nil),
-		target:    s.runner.restoreTarget(copy.TargetPath), copy: copy,
+		BoundSource: media.NewBoundSource(copy.MediaPath, source, copy.StorageMetadata, copy.Size, nil),
+		target:      s.runner.restoreTarget(copy.TargetPath), copy: copy,
 	}, nil
 }
 
@@ -564,10 +564,10 @@ func (a *jobRestoreRunner) recordHealth(ctx context.Context, copy *copyCandidate
 func (a *jobRestoreRunner) storeCompletion(
 	ctx context.Context,
 	job *copyJob,
-	result acp.Result,
+	result transfer.Result,
 ) error {
 	if result.Err != nil {
-		// ACP could not process the item or abandoned it during a graceful stop: the copy
+		// The engine could not process the item or abandoned it during a graceful stop: the copy
 		// keeps its PENDING status and the attempt reports why.
 		if err := a.observeReadFailure(ctx, job.copy, result.Err); err != nil {
 			return err
@@ -586,7 +586,7 @@ func (a *jobRestoreRunner) storeCompletion(
 			return itemFailure(fmt.Errorf("restore output metadata failed, path=%q, %w", job.copy.TargetPath, err))
 		}
 	}
-	// The staged facts come from ACP's real transferred bytes, never from a reread target.
+	// The staged facts come from the engine's real transferred bytes, never from a reread target.
 	if err := a.stageOutput(ctx, job.copy, actual, result.Size, damaged); err != nil {
 		return err
 	}
@@ -596,7 +596,7 @@ func (a *jobRestoreRunner) storeCompletion(
 	return nil
 }
 
-// itemFailure describes an item ACP did not transfer, preserving the original error.
+// itemFailure describes an item the engine did not transfer, preserving the original error.
 type restoreItemError struct{ error }
 
 func (e *restoreItemError) Unwrap() error { return e.error }
@@ -625,13 +625,13 @@ func (a *jobRestoreRunner) recordItemFailure(ctx context.Context, copy *copyCand
 	return nil
 }
 
-// completeCopy validates one ACP completion against the frozen candidate. It reports
+// completeCopy validates one transfer completion against the frozen candidate. It reports
 // the signature of the transferred bytes and whether they are damaged and still eligible for
 // Restore, and returns an error only when the completion carries no verified output for this candidate.
 func (a *jobRestoreRunner) completeCopy(
 	ctx context.Context,
 	job *copyJob,
-	result acp.Result,
+	result transfer.Result,
 ) ([]byte, bool, error) {
 	copy := job.copy
 
@@ -674,7 +674,7 @@ func (a *jobRestoreRunner) completeCopy(
 		return actual, damaged, nil
 	}
 
-	// ACP owns interrupted-target cleanup, and a
+	// The engine owns interrupted-target cleanup, and a
 	// rejected mismatch is removed so the same operation can retry it.
 	mismatch := fmt.Errorf("restore file checksum mismatch, media_path=%q", copy.MediaPath)
 	if removeErr := os.Remove(a.restoreTarget(copy.TargetPath)); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {

@@ -68,7 +68,7 @@ unavailable. A Restore creates each output's directories without reading the Tap
 owns how a Restore and a Scan use these keys.
 
 A Tape Scan lists the mounted filesystem as a Volume Scan does instead of parsing an Index while
-mounted, and recognizes a compressed copy by its ACP signature entry. It completes only
+mounted, and recognizes a compressed copy by its managed signature entry. It completes only
 after unmounting: it then loads the extents from the Index captured at unmount, with the loader
 Archive uses to verify what it wrote, into the entries the read observed that Index lists, so the
 copies the Scan creates or keeps carry them. A file the Index does not list, a file the read did
@@ -132,11 +132,11 @@ Session that admits no member writes nothing and registers no Media.
 
 The [codec](../../internal/media/tar_write.go) packs members across records without per-member device
 flush/sync. It uses standard Go PAX framing, regular files, permissions including special mode bits,
-subsecond mtime and local `SCHILY.xattr` records with raw empty/binary values. ACP excludes its managed
+subsecond mtime and local `SCHILY.xattr` records with raw empty/binary values. The transfer engine excludes its managed
 cache keys before supplying ordinary metadata; the codec owns PAX representation and encoded-header
 limits. Metadata/header allocation is bounded; non-regular or oversized metadata, an unsupported
 path or xattr name and a header chain beyond the encoded-header envelope are refused before member
-emission. That refusal wraps ACP's `ErrMemberSettled`: it fails only that member, and ACP keeps
+emission. That refusal wraps the transfer engine's `ErrMemberSettled`: it fails only that member, and the engine keeps
 admitting later ones. Reference construction may run ahead of writing; dynamic admission belongs to
 the ordered target Open lane, without reading mutable writer state from the feeder. A prepared
 warning can reject references immediately. Global PAX state, sparse extensions and links are unsupported.
@@ -162,7 +162,7 @@ unusable. An observed early-warning position closes content admission under the 
 completion rules.
 
 Successful member Finish proves complete header/payload/zero padding, separately from physical record acceptance.
-Archive's existing item results retain provisional positioning after ACP and member framing succeed.
+Archive's existing item results retain provisional positioning after the transfer and member framing succeed.
 A staged member survives exactly when the drive accepted the record holding its last byte,
 `end_offset_bytes - 1`; an active unfinished member has no staged position. Finalize requires
 synchronized count-one filemark completion, the completed
@@ -177,7 +177,7 @@ the cartridge
 keeps the cartridge memory barcode FORMAT wrote, its generated key is discarded with the
 attempt, and a later FORMAT initializes it again.
 
-A source failure after a member's header, meaning a Finish cause that wraps ACP's `ErrSourceRead`,
+A source failure after a member's header, meaning a Finish cause that wraps the engine's `ErrSourceRead`,
 ends only that member while the session has not stopped, is usable and is not cancelled. As GNU tar does for a file that shrank,
 Finish writes zeros up to the declared size and the normal padding, then a void marker: a zero-size
 regular PAX member with the same name, mode and mtime carrying the record `YATM.void=1`, whose
@@ -290,7 +290,7 @@ record of the recorded record bytes; a shorter one stops the source lane.
 
 A current MEDIUM ERROR with a known outcome while reading a member, including its header record or
 the padding Close reads, is that member's own failure: Read, Close or Open returns it wrapped in
-ACP's `ErrMemberSettled`, so ACP fails only that item and keeps admitting later members, and the
+the engine's `ErrMemberSettled`, so the engine fails only that item and keeps admitting later members, and the
 session no longer trusts its physical
 cursor and withdraws later read-order estimates. The next
 selected member is then reached only from a known position: LOCATE to the object holding its first
@@ -298,14 +298,14 @@ byte or, without one, REWIND and SPACE from BOT as above, never through the reta
 untrusted cursor; loading that record restores a trusted cursor. A medium error in an earlier member,
 or in an earlier Tape file during a continued read, before Open reaches the selected member makes
 Open position at it once that way. Every other failure stops the source lane without that marker, so
-ACP stops the stream, and later unstarted reads issue no retry or fallback commands: failed motion,
+the transfer engine stops the stream, and later unstarted reads issue no retry or fallback commands: failed motion,
 a SPACE that disagrees with the locator, any other device error or unknown outcome, framing, path or
 locator mismatches, short members or records, a different member end, and a failed LOCATE, which
 never falls back to SPACE. Session-wide unavailability does not create per-file corruption findings; it does not
 by itself imply an uncertain hardware outcome.
 A compressed member's decode failure (a corrupt frame, or a truncated one, as a frame crossing the
 locator's end is) is damage to that member's content, not a medium error. Open, Read or Close
-returns it wrapped in ACP's `ErrMemberSettled`, so it ends only that member and is no I/O failure.
+returns it wrapped in the engine's `ErrMemberSettled`, so it ends only that member and is no I/O failure.
 The record cursor stays trusted, but the next member is reached by its own locator through the
 positioning ladder, never by walking on from the damaged frame. A Restore records the member as a failed read and marks its copy unreadable
 ([Restore outcomes](restore.md#restore-outcomes)), and no stored bytes are saved. Frames continuing past the locator's
@@ -355,7 +355,7 @@ when ending use of the current Tape remains necessary. The
 [capacity study](../research/tape-capacity.md#streaming-and-mechanical-wear) explains the mechanical
 wear concern and the limits of the available evidence.
 
-For LTFS, ACP checks a cached available-space estimate immediately before starting each positive-size
+For LTFS, the transfer engine checks a cached available-space estimate immediately before starting each positive-size
 linear target, debiting that target's logical size. One independent worker per filesystem starts
 an observation immediately and refreshes every five seconds, with at most one query in flight.
 Copying does not wait for a query: unknown initial capacity permits a file, while a completed
@@ -363,7 +363,7 @@ query error is returned to subsequent targets until a successful refresh. A refr
 admissions that overlapped its query; it does not reserve the outstanding bytes of files already
 in progress. Tape target-path resolution can run ahead of copying and does not perform a second
 capacity decision. The estimate can refuse a file before output creation, but cannot guarantee
-that an admitted file will finish or interrupt it when a later observation falls. ACP does not
+that an admitted file will finish or interrupt it when a later observation falls. The engine does not
 credit failed-output cleanup as reclaimed Tape space. Stream shutdown joins outstanding queries.
 
 Capacity observations have three distinct boundaries: bytes accepted by LTFS, bytes accepted by

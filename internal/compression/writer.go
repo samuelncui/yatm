@@ -34,7 +34,7 @@ const (
 // errClosed reports a call after Close or Abort.
 var errClosed = errors.New("compressed stream is closed")
 
-// Algorithm names a compression format; its string is also the ACP encoding name.
+// Algorithm names a compression format; its string is also the encoding name.
 type Algorithm string
 
 const (

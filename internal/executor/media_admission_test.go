@@ -69,7 +69,7 @@ func TestLTFSFormatRefusesDriveWithoutLTO5Density(t *testing.T) {
 			fixture := tapetest.NewDrive()
 			fixture.SupportedDensities = test.densities
 			marker := filepath.Join(t.TempDir(), "script")
-			exe.useTapes(devicepkg.TapeScripts{ReadInfo: writeExecutorTestScript(t, "identity", `: > "`+marker+`"; exit 1`)}, fixture)
+			exe.UseTapes(devicepkg.TapeScripts{ReadInfo: writeExecutorTestScript(t, "identity", `: > "`+marker+`"; exit 1`)}, fixture)
 			require.NoError(t, exe.beginAttempt(1, func(error) {}))
 			t.Cleanup(func() { exe.endAttempt(1) })
 			backend := exe.newAttemptFixture(1, nil, nil)

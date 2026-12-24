@@ -13,15 +13,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 )
 
 func TestMediaScanReadPreparationErrorCompletesAsUnreadable(t *testing.T) {
-	// Permission errors during ACP preparation do not produce a sink result but remain per-file findings.
+	// Permission errors during transfer preparation do not produce a sink result but remain per-file findings.
 	exe, volume, media := setupVerifyExecutor(t)
 	position := saveVerifyFile(t, exe, volume, media, "restricted", []byte("content"))
 	saveVerifyFile(t, exe, volume, media, "z-readable", []byte("saved"))
@@ -225,7 +225,7 @@ func TestByteProgressDoesNotRequireCompletedFile(t *testing.T) {
 	progress.SetGlobalCopied(100, 1)
 	stream := &contentStream{runner: &runner{progress: progress}, processed: 0}
 	handler := stream.eventHandler()
-	handler(&acp.EventUpdateProgress{Bytes: 50})
+	handler(&transfer.EventUpdateProgress{Bytes: 50})
 	require.EqualValues(t, 150, progress.ToEntity().CopiedBytes)
 	require.EqualValues(t, 1, progress.ToEntity().CopiedFileCount)
 }

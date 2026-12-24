@@ -6,15 +6,15 @@ import (
 	"io/fs"
 	"sync/atomic"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/transfer"
 )
 
-// ACPSource binds a Media SourceRef to one ACP item. A caller embeds it and adds its own Targets
+// BoundSource binds a Media SourceRef to one transfer item. A caller embeds it and adds its own Targets
 // and result state. It names the native path, or the on-Media path for a content source; records
-// whether ACP opened a content source, so a result for an unopened one is not read as the health
+// whether the engine opened a content source, so a result for an unopened one is not read as the health
 // of that file; and decodes a compressed native copy.
-type ACPSource struct {
+type BoundSource struct {
 	mediaPath string
 	ref       SourceRef
 	storage   *entity.StorageMetadata
@@ -23,17 +23,17 @@ type ACPSource struct {
 	opened    atomic.Bool
 }
 
-// NewACPSource binds ref, the source of the copy at mediaPath. storage and size describe the copy
+// NewBoundSource binds ref, the source of the copy at mediaPath. storage and size describe the copy
 // as recorded: a compressed native copy decodes to size bytes. A non-nil stored hashes the stored
 // bytes as they are decoded.
-func NewACPSource(
+func NewBoundSource(
 	mediaPath string, ref SourceRef, storage *entity.StorageMetadata, size int64, stored *StoredHash,
-) *ACPSource {
-	return &ACPSource{mediaPath: mediaPath, ref: ref, storage: storage, size: size, stored: stored}
+) *BoundSource {
+	return &BoundSource{mediaPath: mediaPath, ref: ref, storage: storage, size: size, stored: stored}
 }
 
 // Source is the native path, or mediaPath for a content source, which has no path of its own.
-func (s *ACPSource) Source() string {
+func (s *BoundSource) Source() string {
 	if s.ref.Content != nil {
 		return s.mediaPath
 	}
@@ -41,7 +41,7 @@ func (s *ACPSource) Source() string {
 }
 
 // ContentSource is nil for a native path.
-func (s *ACPSource) ContentSource() acp.ContentSource {
+func (s *BoundSource) ContentSource() transfer.ContentSource {
 	if s.ref.Content == nil {
 		return nil
 	}
@@ -50,19 +50,19 @@ func (s *ACPSource) ContentSource() acp.ContentSource {
 
 // SourceDecoder decodes a native copy whose storage names a compression algorithm; a content
 // source decodes its own members.
-func (s *ACPSource) SourceDecoder() (string, func(io.Reader) (io.ReadCloser, error), int64) {
+func (s *BoundSource) SourceDecoder() (string, func(io.Reader) (io.ReadCloser, error), int64) {
 	if s.ref.Content != nil {
 		return "", nil, 0
 	}
 	return copyDecoder(s.storage, s.size, s.stored)
 }
 
-// Unopened reports a content source ACP never opened.
-func (s *ACPSource) Unopened() bool {
+// Unopened reports a content source the engine never opened.
+func (s *BoundSource) Unopened() bool {
 	return s.ref.Content != nil && !s.opened.Load()
 }
 
-type openTracker struct{ source *ACPSource }
+type openTracker struct{ source *BoundSource }
 
 func (t openTracker) Open(ctx context.Context) (fs.File, error) {
 	t.source.opened.Store(true)

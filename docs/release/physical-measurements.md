@@ -98,8 +98,8 @@ and chosen delays remain in the report. There is no separate attempt-count limit
 It never repeats a Create or Media action; durable failure and other errors stop
 the stage for inspection.
 
-Application `copied_bytes` during COPYING describes ACP source/handoff progress,
-not physical commitment or final Library publication. ACP `copied_file_count`
+Application `copied_bytes` during COPYING describes transfer source/handoff progress,
+not physical commitment or final Library publication. The transfer engine's `copied_file_count`
 increments when work enters content processing, so its curve is labeled file-work
 entries rather than completed files. Final Index/Library and restored-byte checks
 establish completed content separately. Stage changes, resets and missing samples
@@ -118,7 +118,7 @@ plot generation. Counters produce rates over actual sample intervals; UI smoothe
 speed is not averaged again. Invalid gaps remain gaps, and zero increments mean
 only that no progress was observed in that interval.
 
-The first observed positive ACP increment anchors candidate windows every ten
+The first observed positive transfer increment anchors candidate windows every ten
 seconds. Each 180-second window has six 30-second bins. A qualifying window needs
 at least 90% valid time coverage per bin, no gap longer than twice the nominal
 sample period, rate coefficient of variation at most 15%, and first/last 60-second

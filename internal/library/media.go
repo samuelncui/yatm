@@ -91,7 +91,7 @@ type MediaFile struct {
 	ModTime    time.Time
 	WriteTime  time.Time
 	Hash       []byte
-	// CheckedAtNS is supplied only after actual ACP content verification and successful Media Finalize.
+	// CheckedAtNS is supplied only after actual content verification and successful Media Finalize.
 	CheckedAtNS int64
 	HealthJobID int64
 

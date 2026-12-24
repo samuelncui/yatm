@@ -18,7 +18,7 @@ func TestScanReadFailureRetainsResultWriteFailure(t *testing.T) {
 		source, write bool
 	}{{"source only", true, false}, {"write only", false, true}, {"source and write", true, true}} {
 		t.Run(test.name, func(t *testing.T) {
-			// A real ACP endpoint either fails Open or supplies one byte to the asynchronous result writer.
+			// A real transfer endpoint either fails Open or supplies one byte to the asynchronous result writer.
 			r := newProgressRunner(t)
 			entry := &Entry{Path: "member", ObservedUnread: true, MatchedFinding: entity.ScanFinding_SCAN_FINDING_NOT_CHECKED}
 			require.NoError(t, r.db.Create(entry).Error)
@@ -33,7 +33,7 @@ func TestScanReadFailureRetainsResultWriteFailure(t *testing.T) {
 			session := &endpointReadSession{source: source}
 			config := tapeScanConfig()
 
-			// Refuse the actual result/finding write after ACP has settled its source outcome.
+			// Refuse the actual result/finding write after the engine has settled its source outcome.
 			writeErr := errors.New("result database write failed")
 			writeAttempted := false
 			if test.write {

@@ -16,7 +16,7 @@ Before starting:
 4. Confirm that the drive, cartridge generation, LTFS implementation, and encryption support are compatible.
 5. Baseline preparation adds `-r 'size=1M'` only to the isolated format adapter. Capacity preparation uses ordinary packaged placement; use a separate fresh installation and state for that sequence.
 6. Baseline preparation retains the package controller's 4 GiB free-space prerequisite. Capacity requires more than twice the selected payload plus 8 GiB, or payload plus the largest file plus 8 GiB with `--capacity-source-reflink`; see [capacity measurement](physical-measurements.md#continuous-boundary-capture). Budget full published Restore output before writing.
-7. Record the YATM commit, ACP commit, LTFS version, drive model and firmware, cartridge generation, native cartridge capacity, barcode, and start time.
+7. Record the YATM commit, LTFS version, drive model and firmware, cartridge generation, native cartridge capacity, barcode, and start time.
 
 Keep the host on stable power and reserve the drive for the complete run. Do not test process crashes or power loss as part of this suite.
 
@@ -35,7 +35,7 @@ Create deterministic source files and record their size and SHA-256 before start
 | `append/data.bin` | 2.34 MiB of non-sparse data | Data |
 
 The placement rule depends only on size: non-empty files no larger than 1 MiB go to the Index
-partition, and larger files go to Data. It applies to text, binary and PNG content and to ACP's
+partition, and larger files go to Data. It applies to text, binary and PNG content and to the transfer engine's
 temporary write filenames. Empty files have no data extent. Resolve the partition letters from
 the FORMAT log's declared roles and compare them with the captured final Index.
 
@@ -71,7 +71,7 @@ Expected results:
 Expected results:
 
 - Hardware encryption is configured before formatting and the key remains in the Tape Media profile.
-- LTFS formatting, mounting, ordered ACP writes, unmounting, and ejecting succeed.
+- LTFS formatting, mounting, ordered transfer writes, unmounting, and ejecting succeed.
 - Formatting passes the assigned barcode to `mkltfs`; the subsequent reload/inspection must return it.
 - Every non-empty source file has the expected size and SHA-256 in the Archive result.
 - Every Archive item is `SUBMITTED`; the Library contains one `ltfs_v1` Tape Media and one Position per source file.
@@ -137,7 +137,7 @@ Expected results:
 - Position storage order is propagated unchanged into Restore Copies. The sequential-source unit test verifies that requests follow ascending partition, block, and byte offset rather than logical path order; the physical run verifies that the resulting files are restored correctly.
 - Every selected file completes, including the zero-byte file.
 - Restored paths, sizes, bytes, and SHA-256 values match the source fixture.
-- Restored ACP signature xattrs (Protobuf entries) contain the expected size and SHA-256; a zero-byte file has none.
+- Restored signature xattrs (Protobuf entries) contain the expected size and SHA-256; a zero-byte file has none.
 - Restore logs are stored under the Restore Job's `tapes/<barcode>/` directory.
 - Job completion and device availability occur only after the cartridge has ejected.
 
@@ -155,7 +155,7 @@ a completed Archive whose input fits does not establish capacity exhaustion.
    `media.jsonl` and Job/LTFS logs, including before-copy and before-unmount observations.
 4. Once the Job is observed idle and the device is released/ejected, run `capacity-verify` once.
    It restores **every published file**, up to the 100-file bound, and verifies actual output
-   size/SHA-256, ACP signatures and persisted Position storage order. An empty selection fails.
+   size/SHA-256, signature xattrs and persisted Position storage order. An empty selection fails.
 
 Expected results and interpretation:
 

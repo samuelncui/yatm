@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/device/tape"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 )
 
@@ -65,7 +65,7 @@ func writeTarPositionMember(t *testing.T, session WriteSession, name string, siz
 	t.Helper()
 	ref, err := session.Target(name, int64(size))
 	require.NoError(t, err)
-	writer, err := ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: name, size: int64(size)}}})
+	writer, err := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: name, size: int64(size)}}})
 	require.NoError(t, err)
 	_, err = writer.Write(make([]byte, size))
 	require.NoError(t, err)
@@ -247,7 +247,7 @@ func TestTarWritePositionsPublishSettledStop(t *testing.T) {
 				writeTarPositionMember(t, session, "first", 1)
 				ref, err := session.Target("later", 1024)
 				require.NoError(t, err)
-				_, cause := ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "later", size: 1024}}})
+				_, cause := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "later", size: 1024}}})
 				require.Error(t, cause)
 
 				// Both settlements validate the accepted members and query the final position.
@@ -297,7 +297,7 @@ func TestTarWritePositionRejectsUnsafeStart(t *testing.T) {
 			require.NoError(t, err)
 			ref, err := session.Target("member", 1)
 			require.NoError(t, err)
-			_, err = ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "member", size: 1}}})
+			_, err = ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "member", size: 1}}})
 			require.Error(t, err)
 			result, err := session.Finalize(context.Background(), nil)
 			require.Nil(t, result)
@@ -399,18 +399,20 @@ func (d *tarPipelineWarningDevice) Write(ctx context.Context, data []byte) (tape
 }
 
 type tarPipelineItem struct {
-	content acp.ContentSource
+	content transfer.ContentSource
 	source  string
-	target  acp.ContentTarget
+	target  transfer.ContentTarget
 }
 
-func (i *tarPipelineItem) Source() string                      { return i.source }
-func (*tarPipelineItem) Targets() []string                     { return []string{"member"} }
-func (i *tarPipelineItem) ContentSource() acp.ContentSource    { return i.content }
-func (i *tarPipelineItem) ContentTargets() []acp.ContentTarget { return []acp.ContentTarget{i.target} }
+func (i *tarPipelineItem) Source() string                        { return i.source }
+func (*tarPipelineItem) Targets() []string                       { return []string{"member"} }
+func (i *tarPipelineItem) ContentSource() transfer.ContentSource { return i.content }
+func (i *tarPipelineItem) ContentTargets() []transfer.ContentTarget {
+	return []transfer.ContentTarget{i.target}
+}
 
-func TestTarWriteTargetResolutionCanOverlapACPEarlyWarning(t *testing.T) {
-	// Archive resolves the next manifest page while ACP owns the ordered target write lane.
+func TestTarWriteTargetResolutionCanOverlapTransferEarlyWarning(t *testing.T) {
+	// Archive resolves the next manifest page while the engine owns the ordered target write lane.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	device := &tarPipelineWarningDevice{tarTestDevice: &tarTestDevice{warningAt: 1}, started: make(chan struct{}), release: make(chan struct{})}
@@ -421,15 +423,15 @@ func TestTarWriteTargetResolutionCanOverlapACPEarlyWarning(t *testing.T) {
 	require.NoError(t, err)
 	filename := filepath.Join(t.TempDir(), "source")
 	require.NoError(t, os.WriteFile(filename, []byte("saved"), 0644))
-	results := make(chan []acp.Result, 1)
-	engine, err := acp.NewStream(ctx, func(batch []acp.Result) error { results <- batch; return nil },
-		acp.WithHashPolicy(acp.HashRead), acp.SetToDevice(DeviceOptions(AccessSequential)...), acp.WithReadBuffer(1))
+	results := make(chan []transfer.Result, 1)
+	engine, err := transfer.NewStream(ctx, func(batch []transfer.Result) error { results <- batch; return nil },
+		transfer.WithHashPolicy(transfer.HashRead), transfer.SetToDevice(DeviceOptions(AccessSequential)...), transfer.WithReadBuffer(1))
 	require.NoError(t, err)
 	require.NoError(t, engine.Submit(&tarPipelineItem{source: filename, target: ref.Content}))
 	select {
 	case <-device.started:
 	case <-ctx.Done():
-		t.Fatal("ACP did not start the record write")
+		t.Fatal("the engine did not start the record write")
 	}
 
 	// Releasing WRITE and describing later references share no synchronization of mutable session stop state.
@@ -441,11 +443,11 @@ func TestTarWriteTargetResolutionCanOverlapACPEarlyWarning(t *testing.T) {
 	closeErr := engine.Close()
 	waitErr := engine.Wait()
 	require.ErrorIs(t, errors.Join(closeErr, waitErr), ErrTargetNoSpace)
-	var batch []acp.Result
+	var batch []transfer.Result
 	select {
 	case batch = <-results:
 	case <-ctx.Done():
-		t.Fatal("ACP did not report the warning")
+		t.Fatal("the engine did not report the warning")
 	}
 	require.Len(t, batch, 1)
 	require.Len(t, batch[0].Targets, 1)
@@ -484,7 +486,7 @@ func TestTarWriteMixedWarningEvidenceCannotPublish(t *testing.T) {
 			writeTarPositionMember(t, session, "first", 1)
 			ref, err := session.Target("later", 1)
 			require.NoError(t, err)
-			_, err = ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "later", size: 1}}})
+			_, err = ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "later", size: 1}}})
 			require.ErrorIs(t, err, cause)
 			result, err := session.Finalize(context.Background(), err)
 			require.Nil(t, result)
@@ -509,7 +511,7 @@ func TestTarWriteTypedWarningCannotRescueCancellation(t *testing.T) {
 			writeTarPositionMember(t, session, "first", 1)
 			ref, err := session.Target("later", 1)
 			require.NoError(t, err)
-			_, cause := ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "later", size: 1}}})
+			_, cause := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "later", size: 1}}})
 			require.ErrorIs(t, cause, context.Canceled)
 
 			// Known acceptance is still not permission to issue a rescue filemark after cancellation.
@@ -536,7 +538,7 @@ func TestTarWriteObservedEarlyWarningClosesAdmission(t *testing.T) {
 			require.NoError(t, err)
 			ref, err := session.Target("pending", 1)
 			require.NoError(t, err)
-			_, cause := ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "pending", size: 1}}})
+			_, cause := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "pending", size: 1}}})
 			require.ErrorIs(t, cause, ErrTargetNoSpace)
 			require.ErrorIs(t, cause, tape.ErrEarlyWarning)
 			result, err := session.Finalize(context.Background(), cause)
@@ -553,7 +555,7 @@ func TestTarWriteFinalizeRetainsWarningWithoutPhysicalFailure(t *testing.T) {
 		for _, trailerOnly := range []bool{false, true} {
 			for _, zero := range []bool{false, true} {
 				t.Run(fmt.Sprintf("fixed=%t/trailer-only=%t/zero=%t", fixed, trailerOnly, zero), func(t *testing.T) {
-					// Finalization may encounter the first warning after ACP has finished the member.
+					// Finalization may encounter the first warning after the engine has finished the member.
 					device := newTarWritePositionDevice()
 					warningAt, size, priorWrites := 1, 1, 0
 					if trailerOnly {
@@ -675,7 +677,7 @@ func TestTarWriteTypedZeroWarningPreservesAcceptedPrefix(t *testing.T) {
 			writeTarPositionMember(t, session, "first", 1)
 			ref, err := session.Target("later", 1)
 			require.NoError(t, err)
-			_, cause := ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "later", size: 1}}})
+			_, cause := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "later", size: 1}}})
 			require.ErrorIs(t, cause, ErrTargetNoSpace)
 			result, err := session.Finalize(context.Background(), cause)
 			require.NoError(t, err)
@@ -711,7 +713,7 @@ func TestTarWriteUnsupportedQueryFlagsCannotPublish(t *testing.T) {
 				require.NoError(t, err)
 				ref, err := session.Target("member", 1)
 				require.NoError(t, err)
-				writer, cause := ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "member", size: 1}}})
+				writer, cause := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "member", size: 1}}})
 				if query == 1 {
 					require.Error(t, cause)
 				} else {
@@ -758,6 +760,6 @@ func TestTarWritePositionOfTapeFileZeroStartsAtBOT(t *testing.T) {
 	require.NoError(t, err)
 	ref, err := session.Target("member", 1)
 	require.NoError(t, err)
-	_, err = ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "member", size: 1}}})
+	_, err = ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "member", size: 1}}})
 	require.Error(t, err)
 }

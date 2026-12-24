@@ -13,8 +13,8 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/internal/device/tape"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 )
 
@@ -55,7 +55,7 @@ func tarInventoryPaths(t *testing.T, session ReadSession) []string {
 }
 
 func TestTarSourceFailurePadsAndVoidsOnlyItsMember(t *testing.T) {
-	sourceErr := fmt.Errorf("%w, %w", acp.ErrSourceRead, syscall.EIO)
+	sourceErr := fmt.Errorf("%w, %w", transfer.ErrSourceRead, syscall.EIO)
 	for _, fixed := range []bool{false, true} {
 		for _, tc := range []struct {
 			name    string
@@ -75,12 +75,12 @@ func TestTarSourceFailurePadsAndVoidsOnlyItsMember(t *testing.T) {
 				writeTarTestMember(t, s, "first", []byte("first"), nil)
 				ref, err := s.Target("bad", 3000)
 				require.NoError(t, err)
-				w, err := ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarTestInfo{name: "bad", size: 3000}})
+				w, err := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarTestInfo{name: "bad", size: 3000}})
 				require.NoError(t, err)
 				_, err = w.Write(bytes.Repeat([]byte("x"), tc.written))
 				require.NoError(t, err)
 				err = w.Finish(tc.cause)
-				require.ErrorIs(t, err, acp.ErrMemberSettled)
+				require.ErrorIs(t, err, transfer.ErrMemberSettled)
 				require.ErrorIs(t, err, tc.want)
 				require.Nil(t, storageOf(ref), "a voided member is never published")
 
@@ -118,7 +118,7 @@ func TestTarSourceFailurePadsAndVoidsOnlyItsMember(t *testing.T) {
 }
 
 func TestTarTargetFailureStillStopsArchive(t *testing.T) {
-	sourceErr := fmt.Errorf("%w, %w", acp.ErrSourceRead, syscall.EIO)
+	sourceErr := fmt.Errorf("%w, %w", transfer.ErrSourceRead, syscall.EIO)
 	writeErr := errors.New("injected device write error")
 	for _, kind := range []string{"device write error", "cancellation", "unsourced failure", "short write without a cause"} {
 		t.Run(kind, func(t *testing.T) {
@@ -134,7 +134,7 @@ func TestTarTargetFailureStillStopsArchive(t *testing.T) {
 			defer cancel()
 			ref, err := s.Target("bad", 3000)
 			require.NoError(t, err)
-			w, err := ref.Content.Open(ctx, acp.ContentMetadata{Info: tarTestInfo{name: "bad", size: 3000}})
+			w, err := ref.Content.Open(ctx, transfer.ContentMetadata{Info: tarTestInfo{name: "bad", size: 3000}})
 			require.NoError(t, err)
 			cause := sourceErr
 			switch kind {
@@ -158,15 +158,15 @@ func TestTarTargetFailureStillStopsArchive(t *testing.T) {
 			err = w.Finish(cause)
 			require.ErrorIs(t, err, want)
 			require.Error(t, err)
-			require.NotErrorIs(t, err, acp.ErrMemberSettled)
+			require.NotErrorIs(t, err, transfer.ErrMemberSettled)
 			require.Nil(t, storageOf(ref))
 
 			// Admission stays closed and no marker or trailer follows the interrupted member.
 			ref, err = s.Target("later", 1)
 			require.NoError(t, err)
-			_, err = ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarTestInfo{name: "later", size: 1}})
+			_, err = ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarTestInfo{name: "later", size: 1}})
 			require.Error(t, err)
-			require.NotErrorIs(t, err, acp.ErrMemberSettled)
+			require.NotErrorIs(t, err, transfer.ErrMemberSettled)
 			result, err := s.Finalize(context.Background(), cause)
 			if kind == "device write error" {
 				require.ErrorIs(t, err, ErrFinalizeUnusable)
@@ -192,13 +192,13 @@ func TestTarVoidMarkerReservationFailureStops(t *testing.T) {
 	require.NoError(t, err)
 	ref, err := s.Target("bad", 1)
 	require.NoError(t, err)
-	w, err := ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "bad", size: 1}}})
+	w, err := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "bad", size: 1}}})
 	require.NoError(t, err)
-	cause := fmt.Errorf("%w, %w", acp.ErrSourceRead, syscall.EIO)
+	cause := fmt.Errorf("%w, %w", transfer.ErrSourceRead, syscall.EIO)
 	err = w.Finish(cause)
 	require.ErrorIs(t, err, cause)
 	require.ErrorIs(t, err, ErrTargetNoSpace)
-	require.NotErrorIs(t, err, acp.ErrMemberSettled)
+	require.NotErrorIs(t, err, transfer.ErrMemberSettled)
 	require.Nil(t, storageOf(ref))
 
 	// The stop discards the buffered padded member instead of completing it without a marker.
@@ -214,26 +214,26 @@ func TestTarHeaderRefusalEndsOnlyItsMember(t *testing.T) {
 	file := tarTestInfo{name: "file"}
 	for _, tc := range []struct {
 		name string
-		open func(*tarTestWriteSession) (acp.ContentWriter, error)
+		open func(*tarTestWriteSession) (transfer.ContentWriter, error)
 	}{
-		{"unsupported path", func(s *tarTestWriteSession) (acp.ContentWriter, error) {
+		{"unsupported path", func(s *tarTestWriteSession) (transfer.ContentWriter, error) {
 			target := &tarContentTarget{session: s.tarWriteSession, path: "bad\x00name"}
-			return target.Open(context.Background(), acp.ContentMetadata{Info: file})
+			return target.Open(context.Background(), transfer.ContentMetadata{Info: file})
 		}},
-		{"xattr name", func(s *tarTestWriteSession) (acp.ContentWriter, error) {
+		{"xattr name", func(s *tarTestWriteSession) (transfer.ContentWriter, error) {
 			ref, err := s.Target("xattr", 0)
 			require.NoError(t, err)
-			return ref.Content.Open(context.Background(), acp.ContentMetadata{Info: file, Xattrs: map[string][]byte{"bad=name": {}}})
+			return ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: file, Xattrs: map[string][]byte{"bad=name": {}}})
 		}},
-		{"header envelope", func(s *tarTestWriteSession) (acp.ContentWriter, error) {
+		{"header envelope", func(s *tarTestWriteSession) (transfer.ContentWriter, error) {
 			ref, err := s.Target("large", 0)
 			require.NoError(t, err)
-			return ref.Content.Open(context.Background(), acp.ContentMetadata{Info: file, Xattrs: map[string][]byte{"user.huge": make([]byte, 1<<20+1)}})
+			return ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: file, Xattrs: map[string][]byte{"user.huge": make([]byte, 1<<20+1)}})
 		}},
-		{"non-regular metadata", func(s *tarTestWriteSession) (acp.ContentWriter, error) {
+		{"non-regular metadata", func(s *tarTestWriteSession) (transfer.ContentWriter, error) {
 			ref, err := s.Target("missing", 0)
 			require.NoError(t, err)
-			return ref.Content.Open(context.Background(), acp.ContentMetadata{})
+			return ref.Content.Open(context.Background(), transfer.ContentMetadata{})
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -243,7 +243,7 @@ func TestTarHeaderRefusalEndsOnlyItsMember(t *testing.T) {
 			s, err := newTarTestWriteSession(d, options)
 			require.NoError(t, err)
 			_, err = tc.open(s)
-			require.ErrorIs(t, err, acp.ErrMemberSettled)
+			require.ErrorIs(t, err, transfer.ErrMemberSettled)
 			writeTarTestMember(t, s, "next", []byte("next"), nil)
 			result, err := s.Finalize(context.Background(), nil)
 			require.NoError(t, err)
@@ -264,9 +264,9 @@ func TestTarHeaderRefusalEndsOnlyItsMember(t *testing.T) {
 	require.NoError(t, err)
 	ref, err := s.Target("full", 1)
 	require.NoError(t, err)
-	_, err = ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "full", size: 1}}})
+	_, err = ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "full", size: 1}}})
 	require.ErrorIs(t, err, ErrTargetNoSpace)
-	require.NotErrorIs(t, err, acp.ErrMemberSettled)
+	require.NotErrorIs(t, err, transfer.ErrMemberSettled)
 }
 
 func TestTarInventoryRejectsOrphanVoidMarker(t *testing.T) {
@@ -306,31 +306,33 @@ func TestTarInventoryRejectsOrphanVoidMarker(t *testing.T) {
 	}
 }
 
-// tarStreamItem is an ACP item with one target; a nil content target selects a native path.
+// tarStreamItem is a transfer item with one target; a nil content target selects a native path.
 type tarStreamItem struct {
 	source, name string
-	content      acp.ContentSource
-	target       acp.ContentTarget
+	content      transfer.ContentSource
+	target       transfer.ContentTarget
 }
 
-func (i *tarStreamItem) Source() string                      { return i.source }
-func (i *tarStreamItem) Targets() []string                   { return []string{i.name} }
-func (i *tarStreamItem) ContentSource() acp.ContentSource    { return i.content }
-func (i *tarStreamItem) ContentTargets() []acp.ContentTarget { return []acp.ContentTarget{i.target} }
+func (i *tarStreamItem) Source() string                        { return i.source }
+func (i *tarStreamItem) Targets() []string                     { return []string{i.name} }
+func (i *tarStreamItem) ContentSource() transfer.ContentSource { return i.content }
+func (i *tarStreamItem) ContentTargets() []transfer.ContentTarget {
+	return []transfer.ContentTarget{i.target}
+}
 
 // tarGatedTarget opens its member only once open is closed. Members run one at a time, so it keeps
 // every later member unread until then.
 type tarGatedTarget struct {
-	acp.ContentTarget
+	transfer.ContentTarget
 	open <-chan struct{}
 }
 
-func (t tarGatedTarget) Open(ctx context.Context, metadata acp.ContentMetadata) (acp.ContentWriter, error) {
+func (t tarGatedTarget) Open(ctx context.Context, metadata transfer.ContentMetadata) (transfer.ContentWriter, error) {
 	<-t.open
 	return t.ContentTarget.Open(ctx, metadata)
 }
 
-func tarStreamResults(t *testing.T, engine *acp.StreamCopyer, results map[string]acp.Result, items ...*tarStreamItem) {
+func tarStreamResults(t *testing.T, engine *transfer.StreamCopyer, results map[string]transfer.Result, items ...*tarStreamItem) {
 	t.Helper()
 	for _, item := range items {
 		require.NoError(t, engine.Submit(item))
@@ -340,7 +342,7 @@ func tarStreamResults(t *testing.T, engine *acp.StreamCopyer, results map[string
 	require.Len(t, results, len(items))
 }
 
-func tarResultErr(result acp.Result) error {
+func tarResultErr(result transfer.Result) error {
 	err := result.Err
 	for _, target := range result.Targets {
 		err = errors.Join(err, target.Err)
@@ -349,14 +351,15 @@ func tarResultErr(result acp.Result) error {
 }
 
 func TestTarWriteStreamContinuesAfterNativeSourceFailure(t *testing.T) {
-	// The second original shrinks after ACP observed its size, so its read ends short of the header.
+	// The second original shrinks after the engine observed its size, so its read ends short of the header.
 	ctx := context.Background()
 	d := &tarTestDevice{records: []tarTestRecord{{mark: true}}}
 	options := tarTestOptions(t, false, 4096)
 	s, err := newTarTestWriteSession(d, options)
 	require.NoError(t, err)
 	root := t.TempDir()
-	content := map[string][]byte{"first": []byte("first"), "second": bytes.Repeat([]byte("s"), 3000), "third": []byte("third")}
+	// The first original fills the buffer memory, so the second is not read ahead of its target.
+	content := map[string][]byte{"first": make([]byte, transfer.MinBufferMemory+1), "second": bytes.Repeat([]byte("s"), 3000), "third": []byte("third")}
 	var items []*tarStreamItem
 	for _, name := range []string{"first", "second", "third"} {
 		path := filepath.Join(root, name)
@@ -371,13 +374,13 @@ func TestTarWriteStreamContinuesAfterNativeSourceFailure(t *testing.T) {
 	open := make(chan struct{})
 	items[0].target = tarGatedTarget{ContentTarget: items[0].target, open: open}
 
-	results := make(map[string]acp.Result)
-	engine, err := acp.NewStream(ctx, func(values []acp.Result) error {
+	results := make(map[string]transfer.Result)
+	engine, err := transfer.NewStream(ctx, func(values []transfer.Result) error {
 		for _, value := range values {
 			results[value.Job.Source()] = value
 		}
 		return nil
-	}, acp.WithHashPolicy(acp.HashRead), acp.SetToDevice(DeviceOptions(AccessSequential)...))
+	}, transfer.WithHashPolicy(transfer.HashRead), transfer.SetToDevice(DeviceOptions(AccessSequential)...), transfer.WithBufferMemory(transfer.MinBufferMemory))
 	require.NoError(t, err)
 	for _, item := range items {
 		require.NoError(t, engine.Submit(item))
@@ -388,8 +391,8 @@ func TestTarWriteStreamContinuesAfterNativeSourceFailure(t *testing.T) {
 	require.Len(t, results, len(items))
 	require.NoError(t, tarResultErr(results[items[0].source]))
 	failed := tarResultErr(results[second])
-	require.ErrorIs(t, failed, acp.ErrSourceRead)
-	require.ErrorIs(t, failed, acp.ErrMemberSettled)
+	require.ErrorIs(t, failed, transfer.ErrSourceRead)
+	require.ErrorIs(t, failed, transfer.ErrMemberSettled)
 	require.NoError(t, tarResultErr(results[items[2].source]))
 
 	// The third member is published after the padded, voided second member.
@@ -409,7 +412,7 @@ func TestTarWriteStreamContinuesAfterNativeSourceFailure(t *testing.T) {
 }
 
 func TestTarReadStreamContinuesPastMediumErrorMember(t *testing.T) {
-	// A medium error inside the first member's payload ends that member; ACP still restores the others.
+	// A medium error inside the first member's payload ends that member; the engine still restores the others.
 	ctx := context.Background()
 	d, options, members := tarPositionFixture(t, false, 512, []tarPositionMember{
 		{name: "a", data: bytes.Repeat([]byte("a"), 1200)}, {name: "b", data: []byte("bb")}, {name: "c", data: []byte("ccc")}})
@@ -424,19 +427,19 @@ func TestTarReadStreamContinuesPastMediumErrorMember(t *testing.T) {
 		require.NoError(t, err)
 		items = append(items, &tarStreamItem{source: member.name, name: filepath.Join(root, filepath.Base(member.name)), content: ref.Content})
 	}
-	results := make(map[string]acp.Result)
-	engine, err := acp.NewStream(ctx, func(values []acp.Result) error {
+	results := make(map[string]transfer.Result)
+	engine, err := transfer.NewStream(ctx, func(values []transfer.Result) error {
 		for _, value := range values {
 			results[value.Job.Source()] = value
 		}
 		return nil
-	}, acp.WithHashPolicy(acp.HashRead), acp.SetFromDevice(DeviceOptions(AccessSequential)...))
+	}, transfer.WithHashPolicy(transfer.HashRead), transfer.SetFromDevice(DeviceOptions(AccessSequential)...))
 	require.NoError(t, err)
 	tarStreamResults(t, engine, results, items...)
 
 	failed := tarResultErr(results[members[0].name])
-	require.ErrorIs(t, failed, acp.ErrSourceRead)
-	require.ErrorIs(t, failed, acp.ErrMemberSettled)
+	require.ErrorIs(t, failed, transfer.ErrSourceRead)
+	require.ErrorIs(t, failed, transfer.ErrMemberSettled)
 	require.ErrorIs(t, failed, medium)
 	require.True(t, tape.IsMediumError(failed))
 	_, err = os.Stat(items[0].name)

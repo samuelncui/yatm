@@ -27,6 +27,16 @@ test("flags each measured time or allocation increase without hiding it in an ag
   assert.equal(check(output(), output(90, 90, 9, 40)).flagged, false);
 });
 
+test("flags a throughput decrease and accepts its increase", () => {
+  const throughput = [{ ...suites[0], metrics: ["MB/s"] }];
+  const measured = (rate) => output().replace(" 50 first-ns/op", ` ${rate} MB/s`);
+  const status = (before, after) => evaluateComparison(readSamples(measured(before)), readSamples(measured(after)), throughput)
+    .results.find((row) => row.unit === "MB/s").status;
+  assert.equal(status(100, 150), "pass");
+  assert.equal(status(100, 91), "pass");
+  assert.equal(status(100, 90), "investigate");
+});
+
 test("handles zero allocations without inventing a percentage or treating new allocations as zero", () => {
   assert.equal(check(output(100, 0, 0), output(100, 0, 0)).flagged, false);
   const result = check(output(100, 0, 0), output(100, 1, 0));

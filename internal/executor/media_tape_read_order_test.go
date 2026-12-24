@@ -18,7 +18,7 @@ func openLTFSRead(t *testing.T, readOrder entity.TapeReadOrder) (*tapetest.MapDr
 	exe := setupTestExecutor(t)
 	fixture := &tapetest.MapDrive{ReportingDrive: &tapetest.ReportingDrive{Drive: tapetest.NewDrive()},
 		Endpoints: []tape.WrapEndpoint{{Partition: 0, Object: 99}, {Partition: 0, Wrap: 1, Object: 180}}}
-	exe.useTapes(devicepkg.TapeScripts{
+	exe.UseTapes(devicepkg.TapeScripts{
 		ReadInfo: writeExecutorTestScript(t, "identity", `printf '%s\n' '{"barcode":"ABC001"}' > "$OUT"`),
 		Encrypt:  writeExecutorTestScript(t, "encrypted", ":"),
 		Mount:    writeExecutorTestScript(t, "mounted", ":"), Umount: writeExecutorTestScript(t, "unmounted", ":"),

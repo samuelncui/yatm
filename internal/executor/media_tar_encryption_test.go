@@ -10,12 +10,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	devicepkg "github.com/samuelncui/yatm/internal/device"
 	"github.com/samuelncui/yatm/internal/device/tape/tapetest"
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
@@ -32,7 +32,7 @@ func installTarFixtureScript(t *testing.T, exe *Executor, fixture *tapetest.Driv
 		"#!/bin/sh\nset -eu\necho run >> %q\ncp %q \"$OUT\"\n", fixture.IdentityCalls, fixture.IdentityFile))
 	fixture.Scripts.Encrypt = writeExecutorTestScript(t, "encrypt", fmt.Sprintf(
 		"#!/bin/sh\nset -eu\ntest ! -e %q\ntest -n \"$DEVICE\"\ntest -n \"$TAPE_BARCODE\"\ntest -n \"$TAPE_DIR\"\ncp \"$KEY_FILE\" %q\n", fixture.ScriptGuard, fixture.ScriptKey))
-	exe.useTapes(fixture.Scripts, fixture)
+	exe.UseTapes(fixture.Scripts, fixture)
 }
 
 func tarEncryptedReadTarget(stored *library.Media) *entity.ReadMediaTarget {
@@ -59,7 +59,7 @@ func formatTarFixture(t *testing.T, exe *Executor, backend *attemptFixture, jobI
 }
 
 func TestTarScriptFormatAppendAndSelectedRead(t *testing.T) {
-	// Use real factories and ACP, with an external script and synthetic SSC device only.
+	// Use real factories and the engine, with an external script and synthetic SSC device only.
 	ctx := context.Background()
 	exe, backend, fixture, jobID := tarFactoryFixture(t)
 	var diagnostics bytes.Buffer
@@ -123,7 +123,7 @@ func TestTarScriptFormatAppendAndSelectedRead(t *testing.T) {
 	source, err := read.Source(mediapkg.ReadRequest{Path: member.Path, Storage: member.Storage})
 	require.NoError(t, err)
 	destination := filepath.Join(t.TempDir(), "restored")
-	runTarFixtureStream(t, &tarFixtureItem{SimpleJob: &acp.SimpleJob{Path: member.Path, Dsts: []string{destination}}, source: source.Content})
+	runTarFixtureStream(t, &tarFixtureItem{SimpleJob: &transfer.SimpleJob{Path: member.Path, Dsts: []string{destination}}, source: source.Content})
 	actual, err := os.ReadFile(destination)
 	require.NoError(t, err)
 	require.Equal(t, data, actual)
@@ -175,7 +175,7 @@ func TestTarScriptFailureAndWrongKeyDoNotWrite(t *testing.T) {
 				// Inject only the adapter failure after preparing any existing cartridge.
 				if failure == "script exit" {
 					fixture.Scripts.Encrypt = writeExecutorTestScript(t, "fail", "#!/bin/sh\nexit 23\n")
-					exe.useTapes(fixture.Scripts, fixture)
+					exe.UseTapes(fixture.Scripts, fixture)
 				}
 				before, unloads := fixture.Writes, fixture.Unloads
 
@@ -254,7 +254,7 @@ func TestTarMismatchedBarcodeNeverRunsEncryptScript(t *testing.T) {
 			fixture.SetBarcode(t, "OTHER1L5")
 			fixture.SecurityEvents = nil
 			fixture.Scripts.Encrypt = writeExecutorTestScript(t, "must-not-encrypt", "#!/bin/sh\nexit 43\n")
-			exe.useTapes(fixture.Scripts, fixture)
+			exe.UseTapes(fixture.Scripts, fixture)
 			before := fixture.Writes
 
 			// A nonempty conflicting MAM identity stops before script execution, repositioning or writing.

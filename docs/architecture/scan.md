@@ -135,7 +135,7 @@ A Media Scan reads its device as soon as it holds it and releases it after apply
 [execution index](read-planning.md#software-read-ordering) as Restore, and logs its plan in the [read-order log](jobs.md#read-order-log). Submission pages only deliver
 the fixed ranks; they neither replan nor wait for per-page source acknowledgements. The inventory
 walk before it keeps sequential discovery, and absent providers retain the ordinary keyset stream.
-Cancellation and an ACP stop end submission through Submit; the existing Close/Wait path
+Cancellation and a transfer stop end submission through Submit; the existing Close/Wait path
 drains accepted work before Session finalization.
 
 The Location walker reads at most 256 directory entries per call and rejects traversal beyond 256 directory levels; its recursive implementation can therefore retain at most one open directory handle per allowed level. Manifest traversal, matching and publication use 256-row ordered pages. Public Scan result queries return at most 1,000 rows per request. These are structural bounds, not a fixed RSS guarantee: the per-Job SQLite manifest and its journal still scale with the number of observed entries, while callers must replace result windows rather than retain the whole manifest.
@@ -153,15 +153,15 @@ Failed or unobserved ranges never imply disappearance. Content changes preserve 
 
 | Signature policy | Content reads |
 | --- | --- |
-| KNOWN_ONLY | Reuse applicable observations or ACP's cache-only read; cache misses remain unsigned, with no hash fallback |
-| FILL_MISSING | Reuse first, then hash unknown or changed ordinary files through ACP |
+| KNOWN_ONLY | Reuse applicable observations or the transfer engine's cache-only read; cache misses remain unsigned, with no hash fallback |
+| FILL_MISSING | Reuse first, then hash unknown or changed ordinary files through the transfer engine |
 | FORCE_READ | Read every selected ordinary file; cached facts cannot substitute |
 
-The Job's frozen optional `write_signature_cache` selects whether a content read also refreshes ACP's signature cache; unset refreshes. False selects the non-refreshing form of the same policy, so FILL_MISSING Volume reads still reuse cache entries. Media without a signature cache, Tapes and Discs, are read completely and given no cache entry. Archive freezes the same choice in its `ArchiveJobSpec`, copies with or without refresh accordingly and passes it to its companion Scan; Restore always reads, hashes and refreshes, and freezes two optional choices in its `RestoreJobSpec`: `write_source_signature_cache` for the Media files it reads and `write_target_signature_cache` for restored files. Unset writes; each false turns off ACP's refresh on that device alone. The source side refreshes only on Media with a signature cache, Volumes, so a Restore never changes an LTFS Tape, whose Index the metadata write would rewrite, or a Disc.
+The Job's frozen optional `write_signature_cache` selects whether a content read also refreshes the signature cache; unset refreshes. False selects the non-refreshing form of the same policy, so FILL_MISSING Volume reads still reuse cache entries. Media without a signature cache, Tapes and Discs, are read completely and given no cache entry. Archive freezes the same choice in its `ArchiveJobSpec`, copies with or without refresh accordingly and passes it to its companion Scan; Restore always reads, hashes and refreshes, and freezes two optional choices in its `RestoreJobSpec`: `write_source_signature_cache` for the Media files it reads and `write_target_signature_cache` for restored files. Unset writes; each false turns off the engine's refresh on that device alone. The source side refreshes only on Media with a signature cache, Volumes, so a Restore never changes an LTFS Tape, whose Index the metadata write would rewrite, or a Disc.
 
 Valid cached SHA-256/size facts do not replace opaque YATM signatures. Matching prior content retains its existing signature. Reuse requires applicable metadata and binding/native evidence; metadata-preserving changes require FORCE_READ. Cache read failures never silently turn KNOWN_ONLY into hashing. A Scan records what its reads return under the supported single-operator content-stability model; it does not implement snapshot or drift-detection semantics.
 
-Indexing resolves and stores each selected native source path once; the content phase reads that stored path without re-resolving it or comparing before/after metadata. A Media content endpoint has no native path or filesystem signature cache: its transient reference binds the recorded Media path and storage facts when the page is submitted. Sequential Media still cannot supply native Preview inputs. The phase submits caller-owned items to ACP one `read_batch`-sized manifest page at a time and persists their results through the shared [result writer](jobs.md#result-writer). Original files and every Media kind persist per-file findings and continue under every result policy; a lost device, a tar member its Session cannot read past, or the [read failure limit](jobs.md#read-failures) stops the scope.
+Indexing resolves and stores each selected native source path once; the content phase reads that stored path without re-resolving it or comparing before/after metadata. A Media content endpoint has no native path or filesystem signature cache: its transient reference binds the recorded Media path and storage facts when the page is submitted. Sequential Media still cannot supply native Preview inputs. The phase submits caller-owned items to the transfer engine one `read_batch`-sized manifest page at a time and persists their results through the shared [result writer](jobs.md#result-writer). Original files and every Media kind persist per-file findings and continue under every result policy; a lost device, a tar member its Session cannot read past, or the [read failure limit](jobs.md#read-failures) stops the scope.
 
 | Result policy | Publication boundary |
 | --- | --- |
@@ -208,7 +208,7 @@ and goes on, and the files it did list are read as usual. An I/O error that stop
 included, is handled like a device error; a directory that cannot be listed for any other reason
 fails the read and leaves the Library as it was.
 
-The [read failure limit](jobs.md#read-failures) applies to a Scan as follows: a Media listing counts its entries in listing order in one run of its own, a file listed without an error resetting it, and a file whose content was read resets it even when the content does not match. Files ACP had accepted but not started receive the limit as their result and stay unchecked, original files included. A Media Scan keeps its incomplete result, and an original-file Scan stops later Locations.
+The [read failure limit](jobs.md#read-failures) applies to a Scan as follows: a Media listing counts its entries in listing order in one run of its own, a file listed without an error resetting it, and a file whose content was read resets it even when the content does not match. Files the transfer engine had accepted but not started receive the limit as their result and stay unchecked, original files included. A Media Scan keeps its incomplete result, and an original-file Scan stops later Locations.
 
 Because a vanished device would make every remaining file fail like damage, Session Finalize confirms
 the Media is still present before its result counts: a [Volume](media-io.md#volume), a Disc
@@ -246,13 +246,13 @@ per-file findings. Whole-Media unavailability is not per-file corruption. Librar
 reported directly.
 
 Content endpoints retain whether their Open was actually entered, independently of read ordering.
-An ACP stop cause propagated to an unopened endpoint is attempt unavailability, not that member's
+A transfer stop cause propagated to an unopened endpoint is attempt unavailability, not that member's
 missing/unreadable finding. Its check timestamp and pending content work remain unchanged.
 
 ## Preview
 
 Preview is an optional stage of the unified Scan pipeline, not a separate runner or Job kind. It accepts random-readable Location/Library selections and supported mounted Media from the Scan manifest under the same signature policy. Sequential Tape sources reject Preview rather than staging or implicitly restoring content. Report-only scans do not admit Files merely to generate derivatives.
 
-Generation is off by default. The shared Preview policy selects none, missing-only or regenerate-all. KNOWN_ONLY without a usable content identity skips and counts the entry, without hashing. FILL_MISSING and FORCE_READ acquire required facts through ACP. Generators may read source bytes but cannot upgrade the hash policy. Generator failures are per-item findings, not a rollback of valid observation publication. Asset addressing and validity belong to [Preview storage](preview.md).
+Generation is off by default. The shared Preview policy selects none, missing-only or regenerate-all. KNOWN_ONLY without a usable content identity skips and counts the entry, without hashing. FILL_MISSING and FORCE_READ acquire required facts through the transfer engine. Generators may read source bytes but cannot upgrade the hash policy. Generator failures are per-item findings, not a rollback of valid observation publication. Asset addressing and validity belong to [Preview storage](preview.md).
 
 Scan keeps at most 16 files in flight with a rolling bound over its manifest pages, so one slow file holds only its own slot while the manager's limits in [Preview storage](preview.md#resource-limits) decide how many decode. One attempt generates a content once and then serves every File holding those bytes from the same bundle, in every policy; missing-only asks the store first, so already published content costs no decoder call. A Job reports its Preview counts from the attempt that produced them, the way it reports its speed. Archive's companion Scan uses the same policy ([Archive](archive.md)).

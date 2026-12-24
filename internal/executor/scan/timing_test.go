@@ -37,7 +37,7 @@ func TestScanStageSnapshotUsesOnlyActiveScope(t *testing.T) {
 }
 
 func TestScanReadPreparationFailureReachesJobLog(t *testing.T) {
-	// ACP preparation failures still require a path-specific warning from the content phase.
+	// Transfer preparation failures still require a path-specific warning from the content phase.
 	r := newProgressRunner(t)
 	var logs bytes.Buffer
 	r.logger = logrus.New()

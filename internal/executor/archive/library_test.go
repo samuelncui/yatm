@@ -161,7 +161,7 @@ func TestLibraryArchivePublishesActualTransferredContent(t *testing.T) {
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return !exe.IsRunning(created.Job.Id) }, 15*time.Second, 10*time.Millisecond)
 
-	// Publication records the bytes ACP actually transferred for the selected File.
+	// Publication records the bytes the engine actually transferred for the selected File.
 	value, err := exe.GetJobRunner(ctx, created.Job.Id)
 	require.NoError(t, err)
 	var item Item
@@ -216,7 +216,7 @@ func TestArchiveCapacityRefusalStillRecordsRelocatedLocation(t *testing.T) {
 
 	value, err := exe.GetJobRunner(ctx, created.Job.Id)
 	require.NoError(t, err)
-	items, err := (&copySource{failures: new(executor.ReadFailures), runner: value.(*jobArchiveRunner), session: capacityBoundarySession{}, reservations: new(mediapkg.Reservations), pageSize: batchSize}).nextPage(ctx)
+	items, err := (&copySource{failures: new(mediapkg.ReadFailures), runner: value.(*jobArchiveRunner), session: capacityBoundarySession{}, reservations: new(mediapkg.Reservations), pageSize: batchSize}).nextPage(ctx)
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 }

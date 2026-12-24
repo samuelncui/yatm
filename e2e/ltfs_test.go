@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/apis"
 	devicepkg "github.com/samuelncui/yatm/internal/device"
@@ -27,6 +26,7 @@ import (
 	_ "github.com/samuelncui/yatm/internal/executor/archive"
 	_ "github.com/samuelncui/yatm/internal/executor/restore"
 	_ "github.com/samuelncui/yatm/internal/executor/scan"
+	"github.com/samuelncui/yatm/internal/fileio/signature"
 	"github.com/samuelncui/yatm/internal/library"
 	previewcore "github.com/samuelncui/yatm/internal/preview"
 	"github.com/samuelncui/yatm/internal/resource"
@@ -273,7 +273,7 @@ func TestLTFSArchiveRestore(t *testing.T) {
 	require.NotNil(t, originalTape)
 	require.NotNil(t, originalTape.Profile.GetTape().GetLtfs())
 
-	// Verify size-only placement survives ACP temporary names and puts only the PNG in the index partition.
+	// Verify size-only placement survives temporary names and puts only the PNG in the index partition.
 	positions, err := lib.ListMediaFilePositions(ctx, originalTape.ID, "", len(fixtures))
 	require.NoError(t, err)
 	positionsByTarget := make(map[string]*library.Position, len(positions))

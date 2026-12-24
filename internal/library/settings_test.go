@@ -178,7 +178,7 @@ func TestLibraryExportRetainsHiddenFilesWithoutReplacingSettings(t *testing.T) {
 	_, err := settings.Library.Save(ctx, &entity.LibrarySettings{IncludeFilesWithoutVersions: false})
 	require.NoError(t, err)
 	_, err = settings.Job.Save(ctx, &entity.JobSettings{Execution: &entity.JobExecutionSettings{ReadBatch: 4, ReadBufferMax: 16,
-		WriteBufferMax: 8, WriteBatchSize: 4, FlushIntervalMs: 500}})
+		WriteBufferMax: 8, WriteBatchSize: 4, FlushIntervalMs: 500, DiskTurnMib: 64, BufferMemoryMib: 512}})
 	require.NoError(t, err)
 	var backup bytes.Buffer
 	require.NoError(t, lib.Export(ctx, &backup, []entity.LibraryEntityType{entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_FILE}))
@@ -186,7 +186,7 @@ func TestLibraryExportRetainsHiddenFilesWithoutReplacingSettings(t *testing.T) {
 	_, err = importedSettings.General.Save(ctx, &entity.GeneralSettings{ConfirmRemove: false})
 	require.NoError(t, err)
 	targetJob := &entity.JobSettings{Execution: &entity.JobExecutionSettings{ReadBatch: 2, ReadBufferMax: 8,
-		WriteBufferMax: 4, WriteBatchSize: 2, FlushIntervalMs: 250}}
+		WriteBufferMax: 4, WriteBatchSize: 2, FlushIntervalMs: 250, DiskTurnMib: 1, BufferMemoryMib: 32}}
 	_, err = importedSettings.Job.Save(ctx, targetJob)
 	require.NoError(t, err)
 	require.NoError(t, imported.Import(ctx, bytes.NewReader(backup.Bytes()), false))

@@ -6,14 +6,14 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/fileio/signature"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/stretchr/testify/require"
 )
 
 func TestCaptureOriginalKeepsOpaqueSignatureWithoutReadingContent(t *testing.T) {
-	// Imported opaque content can have no SHA-256, and a fresh file has no ACP cache.
+	// Imported opaque content can have no SHA-256, and a fresh file has no signature cache.
 	ctx := context.Background()
 	exe := setupTestExecutor(t)
 	require.NoError(t, exe.lib.AutoMigrate())

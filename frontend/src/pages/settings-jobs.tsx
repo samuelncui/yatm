@@ -9,6 +9,10 @@ import { JobExecutionSettings, JobSettings, SettingsGroup } from "@/entity";
 const validateExecution = (execution: JobExecutionSettings): string =>
   execution.writeBatchSize > execution.writeBufferMax ? t`Results per update must not exceed queued results.` : "";
 
+// Mirrors the service's rule that the buffer memory holds at least four turns.
+const validateMemory = (execution: JobExecutionSettings): string =>
+  execution.bufferMemoryMib < 4 * execution.diskTurnMib ? t`Buffer memory must hold at least four disk turns.` : "";
+
 /** The Executor's pipeline limits: what an attempt batches, buffers and flushes while it runs. */
 export const JobSettingsBrowser = () => {
   const editor = useSettingsEditor(SettingsGroup.JOB, JobSettings);
@@ -17,10 +21,11 @@ export const JobSettingsBrowser = () => {
   const changeExecution = (changes: Partial<JobExecutionSettings>) =>
     setDraft((value) => (value?.execution ? { ...value, execution: { ...value.execution, ...changes } } : value));
   const validation = execution ? validateExecution(execution) : "";
+  const memoryValidation = execution ? validateMemory(execution) : "";
   const save = async () => {
     if (!execution || saving || loading) return;
-    if (validation) {
-      reject(validation);
+    if (validation || memoryValidation) {
+      reject(validation || memoryValidation);
       return;
     }
     await saveDraft();
@@ -98,6 +103,36 @@ export const JobSettingsBrowser = () => {
                   value={execution.flushIntervalMs}
                   min={100}
                   onChange={(flushIntervalMs) => changeExecution({ flushIntervalMs })}
+                />
+              </Grid>
+            </Grid>
+          </SettingsSection>
+        )}
+        {execution && (
+          <SettingsSection title={t`File reads and writes`}>
+            <Grid container spacing={2}>
+              <Grid size={{ xs: 12, sm: 6, lg: 4 }}>
+                <SettingsNumberField
+                  label={t`Disk turn (MiB)`}
+                  helperText={t`What one file reads or writes on a disk before another file's turn.`}
+                  disabled={loading || saving}
+                  value={execution.diskTurnMib}
+                  max={1024}
+                  onChange={(diskTurnMib) => changeExecution({ diskTurnMib })}
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 6, lg: 4 }}>
+                <SettingsNumberField
+                  label={t`Buffer memory (MiB)`}
+                  helperText={
+                    memoryValidation || t`Memory for file content per running operation. More of it keeps a Tape moving through longer pauses of a disk.`
+                  }
+                  error={!!memoryValidation}
+                  disabled={loading || saving}
+                  value={execution.bufferMemoryMib}
+                  min={32}
+                  max={65536}
+                  onChange={(bufferMemoryMib) => changeExecution({ bufferMemoryMib })}
                 />
               </Grid>
             </Grid>

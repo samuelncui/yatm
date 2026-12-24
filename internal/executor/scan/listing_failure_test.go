@@ -244,8 +244,8 @@ func TestMediaScanSkipsADirectoryTheListingCannotRead(t *testing.T) {
 func TestMediaScanListingStopsAfterTheReadFailureLimit(t *testing.T) {
 	// Directory failures count in listing order, and a listed file resets the run.
 	l := newListingRun(t, "a.txt", "b.txt", "c.txt")
-	require.NoError(t, l.run(append(append(append(append(eventDirectories(executor.ReadFailureLimit-1), eventFiles("a.txt")...),
-		eventDirectories(executor.ReadFailureLimit-1)...), eventFiles("b.txt")...), eventFiles("c.txt")...)))
+	require.NoError(t, l.run(append(append(append(append(eventDirectories(mediapkg.ReadFailureLimit-1), eventFiles("a.txt")...),
+		eventDirectories(mediapkg.ReadFailureLimit-1)...), eventFiles("b.txt")...), eventFiles("c.txt")...)))
 	rows := l.rows()
 	requireRead(t, rows["a.txt"])
 	requireRead(t, rows["b.txt"])
@@ -253,9 +253,9 @@ func TestMediaScanListingStopsAfterTheReadFailureLimit(t *testing.T) {
 
 	// The failure that makes the run reach the limit stops the listing: the files after it are not
 	// listed, the content read does not run, and the recorded copies it did not report stay unread.
-	l.runStopped(append(append(eventFiles("a.txt"), eventDirectories(executor.ReadFailureLimit)...), eventFiles("b.txt", "c.txt")...))
+	l.runStopped(append(append(eventFiles("a.txt"), eventDirectories(mediapkg.ReadFailureLimit)...), eventFiles("b.txt", "c.txt")...))
 	rows = l.rows()
-	require.Len(t, rows, 3+executor.ReadFailureLimit, "every skipped directory is an entry of the result, the one that stopped the listing included")
+	require.Len(t, rows, 3+mediapkg.ReadFailureLimit, "every skipped directory is an entry of the result, the one that stopped the listing included")
 	for _, name := range []string{"b.txt", "c.txt"} {
 		require.True(t, unreadResult(rows[name].MatchedChange, rows[name].MatchedFinding), name)
 	}
@@ -265,8 +265,8 @@ func TestMediaScanListingStopsAfterTheReadFailureLimit(t *testing.T) {
 func TestMediaScanListingCountsSignatureEntryFailures(t *testing.T) {
 	// A signature entry that fails with an I/O error while the listing reads it is that file's own
 	// failure and counts in the same run as the directory failures.
-	names := make([]string, 0, executor.ReadFailureLimit+1)
-	for i := 0; i <= executor.ReadFailureLimit; i++ {
+	names := make([]string, 0, mediapkg.ReadFailureLimit+1)
+	for i := 0; i <= mediapkg.ReadFailureLimit; i++ {
 		names = append(names, fmt.Sprintf("f%02d.txt", i))
 	}
 	l := newListingRun(t, names...)
@@ -293,16 +293,16 @@ func TestMediaScanListingCountsSignatureEntryFailures(t *testing.T) {
 
 	// Fewer failures than the limit keep the listing going, and the other files are read.
 	events = nil
-	for _, name := range names[:executor.ReadFailureLimit-1] {
+	for _, name := range names[:mediapkg.ReadFailureLimit-1] {
 		events = append(events, signatureFailure(name))
 	}
-	events = append(events, eventFiles(names[executor.ReadFailureLimit-1:]...)...)
+	events = append(events, eventFiles(names[mediapkg.ReadFailureLimit-1:]...)...)
 	require.NoError(t, l.run(events))
 	rows = l.rows()
-	for _, name := range names[:executor.ReadFailureLimit-1] {
+	for _, name := range names[:mediapkg.ReadFailureLimit-1] {
 		require.Equal(t, entity.ScanFinding_SCAN_FINDING_UNREADABLE, rows[name].MatchedFinding, name)
 	}
-	for _, name := range names[executor.ReadFailureLimit-1:] {
+	for _, name := range names[mediapkg.ReadFailureLimit-1:] {
 		requireRead(t, rows[name])
 	}
 }
@@ -310,8 +310,8 @@ func TestMediaScanListingCountsSignatureEntryFailures(t *testing.T) {
 func TestMediaScanListingCountsFileStartFailures(t *testing.T) {
 	// A file whose own facts the listing could not read, as an LTFS start, fails alone and counts
 	// toward the limit like any other file failure.
-	names := make([]string, 0, executor.ReadFailureLimit+1)
-	for i := 0; i <= executor.ReadFailureLimit; i++ {
+	names := make([]string, 0, mediapkg.ReadFailureLimit+1)
+	for i := 0; i <= mediapkg.ReadFailureLimit; i++ {
 		names = append(names, fmt.Sprintf("f%02d.txt", i))
 	}
 	l := newListingRun(t, names...)
@@ -330,16 +330,16 @@ func TestMediaScanListingCountsFileStartFailures(t *testing.T) {
 
 	// A run of them reaches the limit, and the file after it is not listed.
 	events = nil
-	for _, name := range names[:executor.ReadFailureLimit] {
+	for _, name := range names[:mediapkg.ReadFailureLimit] {
 		events = append(events, startFailure(name))
 	}
-	events = append(events, eventFiles(names[executor.ReadFailureLimit])...)
+	events = append(events, eventFiles(names[mediapkg.ReadFailureLimit])...)
 	l.runStopped(events)
 	rows = l.rows()
-	for _, name := range names[:executor.ReadFailureLimit] {
+	for _, name := range names[:mediapkg.ReadFailureLimit] {
 		require.Equal(t, entity.ScanFinding_SCAN_FINDING_UNREADABLE, rows[name].MatchedFinding, name)
 	}
-	last := rows[names[executor.ReadFailureLimit]]
+	last := rows[names[mediapkg.ReadFailureLimit]]
 	require.True(t, unreadResult(last.MatchedChange, last.MatchedFinding))
 }
 
@@ -394,8 +394,8 @@ func TestMediaScanListingStopsWhenADirectoryIsUnavailable(t *testing.T) {
 
 func TestMediaScanListingCountsSourceFailures(t *testing.T) {
 	// A file whose source cannot be resolved fails alone and counts toward the limit like any file.
-	names := make([]string, 0, executor.ReadFailureLimit+1)
-	for i := 0; i <= executor.ReadFailureLimit; i++ {
+	names := make([]string, 0, mediapkg.ReadFailureLimit+1)
+	for i := 0; i <= mediapkg.ReadFailureLimit; i++ {
 		names = append(names, fmt.Sprintf("f%02d.txt", i))
 	}
 	l := newListingRun(t, names...)
@@ -405,27 +405,27 @@ func TestMediaScanListingCountsSourceFailures(t *testing.T) {
 
 	// A run of them reaches the limit, and the file after it is not listed.
 	var events []listingEvent
-	for _, name := range names[:executor.ReadFailureLimit] {
+	for _, name := range names[:mediapkg.ReadFailureLimit] {
 		events = append(events, sourceFailure(name))
 	}
-	events = append(events, eventFiles(names[executor.ReadFailureLimit])...)
+	events = append(events, eventFiles(names[mediapkg.ReadFailureLimit])...)
 	l.runStopped(events)
 	rows := l.rows()
-	for _, name := range names[:executor.ReadFailureLimit] {
+	for _, name := range names[:mediapkg.ReadFailureLimit] {
 		require.Equal(t, entity.ScanFinding_SCAN_FINDING_UNREADABLE, rows[name].MatchedFinding, name)
 	}
-	last := rows[names[executor.ReadFailureLimit]]
+	last := rows[names[mediapkg.ReadFailureLimit]]
 	require.True(t, unreadResult(last.MatchedChange, last.MatchedFinding))
 
 	// A listed file between them separates the runs.
 	events = nil
-	for _, name := range names[:executor.ReadFailureLimit-1] {
+	for _, name := range names[:mediapkg.ReadFailureLimit-1] {
 		events = append(events, sourceFailure(name))
 	}
-	events = append(events, eventFiles(names[executor.ReadFailureLimit-1])...)
-	events = append(events, sourceFailure(names[executor.ReadFailureLimit]))
+	events = append(events, eventFiles(names[mediapkg.ReadFailureLimit-1])...)
+	events = append(events, sourceFailure(names[mediapkg.ReadFailureLimit]))
 	require.NoError(t, l.run(events))
-	requireRead(t, l.rows()[names[executor.ReadFailureLimit-1]])
+	requireRead(t, l.rows()[names[mediapkg.ReadFailureLimit-1]])
 }
 
 func TestMediaScanSkippedDirectoryMakesTheResultIncomplete(t *testing.T) {
@@ -478,7 +478,7 @@ func TestMediaScanStoppedListingIsIncompleteWithoutARecord(t *testing.T) {
 	sourceFailure := func(path string) listingEvent {
 		return listingEvent{path: path, sourceErr: &os.PathError{Op: "lstat", Path: path, Err: syscall.EIO}}
 	}
-	names := make([]string, executor.ReadFailureLimit-1)
+	names := make([]string, mediapkg.ReadFailureLimit-1)
 	for i := range names {
 		names[i] = fmt.Sprintf("f%02d.txt", i)
 	}
@@ -524,7 +524,7 @@ func TestMediaScanStoppedListingIsIncompleteWithoutARecord(t *testing.T) {
 func TestMediaScanStopWithoutASkippedEntryIsCarriedByTheRoot(t *testing.T) {
 	// A stop at a file that has its own row, or a failure of the Backend's walker, leaves no skipped
 	// row; the listing root carries it, so a medium without a record is incomplete too.
-	names := make([]string, executor.ReadFailureLimit)
+	names := make([]string, mediapkg.ReadFailureLimit)
 	for i := range names {
 		names[i] = fmt.Sprintf("f%02d.txt", i)
 	}

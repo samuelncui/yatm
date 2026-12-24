@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/executor"
 )
 
 // outputTaken reports whether another selected version or a Library original owns the output path.
@@ -71,7 +70,7 @@ func (a *jobRestoreRunner) chooseOutput(
 	return path.Join(directory, name), nil
 }
 
-// claimOutput creates the item's output exclusively before ACP replaces it with transferred bytes.
+// claimOutput creates the item's output exclusively before the engine replaces it with transferred bytes.
 // The filesystem reports any existing entry, including a case- or normalization-equivalent name,
 // as EEXIST; the next conflict name is then tried. A path this Job already claimed is kept.
 func (a *jobRestoreRunner) claimOutput(ctx context.Context, copy *copyCandidate) error {
@@ -173,7 +172,7 @@ func (a *jobRestoreRunner) outputMatches(ctx context.Context, relative string, s
 	}
 
 	// Actual-byte verification can fail per file; cancellation still stops the whole attempt.
-	facts, err := executor.VerifyObservedContent(ctx, filename)
+	facts, err := a.exe.VerifyObservedContent(ctx, filename)
 	if err != nil {
 		if stopped := ctx.Err(); stopped != nil {
 			return false, true, stopped

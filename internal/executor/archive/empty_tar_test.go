@@ -95,7 +95,7 @@ func TestEmptyTarFormatRegistersNoMedia(t *testing.T) {
 			require.NoError(t, err)
 			target := &entity.ArchiveMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Compression: offCompression(), Device: "/dev/nst0", Identity: descriptor.Identity, Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT, Profile: entity.NewTapeProfile(&entity.TarFormat{}, "")}
 
-			// Admit the ordinary Archive lifecycle; real ACP, Session finalization and Library publish together.
+			// Admit the ordinary Archive lifecycle; a real engine, Session finalization and Library publish together.
 			outcome := make(chan error, 1)
 			require.NoError(t, exe.StartJob(ctx, job.ID, entity.JobKind_JOB_KIND_ARCHIVE, func(attempt context.Context, _ executor.Runner) error {
 				if err := runner.state.Transition(executor.MediaOperationPreparingMedia); err != nil {

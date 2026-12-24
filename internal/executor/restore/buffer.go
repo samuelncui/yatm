@@ -6,18 +6,18 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/transfer"
 )
 
-// copyResult is one finished ACP item waiting for the writer.
+// copyResult is one finished transfer item waiting for the writer.
 type copyResult struct {
 	job    *copyJob
-	result acp.Result
+	result transfer.Result
 }
 
-// copyBuffer is the result path of one Media attempt. It is the ACP results callback: ACP delivers
+// copyBuffer is the result path of one Media attempt. It is the engine's results callback: the engine delivers
 // a batch of results from one goroutine, the buffer hands that batch to the writer without doing
 // any I/O of its own, and the shared writer completes and stages it outside the feed. A failed persistence
 // is the writer's terminal error, which stops the run exactly like a caller cancellation: the
@@ -26,7 +26,7 @@ type copyBuffer struct {
 	runner *jobRestoreRunner
 	writer *executor.ResultWriter[copyResult]
 	// failures stops the attempt once copies fail with I/O read errors too many times in a row.
-	failures executor.ReadFailures
+	failures media.ReadFailures
 	lock     sync.Mutex
 	failure  error
 }
@@ -50,7 +50,7 @@ func newCopyBuffer(
 // own, so failures are classified as they arrive and successes stay in the batch they arrived in.
 // A failure showing that a device is gone stops the attempt once its item is recorded: the
 // remaining copies stay pending instead of each failing against the lost device.
-func (b *copyBuffer) onResults(results []acp.Result) error {
+func (b *copyBuffer) onResults(results []transfer.Result) error {
 	// Unopened endpoints cannot provide observations about their frozen candidates.
 	batch := make([]copyResult, 0, len(results))
 	var stop error
@@ -65,7 +65,7 @@ func (b *copyBuffer) onResults(results []acp.Result) error {
 		} else if lost := deviceLoss(result); lost != nil && stop == nil {
 			stop = fmt.Errorf("restore stopped, a device is unavailable, %w", lost)
 		}
-		readErr, _ := executor.SplitCopyFailure(result)
+		readErr, _ := media.SplitCopyFailure(result)
 		if err := b.failures.Observe(result.Job, readErr); err != nil && stop == nil {
 			stop = err
 		}
@@ -80,7 +80,7 @@ func (b *copyBuffer) onResults(results []acp.Result) error {
 }
 
 // deviceLoss returns the item or target error of one result that describes a lost device.
-func deviceLoss(result acp.Result) error {
+func deviceLoss(result transfer.Result) error {
 	if media.IsReadUnavailable(result.Err) {
 		return result.Err
 	}

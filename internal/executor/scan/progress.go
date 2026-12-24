@@ -46,7 +46,7 @@ func (r *runner) progressSnapshot(ctx context.Context) (*entity.Progress, error)
 	if manifest != nil {
 		result.TotalFileCount, result.TotalBytes = manifest.Files, manifest.Bytes
 	}
-	// Throughput is meaningful only where ACP is transferring, so every other phase reports none of
+	// Throughput is meaningful only where the engine is transferring, so every other phase reports none of
 	// it even though the same Progress object keeps the attempt's history.
 	if phase == entity.JobPhase_JOB_PHASE_PROCESSING_CONTENT {
 		result.SpeedBytesPerSecond, result.AverageSpeedBytesPerSecond = live.SpeedBytesPerSecond, live.AverageSpeedBytesPerSecond
@@ -371,7 +371,7 @@ func (r *runner) publishContentStage(stream *contentStream) {
 	r.lock.Unlock()
 }
 
-// sampleContentStage advances the content stage window for the work the last ACP event reported. It
+// sampleContentStage advances the content stage window for the work the last engine event reported. It
 // runs on the path that already advances the work counters, so a hidden Job card cannot freeze the
 // estimate and clients polling at different cadences cannot change its quality. The sampled amount
 // is the settled plus in-flight amount a request displays, so the two never disagree.

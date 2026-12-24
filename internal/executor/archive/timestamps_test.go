@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 )
 
@@ -19,7 +19,7 @@ func TestArchiveRejectsUnrepresentableCopyTimestamps(t *testing.T) {
 	for _, year := range []int{1600, 2400} {
 		for _, field := range []string{"mtime", "written"} {
 			t.Run(fmt.Sprintf("%d/%s", year, field), func(t *testing.T) {
-				result := acp.Result{Size: 7, Mode: 0644, ModTime: valid, WriteTime: valid, SHA256: make([]byte, 32), Targets: []acp.TargetResult{{Path: "target"}}}
+				result := transfer.Result{Size: 7, Mode: 0644, ModTime: valid, WriteTime: valid, SHA256: make([]byte, 32), Targets: []transfer.TargetResult{{Path: "target"}}}
 				invalid := time.Date(year, 1, 1, 0, 0, 0, 123, time.UTC)
 				if field == "mtime" {
 					result.ModTime = invalid
@@ -32,7 +32,7 @@ func TestArchiveRejectsUnrepresentableCopyTimestamps(t *testing.T) {
 			})
 		}
 	}
-	outcome, err := runner.acceptCopyResult(item, acp.Result{Size: 7, Mode: 0644, ModTime: valid, WriteTime: valid.Add(time.Nanosecond), SHA256: make([]byte, 32), Targets: []acp.TargetResult{{Path: "target"}}})
+	outcome, err := runner.acceptCopyResult(item, transfer.Result{Size: 7, Mode: 0644, ModTime: valid, WriteTime: valid.Add(time.Nanosecond), SHA256: make([]byte, 32), Targets: []transfer.TargetResult{{Path: "target"}}})
 	require.NoError(t, err)
 	require.Equal(t, valid.UnixNano(), outcome.copyResult.ModTimeNs)
 	require.Equal(t, valid.UnixNano()+1, outcome.copyResult.WriteTimeNs)

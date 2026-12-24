@@ -185,7 +185,7 @@ func (p *MediaOperationProgress) ReportLocked(phase entity.JobPhase, stageKey st
 	return progress.StageReport(progress.CopyStageInput(phase, stageKey))
 }
 
-// Sample records one copy work sample for the phase this attempt is in. The ACP work path calls it
+// Sample records one copy work sample for the phase this attempt is in. The engine work path calls it
 // next to the counter update, so a progress request only reads the recorded window and a hidden Job
 // card can no longer freeze the estimate or change it with its polling cadence.
 func (p *MediaOperationProgress) Sample(phase entity.JobPhase, stageKey string) {

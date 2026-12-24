@@ -14,11 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -55,14 +54,14 @@ func setupVolumeRestore(t *testing.T, name string, files map[string][]byte) (*jo
 	return runner, readVolumeTarget(exe, identity), candidates
 }
 
-// completeCandidate reports one ACP result through the attempt's results callback, drains the
+// completeCandidate reports one transfer result through the attempt's results callback, drains the
 // writer, and returns the attempt's terminal error.
-func completeCandidate(t *testing.T, runner *jobRestoreRunner, copy *copyCandidate, result acp.Result) error {
+func completeCandidate(t *testing.T, runner *jobRestoreRunner, copy *copyCandidate, result transfer.Result) error {
 	t.Helper()
 	buffer := startTestBuffer(t, runner)
 	item := nativeJob("/media/"+copy.MediaPath, runner.restoreTarget(copy.TargetPath), copy)
 	result.Job = item
-	if err := buffer.onResults([]acp.Result{result}); err != nil {
+	if err := buffer.onResults([]transfer.Result{result}); err != nil {
 		return err
 	}
 	return buffer.Close()
@@ -78,16 +77,16 @@ func startTestBuffer(t *testing.T, runner *jobRestoreRunner) *copyBuffer {
 	return buffer
 }
 
-// TestRestoreTargetFailureIsPerItemOutcome maps ACP's per-target outcome onto the Job: one
-// failed target is no longer an item ACP could not process, so the candidate keeps its
+// TestRestoreTargetFailureIsPerItemOutcome maps the engine's per-target outcome onto the Job: one
+// failed target is no longer an item the engine could not process, so the candidate keeps its
 // PENDING status, records the read outcome, and reports the target error with its identity.
 func TestRestoreTargetFailureIsPerItemOutcome(t *testing.T) {
 	runner, _, copies := setupVolumeRestore(t, "partial", map[string][]byte{"file.txt": []byte("saved")})
 	copy := copies[0]
 
-	err := completeCandidate(t, runner, copy, acp.Result{Size: copy.Size, SHA256: signatureHash(copy.Signature),
-		Targets: []acp.TargetResult{{Path: runner.restoreTarget(copy.TargetPath), Err: acp.ErrTargetNoSpace}}})
-	require.ErrorIs(t, err, acp.ErrTargetNoSpace)
+	err := completeCandidate(t, runner, copy, transfer.Result{Size: copy.Size, SHA256: signatureHash(copy.Signature),
+		Targets: []transfer.TargetResult{{Path: runner.restoreTarget(copy.TargetPath), Err: transfer.ErrTargetNoSpace}}})
+	require.ErrorIs(t, err, transfer.ErrTargetNoSpace)
 	require.ErrorContains(t, err, "restore target failed")
 
 	var stored Copy
@@ -103,21 +102,21 @@ func TestRestoreItemFailureDoesNotStopLaterResultBatches(t *testing.T) {
 		"first.txt": []byte("first"), "second.txt": []byte("second"),
 	})
 	buffer := startTestBuffer(t, runner)
-	result := func(copy *copyCandidate, err error) acp.Result {
-		return acp.Result{Job: nativeJob("/media/"+copy.MediaPath, runner.restoreTarget(copy.TargetPath), copy),
+	result := func(copy *copyCandidate, err error) transfer.Result {
+		return transfer.Result{Job: nativeJob("/media/"+copy.MediaPath, runner.restoreTarget(copy.TargetPath), copy),
 			Size: copy.Size, SHA256: signatureHash(copy.Signature),
-			Targets: []acp.TargetResult{{Path: runner.restoreTarget(copy.TargetPath), Err: err}}}
+			Targets: []transfer.TargetResult{{Path: runner.restoreTarget(copy.TargetPath), Err: err}}}
 	}
 
 	// Wait for the first failure to settle before delivering a later independent completion.
-	require.NoError(t, buffer.onResults([]acp.Result{result(copies[0], acp.ErrTargetNoSpace)}))
+	require.NoError(t, buffer.onResults([]transfer.Result{result(copies[0], transfer.ErrTargetNoSpace)}))
 	require.Eventually(t, func() bool {
 		var output File
 		return runner.db.First(&output, copies[0].ItemID).Error == nil && output.ResultDetail.GetMessage() != ""
 	}, 5*time.Second, time.Millisecond)
 	writeOutput(t, runner, copies[1], []byte("second"))
-	require.NoError(t, buffer.onResults([]acp.Result{result(copies[1], nil)}))
-	require.ErrorIs(t, buffer.Close(), acp.ErrTargetNoSpace)
+	require.NoError(t, buffer.onResults([]transfer.Result{result(copies[1], nil)}))
+	require.ErrorIs(t, buffer.Close(), transfer.ErrTargetNoSpace)
 	var output File
 	require.NoError(t, runner.db.First(&output, copies[1].ItemID).Error)
 	require.True(t, output.staged(), "a settled item failure must not reject later accepted results")
@@ -131,8 +130,8 @@ func TestRestoreStopsWhenADeviceIsLost(t *testing.T) {
 	buffer := startTestBuffer(t, runner)
 	lost := &fs.PathError{Op: "read", Path: "first.txt", Err: syscall.ENODEV}
 	copy := copies[0]
-	err := buffer.onResults([]acp.Result{{Job: nativeJob("/media/"+copy.MediaPath, runner.restoreTarget(copy.TargetPath), copy),
-		Targets: []acp.TargetResult{{Path: runner.restoreTarget(copy.TargetPath), Err: lost}}}})
+	err := buffer.onResults([]transfer.Result{{Job: nativeJob("/media/"+copy.MediaPath, runner.restoreTarget(copy.TargetPath), copy),
+		Targets: []transfer.TargetResult{{Path: runner.restoreTarget(copy.TargetPath), Err: lost}}}})
 	require.ErrorIs(t, err, syscall.ENODEV)
 	require.ErrorIs(t, buffer.Close(), syscall.ENODEV)
 	for _, copy := range copies {
@@ -143,34 +142,34 @@ func TestRestoreStopsWhenADeviceIsLost(t *testing.T) {
 
 	// An ordinary file failure is the file's own and does not stop the attempt.
 	buffer = startTestBuffer(t, runner)
-	require.NoError(t, buffer.onResults([]acp.Result{{Job: nativeJob("/media/"+copy.MediaPath, runner.restoreTarget(copy.TargetPath), copy),
-		Targets: []acp.TargetResult{{Path: runner.restoreTarget(copy.TargetPath), Err: &fs.PathError{Op: "read", Path: "first.txt", Err: syscall.EIO}}}}}))
+	require.NoError(t, buffer.onResults([]transfer.Result{{Job: nativeJob("/media/"+copy.MediaPath, runner.restoreTarget(copy.TargetPath), copy),
+		Targets: []transfer.TargetResult{{Path: runner.restoreTarget(copy.TargetPath), Err: &fs.PathError{Op: "read", Path: "first.txt", Err: syscall.EIO}}}}}))
 }
 
 func TestRestoreStopsAfterConsecutiveSourceIOFailures(t *testing.T) {
 	// Source I/O failures count in read order; the copy that reaches the limit stops the attempt,
 	// while destination failures neither count nor stop.
 	files := map[string][]byte{}
-	for i := range executor.ReadFailureLimit {
+	for i := range mediapkg.ReadFailureLimit {
 		files[fmt.Sprintf("file-%02d.txt", i)] = []byte(fmt.Sprintf("content %02d", i))
 	}
 	runner, _, copies := setupVolumeRestore(t, "consecutive", files)
 	buffer := startTestBuffer(t, runner)
-	sourceEIO := fmt.Errorf("%w, %w", acp.ErrSourceRead, syscall.EIO)
-	result := func(copy *copyCandidate, err error) acp.Result {
+	sourceEIO := fmt.Errorf("%w, %w", transfer.ErrSourceRead, syscall.EIO)
+	result := func(copy *copyCandidate, err error) transfer.Result {
 		job := nativeJob("/media/"+copy.MediaPath, runner.restoreTarget(copy.TargetPath), copy)
-		buffer.failures.Issue([]acp.Item{job})
-		return acp.Result{Job: job, Targets: []acp.TargetResult{{Path: runner.restoreTarget(copy.TargetPath), Err: err}}}
+		buffer.failures.Issue([]transfer.Item{job})
+		return transfer.Result{Job: job, Targets: []transfer.TargetResult{{Path: runner.restoreTarget(copy.TargetPath), Err: err}}}
 	}
-	require.NoError(t, buffer.onResults([]acp.Result{result(copies[0], &fs.PathError{Op: "write", Path: "out", Err: syscall.EIO})}),
+	require.NoError(t, buffer.onResults([]transfer.Result{result(copies[0], &fs.PathError{Op: "write", Path: "out", Err: syscall.EIO})}),
 		"a destination failure is not a read failure")
 	for i, copy := range copies {
-		err := buffer.onResults([]acp.Result{result(copy, sourceEIO)})
+		err := buffer.onResults([]transfer.Result{result(copy, sourceEIO)})
 		if i < len(copies)-1 {
 			require.NoError(t, err, i)
 			continue
 		}
-		require.ErrorIs(t, err, executor.ErrReadFailureLimit)
+		require.ErrorIs(t, err, mediapkg.ErrReadFailureLimit)
 	}
 }
 
@@ -187,7 +186,7 @@ func TestRestoreReusedReadyOutputRetainsDamage(t *testing.T) {
 	require.NoError(t, runner.stageOutput(ctx, copy, signature, int64(len(content)), true))
 
 	// A later explicit Media attempt verifies and reuses these bytes without promoting them.
-	source := &copyItems{failures: new(executor.ReadFailures), runner: runner, mediaID: copy.MediaID, session: &testReadSession{root: "/media"}, batch: 1}
+	source := &copyItems{failures: new(mediapkg.ReadFailures), runner: runner, mediaID: copy.MediaID, session: &testReadSession{root: "/media"}, batch: 1}
 	item, err := source.resolve(ctx, copy)
 	require.NoError(t, err)
 	require.Nil(t, item)
@@ -198,7 +197,7 @@ func TestRestoreReusedReadyOutputRetainsDamage(t *testing.T) {
 	require.Equal(t, signature, output.ResultDetail.GetActualSignature())
 }
 
-// writeOutput stands in for the bytes ACP writes before it reports a completed target.
+// writeOutput stands in for the bytes the engine writes before it reports a completed target.
 func writeOutput(t *testing.T, runner *jobRestoreRunner, copy *copyCandidate, content []byte) {
 	t.Helper()
 	target := runner.restoreTarget(copy.TargetPath)
@@ -215,8 +214,8 @@ func TestRestoreRetryTrustsUnchangedStagedOutput(t *testing.T) {
 	runner, _, copies := setupVolumeRestore(t, "staged-reuse", map[string][]byte{"file.txt": []byte("saved")})
 	copy := copies[0]
 	writeOutput(t, runner, copy, []byte("saved"))
-	require.NoError(t, completeCandidate(t, runner, copy, acp.Result{Size: copy.Size, SHA256: signatureHash(copy.Signature),
-		Targets: []acp.TargetResult{{Path: runner.restoreTarget(copy.TargetPath)}}}))
+	require.NoError(t, completeCandidate(t, runner, copy, transfer.Result{Size: copy.Size, SHA256: signatureHash(copy.Signature),
+		Targets: []transfer.TargetResult{{Path: runner.restoreTarget(copy.TargetPath)}}}))
 
 	// Staging applied the selected version's metadata to the complete bytes.
 	target := runner.restoreTarget(copy.TargetPath)
@@ -229,7 +228,7 @@ func TestRestoreRetryTrustsUnchangedStagedOutput(t *testing.T) {
 	require.NoError(t, os.WriteFile(target, []byte("other"), 0o600))
 	modified := time.Unix(0, copy.MtimeNS)
 	require.NoError(t, os.Chtimes(target, modified, modified))
-	source := &copyItems{failures: new(executor.ReadFailures), runner: runner, mediaID: copy.MediaID, session: &testReadSession{root: "/media"}, batch: 1}
+	source := &copyItems{failures: new(mediapkg.ReadFailures), runner: runner, mediaID: copy.MediaID, session: &testReadSession{root: "/media"}, batch: 1}
 	reused, err := source.reuseOutput(ctx, copy)
 	require.NoError(t, err)
 	require.True(t, reused)
@@ -261,8 +260,8 @@ func TestRestoreEveryTargetFailedIsStillACompletion(t *testing.T) {
 	runner, _, copies := setupVolumeRestore(t, "nowhere", map[string][]byte{"file.txt": []byte("saved")})
 	copy := copies[0]
 
-	err := completeCandidate(t, runner, copy, acp.Result{Size: copy.Size, SHA256: signatureHash(copy.Signature),
-		Targets: []acp.TargetResult{{Path: runner.restoreTarget(copy.TargetPath), Err: errors.New("destination is read-only")}}})
+	err := completeCandidate(t, runner, copy, transfer.Result{Size: copy.Size, SHA256: signatureHash(copy.Signature),
+		Targets: []transfer.TargetResult{{Path: runner.restoreTarget(copy.TargetPath), Err: errors.New("destination is read-only")}}})
 	require.ErrorContains(t, err, "destination is read-only")
 
 	// A target error is never a damage finding: the source read is unverified, not unhealthy.
@@ -287,8 +286,8 @@ func TestRestoreResultsArePersistedByTheSharedWriter(t *testing.T) {
 	})
 
 	writeOutput(t, runner, copy, []byte("saved"))
-	err := completeCandidate(t, runner, copy, acp.Result{Size: copy.Size, SHA256: signatureHash(copy.Signature),
-		Targets: []acp.TargetResult{{Path: runner.restoreTarget(copy.TargetPath)}}})
+	err := completeCandidate(t, runner, copy, transfer.Result{Size: copy.Size, SHA256: signatureHash(copy.Signature),
+		Targets: []transfer.TargetResult{{Path: runner.restoreTarget(copy.TargetPath)}}})
 	require.NoError(t, err)
 	require.NotZero(t, statements.Load(), "the drain persists its own results")
 
@@ -307,11 +306,11 @@ func TestRestoreWriterFailureStopsTheAttempt(t *testing.T) {
 	// A target-level failure is an item outcome, not a staged result.
 	buffer := startTestBuffer(t, runner)
 	item := nativeJob("/media/"+copy.MediaPath, runner.restoreTarget(copy.TargetPath), copy)
-	require.NoError(t, buffer.onResults([]acp.Result{{
+	require.NoError(t, buffer.onResults([]transfer.Result{{
 		Job: item, Size: copy.Size, SHA256: signatureHash(copy.Signature),
-		Targets: []acp.TargetResult{{Path: runner.restoreTarget(copy.TargetPath), Err: acp.ErrTargetNoSpace}},
+		Targets: []transfer.TargetResult{{Path: runner.restoreTarget(copy.TargetPath), Err: transfer.ErrTargetNoSpace}},
 	}}))
-	require.ErrorIs(t, buffer.Close(), acp.ErrTargetNoSpace)
+	require.ErrorIs(t, buffer.Close(), transfer.ErrTargetNoSpace)
 	var output File
 	require.NoError(t, runner.db.First(&output, copy.ItemID).Error)
 	require.False(t, output.staged())
@@ -327,9 +326,9 @@ func TestRestoreWriterFailureStopsTheAttempt(t *testing.T) {
 	buffer = startTestBuffer(t, runner)
 
 	// The asynchronous write may fail before the callback returns or after it hands over the batch.
-	err := buffer.onResults([]acp.Result{{
+	err := buffer.onResults([]transfer.Result{{
 		Job: item, Size: copy.Size, SHA256: signatureHash(copy.Signature),
-		Targets: []acp.TargetResult{{Path: runner.restoreTarget(copy.TargetPath)}},
+		Targets: []transfer.TargetResult{{Path: runner.restoreTarget(copy.TargetPath)}},
 	}})
 	require.True(t, err == nil || errors.Is(err, persistErr), "callback reported %v", err)
 
@@ -354,7 +353,7 @@ func TestRestorePagesGiveEveryCandidateOneItem(t *testing.T) {
 
 	// One candidate per batch forces one handover between the two items.
 	session := &testReadSession{root: "/media", capabilities: mediapkg.Capabilities{Read: mediapkg.AccessConcurrentRandom}}
-	source := &copyItems{failures: new(executor.ReadFailures), runner: runner, mediaID: copies[0].MediaID, session: session, batch: 1}
+	source := &copyItems{failures: new(mediapkg.ReadFailures), runner: runner, mediaID: copies[0].MediaID, session: session, batch: 1}
 
 	items, err := source.nextPage(ctx)
 	require.NoError(t, err)
@@ -379,7 +378,7 @@ func TestRestoreGracefulStopEndsFeedingWithoutAFailure(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	session := &testReadSession{root: "/media", capabilities: mediapkg.Capabilities{Read: mediapkg.AccessConcurrentRandom}}
-	source := &copyItems{failures: new(executor.ReadFailures), runner: runner, mediaID: copies[0].MediaID, session: session, batch: 1}
+	source := &copyItems{failures: new(mediapkg.ReadFailures), runner: runner, mediaID: copies[0].MediaID, session: session, batch: 1}
 	_, err := source.nextPage(ctx)
 	require.NoError(t, err)
 	cancel()
@@ -389,7 +388,7 @@ func TestRestoreGracefulStopEndsFeedingWithoutAFailure(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
-// TestRestoreAbandonedItemStaysPending pins the mapping for items ACP could not process or
+// TestRestoreAbandonedItemStaysPending pins the mapping for items the engine could not process or
 // abandoned during a graceful stop: the candidate keeps its PENDING status and the attempt
 // reports the stopping error.
 func TestRestoreAbandonedItemStaysPending(t *testing.T) {
@@ -398,7 +397,7 @@ func TestRestoreAbandonedItemStaysPending(t *testing.T) {
 
 	buffer := startTestBuffer(t, runner)
 	item := nativeJob("/media/"+copy.MediaPath, runner.restoreTarget(copy.TargetPath), copy)
-	require.NoError(t, buffer.onResults([]acp.Result{{Job: item, Err: context.Canceled}}))
+	require.NoError(t, buffer.onResults([]transfer.Result{{Job: item, Err: context.Canceled}}))
 	require.ErrorIs(t, buffer.Close(), context.Canceled)
 
 	var stored Copy
@@ -409,7 +408,7 @@ func TestRestoreAbandonedItemStaysPending(t *testing.T) {
 // nativeJob is a Restore copy read from a native path.
 func nativeJob(source, target string, copy *copyCandidate) *copyJob {
 	return &copyJob{
-		ACPSource: mediapkg.NewACPSource(copy.MediaPath, mediapkg.SourceRef{Path: source}, copy.StorageMetadata, copy.Size, nil),
-		target:    target, copy: copy,
+		BoundSource: mediapkg.NewBoundSource(copy.MediaPath, mediapkg.SourceRef{Path: source}, copy.StorageMetadata, copy.Size, nil),
+		target:      target, copy: copy,
 	}
 }

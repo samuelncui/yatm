@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/internal/compression"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 )
 
@@ -22,7 +22,7 @@ func testCompression(algorithm compression.Algorithm) *Compression {
 // encodedCopyItem copies one source to its Media target with the target's encoder, as an Archive
 // copy item does.
 type encodedCopyItem struct {
-	*acp.SimpleJob
+	*transfer.SimpleJob
 	target TargetRef
 }
 
@@ -30,14 +30,14 @@ func (i *encodedCopyItem) TargetEncoder() (string, func(io.Writer) (io.WriteClos
 	return i.target.Encoder()
 }
 
-// copyToTargets runs one real ACP copy of each source to its target and returns the stored sizes
-// ACP reports by target path.
+// copyToTargets runs one real transfer copy of each source to its target and returns the stored sizes
+// the engine reports by target path.
 func copyToTargets(t *testing.T, sources map[string][]byte, targets map[string]TargetRef) map[string]int64 {
 	t.Helper()
 	root := t.TempDir()
 	stored := make(map[string]int64)
 	var failure error
-	stream, err := acp.NewStream(t.Context(), func(results []acp.Result) error {
+	stream, err := transfer.NewStream(t.Context(), func(results []transfer.Result) error {
 		for _, result := range results {
 			failure = errors.Join(failure, result.Err)
 			for _, written := range result.Targets {
@@ -46,13 +46,13 @@ func copyToTargets(t *testing.T, sources map[string][]byte, targets map[string]T
 			}
 		}
 		return nil
-	}, acp.WithHashPolicy(acp.HashReadRefresh))
+	}, transfer.WithHashPolicy(transfer.HashReadRefresh))
 	require.NoError(t, err)
 	for name, content := range sources {
 		source := filepath.Join(root, strings.ReplaceAll(name, "/", "_"))
 		require.NoError(t, os.WriteFile(source, content, 0o644))
 		target := targets[name]
-		require.NoError(t, stream.Submit(&encodedCopyItem{SimpleJob: &acp.SimpleJob{Path: source, Dsts: []string{target.Path}}, target: target}))
+		require.NoError(t, stream.Submit(&encodedCopyItem{SimpleJob: &transfer.SimpleJob{Path: source, Dsts: []string{target.Path}}, target: target}))
 	}
 	require.NoError(t, stream.Close())
 	require.NoError(t, stream.Wait())
@@ -142,7 +142,7 @@ func TestVolumeWriteSessionStoresCompressedCopies(t *testing.T) {
 	_, err = session.Target("more.txt", int64(len(more)))
 	require.ErrorIs(t, err, ErrCapacityBoundary)
 
-	// Real ACP copies through the encoder; the compressed copy carries its marking signature entry.
+	// Real transfer copies through the encoder; the compressed copy carries its marking signature entry.
 	written := copyToTargets(t, sources, targets)
 	stored := written[targets["docs/notes.txt"].Path]
 	requireCompressedCopy(t, targets["docs/notes.txt"].Path, plain, stored)

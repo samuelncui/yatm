@@ -5,12 +5,12 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	devicepkg "github.com/samuelncui/yatm/internal/device"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"google.golang.org/protobuf/proto"
 	"gorm.io/gorm"
 )
@@ -142,16 +142,16 @@ func (a *jobRestoreRunner) restoreMedia(ctx context.Context, target *entity.Read
 		return fmt.Errorf("read Restore config failed, %w", err)
 	}
 	cacheSource, cacheTarget := signatureCacheSides(config.Spec, session.Capabilities().SignatureCache)
-	options := []acp.Option{
-		acp.WithHashPolicy(acp.HashReadRefresh),
-		// ACP replaces only the empty output this Job created exclusively before submitting the item.
-		acp.Overwrite(true),
-		acp.SetFromDevice(append(mediapkg.DeviceOptions(session.Capabilities().Read), acp.RefreshSignatureCache(cacheSource))...),
-		acp.SetToDevice(acp.RefreshSignatureCache(cacheTarget)),
-		acp.WithLogger(a.logger),
-		acp.WithEventHandler(a.restoreEventHandler(ctx)),
+	options := []transfer.Option{
+		transfer.WithHashPolicy(transfer.HashReadRefresh),
+		// The engine replaces only the empty output this Job created exclusively before submitting the item.
+		transfer.Overwrite(true),
+		transfer.SetFromDevice(append(mediapkg.DeviceOptions(session.Capabilities().Read), transfer.RefreshSignatureCache(cacheSource))...),
+		transfer.SetToDevice(transfer.RefreshSignatureCache(cacheTarget)),
+		transfer.WithLogger(a.logger),
+		transfer.WithEventHandler(a.restoreEventHandler(ctx)),
 	}
-	engine, err := acp.NewStream(ctx, buffer.onResults, append(options, executor.ACPOptions(settings)...)...)
+	engine, err := transfer.NewStream(ctx, buffer.onResults, append(options, a.exe.TransferOptions(settings, executor.SessionBuffers(settings, session.Capabilities()))...)...)
 	if err != nil {
 		return err
 	}

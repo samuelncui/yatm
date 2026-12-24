@@ -12,35 +12,35 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/compression"
 	"github.com/samuelncui/yatm/internal/device/tape"
 	"github.com/samuelncui/yatm/internal/device/tape/tapetest"
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
 
 type tarFixtureItem struct {
-	*acp.SimpleJob
-	source  acp.ContentSource
-	targets []acp.ContentTarget
+	*transfer.SimpleJob
+	source  transfer.ContentSource
+	targets []transfer.ContentTarget
 }
 
-func (i *tarFixtureItem) ContentSource() acp.ContentSource    { return i.source }
-func (i *tarFixtureItem) ContentTargets() []acp.ContentTarget { return i.targets }
+func (i *tarFixtureItem) ContentSource() transfer.ContentSource    { return i.source }
+func (i *tarFixtureItem) ContentTargets() []transfer.ContentTarget { return i.targets }
 
-func runTarFixtureStream(t *testing.T, item *tarFixtureItem) acp.Result {
+func runTarFixtureStream(t *testing.T, item *tarFixtureItem) transfer.Result {
 	t.Helper()
 	// Exercise the real transfer engine against the prepared Session endpoint and ordinary files.
-	var results []acp.Result
-	engine, err := acp.NewStream(context.Background(), func(batch []acp.Result) error {
+	var results []transfer.Result
+	engine, err := transfer.NewStream(context.Background(), func(batch []transfer.Result) error {
 		results = append(results, batch...)
 		return nil
-	}, acp.WithHashPolicy(acp.HashReadRefresh),
-		acp.SetFromDevice(acp.LinearDevice(true)), acp.SetToDevice(acp.LinearDevice(true)))
+	}, transfer.WithHashPolicy(transfer.HashReadRefresh),
+		transfer.SetFromDevice(transfer.LinearDevice(true)), transfer.SetToDevice(transfer.LinearDevice(true)))
 	require.NoError(t, err)
 	require.NoError(t, engine.Submit(item))
 	require.NoError(t, engine.Close())
@@ -97,7 +97,7 @@ func (s *tarFixtureWriteSession) Target(path string, size int64) (mediapkg.Targe
 	return mediapkg.TargetRef{Content: target}, nil
 }
 
-func (t *tarFixtureTarget) Open(ctx context.Context, metadata acp.ContentMetadata) (acp.ContentWriter, error) {
+func (t *tarFixtureTarget) Open(ctx context.Context, metadata transfer.ContentMetadata) (transfer.ContentWriter, error) {
 	if metadata.Info != nil {
 		t.size = metadata.Info.Size()
 	}
@@ -136,19 +136,19 @@ func tarFormatTarget(mode entity.TapeRecordMode) *entity.ArchiveMediaTarget {
 	return &entity.ArchiveMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Compression: offCompression(), Device: "/dev/nst0", Identity: "ABC001", Name: "Tar fixture", Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT, Profile: entity.NewTapeProfile(&entity.TarFormat{RecordMode: mode.Enum(), RecordBytes: proto.Uint32(4096)}, "")}
 }
 
-func tarWriteFixtureMember(t *testing.T, session mediapkg.WriteSession, name string, data []byte) acp.Result {
+func tarWriteFixtureMember(t *testing.T, session mediapkg.WriteSession, name string, data []byte) transfer.Result {
 	t.Helper()
-	// ACP observes the native source once and writes its actual metadata through the tar endpoint.
+	// The engine observes the native source once and writes its actual metadata through the tar endpoint.
 	filename := filepath.Join(t.TempDir(), "source")
 	require.NoError(t, os.WriteFile(filename, data, 0600))
 	target, err := session.Target(name, int64(len(data)))
 	require.NoError(t, err)
 	return runTarFixtureStream(t, &tarFixtureItem{
-		SimpleJob: &acp.SimpleJob{Path: filename, Dsts: []string{name}}, targets: []acp.ContentTarget{target.Content},
+		SimpleJob: &transfer.SimpleJob{Path: filename, Dsts: []string{name}}, targets: []transfer.ContentTarget{target.Content},
 	})
 }
 
-func TestTarFactoryFormatAppendInventoryAndSelectedACPRead(t *testing.T) {
+func TestTarFactoryFormatAppendInventoryAndSelectedTransferRead(t *testing.T) {
 	for _, tc := range []struct {
 		mode   entity.TapeRecordMode
 		opcode byte
@@ -227,7 +227,7 @@ func TestTarFactoryFormatAppendInventoryAndSelectedACPRead(t *testing.T) {
 				return nil
 			}))
 
-			// The prepared read factory exposes the same frozen member to ACP.
+			// The prepared read factory exposes the same frozen member to the engine.
 			exe.endAttempt(jobID)
 			require.NoError(t, exe.beginAttempt(jobID, func(error) {}))
 			target := &entity.ReadMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Device: "/dev/nst0"}
@@ -248,7 +248,7 @@ func TestTarFactoryFormatAppendInventoryAndSelectedACPRead(t *testing.T) {
 			require.NoError(t, err)
 			output := filepath.Join(t.TempDir(), "restored")
 			restored := runTarFixtureStream(t, &tarFixtureItem{
-				SimpleJob: &acp.SimpleJob{Path: member.Path, Dsts: []string{output}}, source: source.Content,
+				SimpleJob: &transfer.SimpleJob{Path: member.Path, Dsts: []string{output}}, source: source.Content,
 			})
 			require.Len(t, fixture.LocateCommands, beforeLocate+1)
 			require.Equal(t, tc.opcode, fixture.LocateCommands[beforeLocate][0])
@@ -292,7 +292,7 @@ func TestTarFactoryCachedCapacityClosesBeforeMemberWithoutStreamingQueries(t *te
 	// Manifest reference construction cannot consume space; actual metadata is checked at ordered Open.
 	target, err := write.Target("data.bin", 0)
 	require.NoError(t, err)
-	_, err = target.Content.Open(ctx, acp.ContentMetadata{Info: info})
+	_, err = target.Content.Open(ctx, transfer.ContentMetadata{Info: info})
 	require.ErrorIs(t, err, mediapkg.ErrTargetNoSpace)
 	require.Equal(t, before, fixture.Writes)
 	result, err := write.Finalize(ctx, err)
@@ -494,8 +494,8 @@ func TestTarWorkLoadsTheCartridgeBeforeItsIdentityCheck(t *testing.T) {
 	require.NoError(t, exe.beginAttempt(jobID, func(error) {}))
 }
 
-// openTarFixtureMember admits one member of size bytes through the target lane without ACP.
-func openTarFixtureMember(t *testing.T, ctx context.Context, session mediapkg.WriteSession, name string, size int) (acp.ContentWriter, error) {
+// openTarFixtureMember admits one member of size bytes through the target lane without the engine.
+func openTarFixtureMember(t *testing.T, ctx context.Context, session mediapkg.WriteSession, name string, size int) (transfer.ContentWriter, error) {
 	t.Helper()
 	filename := filepath.Join(t.TempDir(), name)
 	require.NoError(t, os.WriteFile(filename, make([]byte, size), 0600))
@@ -503,7 +503,7 @@ func openTarFixtureMember(t *testing.T, ctx context.Context, session mediapkg.Wr
 	require.NoError(t, err)
 	target, err := session.Target(name, int64(size))
 	require.NoError(t, err)
-	return target.Content.Open(ctx, acp.ContentMetadata{Info: info})
+	return target.Content.Open(ctx, transfer.ContentMetadata{Info: info})
 }
 
 func TestTarFactoryInterruptedWriteKeepsConfirmedMembers(t *testing.T) {
@@ -533,7 +533,7 @@ func TestTarFactoryInterruptedWriteKeepsConfirmedMembers(t *testing.T) {
 				require.NoError(t, os.WriteFile(filename, first, 0600))
 				target, err := write.Target("first.bin", int64(len(first)))
 				require.NoError(t, err)
-				writer, err := target.Content.Open(ctx, acp.ContentMetadata{Info: must(os.Stat(filename))})
+				writer, err := target.Content.Open(ctx, transfer.ContentMetadata{Info: must(os.Stat(filename))})
 				require.NoError(t, err)
 				_, cause = writer.Write(first)
 				require.Error(t, cause)
@@ -622,7 +622,7 @@ func TestTarFactoryInterruptedWriteKeepsConfirmedMembers(t *testing.T) {
 				require.NoError(t, err)
 				output := filepath.Join(t.TempDir(), "restored")
 				runTarFixtureStream(t, &tarFixtureItem{
-					SimpleJob: &acp.SimpleJob{Path: value.Path, Dsts: []string{output}}, source: source.Content,
+					SimpleJob: &transfer.SimpleJob{Path: value.Path, Dsts: []string{output}}, source: source.Content,
 				})
 				actual, err := os.ReadFile(output)
 				require.NoError(t, err)
@@ -855,7 +855,7 @@ func TestTarFactoryCompressedFormatInventoryAndRead(t *testing.T) {
 					source, err := read.Source(mediapkg.ReadRequest{Path: member.Path, Storage: member.Storage})
 					require.NoError(t, err)
 					output := filepath.Join(t.TempDir(), "restored")
-					runTarFixtureStream(t, &tarFixtureItem{SimpleJob: &acp.SimpleJob{Path: member.Path, Dsts: []string{output}}, source: source.Content})
+					runTarFixtureStream(t, &tarFixtureItem{SimpleJob: &transfer.SimpleJob{Path: member.Path, Dsts: []string{output}}, source: source.Content})
 					actual, err := os.ReadFile(output)
 					require.NoError(t, err)
 					require.Equal(t, contents[filepath.Base(member.Path)], actual)

@@ -2,7 +2,7 @@ package archive
 
 import "github.com/samuelncui/yatm/entity"
 
-// batchSize bounds manifest pages read outside the ACP copy pipeline.
+// batchSize bounds manifest pages read outside the copy pipeline.
 const batchSize = 256
 
 // Item is Archive's durable manifest row. Physical Media sessions return facts to

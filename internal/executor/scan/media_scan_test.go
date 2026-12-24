@@ -15,15 +15,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
-	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
 	devicepkg "github.com/samuelncui/yatm/internal/device"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/executor/executortest"
+	"github.com/samuelncui/yatm/internal/fileio/signature"
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/samuelncui/yatm/internal/resource"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/sirupsen/logrus"
 	logrustest "github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/require"
@@ -334,7 +334,7 @@ func TestMediaScanRecordsTheModeAndMtimeOfUnchangedCopies(t *testing.T) {
 }
 
 func TestMediaScanForcedReadIgnoresValidSignatureCache(t *testing.T) {
-	// Prime the disposable ACP cache using the original bytes and metadata.
+	// Prime the disposable signature cache using the original bytes and metadata.
 	exe, volume, media := setupVerifyExecutor(t)
 	position := saveVerifyFile(t, exe, volume, media, "cached", []byte("before"))
 	filename := filepath.Join(volume.Root, position.Path)
@@ -378,19 +378,19 @@ type cachePrimingSource struct {
 	failure  error
 }
 
-// primeSignatureCache hashes one file through ACP so a later run can reuse the stored value.
+// primeSignatureCache hashes one file through the transfer layer so a later run can reuse the stored value.
 func primeSignatureCache(t *testing.T, filename string) {
 	t.Helper()
 	source := &cachePrimingSource{filename: filename}
 	item := &cachePrimingItem{filename: filename, source: source}
-	engine, err := acp.NewStream(context.Background(), func(results []acp.Result) error {
+	engine, err := transfer.NewStream(context.Background(), func(results []transfer.Result) error {
 		for _, result := range results {
 			if result.Err != nil {
 				source.failure = result.Err
 			}
 		}
 		return nil
-	}, acp.WithHashPolicy(acp.HashReadRefresh))
+	}, transfer.WithHashPolicy(transfer.HashReadRefresh))
 	require.NoError(t, err)
 	require.NoError(t, engine.Submit(item))
 	require.NoError(t, engine.Close())

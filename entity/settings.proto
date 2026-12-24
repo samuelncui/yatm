@@ -142,16 +142,19 @@ message ExtensionList { repeated string extensions = 1; }
 message JobSettings {
   JobExecutionSettings execution = 1;
 }
-// Job pipeline batching, buffering and delivery cadence. Every limit is an ACP option: the read
-// batch is the manifest page, and the read buffer, the result queue, the result batch and the
-// flush interval are the engine's, so the result writer of an attempt only persists the batches
-// ACP hands over.
+// Job pipeline batching, buffering and delivery cadence. The read batch is the manifest page, and
+// the read buffer, the result queue, the result batch and the flush interval are the transfer
+// engine's, so the result writer of an attempt only persists the batches the engine hands over.
 message JobExecutionSettings {
   int32 read_batch = 1;
   int32 read_buffer_max = 2;
   int32 write_buffer_max = 3;
   int32 write_batch_size = 4;
   int32 flush_interval_ms = 5;
+  // One turn of sequential I/O that a file does on its disk before another file's turn, in MiB.
+  int32 disk_turn_mib = 6;
+  // The most file content one Media or Scan operation buffers, in MiB; at least four disk turns.
+  int32 buffer_memory_mib = 7;
 }
 // Generation preferences; storage paths remain deployment resources.
 message PreviewSettings {

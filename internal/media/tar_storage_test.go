@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
@@ -21,7 +21,7 @@ func TestTarStorageSnapshotsAndFinalValidation(t *testing.T) {
 	target, err := session.Target("member", 1)
 	require.NoError(t, err)
 	require.Nil(t, storageOf(target))
-	writer, err := target.Content.Open(context.Background(), acp.ContentMetadata{
+	writer, err := target.Content.Open(context.Background(), transfer.ContentMetadata{
 		Info: tarWritePositionInfo{tarTestInfo{name: "member", size: 1}},
 	})
 	require.NoError(t, err)

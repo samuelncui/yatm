@@ -30,7 +30,7 @@ _Chinese_: 文件版本
 
 **Signature**:
 Bytes identifying content, always of its uncompressed form. Exact equality finds duplicate content and physical copies, without merging Files or histories. Unset bytes are NULL and cannot establish content equality.
-_Avoid_: File ID, pathname, tracking UUID, ACP cache entry
+_Avoid_: File ID, pathname, tracking UUID, signature cache entry
 _Chinese_: 签名
 
 **Position**:

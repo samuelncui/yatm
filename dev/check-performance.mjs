@@ -4,7 +4,8 @@ import { fileURLToPath } from "node:url";
 import { metrics, readSamples, validatePair, validateSamples } from "./performance/evidence.mjs";
 import { compareReadQuality, readQuality } from "./performance/read-quality.mjs";
 
-// A measured increase flags a workload for investigation; it is not a confidence estimate.
+// A measured increase flags a workload for investigation, or a decrease of a throughput such as
+// MB/s; it is not a confidence estimate.
 export function evaluateComparison(baseline, candidate, suites) {
   validateSamples(baseline, candidate, suites);
   const results = [];
@@ -17,9 +18,10 @@ export function evaluateComparison(baseline, candidate, suites) {
         results.push({ package: pkg, benchmark, unit, baseline: base, candidate: current, change: null, status: "unavailable" });
         continue;
       }
+      const within = unit.endsWith("/s") ? current * 1.10 >= base : current <= base * 1.10;
       results.push({ package: pkg, benchmark, unit, baseline: base, candidate: current,
         change: base === 0 ? (current === 0 ? 0 : null) : current / base - 1,
-        status: current <= base * 1.10 ? "pass" : "investigate" });
+        status: within ? "pass" : "investigate" });
     }
   }
   return { flagged: results.some((row) => row.status === "investigate"), investigationThreshold: 0.1, results };

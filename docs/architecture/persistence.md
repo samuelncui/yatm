@@ -157,7 +157,7 @@ they are independent of the `v0.1.x` and v1 software release names.
 - Large manifests and Positions use ordered, indexed pages or streams. `parent_path` indexes direct physical children. Query aggregates from authoritative rows instead of adding duplicate counters when the query is bounded and indexed.
 - Restore's optional complete read plan is a disposable execution index under `work/temporary/`, not part of the Job bundle or Library. It maps computed ranks to existing Copy IDs, retains physical locators unchanged and is rebuilt for a new explicit attempt. The [read-order owner](read-planning.md#software-read-ordering) defines its bounded planning and cleanup; no retained schema migration or automatic resume is involved.
 - File, Tag, duplicate-group and duplicate-member cursors have distinct centrally declared operation kinds as well as query bindings. A cursor from another operation cannot be reused as a directory continuation.
-- Keep Library transactions metadata-only and limited to their publication work; perform source reads, ACP, mount operations, and validation before opening them.
+- Keep Library transactions metadata-only and limited to their publication work; perform source reads, transfers, mount operations, and validation before opening them.
 
 Maintenance constraints require new catalog-visible mutation paths to maintain revisions through the path that owns them: GORM save hooks for Library rows and the Executor's revision allocator for Job rows.
 

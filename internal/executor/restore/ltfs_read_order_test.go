@@ -9,10 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
@@ -79,10 +78,10 @@ func ltfsRestoreProvider(t *testing.T) media.ReadOrderProvider {
 func consumeLTFSRestore(t *testing.T, runner *jobRestoreRunner, session *ltfsNativeRestoreSession, mediaID int64, batch int) error {
 	t.Helper()
 	buffer := startTestBuffer(t, runner)
-	items := &copyItems{failures: new(executor.ReadFailures), runner: runner, mediaID: mediaID, session: session, batch: batch}
-	engine, err := acp.NewStream(t.Context(), buffer.onResults, acp.WithHashPolicy(acp.HashReadRefresh),
-		acp.Overwrite(true), acp.SetFromDevice(media.DeviceOptions(media.AccessSequential)...),
-		acp.WithResultBatch(100), acp.WithResultBuffer(100), acp.WithResultFlushInterval(time.Hour))
+	items := &copyItems{failures: new(media.ReadFailures), runner: runner, mediaID: mediaID, session: session, batch: batch}
+	engine, err := transfer.NewStream(t.Context(), buffer.onResults, transfer.WithHashPolicy(transfer.HashReadRefresh),
+		transfer.Overwrite(true), transfer.SetFromDevice(media.DeviceOptions(media.AccessSequential)...),
+		transfer.WithResultBatch(100), transfer.WithResultBuffer(100), transfer.WithResultFlushInterval(time.Hour))
 	require.NoError(t, err)
 	return errors.Join(items.consume(t.Context(), engine), buffer.Close())
 }
@@ -92,7 +91,7 @@ func TestRestoreConsumesLTFSProviderSequenceAsNativePaths(t *testing.T) {
 		for _, recorded := range []bool{true, false} {
 			t.Run(strconv.Itoa(batch)+"/recorded-extents="+strconv.FormatBool(recorded), func(t *testing.T) {
 				// Recorded fragmented extents are planned; copies without them follow the starts the
-				// mounted LTFS reports. ACP still opens ordinary native files; the empty file has no start
+				// mounted LTFS reports. The engine still opens ordinary native files; the empty file has no start
 				// and is read like the others.
 				files := map[string][]byte{"a": []byte("aa"), "b": []byte("b"), "c": []byte("c"), "d": []byte("d"), "empty": {}}
 				runner, _, copies := setupVolumeRestore(t, "ltfs-native", files)
@@ -119,7 +118,7 @@ func TestRestoreConsumesLTFSProviderSequenceAsNativePaths(t *testing.T) {
 						Select("placement_order", "placement_detail").Updates(&row).Error)
 				}
 
-				// The production Restore feeder submits the same complete order across different ACP batch sizes.
+				// The production Restore feeder submits the same complete order across different engine batch sizes.
 				require.NoError(t, consumeLTFSRestore(t, runner, session, copies[0].MediaID, batch))
 				if recorded {
 					require.ElementsMatch(t, []string{"empty", "a", "c", "d", "b"}, session.resolved)

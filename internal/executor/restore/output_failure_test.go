@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/executor"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -66,7 +65,7 @@ func TestRestoreUnreadableExistingOutputDoesNotStopIndependentItems(t *testing.T
 				}))
 				t.Cleanup(func() { _ = runner.db.Callback().Update().Remove("test:restore-item-failure") })
 			}
-			source := &copyItems{failures: new(executor.ReadFailures), runner: runner, mediaID: blocked.MediaID, batch: 1,
+			source := &copyItems{failures: new(mediapkg.ReadFailures), runner: runner, mediaID: blocked.MediaID, batch: 1,
 				session: &testReadSession{root: "/media", capabilities: mediapkg.Capabilities{Read: mediapkg.AccessConcurrentRandom}}}
 			items, err := source.nextPage(ctx)
 			if scenario.writeFailure {

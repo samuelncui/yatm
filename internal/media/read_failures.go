@@ -1,12 +1,11 @@
-package executor
+package media
 
 import (
 	"errors"
 	"fmt"
 	"sync"
 
-	"github.com/samuelncui/acp"
-	"github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/transfer"
 )
 
 // ReadFailureLimit is how many files in a row may fail with an I/O error before a read stops. A
@@ -19,14 +18,14 @@ const ReadFailureLimit = 10
 var ErrReadFailureLimit = fmt.Errorf("read stopped after %d files in a row failed with an I/O error", ReadFailureLimit)
 
 // ReadFailures counts the files of one read that fail with an I/O error in a row. Issue and Observe
-// count files in the order they are handed to ACP, not the order their results arrive: ACP delivers
-// a failure at once but holds successes for its result batch, so arrival order would run failures
-// together. Next counts the items of a caller that already handles them in order.
+// count files in the order they are handed to the engine, not the order their results arrive: the
+// engine delivers a failure at once but holds successes for its result batch, so arrival order would
+// run failures together. Next counts the items of a caller that already handles them in order.
 // A file that failed without an I/O error neither counts nor resets the run.
 type ReadFailures struct {
 	lock sync.Mutex
 	// order holds the read position of every issued file whose result has not arrived yet.
-	order  map[acp.Item]uint64
+	order  map[transfer.Item]uint64
 	issued uint64
 	next   uint64
 	known  []readOutcome
@@ -43,12 +42,12 @@ const (
 )
 
 // Issue gives the files of one page the next positions in read order, before they are handed to
-// ACP. ACP's one result per accepted item later observes each of them.
-func (f *ReadFailures) Issue(items []acp.Item) {
+// the engine. Its one result per accepted item later observes each of them.
+func (f *ReadFailures) Issue(items []transfer.Item) {
 	f.lock.Lock()
 	defer f.lock.Unlock()
 	if f.order == nil {
-		f.order = make(map[acp.Item]uint64)
+		f.order = make(map[transfer.Item]uint64)
 	}
 	for _, item := range items {
 		f.order[item] = f.issued
@@ -57,12 +56,12 @@ func (f *ReadFailures) Issue(items []acp.Item) {
 }
 
 // outcomeOf classifies the result of reading one file: nil when its content was read, whatever it
-// matched.
+// matched. A file that was given back unread carries the failure that stopped the run, not one of its own.
 func outcomeOf(err error) readOutcome {
 	if err == nil {
 		return readOutcomeRead
 	}
-	if media.IsReadIOError(err) {
+	if IsReadIOError(err) && !errors.Is(err, transfer.ErrNotStarted) {
 		return readOutcomeIOFailure
 	}
 	return readOutcomeOther
@@ -96,10 +95,10 @@ func (f *ReadFailures) Next(err error) error {
 	return nil
 }
 
-// Observe records the read outcome of one issued file, the Job of its ACP result: nil when its
+// Observe records the read outcome of one issued file, the Job of its engine result: nil when its
 // content was read, whatever it matched. It returns ErrReadFailureLimit while the run of I/O
 // failures is at the limit. A file that was never issued is not counted.
-func (f *ReadFailures) Observe(item acp.Item, err error) error {
+func (f *ReadFailures) Observe(item transfer.Item, err error) error {
 	outcome := outcomeOf(err)
 
 	f.lock.Lock()
@@ -132,10 +131,11 @@ func (f *ReadFailures) Observe(item acp.Item, err error) error {
 // whether the source was read in full is unknown, so it neither counts nor resets the read run.
 var errTargetOnly = errors.New("target failed before the source outcome was known")
 
-// SplitCopyFailure separates the read side of one ACP result from its target's own failure. ACP
-// also reports a source failure inside the target error; acp.ErrSourceRead tells the two apart.
+// SplitCopyFailure separates the read side of one transfer result from its target's own failure.
+// The engine also reports a source failure inside the target error; transfer.ErrSourceRead tells the
+// two apart.
 // The read side is nil when the source was read in full.
-func SplitCopyFailure(result acp.Result) (readErr, targetErr error) {
+func SplitCopyFailure(result transfer.Result) (readErr, targetErr error) {
 	if result.Err != nil {
 		return result.Err, nil
 	}
@@ -143,7 +143,7 @@ func SplitCopyFailure(result acp.Result) (readErr, targetErr error) {
 		if target.Err == nil {
 			continue
 		}
-		if errors.Is(target.Err, acp.ErrSourceRead) {
+		if errors.Is(target.Err, transfer.ErrSourceRead) {
 			return target.Err, nil
 		}
 		return errTargetOnly, target.Err

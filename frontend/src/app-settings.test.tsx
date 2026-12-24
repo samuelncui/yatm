@@ -27,7 +27,9 @@ const jobValue = (readBatch = 256) =>
   SettingsValue.create({
     value: {
       oneofKind: "job",
-      job: JobSettings.create({ execution: { readBatch, readBufferMax: 4096, writeBufferMax: 4096, writeBatchSize: 256, flushIntervalMs: 1000 } }),
+      job: JobSettings.create({
+        execution: { readBatch, readBufferMax: 4096, writeBufferMax: 4096, writeBatchSize: 256, flushIntervalMs: 1000, diskTurnMib: 64, bufferMemoryMib: 512 },
+      }),
     },
   });
 const jobsTab = () => within(screen.getByRole("navigation", { name: "Settings views" })).getByRole("tab", { name: "Jobs" });

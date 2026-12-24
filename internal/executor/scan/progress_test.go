@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	settingspkg "github.com/samuelncui/yatm/internal/settings"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -180,7 +180,7 @@ func (l *countingLogger) counts() (int, int) {
 }
 
 func TestScanProgressRequestIssuesNoAggregateQuery(t *testing.T) {
-	// Sampling runs on the ACP work path: two work events advance the stage estimate, and one
+	// Sampling runs on the engine work path: two work events advance the stage estimate, and one
 	// progress request then reads the snapshot without issuing any statement against the manifest.
 	r := newProgressRunner(t)
 	require.NoError(t, r.db.Create(&[]*Entry{
@@ -197,11 +197,11 @@ func TestScanProgressRequestIssuesNoAggregateQuery(t *testing.T) {
 	require.Equal(t, 3, baseline, "the attempt reads the durable totals once")
 	require.Equal(t, baseline, baselineAggregates, "the attempt's statements are the durable totals")
 
-	// ACP reports one sample every second; the events alone must carry the estimate forward.
+	// The engine reports one sample every second; the events alone must carry the estimate forward.
 	handler := stream.eventHandler()
-	handler(&acp.EventUpdateProgress{Bytes: 100, Files: 1})
+	handler(&transfer.EventUpdateProgress{Bytes: 100, Files: 1})
 	time.Sleep(5*time.Second + 100*time.Millisecond)
-	handler(&acp.EventUpdateProgress{Bytes: 500, Files: 1})
+	handler(&transfer.EventUpdateProgress{Bytes: 500, Files: 1})
 
 	progress, err := r.progressSnapshot(context.Background())
 	require.NoError(t, err)

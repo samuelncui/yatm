@@ -1,0 +1,20 @@
+[
+  {
+    "name": "plain",
+    "content": "YATM signature fixture content\n",
+    "mtime_ns": 1700000000123456789,
+    "xattr": "081f10959a97ece39fe7cb171a2003673616a0dcce227a87356a938c93b78b8c73ac41d7ff5d1e75b9d0463d54f8"
+  },
+  {
+    "name": "encoded",
+    "content": "stored bytes of a compressed copy",
+    "mtime_ns": 1700000000123456789,
+    "xattr": "082110959a97ece39fe7cb171a2059da0cc2c73649c5f72eb254f4d472638bf3e9d61d6e2d55f5e918e7bb48d38a222a0a047a737464101f1a2003673616a0dcce227a87356a938c93b78b8c73ac41d7ff5d1e75b9d0463d54f8"
+  },
+  {
+    "name": "legacy",
+    "content": "YATM signature fixture content\n",
+    "mtime_ns": 1700000000123456789,
+    "xattr": "4143505301010000000000000000001f17979cfe3d85cd1503673616a0dcce227a87356a938c93b78b8c73ac41d7ff5d1e75b9d0463d54f8"
+  }
+]

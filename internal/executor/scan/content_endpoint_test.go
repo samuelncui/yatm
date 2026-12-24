@@ -11,17 +11,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/device/tape"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 )
 
 type endpointReadSession struct {
 	mediapkg.MountedFiles
 	mediapkg.RandomAccessOrder
-	source   acp.ContentSource
+	source   transfer.ContentSource
 	requests []mediapkg.ReadRequest
 }
 
@@ -94,7 +94,7 @@ func TestScanEndpointReadsActualFactsWithoutNativePath(t *testing.T) {
 	session := &endpointReadSession{source: source}
 	config := tapeScanConfig()
 
-	// The content page binds the endpoint from the observed storage and real ACP writes the read facts.
+	// The content page binds the endpoint from the observed storage and the real engine writes the read facts.
 	require.NoError(t, r.readContent(testAttemptContext(context.Background()), config, &Scope{}, r.mediaSource(config, session), nil))
 	var stored Entry
 	require.NoError(t, r.db.First(&stored, entry.ID).Error)
@@ -141,7 +141,7 @@ func TestScanRawDeviceFailureDoesNotInventFindings(t *testing.T) {
 			session := &endpointReadSession{source: &scanEndpointSource{openErr: cause}}
 			config := tapeScanConfig()
 
-			// Real ACP returns the device cause; its result writer must not publish file findings.
+			// The real engine returns the device cause; its result writer must not publish file findings.
 			err := r.readContent(testAttemptContext(context.Background()), config, &Scope{}, r.mediaSource(config, session), nil)
 			require.ErrorIs(t, err, cause)
 			var rows []Entry
@@ -157,7 +157,7 @@ func TestScanRawDeviceFailureDoesNotInventFindings(t *testing.T) {
 }
 
 func TestScanLogicalEndpointStopFindsOnlyActuallyOpenedMember(t *testing.T) {
-	// A definite first-member error may be a finding, but ACP's copied soft-stop cause cannot examine later rows.
+	// A definite first-member error may be a finding, but the engine's copied soft-stop cause cannot examine later rows.
 	r := newProgressRunner(t)
 	for index, path := range []string{"first", "later"} {
 		require.NoError(t, r.db.Create(&Entry{Path: path, ObservedOrder: []byte{byte(index + 1)}, ObservedUnread: true, MatchedFinding: entity.ScanFinding_SCAN_FINDING_NOT_CHECKED}).Error)

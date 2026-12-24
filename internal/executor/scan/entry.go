@@ -12,7 +12,7 @@ import (
 
 const batchSize = 256
 
-// saveEntries bounds SQL parameters independently of ACP's delivery batch size.
+// saveEntries bounds SQL parameters independently of the engine's delivery batch size.
 func (r *runner) saveEntries(ctx context.Context, rows []*Entry) error {
 	if len(rows) == 0 {
 		return nil

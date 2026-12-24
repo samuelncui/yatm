@@ -11,13 +11,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/samuelncui/acp"
-	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
+	"github.com/samuelncui/yatm/internal/fileio/signature"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	previewpkg "github.com/samuelncui/yatm/internal/preview"
 	"github.com/samuelncui/yatm/internal/previewprotocol"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/sirupsen/logrus"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/proto"
@@ -51,9 +51,9 @@ func (r *runner) runLocationScope(ctx context.Context, config *Config, scope *Sc
 	if err != nil {
 		return err
 	}
-	var device []acp.DeviceOption
+	var device []transfer.DeviceOption
 	if local.source.Config.GetUseMmap() {
-		device = append(device, acp.WithReadMode(acp.ReadMapped))
+		device = append(device, transfer.WithReadMode(transfer.ReadMapped))
 	}
 	r.setPhase(entity.JobPhase_JOB_PHASE_INDEXING)
 	if err := r.readOriginals(ctx, config, scope, locationSource(config, device...), r.compareLocation); err != nil {
@@ -275,7 +275,7 @@ func (p *previewRun) finish(ctx context.Context, config *Config, scope *Scope) e
 // nothing applied.
 func keepsIncompleteRead(ctx context.Context, err error) bool {
 	return ctx.Err() != nil || errors.Is(err, context.Canceled) || mediapkg.IsReadUnavailable(err) || mediapkg.IsReadIOError(err) ||
-		errors.Is(err, executor.ErrReadFailureLimit)
+		errors.Is(err, mediapkg.ErrReadFailureLimit)
 }
 
 // walkInventory is the read core's enumeration. It records every file the Media lists, with its
@@ -291,7 +291,7 @@ func keepsIncompleteRead(ctx context.Context, err error) bool {
 func (r *runner) walkInventory(
 	ctx context.Context, session mediapkg.ReadSession, choose func(row *Entry, file *mediapkg.InventoryEntry) error,
 ) (skipped []SkippedEntry, _ error) {
-	var failures executor.ReadFailures
+	var failures mediapkg.ReadFailures
 	var stoppedAtSkipped bool
 	err := session.WalkInventory(ctx, func(file *mediapkg.InventoryEntry) error {
 		// An entry the listing could not read is skipped, and the entry that stops the listing is
@@ -370,7 +370,7 @@ func (r *runner) resolveListed(
 // skipUnreadable decides what a failed entry does to the listing. An I/O error that does not show the
 // device is gone is the entry's own failure: it is logged and counts toward the limit, and the listing
 // goes on without it. Any other error stops the listing, as does the failure that reaches the limit.
-func (r *runner) skipUnreadable(failures *executor.ReadFailures, file *mediapkg.InventoryEntry) error {
+func (r *runner) skipUnreadable(failures *mediapkg.ReadFailures, file *mediapkg.InventoryEntry) error {
 	if !mediapkg.IsReadIOError(file.Err) || mediapkg.IsReadUnavailable(file.Err) {
 		return file.Err
 	}
@@ -429,7 +429,7 @@ func chooseMediaRead(config *Config, session mediapkg.ReadSession) func(row *Ent
 }
 
 // recordMarkedStored records on a compressed copy's row the signature of its stored bytes when a
-// fresh marker holds it: the marker's top-level hash is the stored bytes' hash that ACP wrote with
+// fresh marker holds it: the marker's top-level hash is the stored bytes' hash written with
 // the copy. A read that decodes the copy hashes the stored bytes itself and replaces it.
 func recordMarkedStored(row *Entry, read mediapkg.SignatureRead) {
 	marker := read.Entry

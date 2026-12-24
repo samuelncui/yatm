@@ -14,13 +14,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/compression"
 	"github.com/samuelncui/yatm/internal/device/tape"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 	"gorm.io/gorm"
@@ -73,7 +73,7 @@ func archiveStorageDescriptor() *mediapkg.Descriptor {
 func TestArchiveTarStagedStorageWaitsForPhysicalCompletion(t *testing.T) {
 	for _, failure := range []string{"none", "unknown WRITE", "accepted cancellation", "filemark", "cleanup"} {
 		t.Run(failure, func(t *testing.T) {
-			// Capture ordinary inputs, then make one original unavailable before ACP opens it.
+			// Capture ordinary inputs, then make one original unavailable before the engine opens it.
 			ctx := context.Background()
 			exe := setupTestExecutor(t, executor.Scripts{})
 			for _, name := range []string{"a-first", "b-missing", "c-last"} {
@@ -126,7 +126,7 @@ func TestArchiveTarStagedStorageWaitsForPhysicalCompletion(t *testing.T) {
 				return err
 			}))
 
-			// ACP and its result writer have drained, but the first packed record has not been accepted yet.
+			// The engine and its result writer have drained, but the first packed record has not been accepted yet.
 			select {
 			case <-device.issued:
 			case err := <-finished:
@@ -205,7 +205,7 @@ func TestArchiveTarStagedStorageWaitsForPhysicalCompletion(t *testing.T) {
 }
 
 func TestArchiveTarStorageUsesExistingBatchAndFinalizationPass(t *testing.T) {
-	// Real ACP results include tar positions before the existing writer persists its configured batches.
+	// Real transfer results include tar positions before the existing writer persists its configured batches.
 	ctx, root := context.Background(), t.TempDir()
 	var items []*Item
 	for i := range 9 {
@@ -239,10 +239,10 @@ func TestArchiveTarStorageUsesExistingBatchAndFinalizationPass(t *testing.T) {
 	require.NoError(t, callbacks.Create().After("gorm:create").Register("test:batch-create", record("create")))
 	require.NoError(t, callbacks.Update().After("gorm:update").Register("test:batch-update", record("update")))
 	reporter := startTestReporter(t, runner)
-	engine, err := acp.NewStream(ctx, reporter.onResults, acp.WithHashPolicy(acp.HashRead), acp.WithResultBatch(4),
-		acp.WithResultFlushInterval(time.Hour), acp.SetToDevice(acp.LinearDevice(true)))
+	engine, err := transfer.NewStream(ctx, reporter.onResults, transfer.WithHashPolicy(transfer.HashRead), transfer.WithResultBatch(4),
+		transfer.WithResultFlushInterval(time.Hour), transfer.SetToDevice(transfer.LinearDevice(true)))
 	require.NoError(t, err)
-	require.NoError(t, (&copySource{failures: new(executor.ReadFailures), reservations: new(mediapkg.Reservations), runner: runner, session: session, pageSize: 3}).consume(ctx, engine))
+	require.NoError(t, (&copySource{failures: new(mediapkg.ReadFailures), reservations: new(mediapkg.Reservations), runner: runner, session: session, pageSize: 3}).consume(ctx, engine))
 	require.NoError(t, reporter.Close())
 	require.NoError(t, reporter.err())
 	var batches []int
@@ -256,7 +256,7 @@ func TestArchiveTarStorageUsesExistingBatchAndFinalizationPass(t *testing.T) {
 	require.Equal(t, []int{1, 4, 4}, batches)
 	require.Zero(t, device.writes.Load())
 	for _, item := range items {
-		require.NotNil(t, runnerItem(t, runner, item.ID).Result.Storage, "ACP results carry tar positions")
+		require.NotNil(t, runnerItem(t, runner, item.ID).Result.Storage, "transfer results carry tar positions")
 	}
 
 	// The original paged path update also filters/corrects storage; no separate inventory lookup remains.
@@ -292,9 +292,9 @@ func TestArchiveCompressedTarResultsCarryStoredSize(t *testing.T) {
 			Stream: compression.StreamOptions{Algorithm: compression.Zstd, Workers: 2}}})
 	require.NoError(t, err)
 	reporter := startTestReporter(t, runner)
-	engine, err := acp.NewStream(ctx, reporter.onResults, acp.WithHashPolicy(acp.HashRead), acp.SetToDevice(acp.LinearDevice(true)))
+	engine, err := transfer.NewStream(ctx, reporter.onResults, transfer.WithHashPolicy(transfer.HashRead), transfer.SetToDevice(transfer.LinearDevice(true)))
 	require.NoError(t, err)
-	require.NoError(t, (&copySource{failures: new(executor.ReadFailures), reservations: new(mediapkg.Reservations), runner: runner, session: session, pageSize: 2}).consume(ctx, engine))
+	require.NoError(t, (&copySource{failures: new(mediapkg.ReadFailures), reservations: new(mediapkg.Reservations), runner: runner, session: session, pageSize: 2}).consume(ctx, engine))
 	require.NoError(t, reporter.Close())
 	require.NoError(t, reporter.err())
 
@@ -369,7 +369,7 @@ func TestArchiveRestartDiscardsProvisionalTarStorage(t *testing.T) {
 func TestArchiveCopyPreservesPageAndStagingFailures(t *testing.T) {
 	for _, failPage := range []bool{false, true} {
 		t.Run(fmt.Sprint(failPage), func(t *testing.T) {
-			// A real ACP result reaches the asynchronous STAGED writer while the feeder requests its next page.
+			// A real transfer result reaches the asynchronous STAGED writer while the feeder requests its next page.
 			path := filepath.Join(t.TempDir(), "source")
 			require.NoError(t, os.WriteFile(path, []byte("content"), 0600))
 			runner := newItemTestRunner(t, &Item{ID: 1, Status: entity.CopyStatus_COPY_STATUS_PENDING,
@@ -379,6 +379,7 @@ func TestArchiveCopyPreservesPageAndStagingFailures(t *testing.T) {
 			defer cancel()
 			ctx = executor.WithJobExecutionSettings(ctx, &entity.JobExecutionSettings{
 				ReadBatch: 1, ReadBufferMax: 1, WriteBufferMax: 1, WriteBatchSize: 1, FlushIntervalMs: 100,
+				DiskTurnMib: 64, BufferMemoryMib: 512,
 			})
 			writeEntered, pageReturned := make(chan struct{}), make(chan struct{})
 			pageErr, writeErr := errors.New("next page unavailable"), errors.New("staging transaction failed")
@@ -478,11 +479,18 @@ func (*voidingTarDevice) Space(context.Context, byte, int32) error {
 }
 
 func TestArchiveTarVoidedMemberFailsTheAttemptAfterANormalFinalize(t *testing.T) {
-	// An original that shrinks mid-read voids only its tar member. Finalize still ends the archive
-	// normally, and the attempt then reports that file as its failure.
+	// An original whose size changes while it is read voids only its tar member. Finalize still ends the
+	// archive normally, and the attempt then reports that file as its failure.
+	for name, size := range map[string]int64{"shrinks": 2, "grows": 4<<10 + 1} {
+		t.Run(name, func(t *testing.T) { testArchiveTarVoidedMember(t, size) })
+	}
+}
+
+// testArchiveTarVoidedMember archives three originals, of which the second has size when it is read.
+func testArchiveTarVoidedMember(t *testing.T, size int64) {
 	ctx := context.Background()
 	exe := setupTestExecutor(t, executor.Scripts{})
-	sources := map[string][]byte{"a-first": bytes.Repeat([]byte("a"), 8<<10), "b-shrinks": bytes.Repeat([]byte("b"), 4<<10), "c-last": []byte("c-last")}
+	sources := map[string][]byte{"a-first": bytes.Repeat([]byte("a"), 48<<20), "b-changes": bytes.Repeat([]byte("b"), 4<<10), "c-last": []byte("c-last")}
 	for name, data := range sources {
 		require.NoError(t, os.WriteFile(filepath.Join(exe.Paths().Source, name), data, 0o600))
 	}
@@ -492,12 +500,12 @@ func TestArchiveTarVoidedMemberFailsTheAttemptAfterANormalFinalize(t *testing.T)
 	require.NoError(t, err)
 	runner := value.(*jobArchiveRunner)
 
-	// One-block records make the first member stream record by record; its first data record comes
-	// after ACP has recorded every source of the page, so the shrunk original fails mid-read.
-	shrink := filepath.Join(exe.Paths().Source, "b-shrinks")
+	// The first member is longer than what the buffers hold, so its first records are written before the
+	// second original is read, after the engine has recorded every source of the page.
+	changed := filepath.Join(exe.Paths().Source, "b-changes")
 	device := &voidingTarDevice{onWrite: func(write int) {
 		if write == 4 {
-			if err := os.Truncate(shrink, 2); err != nil {
+			if err := os.Truncate(changed, size); err != nil {
 				t.Error(err)
 			}
 		}
@@ -525,7 +533,7 @@ func TestArchiveTarVoidedMemberFailsTheAttemptAfterANormalFinalize(t *testing.T)
 	require.Eventually(t, func() bool { return !exe.IsRunning(job.ID) }, 5*time.Second, time.Millisecond)
 
 	// The voided file is the attempt's failure.
-	require.ErrorIs(t, err, acp.ErrSourceRead)
+	require.ErrorIs(t, err, transfer.ErrSourceRead)
 	require.NotErrorIs(t, err, mediapkg.ErrFinalizeUnusable)
 
 	// The archive still ended normally: the other files are published and the stream ends with the
@@ -553,5 +561,5 @@ func TestArchiveTarVoidedMemberFailsTheAttemptAfterANormalFinalize(t *testing.T)
 	require.Equal(t, "format", records[0]["mode"])
 	require.Equal(t, float64(media[0].ID), records[0]["media_id"])
 	require.Equal(t, float64(2), records[0]["file_count"])
-	require.Contains(t, records[0]["error"], acp.ErrSourceRead.Error())
+	require.Contains(t, records[0]["error"], transfer.ErrSourceRead.Error())
 }

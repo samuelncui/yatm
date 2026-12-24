@@ -261,7 +261,7 @@ class CurveTests(unittest.TestCase):
                     self.assertEqual(len(figure.axes), 7)
                     for axis in figure.axes:
                         self.assertEqual(axis.get_xlim(), (-origin, duration - origin))
-                    line = next(line for line in figure.axes[0].lines if line.get_label() == "Raw ACP handoff intervals")
+                    line = next(line for line in figure.axes[0].lines if line.get_label() == "Raw transfer handoff intervals")
                     index = (gap - copy_start) // 2 * 3
                     self.assertTrue(math.isnan(line.get_ydata()[index]))
                     self.assertTrue(math.isnan(line.get_ydata()[index + 1]))
@@ -281,7 +281,7 @@ class CurveTests(unittest.TestCase):
                 with paths[name].open() as source:
                     self.assertEqual(sum(1 for _ in source) - 1, count)
             svg = paths["curve"].read_text()
-            self.assertIn("ACP supply", svg)
+            self.assertIn("Transfer supply", svg)
             self.assertIn("First qualifying", svg)
             self.assertIn("settled", svg)
             self.assertIn("Page34/0", svg)

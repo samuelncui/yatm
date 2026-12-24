@@ -156,7 +156,7 @@ class EvidenceTests(unittest.TestCase):
             check_restore_database(path, self.positions, ["missing"], "9")
 
     def test_signature_and_evidence_checksums_fail_closed(self):
-        # ACP stores a Protobuf SignatureEntry: size (1), mtime_ns (2), sha256 (3), decoded (4, encoded files only).
+        # The signature cache is a Protobuf entry: size (1), mtime_ns (2), sha256 (3), decoded (4, encoded files only).
         signature = b"\x08\x03\x10\xc8\x01\x1a\x20" + self.digest
         check_signature(signature, 3, self.digest.hex())
         legacy = b"ACPS\x01\x01\x00\x00" + struct.pack(">qq", 3, 0) + self.digest

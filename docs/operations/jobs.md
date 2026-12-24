@@ -13,7 +13,7 @@ Archive and Scan with Preview accept Library selections or live Location entries
     yatm-cli files versions 42
     yatm-cli restore create 17 18 --target-location 3 --directory recovered
 
-Preparation alone is not Archive completion. Choose Media on the resulting Job to copy and verify. An associated original that cannot be read is an error, never a substitution by another duplicate File. Preview failure does not undo analysis or archival.
+Preparation alone is not Archive completion. Choose Media on the resulting Job to copy and verify. An associated original that cannot be read is an error, never a substitution by another duplicate File. An original that changes its size before its copy ends, as a log in use does, stays pending while the other files are written. The same holds for a file whose extended attributes are larger than the filesystem of the Media allows: 4 KiB for each on LTFS, and about one block, usually 4 KiB, for all of a file on ext4. Preview failure does not undo analysis or archival.
 
 Restore selects FileVersions and permits confirmed authorized destinations without previous analysis. The browser chooser lists Preferred Locations, starts from the destination of the most recently created Restore and revalidates it; it does not collect browsed files. The [Restore contract](../architecture/restore.md) owns candidates, frozen paths, collisions, actual-content verification and automatic association. Existing originals are never displaced; ignored outputs stay unlinked. Explicit damaged-copy recovery never labels mismatched bytes as a verified version.
 
@@ -73,6 +73,13 @@ blocking. Creation prepares a frozen Job; later waitlist/policy changes do not
 change that Job's selected content. [Restore execution](../architecture/restore.md)
 owns output and retry rules.
 
+A Restore leaves the files it wrote last to the operating system to write to the disk. If the power fails or
+the system crashes during a Restore or within about a minute of its end, files written just before can lack
+their content although the Job counts them as restored, also after you continue it. A Scan of their Location
+with **Read every file** and **View results only** lists them as changed. Delete them in YATM, which also
+removes their original link, and restore them again. A file that had no result yet and holds other content now
+stays pending with that reason; remove it and load the same Media again.
+
 ## Scan
 
 Use **Scan** for selected files, directories, a Location or Media. Choose the signature policy and result handling independently; Preview is an optional stage of the same Job. Refresh only reads the current directory.
@@ -85,11 +92,11 @@ Use **Scan** for selected files, directories, a Location or Media. Choose the si
 
 `analyze create` and `preview create` are convenient presets for this same Scan service and Job kind, not separate runners. `analyze create --mode basic/incremental/force` selects known-only/fill-missing/force-read and publishes originals; `preview create` publishes originals with Preview enabled. Use `scan create --help` for the full combination of controls.
 
-Jobs continue after navigation. A file the Scan cannot read (missing, permission denied or an I/O error such as a damaged disk block) is listed as Missing or Unreadable in Scan results with its error and counted in the Job's progress; the Scan continues, publishes the other files and leaves that file's Library record as it was. Any other failure stops Scan at that Location and leaves its prior records intact; earlier fully published Locations remain committed. A failed or cancelled preparation is terminal. Create and explicitly submit a new Scan to read the complete selection again; the earlier Job can be retained with its evidence. A Scan is neither a filesystem snapshot nor a durable archive.
+Jobs continue after navigation. A file the Scan cannot read (missing, permission denied, an I/O error such as a damaged disk block, or a size that changed before the read ended, as that of a log in use does) is listed as Missing or Unreadable in Scan results with its error and counted in the Job's progress; the Scan continues, publishes the other files and leaves that file's Library record as it was. Any other failure stops Scan at that Location and leaves its prior records intact; earlier fully published Locations remain committed. A failed or cancelled preparation is terminal. Create and explicitly submit a new Scan to read the complete selection again; the earlier Job can be retained with its evidence. A Scan is neither a filesystem snapshot nor a durable archive.
 
 ## Scan Signatures and Previews
 
-Preview generation is an optional Scan stage. Archive can request a companion Scan, which starts once every file is archived and reuses the content the copies read. Scan keeps source/range, Results and Previews visible; Advanced holds signature acquisition, the signature cache choice and optional archived-copy counting. Its summary explains the effective choices. Signature policy selects cache-only reuse, filling missing content facts, or uncached reads. Preview policy independently selects no generation, missing-only generation, or regeneration of every eligible bundle. Cache-only misses are skipped rather than hashed; choose reading missing facts when new files need Previews. Known-only can still read known content for decoding. Results-only avoids catalog publication but still performs requested reads and Preview writes. Comparison reports recorded archived copies, not fresh health checks. Existing Preview metadata is read independently with `preview get`. See [Preview](../architecture/preview.md) for bundle ownership and [ACP integrity](../architecture/media-io.md#acp-and-integrity) for cache versus verification guarantees.
+Preview generation is an optional Scan stage. Archive can request a companion Scan, which starts once every file is archived and reuses the content the copies read. Scan keeps source/range, Results and Previews visible; Advanced holds signature acquisition, the signature cache choice and optional archived-copy counting. Its summary explains the effective choices. Signature policy selects cache-only reuse, filling missing content facts, or uncached reads. Preview policy independently selects no generation, missing-only generation, or regeneration of every eligible bundle. Cache-only misses are skipped rather than hashed; choose reading missing facts when new files need Previews. Known-only can still read known content for decoding. Results-only avoids catalog publication but still performs requested reads and Preview writes. Comparison reports recorded archived copies, not fresh health checks. Existing Preview metadata is read independently with `preview get`. See [Preview](../architecture/preview.md) for bundle ownership and [transfer integrity](../architecture/media-io.md#transfer-and-integrity) for cache versus verification guarantees.
 
 The signature cache is the `user.acp.signature` extended attribute that Archive and Scan write onto each Linux original after reading it, keyed by its size and modification time. It changes no file content or other metadata. On a read-only source or a filesystem without user xattrs the write fails with a logged warning and the Job continues.
 
@@ -110,8 +117,14 @@ Installing the helper does not enable generation. In **Settings → Preview**, e
 
 **Settings → Jobs** holds the pipeline limits that every new Archive, Restore and Scan attempt reads
 when it starts: manifest batch, queued reads, queued results, results per update and the update
-interval. Queue limits count items, not bytes or memory. A running attempt keeps the limits it
-started with. From the CLI, read the group with `yatm-cli settings job` and replace it with
-`--execution-json FILE`. The [execution settings contract](../architecture/jobs.md#execution-settings)
+interval. Queue limits count items, not bytes or memory.
+
+The same page sets **Disk turn**, how much one file reads or writes on a disk before another file's
+turn, and **Buffer memory**, the memory for file content of one running operation. Every running
+operation may hold up to that much at the same time, so lower it on a server with little memory.
+
+A running attempt keeps the limits it started with. From the CLI, read the group with `yatm-cli settings
+job`. `--execution-json FILE` replaces the pipeline limits, Disk turn and Buffer memory together, so the
+file holds every one of these fields. The [execution settings contract](../architecture/settings.md#execution-settings)
 lists the defaults and valid ranges.
 

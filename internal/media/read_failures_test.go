@@ -1,4 +1,4 @@
-package executor
+package media
 
 import (
 	"errors"
@@ -8,16 +8,15 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/internal/device/tape"
-	"github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/transfer"
 )
 
-// readItem stands in for one file handed to ACP; only its identity matters to the counter.
-type readItem struct{ acp.Item }
+// readItem stands in for one file handed to the engine; only its identity matters to the counter.
+type readItem struct{ transfer.Item }
 
-func issueReadItems(counter *ReadFailures, count int) []acp.Item {
-	items := make([]acp.Item, count)
+func issueReadItems(counter *ReadFailures, count int) []transfer.Item {
+	items := make([]transfer.Item, count)
 	for i := range items {
 		items[i] = &readItem{}
 	}
@@ -47,6 +46,7 @@ func TestReadFailuresStopsAfterTheLimitInReadOrder(t *testing.T) {
 	}{
 		{"ten I/O failures", failures(0, ReadFailureLimit, ioErr), ReadFailureLimit - 1},
 		{"Tape medium errors count", failures(0, ReadFailureLimit, medium), ReadFailureLimit - 1},
+		{"files given back unread do not count", failures(0, ReadFailureLimit, transfer.NotStarted(ioErr)), -1},
 		{"nine failures stay below", failures(0, ReadFailureLimit-1, ioErr), -1},
 		{"a read resets the run", append(append(failures(0, 9, ioErr), event{9, nil}), failures(10, 9, ioErr)...), -1},
 		{"other failures neither count nor reset", append(append(failures(0, 5, ioErr),
@@ -116,19 +116,19 @@ func TestReadFailuresNextCountsItemsInOrder(t *testing.T) {
 }
 
 func TestSplitCopyFailureSeparatesSourceAndTargetSides(t *testing.T) {
-	source := fmt.Errorf("%w, %w", acp.ErrSourceRead, syscall.EIO)
+	source := fmt.Errorf("%w, %w", transfer.ErrSourceRead, syscall.EIO)
 	target := &fs.PathError{Op: "write", Path: "out", Err: syscall.EIO}
-	if read, write := SplitCopyFailure(acp.Result{Err: os.ErrNotExist}); !errors.Is(read, os.ErrNotExist) || write != nil {
+	if read, write := SplitCopyFailure(transfer.Result{Err: os.ErrNotExist}); !errors.Is(read, os.ErrNotExist) || write != nil {
 		t.Errorf("item failure = %v, %v", read, write)
 	}
-	if read, write := SplitCopyFailure(acp.Result{Targets: []acp.TargetResult{{Err: source}}}); !errors.Is(read, syscall.EIO) || write != nil {
+	if read, write := SplitCopyFailure(transfer.Result{Targets: []transfer.TargetResult{{Err: source}}}); !errors.Is(read, syscall.EIO) || write != nil {
 		t.Errorf("source failure in a target = %v, %v", read, write)
 	}
-	read, write := SplitCopyFailure(acp.Result{Targets: []acp.TargetResult{{Err: target}}})
-	if media.IsReadIOError(read) || !errors.Is(write, syscall.EIO) {
+	read, write := SplitCopyFailure(transfer.Result{Targets: []transfer.TargetResult{{Err: target}}})
+	if IsReadIOError(read) || !errors.Is(write, syscall.EIO) {
 		t.Errorf("target failure = %v, %v; its read side must not count as an I/O failure", read, write)
 	}
-	if read, write := SplitCopyFailure(acp.Result{Targets: []acp.TargetResult{{}}}); read != nil || write != nil {
+	if read, write := SplitCopyFailure(transfer.Result{Targets: []transfer.TargetResult{{}}}); read != nil || write != nil {
 		t.Errorf("success = %v, %v", read, write)
 	}
 }

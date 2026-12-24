@@ -10,16 +10,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/executor"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 )
 
 type endpointWriteSession struct {
 	plainWrite
-	opened    map[string]acp.ContentMetadata
+	opened    map[string]transfer.ContentMetadata
 	bytes     map[string]*bytes.Buffer
 	completed []*mediapkg.CompletedFile
 }
@@ -55,7 +54,7 @@ type archiveEndpointTarget struct {
 
 func (e *archiveEndpointTarget) Position() (*entity.StoragePosition, *int64) { return nil, nil }
 
-func (e *archiveEndpointTarget) Open(_ context.Context, metadata acp.ContentMetadata) (acp.ContentWriter, error) {
+func (e *archiveEndpointTarget) Open(_ context.Context, metadata transfer.ContentMetadata) (transfer.ContentWriter, error) {
 	e.session.opened[e.path] = metadata
 	e.session.bytes[e.path] = new(bytes.Buffer)
 	return &archiveEndpointWriter{archiveEndpointTarget: e}, nil
@@ -90,13 +89,13 @@ func TestArchiveEndpointUsesActualFactsAndFinalInventory(t *testing.T) {
 	}
 	runner := newItemTestRunner(t, manifest...)
 	reporter := startTestReporter(t, runner)
-	session := &endpointWriteSession{opened: make(map[string]acp.ContentMetadata), bytes: make(map[string]*bytes.Buffer)}
+	session := &endpointWriteSession{opened: make(map[string]transfer.ContentMetadata), bytes: make(map[string]*bytes.Buffer)}
 
-	// The real ACP lane feeds native sources into endpoint writers and the Archive result writer.
-	stream, err := acp.NewStream(context.Background(), reporter.onResults, acp.WithHashPolicy(acp.HashRead),
-		acp.SetToDevice(acp.LinearDevice(true)))
+	// The real engine lane feeds native sources into endpoint writers and the Archive result writer.
+	stream, err := transfer.NewStream(context.Background(), reporter.onResults, transfer.WithHashPolicy(transfer.HashRead),
+		transfer.SetToDevice(transfer.LinearDevice(true)))
 	require.NoError(t, err)
-	source := &copySource{failures: new(executor.ReadFailures), reservations: new(mediapkg.Reservations), runner: runner, session: session, pageSize: 2}
+	source := &copySource{failures: new(mediapkg.ReadFailures), reservations: new(mediapkg.Reservations), runner: runner, session: session, pageSize: 2}
 	copyErr := source.consume(context.Background(), stream)
 	require.NoError(t, reporter.Close())
 	require.NoError(t, reporter.err())
@@ -131,7 +130,7 @@ type settlingEndpointTarget struct {
 	onOpen func()
 }
 
-func (e *settlingEndpointTarget) Open(ctx context.Context, metadata acp.ContentMetadata) (acp.ContentWriter, error) {
+func (e *settlingEndpointTarget) Open(ctx context.Context, metadata transfer.ContentMetadata) (transfer.ContentWriter, error) {
 	if e.onOpen != nil {
 		e.onOpen()
 	}
@@ -143,7 +142,7 @@ type settlingEndpointWriter struct{ *archiveEndpointWriter }
 
 func (w *settlingEndpointWriter) Finish(cause error) error {
 	if cause != nil {
-		return fmt.Errorf("%w, member padded", acp.ErrMemberSettled)
+		return fmt.Errorf("%w, member padded", transfer.ErrMemberSettled)
 	}
 	return w.archiveEndpointWriter.Finish(nil)
 }
@@ -171,31 +170,35 @@ func TestArchiveEndpointSettledSourceFailureFailsOnlyItsFile(t *testing.T) {
 	for index, name := range []string{"a.txt", "b-shrinks.txt", "c.txt"} {
 		source := filepath.Join(root, name)
 		require.NoError(t, os.WriteFile(source, []byte("content of "+name), 0o640))
+		if index == 0 {
+			// The first original fills the buffer memory, so the second is not read before the stream is there.
+			require.NoError(t, os.Truncate(source, transfer.MinBufferMemory+1))
+		}
 		manifest = append(manifest, &Item{ID: int64(index + 1), Status: entity.CopyStatus_COPY_STATUS_PENDING,
 			Size: 999, TargetPath: name, Data: &entity.ArchiveManifestFile{SourcePath: source, FileId: 1}})
 	}
 	runner := newItemTestRunner(t, manifest...)
 	reporter := startTestReporter(t, runner)
-	// The second original shrinks after ACP recorded its size and before it is read, so its read
+	// The second original shrinks after the engine recorded its size and before it is read, so its read
 	// fails mid-member. Endpoint members run one at a time, and a.txt's holds the lane until the
-	// copy source asks for c.txt's target; with one row per page, that is after ACP indexed
+	// copy source asks for c.txt's target; with one row per page, that is after the engine indexed
 	// b-shrinks.txt.
 	open := make(chan struct{})
 	session := &settlingEndpointSession{
-		endpointWriteSession: &endpointWriteSession{opened: make(map[string]acp.ContentMetadata), bytes: make(map[string]*bytes.Buffer)},
+		endpointWriteSession: &endpointWriteSession{opened: make(map[string]transfer.ContentMetadata), bytes: make(map[string]*bytes.Buffer)},
 		onOpen:               map[string]func(){"a.txt": func() { <-open }},
 		onTarget: map[string]func(){"c.txt": func() {
 			defer close(open)
 			require.NoError(t, os.Truncate(manifest[1].Data.SourcePath, 2))
 		}},
 	}
-	stream, err := acp.NewStream(context.Background(), reporter.onResults, acp.WithHashPolicy(acp.HashRead),
-		acp.SetToDevice(acp.LinearDevice(true)))
+	stream, err := transfer.NewStream(context.Background(), reporter.onResults, transfer.WithHashPolicy(transfer.HashRead),
+		transfer.SetToDevice(transfer.LinearDevice(true)), transfer.WithBufferMemory(transfer.MinBufferMemory))
 	require.NoError(t, err)
-	source := &copySource{failures: new(executor.ReadFailures), reservations: new(mediapkg.Reservations), runner: runner, session: session, pageSize: 1}
+	source := &copySource{failures: new(mediapkg.ReadFailures), reservations: new(mediapkg.Reservations), runner: runner, session: session, pageSize: 1}
 	require.NoError(t, source.consume(context.Background(), stream))
 	require.NoError(t, reporter.Close())
-	require.ErrorIs(t, reporter.err(), acp.ErrSourceRead)
+	require.ErrorIs(t, reporter.err(), transfer.ErrSourceRead)
 
 	result, err := session.Finalize(context.Background(), nil)
 	require.NoError(t, err)

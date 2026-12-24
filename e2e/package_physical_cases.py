@@ -567,7 +567,7 @@ class PhysicalCases(PhysicalEvidence, TapeWorkflows):
             actual_size = int(self.test.remote(["stat", "-c", "%s", "--", path]).stdout)
             require(actual == digest and actual_size == size, "Actual restored bytes differ from source.")
             if size:
-                # A zero-length file has no content to cache, so ACP writes it no signature.
+                # A zero-length file has no content to cache, so the transfer layer writes it no signature.
                 signature = self.test.remote(["getfattr", "--only-values", "-n", "user.acp.signature", "--", path]).stdout
                 check_signature(signature, size, digest)
             hashes[relative] = {"size": size, "sha256": digest}

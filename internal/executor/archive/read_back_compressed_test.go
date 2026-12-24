@@ -11,11 +11,10 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/compression"
-	"github.com/samuelncui/yatm/internal/executor"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 )
 
@@ -75,38 +74,38 @@ func TestReadBackOfNativeCompressedCopies(t *testing.T) {
 			// A matching copy stays; a stored signature mismatch and a copy that does not decode return.
 			_, err := runner.readBackStaged(withJobSettings(ctx), ctx, disc)
 			require.ErrorContains(t, err, "did not confirm 2 written files")
-			require.NotErrorIs(t, err, executor.ErrReadFailureLimit)
+			require.NotErrorIs(t, err, mediapkg.ErrReadFailureLimit)
 			require.True(t, disc.finalized)
 			require.Equal(t, []string{"a.txt", "b.txt"}, stagedPaths(t, runner))
 		})
 	}
 }
 
-// TestACPReportsADecodeFailureAsEncodedContent pins the error the read-back classifies on: ACP
+// TestTransferReportsADecodeFailureAsEncodedContent pins the error the read-back classifies on: the engine
 // delivers it for a real zstd or lz4 decode failure of a native copy.
-func TestACPReportsADecodeFailureAsEncodedContent(t *testing.T) {
+func TestTransferReportsADecodeFailureAsEncodedContent(t *testing.T) {
 	for _, algorithm := range []compression.Algorithm{compression.Zstd, compression.LZ4} {
 		t.Run(string(algorithm), func(t *testing.T) {
 			ctx := context.Background()
 			dir := t.TempDir()
 			row := compressedDiscItem(t, dir, 1, "a.txt", algorithm, truncated, nil)
 			item := &readBackItem{row: row}
-			item.ACPSource = mediapkg.NewACPSource(
+			item.BoundSource = mediapkg.NewBoundSource(
 				row.MediaPath, mediapkg.SourceRef{Path: filepath.Join(dir, row.MediaPath)},
 				row.Result.GetStorage(), row.Result.GetSizeBytes(), &item.stored,
 			)
 
-			var results []acp.Result
-			engine, err := acp.NewStream(ctx, func(batch []acp.Result) error {
+			var results []transfer.Result
+			engine, err := transfer.NewStream(ctx, func(batch []transfer.Result) error {
 				results = append(results, batch...)
 				return nil
-			}, acp.WithHashPolicy(acp.HashRead))
+			}, transfer.WithHashPolicy(transfer.HashRead))
 			require.NoError(t, err)
 			require.NoError(t, engine.Submit(item))
 			require.NoError(t, engine.Close())
 
 			require.Len(t, results, 1)
-			require.ErrorIs(t, results[0].Err, acp.ErrEncodedContent)
+			require.ErrorIs(t, results[0].Err, transfer.ErrEncodedContent)
 			require.True(t, mediapkg.IsDecodeFailure(results[0].Err))
 			require.False(t, mediapkg.IsReadIOError(results[0].Err))
 		})
@@ -132,6 +131,6 @@ func TestReadBackDecodeFailureOnNativeCopiesNeitherCountsNorResetsTheRun(t *test
 
 	// Six I/O failures, a copy that does not decode and six more are twelve in a row.
 	_, err := runner.readBackStaged(withJobSettings(ctx), ctx, disc)
-	require.ErrorIs(t, err, executor.ErrReadFailureLimit)
+	require.ErrorIs(t, err, mediapkg.ErrReadFailureLimit)
 	require.Equal(t, []string{"00.txt"}, stagedPaths(t, runner))
 }

@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/apis"
 	"github.com/samuelncui/yatm/internal/executor"
@@ -22,6 +21,7 @@ import (
 	"github.com/samuelncui/yatm/internal/executor/executortest"
 	_ "github.com/samuelncui/yatm/internal/executor/restore"
 	_ "github.com/samuelncui/yatm/internal/executor/scan"
+	"github.com/samuelncui/yatm/internal/fileio/signature"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/resource"
 	settingspkg "github.com/samuelncui/yatm/internal/settings"

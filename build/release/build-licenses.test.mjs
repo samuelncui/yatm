@@ -15,7 +15,7 @@ test('split notice collection preserves the full graph without frontend dependen
     fs.writeFileSync(file, data, { mode });
   };
   for (const name of ['build-licenses.mjs', 'native-notices.mjs']) write(`build/release/${name}`, fs.readFileSync(new URL(name, import.meta.url)));
-  for (const name of ['THIRD_PARTY_NOTICES', 'licenses/lto-info.LICENSE', 'licenses/react-dnd.LICENSE', 'module/LICENSE', 'goroot/LICENSE', 'frontend/node_modules/example/LICENSE']) write(name, 'public attribution');
+  for (const name of ['THIRD_PARTY_NOTICES', 'licenses/lto-info.LICENSE', 'licenses/react-dnd.LICENSE', 'licenses/golang-exp-mmap.LICENSE', 'module/LICENSE', 'goroot/LICENSE', 'frontend/node_modules/example/LICENSE']) write(name, 'public attribution');
   const jptLicense = fs.readFileSync(new URL('../../licenses/jpt-lkh-amz.LICENSE', import.meta.url));
   write('licenses/jpt-lkh-amz.LICENSE', jptLicense);
   write('frontend/package.json', JSON.stringify({ dependencies: { example: '1.0.0' } }));

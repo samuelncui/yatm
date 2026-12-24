@@ -13,13 +13,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
-	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/compression"
 	"github.com/samuelncui/yatm/internal/executor"
+	"github.com/samuelncui/yatm/internal/fileio/signature"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/proto"
@@ -27,7 +27,7 @@ import (
 
 // encodedItem copies one source through a compressed target's encoder, as an Archive copy does.
 type encodedItem struct {
-	*acp.SimpleJob
+	*transfer.SimpleJob
 	target media.TargetRef
 }
 
@@ -35,22 +35,22 @@ func (i *encodedItem) TargetEncoder() (string, func(io.Writer) (io.WriteCloser, 
 	return i.target.Encoder()
 }
 
-// writeCompressedCopy runs a real ACP copy of plain to target through the codec, leaving the
+// writeCompressedCopy runs a real transfer copy of plain to target through the codec, leaving the
 // signature entry that marks it, and returns its stored size.
 func writeCompressedCopy(t *testing.T, target string, plain []byte, algorithm compression.Algorithm) int64 {
 	t.Helper()
-	return writeCompressedCopyWith(t, target, plain, algorithm, acp.HashRead)
+	return writeCompressedCopyWith(t, target, plain, algorithm, transfer.HashRead)
 }
 
-// writeCompressedCopyWith writes the copy under the given hash policy; ACP's marker holds both hashes under either.
-func writeCompressedCopyWith(t *testing.T, target string, plain []byte, algorithm compression.Algorithm, policy acp.HashPolicy) int64 {
+// writeCompressedCopyWith writes the copy under the given hash policy; the engine's marker holds both hashes under either.
+func writeCompressedCopyWith(t *testing.T, target string, plain []byte, algorithm compression.Algorithm, policy transfer.HashPolicy) int64 {
 	t.Helper()
 	source := filepath.Join(t.TempDir(), "source")
 	require.NoError(t, os.WriteFile(source, plain, 0o644))
 	require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o755))
 	ref := media.TargetRef{Path: target, Encoding: &media.Encoding{Stream: compression.StreamOptions{Algorithm: algorithm, Workers: 2}}}
 	var failure error
-	stream, err := acp.NewStream(t.Context(), func(results []acp.Result) error {
+	stream, err := transfer.NewStream(t.Context(), func(results []transfer.Result) error {
 		for _, result := range results {
 			failure = errors.Join(failure, result.Err)
 			for _, written := range result.Targets {
@@ -58,9 +58,9 @@ func writeCompressedCopyWith(t *testing.T, target string, plain []byte, algorith
 			}
 		}
 		return nil
-	}, acp.WithHashPolicy(policy))
+	}, transfer.WithHashPolicy(policy))
 	require.NoError(t, err)
-	require.NoError(t, stream.Submit(&encodedItem{SimpleJob: &acp.SimpleJob{Path: source, Dsts: []string{target}}, target: ref}))
+	require.NoError(t, stream.Submit(&encodedItem{SimpleJob: &transfer.SimpleJob{Path: source, Dsts: []string{target}}, target: ref}))
 	require.NoError(t, stream.Close())
 	require.NoError(t, stream.Wait())
 	require.NoError(t, failure)
@@ -175,7 +175,7 @@ func TestMediaScanComparesCompressedVolumeCopiesByPlaintext(t *testing.T) {
 	require.Equal(t, entity.PositionHealth_POSITION_HEALTH_UNREADABLE, readVerifyPosition(t, exe, corrupt).HealthStatus)
 }
 
-// damageMarker replaces a copy's ACP signature entry with bytes that are not an entry, so that no
+// damageMarker replaces a copy's signature entry with bytes that are not an entry, so that no
 // inventory can read its marker.
 func damageMarker(t *testing.T, filename string) {
 	t.Helper()
@@ -199,7 +199,7 @@ func TestMediaScanAnswerFromACacheEntryIsNoCheck(t *testing.T) {
 	plain := compressedPlain("cached")
 	name := "cached.txt.yatm.zst"
 	filename := filepath.Join(volume.Root, name)
-	stored := writeCompressedCopyWith(t, filename, plain, compression.Zstd, acp.HashReadRefresh)
+	stored := writeCompressedCopyWith(t, filename, plain, compression.Zstd, transfer.HashReadRefresh)
 	info, err := os.Stat(filename)
 	require.NoError(t, err)
 	hash := sha256.Sum256(plain)
@@ -389,7 +389,7 @@ func scanVolume(t *testing.T, exe *executor.Executor, volume *diskVolume, policy
 }
 
 func TestMediaScanReadAsIsAnsweredFromACacheEntryIsUnchangedNotChecked(t *testing.T) {
-	// A copy whose marker is gone but whose bytes carry a plain cache entry is read as is, and ACP
+	// A copy whose marker is gone but whose bytes carry a plain cache entry is read as is, and the engine
 	// answers from that entry: the hash is the recorded stored signature, so the copy is unchanged
 	// without a check and applying keeps its record.
 	ctx := context.Background()

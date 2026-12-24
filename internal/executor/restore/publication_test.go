@@ -45,7 +45,7 @@ func TestRestoreResultCheckpointFailureRetainsPendingOutputForRetry(t *testing.T
 			return nil
 		}
 	}
-	// Fail the durable result checkpoint after ACP has produced complete output bytes.
+	// Fail the durable result checkpoint after the engine has produced complete output bytes.
 	require.NoError(t, runner.db.Callback().Create().Before("gorm:create").Register("test:fail-result-checkpoint", func(tx *gorm.DB) {
 		output, ok := tx.Statement.Dest.(*File)
 		if tx.Statement.Table == "files" && ok && output.staged() {

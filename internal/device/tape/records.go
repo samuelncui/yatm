@@ -29,7 +29,7 @@ type RecordResult struct {
 	Sense                       Sense
 }
 
-// Records uses one SCSI command per record, independent of ACP chunks. Commands remain serialized
+// Records uses one SCSI command per record, independent of engine chunks. Commands remain serialized
 // by its Transport; callers freeze mode before constructing this reader/writer.
 type Records struct {
 	Transport          Transport

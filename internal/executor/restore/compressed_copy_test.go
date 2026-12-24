@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/compression"
 	devicepkg "github.com/samuelncui/yatm/internal/device"
@@ -23,13 +22,14 @@ import (
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/media"
 	"github.com/samuelncui/yatm/internal/resource"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
 
 // encodedItem copies one source through a compressed target's encoder, as an Archive copy does.
 type encodedItem struct {
-	*acp.SimpleJob
+	*transfer.SimpleJob
 	target media.TargetRef
 }
 
@@ -37,7 +37,7 @@ func (i *encodedItem) TargetEncoder() (string, func(io.Writer) (io.WriteCloser, 
 	return i.target.Encoder()
 }
 
-// writeCompressedCopy runs a real ACP copy of plain to target through the codec, leaving the
+// writeCompressedCopy runs a real transfer copy of plain to target through the codec, leaving the
 // signature entry that marks it, and returns its stored size.
 func writeCompressedCopy(t *testing.T, target string, plain []byte) int64 {
 	t.Helper()
@@ -47,7 +47,7 @@ func writeCompressedCopy(t *testing.T, target string, plain []byte) int64 {
 	algorithm := algorithmNamed(target)
 	ref := media.TargetRef{Path: target, Encoding: &media.Encoding{Stream: compression.StreamOptions{Algorithm: algorithm, Workers: 2}}}
 	var failure error
-	stream, err := acp.NewStream(t.Context(), func(results []acp.Result) error {
+	stream, err := transfer.NewStream(t.Context(), func(results []transfer.Result) error {
 		for _, result := range results {
 			failure = errors.Join(failure, result.Err)
 			for _, written := range result.Targets {
@@ -55,9 +55,9 @@ func writeCompressedCopy(t *testing.T, target string, plain []byte) int64 {
 			}
 		}
 		return nil
-	}, acp.WithHashPolicy(acp.HashRead))
+	}, transfer.WithHashPolicy(transfer.HashRead))
 	require.NoError(t, err)
-	require.NoError(t, stream.Submit(&encodedItem{SimpleJob: &acp.SimpleJob{Path: source, Dsts: []string{target}}, target: ref}))
+	require.NoError(t, stream.Submit(&encodedItem{SimpleJob: &transfer.SimpleJob{Path: source, Dsts: []string{target}}, target: ref}))
 	require.NoError(t, stream.Close())
 	require.NoError(t, stream.Wait())
 	require.NoError(t, failure)
@@ -268,7 +268,9 @@ type damagedMember struct {
 	info os.FileInfo
 }
 
-func memberDamage() error { return fmt.Errorf("%w, %w", acp.ErrMemberSettled, compression.ErrCorrupt) }
+func memberDamage() error {
+	return fmt.Errorf("%w, %w", transfer.ErrMemberSettled, compression.ErrCorrupt)
+}
 
 func (m damagedMember) Open(context.Context) (fs.File, error) {
 	return &damagedMemberReader{info: m.info}, nil
@@ -332,9 +334,9 @@ func readTarMembers(t *testing.T, runner *jobRestoreRunner, session *tarMemberSe
 	t.Helper()
 	ctx := context.Background()
 	buffer := startTestBuffer(t, runner)
-	items := &copyItems{failures: new(executor.ReadFailures), runner: runner, mediaID: mediaID, session: session, batch: 1}
-	engine, err := acp.NewStream(ctx, buffer.onResults, acp.WithHashPolicy(acp.HashReadRefresh), acp.Overwrite(true),
-		acp.SetFromDevice(media.DeviceOptions(session.Capabilities().Read)...))
+	items := &copyItems{failures: new(media.ReadFailures), runner: runner, mediaID: mediaID, session: session, batch: 1}
+	engine, err := transfer.NewStream(ctx, buffer.onResults, transfer.WithHashPolicy(transfer.HashReadRefresh), transfer.Overwrite(true),
+		transfer.SetFromDevice(media.DeviceOptions(session.Capabilities().Read)...))
 	require.NoError(t, err)
 	return buffer, items, errors.Join(items.consume(ctx, engine), buffer.Close())
 }

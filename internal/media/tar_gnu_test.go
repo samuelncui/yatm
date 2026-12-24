@@ -14,8 +14,8 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/internal/compression"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 )
 
@@ -142,7 +142,7 @@ func TestTarGNUExtraction(t *testing.T) {
 	}
 	writeTarTestMember(t, write, "before-tail", []byte("saved"), nil)
 	ref, _ := write.Target("tail", 10000)
-	w, err := ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarTestInfo{name: "tail", size: 10000}})
+	w, err := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarTestInfo{name: "tail", size: 10000}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +249,7 @@ func TestTarCompressedPublicRecovery(t *testing.T) {
 			writeTarTestMember(t, write, "before-tail", tarTestText(6000, 92), nil)
 			ref, err := write.Target("tail", 100000)
 			require.NoError(t, err)
-			w, err := ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarTestInfo{name: "tail", size: 100000}})
+			w, err := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarTestInfo{name: "tail", size: 100000}})
 			require.NoError(t, err)
 			_, cause := w.Write(randomTarBytes(100000, 93))
 			cause = errors.Join(cause, w.Finish(cause))
@@ -291,7 +291,7 @@ func TestTarGNUExtractionOfVoidedMember(t *testing.T) {
 	if gnu == "" {
 		t.Skip("GNU tar unavailable; set YATM_GNU_TAR to run public-tool acceptance")
 	}
-	sourceErr := fmt.Errorf("%w, %w", acp.ErrSourceRead, syscall.EIO)
+	sourceErr := fmt.Errorf("%w, %w", transfer.ErrSourceRead, syscall.EIO)
 	for _, tc := range []struct {
 		name    string
 		options TarSessionOptions
@@ -316,11 +316,11 @@ func TestTarGNUExtractionOfVoidedMember(t *testing.T) {
 			writeTarTestMember(t, s, "before", []byte("before"), nil)
 			ref, err := s.Target("dir/bad", 3000)
 			require.NoError(t, err)
-			w, err := ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarTestInfo{name: "bad", size: 3000}})
+			w, err := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarTestInfo{name: "bad", size: 3000}})
 			require.NoError(t, err)
 			_, err = w.Write(bytes.Repeat([]byte("x"), 1000))
 			require.NoError(t, err)
-			require.ErrorIs(t, w.Finish(sourceErr), acp.ErrMemberSettled)
+			require.ErrorIs(t, w.Finish(sourceErr), transfer.ErrMemberSettled)
 			writeTarTestMember(t, s, "after", []byte("after"), nil)
 			result, err := s.Finalize(context.Background(), nil)
 			require.NoError(t, err)

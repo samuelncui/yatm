@@ -10,11 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 )
 
@@ -139,7 +138,7 @@ func TestLegacyRestoreFrozenRootAllowsMissingAuthorizedOutputDirectory(t *testin
 }
 
 // claimTestOutputs resolves one random-access page, creating each item's output as an attempt does.
-func claimTestOutputs(t *testing.T, runner *jobRestoreRunner, mediaID int64) (*copyItems, []acp.Item) {
+func claimTestOutputs(t *testing.T, runner *jobRestoreRunner, mediaID int64) (*copyItems, []transfer.Item) {
 	t.Helper()
 	source := newTestCopyItems(runner, mediaID, mediapkg.Capabilities{Read: mediapkg.AccessRandom})
 	items, err := source.nextPage(context.Background())
@@ -160,7 +159,7 @@ func TestRestoreOutputCreationResolvesConflictsAtWriteTime(t *testing.T) {
 	require.NoError(t, os.WriteFile(target, []byte("saved"), 0644))
 	before, err := os.Stat(target)
 	require.NoError(t, err)
-	saved, err := executor.VerifyObservedContent(ctx, target)
+	saved, err := exe.VerifyObservedContent(ctx, target)
 	require.NoError(t, err)
 	require.Equal(t, before.Size(), saved.SizeBytes)
 	require.NoError(t, os.WriteFile(target, []byte("other"), 0644))

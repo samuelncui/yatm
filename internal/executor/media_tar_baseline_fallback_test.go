@@ -8,12 +8,12 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/device/tape"
 	"github.com/samuelncui/yatm/internal/device/tape/tapetest"
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
@@ -47,7 +47,7 @@ func (p *tarBaselineProvider) Open(identity tape.Identity) (tape.Transport, erro
 	}}}, nil
 }
 
-func TestTarFactoryBaselineFormatAppendSelectedACPReadWithoutOptionalFeatures(t *testing.T) {
+func TestTarFactoryBaselineFormatAppendSelectedTransferReadWithoutOptionalFeatures(t *testing.T) {
 	for _, source := range []string{"builtin", "configured"} {
 		t.Run(source, func(t *testing.T) {
 			// Admit AUTO while optional hardware facts remain unavailable; MAM identity is required.
@@ -78,7 +78,7 @@ func TestTarFactoryBaselineFormatAppendSelectedACPReadWithoutOptionalFeatures(t 
 			contents := [][]byte{[]byte("first archive content")}
 			write, err := newTarFixtureWriteSession(openWrite(ctx, backend, tarFormatTarget(entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE)))
 			require.NoError(t, err)
-			copied := []acp.Result{tarWriteFixtureMember(t, write, "first.txt", contents[0])}
+			copied := []transfer.Result{tarWriteFixtureMember(t, write, "first.txt", contents[0])}
 			formatted, err := write.Finalize(ctx, nil)
 			require.NoError(t, err)
 			require.Equal(t, "ABC001", formatted.Media.Identity)
@@ -136,13 +136,13 @@ func TestTarFactoryBaselineFormatAppendSelectedACPReadWithoutOptionalFeatures(t 
 				require.True(t, proto.Equal(members[index].Storage, entry.Storage))
 			}
 
-			// Selected ACP reads preserve bytes/hash/file metadata, the later Tape file first.
+			// Selected reads preserve bytes/hash/file metadata, the later Tape file first.
 			for _, index := range []int{1, 0} {
 				member := members[index]
 				ref, err := read.Source(mediapkg.ReadRequest{Path: member.Path, Storage: member.Storage})
 				require.NoError(t, err)
 				output := filepath.Join(t.TempDir(), "restored")
-				restored := runTarFixtureStream(t, &tarFixtureItem{SimpleJob: &acp.SimpleJob{
+				restored := runTarFixtureStream(t, &tarFixtureItem{SimpleJob: &transfer.SimpleJob{
 					Path: member.Path, Dsts: []string{output}}, source: ref.Content})
 				require.Equal(t, copied[index].SHA256, restored.SHA256)
 				require.Equal(t, copied[index].Mode, restored.Mode)

@@ -23,6 +23,7 @@ The [suite manifest](../../dev/performance/suites.json) selects the appropriate 
 | `read-fast` | Representative tar/LTFS planning benchmarks and all five development seeds | Restore planning development and affected pull requests |
 | `read` | The same planning benchmarks, all five development and five acceptance seeds, and fixed references | Complete Restore route-quality acceptance |
 | `read-resources` | Streamed 100,000/1,000,000-item budget and cancellation cases, plus production tar evaluator cases | Restore planning resource and cleanup acceptance |
+| `transfer` | Archive, Restore and Media Scan of 4 × 1 GiB and 100,000 × 10 KiB files on a tar Tape and a Volume, uncompressed, zstd and lz4 | Transfer-layer changes, on a Linux host |
 
 For List/Scan choose one of `fast`, `critical` or `release`; do not repeat the smaller tiers inside
 a release run. Use `migration` separately when its reconciliation changes. Large-data correctness
@@ -107,6 +108,28 @@ manifests of 1,000, 10,000, 100,000 and 1,000,000 synthetic files in 200-row pag
 total, forward/reverse cursors and a far offset. Fixture construction and correctness
 checks are outside timing. This measures manifest queries and result projection, not
 Archive preparation, RPC transport, browser rendering or physical Tape I/O.
+
+Transfer throughput uses `go test ./internal/executor/archive -run '^$' -bench '^BenchmarkTransfer$'
+-benchtime=1x -benchmem -count=1 -timeout 3h`, or the `transfer` tier, whose suite extends Go's
+30-minute timeout to three hours. It runs real Jobs through the gRPC services on a tar Tape in the
+stand-in drive, formatted with the default variable 512 KiB records, and on a Volume of the stand-in
+Hard disk, each with Compression off, zstd and lz4 at the built-in level and workers. `archive` times
+the Media write of a prepared Archive, `restore` the Media read of a prepared Restore into an empty
+Location, and `scan` a Media Scan that reads every copy: a Tape always does, a Volume under
+FORCE_READ. Each case reports MB/s of source bytes, `cpu-s/op` (the process's user and system CPU
+time) and allocations; a tar Archive's `B/op` includes the stand-in drive's copy of every record. The
+fixtures are 4 × 1 GiB and 100,000 × 10 KiB files of 1 KiB blocks that alternate seeded random bytes
+with repeated text, so they compress about 2:1; `YATM_TRANSFER_BENCH_SCALE=small` shrinks them to
+4 × 8 MiB and 1,000 × 10 KiB for a quick check. `YATM_TRANSFER_BENCH_COLD=1` creates
+the originals in a random order and drops them from the page cache before `archive`, which then reads
+them from all over the disk. Every Media kind, fixture and Compression choice
+has its own Catalog, and the signature cache an earlier Archive wrote onto the originals is removed
+first. Fixture generation, Job preparation and checks are outside the timer; a case fails unless
+every file is submitted to one Media and recorded there healthy with its source's size and SHA-256,
+a Volume copy carries the signature cache, the Tape's records hold the stored bytes, every restored
+file has its source's SHA-256 and the Scan matches every copy. Run it on a Linux host: it writes
+about 45 GiB, holding at most 13 GiB at a time, keeps a Tape of up to 4 GiB in memory and needs user
+extended attributes in `TMPDIR`.
 
 Legacy migration changes use the same collector with `--tier migration`; it runs
 `BenchmarkPrepareArchivedVersions` once on each source with `-benchtime=1x`, records identities
@@ -215,7 +238,8 @@ changing the inputs. Sources are measured on the same host, not compared with un
 machine timings. Ambient Go configuration and workspace/module edits are disabled.
 
 The [comparison](../../dev/check-performance.mjs) reports each measured time/allocation value and
-percentage change. An increase above 10% flags the case for review; it does not prove a code
+percentage change. An increase above 10%, or a throughput such as MB/s falling to less than the
+baseline divided by 1.1, flags the case for review; it does not prove a code
 regression or fail a completed comparison. CI highlights these flags as warnings. Missing, invalid
 or failed measurements still fail the command. Review the flagged implementation and measurement
 conditions before accepting the change; if necessary, rerun only that case on both sources. Keep

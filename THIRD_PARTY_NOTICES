@@ -11,6 +11,10 @@ The source-directory MIT license, Copyright (c) 2021 Keld Helsgaun, is
 reproduced in licenses/jpt-lkh-amz.LICENSE from the same revision's
 LKH-AMZ/SRC/LICENSE.txt.
 
+internal/fileio/mmap*.go adapts the memory-mapped reader of golang.org/x/exp/mmap,
+Copyright The Go Authors, under the BSD license reproduced in
+licenses/golang-exp-mmap.LICENSE.
+
 The @react-dnd/* packages inherit the react-dnd monorepo's MIT license:
 https://github.com/react-dnd/react-dnd/blob/main/LICENSE
 Some published subpackages omit that file. A copy is maintained in

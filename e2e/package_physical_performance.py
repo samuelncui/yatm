@@ -154,7 +154,7 @@ class PerformanceCases(PhysicalCases):
             "start_ns": started_wall, "elapsed_seconds": elapsed, "job": settled,
             "logical_bytes": logical_bytes, "logical_bytes_per_second": logical_bytes / elapsed,
             "app_interval_seconds": 2, "driver_interval_seconds": 5, "driver_sampling": driver,
-            "scope": "Media admission through settled Job; independent ACP handoff, drive proxies and resources; "
+            "scope": "Media admission through settled Job; independent transfer handoff, drive proxies and resources; "
                      "normal finalization/publication included, sampler shutdown excluded",
             "repositions": "page34 rate proxy, not cumulative events or proof of physical commitment"})
         analyze_samples(raw, self.evidence / case / kind)

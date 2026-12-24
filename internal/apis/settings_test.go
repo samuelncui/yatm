@@ -204,7 +204,7 @@ func TestSettingsJobExecutionDefaultsRoundTripAndRejections(t *testing.T) {
 	require.Equal(t, int32(1000), before.Execution.FlushIntervalMs)
 
 	// An explicit group round-trips through the generic typed Settings API.
-	execution := &entity.JobExecutionSettings{ReadBatch: 8, ReadBufferMax: 64, WriteBufferMax: 32, WriteBatchSize: 16, FlushIntervalMs: 250}
+	execution := &entity.JobExecutionSettings{ReadBatch: 8, ReadBufferMax: 64, WriteBufferMax: 32, WriteBatchSize: 16, FlushIntervalMs: 250, DiskTurnMib: 32, BufferMemoryMib: 256}
 	saved, err := service.Update(ctx, &entity.UpdateSettingsRequest{Value: &entity.SettingsValue{Value: &entity.SettingsValue_Job{Job: &entity.JobSettings{Execution: execution}}}})
 	require.NoError(t, err)
 	require.True(t, proto.Equal(execution, saved.GetValue().GetJob().Execution))
@@ -218,7 +218,7 @@ func TestSettingsJobExecutionDefaultsRoundTripAndRejections(t *testing.T) {
 	require.True(t, proto.Equal(libraryBefore.GetValue().GetLibrary(), libraryValue.GetValue().GetLibrary()))
 
 	// Every unsupported limit is an invalid argument, and a rejected edit changes nothing.
-	valid := entity.JobExecutionSettings{ReadBatch: 8, ReadBufferMax: 64, WriteBufferMax: 32, WriteBatchSize: 16, FlushIntervalMs: 250}
+	valid := entity.JobExecutionSettings{ReadBatch: 8, ReadBufferMax: 64, WriteBufferMax: 32, WriteBatchSize: 16, FlushIntervalMs: 250, DiskTurnMib: 32, BufferMemoryMib: 256}
 	tests := []struct {
 		name   string
 		change func(*entity.JobExecutionSettings)
@@ -233,6 +233,12 @@ func TestSettingsJobExecutionDefaultsRoundTripAndRejections(t *testing.T) {
 		{name: "write batch above the write buffer", change: func(settings *entity.JobExecutionSettings) { settings.WriteBatchSize = settings.WriteBufferMax + 1 }},
 		{name: "zero flush interval", change: func(settings *entity.JobExecutionSettings) { settings.FlushIntervalMs = 0 }},
 		{name: "short flush interval", change: func(settings *entity.JobExecutionSettings) { settings.FlushIntervalMs = 99 }},
+		{name: "zero disk turn", change: func(settings *entity.JobExecutionSettings) { settings.DiskTurnMib = 0 }},
+		{name: "large disk turn", change: func(settings *entity.JobExecutionSettings) {
+			settings.DiskTurnMib, settings.BufferMemoryMib = 1025, 4096
+		}},
+		{name: "small buffer memory", change: func(settings *entity.JobExecutionSettings) { settings.DiskTurnMib, settings.BufferMemoryMib = 1, 31 }},
+		{name: "buffer memory below four disk turns", change: func(settings *entity.JobExecutionSettings) { settings.BufferMemoryMib = 127 }},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

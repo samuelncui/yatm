@@ -152,8 +152,8 @@ measurement or extra planning queries.
 
 Preview runtime tuning and Device tar options use SettingsSection.collapsible in initially collapsed
 **Advanced** sections. Hidden fields stay mounted and retain values; validation expands the affected
-section and shows its error without discarding the draft. The Jobs page shows its five pipeline limits
-directly in one **Pipeline limits** section, labeled in their actual units (manifest batch, queued reads, queued results, results per update and update interval in milliseconds), and a result batch larger than the result queue is flagged
+section and shows its error without discarding the draft. The Jobs page shows the
+[execution limits](settings.md#execution-settings) directly, labeled in their actual units: **Pipeline limits** holds the manifest batch, the queues, the results per update and the update interval in milliseconds, and **File reads and writes** the disk turn and buffer memory in MiB. A value that breaks a rule between two limits is flagged
 on its field before Save, mirroring the service's rule. Each page keeps its normal Save/Cancel actions. Devices places its **Device** chooser above every
 section, since each section applies to the chosen entry; the chosen entry's availability shows under the chooser
 and **Refresh devices** below it. The **Device defaults** description of

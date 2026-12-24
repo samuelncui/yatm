@@ -1,4 +1,4 @@
-"""Bounded measurement of ACP handoff and drive proxies, never physical commitment."""
+"""Bounded measurement of transfer handoff and drive proxies, never physical commitment."""
 
 import argparse
 import csv
@@ -247,14 +247,14 @@ def analyze_samples(raw_path, output_prefix, plot=True):
     horizon = deque()
     origin, next_window = None, None
     next_bins = {10: None, 30: None}
-    summary = {"scope": "ACP read/handoff; page 0C/34 are auxiliary drive proxies, not physical commitment",
+    summary = {"scope": "Transfer read/handoff; page 0C/34 are auxiliary drive proxies, not physical commitment",
                "window_estimator": "valid adjacent counter increments allocated by time overlap; rates use covered time",
                "first_stable_window": None, "window_count": 0, "stable_window_count": 0,
                "app_samples": 0, "driver_samples": 0, "invalid_intervals": 0,
                "no_progress_intervals": 0, "file_work_entry_counter_resets": 0, "byte_counter_resets": 0,
                "copy_phase_count": 0, "first_copy_phase_edges": None,
                "observed_copy_subset_bytes_per_second": None,
-               "file_work_entry_rate_scope": "ACP file-work entry reports increment before transfer completion; not completed or published files", "driver_errors": 0, "driver_counter_resets": 0,
+               "file_work_entry_rate_scope": "Transfer file-work entry reports increment before transfer completion; not completed or published files", "driver_errors": 0, "driver_counter_resets": 0,
                "observation_start_seconds": None, "observation_end_seconds": None,
                "copy_observed_start_seconds": None, "copy_observed_end_seconds": None,
                "copy_observed_first_bytes": None, "copy_observed_last_bytes": None,
@@ -557,7 +557,7 @@ def plot_curves(paths, summary):
             y.extend([rate, rate, math.nan])
     for key, (x, y) in lines.items():
         axis = axes[0] if key == "acp" else axes[1]
-        names = {"acp": "Raw ACP handoff intervals", "0C:0": "Host write accepted",
+        names = {"acp": "Raw transfer handoff intervals", "0C:0": "Host write accepted",
                  "0C:1": "Compressed media write bytes (logical updates)",
                  "0C:2": "Compressed media read bytes", "0C:3": "Host read returned"}
         axis.plot(x, y, linewidth=0.7, alpha=0.7, label=names.get(key, key))
@@ -579,7 +579,7 @@ def plot_curves(paths, summary):
             file_x.extend([float(row["start"]) - origin, float(row["end"]) - origin, math.nan])
             rate = float(row["file_work_entries_per_second"]) if row["file_work_entries_per_second"] else math.nan
             file_y.extend([rate, rate, math.nan])
-    axes[6].plot(file_x, file_y, linewidth=0.8, label="ACP file-work entries; not completed or published files")
+    axes[6].plot(file_x, file_y, linewidth=0.8, label="Transfer file-work entries; not completed or published files")
     reposition = ([], [])
     with paths["driver"].open() as source:
         for index, row in enumerate(csv.DictReader(source)):
@@ -642,7 +642,7 @@ def plot_curves(paths, summary):
     first = summary["first_stable_window"]
     if first:
         axes[0].axvspan(first["start_seconds"] - origin, first["end_seconds"] - origin, alpha=0.15, label="First qualifying 180s")
-    # Keep preparation/finalization waits visible, even without an ACP byte interval.
+    # Keep preparation/finalization waits visible, even without a transfer byte interval.
     left = (summary["observation_start_seconds"] if summary["observation_start_seconds"] is not None else origin) - origin
     right = (summary["observation_end_seconds"] if summary["observation_end_seconds"] is not None else origin) - origin
     for axis in axes:
@@ -651,13 +651,13 @@ def plot_curves(paths, summary):
         axis.grid(alpha=0.2)
         if axis.get_legend_handles_labels()[0]:
             axis.legend(loc="best", fontsize=8)
-    axes[0].set(title="ACP supply and owned drive proxies; no physical commitment claim", ylabel="Logical MB/s")
+    axes[0].set(title="Transfer supply and owned drive proxies; no physical commitment claim", ylabel="Logical MB/s")
     axes[1].set(ylabel="Proxy MB/s")
     axes[2].set(ylabel="Repositions/100MB")
     axes[3].set(ylabel="RSS MiB")
     axes[4].set(ylabel="CPU % of one core")
     axes[5].set(ylabel="Process read MB/s")
-    axes[6].set(ylabel="File-work entries/s", xlabel="Seconds from first observed positive ACP increment (waits retained)")
+    axes[6].set(ylabel="File-work entries/s", xlabel="Seconds from first observed positive transfer increment (waits retained)")
     figure.tight_layout()
     figure.savefig(paths["curve"], format="svg")
     plt.close(figure)

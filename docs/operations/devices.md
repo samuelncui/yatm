@@ -73,7 +73,7 @@ Installation never runs them. An upgrade does not install them either; [copy the
   follow from the paths. The listed files are the originals of the files stored as is, which the burn
   reads directly instead of from a staged copy, and the staged files of compressed copies. A compressed
   burn stages its copies in a temporary directory under the server's work directory, whose
-  filesystem must support user extended attributes, because ACP marks each compressed copy with one;
+  filesystem must support user extended attributes, because YATM marks each compressed copy with one;
   the write checks that when it opens and fails at once with a message naming the work directory.
   The bundled
   script turns each line into one `xorriso -map` command that reads the same escapes. It must not eject: YATM identifies the burned disc with the
@@ -157,7 +157,8 @@ and use the input names every Media kind shares.
   after the mount has ended. YATM also runs it after a failed or canceled mount, so a mount point that
   is not mounted counts as unmounted rather than as a failure. Spinning the disk down is optional and
   the script's choice. The bundled script flushes only that filesystem and unmounts every mount stacked
-  at the point.
+  at the point. YATM records a written Volume by this exit code, so the flush has to report a write that the
+  disk refused: `sync -f`, which the bundled script uses, does so since Linux 5.8.
 - A group's `format` receives `DEVICE` and `MEDIA_NAME`, the name the user gave, possibly empty. It
   erases the old signatures and creates one filesystem that the same group's `mount` can mount, and
   must not mount it. A nonzero exit fails the format. YATM reads the result with the info script. The

@@ -11,8 +11,8 @@ import (
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 )
 
@@ -44,7 +44,7 @@ func newResolveFeed(t *testing.T, count, batch int, errs map[string]error) (*cop
 		testReadSession: testReadSession{root: "/media", capabilities: media.Capabilities{Read: media.AccessConcurrentRandom}},
 		errs:            errs,
 	}
-	return &copyItems{failures: new(executor.ReadFailures), runner: runner, mediaID: copies[0].MediaID, session: session, batch: batch}, session, runner
+	return &copyItems{failures: new(media.ReadFailures), runner: runner, mediaID: copies[0].MediaID, session: session, batch: batch}, session, runner
 }
 
 // failing maps each named file to err.
@@ -100,7 +100,7 @@ func TestRestoreSourceResolutionDeviceLossStopsTheRead(t *testing.T) {
 
 func TestRestoreSourceResolutionIOErrorsCountInReadOrder(t *testing.T) {
 	// Ten resolution failures with an I/O error in a row stop the read at the tenth.
-	names := make([]string, executor.ReadFailureLimit)
+	names := make([]string, media.ReadFailureLimit)
 	for i := range names {
 		names[i] = fmt.Sprintf("f%02d", i)
 	}
@@ -108,15 +108,15 @@ func TestRestoreSourceResolutionIOErrorsCountInReadOrder(t *testing.T) {
 	for _, name := range names {
 		errs[name] = eio(name)
 	}
-	source, session, _ := newResolveFeed(t, executor.ReadFailureLimit+2, 4, errs)
+	source, session, _ := newResolveFeed(t, media.ReadFailureLimit+2, 4, errs)
 	_, err := source.nextPage(t.Context())
-	require.ErrorIs(t, err, executor.ErrReadFailureLimit)
+	require.ErrorIs(t, err, media.ErrReadFailureLimit)
 	require.Equal(t, names, session.resolved, "the files after the limit are never resolved")
 	require.ErrorIs(t, source.failure, syscall.EIO)
 
 	// One fewer is no stop: the read goes on to the files that resolve.
 	delete(errs, names[len(names)-1])
-	source, _, _ = newResolveFeed(t, executor.ReadFailureLimit+2, 4, errs)
+	source, _, _ = newResolveFeed(t, media.ReadFailureLimit+2, 4, errs)
 	items, err := source.nextPage(t.Context())
 	require.NoError(t, err)
 	require.Len(t, items, 3)
@@ -136,7 +136,7 @@ func TestRestoreSourceResolutionRunsFollowReadOrder(t *testing.T) {
 	items, err := source.nextPage(t.Context())
 	require.NoError(t, err)
 	require.Len(t, items, 1)
-	source.failures.Issue(items)
+	source.failures.Issue([]transfer.Item{items[0]})
 	_, err = source.nextPage(t.Context())
 	require.ErrorIs(t, err, io.EOF)
 	require.NoError(t, source.failures.Observe(items[0], nil))
@@ -146,15 +146,15 @@ func TestRestoreSourceResolutionOtherErrorsAreTheCopysOwn(t *testing.T) {
 	// A missing path is the copy's own failure: it neither stops the read, counts, nor separates
 	// two runs of I/O failures.
 	errs := map[string]error{}
-	for i := range executor.ReadFailureLimit + 1 {
+	for i := range media.ReadFailureLimit + 1 {
 		name := fmt.Sprintf("f%02d", i)
 		errs[name] = eio(name)
 	}
 	errs["f05"] = &fs.PathError{Op: "lstat", Path: "f05", Err: fs.ErrNotExist}
 	source, session, _ := newResolveFeed(t, 14, 4, errs)
 	_, err := source.nextPage(t.Context())
-	require.ErrorIs(t, err, executor.ErrReadFailureLimit)
-	require.Len(t, session.resolved, executor.ReadFailureLimit+1)
+	require.ErrorIs(t, err, media.ErrReadFailureLimit)
+	require.Len(t, session.resolved, media.ReadFailureLimit+1)
 
 	// Without I/O errors the whole manifest fails copy by copy and the read still ends normally.
 	errs = map[string]error{}
@@ -199,8 +199,8 @@ func TestRestoreStartLookupFailuresFollowTheReadRules(t *testing.T) {
 
 	// Ten I/O errors in a row stop it at the tenth lookup.
 	session, err = run(t, syscall.EIO)
-	require.ErrorIs(t, err, executor.ErrReadFailureLimit)
-	require.Len(t, session.asked, executor.ReadFailureLimit)
+	require.ErrorIs(t, err, media.ErrReadFailureLimit)
+	require.Len(t, session.asked, media.ReadFailureLimit)
 	require.Empty(t, session.resolved)
 
 	// A successful lookup is the device answering, so it resets the run: nine I/O errors, a lookup
@@ -213,13 +213,13 @@ func TestRestoreStartLookupFailuresFollowTheReadRules(t *testing.T) {
 	}
 	err = consumeLTFSRestore(t, runner, session, copies[0].MediaID, 3)
 	require.ErrorIs(t, err, syscall.EIO)
-	require.NotErrorIs(t, err, executor.ErrReadFailureLimit)
+	require.NotErrorIs(t, err, media.ErrReadFailureLimit)
 	require.Len(t, session.asked, len(files))
 	require.Len(t, session.resolved, 2)
 
 	// Any other error is the copy's own: every file is asked and fails alone.
 	session, err = run(t, fs.ErrNotExist)
 	require.ErrorIs(t, err, fs.ErrNotExist)
-	require.NotErrorIs(t, err, executor.ErrReadFailureLimit)
+	require.NotErrorIs(t, err, media.ErrReadFailureLimit)
 	require.Len(t, session.asked, len(files))
 }

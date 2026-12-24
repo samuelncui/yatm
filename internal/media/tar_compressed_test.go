@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/internal/compression"
 	"github.com/samuelncui/yatm/internal/device/tape"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 )
 
@@ -263,7 +263,7 @@ func TestTarCompressedCapacityReservesBoundAndReleases(t *testing.T) {
 			data := tarTestText(100000, 5)
 			ref, err := s.Target("notes.txt", int64(len(data)))
 			require.NoError(t, err)
-			w, err := ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "notes.txt", size: int64(len(data))}}})
+			w, err := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "notes.txt", size: int64(len(data))}}})
 			require.NoError(t, err)
 			reserved := func() uint64 {
 				s.capacity.mu.Lock()
@@ -316,7 +316,7 @@ func TestTarCompressedCapacityWaitsForQueuedReleases(t *testing.T) {
 			ref, err := s.Target("second.txt", int64(len(second)))
 			require.NoError(t, err)
 			go func() {
-				w, err := ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "second.txt", size: int64(len(second))}}})
+				w, err := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarWritePositionInfo{tarTestInfo{name: "second.txt", size: int64(len(second))}}})
 				if err == nil {
 					if _, err = w.Write(second); err == nil {
 						err = w.Finish(nil)
@@ -362,7 +362,7 @@ func TestTarCompressedEarlyWarningCutoff(t *testing.T) {
 						name := fmt.Sprintf("member-%d.bin", i)
 						ref, err := s.Target(name, int64(len(data)))
 						require.NoError(t, err)
-						w, err := ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarTestInfo{name: name, size: int64(len(data))}})
+						w, err := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarTestInfo{name: name, size: int64(len(data))}})
 						if err != nil {
 							stop = err
 							break
@@ -414,7 +414,7 @@ func TestTarCompressedEarlyWarningCutoff(t *testing.T) {
 }
 
 func TestTarCompressedSourceFailureVoidsItsMember(t *testing.T) {
-	sourceErr := fmt.Errorf("%w, %w", acp.ErrSourceRead, syscall.EIO)
+	sourceErr := fmt.Errorf("%w, %w", transfer.ErrSourceRead, syscall.EIO)
 	for _, algorithm := range tarTestAlgorithms {
 		t.Run(string(algorithm), func(t *testing.T) {
 			// The failed member is padded through the codec, and the marker starts frames of its own.
@@ -424,12 +424,12 @@ func TestTarCompressedSourceFailureVoidsItsMember(t *testing.T) {
 			writeTarTestMember(t, s, "first.txt", tarTestText(6000, 12), nil)
 			ref, err := s.Target("bad.txt", 9000)
 			require.NoError(t, err)
-			w, err := ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarTestInfo{name: "bad.txt", size: 9000}})
+			w, err := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarTestInfo{name: "bad.txt", size: 9000}})
 			require.NoError(t, err)
 			_, err = w.Write(tarTestText(5000, 13))
 			require.NoError(t, err)
 			err = w.Finish(sourceErr)
-			require.ErrorIs(t, err, acp.ErrMemberSettled)
+			require.ErrorIs(t, err, transfer.ErrMemberSettled)
 			require.Nil(t, storageOf(ref))
 			require.Nil(t, storedOf(ref))
 			writeTarTestMember(t, s, "next.txt", []byte("next"), nil)

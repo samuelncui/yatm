@@ -8,7 +8,7 @@ YATM is an open-source archive manager for LTFS tapes and hard-disk Volumes. It 
 
 ## Features
 
-- Archive and Restore on Tape, HDD, and HM-SMR Media, with streaming SHA-256 verification through [ACP](https://github.com/samuelncui/acp).
+- Archive and Restore on Tape, HDD, and HM-SMR Media, with streaming SHA-256 verification.
 - LTFS storage-order reads and sequential tar workflows with configurable records;
   both use configured encryption scripts.
 - Auto read order for Tape Restore and Media Scans: it plans the whole selection to cut tape

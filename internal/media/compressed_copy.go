@@ -9,10 +9,10 @@ import (
 	"os"
 	"sync"
 
-	"github.com/samuelncui/acp"
-	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/compression"
+	"github.com/samuelncui/yatm/internal/fileio/signature"
+	"github.com/samuelncui/yatm/internal/transfer"
 )
 
 // Compression is one write's frozen choice to compress: Rule decides which files, and Stream the
@@ -41,7 +41,7 @@ func (c *Compression) FileStream(concurrency int) compression.StreamOptions {
 	return stream
 }
 
-// Encoding stores one native LTFS, Volume or Disc target as a compressed copy through ACP's target
+// Encoding stores one native LTFS, Volume or Disc target as a compressed copy through the engine's target
 // encoder.
 type Encoding struct {
 	Stream compression.StreamOptions
@@ -58,7 +58,7 @@ func (e *Encoding) Settle(stored int64) {
 	}
 }
 
-// Abandon settles the copy as having stored nothing, as a copy does that ended before ACP started
+// Abandon settles the copy as having stored nothing, as a copy does that ended before the engine started
 // or closed its encoder. It does nothing once the copy settled.
 func (e *Encoding) Abandon() { e.Settle(0) }
 
@@ -100,7 +100,7 @@ func (r *Reservations) Open() bool {
 	return r.open > 0
 }
 
-// Wait blocks until every open reservation is settled, ctx ends, or hardStopped closes: ACP drops the
+// Wait blocks until every open reservation is settled, ctx ends, or hardStopped closes: the engine drops the
 // copies it had not started when it stops hard, and their reservations never settle.
 func (r *Reservations) Wait(ctx context.Context, hardStopped <-chan struct{}) error {
 	r.mu.Lock()
@@ -115,11 +115,11 @@ func (r *Reservations) Wait(ctx context.Context, hardStopped <-chan struct{}) er
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-hardStopped:
-		return errors.New("ACP stopped before the compressed copies settled")
+		return errors.New("the transfer engine stopped before the compressed copies settled")
 	}
 }
 
-// encoder returns the ACP encoding name and the function that compresses one native output.
+// encoder returns the encoding name and the function that compresses one native output.
 func (e *Encoding) encoder() (string, func(io.Writer) (io.WriteCloser, error)) {
 	return string(e.Stream.Algorithm), func(dst io.Writer) (io.WriteCloser, error) {
 		if e.Written == nil {
@@ -155,7 +155,7 @@ func (s *countedStream) Close() error {
 	return err
 }
 
-// StoredHash hashes the bytes a compressed copy occupies on Media while ACP decodes them. The
+// StoredHash hashes the bytes a compressed copy occupies on Media while the engine decodes them. The
 // decoding run that owns it is the only writer; read its signature after the run's result.
 type StoredHash struct {
 	hash     hash.Hash
@@ -164,7 +164,7 @@ type StoredHash struct {
 }
 
 // Signature returns the file signature of the stored bytes once a decode consumed them to the end,
-// and nil when none did, as when ACP answered from a cache entry or the copy did not decode.
+// and nil when none did, as when the engine answered from a cache entry or the copy did not decode.
 func (s *StoredHash) Signature() []byte {
 	if s == nil || !s.complete {
 		return nil
@@ -209,7 +209,7 @@ func (h *hashedDecode) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// copyDecoder returns the ACP source decoder of a native LTFS, Volume or Disc copy. A copy whose storage
+// copyDecoder returns the source decoder of a native LTFS, Volume or Disc copy. A copy whose storage
 // metadata names a compression algorithm decodes by it, and size is its uncompressed size; a copy
 // stored as is has a nil decode. A non-nil stored hashes the stored bytes as the decoder reads them.
 func copyDecoder(metadata *entity.StorageMetadata, size int64, stored *StoredHash) (string, func(io.Reader) (io.ReadCloser, error), int64) {
@@ -226,10 +226,10 @@ func copyDecoder(metadata *entity.StorageMetadata, size int64, stored *StoredHas
 func decodeCopy(src io.Reader) (io.ReadCloser, error) { return compression.NewStreamReader(src), nil }
 
 // IsDecodeFailure reports a read that failed because a compressed copy's stored bytes did not
-// decode: a native copy through ACP's decoder, or a compressed tar member's frames. Neither is an I/O
+// decode: a native copy through the engine's decoder, or a compressed tar member's frames. Neither is an I/O
 // error.
 func IsDecodeFailure(err error) bool {
-	return errors.Is(err, acp.ErrEncodedContent) || tarFrameDamage(err)
+	return errors.Is(err, transfer.ErrEncodedContent) || tarFrameDamage(err)
 }
 
 // plaintextInfo reports a compressed copy's plaintext size and keeps its other facts.
@@ -241,7 +241,7 @@ type plaintextInfo struct {
 func (i plaintextInfo) Size() int64 { return i.size }
 
 // InspectCopy applies the compressed-copy rule to one ordinary file of an inventory found without
-// Library records. The file is compressed exactly when its ACP signature entry describes decoded
+// Library records. The file is compressed exactly when its signature entry describes decoded
 // content of a YATM encoding (`zstd` or `lz4`) with a stored size equal to the file's size; its name
 // decides nothing, so a renamed copy is still recognized and an original named like a copy is not.
 // A replaced file, another encoding or a missing entry means it is stored as is. An entry whose mtime

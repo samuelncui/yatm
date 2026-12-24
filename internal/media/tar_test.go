@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/device/tape"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -169,12 +169,12 @@ func tarTestOptions(t *testing.T, fixed bool, recordBytes int) TarSessionOptions
 
 func writeTarTestMember(t *testing.T, session WriteSession, name string, data []byte, attrs map[string][]byte) {
 	t.Helper()
-	// Exercise the same lazy target endpoint boundary ACP uses.
+	// Exercise the same lazy target endpoint boundary the engine uses.
 	ref, err := session.Target(name, int64(len(data)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	w, err := ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarTestInfo{name: name, size: int64(len(data))}, Xattrs: attrs})
+	w, err := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarTestInfo{name: name, size: int64(len(data))}, Xattrs: attrs})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +216,7 @@ func (s *tarTestWriteSession) Target(path string, size int64) (TargetRef, error)
 	return TargetRef{Content: target}, nil
 }
 
-func (t *tarTestTarget) Open(ctx context.Context, metadata acp.ContentMetadata) (acp.ContentWriter, error) {
+func (t *tarTestTarget) Open(ctx context.Context, metadata transfer.ContentMetadata) (transfer.ContentWriter, error) {
 	if metadata.Info != nil {
 		t.size = metadata.Info.Size()
 	}
@@ -261,18 +261,18 @@ func tarTestCompleted(t *testing.T, session *tarTestWriteSession, result *WriteR
 	return files
 }
 
-func tarTestMetadata(t *testing.T, file fs.File) acp.ContentMetadata {
+func tarTestMetadata(t *testing.T, file fs.File) transfer.ContentMetadata {
 	t.Helper()
 	// Metadata belongs to the opened file, including its optional raw PAX attributes.
 	info, err := file.Stat()
 	if err != nil {
 		t.Fatal(err)
 	}
-	attrs, err := file.(acp.XattrReader).Xattrs()
+	attrs, err := file.(transfer.XattrReader).Xattrs()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return acp.ContentMetadata{Info: info, Xattrs: attrs}
+	return transfer.ContentMetadata{Info: info, Xattrs: attrs}
 }
 
 func tarTestBytes(d *tarTestDevice) []byte {
@@ -373,7 +373,7 @@ func TestTarWarningStopsDataAndFiltersBufferedMembers(t *testing.T) {
 			}
 			writeTarTestMember(t, s, "first", []byte("first"), nil)
 			ref, _ := s.Target("large", 8192)
-			w, err := ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarTestInfo{name: "large", size: 8192}})
+			w, err := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarTestInfo{name: "large", size: 8192}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -403,7 +403,7 @@ func TestTarSourceFailureDiscardsSuffix(t *testing.T) {
 	}
 	writeTarTestMember(t, s, "buffered", []byte("complete"), nil)
 	ref, _ := s.Target("incomplete", 4096)
-	w, err := ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarTestInfo{name: "incomplete", size: 4096}})
+	w, err := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarTestInfo{name: "incomplete", size: 4096}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -462,7 +462,7 @@ func TestTarInventoryTruncatedTailAndReadError(t *testing.T) {
 	}
 	writeTarTestMember(t, s, "first", []byte("saved"), nil)
 	ref, _ := s.Target("incomplete", 10000)
-	w, err := ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarTestInfo{name: "incomplete", size: 10000}})
+	w, err := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarTestInfo{name: "incomplete", size: 10000}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -493,7 +493,7 @@ func TestTarMetadataAndUnsupportedExtensions(t *testing.T) {
 		d := &tarTestDevice{}
 		s, _ := newTarTestWriteSession(d, tarTestOptions(t, false, 512))
 		ref, _ := s.Target("file", 0)
-		if _, err := ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarTestInfo{name: "file"}, Xattrs: attrs}); err == nil {
+		if _, err := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarTestInfo{name: "file"}, Xattrs: attrs}); err == nil {
 			t.Fatal("invalid xattr admitted")
 		}
 		if d.writes != 0 {

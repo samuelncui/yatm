@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
+	"github.com/samuelncui/yatm/internal/fileio/signature"
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/stretchr/testify/require"
@@ -275,7 +275,7 @@ func TestIncompleteReadKeepsStopsAndCancellation(t *testing.T) {
 	}{
 		{ctx, syscall.ENODEV, true},
 		{ctx, &os.PathError{Op: "read", Path: "a", Err: syscall.EIO}, true},
-		{ctx, executor.ErrReadFailureLimit, true},
+		{ctx, mediapkg.ErrReadFailureLimit, true},
 		{ctx, mediapkg.ErrReadUnavailable, true},
 		{ctx, context.Canceled, true},
 		{canceled, syscall.ENODEV, true},

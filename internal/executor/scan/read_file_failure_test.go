@@ -13,7 +13,6 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/device/tape"
-	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/stretchr/testify/require"
@@ -31,8 +30,8 @@ func TestFileReadFailureClassification(t *testing.T) {
 	}
 
 	// The read limit is never a file's own failure, for a Media or for original files.
-	require.False(t, isFileReadFailure(executor.ErrReadFailureLimit))
-	require.NoError(t, deviceGone(executor.ErrReadFailureLimit))
+	require.False(t, isFileReadFailure(mediapkg.ErrReadFailureLimit))
+	require.NoError(t, deviceGone(mediapkg.ErrReadFailureLimit))
 
 	// Original files have no device that can be gone, so only the limit stops them.
 	require.True(t, isFileReadFailure(syscall.ENODEV))

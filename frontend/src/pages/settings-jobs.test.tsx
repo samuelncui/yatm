@@ -10,7 +10,15 @@ vi.mock("@/api", () => ({ settingsCli: { get, update } }));
 import { JobSettingsBrowser } from "./settings-jobs";
 
 const execution = (readBatch: number) =>
-  JobExecutionSettings.create({ readBatch, readBufferMax: 4096, writeBufferMax: 4096, writeBatchSize: 256, flushIntervalMs: 1000 });
+  JobExecutionSettings.create({
+    readBatch,
+    readBufferMax: 4096,
+    writeBufferMax: 4096,
+    writeBatchSize: 256,
+    flushIntervalMs: 1000,
+    diskTurnMib: 64,
+    bufferMemoryMib: 512,
+  });
 const value = (readBatch = 256) => SettingsValue.create({ value: { oneofKind: "job", job: JobSettings.create({ execution: execution(readBatch) }) } });
 
 beforeEach(() => {
@@ -44,7 +52,9 @@ describe("Job Settings", () => {
     expect(get).toHaveBeenCalledTimes(2);
   });
 
-  it("saves pipeline limits through the shared typed Settings API", async () => {
+  it("saves pipeline limits through the shared typed Settings API and keeps the rest of the group", async () => {
+    const stored = SettingsValue.create({ value: { oneofKind: "job", job: JobSettings.create({ execution: execution(256) }) } });
+    get.mockReturnValue({ response: Promise.resolve({ value: stored }) });
     renderPage(<JobSettingsBrowser />);
     const batch = await screen.findByRole("spinbutton", { name: "Manifest batch (items)" });
     await waitFor(() => expect(batch).toHaveValue(256));
@@ -87,6 +97,23 @@ describe("Job Settings", () => {
     await userEvent.clear(batch);
     await userEvent.type(batch, "128");
     expect(batch).toBeValid();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(update).toHaveBeenCalledOnce();
+  });
+
+  it("flags buffer memory below four disk turns before saving", async () => {
+    renderPage(<JobSettingsBrowser />);
+    const memory = await screen.findByRole("spinbutton", { name: /^Buffer memory/ });
+    await waitFor(() => expect(memory).toHaveValue(512));
+    await userEvent.clear(memory);
+    await userEvent.type(memory, "255");
+    expect(memory).toBeInvalid();
+    expect(screen.getByText("Buffer memory must hold at least four disk turns.")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(update).not.toHaveBeenCalled();
+    await userEvent.clear(memory);
+    await userEvent.type(memory, "256");
+    expect(memory).toBeValid();
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(update).toHaveBeenCalledOnce();
   });

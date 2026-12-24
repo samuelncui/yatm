@@ -536,6 +536,12 @@ msgctxt "file browser"
 msgid "Browser menu: {shortcut}"
 msgstr "Browser menu: {shortcut}"
 
+msgid "Buffer memory (MiB)"
+msgstr "Buffer memory (MiB)"
+
+msgid "Buffer memory must hold at least four disk turns."
+msgstr "Buffer memory must hold at least four disk turns."
+
 msgctxt "Device field"
 msgid "Buffered writes"
 msgstr "Buffered writes"
@@ -1291,6 +1297,9 @@ msgstr "Discard"
 msgid "Discard unsaved changes?"
 msgstr "Discard unsaved changes?"
 
+msgid "Disk turn (MiB)"
+msgstr "Disk turn (MiB)"
+
 msgid "Does not publish Library or inventory changes. Selected reads and Preview generation still run."
 msgstr "Does not publish Library or inventory changes. Selected reads and Preview generation still run."
 
@@ -1476,6 +1485,9 @@ msgstr "File operation in progress"
 
 msgid "File operation result is missing"
 msgstr "File operation result is missing"
+
+msgid "File reads and writes"
+msgstr "File reads and writes"
 
 msgid "File reference is missing"
 msgstr "File reference is missing"
@@ -2187,6 +2199,9 @@ msgstr "Media reading started, but the Job list could not refresh"
 msgctxt "Device field"
 msgid "Medium present"
 msgstr "Medium present"
+
+msgid "Memory for file content per running operation. More of it keeps a Tape moving through longer pauses of a disk."
+msgstr "Memory for file content per running operation. More of it keeps a Tape moving through longer pauses of a disk."
 
 msgid "Merge"
 msgstr "Merge"
@@ -4034,6 +4049,9 @@ msgstr "Wait for sorting to finish before merging files."
 
 msgid "Wait for the current operation to finish before sorting."
 msgstr "Wait for the current operation to finish before sorting."
+
+msgid "What one file reads or writes on a disk before another file's turn."
+msgstr "What one file reads or writes on a disk before another file's turn."
 
 msgid "When both files have an original, both are kept and the moved file takes a numbered name."
 msgstr "When both files have an original, both are kept and the moved file takes a numbered name."

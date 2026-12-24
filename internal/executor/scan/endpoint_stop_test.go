@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 )
 
@@ -101,7 +101,7 @@ func runEndpointScanWith(t *testing.T, change func(map[string]*scanEndpointSourc
 func TestMediaScanAppliesWhatItReadWhenAMemberFailureEndsTheRead(t *testing.T) {
 	// A content endpoint failure that is not settled for its member ends the read, as a tar
 	// Session that cannot serve a later member does. The Scan applies what it read and fails: the
-	// failing member has its own finding, and the members ACP never started stay unread.
+	// failing member has its own finding, and the members the engine never started stay unread.
 	rows, finalized, err := runEndpointScan(t, "b")
 	require.ErrorIs(t, err, mediapkg.ErrReadUnavailable)
 	require.True(t, finalized, "the Session still confirms the medium before the result counts")
@@ -150,7 +150,7 @@ func TestMediaStopOnlyEndsTheReadForUnsettledEndpointFailures(t *testing.T) {
 	native.bind(mediapkg.SourceRef{Path: "native"})
 
 	// An endpoint failure settled for its member, and a native file's failure, are the file's own.
-	require.NoError(t, mediaStop(endpoint, fmt.Errorf("%w, %w", acp.ErrMemberSettled, cause)))
+	require.NoError(t, mediaStop(endpoint, fmt.Errorf("%w, %w", transfer.ErrMemberSettled, cause)))
 	require.NoError(t, mediaStop(native, cause))
 	require.NoError(t, mediaStop(endpoint, nil))
 	require.ErrorIs(t, mediaStop(endpoint, cause), mediapkg.ErrReadUnavailable)

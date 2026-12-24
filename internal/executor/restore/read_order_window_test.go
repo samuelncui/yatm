@@ -11,18 +11,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
-	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/media"
 	"github.com/samuelncui/yatm/internal/media/readplan"
+	"github.com/samuelncui/yatm/internal/transfer"
 	logtest "github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
-// This codec-neutral provider exercises Restore ordering and ACP settlement, not physical measurement.
+// This codec-neutral provider exercises Restore ordering and transfer settlement, not physical measurement.
 type orderedRestoreSession struct {
 	media.ReadSession
 	lock           sync.Mutex
@@ -134,7 +133,7 @@ type orderedRestoreReader struct {
 }
 
 func (r *orderedRestoreReader) Xattrs() (map[string][]byte, error) {
-	if source, ok := r.File.(acp.XattrReader); ok {
+	if source, ok := r.File.(transfer.XattrReader); ok {
 		return source.Xattrs()
 	}
 	return nil, nil
@@ -151,7 +150,7 @@ func (r *orderedRestoreReader) Read(data []byte) (int, error) {
 	return r.File.Read(data)
 }
 func (r *orderedRestoreReader) Close() error {
-	// Keep the actual Close observable while ACP still owns this source.
+	// Keep the actual Close observable while the engine still owns this source.
 	err := r.File.Close()
 	s := r.source.session
 	if s.closePath == r.source.path {
@@ -191,8 +190,8 @@ func restoreOrderFixture(t *testing.T, names ...string) (*jobRestoreRunner, []*c
 func runOrderedRestore(t *testing.T, ctx context.Context, runner *jobRestoreRunner, copies []*copyCandidate, session *orderedRestoreSession, batch int) error {
 	t.Helper()
 	buffer := startTestBuffer(t, runner)
-	items := &copyItems{failures: new(executor.ReadFailures), runner: runner, mediaID: copies[0].MediaID, session: session, batch: batch}
-	engine, err := acp.NewStream(ctx, buffer.onResults, acp.WithHashPolicy(acp.HashReadRefresh), acp.Overwrite(true), acp.SetFromDevice(media.DeviceOptions(media.AccessSequential)...), acp.WithResultBatch(100), acp.WithResultBuffer(100), acp.WithResultFlushInterval(time.Hour))
+	items := &copyItems{failures: new(media.ReadFailures), runner: runner, mediaID: copies[0].MediaID, session: session, batch: batch}
+	engine, err := transfer.NewStream(ctx, buffer.onResults, transfer.WithHashPolicy(transfer.HashReadRefresh), transfer.Overwrite(true), transfer.SetFromDevice(media.DeviceOptions(media.AccessSequential)...), transfer.WithResultBatch(100), transfer.WithResultBuffer(100), transfer.WithResultFlushInterval(time.Hour))
 	require.NoError(t, err)
 	return errors.Join(items.consume(ctx, engine), buffer.Close())
 }
@@ -204,7 +203,7 @@ func TestRestoreReadSequenceCrossesPagesWithoutFlushingResults(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	// The result batch remains delayed until the ordinary ACP drain.
+	// The result batch remains delayed until the ordinary engine drain.
 	require.NoError(t, runOrderedRestore(t, ctx, runner, copies, session, 2))
 	require.Equal(t, []string{"e", "d", "c", "b", "a"}, session.opened)
 
@@ -223,7 +222,7 @@ func TestRestoreReadSequenceCrossesPagesWithoutFlushingResults(t *testing.T) {
 	require.Equal(t, 1, session.observations, "the complete order observes the cursor before any source opens")
 	require.Equal(t, 5, session.closes)
 
-	// ACP results stage verified outputs without claiming Media finalization.
+	// Transfer results stage verified outputs without claiming Media finalization.
 	var outputs []File
 	require.NoError(t, runner.db.Find(&outputs).Error)
 	require.Len(t, outputs, 5)
@@ -249,7 +248,7 @@ func TestRestoreReadSequenceKeepsLocalSkipsWithoutReplanning(t *testing.T) {
 		}
 	}
 
-	// The fixed metadata plan stays intact while only the remaining sources enter ACP.
+	// The fixed metadata plan stays intact while only the remaining sources enter the engine.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	require.ErrorContains(t, runOrderedRestore(t, ctx, runner, copies, session, 2), "reserved Restore output changed")
@@ -321,12 +320,12 @@ func TestRestoreOrderPreparationFailureDrainsAlreadyRunningEngine(t *testing.T) 
 				session.currentErr = failure
 			}
 			buffer := startTestBuffer(t, runner)
-			items := &copyItems{failures: new(executor.ReadFailures), runner: runner, mediaID: copies[0].MediaID, session: session, batch: 2}
-			engine, err := acp.NewStream(context.Background(), buffer.onResults)
+			items := &copyItems{failures: new(media.ReadFailures), runner: runner, mediaID: copies[0].MediaID, session: session, batch: 2}
+			engine, err := transfer.NewStream(context.Background(), buffer.onResults)
 			require.NoError(t, err)
 			require.ErrorIs(t, items.consume(context.Background(), engine), failure)
 			require.NoError(t, engine.Wait())
-			require.Error(t, engine.Submit(&acp.SimpleJob{Path: "after closed feed"}))
+			require.Error(t, engine.Submit(&transfer.SimpleJob{Path: "after closed feed"}))
 			require.Empty(t, session.opened)
 		})
 	}
@@ -378,7 +377,7 @@ func TestRestoreReadSequenceFailureAndCancellationStopLaterSources(t *testing.T)
 func TestRestoreReadSequenceBoundsSQLReads(t *testing.T) {
 	for _, logical := range []bool{false, true} {
 		t.Run(map[bool]string{false: "eligible", true: "logical"}[logical], func(t *testing.T) {
-			// Both planned and LOGICAL reads bound SQL work independently of the ACP handoff size.
+			// Both planned and LOGICAL reads bound SQL work independently of the engine handoff size.
 			runner, copies, session := restoreOrderFixture(t, "a", "b")
 			session.noProvider = logical
 			var limits []int

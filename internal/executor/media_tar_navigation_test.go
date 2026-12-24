@@ -7,11 +7,11 @@ import (
 	"io"
 	"testing"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/device/tape/tapetest"
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/transfer"
 	logtest "github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/require"
 )
@@ -187,7 +187,7 @@ func TestTarFactoryActionsWithoutPositionOrLocate(t *testing.T) {
 	write, err := newTarFixtureWriteSession(openWrite(ctx, backend, tarFormatTarget(entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE)))
 	require.NoError(t, err)
 	contents := [][]byte{make([]byte, 6000), []byte("first archive, second member")}
-	copied := []acp.Result{tarWriteFixtureMember(t, write, "first.bin", contents[0]), tarWriteFixtureMember(t, write, "data.bin", contents[1])}
+	copied := []transfer.Result{tarWriteFixtureMember(t, write, "first.bin", contents[0]), tarWriteFixtureMember(t, write, "data.bin", contents[1])}
 	result, err := write.Finalize(ctx, nil)
 	require.NoError(t, err)
 	var members []*mediapkg.CompletedFile

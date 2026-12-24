@@ -10,8 +10,8 @@ import (
 	"io/fs"
 	"testing"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/internal/device/tape"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 )
@@ -34,7 +34,7 @@ func TestTarSpecialPermissionMetadataRoundTrip(t *testing.T) {
 		}
 		ref, _ := s.Target("special", 1)
 		mode := fs.FileMode(0640) | special
-		w, err := ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarSpecialModeInfo{tarTestInfo{name: "special", size: 1}, mode}})
+		w, err := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarSpecialModeInfo{tarTestInfo{name: "special", size: 1}, mode}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -95,7 +95,7 @@ func TestTarInterruptedWritePublishesOnlySettledPrefix(t *testing.T) {
 				writeTarTestMember(t, s, "first", make([]byte, 2048), nil)
 				ref, err := s.Target("tail", 8192)
 				require.NoError(t, err)
-				w, err := ref.Content.Open(context.Background(), acp.ContentMetadata{Info: tarTestInfo{name: "tail", size: 8192}})
+				w, err := ref.Content.Open(context.Background(), transfer.ContentMetadata{Info: tarTestInfo{name: "tail", size: 8192}})
 				require.NoError(t, err)
 
 				// Settle the submitted record, stop admission and discard every provisional publication.
@@ -231,7 +231,7 @@ func TestTarEmptyCompletionAndPreHeaderFailure(t *testing.T) {
 	}
 	ref, err := s.Target("invalid", 0)
 	require.NoError(t, err)
-	_, err = ref.Content.Open(context.Background(), acp.ContentMetadata{})
+	_, err = ref.Content.Open(context.Background(), transfer.ContentMetadata{})
 	require.Error(t, err)
 	writeTarTestMember(t, s, "after-gap", []byte("saved"), nil)
 	result, err = s.Finalize(context.Background(), nil)
@@ -252,7 +252,7 @@ func TestTarCancelStopsAndCloseValidatesPadding(t *testing.T) {
 	}
 	ref, _ := s.Target("cancelled", 1)
 	ctx, cancel := context.WithCancel(context.Background())
-	w, err := ref.Content.Open(ctx, acp.ContentMetadata{Info: tarTestInfo{name: "cancelled", size: 1}})
+	w, err := ref.Content.Open(ctx, transfer.ContentMetadata{Info: tarTestInfo{name: "cancelled", size: 1}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -315,13 +315,13 @@ func TestTarCancelStopsAndCloseValidatesPadding(t *testing.T) {
 
 type tarMetadataTarget struct {
 	bytes.Buffer
-	metadata acp.ContentMetadata
+	metadata transfer.ContentMetadata
 	finishes int
 	cause    error
 	session  *tarReadSession
 }
 
-func (t *tarMetadataTarget) Open(_ context.Context, metadata acp.ContentMetadata) (acp.ContentWriter, error) {
+func (t *tarMetadataTarget) Open(_ context.Context, metadata transfer.ContentMetadata) (transfer.ContentWriter, error) {
 	t.metadata = metadata
 	return t, nil
 }
@@ -335,7 +335,7 @@ func (t *tarMetadataTarget) Finish(cause error) error {
 	return nil
 }
 
-func TestTarReadPreservesObservedMetadataThroughACP(t *testing.T) {
+func TestTarReadPreservesObservedMetadataThroughTransfer(t *testing.T) {
 	// Independent public tar framing exposes every raw PAX attribute, including managed-looking keys.
 	ctx := context.Background()
 	content := []byte("actual tar member content")
@@ -351,10 +351,10 @@ func TestTarReadPreservesObservedMetadataThroughACP(t *testing.T) {
 	source := ref.Content
 	target := &tarMetadataTarget{session: session.(*tarReadSession)}
 
-	// ACP observes the wrapped file, filters its ordinary snapshot, and hashes the actual bytes.
-	var results []acp.Result
-	engine, err := acp.NewStream(ctx, func(values []acp.Result) error { results = append(results, values...); return nil },
-		acp.WithHashPolicy(acp.HashRead), acp.SetFromDevice(DeviceOptions(AccessSequential)...), acp.SetToDevice(DeviceOptions(AccessSequential)...))
+	// The engine observes the wrapped file, filters its ordinary snapshot, and hashes the actual bytes.
+	var results []transfer.Result
+	engine, err := transfer.NewStream(ctx, func(values []transfer.Result) error { results = append(results, values...); return nil },
+		transfer.WithHashPolicy(transfer.HashRead), transfer.SetFromDevice(DeviceOptions(AccessSequential)...), transfer.SetToDevice(DeviceOptions(AccessSequential)...))
 	require.NoError(t, err)
 	require.NoError(t, engine.Submit(&tarPipelineItem{source: members[0].name, content: source, target: target}))
 	require.NoError(t, engine.Close())

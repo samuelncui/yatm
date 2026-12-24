@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/dataformat"
 	devicepkg "github.com/samuelncui/yatm/internal/device"
@@ -18,6 +17,7 @@ import (
 	"github.com/samuelncui/yatm/internal/preview"
 	settingspkg "github.com/samuelncui/yatm/internal/settings"
 	"github.com/samuelncui/yatm/internal/tools"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/proto"
 	"gorm.io/gorm"
@@ -54,16 +54,22 @@ func JobExecutionSettings(ctx context.Context) (*entity.JobExecutionSettings, er
 	return proto.Clone(settings).(*entity.JobExecutionSettings), nil
 }
 
-// ACPOptions maps the attempt's Job execution settings onto ACP's read buffer, result queue, result
-// batch and result flush interval. ACP owns the queue and the delivery cadence, so a runner's result
-// writer only persists the batches the engine hands over. read_batch is not an ACP option: it is
-// the manifest page size each runner's own pager reads.
-func ACPOptions(settings *entity.JobExecutionSettings) []acp.Option {
-	return []acp.Option{
-		acp.WithReadBuffer(int(settings.GetReadBufferMax())),
-		acp.WithResultBuffer(int(settings.GetWriteBufferMax())),
-		acp.WithResultBatch(int(settings.GetWriteBatchSize())),
-		acp.WithResultFlushInterval(time.Duration(settings.GetFlushIntervalMs()) * time.Millisecond),
+// TransferOptions maps the attempt's Job execution settings onto the transfer engine's read buffer,
+// result queue, result batch and result flush interval. The engine owns the queue and the delivery
+// cadence, so a runner's result writer only persists the batches the engine hands over. read_batch
+// is not an engine option: it is the manifest page size each runner's own pager reads. The content of
+// native files is read in turns of their disks, which every Job of the Executor shares. buffers is the
+// run's part of the operation's memory.
+func (e *Executor) TransferOptions(settings *entity.JobExecutionSettings, buffers Buffers) []transfer.Option {
+	return []transfer.Option{
+		transfer.WithReadBuffer(int(settings.GetReadBufferMax())),
+		transfer.WithResultBuffer(int(settings.GetWriteBufferMax())),
+		transfer.WithResultBatch(int(settings.GetWriteBatchSize())),
+		transfer.WithResultFlushInterval(time.Duration(settings.GetFlushIntervalMs()) * time.Millisecond),
+		transfer.WithBufferMemory(buffers.Transfer),
+		transfer.WithDiskSchedule(transfer.DiskSchedule{
+			Scheduler: e.diskTurns, TurnBytes: buffers.Turn,
+		}),
 	}
 }
 
@@ -115,6 +121,8 @@ type Executor struct {
 	queue            *devicepkg.Queue
 	preparedReadLock sync.Mutex
 	disks            *devicepkg.HardDisks
+	// diskTurns gives the file I/O of every Job turns on each disk.
+	diskTurns *transfer.Scheduler
 
 	runnersLock sync.Mutex
 	runners     map[int64]Runner
@@ -169,6 +177,20 @@ type Scripts struct {
 // machine's own. Tests and the Demo use it to offer made-up disks. Call it before the Executor serves.
 func (e *Executor) UseDiskProvider(provider disk.Provider) { e.disks.UseProvider(provider) }
 
+// UseTapes serves the configured Tape drives again with scripts and, when given, provider, which
+// defaults to the machine's own. Tests and benchmarks use it to drive a stand-in drive. A handle
+// opened before keeps the scripts it was opened with; call it while no Job holds a Tape drive.
+func (e *Executor) UseTapes(scripts devicepkg.TapeScripts, provider devicepkg.TapeProvider) {
+	var devices []string
+	for _, listed := range e.tapes.List(context.Background()) {
+		devices = append(devices, listed.Device)
+	}
+	e.tapes = devicepkg.NewTapes(e.queue, devices, scripts, e.paths.Work)
+	if provider != nil {
+		e.tapes.UseProvider(provider)
+	}
+}
+
 func New(
 	db *gorm.DB, lib *library.Library, appSettings *settingspkg.Module,
 	devices []string, paths Paths, scripts Scripts, previews Previewer,
@@ -183,6 +205,8 @@ func New(
 		attempts: make(map[int64]*attempt),
 		paths:    paths,
 		previews: previews,
+
+		diskTurns: transfer.NewScheduler(transfer.NewGrouper()),
 	}
 
 	value.tapes = devicepkg.NewTapes(value.queue, devices, scripts.Tapes, paths.Work)

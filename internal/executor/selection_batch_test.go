@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor/observation"
+	"github.com/samuelncui/yatm/internal/fileio/signature"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/resource"
 	"github.com/stretchr/testify/require"
@@ -24,9 +24,9 @@ func TestCachedObservedContentUsesObservedMetadata(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, content)
 
-	// Prime a real disposable cache through ACP before testing already-observed metadata.
+	// Prime a real disposable cache through the transfer layer before testing already-observed metadata.
 	filename, observed := writeObservedFile(t, "cached", []byte("observed content"))
-	facts, err := VerifyObservedContent(context.Background(), filename)
+	facts, err := new(Executor).VerifyObservedContent(context.Background(), filename)
 	require.NoError(t, err)
 	_, valid, err := signature.ReadCached(filename)
 	require.NoError(t, err)

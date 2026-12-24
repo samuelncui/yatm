@@ -1,6 +1,6 @@
 # Media Backends and File I/O
 
-What `internal/media/` and `internal/compression/` decide for every Media kind: the Backend and Session contract, the Volume and Disc Backends, ACP integrity and the compressed streams. [Tape formats](tape-formats.md) own the Tape Backends, [Devices](devices.md) the device layer under them and [Jobs](jobs.md#media-admission) the Executor's side of admission.
+What `internal/media/` and `internal/compression/` decide for every Media kind: the Backend and Session contract, the Volume and Disc Backends, the transfer layer and the compressed streams. [Tape formats](tape-formats.md) own the Tape Backends, [Devices](devices.md) the device layer under them and [Jobs](jobs.md#media-admission) the Executor's side of admission.
 
 ## Session Boundary
 
@@ -35,7 +35,7 @@ share: the Device settings, the identity rule, the record lookup and admission o
 descriptor of a new Tape, the unload after a failure and the prepared-read record. Each runs its own
 Encrypt step: tar also generates or restores its key and hands the raw drive to the script and back.
 Sessions prepare physical access, resolve content references,
-report capabilities and finalize; Archive, Restore and Scan retain manifest paging, ACP orchestration, item
+report capabilities and finalize; Archive, Restore and Scan retain manifest paging, transfer orchestration, item
 transitions and Library publication. Behavior only one medium has stays inside its Backend.
 
 A write opens in this order in each Backend:
@@ -57,6 +57,11 @@ provider, an empty order key and no captured Index, and a write Session that res
 reservation. A read Session reports the capacity of its medium in its descriptor, which a Media Scan records. Only
 LTFS captures an Index (returned by its read Session's Finalize, once the Tape is unmounted) and orders a copy by
 the start the mounted LTFS reports.
+
+The three flows copy the same way for every kind. They take the engine's options from the Session's
+capabilities and feed it [through one loop](../../internal/media/copy_pages.go), which drains what the engine
+accepted. The Media layer tells [which error is the Media's, the file's or the target's](../../internal/media/backend.go)
+and [when a run of failures stops a read](../../internal/media/read_failures.go); [Jobs](jobs.md#read-failures) own the rule.
 
 LTFS, Volume and Disc Sessions share [one helper](../../internal/media/files.go) for the files of a mounted
 filesystem: reading and listing them, validating, naming and encoding the files of a write, and the
@@ -94,7 +99,7 @@ Read Finalize also receives the caller's read/stop error. Each Tape format's rel
 
 `Media` is a zero-I/O boundary descriptor on a prepared Session, not a Library persistence row.
 Read resolution receives the frozen Media path and available storage facts. A source or target
-reference contains exactly one native path or ACP content endpoint; constructing it performs no
+reference contains exactly one native path or transfer content endpoint; constructing it performs no
 content I/O. LTFS and Volume retain native paths. Endpoint identifiers come from the caller's Media
 path and are never treated as filesystem paths. Write target resolution receives the Archive row's
 frozen path and size, so Volume capacity planning does not query that row. Finalize receives the
@@ -121,13 +126,13 @@ Capabilities derive in one place, `CapabilitiesForProfile`, from immutable [Medi
 | Tape | Sequential | Sequential | No | No |
 | Disc | Random, one device thread | Sequential, one burn per Disc | No | No |
 
-Concurrent random access uses configured ACP concurrency, random access uses a single device thread, and sequential access uses ACP's linear behavior. Read access determines storage-order requirements. [Device leases](devices.md#device-leases) reserve a Tape, Disc or Hard disk exclusively. Archive's Backend acquires its drive, Disc device or Hard disk before it looks the Media record up under the lease (a Tape APPEND also looks it up once before, to pick its Backend, holding nothing), and a Session relies on the lease the attempt already holds rather than taking it; only raw tar Tape access checks it and refuses without it (a Volume Session still takes the lease of the filesystem identity it reports).
+With concurrent random access the transfer engine reads or writes up to eight files at once, random access uses a single device thread, and sequential access uses one lane in request order. Read access determines storage-order requirements. [Device leases](devices.md#device-leases) reserve a Tape, Disc or Hard disk exclusively. Archive's Backend acquires its drive, Disc device or Hard disk before it looks the Media record up under the lease (a Tape APPEND also looks it up once before, to pick its Backend, holding nothing), and a Session relies on the lease the attempt already holds rather than taking it; only raw tar Tape access checks it and refuses without it (a Volume Session still takes the lease of the filesystem identity it reports).
 
 ## Volume
 
 A Volume is the filesystem of a [Hard disk](devices.md#hard-disks): the Volume Sessions mount it with a Script group's scripts for one Job attempt, and its identity is the filesystem UUID the disk reports. The UUID alone matches a Volume to its record; the reported type, serial number and label are shown, never compared with the record's. A disk with a filesystem but no record is archived to directly: the publication that adds its first files creates the record, named by the [naming rule](#session-boundary), and applying a [Media Scan](scan.md#media-scans) of such a disk creates it too. [FORMAT](#volume-format-and-probe) erases a whole disk and gives it a new filesystem; a FORMAT that publishes no file registers no Media, so the disk stays formatted and a later APPEND creates the record. [Media file paths](../../internal/media/path.go) reject symlink components and escapes. Files already on the disk are neither read nor changed by a write. The kernel owns whether a disk is attached; YATM mounts a disk only under its own lease and unmounts it when the attempt ends. Runtime mounted/available-space state is not persisted as a Library fact, and Media List reports none: a Volume's remaining capacity is its capacity minus its written bytes, as for a Tape.
 
-Volume admission uses filesystem free space with reserve `max(1 GiB, filesystem capacity * 1%)`. Archive selects the deterministic pending prefix that fits the remaining allowance. A [compressed copy](#compressed-streams) reserves the codec's bound on its plaintext size, the most its frames can occupy, and returns the part its copy did not use once ACP closes its encoder, so the allowance a later file meets depends on how many earlier compressed copies have finished; [Archive](archive.md) waits out open reservations before it stops a Volume for one. Tape writes reserve nothing, so they stop at the first refusal. Actual no-space errors are normalized by the Backend; capacity prediction remains advisory, with no independent `full` flag. Media file counts and last-write information derive from indexed physical Positions rather than duplicate summary columns.
+Volume admission uses filesystem free space with reserve `max(1 GiB, filesystem capacity * 1%)`. Archive selects the deterministic pending prefix that fits the remaining allowance. A [compressed copy](#compressed-streams) reserves the codec's bound on its plaintext size, the most its frames can occupy, and returns the part its copy did not use once the transfer engine closes its encoder, so the allowance a later file meets depends on how many earlier compressed copies have finished; [Archive](archive.md) waits out open reservations before it stops a Volume for one. Tape writes reserve nothing, so they stop at the first refusal. Actual no-space errors are normalized by the Backend; capacity prediction remains advisory, with no independent `full` flag. Media file counts and last-write information derive from indexed physical Positions rather than duplicate summary columns.
 
 Volume Finalize returns the already-opened session result and unmounts the disk and keeps successfully copied files eligible for publication, including after an ordinary copy error or ENOSPC; an unmount that fails makes the result unusable and publishes nothing from that write. It does not scan, roll back, or delete a directory. Media Delete removes metadata only and leaves the disk's files unchanged.
 
@@ -145,92 +150,193 @@ The [device layer](devices.md#disc-devices) lists, leases and identifies the Dis
 
 The [Disc read Session](../../internal/media/disc_backend.go) takes a `ReadMediaTarget` of kind DISC that names only the configured device. It holds the device lease and requires the selected Media to be a Disc whose identity is the one the attempt's identification reported; a mismatch, an empty drive or a disc without a UUID fails before any mount script runs. It then runs `scripts.disc.mount`, through the [leased Disc handle](../../internal/device/disc.go) the device layer gives the Session, with `DEVICE`, `MOUNT_POINT` (a temporary directory) and `MEDIA_FORMAT` (the reported `format`) and trusts only the exit code. A failed or canceled mount runs the unmount script before failing. Source paths resolve under the mount point and the inventory uses the same bounded walker as a Volume. Finalize runs `scripts.disc.umount` and reads nothing from the drive; an unmount failure retains the device as unavailable, and success removes the mount point.
 
-The [Disc write Session](../../internal/media/disc_backend.go) composes the Disc handle with the staging and capacity planning below, and takes an `ArchiveMediaTarget` of kind DISC and mode FORMAT that names the configured device, the given name of the new Disc (the identification script's valid suggested label, else the burn's UUID, when blank), whether the burn reads its files back and the write's concrete Compression choice, which is off with the built-in values unless the user changes it; it always creates a new Disc. There is no Disc number: the Disc's name is its volume label. A name must be a valid ISO 9660 label (at most 32 bytes, no control characters) and `WriteMedia` rejects a name that is not one as an invalid request, before any attempt starts; a target without a name takes the script's valid suggested label, else the UUID the burn will use. Before any file is copied, Archive holds the device lease, identifies the disc with `scripts.disc.info` (blank and capacity are required, and a disc that is not blank is refused before anything is copied) and asks the [burn](devices.md#disc-burn) for a planned filesystem UUID. The Disc's identity is not that planned UUID but what the burned disc reports, and the Library's unique identity index rejects an identity that is already taken when the Disc is published. A copy stored as is is not staged: ACP reads and hashes its original and writes nothing (the Target is `Listed`), and the burn reads the original again. Only a [compressed copy](#compressed-streams) is written, to the `files` directory of a temporary directory under the work directory (the path list is beside it, so no Library folder name meets it), whose filesystem must support user extended attributes because ACP marks each compressed copy with one; the session checks that when it opens and fails at once naming the work directory. It is staged because the burner needs every file's size before it writes the directory; it takes the suffixed name `name.yatm.zst` or `name.yatm.lz4` (the naming function numbers a taken name, as for a Volume) and reserves the codec's bound until its encoder closes and returns what it did not use, and a refused file waits for those reservations as a Volume's does. Each Target is admitted while it fits the disc's reported capacity, less 4 MiB for descriptors, path tables, root directories and padding, counting whole 2048-byte blocks, one directory record per 4 GiB extent and three blocks for each new directory, and, for a compressed copy, the staging filesystem's free space less the Volume reserve. Finalize burns only after copying ended normally or at a capacity boundary and when a copy was accepted, through the [burn](devices.md#disc-burn). A copy counts as accepted when its result was; a failed copy is not listed. It then identifies the burned disc once through `scripts.disc.info`: the Disc takes the identity, label and format it reports, with no comparison with the planned UUID, and a disc that reports no identity makes the result unusable. Without read-back it then runs `scripts.disc.umount`, which releases the drive like a read Session's Finalize does; with read-back it mounts the disc with the reported format. Any other stop, a failed burn or a burned disc without an identity make the result unusable: no Disc is created and every staged file returns to pending. A successful burn creates the Disc with the reported capacity, as a Tape FORMAT does. Without read-back it publishes every staged file. With read-back (the required `ArchiveMediaTarget.read_back`) Finalize mounts the disc with `scripts.disc.mount` and returns the mounted disc's read Session as the result's `ReadBack`; [Archive's read-back loop](archive.md) reads it. The Session's `Finalize` runs `scripts.disc.umount`; a failed unmount returns every staged file to pending. The staging directory and the path list are removed in every case.
+The [Disc write Session](../../internal/media/disc_backend.go) composes the Disc handle with the staging and capacity planning below, and takes an `ArchiveMediaTarget` of kind DISC and mode FORMAT that names the configured device, the given name of the new Disc (the identification script's valid suggested label, else the burn's UUID, when blank), whether the burn reads its files back and the write's concrete Compression choice, which is off with the built-in values unless the user changes it; it always creates a new Disc. There is no Disc number: the Disc's name is its volume label. A name must be a valid ISO 9660 label (at most 32 bytes, no control characters) and `WriteMedia` rejects a name that is not one as an invalid request, before any attempt starts; a target without a name takes the script's valid suggested label, else the UUID the burn will use. Before any file is copied, Archive holds the device lease, identifies the disc with `scripts.disc.info` (blank and capacity are required, and a disc that is not blank is refused before anything is copied) and asks the [burn](devices.md#disc-burn) for a planned filesystem UUID. The Disc's identity is not that planned UUID but what the burned disc reports, and the Library's unique identity index rejects an identity that is already taken when the Disc is published. A copy stored as is is not staged: the transfer engine reads and hashes its original and writes nothing (the Target is `Listed`), and the burn reads the original again. Only a [compressed copy](#compressed-streams) is written, to the `files` directory of a temporary directory under the work directory (the path list is beside it, so no Library folder name meets it), whose filesystem must support user extended attributes because the transfer engine marks each compressed copy with one; the session checks that when it opens and fails at once naming the work directory. It is staged because the burner needs every file's size before it writes the directory; it takes the suffixed name `name.yatm.zst` or `name.yatm.lz4` (the naming function numbers a taken name, as for a Volume) and reserves the codec's bound until its encoder closes and returns what it did not use, and a refused file waits for those reservations as a Volume's does. Each Target is admitted while it fits the disc's reported capacity, less 4 MiB for descriptors, path tables, root directories and padding, counting whole 2048-byte blocks, one directory record per 4 GiB extent and three blocks for each new directory, and, for a compressed copy, the staging filesystem's free space less the Volume reserve. Finalize burns only after copying ended normally or at a capacity boundary and when a copy was accepted, through the [burn](devices.md#disc-burn). A copy counts as accepted when its result was; a failed copy is not listed. It then identifies the burned disc once through `scripts.disc.info`: the Disc takes the identity, label and format it reports, with no comparison with the planned UUID, and a disc that reports no identity makes the result unusable. Without read-back it then runs `scripts.disc.umount`, which releases the drive like a read Session's Finalize does; with read-back it mounts the disc with the reported format. Any other stop, a failed burn or a burned disc without an identity make the result unusable: no Disc is created and every staged file returns to pending. A successful burn creates the Disc with the reported capacity, as a Tape FORMAT does. Without read-back it publishes every staged file. With read-back (the required `ArchiveMediaTarget.read_back`) Finalize mounts the disc with `scripts.disc.mount` and returns the mounted disc's read Session as the result's `ReadBack`; [Archive's read-back loop](archive.md) reads it. The Session's `Finalize` runs `scripts.disc.umount`; a failed unmount returns every staged file to pending. The staging directory and the path list are removed in every case.
 
-## ACP and Integrity
+## Transfer Layer
 
-[ACP](https://github.com/samuelncui/acp) streams bounded shared buffers with backpressure. Source
-reading, hashing, target writing and file completion can overlap. Linear source reads remain ordered
-through EOF; linear targets retain one application Write lane in request order. The next file can
-advance while the preceding file's Close and metadata work finish. Each result still waits for its
-own hash, source/target closure, cache and publication dependencies. Conflicting output paths retain
-their required publication order; independent paths can finish concurrently. Terminal target errors
-stop new source work once observed while draining and closing bounded prefetched work. An endpoint
-failure the endpoint settles with `acp.ErrMemberSettled`, such as a padded tar member or a medium
-error on a tar read, ends only its own member, and ACP reads a content source to the end of each
-member. ACP tags every source failure with `acp.ErrSourceRead`, so a runner tells a failed source
-from a failed target even where ACP reports it as the target's error. This
-application ordering does not prescribe physical LTFS extent placement; its final Index remains
-authoritative.
+Every content copy and content read goes through the transfer layer: Archive's writes and Disc read-back,
+Restore, Scan and Analyze, and the check of an existing Restore output.
 
-ACP's optional content endpoints use the same transfer engine and require its linear mode only in
-the endpoint's direction; the native side retains its configured options. An opened source is a
-standard `fs.File`. ACP observes its Stat and optional Xattrs once in the ordered lane, then copies
-portable metadata before creating any target. Tar supplies its actual parsed header and raw PAX
-attributes; ACP owns ordinary-xattr selection, managed-cache exclusion and snapshot limits. External
-Info.Sys does not establish native ownership. Failed or panicking metadata observation fails that
-item before output creation and still closes its acquired source. The codec retains its bounded
-decoding and PAX-specific representation checks; ACP retains native size probes before allocation. Each provider bounds its
-own allocations before ACP receives its snapshot.
+- [`internal/transfer`](../../internal/transfer) is the engine. It buffers, hashes, applies the
+  signature-cache policy, reads sources, writes targets, takes [disk turns](#disk-scheduling) and delivers
+  result batches. It imports neither the Media package, the Library nor Settings.
+- [`internal/fileio`](../../internal/fileio) is ordinary file I/O: source opens, temporary outputs and their
+  renames, portable metadata and, in `signature/`, the managed signature record.
+- The Job runners own their items, manifest paging, item transitions, failure consequences and
+  persistence. The Media Backends own the endpoints, tar encoding, Compression, names and physical
+  finalization.
 
-Source Close must succeed before native output publication and before the next content source opens;
-target Finish runs once after writes, source closure and hashing settle, retaining their causes,
-before the next content target opens. A source returned with an Open error still closes once.
-Native linear completion
-keeps its existing overlap. Endpoint identifiers never enter native stat, cache, capacity or cleanup
-operations. Tar uses these endpoints for Archive and Restore/Scan; native LTFS/Volume paths retain
-their applicable metadata/cache/output behavior.
+A source or target is a native path or a content endpoint. Tar uses endpoints for Archive and Restore/Scan;
+LTFS, Volume and Disc use native paths, with their metadata, cache and output behavior. An endpoint
+requires the engine's linear mode only in its own direction; the native side keeps its configured options.
+An opened source is a standard `fs.File`. The engine observes its Stat and optional Xattrs once in the
+ordered lane, then copies portable metadata before creating any target. Tar supplies its actual parsed
+header and raw PAX attributes; the engine owns ordinary-xattr selection, managed-cache exclusion and
+snapshot limits. External `Info.Sys` does not establish native ownership. Failed or panicking metadata
+observation fails that item before output creation and still closes its acquired source. The tar codec
+keeps its bounded decoding and PAX-specific representation checks, and native xattr reads probe sizes
+before allocating; each provider bounds its own allocations before the engine receives its snapshot.
 
-A tar content source binds a real `fs.FS` and relative name without inventing a filesystem tree for
-tar. It opens once and ACP observes that file, avoiding fs.Stat's possible extra Open/Close. Injected
-filesystem paths follow io/fs rules and do not acquire native mmap or ownership guarantees. Native
-paths retain their existing absolute/arbitrary-byte names and platform behavior. Context-aware tar
-operations keep their command cancellation; wrapping an arbitrary fs.FS does not make blocking
-Open/Read calls interruptible.
+A tar content source opens its member once and the engine observes that file. Its open takes the run's
+context, so tar positioning stays cancelable. Source Close must succeed before native output publication
+and before the next content source opens; target Finish runs once after writes, source closure and hashing
+settle, retaining their causes, before the next content target opens. A source returned with an Open error
+still closes once. Native linear completion keeps its overlap. Endpoint identifiers never enter native
+stat, cache, capacity or cleanup operations, and native paths keep their absolute, arbitrary-byte names.
 
-Location configuration selects ACP's source read mode for original content in Archive preparation/copying and Scan content reads; buffered is the default. Archive applies the setting of each item's current Location without reordering the Media write. Scan applies it per Location scope, including indexed original content reads. Media sources and Restore output verification keep their own read behavior. On Linux buffered ACP reads first attempt `O_NOATIME` and fall back to an ordinary open when the filesystem or permissions refuse it; mapped reads use a different open path. Avoiding access-time updates is therefore best effort, not an operation guarantee.
+Native sources are read by [a few readers](../../internal/transfer/copy.go), eight on concurrent
+random-access storage and one on any other, which take the files from one queue in the order of the
+manifest. A hard disk sorts that many waiting requests to its advantage, while hundreds would only wait
+longer, and files of at least one [disk turn](#disk-scheduling) are read one at a time. The readers run
+ahead of the targets within the buffer memory, also for a tar Tape or another packed object, whose
+members still open and finish one after another.
 
-Callers own their items: the runner pages the Job manifest into ACP one bounded page per submission, and every accepted item is reported exactly once through one results callback, called from one goroutine. A result that carries any error reaches that callback immediately, while results without an error wait in the engine's result queue until a delivery holds the result batch, the result flush interval elapses, or the run closes. The caller's callback only starts a write of the batch it received, so ACP never waits for a database write; the caller's writer is where a persistence failure is recorded, reported back as the callback's cancellation and finally reported by the drain. A completion reports one outcome per requested target in request order, so an item whose every target failed is still a completion, and target errors keep their identity for classification. A missing or unreadable source remains an observable item failure rather than a silent omission. `Close` drains the run, flushes what its buffer holds and returns the run's terminal error, the same one `Wait` returns. Page/Submit failures and that terminal error are retained independently; a single failure is returned unchanged and multiple failures use the existing multierror aggregation, without introducing another error classification. ACP's older Job-based API is a compatibility shell over the same engine and the only path that publishes ACP's `Job` report rows; YATM's runners call the push engine directly.
+Content moves through shared 1 MiB buffers bounded by the run's buffer memory, with backpressure. One read
+fills a buffer, and hashing and every target share it without copying; every byte is hashed, so kernel
+zero-copy does not apply. Source reading, hashing, target writing and file completion can overlap. Linear
+source reads remain ordered through EOF; linear targets keep one application write lane in request order.
+The next file can advance while the preceding file's Close and metadata work finish. Each result still
+waits for its own hash, source and target closure, cache and publication dependencies. Conflicting output
+paths keep their required publication order; independent paths can finish concurrently. Terminal target
+errors stop new source work once observed while draining and closing bounded prefetched work, and every file
+that no longer starts reports whether the target was full or had turned read-only. An endpoint
+failure the endpoint settles with `transfer.ErrMemberSettled`, such as a padded tar member or a medium error
+on a tar read, ends only its own member, and the engine reads a content source to the end of each member.
+The engine tags every source failure with `transfer.ErrSourceRead`, so a runner tells a failed source from a
+failed target even where the failure is reported as the target's. This application ordering does not
+prescribe physical LTFS extent placement; its final Index remains authoritative.
 
-Archive and Restore always hash real source bytes in ACP. Completed targets are not reread for hashing.
-Ordinary targets, including LTFS files, are written to an exclusively created `.tmp_*` file beside the
-final path. ACP completes metadata, signature-cache work and required closure before renaming and
-reporting success against the final path. Random outputs complete metadata and Sync before Close;
-linear outputs close after their data writing, then finish metadata/cache work on the owned temporary
-path. Archive and Restore retain `Overwrite(false)`, so ACP never replaces an existing destination.
-Archive targets that alias on the Volume filesystem compete through exclusive rename: only the
-completed file is published, and the refused file remains pending for another Media choice. Restore
-assigns distinct logical output paths during preparation without reserving case or Unicode aliases;
-an aliasing output never replaces the existing destination. Failed copies clean up only their
-owned temporary output and preserve existing destinations; cleanup failures remain alongside the copy
-error without losing no-space error identities. Linear targets skip preallocation and per-file Sync;
-successful LTFS unmount and the final Index still govern LTFS publication. Tar uses its physical
-complete-member gate ([Tape formats](tape-formats.md#sequential-tar-tape)). Staging adds no filesystem
-transaction or power-loss durability guarantee.
+Location configuration selects the source read mode for original content in Archive preparation and copying
+and in Scan content reads; buffered is the default. Archive applies the setting of each item's current
+Location without reordering the Media write. Scan applies it per Location scope, including indexed original
+content reads. Media sources and Restore output verification keep their own read behavior. On Linux buffered
+reads first attempt `O_NOATIME` and fall back to an ordinary open when permissions refuse it; mapped reads
+use a different open path. Avoiding access-time updates is therefore best effort, not an operation
+guarantee. A mapped page that the kernel cannot read raises a fault instead of an error; the reader turns
+it into the I/O error an ordinary read returns, so it fails that file and never the service.
 
-ACP's managed signature xattr is a disposable cache keyed by size and nanosecond mtime, never an
-immutable identity or transfer-integrity proof. Scan's KNOWN_ONLY uses the cache-only read without
-hash fallback; FILL_MISSING hashes misses, and FORCE_READ reads every selected file. A Media Scan
-compares what it read with the record only after the read, and a hash answered from a cache entry is
-no check of the copy. The managed key is excluded from ordinary
-xattr copying. Native cache lookup uses the source's descriptor and indexed facts. Source Close can
-finish before hashing; cache refresh then uses the source path and finishes before result delivery.
-This follows the supported operating model in which selected files remain unchanged during an
-operation. A mismatch with previously recorded content is reported as a content result rather than retried or reconciled. Each Archive and Scan Job's [signature cache choice](scan.md#reads-and-publication) selects a refreshing or
-non-refreshing hash policy; without refresh it writes no cache onto sources or targets, except a
-[compressed copy's](#compressed-streams) marker, which ACP always writes, and lookups are unchanged. A failed cache write is counted, never a Job failure. Read-only/unsupported xattrs do not
-fail copying. Custom content sources have no native cache reuse/refresh capability; their optional
-Xattrs supplies ordinary metadata only. Tar stores neither this cache nor a checksum manifest.
-Restore hashes actual bytes and recreates a supported native output's cache under its selected policy.
-Its source choice writes the cache only onto Media with a signature cache, Volumes, so a Restore never
-changes an LTFS Tape, whose Index a cache write would rewrite, or a Disc.
-Applying the selected FileVersion's metadata can subsequently invalidate this disposable cache;
-the [Restore contract](restore.md#media-operation) owns that behavior.
+Callers own their items: the runner pages the Job manifest into the engine one bounded page per submission,
+and every accepted item is reported exactly once through one results callback, called from one goroutine;
+only a fatal pipeline failure ends that accounting. A result that carries any error reaches the callback
+immediately, while results without an error wait in the engine's result queue until a delivery holds the
+result batch, the result flush interval elapses, or the run closes. The callback only starts a write of the
+batch it received, through the [result writer](jobs.md#result-writer), whose terminal error is reported back
+as the callback's cancellation and finally by the drain. A result carries one outcome per requested target
+in request order, so an item whose every target failed is still a completion, and target errors keep their
+identity for classification. A missing or unreadable source remains an observable item failure rather than a
+silent omission. `Close` drains the run, flushes what its buffer holds and returns the run's terminal error,
+the same one `Wait` returns. Page/Submit failures and that terminal error are retained independently; a
+single failure is returned unchanged and multiple failures use the existing multierror aggregation, without
+another error classification.
 
-Finalize performs physical cleanup and identity validation; Archive
-then applies the returned facts, publishes verified successes and returns the original/normalized error.
-[Archive](archive.md) defines the no-space normalization before Finalize and these publication checkpoints; [E2E](../development/e2e-test.md) defines physical
-validation coverage.
+### Transfer and Integrity
+
+Archive and Restore always hash real source bytes in the engine. Completed targets are not reread for
+hashing. Every read, native or from an endpoint, copied or only hashed, must end at exactly the size observed
+for its file when it was submitted or its endpoint opened, because the result, a member's header, the
+reserved space and the signature entry all state that size. A file that ends earlier or goes on, such as a
+log that a program appends to, fails as its own source failure at the first byte that shows it: no output is
+published and no signature entry is written. Ordinary targets, including LTFS files, are written to an
+exclusively created `.tmp_*` file beside the final path. The engine completes metadata, signature-cache work
+and required closure before renaming and reporting success against the final path. Random outputs complete
+their metadata before Close; linear outputs close after their data writing, then finish metadata and cache
+work on the owned temporary path.
+No output is flushed to the disk by itself: a Volume is flushed as a whole before it is unmounted and its files are
+published, and the operating system writes Restore outputs in its own time.
+Archive never replaces an existing destination. Archive targets that alias on the Volume filesystem compete
+through exclusive rename: only the completed file is published, and the refused file remains pending for
+another Media choice. Restore assigns distinct logical output paths during preparation without reserving
+case or Unicode aliases, creates each output exclusively before submitting it and lets the engine replace
+only that empty file ([Restore](restore.md#destination-and-output)), so an aliasing output never replaces an
+existing destination. Failed copies clean up only their owned temporary output and preserve existing
+destinations; cleanup failures remain alongside the copy error without losing no-space error identities.
+A filesystem reports an extended attribute above its own limit as it reports a full device, and LTFS
+allows 4 KiB for each. An output whose metadata does not fit therefore fails alone, with
+`transfer.ErrTargetMetadata`; a device that is really full refuses the content of the next file.
+A random output reserves its space before it is written, unless its filesystem has no `fallocate`, as NFSv3
+has none; a lack of space then shows during the write. Linear targets skip preallocation; successful LTFS
+unmount and the final Index still govern LTFS publication. Tar uses its physical complete-member gate
+([Tape formats](tape-formats.md#sequential-tar-tape)). Staging adds no filesystem transaction or power-loss
+durability guarantee: a power loss can leave the last files of a Restore incomplete although the Job
+records them as restored.
+
+The managed signature xattr, `user.acp.signature` on Linux, is a disposable cache keyed by size and
+nanosecond mtime, never an immutable identity or transfer-integrity proof. Its name and encoding stay as
+they are, so entries already written on Volumes and LTFS Tapes stay readable. Scan's KNOWN_ONLY uses the
+cache-only read without hash fallback; FILL_MISSING hashes misses, and FORCE_READ reads every selected file.
+A Media Scan compares what it read with the record only after the read, and a hash answered from a cache
+entry is no check of the copy. The managed key is excluded from ordinary xattr copying. Native cache lookup
+uses the source's descriptor and indexed facts. Source Close can finish before hashing; cache refresh then
+uses the source path and finishes before result delivery. This follows the supported operating model in
+which selected files remain unchanged during an operation. A mismatch with previously recorded content is
+reported as a content result rather than retried or reconciled. Each Archive and Scan Job's
+[signature cache choice](scan.md#reads-and-publication) selects a refreshing or non-refreshing hash policy;
+without refresh it writes no cache onto sources or targets, except a [compressed copy's](#compressed-streams)
+marker, which the engine always writes, and lookups are unchanged. A failed cache write is counted, never a
+Job failure. Read-only or unsupported xattrs do not fail copying. Content sources have no native cache reuse
+or refresh; their optional Xattrs supplies ordinary metadata only. Tar stores neither this cache nor a
+checksum manifest. Restore hashes actual bytes and recreates a supported native output's cache under its
+selected policy. Its source choice writes the cache only onto Media with a signature cache, Volumes, so a
+Restore never changes an LTFS Tape, whose Index a cache write would rewrite, or a Disc. Applying the
+selected FileVersion's metadata can subsequently invalidate this disposable cache; the
+[Restore contract](restore.md#media-operation) owns that behavior.
+
+Finalize performs physical cleanup and identity validation; Archive then applies the returned facts,
+publishes verified successes and returns the original or normalized error. [Archive](archive.md) defines the
+no-space normalization before Finalize and these publication checkpoints;
+[E2E](../development/e2e-test.md) defines physical validation coverage.
+
+### Buffers
+
+A Tape that waits for data stops, rewinds a little and starts again, which costs seconds and wears Tape
+and heads. Buffers therefore stand between it and everything that can falter, and they count bytes, not
+files. The buffer memory of the [Job execution settings](settings.md#execution-settings), 1 GiB for each
+running operation by default, bounds them all, and [one place](../../internal/executor/buffers.go)
+divides it:
+
+| Buffer | Size | Holds |
+| --- | --- | --- |
+| Transfer run | All of it | Content between the sources and the targets of the run |
+
+- Files written to or read from a mounted LTFS have only the buffer of the run, which prepares at most 256
+  files at once, and what LTFS holds itself.
+
+### Disk Scheduling
+
+When several files are read or written at once, those on one disk take turns and those on different
+disks run in parallel. One [scheduler](../../internal/transfer/scheduler.go) serves every Job of the
+Executor, and a [run](../../internal/transfer/turn.go) of the transfer layer asks it for turns before
+it reads or writes native files. Media endpoints without a native file, such as tar, need no turn,
+and neither does a linear target, which one lane writes on a device of its own.
+
+- **Groups.** [Paths are grouped by disk](../../internal/transfer/group.go). Linux resolves a path's
+  device to its whole disk through partitions, device-mapper, LVM and md; macOS groups the volumes of
+  one APFS container. Anything else, including filesystems spanning several disks such as ZFS and
+  btrfs, network filesystems, FUSE (LTFS) and other operating systems, is one group per mount point
+  without special handling. The Job log names each group once.
+- **Turns.** Each group has one token. Its holder does one turn of sequential I/O and is never
+  preempted; the token passes by smooth weighted round robin among the streams that wait for it, and a
+  stream with nothing to do does not wait. A turn covers disk I/O alone: no file holds one while it waits
+  for a buffer, a consumer or another file. A file read ahead of a linear target waits until every file
+  before it is written, so a turn held meanwhile would keep the disk from the very file the target needs
+  next, and the run, with every other Job on that disk, would stand still. A source therefore asks for a
+  turn only when its buffers have room for all of it, and gives it up when they are full or a consumer is
+  behind; a small file leaves the turn it shares as soon as its read ends. An
+  encoded source takes its turns beneath the decoder, so no turn waits for decoding. An output collects
+  its bytes first and then writes them within one turn; on Linux a large file also
+  waits for their writeback, because the kernel would otherwise write them at some later moment.
+- **Streams.** A file of at least one turn is one stream. A run's smaller files share one stream per
+  direction and device: they join its turn until the turn's bytes are spent, so small files keep the
+  run's concurrency and a turn covers several of them.
+- **Weights** are set in code: 1, and 16 for the reads that feed a Tape. Those streams ask for turns only
+  while their buffer has room, so the high weight keeps the Tape moving and leaves the rest of
+  the disk's time to others.
+- **Sizes.** The [Job execution settings](settings.md#execution-settings) hold the turn size, 64 MiB by
+  default. Hard disks and SSDs are treated alike.
+
+[`BenchmarkScheduler`](../../internal/transfer/scheduler_bench_test.go) measures real directories: on
+one disk, whether a simulated 140 MB/s Tape keeps its speed beside other readers and writers for each
+turn size, and on two disks, whether groups run in parallel.
 
 ## Compressed streams
 
@@ -265,18 +371,18 @@ algorithm, chosen with a level; the reader accepts both formats, mixed, in one s
   [numbered name](contracts.md#numbered-names) (`name.ext.yatm.1.zst`), as any taken Media path does.
 - An LTFS, Volume or Disc write Session stores copies compressed with its frozen algorithm, level,
   worker count and file rule when the write's Compression choice is on. A compressed copy's target has the
-  suffix, and ACP writes it through a target encoder named `zstd` or `lz4` whose writer is the
-  codec's stream writer. Before the rename ACP writes the signature entry whose `decoded` part
+  suffix, and the transfer engine writes it through a target encoder named `zstd` or `lz4` whose writer is the
+  codec's stream writer. Before the rename the engine writes the signature entry whose `decoded` part
   marks the copy and which holds the SHA-256 of both the stored bytes and the plaintext, under either
   signature cache choice. Archive stages the suffixed path as the copy's Media path, the algorithm in its
-  storage metadata, ACP's stored size as its [stored size](library.md#archive-inventory) and the
-  signature of its stored bytes from ACP's hash of them, beside its content signature; a copy
+  storage metadata, the engine's stored size as its [stored size](library.md#archive-inventory) and the
+  signature of its stored bytes from the engine's hash of them, beside its content signature; a copy
   stored as is has none of them, and a tar member keeps its own frame checksums instead. The LTFS final Index attaches extents to that storage metadata and keeps
   the algorithm. A compressed Disc copy carries no marker, because ISO 9660 has no extended
   attributes, so the Library's algorithm, stored size and stored signature are what know it; the stored
-  bytes the burn writes are the staged file's, whose signature ACP hashed as it wrote them.
+  bytes the burn writes are the staged file's, whose signature the engine hashed as it wrote them.
 - [`InspectCopy`](../../internal/media/compressed_copy.go) decides whether a file found without
-  Library records is a compressed copy, from its ACP signature entry alone and whatever its name: the
+  Library records is a compressed copy, from its managed signature entry alone and whatever its name: the
   entry has `decoded` with an encoding YATM writes (`zstd` or `lz4`) and a stored size equal to the
   file's size. The entry is the only marker, so a renamed or numbered copy is recognized and a
   file merely named like a copy, without an entry, is an ordinary file taken as is. A stale mtime
@@ -302,9 +408,9 @@ algorithm, chosen with a level; the reader accepts both formats, mixed, in one s
   entry and never rewrites it as a plain file's. A plain read of a file that carries the marker reuses
   the marker's stored-bytes hash and a decoding read only its plaintext hash; neither reuses the other.
 - Restore and Scan read a native LTFS or Volume copy whose storage metadata names an algorithm
-  through ACP's source decoder of that algorithm, with the plaintext size the Library
+  through the transfer engine's source decoder of that algorithm, with the plaintext size the Library
   records, or that the inventory reports for a file without records. Hashes and sizes describe the
-  plaintext, so a Media Scan compares the plaintext SHA-256. ACP requires the decoded bytes to equal that
+  plaintext, so a Media Scan compares the plaintext SHA-256. The engine requires the decoded bytes to equal that
   size, and a copy that cannot be decoded, including one whose plaintext size differs, is the
   file's own read failure, never an I/O error; a Restore records it as a failed read of that copy and marks the copy unreadable
   ([Restore outcomes](restore.md#restore-outcomes)), as it does a compressed tar member that cannot be

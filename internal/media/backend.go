@@ -11,12 +11,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/samuelncui/acp"
-	"github.com/samuelncui/acp/signature"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/compression"
 	"github.com/samuelncui/yatm/internal/device"
 	"github.com/samuelncui/yatm/internal/device/tape"
+	"github.com/samuelncui/yatm/internal/fileio/signature"
+	"github.com/samuelncui/yatm/internal/transfer"
 )
 
 var (
@@ -46,7 +46,7 @@ func IsReadIOError(err error) bool {
 // IsTargetNoSpace reports whether err identifies a full target or a reached capacity boundary.
 func IsTargetNoSpace(err error) bool {
 	return errors.Is(err, ErrTargetNoSpace) || errors.Is(err, ErrCapacityBoundary) ||
-		errors.Is(err, acp.ErrTargetNoSpace) || errors.Is(err, syscall.ENOSPC)
+		errors.Is(err, transfer.ErrTargetNoSpace) || errors.Is(err, syscall.ENOSPC)
 }
 
 // IsTargetNameRefused reports a target that refused one file's name: the name is taken, too long,
@@ -65,10 +65,10 @@ const (
 	AccessSequential
 )
 
-// concurrentFiles is how many files ACP reads or writes at once on concurrent random-access Media.
+// concurrentFiles is how many files the engine reads or writes at once on concurrent random-access Media.
 const concurrentFiles = 8
 
-// Concurrency is how many files ACP reads or writes at once on Media of this access pattern.
+// Concurrency is how many files the engine reads or writes at once on Media of this access pattern.
 func (a Access) Concurrency() int {
 	if a == AccessConcurrentRandom {
 		return concurrentFiles
@@ -86,6 +86,8 @@ type Capabilities struct {
 	// SignatureCache reports that files can carry a signature cache entry a read may reuse; Media
 	// without one are read completely.
 	SignatureCache bool
+	// Buffered reports a Session that holds a buffer itself, beside the one of the transfer run.
+	Buffered bool
 }
 
 // Backend is the format layer of one Media kind and, for a Tape, one format. It opens the read and
@@ -139,10 +141,10 @@ type ReadRequest struct {
 	Storage *entity.StoragePosition
 }
 
-// SourceRef selects exactly one native filesystem path or ACP content source.
+// SourceRef selects exactly one native filesystem path or transfer content source.
 type SourceRef struct {
 	Path    string
-	Content acp.ContentSource
+	Content transfer.ContentSource
 }
 
 // Validate rejects absent or ambiguous source variants.
@@ -153,17 +155,17 @@ func (r SourceRef) Validate() error {
 	return nil
 }
 
-// ContentTarget is an ACP content target of a Media. After a successful Finish it also reports where
+// ContentTarget is a transfer content target of a Media. After a successful Finish it also reports where
 // its file landed.
 type ContentTarget interface {
-	acp.ContentTarget
+	transfer.ContentTarget
 	// Position returns the file's positioning snapshot and, when YATM compressed it, the bytes it
 	// occupies on Media. A compressed tar member's position waits until its last frame is written.
 	// Either is nil when the Media reports none.
 	Position() (*entity.StoragePosition, *int64)
 }
 
-// TargetRef selects exactly one native filesystem path or ACP content target.
+// TargetRef selects exactly one native filesystem path or transfer content target.
 type TargetRef struct {
 	Path    string
 	Content ContentTarget
@@ -173,7 +175,7 @@ type TargetRef struct {
 	// Encoding, when set, stores the native Path as a compressed copy; Path then ends in its suffix.
 	Encoding *Encoding
 	// Listed marks a copy the Media takes from its original when it is finalized, as a Disc burn
-	// does for a copy stored as is: ACP reads and hashes the original and writes nothing, so the
+	// does for a copy stored as is: the engine reads and hashes the original and writes nothing, so the
 	// target has neither Path nor Content.
 	Listed bool
 	// Copied, when set, receives the original's path once the copy's result is accepted, for a
@@ -195,7 +197,7 @@ func (r TargetRef) Validate() error {
 	return nil
 }
 
-// Identifier is the path ACP reports the copy under: the native Path, or display for a content
+// Identifier is the path the engine reports the copy under: the native Path, or display for a content
 // endpoint, which the endpoint's caller names. It is empty for a listed copy, which writes nothing.
 func (r TargetRef) Identifier(display string) string {
 	if r.Content != nil {
@@ -206,7 +208,7 @@ func (r TargetRef) Identifier(display string) string {
 
 // Position returns, after a target's successful Finish, an independent positioning snapshot and the
 // bytes its file occupies on Media when YATM compressed it, which a compressed tar member's position
-// waits for once. A native target and an endpoint without positioning return nil, nil; ACP reports a
+// waits for once. A native target and an endpoint without positioning return nil, nil; the engine reports a
 // compressed native target's stored size in its result.
 func (r TargetRef) Position() (*entity.StoragePosition, *int64) {
 	if r.Content == nil {
@@ -215,7 +217,7 @@ func (r TargetRef) Position() (*entity.StoragePosition, *int64) {
 	return r.Content.Position()
 }
 
-// Encoder returns the ACP target encoder of a compressed native target; a target stored as is has a
+// Encoder returns the target encoder of a compressed native target; a target stored as is has a
 // nil encode.
 func (r TargetRef) Encoder() (string, func(io.Writer) (io.WriteCloser, error)) {
 	if r.Encoding == nil {
@@ -232,7 +234,7 @@ func (r TargetRef) Suffix() string {
 	return compression.Suffix(r.Encoding.Stream.Algorithm)
 }
 
-// ReadSession exposes one prepared Media as an ACP source. Media reports the capacity of the
+// ReadSession exposes one prepared Media as a transfer source. Media reports the capacity of the
 // medium. A Media that has nothing to plan or capture returns the natural value: no provider, an
 // empty order key, no captured Index.
 type ReadSession interface {
@@ -266,12 +268,12 @@ type InventoryEntry struct {
 	// not stat, and carries nothing else. An entry with Info is a file whose own facts the backend
 	// could not read, such as its LTFS start.
 	Err error
-	// Signature is the file's ACP signature entry, which a backend over a mounted filesystem reads
+	// Signature is the file's signature entry, which a backend over a mounted filesystem reads
 	// once while it lists the file; any other backend leaves it empty.
 	Signature SignatureRead
 }
 
-// SignatureRead is one read of a file's ACP signature entry: the entry, whether it describes the
+// SignatureRead is one read of a file's signature entry: the entry, whether it describes the
 // file's current version, and the error that stopped the read. A file without an entry reads as
 // Missing with no error.
 type SignatureRead struct {
@@ -312,7 +314,7 @@ func (r *WriteResult) FinalizeStorage(staged *entity.StoragePosition) (*entity.S
 	return r.finalizeStorage(staged)
 }
 
-// WriteSession exposes one prepared Media as an ACP target.
+// WriteSession exposes one prepared Media as a transfer target.
 type WriteSession interface {
 	Session
 	// ReservePaths gives the naming function the names of the files of the write ahead of the one
@@ -325,18 +327,29 @@ type WriteSession interface {
 	Finalize(context.Context, error) (*WriteResult, error)
 }
 
-// DeviceOptions maps a Media access pattern onto ACP scheduling.
-func DeviceOptions(access Access) []acp.DeviceOption {
+// DeviceOptions maps a Media access pattern onto transfer scheduling.
+func DeviceOptions(access Access) []transfer.DeviceOption {
 	switch access {
 	case AccessConcurrentRandom:
-		return []acp.DeviceOption{acp.DeviceThreads(concurrentFiles)}
+		return []transfer.DeviceOption{transfer.DeviceThreads(concurrentFiles)}
 	case AccessRandom:
-		return []acp.DeviceOption{acp.DeviceThreads(1)}
+		return []transfer.DeviceOption{transfer.DeviceThreads(1)}
 	case AccessSequential:
-		return []acp.DeviceOption{acp.LinearDevice(true)}
+		return []transfer.DeviceOption{transfer.LinearDevice(true)}
 	default:
 		return nil
 	}
+}
+
+// WriteOptions returns how the engine writes to a session's Media: in the pattern the Media takes, and
+// for a Tape with a weight that puts the reads that feed it before other I/O on their disk, so that the
+// Tape keeps its speed.
+func WriteOptions(session WriteSession) []transfer.Option {
+	options := []transfer.Option{transfer.SetToDevice(DeviceOptions(session.Capabilities().Write)...)}
+	if media := session.Media(); media != nil && media.Profile.GetTape() != nil {
+		options = append(options, transfer.WithSourceWeight(transfer.TapeFeedWeight))
+	}
+	return options
 }
 
 // CapabilitiesForProfile derives runtime behavior from one typed Media profile.

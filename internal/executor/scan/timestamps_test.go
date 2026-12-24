@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/library"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protojson"
 )
@@ -69,10 +69,10 @@ func TestScanRejectsUnrepresentableObservedAndReadMtime(t *testing.T) {
 			row, err := local.observation("file", scanTimestampInfo{stamp: stamp}, entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_KNOWN_ONLY)
 			require.ErrorContains(t, err, "outside the signed Unix nanosecond range")
 			require.Nil(t, row)
-			// ACP completion must not wrap an actual mtime or overwrite the recorded copy's facts.
+			// Transfer completion must not wrap an actual mtime or overwrite the recorded copy's facts.
 			stream := &contentStream{ctx: context.Background(), source: locationSource(tapeScanConfig())}
 			baseline := &Entry{ObservedDetail: &entity.ScanObservedDetail{MtimeNs: 123}, MatchedDetail: &entity.ScanMatchedDetail{Prior: &entity.ObservedEntry{MtimeNs: 123}}}
-			write, keep := stream.accept(baseline, acp.Result{Size: 7, Mode: 0644, ModTime: stamp, SHA256: make([]byte, 32)})
+			write, keep := stream.accept(baseline, transfer.Result{Size: 7, Mode: 0644, ModTime: stamp, SHA256: make([]byte, 32)})
 			require.True(t, keep)
 			require.ErrorContains(t, write.cause, "outside the signed Unix nanosecond range")
 			require.EqualValues(t, 123, baseline.ObservedDetail.GetMtimeNs())

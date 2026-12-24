@@ -13,10 +13,10 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/compression"
 	"github.com/samuelncui/yatm/internal/device/tape"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/proto"
 )
@@ -25,7 +25,7 @@ import (
 // to the complete encoded header chain before emission so our writer is readable.
 const (
 	tarMaxHeaderBytes = (1 << 20) + 1024
-	// The accepted path bound remains independent of ACP's generic attribute limits.
+	// The accepted path bound remains independent of the engine's generic attribute limits.
 	tarMaxPathBytes = 4 << 20
 )
 
@@ -161,7 +161,7 @@ func (t *tarContentTarget) Position() (*entity.StoragePosition, *int64) {
 	}
 }
 
-func (t *tarContentTarget) Open(ctx context.Context, metadata acp.ContentMetadata) (acp.ContentWriter, error) {
+func (t *tarContentTarget) Open(ctx context.Context, metadata transfer.ContentMetadata) (transfer.ContentWriter, error) {
 	// Encode a bounded header with the standard writer before admitting the member.
 	s := t.session
 	if s.stop != nil {
@@ -372,7 +372,7 @@ func tarHeaderBytes(header *tar.Header) (int, error) {
 	return encoded.Len(), nil
 }
 
-func tarHeader(name string, metadata acp.ContentMetadata) (*tar.Header, error) {
+func tarHeader(name string, metadata transfer.ContentMetadata) (*tar.Header, error) {
 	// Keep portable ordinary-file metadata and validate its PAX representation before emission.
 	if metadata.Info == nil || !metadata.Info.Mode().IsRegular() {
 		return nil, errors.New("tar member requires regular file metadata")
@@ -399,7 +399,7 @@ func tarHeader(name string, metadata acp.ContentMetadata) (*tar.Header, error) {
 		h.Mode |= 01000
 	}
 
-	// ACP selects ordinary attributes; the codec owns only representable PAX keys.
+	// The engine selects ordinary attributes; the codec owns only representable PAX keys.
 	for key, value := range metadata.Xattrs {
 		if err := checkTarXattrName(key); err != nil {
 			return nil, err
@@ -426,7 +426,7 @@ func (s *tarWriteSession) Write(data []byte) (int, error) {
 	return n, stop
 }
 
-// pack appends data to the record being filled and writes each full record; ACP chunks share
+// pack appends data to the record being filled and writes each full record; engine chunks share
 // physical records across member boundaries. It returns the failure that stops the Tape file and,
 // when it also withholds publication, the same failure as unusable, recording neither.
 func (s *tarWriteSession) pack(ctx context.Context, data []byte) (used int, stop, unusable error) {
@@ -550,7 +550,7 @@ func (w *tarContentWriter) Finish(cause error) error {
 	s := w.session
 	s.active = nil
 	if cause != nil || s.stop != nil || w.written != w.size {
-		source := errors.Is(cause, acp.ErrSourceRead)
+		source := errors.Is(cause, transfer.ErrSourceRead)
 		if cause == nil && s.stop == nil {
 			cause = io.ErrUnexpectedEOF
 		}
@@ -577,7 +577,7 @@ func (w *tarContentWriter) Finish(cause error) error {
 		return err
 	}
 
-	// Successful framing exposes the member's bytes to the existing ACP result owner; finalization
+	// Successful framing exposes the member's bytes to the existing result owner; finalization
 	// keeps it only when the drive accepted the record holding its last byte.
 	w.target.storage = tarStorage(s.options.TapeFile, w.header, s.offset)
 	return nil
@@ -791,14 +791,14 @@ func (s *tarWriteSession) padRecord() {
 
 func tarCapacityStop(err error, mode tape.RecordMode) bool {
 	// Only the known capacity/EW tree permits completion of accepted members.
-	if err == ErrTargetNoSpace || err == acp.ErrTargetNoSpace || err == ErrCapacityBoundary || err == tape.ErrEarlyWarning {
+	if err == ErrTargetNoSpace || err == transfer.ErrTargetNoSpace || err == ErrCapacityBoundary || err == tape.ErrEarlyWarning {
 		return true
 	}
 	if failure, ok := err.(*tape.CommandError); ok {
 		return tape.WriteWarning(failure, int64(failure.Response.Residual), mode)
 	}
 
-	// ACP and Archive preserve independent failures in either standard joins or multierror batches.
+	// The engine and Archive preserve independent failures in either standard joins or multierror batches.
 	var causes []error
 	switch failure := err.(type) {
 	case interface{ WrappedErrors() []error }:

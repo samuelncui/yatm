@@ -309,7 +309,7 @@ completion without exporting its private filesystem adapter. They require actual
 metadata before native target creation and successful source closure before
 output commit. A standalone `io.Copy` would also need those completion and safe-output rules;
 its short body is not evidence that a second transfer engine is simpler. The
-[Media I/O contract](../architecture/media-io.md#acp-and-integrity) defines the implemented boundary.
+[Media I/O contract](../architecture/media-io.md#transfer-and-integrity) defines the implemented boundary.
 
 Issue #14 also mentions STFS. Its [studied revision](https://github.com/pojntfx/stfs/tree/3aff00b57e42600cc930f99c4ef1242431c37432)
 provides its own metadata inventory and Go filesystem API; that API requires a write cache sized

@@ -29,11 +29,6 @@ function copyNotices(kind, name, version, directory, license = "") {
     fs.copyFileSync(source, path.join(target, entry));
     copied.push(entry);
   }
-  // ACP's copied mmap implementation retains a separate upstream Go license.
-  if (kind === "go" && name === "github.com/samuelncui/acp") {
-    fs.copyFileSync(path.join(directory, "mmap/LICENSE"), path.join(target, "LICENSE-mmap"));
-    copied.push("LICENSE-mmap");
-  }
   // These published subpackages omit their monorepo's root license.
   if (!copied.length && name.startsWith("@react-dnd/")) {
     fs.copyFileSync("licenses/react-dnd.LICENSE", path.join(target, "LICENSE"));
@@ -96,6 +91,7 @@ if (mode !== "frontend") {
   fs.copyFileSync("THIRD_PARTY_NOTICES", path.join(output, "THIRD_PARTY_NOTICES"));
   fs.copyFileSync("licenses/lto-info.LICENSE", path.join(output, "lto-info.LICENSE"));
   fs.copyFileSync("licenses/jpt-lkh-amz.LICENSE", path.join(output, "jpt-lkh-amz.LICENSE"));
+  fs.copyFileSync("licenses/golang-exp-mmap.LICENSE", path.join(output, "golang-exp-mmap.LICENSE"));
 }
 fs.copyFileSync("licenses/react-dnd.LICENSE", path.join(output, "react-dnd.LICENSE"));
 console.log(`Collected notices for ${records.length} distributed dependencies.`);

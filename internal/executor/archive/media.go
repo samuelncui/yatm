@@ -11,11 +11,11 @@ import (
 	"time"
 
 	"github.com/hashicorp/go-multierror"
-	"github.com/samuelncui/acp"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/transfer"
 	"google.golang.org/protobuf/proto"
 	"gorm.io/gorm"
 )
@@ -103,7 +103,7 @@ func (a *jobArchiveRunner) archivePreparedMedia(ctx context.Context, target *ent
 		}
 	}()
 
-	// Run the shared ACP stream and always advance to Backend finalization after copying stops.
+	// Run the shared transfer stream and always advance to Backend finalization after copying stops.
 	var skipped []skippedItem
 	var fileErr error
 	copyErr := a.state.Transition(executor.MediaOperationCopying)
@@ -385,9 +385,9 @@ func (a *jobArchiveRunner) copyArchiveItems(ctx context.Context, session mediapk
 	if err := a.db.WithContext(ctx).First(&config, 1).Error; err != nil {
 		return nil, nil, fmt.Errorf("read Archive config failed, %w", err)
 	}
-	hashPolicy := acp.HashRead
+	hashPolicy := transfer.HashRead
 	if choice := config.Spec.WriteSignatureCache; choice == nil || *choice {
-		hashPolicy = acp.HashReadRefresh
+		hashPolicy = transfer.HashReadRefresh
 	}
 
 	source := &copySource{runner: a, session: session, pageSize: int(settings.GetReadBatch()),
@@ -397,13 +397,13 @@ func (a *jobArchiveRunner) copyArchiveItems(ctx context.Context, session mediapk
 	}
 	source.reservations = session.Reservations()
 	session.ReservePaths(a.manifestPath(ctx))
-	options := []acp.Option{
-		acp.WithHashPolicy(hashPolicy),
-		acp.SetToDevice(mediapkg.DeviceOptions(session.Capabilities().Write)...),
-		acp.WithLogger(a.logger),
-		acp.WithEventHandler(a.archiveEventHandler(ctx)),
-	}
-	engine, err := acp.NewStream(ctx, reporter.onResults, append(options, executor.ACPOptions(settings)...)...)
+	buffers := executor.SessionBuffers(settings, session.Capabilities())
+	options := append(mediapkg.WriteOptions(session),
+		transfer.WithHashPolicy(hashPolicy),
+		transfer.WithLogger(a.logger),
+		transfer.WithEventHandler(a.archiveEventHandler(ctx)),
+	)
+	engine, err := transfer.NewStream(ctx, reporter.onResults, append(options, a.exe.TransferOptions(settings, buffers)...)...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -483,23 +483,18 @@ func (a *jobArchiveRunner) resetStagedItems(ctx context.Context) error {
 	return nil
 }
 
-func (a *jobArchiveRunner) archiveEventHandler(ctx context.Context) acp.EventHandler {
-	return func(event acp.Event) {
+func (a *jobArchiveRunner) archiveEventHandler(ctx context.Context) transfer.EventHandler {
+	return func(event transfer.Event) {
 		switch value := event.(type) {
-		case *acp.EventUpdateCount:
+		case *transfer.EventUpdateCount:
 			if value.Finished {
 				a.logger.WithContext(ctx).Infof("archive copy indexed, files=%d bytes=%d", value.Files, value.Bytes)
 			}
-		case *acp.EventUpdateProgress:
+		case *transfer.EventUpdateProgress:
 			a.progress.Get().UpdateSessionCurrent(value.Bytes, value.Files)
 			// The event that advances the work counters also samples the copy stage, so the estimate
 			// is produced by work rather than by a client polling.
 			a.progress.Sample(a.Phase(), a.stageKey)
-		case *acp.EventReportError:
-			a.logger.WithContext(ctx).Errorf(
-				"archive copy error, source=%q target=%q error=%q",
-				value.Error.Src, value.Error.Dst, value.Error.Err,
-			)
 		}
 	}
 }

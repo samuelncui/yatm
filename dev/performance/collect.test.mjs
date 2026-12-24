@@ -180,6 +180,28 @@ test("suite overrides accept only one fresh operation and reject invalid policie
   assert.throws(() => options(["--baseline", "a", "--candidate", "b", "--out", "c", "--environment", "d", "--idle", "--benchtime", "1x"]), /duration benchtime/);
 });
 
+test("a suite timeout extends the Go and process timeouts of both sources", async (t) => {
+  const f = fixture(t);
+  f.tier.suites[0].timeout = "4h";
+  writeFileSync(f.config.manifest, JSON.stringify({ tiers: { fast: f.tier } }));
+  collect(f.config, f.run, () => {});
+  const calls = f.calls.filter((call) => call.file.endsWith(".test"));
+  assert.equal(calls.length, 2);
+  for (const call of calls) {
+    assert.ok(call.args.includes("-test.timeout=4h"));
+    assert.equal(call.settings.timeout, 250 * 60 * 1000);
+  }
+  for (const timeout of ["", "0h", "90m", "1.5h", 4, " 4h"]) {
+    await t.test(JSON.stringify(timeout), (t) => {
+      const f = fixture(t);
+      f.tier.suites[0].timeout = timeout;
+      writeFileSync(f.config.manifest, JSON.stringify({ tiers: { fast: f.tier } }));
+      assert.throws(() => collect(f.config, f.run, () => {}), /Suite timeout override/);
+      assert.equal(f.calls.length, 0);
+    });
+  }
+});
+
 test("missing required Scan or Archive metrics cannot produce completed evidence on either side", async (t) => {
   for (const metrics of [["create-sec/op", "complete-sec/op", "page-sec/op"], ["rows/op", "protobuf-B/op"]])
   for (const side of ["baseline", "candidate"]) for (const missing of metrics) {
@@ -603,6 +625,16 @@ test("a failed quality subprocess preserves and seals reconstructable incomplete
   assert.equal(JSON.parse(readFileSync(join(f.config.out, output.file))).cases[0].input.fixture, "case");
   assert.match(readFileSync(join(f.config.out, output.log), "utf8"), /FAIL: TestReadQuality/);
   assert.throws(() => validatePair(f.config.out), /completed/);
+});
+
+test("the transfer tier times each stage of every Media kind, fixture and Compression choice once", () => {
+  const { transfer } = JSON.parse(readFileSync(new URL("./suites.json", import.meta.url))).tiers;
+  const [suite] = validateTier(transfer).suites;
+  assert.deepEqual(transfer.harness, ["benchmark", "cold_linux", "cold_darwin"].map((name) => `internal/executor/archive/transfer_${name}_test.go`));
+  assert.deepEqual([suite.package, suite.bench, suite.benchtime, suite.timeout], ["./internal/executor/archive", "^BenchmarkTransfer$", "1x", "3h"]);
+  assert.deepEqual(suite.metrics, ["MB/s", "cpu-s/op"]);
+  assert.deepEqual(suite.benchmarks, ["tar", "volume"].flatMap((media) => ["large", "small"].flatMap((size) => ["off", "zstd", "lz4"]
+    .flatMap((compression) => ["archive", "restore", "scan"].map((stage) => `BenchmarkTransfer/${media}/${size}/${compression}/${stage}`)))));
 });
 
 test("read profiles separate common representative timing, full seed quality and streamed resources", () => {
