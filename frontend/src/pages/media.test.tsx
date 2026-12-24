@@ -710,9 +710,35 @@ describe("Media page", () => {
       id: 1n,
       directory: "",
       health: [],
-      limit: 200n,
+      limit: 1000n,
       afterPath: "a/",
     });
+  });
+
+  it("publishes later pages only as they double the list, and the last one", async () => {
+    mediaList.mockReturnValue(call({ media: [], hasMore: false }));
+    let answer!: (value: unknown) => void;
+    mediaGetPositions.mockImplementation(() => ({ response: new Promise((resolve) => (answer = resolve)) }));
+    const { result } = renderHook(
+      () =>
+        useMediaBrowser(
+          () => {},
+          () => {},
+          () => {},
+        ),
+      { wrapper: AppStateProvider },
+    );
+    await waitFor(() => expect(mediaList).toHaveBeenCalled());
+    act(() => result.current.browserProps.onFileAction(action("open_files", { id: "1", name: "First", isDir: true })));
+
+    // Answer one page at a time and note how many rows are listed after each.
+    const listed: number[] = [];
+    for (let page = 1; page <= 7; page++) {
+      await waitFor(() => expect(mediaGetPositions).toHaveBeenCalledTimes(page));
+      await act(async () => answer({ positions: [{ fileId: BigInt(page), mediaId: 1n, path: `${page}/` }], hasMore: page < 7 }));
+      listed.push(result.current.browserProps.files.filter(Boolean).length);
+    }
+    expect(listed).toEqual([1, 2, 2, 4, 4, 4, 7]);
   });
 
   it("reports one selected recorded file for the panel and opens nothing", async () => {

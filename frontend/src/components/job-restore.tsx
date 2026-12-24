@@ -1,5 +1,5 @@
 import { t } from "@lingui/core/macro";
-import { Fragment, useCallback, useMemo, useState } from "react";
+import { Fragment, useCallback, useMemo, useRef, useState } from "react";
 
 import Chip from "@mui/material/Chip";
 import Stack from "@mui/material/Stack";
@@ -14,41 +14,57 @@ import { useJobProgress } from "@/components/use-job-progress";
 
 const mediaPageSize = 100;
 
+// The Media a Job reads, with the Library's record of each.
+const readRestoreMedia = async (jobID: bigint, signal: AbortSignal) => {
+  const media: RestoreMedia[] = [];
+  const storage = new Map<bigint, Media>();
+  let cursor = "";
+  let hasMore = true;
+  while (hasMore) {
+    signal.throwIfAborted();
+    const response = await restoreJobCli.listMedia(
+      {
+        id: jobID,
+        limit: mediaPageSize,
+        cursor,
+        order: JobResultOrder.ASCENDING,
+        includeTotal: false,
+        filterStatus: [],
+      },
+      { abort: signal },
+    ).response;
+    media.push(...response.media);
+    if (response.media.length > 0) {
+      signal.throwIfAborted();
+      const catalog = await mediaCli.list({ param: { oneofKind: "ids", ids: { ids: response.media.map((value) => value.mediaId) } } }, { abort: signal })
+        .response;
+      for (const value of catalog.media) storage.set(value.id, value);
+    }
+    hasMore = response.hasMore;
+    cursor = String(response.media.at(-1)?.mediaId ?? "");
+  }
+  return { media, storage };
+};
+
 export const RestoreCard = ({ job }: { job: Job }) => {
   const [visible, setVisible] = useState(false);
+  const listed = useRef<Awaited<ReturnType<typeof readRestoreMedia>> & { signal: AbortSignal; key: string }>(undefined);
   const loadProgress = useCallback(
     async (signal: AbortSignal) => {
       const reply = await restoreJobCli.getProgress({ id: job.id }, { abort: signal }).response;
-      const media: RestoreMedia[] = [];
-      const storage = new Map<bigint, Media>();
-      if (job.status !== JobStatus.PREPARING) {
-        let cursor = "";
-        let hasMore = true;
-        while (hasMore) {
-          signal.throwIfAborted();
-          const response = await restoreJobCli.listMedia(
-            {
-              id: job.id,
-              limit: mediaPageSize,
-              cursor,
-              order: JobResultOrder.ASCENDING,
-              includeTotal: false,
-              filterStatus: [],
-            },
-            { abort: signal },
-          ).response;
-          media.push(...response.media);
-          if (response.media.length > 0) {
-            signal.throwIfAborted();
-            const catalog = await mediaCli.list({ param: { oneofKind: "ids", ids: { ids: response.media.map((value) => value.mediaId) } } }, { abort: signal })
-              .response;
-            for (const value of catalog.media) storage.set(value.id, value);
-          }
-          hasMore = response.hasMore;
-          cursor = String(response.media.at(-1)?.mediaId ?? "");
-        }
+      const progress = reply.progress ?? null;
+      const summary = reply.summary;
+      if (job.status === JobStatus.PREPARING) return { progress, summary, media: [], storage: new Map<bigint, Media>() };
+
+      // The Media list counts every copy of the Job. Reading content leaves it as it is, so one list serves
+      // until the number of pending files or the phase changes. The signal is new whenever polling starts
+      // over, as after the Job started or stopped running, and that reads the list again.
+      const key = `${progress?.stage?.phase}:${summary?.pendingFiles}`;
+      if (listed.current?.signal !== signal || listed.current.key !== key) {
+        listed.current = { signal, key, ...(await readRestoreMedia(job.id, signal)) };
       }
-      return { progress: reply.progress ?? null, summary: reply.summary, media, storage };
+      const { media, storage } = listed.current;
+      return { progress, summary, media, storage };
     },
     [job.id, job.status],
   );

@@ -59,7 +59,8 @@ const readBrowserPage = async (page: BrowserPage): Promise<{ converted: FileArra
     next: reply.hasMore ? { kind: "positions", mediaID: page.mediaID, directory: page.directory, afterPath: reply.positions.at(-1)?.path } : null,
   };
 };
-const positionPageSize = 200n;
+// The most the server returns at once.
+const positionPageSize = 1000n;
 const mediaSortActionIds = [ChonkyActions.SortFilesByName.id, ChonkyActions.SortFilesBySize.id, ChonkyActions.SortFilesByDate.id];
 
 const mediaRootID = "0";
@@ -89,7 +90,8 @@ export const useMediaBrowser = (
   const addToLibrary = useLibraryAdmission();
 
   // Each open reads every page in order, publishing rows as they arrive, so a listing is complete
-  // without a manual continuation; a newer request abandons the remaining pages.
+  // without a manual continuation; a newer request abandons the remaining pages. A publication copies
+  // and sorts every listed row, so later pages wait until they are as many as the rows already listed.
   const loadPage = useCallback(async (first: BrowserPage, initial: boolean = false) => {
     const sequence = ++request.current;
     loading.current = true;
@@ -98,15 +100,23 @@ export const useMediaBrowser = (
     setPanelLoading(initial ? "initial" : "refreshing");
     let page: BrowserPage | null = first;
     let append = false;
+    let unpublished: FileArray = [];
+    let published = 0;
     try {
       while (page) {
         const { converted, next } = await readBrowserPage(page);
         if (sequence !== request.current) return;
-        const appended = append;
-        setFiles((current) => (appended ? [...current.filter(Boolean), ...converted] : converted));
+        unpublished = unpublished.concat(converted);
+        if (!next || unpublished.length >= published) {
+          const appended = append;
+          const rows = unpublished;
+          setFiles((current) => (appended ? [...current.filter(Boolean), ...rows] : rows));
+          published += rows.length;
+          unpublished = [];
+          append = true;
+        }
         if (next) setPanelLoading("more");
         page = next;
-        append = true;
       }
     } catch (error) {
       if (sequence !== request.current) return;

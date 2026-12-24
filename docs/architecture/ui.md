@@ -62,7 +62,7 @@ Locate ignores metadata responses and failures superseded by navigation or a new
 
 **Data Usage** is an icon-only toolbar action using the existing data-usage icon and a hover/focus label. It invokes [Files.Measure](../../internal/apis/files_measure.go) once for the complete directory/query scope, under the [measurement contract](api.md#measurement). Native filesystem I/O may delay cancellation until the operating system call returns.
 
-Measurement updates visible folder sizes and a query-wide toolbar total; ordinary loaded-row size remains a separately labeled summary. Each pane owns its cancellable measurement and discards it on navigation, query/scope changes, explicit refresh or affected operations. Pagination does not start another measurement. The same button cancels running work.
+Measurement updates visible folder sizes, in groups as results arrive, and a query-wide toolbar total; ordinary loaded-row size remains a separately labeled summary. Each pane owns its cancellable measurement and discards it on navigation, query/scope changes, explicit refresh or affected operations. Pagination does not start another measurement. The same button cancels running work.
 
 Library and Location use one stable querystring input, **More filters**, then **Search**, with Clear inside the input. Additional controls live in the dialog and compose the same server grammar ([Search](library.md#annotation-search-and-cleanup) owns scope, predicates and `has:archive`), not a second client parser. Layout does not change with the source. Search clears the preceding directory total immediately; Clear restores the preceding directories of any searched panes and ignores search responses still in flight.
 
@@ -276,6 +276,9 @@ data and the Media or device a Job step uses; selections and a Restore's version
 carried over either. Archive takes its Preview options, signature cache and target Media count;
 Restore its destination and its two signature cache choices; Scan its source and options as
 described above.
+
+The server counts every copy of a Restore Job to list its Media, so a polling card asks for the
+list again only when the number of pending files or the phase has changed.
 
 An action whose result can be undone, or repeated without harm, runs without a pop-up
 confirmation, except moving to Trash, which **Confirm Delete** under **Settings → General →

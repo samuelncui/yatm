@@ -12,6 +12,9 @@ export function measurementKey(reference?: FileOperationRef): string {
   return "";
 }
 
+// A publication copies every size and maps every row, so the items that arrive within this time share one.
+const publishDelayMs = 250;
+
 export type MeasurementState = { running: boolean; summary?: FilesMeasurement; error?: string };
 
 /** Explicit measurement has its own cancellable lifetime, independent of list pagination. */
@@ -40,6 +43,12 @@ export function useFilesMeasure(files: FileArray) {
     active.current = controller;
     setSizes({});
     setState({ running: true });
+    const received: Record<string, FilesMeasurement> = {};
+    let pendingPublication: ReturnType<typeof setTimeout> | undefined;
+    const publish = () => {
+      pendingPublication = undefined;
+      if (active.current === controller) setSizes({ ...received });
+    };
     try {
       let summary: FilesMeasurement | undefined;
       const call = filesCli.measure(request, { abort: controller.signal });
@@ -51,7 +60,9 @@ export function useFilesMeasure(files: FileArray) {
           const item = update.result.item;
           const key = measurementKey(item.reference);
           // Keep every directory child: rows paged in later reuse this measurement.
-          if (key) setSizes((current) => ({ ...current, [key]: item }));
+          if (!key) continue;
+          received[key] = item;
+          pendingPublication ??= setTimeout(publish, publishDelayMs);
         }
       }
       if (active.current !== controller || controller.signal.aborted) return;
@@ -61,6 +72,9 @@ export function useFilesMeasure(files: FileArray) {
       if (active.current !== controller || controller.signal.aborted) return;
       setState({ running: false, error: errorMessage(error, t`Could not calculate data usage`) });
     } finally {
+      // Whatever ended the stream, the items still waiting are shown.
+      clearTimeout(pendingPublication);
+      publish();
       if (active.current === controller) active.current = undefined;
     }
   }, []);

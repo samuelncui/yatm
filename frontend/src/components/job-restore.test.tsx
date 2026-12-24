@@ -112,6 +112,58 @@ describe("RestoreCard", () => {
     expect(listMedia).toHaveBeenNthCalledWith(2, expect.objectContaining({ cursor: "9" }), expect.anything());
   });
 
+  it("reads the Media list again only when the pending files or the phase change, or polling starts over", async () => {
+    vi.useFakeTimers();
+    const reply = (pendingFiles: bigint, phase: JobPhase) =>
+      call({ progress: Progress.create({ totalFileCount: 2n, stage: { phase } }), summary: { pendingFiles } });
+    getProgress.mockReturnValue(reply(2n, JobPhase.COPYING_FROM_MEDIA));
+    listMedia.mockReturnValue(call({ media: [RestoreMedia.create({ mediaId: 9n, identity: "TST875", status: CopyStatus.PENDING })], hasMore: false }));
+    const job = (phase: JobPhase) => Job.create({ id: 20n, kind: JobKind.RESTORE, status: JobStatus.READY, phase });
+    const view = render(<RestoreCard job={job(JobPhase.COPYING_FROM_MEDIA)} />);
+    const poll = () => act(() => vi.advanceTimersByTimeAsync(2000));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    await poll();
+    await poll();
+    expect(getProgress).toHaveBeenCalledTimes(3);
+    expect(listMedia).toHaveBeenCalledOnce();
+    expect(mediaListAPI).toHaveBeenCalledOnce();
+    expect(screen.getByText("TST875: pending")).toBeInTheDocument();
+
+    getProgress.mockReturnValue(reply(1n, JobPhase.COPYING_FROM_MEDIA));
+    await poll();
+    await poll();
+    expect(listMedia).toHaveBeenCalledTimes(2);
+
+    // The end of the reading asks for the list again.
+    getProgress.mockReturnValue(reply(1n, JobPhase.FINALIZING_MEDIA));
+    listMedia.mockReturnValue(call({ media: [RestoreMedia.create({ mediaId: 9n, identity: "TST875", status: CopyStatus.COMPLETED })], hasMore: false }));
+    await poll();
+    await poll();
+    expect(listMedia).toHaveBeenCalledTimes(3);
+    expect(screen.getByText("TST875")).toBeInTheDocument();
+
+    // A Job that stopped running reads once more, whatever the numbers are.
+    view.rerender(<RestoreCard job={job(JobPhase.UNSPECIFIED)} />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(listMedia).toHaveBeenCalledTimes(4);
+    view.unmount();
+    vi.useRealTimers();
+  });
+
+  it("asks for the Media list again after it failed", async () => {
+    vi.useFakeTimers();
+    getProgress.mockReturnValue(call({ progress: Progress.create({ totalFileCount: 1n }), summary: { pendingFiles: 1n } }));
+    listMedia
+      .mockReturnValueOnce({ response: Promise.reject(new Error("busy")) })
+      .mockReturnValue(call({ media: [RestoreMedia.create({ mediaId: 9n, identity: "TST875", status: CopyStatus.PENDING })], hasMore: false }));
+    const view = render(<RestoreCard job={Job.create({ id: 20n, kind: JobKind.RESTORE, status: JobStatus.READY })} />);
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(listMedia).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("TST875: pending")).toBeInTheDocument();
+    view.unmount();
+    vi.useRealTimers();
+  });
+
   it("offers Media after a Restore Media failure returns to idle READY with its error", async () => {
     getProgress.mockReturnValue(call({ progress: Progress.create({ totalKnown: true, totalFileCount: 1n, stage: { phase: JobPhase.UNSPECIFIED } }) }));
     listMedia.mockReturnValue(call({ media: [RestoreMedia.create({ mediaId: 9n, identity: "TST875", status: CopyStatus.PENDING })], hasMore: false }));
