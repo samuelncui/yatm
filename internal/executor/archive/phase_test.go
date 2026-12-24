@@ -12,6 +12,7 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	devicepkg "github.com/samuelncui/yatm/internal/device"
 	"github.com/samuelncui/yatm/internal/executor"
+	"github.com/samuelncui/yatm/internal/executor/executortest"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -71,10 +72,7 @@ func TestArchiveFailedMediaAttemptSettlesPhaseAndReopens(t *testing.T) {
 				Target: volumeTarget(exe, uuid)}
 			_, err = api.WriteMedia(ctx, request)
 			require.NoError(t, err)
-			require.Eventually(t, func() bool {
-				stored, err := exe.GetJob(ctx, job.ID)
-				return err == nil && stored.Phase == entity.JobPhase_JOB_PHASE_QUEUED
-			}, 5*time.Second, time.Millisecond)
+			executortest.WaitForMediaLease(t, exe, job.ID, 5*time.Second)
 			queued, err := api.GetProgress(ctx, &entity.GetArchiveJobProgressRequest{Id: job.ID})
 			require.NoError(t, err)
 			require.Equal(t, entity.JobPhase_JOB_PHASE_QUEUED, queued.Progress.GetStage().GetPhase())

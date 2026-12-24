@@ -201,8 +201,8 @@ func TestQueuedAttemptPublishesItsFinalPhase(t *testing.T) {
 	require.NoError(t, exe.Cancel(job.ID))
 	waitJobStatus(t, exe, job.ID, entity.JobStatus_JOB_STATUS_READY)
 	// List changefeed must deliver the disappeared phase rather than leaving a queued card behind.
-	require.Eventually(t, func() bool {
-		page, err := exe.ListJob(context.Background(), &entity.JobFilter{ChangedAfterRevision: &queued.Revision})
-		return err == nil && len(page.Jobs) == 1 && page.Jobs[0].Phase == entity.JobPhase_JOB_PHASE_UNSPECIFIED
-	}, time.Second, time.Millisecond)
+	page, err := exe.ListJob(context.Background(), &entity.JobFilter{ChangedAfterRevision: &queued.Revision})
+	require.NoError(t, err)
+	require.Len(t, page.Jobs, 1)
+	require.Equal(t, entity.JobPhase_JOB_PHASE_UNSPECIFIED, page.Jobs[0].Phase)
 }

@@ -156,7 +156,6 @@ func volumeScanSpec(uuid string, policy entity.ScanSignaturePolicy) *entity.Scan
 func createPausedScanJob(t *testing.T, exe *executor.Executor, volume *diskVolume, spec *entity.ScanJobSpec) (int64, func()) {
 	t.Helper()
 	// Hold the Volume so the first attempt queues before reading, for fault injection.
-	ctx := context.Background()
 	release, acquired := exe.Queue().TryAcquire(devicepkg.VolumeKey(volume.Identity))
 	require.True(t, acquired)
 	var released sync.Once
@@ -169,10 +168,7 @@ func createPausedScanJob(t *testing.T, exe *executor.Executor, volume *diskVolum
 		released.Do(release)
 		require.Eventually(t, func() bool { return !exe.IsRunning(reply.Job.Id) }, 10*time.Second, time.Millisecond)
 	})
-	require.Eventually(t, func() bool {
-		job, err := exe.GetJob(ctx, reply.Job.Id)
-		return err == nil && job.Phase == entity.JobPhase_JOB_PHASE_QUEUED
-	}, 10*time.Second, time.Millisecond)
+	executortest.WaitForMediaLease(t, exe, reply.Job.Id, 10*time.Second)
 	return reply.Job.Id, func() {
 		released.Do(release)
 		require.Eventually(t, func() bool { return !exe.IsRunning(reply.Job.Id) }, 15*time.Second, time.Millisecond)

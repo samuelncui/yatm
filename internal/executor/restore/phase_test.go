@@ -13,6 +13,7 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	devicepkg "github.com/samuelncui/yatm/internal/device"
 	"github.com/samuelncui/yatm/internal/executor"
+	"github.com/samuelncui/yatm/internal/executor/executortest"
 	"github.com/stretchr/testify/require"
 )
 
@@ -32,10 +33,7 @@ func TestRestoreFailedMediaAttemptSettlesPhaseAndReopens(t *testing.T) {
 	defer func() { release() }()
 	_, err := api.RestoreMedia(ctx, request)
 	require.NoError(t, err)
-	require.Eventually(t, func() bool {
-		stored, err := exe.GetJob(ctx, runner.job.ID)
-		return err == nil && stored.Phase == entity.JobPhase_JOB_PHASE_QUEUED
-	}, 5*time.Second, time.Millisecond)
+	executortest.WaitForMediaLease(t, exe, runner.job.ID, 5*time.Second)
 	queued, err := api.GetProgress(ctx, &entity.GetRestoreJobProgressRequest{Id: runner.job.ID})
 	require.NoError(t, err)
 	require.Equal(t, entity.JobPhase_JOB_PHASE_QUEUED, queued.Progress.GetStage().GetPhase())

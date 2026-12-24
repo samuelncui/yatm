@@ -258,11 +258,15 @@ func TestLTFSArchiveRestore(t *testing.T) {
 		require.Equal(t, entity.CopyStatus_COPY_STATUS_SUBMITTED, item.Status)
 		require.NotNil(t, item.MediaId)
 	}
-	completed, err := archiveClient.GetProgress(ctx, &entity.GetArchiveJobProgressRequest{Id: archiveID})
-	require.NoError(t, err)
-	require.Empty(t, completed.PreviewError)
-	previewID := completed.PreviewJobId
-	require.Positive(t, previewID)
+	// The Preview Job is created once the Archive has completed.
+	var previewID int64
+	require.Eventually(t, func() bool {
+		completed, err := archiveClient.GetProgress(ctx, &entity.GetArchiveJobProgressRequest{Id: archiveID})
+		require.NoError(t, err)
+		require.Empty(t, completed.PreviewError)
+		previewID = completed.PreviewJobId
+		return previewID != 0
+	}, time.Minute, 100*time.Millisecond)
 	waitForCompletedJob(t, ctx, jobClient, previewID)
 	originalTape, err := lib.GetMediaByIdentity(ctx, entity.MediaKind_MEDIA_KIND_TAPE, "ABC001")
 	require.NoError(t, err)

@@ -107,14 +107,14 @@ func createTestJob(t *testing.T, exe *Executor, kind entity.JobKind, priority in
 	return job
 }
 
+// waitJobStatus waits for the Job's attempt to be released, when its result is published, and requires
+// the settled status. Settling commits several records to disk and promises no time of its own.
 func waitJobStatus(t *testing.T, exe *Executor, id int64, status entity.JobStatus) *Job {
 	t.Helper()
-	var job *Job
-	require.Eventually(t, func() bool {
-		var err error
-		job, err = exe.GetJob(context.Background(), id)
-		return err == nil && job.Status == status && !exe.IsRunning(id)
-	}, time.Second, time.Millisecond)
+	waitJobReleased(t, exe, id)
+	job, err := exe.GetJob(context.Background(), id)
+	require.NoError(t, err)
+	require.Equal(t, status, job.Status, job.Error)
 	return job
 }
 
@@ -321,7 +321,7 @@ func TestCancelArchiveMediaReturnsToReady(t *testing.T) {
 	require.ErrorIs(t, err, ErrJobBusy)
 	require.NoError(t, exe.Cancel(job.ID))
 	<-stopped
-	require.Eventually(t, func() bool { return !exe.IsRunning(job.ID) }, time.Second, time.Millisecond)
+	waitJobReleased(t, exe, job.ID)
 	stored, err := exe.GetJob(context.Background(), job.ID)
 	require.NoError(t, err)
 	require.Equal(t, entity.JobStatus_JOB_STATUS_READY, stored.Status)
@@ -367,7 +367,7 @@ func TestAttemptsFreezeJobSettingsAtAdmission(t *testing.T) {
 	require.NoError(t, err)
 	close(release)
 	require.EqualValues(t, 4, <-started)
-	require.Eventually(t, func() bool { return !exe.IsRunning(job.ID) }, time.Second, time.Millisecond)
+	waitJobReleased(t, exe, job.ID)
 	require.NoError(t, exe.StartJob(ctx, job.ID, entity.JobKind_JOB_KIND_ARCHIVE, func(runCtx context.Context, _ Runner) error {
 		settings, err := JobExecutionSettings(runCtx)
 		if err != nil {

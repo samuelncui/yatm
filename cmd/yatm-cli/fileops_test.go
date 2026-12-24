@@ -163,17 +163,19 @@ func TestFileOperationCLIWaitsForAWriteUnlessGivenATimeout(t *testing.T) {
 	require.False(t, deadline)
 
 	// An explicit timeout stops only the waiting, and says the server goes on, for a streamed and a
-	// unary write alike.
+	// unary write alike. The server takes no notice of the caller's deadline.
+	release := make(chan struct{})
 	server, _ = newGRPCWebTestServer(t, func(server *grpc.Server) {
-		entity.RegisterFilesServiceServer(server, &fileOperationStub{execute: func(_ *entity.FileOperationSpec, s operationTestStream) error {
-			<-s.Context().Done()
-			return s.Context().Err()
+		entity.RegisterFilesServiceServer(server, &fileOperationStub{execute: func(*entity.FileOperationSpec, operationTestStream) error {
+			<-release
+			return nil
 		}})
-		registerTestServices(server, &stubService{mediaRename: func(ctx context.Context, _ *entity.RenameMediaRequest) (*entity.RenameMediaResponse, error) {
-			<-ctx.Done()
-			return nil, ctx.Err()
+		registerTestServices(server, &stubService{mediaRename: func(context.Context, *entity.RenameMediaRequest) (*entity.RenameMediaResponse, error) {
+			<-release
+			return new(entity.RenameMediaResponse), nil
 		}})
 	}, nil, nil)
+	t.Cleanup(func() { close(release) })
 	for _, args := range [][]string{{"mkdir", "--library", "--destination", "0", "--name", "new"}, {"media", "rename", "7", "renamed"}} {
 		exit, _, stderr = executeTestCLI(server.URL, "", append([]string{"--timeout", "100ms"}, args...)...)
 		require.Equal(t, exitFailure, exit)

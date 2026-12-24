@@ -1,5 +1,6 @@
-// Package executortest gives tests of an Executor made-up Hard disks of the volumetest stand-ins, and
-// whether a directory's filesystem gives native identity, with a skip for tests that rely on it.
+// Package executortest gives tests of an Executor made-up Hard disks of the volumetest stand-ins,
+// whether a directory's filesystem gives native identity, with a skip for tests that rely on it, and a
+// wait for an attempt that waits for its Media lease.
 package executortest
 
 import (

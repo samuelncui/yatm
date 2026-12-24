@@ -10,6 +10,7 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	devicepkg "github.com/samuelncui/yatm/internal/device"
 	"github.com/samuelncui/yatm/internal/executor"
+	"github.com/samuelncui/yatm/internal/executor/executortest"
 	"github.com/samuelncui/yatm/internal/resource"
 	"github.com/stretchr/testify/require"
 )
@@ -48,10 +49,7 @@ func TestRestoreTapeWaitDoesNotProbeAnotherAttemptDevice(t *testing.T) {
 	// The held drive must queue the attempt before even its cartridge identity is probed.
 	_, err = api.RestoreMedia(ctx, request)
 	require.NoError(t, err)
-	require.Eventually(t, func() bool {
-		stored, err := exe.GetJob(ctx, job.ID)
-		return err == nil && stored.Phase == entity.JobPhase_JOB_PHASE_QUEUED
-	}, time.Second, time.Millisecond)
+	executortest.WaitForMediaLease(t, exe, job.ID, time.Second)
 	require.NoFileExists(t, marker)
 	require.NoError(t, exe.Cancel(job.ID))
 	require.Eventually(t, func() bool { return !exe.IsRunning(job.ID) }, 5*time.Second, time.Millisecond)
@@ -64,10 +62,7 @@ func TestRestoreTapeWaitDoesNotProbeAnotherAttemptDevice(t *testing.T) {
 	// A later attempt probes only after handover and releases the lease even on identity failure.
 	_, err = api.RestoreMedia(ctx, request)
 	require.NoError(t, err)
-	require.Eventually(t, func() bool {
-		stored, err := exe.GetJob(ctx, job.ID)
-		return err == nil && stored.Phase == entity.JobPhase_JOB_PHASE_QUEUED
-	}, time.Second, time.Millisecond)
+	executortest.WaitForMediaLease(t, exe, job.ID, time.Second)
 	release()
 	release = func() {}
 	require.Eventually(t, func() bool { return !exe.IsRunning(job.ID) }, 5*time.Second, time.Millisecond)
