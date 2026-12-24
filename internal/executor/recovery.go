@@ -12,6 +12,7 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/dataformat"
 	"github.com/samuelncui/yatm/internal/resource"
+	"github.com/sirupsen/logrus"
 )
 
 var (
@@ -42,11 +43,17 @@ func (e *Executor) ReconcileStorage(ctx context.Context) error {
 	known := make(map[int64]struct{}, len(catalog))
 	for _, job := range catalog {
 		known[job.ID] = struct{}{}
-		complete, err := e.validateBundle(job.ID, job.Kind)
+		record, err := e.validateBundle(job.ID, job.Kind)
 		if err != nil {
 			return err
 		}
-		if complete {
+		if record != nil {
+			if record.Status != entity.JobStatus_JOB_STATUS_PREPARING {
+				continue
+			}
+			if err := e.settleInterrupted(ctx, job.ID); err != nil {
+				return err
+			}
 			continue
 		}
 		if err := os.Remove(e.jobWorkPath(job.ID)); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -91,68 +98,97 @@ func (e *Executor) ReconcileStorage(ctx context.Context) error {
 	return nil
 }
 
-func (e *Executor) validateBundle(jobID int64, kind entity.JobKind) (complete bool, returnErr error) {
+// settleInterrupted fails a Job whose preparation, Scan read or Calibration ended with the process that ran it.
+// Its state would otherwise report for ever that the work goes on, with nothing left to cancel or wait for. What
+// the attempt recorded stays, and nothing runs again.
+func (e *Executor) settleInterrupted(ctx context.Context, jobID int64) error {
+	// Creation holds the Job lock until its attempt is registered, and an attempt records its result before it ends.
+	unlockJob := e.lockJob(jobID)
+	defer unlockJob()
+	if e.IsRunning(jobID) {
+		return nil
+	}
+	db, closeDB, err := e.openStateDB(jobID)
+	if err != nil {
+		return err
+	}
+	defer closeDB()
+	settled := db.WithContext(ctx).Model(&JobRecord{}).
+		Where("id = ? AND status = ?", singletonJobID, entity.JobStatus_JOB_STATUS_PREPARING).
+		Updates(map[string]any{"status": entity.JobStatus_JOB_STATUS_FAILED, "error": attemptInterrupted})
+	if settled.Error != nil {
+		return fmt.Errorf("settle interrupted Job failed, id=%d, %w", jobID, settled.Error)
+	}
+	if settled.RowsAffected > 0 {
+		logrus.Warnf("Job was interrupted by the end of the service, id=%d", jobID)
+		e.TouchJob(jobID)
+	}
+	return nil
+}
+
+// validateBundle returns the common record of a complete bundle, or nil for an empty directory.
+func (e *Executor) validateBundle(jobID int64, kind entity.JobKind) (_ *JobRecord, returnErr error) {
 	// Only a literally empty creation directory is eligible for automatic cleanup.
 	empty, err := bundleDirectoryEmpty(e.jobWorkPath(jobID))
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if empty {
-		return false, nil
+		return nil, nil
 	}
 
 	// CheckBundles already validated the bundle metadata; the state DB must be a real file.
 	statePath := e.stateDBPath(jobID)
 	info, err := os.Lstat(statePath)
 	if err != nil {
-		return false, fmt.Errorf("inspect Job bundle file failed, path=%q, %w", statePath, err)
+		return nil, fmt.Errorf("inspect Job bundle file failed, path=%q, %w", statePath, err)
 	}
 	if !info.Mode().IsRegular() {
-		return false, fmt.Errorf("Job bundle file is not regular, path=%q", statePath)
+		return nil, fmt.Errorf("Job bundle file is not regular, path=%q", statePath)
 	}
 
 	// This validation owns its state connection and reports cleanup failures with the original error.
 	db, err := e.NewStateDB(context.Background(), jobID)
 	if err != nil {
-		return false, fmt.Errorf("job_id=%d, %w: %v", jobID, ErrBundleMissing, err)
+		return nil, fmt.Errorf("job_id=%d, %w: %v", jobID, ErrBundleMissing, err)
 	}
 	defer func() { returnErr = errors.Join(returnErr, resource.CloseDB(db)) }()
 	record := new(JobRecord)
 	if err := db.First(record, singletonJobID).Error; err != nil {
-		return false, fmt.Errorf("validate Job DB failed, id=%d, %w", jobID, err)
+		return nil, fmt.Errorf("validate Job DB failed, id=%d, %w", jobID, err)
 	}
 
 	// Check only the manifest/configuration required by the existing durable checkpoint.
 	facts, registered := jobFactsOf(kind)
 	if !registered {
-		return false, fmt.Errorf("invalid Job kind in catalog, id=%d kind=%d", jobID, kind)
+		return nil, fmt.Errorf("invalid Job kind in catalog, id=%d kind=%d", jobID, kind)
 	}
 	manifestTable := facts.ManifestTable
 	if manifestTable != "" && !db.Migrator().HasTable(manifestTable) {
-		return false, fmt.Errorf("committed Job bundle is missing manifest table, id=%d table=%q", jobID, manifestTable)
+		return nil, fmt.Errorf("committed Job bundle is missing manifest table, id=%d table=%q", jobID, manifestTable)
 	}
 	if facts.ConfigRequired || record.Checkpoint == entity.JobStatus_JOB_STATUS_PREPARING {
 		if !db.Migrator().HasTable("config") {
-			return false, fmt.Errorf("committed Job bundle is missing config table, id=%d", jobID)
+			return nil, fmt.Errorf("committed Job bundle is missing config table, id=%d", jobID)
 		}
 		var count int64
 		if err := db.Table("config").Count(&count).Error; err != nil {
-			return false, fmt.Errorf("validate Job config failed, id=%d, %w", jobID, err)
+			return nil, fmt.Errorf("validate Job config failed, id=%d, %w", jobID, err)
 		}
 		if count != 1 {
-			return false, fmt.Errorf("committed Job bundle has invalid config count, id=%d count=%d", jobID, count)
+			return nil, fmt.Errorf("committed Job bundle has invalid config count, id=%d count=%d", jobID, count)
 		}
-		return true, nil
+		return record, nil
 	}
 	// Only emptiness matters, so one row answers without counting the manifest.
 	var present []int64
 	if err := db.Table(manifestTable).Limit(1).Pluck("id", &present).Error; err != nil {
-		return false, fmt.Errorf("validate Job manifest failed, id=%d, %w", jobID, err)
+		return nil, fmt.Errorf("validate Job manifest failed, id=%d, %w", jobID, err)
 	}
 	if len(present) == 0 && record.Status != entity.JobStatus_JOB_STATUS_COMPLETED {
-		return false, fmt.Errorf("committed Job bundle has empty unfinished manifest, id=%d", jobID)
+		return nil, fmt.Errorf("committed Job bundle has empty unfinished manifest, id=%d", jobID)
 	}
-	return true, nil
+	return record, nil
 }
 
 func bundleDirectoryEmpty(dir string) (empty bool, returnErr error) {

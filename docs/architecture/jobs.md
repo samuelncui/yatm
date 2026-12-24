@@ -23,7 +23,7 @@ Each Job kind registers its runner, public service and [facts](../../internal/ex
 | PREPARING | The manifest is still being built | Background manifest construction or analysis; progress, logs, cancel |
 | READY | The manifest is complete and the remaining work waits for the operator to choose Media and start it | Choose Media and run the Media step; inspect results, cancel an active attempt |
 | COMPLETED | Every workflow item settled | Read results/logs or delete retained Job metadata |
-| FAILED | An admitted Scan read, Calibration or manifest-preparation attempt ended with an error or operator cancellation, including a Media Scan whose early-stopped read was applied; the reason is the Job's error field, and an operator cancellation reads as `Cancelled by the operator` rather than as the internal context error | Read the reason and logs or delete retained Job metadata; create a new Job to perform the work again |
+| FAILED | An admitted Scan read, Calibration or manifest-preparation attempt ended with an error or operator cancellation, including a Media Scan whose early-stopped read was applied; the reason is the Job's error field, and an operator cancellation reads as `Cancelled by the operator` rather than as the internal context error. An attempt that the end of the service cut short settles here at the next start | Read the reason and logs or delete retained Job metadata; create a new Job to perform the work again |
 
 **A phase is a live observation, not a second state.** Only an active attempt reports one; an idle Job reports `JOB_PHASE_UNSPECIFIED` even when its runner remains cached, and a restart never resumes a former phase. A running Job therefore reports its durable state plus a working phase, which is how a surface distinguishes "READY and executing its Media step" from "READY and waiting for the operator".
 
@@ -41,6 +41,13 @@ local to that operation; it does not recreate or restart the Job.
 Failures before attempt admission leave the existing Job state unchanged. Admitted Scan reads, Calibration or Index errors and operator cancellation settle as `FAILED`. Only an admitted Archive or Restore Media operation ending in an error or operator cancellation, including while `QUEUED`, returns the Job to its pre-operation `READY` state. It retains the prepared manifest, failure reason and latest attempt timing. Successful per-file and Media checkpoints remain processed; the operator may load Media again for the remaining work. A retained manifest alone never enables a `FAILED` Job's Media action. A cancellation starts no further file but lets the files of a mounted filesystem that are being copied or hashed end, so the attempt can stay active as long as its largest one takes; content of a tar object stops at once.
 
 Process restart never retries or restarts a Job, revives terminal `FAILED` work, resumes a former live phase, or recreates a queued attempt. An Archive/Restore Job returned to `READY` after a Media error or cancellation still requires an explicit Media operation.
+
+A Job in `PREPARING` that no attempt runs would report for ever that the work goes on. [Startup](../../internal/executor/recovery.go)
+therefore settles every such Job as `FAILED`, whatever its kind, with a reason that says the service
+ended before the Job did. That is all it does: the checkpoint, the manifest and everything the attempt
+already published stay as they are, the duration stays unknown, and nothing runs again. A Job whose
+attempt runs in the same process is left alone. A Media operation of an Archive or Restore that was cut
+short in the same way leaves its Job in `READY`, which is already its state.
 
 Completion is not a universal assertion that every recovered byte or checked copy is healthy. Job deletion removes its retained execution bundle, not physical copies, versions or original associations.
 

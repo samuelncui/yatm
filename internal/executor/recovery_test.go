@@ -110,3 +110,58 @@ func TestRecoveryPreservesCatalogWhenWholeBundleIsMissing(t *testing.T) {
 	var stored jobRow
 	require.NoError(t, exe.db.First(&stored, job.ID).Error)
 }
+
+// TestRecoverySettlesAnInterruptedPreparation leaves Jobs as a killed service does: still being prepared, with a
+// started attempt and nothing that runs it.
+func TestRecoverySettlesAnInterruptedPreparation(t *testing.T) {
+	for _, kind := range []entity.JobKind{entity.JobKind_JOB_KIND_ARCHIVE, entity.JobKind_JOB_KIND_RESTORE, entity.JobKind_JOB_KIND_SCAN} {
+		t.Run(kind.String(), func(t *testing.T) {
+			ctx := t.Context()
+			exe := setupTestExecutor(t)
+			job := createTestCatalogJob(t, exe, kind)
+			started := int64(1)
+			require.NoError(t, exe.createBundle(ctx, job, &JobRecord{
+				ID: singletonJobID, Status: entity.JobStatus_JOB_STATUS_PREPARING, Checkpoint: entity.JobStatus_JOB_STATUS_PREPARING,
+				LatestAttemptStartedAtNS: &started,
+			}, func(db *gorm.DB) error {
+				for _, statement := range []string{
+					"CREATE TABLE items (id INTEGER PRIMARY KEY)", "CREATE TABLE copies (id INTEGER PRIMARY KEY)",
+					"CREATE TABLE entries (id INTEGER PRIMARY KEY)", "CREATE TABLE config (id INTEGER PRIMARY KEY)", "INSERT INTO config (id) VALUES (1)",
+				} {
+					if err := db.Exec(statement).Error; err != nil {
+						return err
+					}
+				}
+				return nil
+			}))
+
+			// A preparation that runs in this process is not touched.
+			require.NoError(t, exe.beginAttempt(job.ID, func(error) {}))
+			require.NoError(t, exe.ReconcileStorage(ctx))
+			require.Equal(t, entity.JobStatus_JOB_STATUS_PREPARING, jobState(t, exe, job.ID))
+			exe.endAttempt(job.ID)
+
+			// Without it, startup fails the Job for good, names the interruption and tells list readers.
+			before := exe.currentJobRevision()
+			require.NoError(t, exe.ReconcileStorage(ctx))
+			stored, err := exe.GetJob(ctx, job.ID)
+			require.NoError(t, err)
+			require.Equal(t, entity.JobStatus_JOB_STATUS_FAILED, stored.Status)
+			require.Equal(t, attemptInterrupted, stored.Error)
+			require.Equal(t, entity.JobStatus_JOB_STATUS_PREPARING, stored.Checkpoint)
+			require.Equal(t, entity.JobPhase_JOB_PHASE_UNSPECIFIED, stored.Phase)
+			require.Greater(t, stored.Revision, before)
+			require.Nil(t, attemptProgress(t, exe, job.ID).ElapsedMs, "how long it ran is unknown")
+			require.ErrorIs(t, exe.Cancel(job.ID), ErrJobNotRunning)
+			require.Error(t, exe.StartJob(ctx, job.ID, kind, func(context.Context, Runner) error { return nil }))
+
+			// Another start changes nothing, and the Job can be deleted.
+			require.NoError(t, exe.ReconcileStorage(ctx))
+			again, err := exe.GetJob(ctx, job.ID)
+			require.NoError(t, err)
+			require.Equal(t, stored, again)
+			_, err = exe.DeleteJobs(ctx, false, job.ID)
+			require.NoError(t, err)
+		})
+	}
+}

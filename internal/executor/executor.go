@@ -32,6 +32,9 @@ var (
 // so the internal context error is not what a reader of the Job should see.
 const attemptCancelledByOperator = "Cancelled by the operator"
 
+// attemptInterrupted is the reason of an attempt that ended with the process that ran it.
+const attemptInterrupted = "Interrupted: the service ended before the Job did"
+
 // errCancelledByOperator is the cancellation cause Cancel attaches, so an attempt that returns the
 // context error is still reported as the operator's action rather than as an unnamed cancellation.
 var errCancelledByOperator = errors.New(attemptCancelledByOperator)

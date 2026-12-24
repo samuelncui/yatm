@@ -277,6 +277,40 @@ func TestCalibrationFailures(t *testing.T) {
 	}
 }
 
+// TestCalibrationInterruptedByTheEndOfTheService starts a second service over the files of one that is in the
+// middle of a Calibration, as after a kill. The first one leaves its own running Job alone.
+func TestCalibrationInterruptedByTheEndOfTheService(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	drive := &simulatedDrive{onLocate: func(index int) {
+		if index == 5 {
+			close(entered)
+			<-release
+		}
+	}}
+	exe, media := setupCalibration(t, drive)
+	job := createCalibration(t, exe, media)
+	<-entered
+	require.NoError(t, exe.ReconcileStorage(t.Context()))
+	running, err := exe.GetJob(t.Context(), job.Id)
+	require.NoError(t, err)
+	require.Equal(t, entity.JobStatus_JOB_STATUS_PREPARING, running.Status)
+
+	db, err := resource.OpenSQLite(filepath.Join(filepath.Dir(exe.Paths().Work), "executor.db"))
+	require.NoError(t, err)
+	next := executor.New(db, exe.Lib(), exe.Settings(), []string{testDevice}, exe.Paths(), executor.Scripts{}, nil)
+	require.NoError(t, next.AutoMigrate())
+	require.NoError(t, next.ReconcileStorage(t.Context()))
+	reply := waitSettled(t, next, job.Id)
+	require.Equal(t, entity.JobStatus_JOB_STATUS_FAILED, reply.Job.Status)
+	require.Contains(t, reply.Job.Error, "Interrupted")
+	require.Nil(t, reply.Parameters)
+	require.NotEmpty(t, reply.Moves, "what it measured stays")
+	require.Empty(t, storedParameters(t, next))
+
+	close(release)
+	waitSettled(t, exe, job.Id)
+}
+
 func TestCalibrationOnTestDataNeedsNoMedia(t *testing.T) {
 	drive := &simulatedDrive{}
 	exe, _ := setupCalibration(t, drive)

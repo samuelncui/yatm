@@ -37,8 +37,8 @@ func TestBundleValidationReleasesStateDatabase(t *testing.T) {
 
 			// Both validation exits must close their SQLite pool and preserve the original bundle.
 			for range 8 {
-				complete, err := exe.validateBundle(job.ID, job.Kind)
-				require.Equal(t, valid, complete)
+				record, err := exe.validateBundle(job.ID, job.Kind)
+				require.Equal(t, valid, record != nil)
 				if valid {
 					require.NoError(t, err)
 				} else {
