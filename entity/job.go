@@ -122,6 +122,14 @@ func (x *RestoreResultDetail) Value() (driver.Value, error) {
 	return Value(x)
 }
 
+func (x *RestoreRebuild) Scan(src any) error { return Scan(x, src) }
+func (x *RestoreRebuild) Value() (driver.Value, error) {
+	if x == nil {
+		return nil, nil
+	}
+	return Value(x)
+}
+
 func (x *RestoreCopyPlacement) Scan(src any) error { return Scan(x, src) }
 func (x *RestoreCopyPlacement) Value() (driver.Value, error) {
 	if x == nil {

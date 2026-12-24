@@ -17,6 +17,7 @@ import {
   RestoreCandidate,
   RestoreItem,
   RestoreMedia,
+  RestoreSource,
 } from "@/entity";
 
 const { deviceList, mediaInspect, mediaListAPI, restoreMedia, getProgress, listMedia, listFiles } = vi.hoisted(() => ({
@@ -134,7 +135,7 @@ describe("RestoreCard", () => {
     await poll();
     expect(listMedia).toHaveBeenCalledTimes(2);
 
-    // The end of the reading asks for the list again.
+    // Parts of rebuilds that the Media gave finish no file, and show when the reading ends.
     getProgress.mockReturnValue(reply(1n, JobPhase.FINALIZING_MEDIA));
     listMedia.mockReturnValue(call({ media: [RestoreMedia.create({ mediaId: 9n, identity: "TST875", status: CopyStatus.COMPLETED })], hasMore: false }));
     await poll();
@@ -162,6 +163,58 @@ describe("RestoreCard", () => {
     expect(screen.getByText("TST875: pending")).toBeInTheDocument();
     view.unmount();
     vi.useRealTimers();
+  });
+
+  it("names the Media a rebuild needs and where each file came from", async () => {
+    getProgress.mockReturnValue(call({ progress: Progress.create({ totalFileCount: 3n }), summary: { verifiedFiles: 1n, failedFiles: 1n, pendingFiles: 1n } }));
+    listMedia.mockReturnValue(
+      call({
+        media: [
+          RestoreMedia.create({ mediaId: 9n, identity: "TST875", fileCount: 5n, rebuildFileCount: 2n, status: CopyStatus.PENDING }),
+          RestoreMedia.create({ mediaId: 10n, identity: "TST876", fileCount: 1n, rebuildFileCount: 1n, status: CopyStatus.COMPLETED }),
+        ],
+        hasMore: false,
+      }),
+    );
+    const candidate = (mediaId: bigint, mediaPath: string) => RestoreCandidate.create({ mediaId, mediaPath });
+    listFiles.mockReturnValue(
+      call({
+        items: [
+          RestoreItem.create({ id: 1n, status: CopyStatus.COMPLETED, source: RestoreSource.SCRATCH, linked: true, candidate: candidate(0n, "raw.txt") }),
+          RestoreItem.create({
+            id: 2n,
+            status: CopyStatus.COMPLETED,
+            source: RestoreSource.SERIES,
+            failed: true,
+            resultMessage: "no usable copy",
+            candidate: candidate(0n, "lost.txt"),
+          }),
+          RestoreItem.create({ id: 3n, status: CopyStatus.PENDING, source: RestoreSource.SERIES, candidate: candidate(9n, "rebuilt.txt") }),
+        ],
+        hasMore: false,
+        totalFileCount: 3n,
+      }),
+    );
+    render(<RestoreCard job={Job.create({ id: 20n, kind: JobKind.RESTORE, status: JobStatus.READY })} />);
+
+    expect(await screen.findByText("TST875: pending, rebuilds 2 files")).toBeInTheDocument();
+    expect(screen.getByText("TST876")).toBeInTheDocument();
+    expect(screen.getByText("1 not restored")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Restore without Media" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Results" }));
+    expect(await screen.findByText(/Verified · Linked · From the scratch directory/)).toBeInTheDocument();
+    expect(screen.getByText(/Not restored · no usable copy/)).toBeInTheDocument();
+    expect(screen.getByText(/pending · Rebuilt from its Media series/)).toBeInTheDocument();
+  });
+
+  it("restores without Media the pending files that no Media is needed for", async () => {
+    getProgress.mockReturnValue(call({ progress: Progress.create({ totalFileCount: 1n }), summary: { pendingFiles: 1n } }));
+    listMedia.mockReturnValue(call({ media: [], hasMore: false }));
+    render(<RestoreCard job={Job.create({ id: 20n, kind: JobKind.RESTORE, status: JobStatus.READY })} />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Restore without Media" }));
+    expect(restoreMedia).toHaveBeenCalledWith({ id: 20n, withoutMedia: true });
+    expect(screen.queryByRole("button", { name: "Choose archive storage to read" })).not.toBeInTheDocument();
   });
 
   it("offers Media after a Restore Media failure returns to idle READY with its error", async () => {
@@ -254,6 +307,7 @@ describe("RestoreCard", () => {
     expect(mediaInspect).toHaveBeenCalledOnce();
     expect(restoreMedia).toHaveBeenCalledWith({
       id: 20n,
+      withoutMedia: false,
       target: expect.objectContaining({ kind: MediaKind.TAPE, device: "/dev/nst0", expectedMediaId: 0n, expectedIdentity: "" }),
     });
   });
@@ -294,6 +348,7 @@ describe("RestoreCard", () => {
     });
     expect(restoreMedia).toHaveBeenCalledWith({
       id: 20n,
+      withoutMedia: false,
       target: expect.objectContaining({ kind: MediaKind.TAPE, device: "/dev/nst0", expectedMediaId: 0n, expectedIdentity: "" }),
     });
   });

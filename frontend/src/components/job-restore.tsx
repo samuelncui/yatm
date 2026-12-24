@@ -1,16 +1,30 @@
-import { t } from "@lingui/core/macro";
-import { Fragment, useCallback, useMemo, useRef, useState } from "react";
+import { plural, t } from "@lingui/core/macro";
+import { Fragment, useCallback, useContext, useMemo, useRef, useState } from "react";
 
+import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
 import Stack from "@mui/material/Stack";
 
 import { mediaCli, restoreJobCli } from "@/api";
-import { CopyStatus, GetRestoreJobProgressResponse, Job, JobResultOrder, JobStatus, Media, RestoreMedia, type RestoreItem } from "@/entity";
+import {
+  CopyStatus,
+  GetRestoreJobProgressResponse,
+  Job,
+  JobResultOrder,
+  JobStatus,
+  Media,
+  RestoreMedia,
+  RestoreMediaRequest,
+  RestoreSource,
+  type RestoreItem,
+} from "@/entity";
 import { ReadMediaDialog } from "@/components/read-media-dialog";
 import { CancelJobButton, JobProgressCard, isJobRunning } from "@/components/job-progress";
 import { FileRow, copyStatusLabel } from "@/components/job-file-list-item";
 import { JobResultsDialog, type JobItemView } from "@/components/job-results-dialog";
 import { useJobProgress } from "@/components/use-job-progress";
+import { errorMessage, runUIAction } from "@/tools";
+import { RefreshContext } from "./job-list-state";
 
 const mediaPageSize = 100;
 
@@ -77,6 +91,8 @@ export const RestoreCard = ({ job }: { job: Job }) => {
   // The Media identity labels reuse the storage read; paging stays with the shared list.
   const resultView = useMemo(() => restoreResultView(storage), [storage]);
   const running = isJobRunning(job);
+  const pendingMedia = media.filter((value) => value.status === CopyStatus.PENDING).map((value) => value.mediaId);
+  const ready = job.status === JobStatus.READY && !running && data !== undefined;
   return (
     <JobProgressCard
       job={job}
@@ -91,12 +107,13 @@ export const RestoreCard = ({ job }: { job: Job }) => {
       }
       buttons={
         <Fragment>
-          {job.status === JobStatus.READY && !running && data !== undefined && (
+          {ready && pendingMedia.length === 0 && !!summary?.pendingFiles && <RestoreWithoutMediaButton jobID={job.id} />}
+          {ready && (pendingMedia.length > 0 || !summary?.pendingFiles) && (
             <ReadMediaDialog
               key={job.id.toString()}
-              mediaIDs={media.filter((value) => value.status === CopyStatus.PENDING).map((value) => value.mediaId)}
+              mediaIDs={pendingMedia}
               onRead={async (target) => {
-                await restoreJobCli.restoreMedia({ id: job.id, target }).response;
+                await restoreJobCli.restoreMedia(RestoreMediaRequest.create({ id: job.id, target })).response;
               }}
             />
           )}
@@ -108,24 +125,56 @@ export const RestoreCard = ({ job }: { job: Job }) => {
   );
 };
 
+// Files whose bytes are all in the scratch directories restore by themselves; this tries again those that failed.
+const RestoreWithoutMediaButton = ({ jobID }: { jobID: bigint }) => {
+  const refresh = useContext(RefreshContext);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const submit = async () => {
+    setSubmitting(true);
+    setError("");
+    try {
+      await restoreJobCli.restoreMedia(RestoreMediaRequest.create({ id: jobID, withoutMedia: true })).response;
+      runUIAction(refresh, t`Restore started, but the Job list could not refresh`);
+    } catch (reason) {
+      setError(errorMessage(reason, t`Could not start restore`));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+  return (
+    <Fragment>
+      <Button size="small" disabled={submitting} onClick={() => void submit()}>
+        {t`Restore without Media`}
+      </Button>
+      {error && <Feedback severity="error">{error}</Feedback>}
+    </Fragment>
+  );
+};
+
 const restoreSummary = (summary: GetRestoreJobProgressResponse["summary"]) => {
   const verified = String(summary!.verifiedFiles);
   const damaged = String(summary!.damagedFiles);
   const unlinked = String(summary!.unlinkedFiles);
   const pending = String(summary!.pendingFiles);
+  const failed = String(summary!.failedFiles);
   return (
     <Stack className="product-actions" direction="row" spacing={1} useFlexGap sx={{ alignItems: "center", flexWrap: "wrap" }} aria-label={t`Restore results`}>
       <Chip label={t`${verified} verified`} color="success" variant="outlined" />
       {summary!.damagedFiles > 0n && <Chip label={t`${damaged} recovered with damage`} color="warning" variant="outlined" />}
       {summary!.unlinkedFiles > 0n && <Chip label={t`${unlinked} not linked`} variant="outlined" />}
+      {summary!.failedFiles > 0n && <Chip label={t`${failed} not restored`} color="error" variant="outlined" />}
       {summary!.pendingFiles > 0n && <Chip label={t`${pending} pending`} variant="outlined" />}
     </Stack>
   );
 };
 
-const mediaStatusLabel = (name: string, status: CopyStatus) => {
+const mediaStatusLabel = (name: string, status: CopyStatus, rebuildFileCount: bigint) => {
   if (status === CopyStatus.COMPLETED) return name;
   const state = copyStatusLabel(status);
+  // A Media can hold copies and what other Media's files are rebuilt from.
+  const count = Number(rebuildFileCount);
+  if (count > 0) return t`${name}: ${state}, ${plural(count, { one: "rebuilds # file", other: "rebuilds # files" })}`;
   return t`${name}: ${state}`;
 };
 
@@ -134,7 +183,7 @@ const restoreMediaChips = (media: RestoreMedia[], storage?: Map<bigint, Media>) 
     {media.map((value) => (
       <Chip
         key={value.mediaId.toString()}
-        label={mediaStatusLabel(storage?.get(value.mediaId)?.name || value.identity, value.status)}
+        label={mediaStatusLabel(storage?.get(value.mediaId)?.name || value.identity, value.status, value.rebuildFileCount)}
         color={value.status === CopyStatus.COMPLETED ? "success" : "primary"}
         variant="outlined"
       />
@@ -142,20 +191,29 @@ const restoreMediaChips = (media: RestoreMedia[], storage?: Map<bigint, Media>) 
   </Stack>
 );
 
+const restoreResultLabel = (item: RestoreItem) => {
+  if (item.failed) return t`Not restored`;
+  if (item.damaged) return t`Recovered with damage`;
+  if (item.status !== CopyStatus.COMPLETED) return undefined;
+  return item.linked ? t`Verified · Linked` : t`Verified · Not linked`;
+};
+
+// A copy on Media is the ordinary source and is not named.
+const restoreSourceLabel = (item: RestoreItem) => {
+  if (item.failed) return "";
+  if (item.source === RestoreSource.SCRATCH) return t`From the scratch directory`;
+  if (item.source === RestoreSource.SERIES) return t`Rebuilt from its Media series`;
+  return "";
+};
+
 const restoreResultRow = (identity: string | undefined, item: RestoreItem) => (
   <FileRow
     src={{
       path: item.file?.targetPath || item.candidate?.mediaPath || t`Unknown file`,
       size: item.sizeBytes,
       status: item.status,
-      resultLabel: item.damaged
-        ? t`Recovered with damage`
-        : item.status === CopyStatus.COMPLETED
-          ? item.linked
-            ? t`Verified · Linked`
-            : t`Verified · Not linked`
-          : undefined,
-      resultMessage: [identity, item.resultMessage].filter(Boolean).join(" · "),
+      resultLabel: restoreResultLabel(item),
+      resultMessage: [restoreSourceLabel(item), identity, item.resultMessage].filter(Boolean).join(" · "),
       resultFileID: item.resultFileId,
     }}
   />

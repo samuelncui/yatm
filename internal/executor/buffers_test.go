@@ -60,6 +60,8 @@ func TestBuffersAreSizedInOnePlace(t *testing.T) {
 		"media.maxSeriesHeaderBytes":   "the longest header that is read",
 		"media.minimumReserve":         "the space a write leaves on a filesystem",
 		"media.parityFrameBytes":       "the frame size of a parity shard's payload",
+		"restore.rebuildWindow":        "how much of a copy a rebuild computes at once",
+		"restore.resultOverlap":        "the disk space of results that wait to be deleted",
 		"transfer.MinBufferMemory":     "the least memory a run accepts from Buffers",
 		"transfer.decodedReadBytes":    "how much one read of an encoded original asks for, within its turn",
 		"transfer.defaultBufferMemory": "the memory of a run outside a Job, which has no settings",

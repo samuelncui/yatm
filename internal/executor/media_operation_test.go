@@ -28,6 +28,10 @@ func TestMediaOperationTransitions(t *testing.T) {
 		{MediaOperationCopying, MediaOperationWaitingForMedia}:         true,
 		{MediaOperationFinalizingMedia, MediaOperationWaitingForMedia}: true,
 		{MediaOperationFinalizingMedia, MediaOperationCompleted}:       true,
+		{MediaOperationIndexing, MediaOperationCopying}:                true,
+		{MediaOperationFinalizingMedia, MediaOperationCopying}:         true,
+		{MediaOperationCopying, MediaOperationCompleted}:               true,
+		{MediaOperationCopying, MediaOperationUnspecified}:             true,
 
 		// Only an Archive that writes a Media series enters these.
 		{MediaOperationPreparingMedia, MediaOperationWaitingForParity}:  true,

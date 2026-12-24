@@ -31,12 +31,12 @@ func TestRestoreSchemaCreatesOnlyPlannedTables(t *testing.T) {
 		return columns
 	}
 	require.Equal(t, []string{
-		"id", "item_id", "media_id", "status", "placement_order", "placement_path", "placement_detail", "health_pending", "health_detail",
+		"id", "item_id", "media_id", "status", "rebuild", "held", "failed", "placement_order", "placement_path", "placement_detail", "health_pending", "health_detail",
 	}, columnsOf("copies"))
 	require.Equal(t, []string{"id", "identity", "profile"}, columnsOf("media"))
 	require.Equal(t, []string{
-		"item_id", "path", "file_id", "size", "last_archived_at_ns", "selected", "output_stage", "output_read_media_id",
-		"result_completed", "result_damaged", "result_linked", "result_detail",
+		"item_id", "path", "file_id", "size", "last_archived_at_ns", "selected", "rebuild", "output_stage", "output_read_media_id",
+		"result_completed", "result_damaged", "result_linked", "result_failed", "result_detail",
 	}, columnsOf("files"))
 	require.True(t, db.Migrator().HasIndex(&Copy{}, "idx_copies_media_status_order"))
 

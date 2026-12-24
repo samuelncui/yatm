@@ -209,7 +209,15 @@ func (c *cliConnection) arguments(method string, request any) ([]string, error) 
 		return []string{"files", "versions", decimal(r.FileId), "--after-id", decimal(r.AfterId), "--limit", pageSize(r.Limit)}, nil
 	case *entity.ListContentCopiesRequest:
 		return []string{"files", "copies", "--signature", hex.EncodeToString(r.Signature), "--after-id", decimal(r.AfterId), "--limit", pageSize(r.Limit)}, nil
+	case *entity.CreateSeriesRequest:
+		return []string{"media", "series", "create", "--name", r.Name, "--k", decimal(int64(r.K)), "--m", decimal(int64(r.M)),
+			"--capacity-bytes", decimal(r.CapacityBytes)}, nil
+	case *entity.InspectSeriesRequest:
+		return []string{"media", "series", "show", decimal(r.Id)}, nil
 	case *entity.CreateArchiveJobRequest:
+		if r.Spec.CloseSeriesId != nil {
+			return []string{"archive", "create", "--priority", decimal(r.Priority), "--close-series", decimal(*r.Spec.CloseSeriesId)}, nil
+		}
 		selections, err := selectionArguments(r.Spec.Selections)
 		if err != nil {
 			return nil, err
@@ -239,6 +247,9 @@ func (c *cliConnection) arguments(method string, request any) ([]string, error) 
 			if target.Identity != "" {
 				args = append(args, "--expect-identity", target.Identity)
 			}
+			if target.SeriesId != nil {
+				args = append(args, "--series", decimal(*target.SeriesId))
+			}
 			return args, nil
 		}
 		if target.Kind != entity.MediaKind_MEDIA_KIND_TAPE {
@@ -251,6 +262,9 @@ func (c *cliConnection) arguments(method string, request any) ([]string, error) 
 		}
 		if format := target.GetProfile().GetTape().FormatName(); format != "" {
 			args = append(args, "--format", format)
+		}
+		if target.SeriesId != nil {
+			args = append(args, "--series", decimal(*target.SeriesId))
 		}
 		return args, nil
 	case *entity.ListArchiveJobFilesRequest:

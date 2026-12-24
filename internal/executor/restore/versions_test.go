@@ -110,7 +110,7 @@ func TestRestoreTakesTheFirstUsableCopyOfEachMedia(t *testing.T) {
 			require.NoError(t, value.(*jobRestoreRunner).db.Order("item_id, media_id").Find(&copies).Error)
 			want := []Copy{{MediaID: many.ID, PlacementPath: "0001.txt"}}
 			if allowDamaged {
-				want = append(want, Copy{MediaID: one.ID, PlacementPath: "0000.txt"})
+				want = append(want, Copy{MediaID: one.ID, PlacementPath: "0000.txt", Failed: true})
 			}
 			require.Len(t, copies, files*len(want))
 			for index, copy := range copies {
@@ -118,6 +118,7 @@ func TestRestoreTakesTheFirstUsableCopyOfEachMedia(t *testing.T) {
 				require.Equal(t, copies[index-index%len(want)].ItemID, copy.ItemID)
 				require.Equal(t, expected.MediaID, copy.MediaID)
 				require.Equal(t, expected.PlacementPath, copy.PlacementPath)
+				require.Equal(t, expected.Failed, copy.Failed)
 			}
 		})
 	}

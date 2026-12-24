@@ -57,6 +57,11 @@ type restoreRunDiscCommand struct {
 	Args    fileIDArgs `positional-args:"yes"`
 }
 
+type restoreRunWithoutMediaCommand struct {
+	runtime *runtime
+	Args    fileIDArgs `positional-args:"yes"`
+}
+
 func registerRestoreCommands(root *flags.Command, commandRuntime *runtime) error {
 	group, err := addGroup(root, "restore", "Create and run Restore Jobs")
 	if err != nil {
@@ -80,6 +85,7 @@ func registerRestoreCommands(root *flags.Command, commandRuntime *runtime) error
 		commandSpec{name: "volume", description: "Restore from a Hard disk", handler: &restoreRunVolumeCommand{runtime: commandRuntime}},
 		commandSpec{name: "tape", description: "Restore from a Tape device", handler: &restoreRunTapeCommand{runtime: commandRuntime}},
 		commandSpec{name: "disc", description: "Restore from a Disc device", handler: &restoreRunDiscCommand{runtime: commandRuntime}},
+		commandSpec{name: "without-media", description: "Try again the pending files that need no Media, only the scratch directories", handler: &restoreRunWithoutMediaCommand{runtime: commandRuntime}},
 	)
 }
 
@@ -266,6 +272,24 @@ func (c *restoreRunDiscCommand) Execute(_ []string) error {
 		c.runtime,
 		entity.RestoreJobService_RestoreMedia_FullMethodName,
 		&entity.RestoreMediaRequest{Id: c.Args.ID, Target: &entity.ReadMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_DISC, Device: device}},
+	)
+	if err != nil {
+		return err
+	}
+	return writeProto(c.runtime.stdout, reply)
+}
+
+func (c *restoreRunWithoutMediaCommand) Execute(_ []string) error {
+	if err := positiveID("Job ID", c.Args.ID); err != nil {
+		return err
+	}
+	ctx, cancel := c.runtime.context()
+	defer cancel()
+	reply, err := callRPC[entity.RestoreMediaRequest, entity.RestoreMediaResponse](
+		ctx,
+		c.runtime,
+		entity.RestoreJobService_RestoreMedia_FullMethodName,
+		&entity.RestoreMediaRequest{Id: c.Args.ID, WithoutMedia: true},
 	)
 	if err != nil {
 		return err

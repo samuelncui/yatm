@@ -469,6 +469,13 @@ export interface SelectionInspectionResult {
      * @generated from protobuf field: optional int64 skipped_target_reached_count = 13
      */
     skippedTargetReachedCount?: bigint;
+    /**
+     * Of missing_copy_count, the versions with a copy on a Media series member, which Restore tries to
+     * read from the scratch directory or rebuild.
+     *
+     * @generated from protobuf field: int64 series_copy_count = 14
+     */
+    seriesCopyCount: bigint;
 }
 /**
  * @generated from protobuf message yatm.v1.RestoreVersionResolution
@@ -1961,7 +1968,8 @@ class SelectionInspectionResult$Type extends MessageType<SelectionInspectionResu
             { no: 10, name: "unmatched_version_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 11, name: "skipped_version_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 12, name: "resolved_versions", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => RestoreVersionResolution },
-            { no: 13, name: "skipped_target_reached_count", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
+            { no: 13, name: "skipped_target_reached_count", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 14, name: "series_copy_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
         ]);
     }
     create(value?: PartialMessage<SelectionInspectionResult>): SelectionInspectionResult {
@@ -1976,6 +1984,7 @@ class SelectionInspectionResult$Type extends MessageType<SelectionInspectionResu
         message.unmatchedVersionCount = 0n;
         message.skippedVersionCount = 0n;
         message.resolvedVersions = [];
+        message.seriesCopyCount = 0n;
         if (value !== undefined)
             reflectionMergePartial<SelectionInspectionResult>(this, message, value);
         return message;
@@ -2017,6 +2026,9 @@ class SelectionInspectionResult$Type extends MessageType<SelectionInspectionResu
                     break;
                 case /* optional int64 skipped_target_reached_count */ 13:
                     message.skippedTargetReachedCount = reader.int64().toBigInt();
+                    break;
+                case /* int64 series_copy_count */ 14:
+                    message.seriesCopyCount = reader.int64().toBigInt();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -2063,6 +2075,9 @@ class SelectionInspectionResult$Type extends MessageType<SelectionInspectionResu
         /* optional int64 skipped_target_reached_count = 13; */
         if (message.skippedTargetReachedCount !== undefined)
             writer.tag(13, WireType.Varint).int64(message.skippedTargetReachedCount);
+        /* int64 series_copy_count = 14; */
+        if (message.seriesCopyCount !== 0n)
+            writer.tag(14, WireType.Varint).int64(message.seriesCopyCount);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);

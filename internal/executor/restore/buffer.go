@@ -69,6 +69,9 @@ func (b *copyBuffer) onResults(results []transfer.Result) error {
 		if err := b.failures.Observe(result.Job, readErr); err != nil && stop == nil {
 			stop = err
 		}
+		if job.contributes() {
+			b.runner.contributed.Add(1)
+		}
 		batch = append(batch, copyResult{job: job, result: result})
 	}
 
@@ -97,11 +100,20 @@ func deviceLoss(result transfer.Result) error {
 // error while the rest of the batch is still persisted, so a failed run never loses the results it
 // already reported.
 func (b *copyBuffer) writeBatch(ctx context.Context, batch []copyResult) error {
+	// What a Media added to rebuilds is recorded once for the batch, after the files are durable.
 	var failure error
+	var added []*copyJob
 	for _, item := range batch {
+		if item.job.contributes() && copyFailure(item.result) == nil {
+			added = append(added, item.job)
+			continue
+		}
 		if _, err := b.store(ctx, item); err != nil && failure == nil {
 			failure = err
 		}
+	}
+	if err := b.runner.holdSources(ctx, added); err != nil && failure == nil {
+		failure = err
 	}
 	return failure
 }

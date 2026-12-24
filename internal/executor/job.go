@@ -131,7 +131,7 @@ func (JobRecord) TableName() string {
 func (e *Executor) DeleteJobs(ctx context.Context, dryRun bool, ids ...int64) (int64, error) {
 	var deleted int64
 	for _, id := range uniqueIDs(ids) {
-		if err := e.validateDeletable(ctx, id); err != nil {
+		if _, err := e.validateDeletable(ctx, id); err != nil {
 			return 0, err
 		}
 		if !dryRun {
@@ -144,22 +144,20 @@ func (e *Executor) DeleteJobs(ctx context.Context, dryRun bool, ids ...int64) (i
 	return deleted, nil
 }
 
-// validateDeletable reports the running or missing conditions deletion rejects.
-func (e *Executor) validateDeletable(ctx context.Context, id int64) error {
+// validateDeletable reports the running or missing conditions deletion rejects, or returns the Job.
+func (e *Executor) validateDeletable(ctx context.Context, id int64) (*Job, error) {
 	if e.IsRunning(id) {
-		return fmt.Errorf("delete running job failed, id=%d, %w", id, ErrJobBusy)
+		return nil, fmt.Errorf("delete running job failed, id=%d, %w", id, ErrJobBusy)
 	}
-	if _, err := e.GetJob(ctx, id); err != nil {
-		return err
-	}
-	return nil
+	return e.GetJob(ctx, id)
 }
 
 func (e *Executor) deleteJob(ctx context.Context, id int64) error {
 	unlockJob := e.lockJob(id)
 	defer unlockJob()
 
-	if err := e.validateDeletable(ctx, id); err != nil {
+	job, err := e.validateDeletable(ctx, id)
+	if err != nil {
 		return err
 	}
 
@@ -172,6 +170,11 @@ func (e *Executor) deleteJob(ctx context.Context, id int64) error {
 			return fmt.Errorf("close job runner failed, id=%d, %w", id, err)
 		}
 		e.removeRunner(id)
+	}
+	if facts, _ := jobFactsOf(job.Kind); facts.ParityScratch {
+		if err := e.RemoveRestoreScratch(id); err != nil {
+			return err
+		}
 	}
 	if err := os.RemoveAll(e.jobWorkPath(id)); err != nil {
 		return fmt.Errorf("remove job bundle failed, id=%d, %w", id, err)

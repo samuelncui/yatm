@@ -21,16 +21,24 @@ type File struct {
 	// Selected version: frozen when the Job is created.
 	Selected *entity.RestoreSelected `gorm:"type:blob"`
 
-	// Output stage: how far the output got, and the Media its bytes came from.
+	// Rebuild is how the file's stored bytes are made when none of its copies can be used.
+	Rebuild *entity.RestoreRebuild `gorm:"type:blob"`
+
+	// Output stage: how far the output got, and the Media its bytes came from, scratchMediaID for a file
+	// that needed none.
 	OutputStage       entity.RestoreOutputStage
 	OutputReadMediaID int64
 
-	// Result: the three flags are counted by SQL.
+	// Result: the flags are counted by SQL. A failed file ended without an output.
 	ResultCompleted bool
 	ResultDamaged   bool
 	ResultLinked    bool
+	ResultFailed    bool                        `gorm:"not null;default:false"`
 	ResultDetail    *entity.RestoreResultDetail `gorm:"type:blob"`
 }
+
+// scratchMediaID stands for the scratch directories where the Media of an output is recorded.
+const scratchMediaID = -1
 
 func (File) TableName() string { return "files" }
 

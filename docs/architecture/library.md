@@ -249,7 +249,7 @@ Which format versions and legacy artifacts have readers, and how others are reje
 
 ## Copy Health
 
-Position stores the latest health observation, check time and local checking Job ID. Detailed findings belong to a Media Scan or a Restore. A Media Scan compares each copy it read with the Signature the Library records after the read and, after a successful Session Finalize on the Media it identified, [applies its result](scan.md#media-scans), recording the check; Restore [publishes](../../internal/library/position_health.go) the health of each copy it read the same way.
+Position stores the latest health observation, check time and local checking Job ID. Detailed findings belong to a Media Scan or a Restore. A Media Scan compares each copy it read with the Signature the Library records after the read and, after a successful Session Finalize on the Media it identified, [applies its result](scan.md#media-scans), recording the check; Restore [publishes](../../internal/library/position_health.go) the health of each copy it read the same way, and that of the copies and parity shards a [rebuild](restore.md#series-fallback) could not read.
 
 | Health | Evidence | Restore and subsequent changes |
 | --- | --- | --- |

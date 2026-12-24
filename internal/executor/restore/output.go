@@ -229,7 +229,7 @@ func (a *jobRestoreRunner) outputMatches(
 }
 
 // checkStaged looks again at the outputs that earlier attempts staged and that have no result yet, before
-// this one reads: those of the loaded Media and those of its pending files. The
+// this one reads: those of the loaded Media, those of its pending files and those that needed no Media. The
 // Job was idle meanwhile, so only an output that still holds its verified bytes stays staged and can be
 // published. Any other is pending again: a missing or empty one is written and read again, and other
 // content fails its file when the read comes to it.
@@ -238,8 +238,8 @@ func (a *jobRestoreRunner) checkStaged(ctx context.Context, mediaID int64) error
 		entity.CopyStatus_COPY_STATUS_PENDING, mediaID)
 	for after, more := int64(0), true; more; {
 		var files []File
-		if err := a.db.WithContext(ctx).Where("item_id > ? AND output_stage >= ? AND result_completed = ? AND (output_read_media_id = ? OR EXISTS (?))",
-			after, entity.RestoreOutputStage_RESTORE_OUTPUT_STAGE_READY, false, mediaID, due).
+		if err := a.db.WithContext(ctx).Where("item_id > ? AND output_stage >= ? AND result_completed = ? AND (output_read_media_id IN ? OR EXISTS (?))",
+			after, entity.RestoreOutputStage_RESTORE_OUTPUT_STAGE_READY, false, []int64{mediaID, scratchMediaID}, due).
 			Order("item_id").Limit(batchSize).Find(&files).Error; err != nil {
 			return fmt.Errorf("query staged Restore outputs failed, %w", err)
 		}

@@ -43,6 +43,12 @@ func (a *jobRestoreRunner) restoreMedia(ctx context.Context, target *entity.Read
 		operation = true
 		return err
 	}
+	// What earlier operations left complete of a lost Media needs no read, and may be all that is pending.
+	unpublished, err := a.publishLostOutputs(ctx)
+	if err != nil {
+		operation = true
+		return err
+	}
 	// Preserve the frozen FileVersion and destination identity through the complete transfer attempt.
 	var pending int64
 	if err := a.db.WithContext(ctx).Model(&Copy{}).Where("status = ?", entity.CopyStatus_COPY_STATUS_PENDING).Count(&pending).Error; err != nil {
@@ -50,7 +56,7 @@ func (a *jobRestoreRunner) restoreMedia(ctx context.Context, target *entity.Read
 		return err
 	}
 	if pending == 0 {
-		return nil
+		return unpublished
 	}
 	operation = true
 
@@ -75,12 +81,20 @@ func (a *jobRestoreRunner) restoreMedia(ctx context.Context, target *entity.Read
 		return err
 	}
 	record.Identity, record.Name, record.MediaID = stored.Identity, stored.Name, stored.ID
-	if stored.Identity != target.ExpectedIdentity || !proto.Equal(stored.Profile, target.ExpectedProfile) {
+	if stored.Identity != target.ExpectedIdentity || !stored.Profile.EqualExceptSeries(target.ExpectedProfile) {
 		return fmt.Errorf("Media read identity differs from the frozen expectation, media_id=%d identity=%q", stored.ID, stored.Identity)
 	}
+	target.ExpectedProfile = stored.Profile
+
 	// Finalizing the Media publishes everything staged from it, whether or not the read comes to it, so
 	// what earlier attempts staged is checked before anything is read.
 	if err := a.checkStaged(ctx, stored.ID); err != nil {
+		return err
+	}
+
+	// What the Media adds to rebuilds needs scratch space, which must be there before the read starts.
+	contributed, results, err := a.openResults(ctx, stored.ID)
+	if err != nil {
 		return err
 	}
 	session, err := a.exe.OpenReadSession(ctx, a.job.ID, a.logger, a.state.MediaWait, target, stored.Name, identified)
@@ -95,20 +109,17 @@ func (a *jobRestoreRunner) restoreMedia(ctx context.Context, target *entity.Read
 			returnErr = errors.Join(returnErr, err)
 		}
 	}()
-	if err := a.db.WithContext(ctx).Model(&Copy{}).
-		Where("media_id = ? AND status = ?", stored.ID, entity.CopyStatus_COPY_STATUS_PENDING).Count(&pending).Error; err != nil {
+	if err := pendingReads(a.db).WithContext(ctx).Where("media_id = ?", stored.ID).Count(&pending).Error; err != nil {
 		return err
 	}
 	if pending == 0 {
 		return fmt.Errorf("Restore Media has no pending items")
 	}
-	if err := a.db.WithContext(ctx).Model(&Copy{}).Where("media_id = ? AND health_pending = ?", stored.ID, true).
-		Updates(map[string]any{"health_pending": false, "health_detail": nil}).Error; err != nil {
+	if err := a.resetHealth(ctx, stored.ID); err != nil {
 		return err
 	}
 
 	// Keep progress scoped to this complete Media attempt.
-	progress := a.progress.Get()
 	defer func() {
 		if returnErr != nil {
 			a.progress.Drop()
@@ -117,73 +128,107 @@ func (a *jobRestoreRunner) restoreMedia(ctx context.Context, target *entity.Read
 	if err := a.state.Transition(executor.MediaOperationCopying); err != nil {
 		return err
 	}
-	progress.StartSession()
 	// The attempt identity is fixed here and shared by the sampling work path and the request path.
-	a.lock.Lock()
-	a.stageKey = progress.StagePrefix()
-	a.lock.Unlock()
+	a.startProgress(contributed)
 	// Native identity of restored outputs resolves each filesystem once per attempt.
 	a.tracker = executor.NewTracker()
 
+	a.logger.WithContext(ctx).Infof("restore copy started, media_id=%d", stored.ID)
+	failed, runErr := a.runCopy(ctx, &copyItems{runner: a, mediaID: stored.ID, session: session, results: results},
+		session.Capabilities())
+	copyErr := errors.Join(failed, runErr)
+	if err := a.state.Transition(executor.MediaOperationFinalizingMedia); err != nil {
+		copyErr = errors.Join(copyErr, err)
+	}
+
+	// Finalize physical resources before committing the successful progress checkpoint. What a read showed
+	// about its Media counts only when that succeeds.
+	finalized = true
+	settling := context.WithoutCancel(ctx)
+	if _, err := session.Finalize(settling, copyErr); err != nil {
+		copyErr = errors.Join(copyErr, err, a.publishSourceHealth(settling, stored, false), a.resetHealth(settling, stored.ID))
+	} else {
+		copyErr = errors.Join(copyErr, a.publishHealth(settling, stored.ID), a.publishSourceHealth(settling, stored, true),
+			a.exe.Lib().KeepMediaLost(settling, stored), a.finalizeOutputs(settling, stored.ID))
+	}
+	copyErr = errors.Join(unpublished, copyErr)
+	if runErr != nil {
+		return copyErr
+	}
+
+	// Find other sources for the files that lost theirs, and restore those that have all they need.
+	failed, err = a.settleRebuilds(ctx, true)
+	if err := errors.Join(copyErr, failed, err); err != nil {
+		return err
+	}
+	a.progress.Get().CommitSession()
+	return nil
+}
+
+// openResults returns the bytes the loaded Media adds to rebuilds and the directory that takes them, after
+// checking its space; both are empty when it adds none.
+func (a *jobRestoreRunner) openResults(ctx context.Context, mediaID int64) (written int64, directory string, err error) {
+	written, need, err := a.contributionBytes(ctx, mediaID)
+	if err != nil || written == 0 {
+		return 0, "", err
+	}
+	if err := a.removeStaleResults(ctx); err != nil {
+		return 0, "", err
+	}
+	if directory, err = a.exe.OpenRestoreScratch(a.job.ID, need); err != nil {
+		return 0, "", fmt.Errorf("rebuild from Media %d failed, %w", mediaID, err)
+	}
+	return written, directory, nil
+}
+
+// runCopy runs one transfer stream over source and records every result. Its first error is of single
+// files or of the read, after which the attempt settles what it has; the second one ends the attempt.
+func (a *jobRestoreRunner) runCopy(ctx context.Context, source *copyItems, session mediapkg.Capabilities) (failed, err error) {
 	// Run the shared transfer stream with capabilities owned by the read Session. The runner
 	// owns the items, the callback only hands finished ones to the writer, and the shared writer
 	// completes and stages each batch outside the feed.
 	settings, err := executor.JobExecutionSettings(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	buffer, err := newCopyBuffer(ctx, a)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// The writer is drained on every return path; Close is idempotent, so the run path below reads
 	// its terminal error again.
 	defer func() { _ = buffer.Close() }()
-	source := &copyItems{runner: a, mediaID: stored.ID, session: session, batch: int(settings.GetReadBatch()), failures: &buffer.failures}
+	source.batch, source.failures, source.sources = int(settings.GetReadBatch()), &buffer.failures, a.newSourceReader(source.session)
 
 	// The Job's frozen choices decide which side of the copy also receives the signature cache.
 	var config Config
 	if err := a.db.WithContext(ctx).First(&config, 1).Error; err != nil {
-		return fmt.Errorf("read Restore config failed, %w", err)
+		return nil, fmt.Errorf("read Restore config failed, %w", err)
 	}
-	cacheSource, cacheTarget := signatureCacheSides(config.Spec, session.Capabilities().SignatureCache)
+	cacheSource, cacheTarget := signatureCacheSides(config.Spec, session.SignatureCache)
 	options := []transfer.Option{
 		transfer.WithHashPolicy(transfer.HashReadRefresh),
-		// The engine replaces only the empty output this Job created exclusively before submitting the item.
+		// The engine replaces only the empty output this Job created exclusively before submitting the
+		// item, and an intermediate result no record names.
 		transfer.Overwrite(true),
-		transfer.SetFromDevice(append(mediapkg.DeviceOptions(session.Capabilities().Read), transfer.RefreshSignatureCache(cacheSource))...),
+		transfer.SetFromDevice(append(mediapkg.DeviceOptions(session.Read), transfer.RefreshSignatureCache(cacheSource))...),
 		transfer.SetToDevice(transfer.RefreshSignatureCache(cacheTarget)),
 		transfer.WithLogger(a.logger),
 		transfer.WithEventHandler(a.restoreEventHandler(ctx)),
 	}
-	engine, err := transfer.NewStream(ctx, buffer.onResults, append(options, a.exe.TransferOptions(settings, executor.SessionBuffers(settings, session.Capabilities()))...)...)
+	engine, err := transfer.NewStream(ctx, buffer.onResults, append(options, a.exe.TransferOptions(settings, executor.SessionBuffers(settings, session))...)...)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	a.logger.WithContext(ctx).Infof("restore copy started, media_id=%d", stored.ID)
 	runErr := source.consume(ctx, engine)
 
 	// Drain accepted results before combining transfer and checkpoint failures.
 	// An earlier item failure must not hide a later persistence error.
-	writeErr := buffer.Close()
-	copyErr := errors.Join(runErr, writeErr)
-	if err := a.state.Transition(executor.MediaOperationFinalizingMedia); err != nil {
-		copyErr = errors.Join(copyErr, err)
+	failed = errors.Join(runErr, buffer.Close(), source.sources.Close())
+	if buffer.writer.Failure() != nil || ctx.Err() != nil {
+		return nil, failed
 	}
-
-	// Finalize physical resources before committing the successful progress checkpoint.
-	finalized = true
-	_, finalizeErr := session.Finalize(context.WithoutCancel(ctx), copyErr)
-	if finalizeErr != nil {
-		return errors.Join(copyErr, finalizeErr)
-	}
-	healthErr := a.publishHealth(context.WithoutCancel(ctx), stored.ID)
-	publicationErr := a.finalizeOutputs(context.WithoutCancel(ctx), stored.ID)
-	if copyErr != nil || healthErr != nil || publicationErr != nil {
-		return errors.Join(copyErr, healthErr, publicationErr)
-	}
-	progress.CommitSession()
-	return nil
+	return failed, nil
 }
 
 // frozenReadTarget also returns what identifying the medium reported, which the read Session uses.
@@ -208,8 +253,7 @@ func (a *jobRestoreRunner) frozenReadTarget(ctx context.Context, target *entity.
 
 // pendingMedia selects the frozen Media that still have a pending candidate.
 func (a *jobRestoreRunner) pendingMedia(ctx context.Context) *gorm.DB {
-	pending := a.db.Model(&Copy{}).Select("1").
-		Where("copies.media_id = media.id AND copies.status = ?", entity.CopyStatus_COPY_STATUS_PENDING)
+	pending := pendingReads(a.db).Select("1").Where("copies.media_id = media.id")
 	return a.db.WithContext(ctx).Model(&Media{}).Where("EXISTS (?)", pending)
 }
 
@@ -243,6 +287,12 @@ func (a *jobRestoreRunner) frozenMedia(ctx context.Context, kind entity.MediaKin
 		return nil, fmt.Errorf("Media %q has no frozen pending Restore candidate", identity)
 	}
 	return selected, nil
+}
+
+// resetHealth forgets what reading a Media showed about its copies and was not published.
+func (a *jobRestoreRunner) resetHealth(ctx context.Context, mediaID int64) error {
+	return a.db.WithContext(ctx).Model(&Copy{}).Where("media_id = ? AND (health_pending = ? OR (failed = ? AND health_detail IS NULL))", mediaID, true, true).
+		Updates(map[string]any{"health_pending": false, "health_detail": nil, "failed": false}).Error
 }
 
 func (a *jobRestoreRunner) publishHealth(ctx context.Context, mediaID int64) error {

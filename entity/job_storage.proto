@@ -150,3 +150,47 @@ message RestoreCopyHealth {
   PositionHealth status = 1;
   int64 checked_at_ns = 2;
 }
+
+// RestoreRebuild is how a Restore Job makes the stored bytes of a copy without reading that copy, stored
+// in files.rebuild: each piece is the sum over GF(2^8) of its sources times their factors.
+message RestoreRebuild {
+  // The archive path and the stored size of the copy.
+  string media_path = 1;
+  int64 stored_size = 2;
+  // The Media series of the copy's Media.
+  int64 series_id = 3;
+  // In the order of the stored bytes.
+  repeated RestoreRebuildPiece pieces = 4;
+  // The intermediate result in the parity-shard scratch directory, which holds the sources marked held;
+  // zero without one.
+  uint64 generation = 5;
+  // The pieces gave other content than the selected version.
+  bool failed = 6;
+}
+
+// RestoreRebuildPiece is the part of a copy that lies in one data shard.
+message RestoreRebuildPiece {
+  int64 group = 1;
+  // The data shard, by its member's series number and its place in that member's data area from 1 to k.
+  int64 series_number = 2;
+  uint32 index = 3;
+  // The piece within the shard. Its sources hold the same bytes of theirs.
+  int64 offset = 4;
+  int64 length = 5;
+  repeated RestoreRebuildSource sources = 6;
+}
+
+// RestoreRebuildSource is one shard of a piece's parity group.
+message RestoreRebuildSource {
+  // The member of a data shard; zero for a parity shard.
+  int64 series_number = 1;
+  // The data shard's place in its member's data area, or the parity shard's index in its group.
+  uint32 index = 2;
+  // From 1 to 255.
+  uint32 factor = 3;
+  // The bytes of the piece the shard holds; the rest count as zeros.
+  int64 length = 4;
+  // The Media that holds the shard; zero reads it from the series' scratch directory.
+  int64 media_id = 5;
+  bool held = 6;
+}

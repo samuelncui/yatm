@@ -94,11 +94,19 @@ func Create(ctx context.Context, exe *executor.Executor, priority int64, spec *e
 }
 
 func (s *service) RestoreMedia(ctx context.Context, req *entity.RestoreMediaRequest) (*entity.RestoreMediaResponse, error) {
-	target, err := executor.CheckReadTarget(req.GetTarget(), false)
-	if err != nil {
-		return nil, err
+	// The request names a Media device or asks for the files that need none.
+	switch {
+	case req.GetWithoutMedia() && req.GetTarget() != nil:
+		return nil, fmt.Errorf("%w: a Restore without Media takes no target", executor.ErrInvalidRequest)
+	case req.GetWithoutMedia():
+		req = &entity.RestoreMediaRequest{Id: req.Id, WithoutMedia: true}
+	default:
+		target, err := executor.CheckReadTarget(req.GetTarget(), false)
+		if err != nil {
+			return nil, err
+		}
+		req = &entity.RestoreMediaRequest{Id: req.Id, Target: target}
 	}
-	req = &entity.RestoreMediaRequest{Id: req.Id, Target: target}
 
 	// Start one asynchronous Restore Media attempt through the common executor lifecycle.
 	if err := executor.StartJob(ctx, s.exe, req.Id, entity.JobKind_JOB_KIND_RESTORE, func(runCtx context.Context, runner *jobRestoreRunner) error {

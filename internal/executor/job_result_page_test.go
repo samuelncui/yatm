@@ -66,8 +66,12 @@ func TestJobResultCursorParsing(t *testing.T) {
 	require.True(t, present)
 	require.EqualValues(t, 3, first)
 	require.EqualValues(t, 9, second)
+	first, _, present, err = JobResultCursorPair("0:9")
+	require.NoError(t, err)
+	require.True(t, present)
+	require.Zero(t, first)
 
-	for _, cursor := range []string{"3", "3:", ":9", "a:9"} {
+	for _, cursor := range []string{"3", "3:", ":9", "a:9", "-1:9", "3:0"} {
 		_, _, _, err := JobResultCursorPair(cursor)
 		require.ErrorIs(t, err, ErrInvalidRequest, cursor)
 	}

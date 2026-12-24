@@ -66,6 +66,9 @@ msgstr "已选 {entryCount} 个根项"
 msgid "{entryCount} selected roots"
 msgstr "已选 {entryCount} 个根项"
 
+msgid "{failed} not restored"
+msgstr "{failed} 个未恢复"
+
 msgid "{failedCount} failed"
 msgstr "{failedCount} 个失败"
 
@@ -136,6 +139,9 @@ msgstr "{name}：{positionError}。请重新查找。"
 
 msgid "{name}: {state}"
 msgstr "{name}：{state}"
+
+msgid "{name}: {state}, {count, plural, one {rebuilds # file} other {rebuilds # files}}"
+msgstr "{name}：{state}，{count, plural, other {用于重建 # 个文件}}"
 
 msgid "{name}: moved to Trash; Library update incomplete"
 msgstr "{name}：已移至回收站；资料库更新未完成"
@@ -1657,6 +1663,9 @@ msgstr "“从设备详情填入”需要报告：请先使用本页的“刷新
 msgid "From span"
 msgstr "起始跨度"
 
+msgid "From the scratch directory"
+msgstr "来自暂存目录"
+
 msgid "From the Tape's Media profile in your Library export."
 msgstr "取自资料库导出中这盘磁带的介质配置。"
 
@@ -2481,6 +2490,9 @@ msgstr "没有可用的归档"
 msgid "No usable archived copy."
 msgstr "没有可用的归档副本。"
 
+msgid "No usable archived copy. Restore tries to rebuild it from its Media series."
+msgstr "没有可用的归档副本。恢复时会尝试用它的介质序列重建。"
+
 msgid "Nominal wraps"
 msgstr "标称 wrap 数"
 
@@ -2506,6 +2518,9 @@ msgstr "未就绪"
 
 msgid "Not recorded"
 msgstr "未记录"
+
+msgid "Not restored"
+msgstr "未恢复"
 
 msgid "Not supported on Tape"
 msgstr "磁带不支持"
@@ -2936,6 +2951,9 @@ msgstr "就绪"
 msgid "Reason: {reason}"
 msgstr "原因：{reason}"
 
+msgid "Rebuilt from its Media series"
+msgstr "由所在介质序列重建"
+
 msgid "Recheck source hashes for previews"
 msgstr "为预览重新核对源文件哈希"
 
@@ -3127,11 +3145,17 @@ msgstr "恢复结果"
 msgid "Restore selection"
 msgstr "恢复选择"
 
+msgid "Restore started, but the Job list could not refresh"
+msgstr "已开始恢复，但任务列表无法刷新"
+
 msgid "Restore time"
 msgstr "恢复时间"
 
 msgid "Restore to"
 msgstr "恢复到"
+
+msgid "Restore without Media"
+msgstr "不使用介质恢复"
 
 msgid "Result flush interval (ms)"
 msgstr "结果刷新间隔（毫秒）"

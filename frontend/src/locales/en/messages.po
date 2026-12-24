@@ -66,6 +66,9 @@ msgstr "{entryCount} selected root"
 msgid "{entryCount} selected roots"
 msgstr "{entryCount} selected roots"
 
+msgid "{failed} not restored"
+msgstr "{failed} not restored"
+
 msgid "{failedCount} failed"
 msgstr "{failedCount} failed"
 
@@ -136,6 +139,9 @@ msgstr "{name}: {positionError}. Find again."
 
 msgid "{name}: {state}"
 msgstr "{name}: {state}"
+
+msgid "{name}: {state}, {count, plural, one {rebuilds # file} other {rebuilds # files}}"
+msgstr "{name}: {state}, {count, plural, one {rebuilds # file} other {rebuilds # files}}"
 
 msgid "{name}: moved to Trash; Library update incomplete"
 msgstr "{name}: moved to Trash; Library update incomplete"
@@ -1657,6 +1663,9 @@ msgstr "From device details needs a report: use Refresh device details on this p
 msgid "From span"
 msgstr "From span"
 
+msgid "From the scratch directory"
+msgstr "From the scratch directory"
+
 msgid "From the Tape's Media profile in your Library export."
 msgstr "From the Tape's Media profile in your Library export."
 
@@ -2481,6 +2490,9 @@ msgstr "No usable archive"
 msgid "No usable archived copy."
 msgstr "No usable archived copy."
 
+msgid "No usable archived copy. Restore tries to rebuild it from its Media series."
+msgstr "No usable archived copy. Restore tries to rebuild it from its Media series."
+
 msgid "Nominal wraps"
 msgstr "Nominal wraps"
 
@@ -2506,6 +2518,9 @@ msgstr "not ready"
 
 msgid "Not recorded"
 msgstr "Not recorded"
+
+msgid "Not restored"
+msgstr "Not restored"
 
 msgid "Not supported on Tape"
 msgstr "Not supported on Tape"
@@ -2936,6 +2951,9 @@ msgstr "ready"
 msgid "Reason: {reason}"
 msgstr "Reason: {reason}"
 
+msgid "Rebuilt from its Media series"
+msgstr "Rebuilt from its Media series"
+
 msgid "Recheck source hashes for previews"
 msgstr "Recheck source hashes for previews"
 
@@ -3127,11 +3145,17 @@ msgstr "Restore results"
 msgid "Restore selection"
 msgstr "Restore selection"
 
+msgid "Restore started, but the Job list could not refresh"
+msgstr "Restore started, but the Job list could not refresh"
+
 msgid "Restore time"
 msgstr "Restore time"
 
 msgid "Restore to"
 msgstr "Restore to"
+
+msgid "Restore without Media"
+msgstr "Restore without Media"
 
 msgid "Result flush interval (ms)"
 msgstr "Result flush interval (ms)"

@@ -7,8 +7,9 @@ Archive, Restore and Media Scan use it. The [glossary](../../CONTEXT.md) defines
 [Media and file I/O](media-io.md#transfer-layer) the transfer layer that writes it.
 
 A Media series is an optional protection chosen for each new Media; Media outside a series take part in
-nothing described here. A series does not protect against losing every Media at once, which needs an
-offsite copy.
+nothing described here. [Archive](archive.md#media-series-writes) writes members and closes a series, a
+[Media Scan](#media-scan) checks members, and [Restore](#restore) uses a series for files without a
+usable copy. A series does not protect against losing every Media at once, which needs an offsite copy.
 
 ## Layout
 
@@ -223,13 +224,14 @@ The I/O passes, with v the Tape speed and everything on one pool; originals are 
 The service's configuration names the data-shard and the parity-shard scratch directories,
 `paths.data_shard_scratch` and `paths.parity_shard_scratch`; both are optional, and a change takes a
 restart. They may be the same directory or on separate disks, so that a computation reads one disk while
-it writes the other. Each series keeps its files in its own `series-<id>` directory within each. The
-service moves none of these: whoever changes a configured directory moves them while the service is
-stopped.
+it writes the other. Each series keeps its files in its own `series-<id>` directory within each, and each
+Restore its [intermediate results](restore.md#intermediate-results) in a `restore-<job>` directory within
+the parity-shard one. The service moves none of these: whoever changes a configured directory moves them
+while the service is stopped.
 
 Each step checks the free space of the directory it fills before it starts: a member write, a computation
 and closing a series. Both directories must be configured and exist before a Job starts a member or
-closes a series. The service starts without them, and creates only the directories of series
+closes a series. The service starts without them, and creates only the directories of series and Restores
 within them: a missing one may be a disk that is not mounted. Scratch holds plaintext; Tape encryption
 stays in the drive. Each open series needs its own scratch.
 
@@ -336,6 +338,28 @@ Series writes keep the existing failure behavior:
 - A capacity stop, early warning, cancellation or failure outside the drive publishes only complete
   files, and the whole object stays in the data area.
 - A FORMAT that wrote only its parity area registers its Media.
+
+## Restore
+
+- A version with a copy that Restore accepts under [Copy Health](library.md#copy-health) reads
+  it. Without one, Restore makes the version's stored bytes from the series, without a choice by the user:
+  at the tail it reads the raw copy that is still in the data-shard scratch directory, and otherwise it
+  rebuilds them from the recorded equations. [Restore](restore.md#series-fallback) owns the choice of
+  sources, the intermediate results and what happens when a source fails.
+- The sources of a rebuild are other members' data areas read raw from their Media, raw copies and parity
+  shards in the scratch directories, and parity shards on Media, closing Media included. Those on Media
+  must be healthy. Only files the Library records are restored; data-area bytes that belong to no file are
+  skipped.
+- Each loaded Media adds its part to a local intermediate result in the parity-shard scratch directory, as
+  large as the copy's stored bytes. Restoring a whole member therefore needs its size there, beside what the
+  series itself keeps.
+- `allow_damaged_copies` remains the last resort for Media outside a series and after a failed
+  rebuild.
+- One file needs k loads (4 for 4+2); a whole member needs 2k−m (6 for 4+2, reading about 4 TB, about
+  7.9 hours on LTO-5).
+- The newest k+m−1 members are fully protected on Media only after later members are written or the
+  series closes. Until then scratch protects them with raw copies of incomplete groups' data shards
+  and computed parity shards not yet written.
 
 ## Media Scan
 

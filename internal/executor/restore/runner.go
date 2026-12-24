@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
@@ -14,7 +15,7 @@ import (
 
 func init() {
 	executor.RegisterJobType(entity.JobKind_JOB_KIND_RESTORE,
-		executor.JobFacts{ReadyOperations: true, ManifestTable: "copies"}, newRunner, registerService)
+		executor.JobFacts{ReadyOperations: true, ManifestTable: "copies", ParityScratch: true}, newRunner, registerService)
 }
 
 type jobRestoreRunner struct {
@@ -36,6 +37,16 @@ type jobRestoreRunner struct {
 	logFile  *executor.JobLogWriter
 	logger   *logrus.Logger
 	tracker  *executor.Tracker
+
+	// contributed counts the finished rebuild steps of the running copy.
+	contributed atomic.Int64
+	// unreadable and undecided keep shards this process could not read out of rebuilds: for good, or as
+	// long as others do when the failure does not decide their health. Only planning reads them, and lock
+	// guards what a running copy adds. mediaFailures wait for their read session to finalize.
+	unreadable, undecided unreadable
+	mediaFailures         []*shardFailure
+	// replan asks for another planning because a running copy lost a source.
+	replan atomic.Bool
 }
 
 func newRunner(ctx context.Context, exe *executor.Executor, job *executor.Job) (executor.Runner, error) {
@@ -56,6 +67,7 @@ func newRunner(ctx context.Context, exe *executor.Executor, job *executor.Job) (
 	runner := &jobRestoreRunner{
 		exe: exe, job: job, db: db, logFile: files.Log, logger: files.Logger,
 		destination: config.Spec.GetDestination(), allowDamaged: config.Spec.GetAllowDamagedCopies(),
+		unreadable: make(unreadable), undecided: make(unreadable),
 	}
 	runner.state = executor.NewMediaOperationMachine(restoreOperation, &runner.lock, job.CheckpointState(),
 		func() { exe.TouchJob(job.ID) }, files.Logger)
@@ -88,6 +100,16 @@ func (a *jobRestoreRunner) Index(ctx context.Context) (returnErr error) {
 	if err := a.applySpec(ctx, config.Spec); err != nil {
 		return err
 	}
+
+	// Files whose bytes all lie in the scratch directories need no Media choice; one that fails stays
+	// pending with its reason.
+	failed, err := a.settleRebuilds(ctx, false)
+	if err != nil {
+		return err
+	}
+	if failed != nil {
+		a.logger.WithContext(ctx).WithError(failed).Warn("Restore without Media left files behind")
+	}
 	var pending int64
 	if err := a.db.WithContext(ctx).Model(&Copy{}).Where("status = ?", entity.CopyStatus_COPY_STATUS_PENDING).Count(&pending).Error; err != nil {
 		return err
@@ -113,7 +135,12 @@ func (a *jobRestoreRunner) restore(ctx context.Context, param *entity.RestoreMed
 	}
 
 	// The runner owns the copy flow while the Backend owns physical Media preparation and finalization.
-	err := a.restoreMedia(ctx, param.Target)
+	var err error
+	if param.WithoutMedia {
+		err = a.restoreWithoutMedia(ctx)
+	} else {
+		err = a.restoreMedia(ctx, param.Target)
+	}
 	if err == nil {
 		a.progress.Drop()
 	}
@@ -127,6 +154,26 @@ func (a *jobRestoreRunner) restore(ctx context.Context, param *entity.RestoreMed
 		next = executor.MediaOperationCompleted
 	}
 	return errors.Join(err, a.state.Transition(next))
+}
+
+// restoreWithoutMedia tries again what the end of a Media operation does with files that need no Media,
+// for those it left pending.
+func (a *jobRestoreRunner) restoreWithoutMedia(ctx context.Context) error {
+	if err := a.recountSummary(ctx); err != nil {
+		return err
+	}
+	if _, err := a.exe.RestoreOutputPath(ctx, a.destination, ""); err != nil {
+		return err
+	}
+	if err := a.checkStaged(ctx, scratchMediaID); err != nil {
+		return err
+	}
+	unpublished, err := a.publishLostOutputs(ctx)
+	if err != nil {
+		return err
+	}
+	failed, err := a.settleRebuilds(ctx, true)
+	return errors.Join(unpublished, failed, err)
 }
 
 func (a *jobRestoreRunner) Close() error {

@@ -18,6 +18,10 @@ func newCopyCandidate(copy *Copy, file *File) *copyCandidate {
 		stored = proto.Int64(detail.GetStoredSize())
 	}
 	selected := file.Selected
+	var rebuild *entity.RestoreRebuild
+	if copy.Rebuild {
+		rebuild = file.Rebuild
+	}
 	return &copyCandidate{
 		ID:              copy.ID,
 		ItemID:          copy.ItemID,
@@ -34,6 +38,7 @@ func newCopyCandidate(copy *Copy, file *File) *copyCandidate {
 		MtimeNS:         selected.GetMtimeNs(),
 		TargetPath:      file.Path,
 		file:            file,
+		rebuild:         rebuild,
 	}
 }
 

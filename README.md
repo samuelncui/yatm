@@ -16,6 +16,7 @@ YATM is an open-source archive manager for LTFS tapes and hard-disk Volumes. It 
   shortened Restores of files scattered across a tar cartridge; see
   [Faster Restores with Auto Read Order](docs/operations/read-order.md#faster-restores-with-auto-read-order).
 - A logical Library with folders, Tags, notes, paginated boolean search, and [Chonky](https://github.com/TimboKZ/Chonky)-based dual-pane browsing.
+- Optional [Media series](docs/operations/jobs.md#media-series), in which each new Media also carries parity shards of earlier ones, so Restore can rebuild files of lost or damaged Media from the others.
 - A SQLite or PostgreSQL Catalog.
 - Content-addressed image/video Previews independent of archive Media.
 - Hard-disk Volume content access, automatic validated Scan publication, and metadata-only Media deletion.

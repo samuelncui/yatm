@@ -37,6 +37,9 @@ type JobFacts struct {
 	// ManifestTable names the Job bundle table that holds the kind's manifest rows; it is empty for a
 	// kind whose results live outside the bundle database.
 	ManifestTable string
+	// ParityScratch marks a kind whose Jobs keep intermediate results in the parity-shard scratch
+	// directory, which go with the Job: Restore.
+	ParityScratch bool
 	// ConfigRequired marks a kind whose bundle always carries its config row; any other kind
 	// carries it only while preparing.
 	ConfigRequired bool

@@ -3,7 +3,6 @@ package restore
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 
 	"github.com/samuelncui/yatm/entity"
@@ -62,23 +61,19 @@ func (a *jobRestoreRunner) buildManifest(ctx context.Context, spec *entity.Resto
 			return err
 		}
 
-		// Usable copies come first; copies known to be damaged follow when the Job allows them.
-		found, err := a.addCopies(ctx, db, frozen, page, false)
+		// Copies known to be damaged are candidates beside a usable one only when the Job allows them; a
+		// version without a usable copy waits for the planning below.
+		usable, err := a.addCopies(ctx, db, frozen, page, false)
 		if err != nil {
 			return err
 		}
 		if spec.AllowDamagedCopies {
-			damaged, err := a.addCopies(ctx, db, frozen, page, true)
-			if err != nil {
+			readable := slices.DeleteFunc(slices.Clone(page), func(file *File) bool { return !usable[file.ItemID] })
+			if _, err := a.addCopies(ctx, db, frozen, readable, true); err != nil {
 				return err
 			}
-			maps.Copy(found, damaged)
 		}
 		for _, file := range page {
-			// A version without any known copy cannot become an executable restore item.
-			if !found[file.ItemID] {
-				return fmt.Errorf("FileVersion %d has no archived copy", file.ItemID)
-			}
 			totalFiles, totalBytes = totalFiles+1, totalBytes+file.Size
 		}
 		progress.SetGlobalTotal(totalBytes, totalFiles)
@@ -134,6 +129,15 @@ func (a *jobRestoreRunner) buildManifest(ctx context.Context, spec *entity.Resto
 	if err := freezeFileSelections(db); err != nil {
 		return err
 	}
+
+	// A version that neither a copy nor its Media series gives cannot become an executable restore item.
+	lost, err := a.planRebuilds(ctx, db)
+	if err != nil {
+		return err
+	}
+	if len(lost) > 0 {
+		return fmt.Errorf("FileVersion %d has no archived copy that can be restored, %w", lost[0].fileVersionID, lost[0].reason)
+	}
 	return db.Model(&Config{}).Where("id = ?", 1).Update("manifest_frozen", true).Error
 }
 
@@ -168,34 +172,36 @@ func (a *jobRestoreRunner) addCopies(ctx context.Context, db *gorm.DB, frozen ma
 			if err != nil {
 				return nil, err
 			}
-			if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&Media{
-				ID: media.ID, Identity: media.Identity, Profile: proto.Clone(media.Profile).(*entity.MediaProfile),
-			}).Error; err != nil {
+			if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(freezeMedia(media)).Error; err != nil {
 				return nil, err
 			}
 			frozen[position.MediaID] = true
 		}
 		for _, itemID := range items[string(position.Signature)] {
 			found[itemID] = true
-			copies = append(copies, newCopy(itemID, position))
+			copies = append(copies, newCopy(itemID, position, damaged))
 		}
 	}
 	return found, db.Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "item_id"}, {Name: "media_id"}}, DoNothing: true,
+		Columns: []clause.Column{{Name: "item_id"}, {Name: "media_id"}, {Name: "rebuild"}}, DoNothing: true,
 	}).CreateInBatches(copies, batchSize).Error
 }
 
 // newCopy is a copy on Media as a candidate for an item.
-func newCopy(itemID int64, position *library.Position) *Copy {
+func newCopy(itemID int64, position *library.Position, damaged bool) *Copy {
 	var metadata *entity.StorageMetadata
 	if position.StorageMetadata != nil {
 		metadata = proto.Clone(position.StorageMetadata).(*entity.StorageMetadata)
 	}
-	return &Copy{
-		ItemID: itemID, Status: entity.CopyStatus_COPY_STATUS_PENDING, MediaID: position.MediaID,
+	copy := &Copy{
+		ItemID: itemID, Status: entity.CopyStatus_COPY_STATUS_PENDING, MediaID: position.MediaID, Failed: damaged,
 		PlacementOrder: position.StorageOrder(), PlacementPath: position.Path,
 		PlacementDetail: &entity.RestoreCopyPlacement{PositionId: position.ID, StorageMetadata: metadata,
 			StoredSize: position.StoredSize}}
+	if damaged {
+		copy.HealthDetail = &entity.RestoreCopyHealth{Status: position.HealthStatus, CheckedAtNs: position.HealthDetail.GetCheckedAtNs()}
+	}
+	return copy
 }
 
 func (a *jobRestoreRunner) resetManifest(ctx context.Context, db *gorm.DB) error {

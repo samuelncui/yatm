@@ -755,3 +755,20 @@ func (l *seriesLab) restoreAll(sources ...*entity.ArchiveMediaTarget) {
 		return nil
 	}))
 }
+
+func TestClosedSeriesGivesBackALostMember(t *testing.T) {
+	// What Archive Jobs wrote on four kinds of Media rebuilds the files of a lost one. The last data member
+	// needs the parity shards on the closing Media.
+	l := openSeriesLab(t, realDir(t, t.TempDir()))
+	series := l.series("rebuilt", 2, 1, 512*kib)
+	first, second := ltfsTarget("SER001", series.ID), volumeSeriesTarget(l.blankDisk("disk"), series.ID)
+	lost, closing := tapeTarget("SER003", series.ID), discTarget(l.disc(0), 0, true)
+	l.complete(l.archive(90*kib, 200*kib), first)
+	l.complete(l.archive(700*kib), second)
+	l.complete(l.archive(300*kib, 500*kib, 10), lost)
+	l.complete(l.closeJob(series.ID), closing)
+	reply, err := l.media.Delete(t.Context(), &entity.DeleteMediaRequest{Ids: []int64{l.members(series.ID)[2].ID}})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, reply.LostMediaCount)
+	l.restoreAll(first, second, closing)
+}

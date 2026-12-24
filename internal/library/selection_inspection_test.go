@@ -175,6 +175,14 @@ func TestRestoreEstimateUsesHealthAndReportsIgnoredOutputs(t *testing.T) {
 	require.Zero(t, reply.UnknownSizeFileCount)
 	require.EqualValues(t, 1, reply.MissingCopyCount)
 	require.EqualValues(t, 1, reply.IgnoredOutputCount)
+	require.Zero(t, reply.SeriesCopyCount)
+
+	// The same copy on a Media series member is still missing, and Restore tries its series.
+	require.NoError(t, db.Model(&Media{}).Where("id = ?", media.ID).Updates(map[string]any{"series_id": 1, "series_number": 1}).Error)
+	reply, err = lib.InspectSelection(ctx, request)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, reply.MissingCopyCount)
+	require.EqualValues(t, 1, reply.SeriesCopyCount)
 
 	// Explicit salvage changes availability, never the expected size or Ignore result.
 	request.AllowDamagedCopies = true

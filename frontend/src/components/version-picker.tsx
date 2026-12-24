@@ -118,7 +118,8 @@ export const ChooseVersionDialog = ({
 
 const VersionDetails = ({ version, cutoff, allowDamagedCopies }: { version: FileVersion; cutoff?: bigint; allowDamagedCopies: boolean }) => {
   const { assets: preview, error: previewError, reload: reloadPreview } = useContentPreview(version.signature);
-  const [unavailable, setUnavailable] = useState<boolean>();
+  // Without a usable copy, Restore still tries the Media series of a copy on a member.
+  const [unavailable, setUnavailable] = useState<"copy" | "series">();
   const [availabilityError, setAvailabilityError] = useState("");
   const [availabilityAttempt, setAvailabilityAttempt] = useState(0);
   useEffect(() => {
@@ -130,7 +131,8 @@ const VersionDetails = ({ version, cutoff, allowDamagedCopies }: { version: File
       .response.then((availability) => {
         if (!active) return;
         if (!availability.result) throw new Error(t`Selection estimate is missing`);
-        setUnavailable(availability.result.missingCopyCount > 0n);
+        if (availability.result.missingCopyCount === 0n) return;
+        setUnavailable(availability.result.seriesCopyCount > 0n ? "series" : "copy");
       })
       .catch((error) => {
         if (active) setAvailabilityError(errorMessage(error, t`Could not check this version`));
@@ -148,7 +150,8 @@ const VersionDetails = ({ version, cutoff, allowDamagedCopies }: { version: File
         </Box>
       )}
       {afterCutoff ? <Alert severity="info">{t`This custom version was saved after the selected time.`}</Alert> : null}
-      {unavailable && <Alert severity="warning">{t`No usable archived copy.`}</Alert>}
+      {unavailable === "copy" && <Alert severity="warning">{t`No usable archived copy.`}</Alert>}
+      {unavailable === "series" && <Alert severity="info">{t`No usable archived copy. Restore tries to rebuild it from its Media series.`}</Alert>}
       {previewError && (
         <Feedback severity="info" action={<Button onClick={reloadPreview}>{t`Retry Preview`}</Button>}>
           {previewError}

@@ -159,6 +159,18 @@ What depends on the Library or the disks, such as a series that another Job writ
 that is not configured, fails the attempt and is the Job's error, as for any [Media
 target](jobs.md#media-targets).
 
+### Restore from a Series
+
+A Restore falls back to a [Media series](restore.md#series-fallback) by itself, so creating and starting one
+takes no option for it. `RestoreMedia.rebuild_file_count` gives those of `file_count` for which the Media
+holds a source of a rebuild instead of a copy. `RestoreItem.source` is a copy, the scratch directory or a
+series; the candidate of an item that needs no Media has no Media ID, which its cursor writes as `0`, and
+`failed` marks an item that ended without being restored, counted in `RestoreSummary.failed_files`.
+An estimate counts a version without a usable copy in `missing_copy_count`, and in `series_copy_count` as
+well when one of its copies is on a member, without planning whether a rebuild succeeds.
+`RestoreMediaRequest` takes `without_media` instead of a target to try again the pending files that need no
+Media; both together, or neither, are `InvalidArgument`.
+
 ## Browser Endpoint Addresses
 
 `listen` selects the bound service address. `domain` independently selects the browser's

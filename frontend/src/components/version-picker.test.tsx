@@ -116,6 +116,19 @@ describe("Restore version picker", () => {
     expect(screen.getByText("This custom version was saved after the selected time.")).toBeInTheDocument();
     await waitFor(() => expect(page.container.parentElement?.querySelector("img")).toHaveAttribute("src", "/files/previews/7/thumbnail?version_id=1"));
   });
+  it("says that Restore tries the Media series of a version without a usable copy", async () => {
+    inspect.mockReturnValue(call(SelectionInspectionResult.create({ missingCopyCount: 1n, seriesCopyCount: 1n })));
+    render(
+      <ChooseVersionDialog
+        file={{ id: "7", name: "photo.jpg", libraryFileID: 7n }}
+        selectedVersion={FileVersion.create({ id: 1n, fileId: 7n })}
+        onChoose={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText("No usable archived copy. Restore tries to rebuild it from its Media series.")).toBeInTheDocument();
+    expect(screen.queryByText("No usable archived copy.")).not.toBeInTheDocument();
+  });
   it("clears stale availability and load errors when recovery options change", async () => {
     const version = FileVersion.create({ id: 1n, fileId: 7n });
     inspect.mockReturnValueOnce(call(SelectionInspectionResult.create({ missingCopyCount: 1n })));

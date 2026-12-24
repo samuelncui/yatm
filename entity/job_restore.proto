@@ -40,8 +40,20 @@ message RestoreFile {
 
 message RestoreCandidate {
     int64 id = 1;
+    // Zero for an item that needs no Media.
     int64 media_id = 2;
     string media_path = 3;
+}
+
+// RestoreSource is where the content of a Restore item comes from.
+enum RestoreSource {
+    RESTORE_SOURCE_UNSPECIFIED = 0;
+    // A copy on Media.
+    RESTORE_SOURCE_COPY = 1;
+    // The raw copy in the data-shard scratch directory of the copy's Media series; it needs no Media.
+    RESTORE_SOURCE_SCRATCH = 2;
+    // A rebuild from the Media series of a copy that cannot be used.
+    RESTORE_SOURCE_SERIES = 3;
 }
 
 message RestoreItem {
@@ -56,6 +68,9 @@ message RestoreItem {
     bool linked = 10;
     bytes actual_sha256 = 11;
     int64 actual_size_bytes = 12;
+    RestoreSource source = 13;
+    // The Job ended the item without restoring it; result_message says why.
+    bool failed = 14;
 }
 
 message CreateRestoreJobRequest {
@@ -83,6 +98,9 @@ message GetRestoreJobCreationResponse {
 message RestoreMediaRequest {
     int64 id = 1;
     ReadMediaTarget target = 2;
+    // Set instead of target restores the pending files whose remaining sources all lie in the scratch
+    // directories, which the end of preparation and of each Media operation does by itself.
+    bool without_media = 3;
 }
 
 message RestoreMediaResponse {}
@@ -91,6 +109,8 @@ message RestoreMedia {
     int64 media_id = 1;
     string identity = 2;
     int64 file_count = 3;
+    // Those of file_count for which the Media holds a source of a rebuild instead of a copy.
+    int64 rebuild_file_count = 4;
     CopyStatus status = 17;
 }
 
@@ -108,6 +128,8 @@ message RestoreSummary {
     int64 damaged_files = 2;
     int64 unlinked_files = 3;
     int64 pending_files = 4;
+    // Files without a usable copy that could not be rebuilt either.
+    int64 failed_files = 5;
 }
 
 message ListRestoreJobMediaRequest {

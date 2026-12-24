@@ -277,7 +277,11 @@ carried over either. Archive takes its Preview options, signature cache and targ
 Restore its destination and its two signature cache choices; Scan its source and options as
 described above.
 
-The server counts every copy of a Restore Job to list its Media, so a polling card asks for the
+A Restore card shows one chip for each Media the Job reads; a pending one also says how many files it
+helps to [rebuild](restore.md#series-fallback). The summary adds **not restored** for files that ended
+without an output. A result names the scratch directory or the Media series when its content came from
+there, and a copy is not named. **Restore without Media** replaces the storage choice when files are pending
+and no Media is. The server counts every copy of the Job to list these Media, so a polling card asks for the
 list again only when the number of pending files or the phase has changed.
 
 An action whose result can be undone, or repeated without harm, runs without a pop-up

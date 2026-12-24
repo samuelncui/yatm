@@ -14,6 +14,7 @@ func (a *jobRestoreRunner) queryMedia(ctx context.Context, param *entity.ListRes
 	type mediaCount struct {
 		MediaID int64
 		Total   int64
+		Rebuild int64
 		Pending int64
 	}
 
@@ -42,14 +43,16 @@ func (a *jobRestoreRunner) queryMedia(ctx context.Context, param *entity.ListRes
 		return &entity.ListRestoreJobMediaResponse{}, nil
 	}
 
-	// Aggregate the flat copy table without joining a logical-item table.
+	// Aggregate the flat copy table without joining a logical-item table. A Media whose part of every
+	// rebuild is held has nothing left to read.
+	const pendingCount = "sum(CASE WHEN status = ? AND held = ? THEN 1 ELSE 0 END)"
 	groups := func() *gorm.DB {
-		query := a.db.WithContext(ctx).Model(&Copy{}).Group("media_id")
+		query := a.db.WithContext(ctx).Model(&Copy{}).Where("media_id <> 0").Group("media_id")
 		if includePending && !includeCompleted {
-			query = query.Having("sum(CASE WHEN status = ? THEN 1 ELSE 0 END) > 0", entity.CopyStatus_COPY_STATUS_PENDING)
+			query = query.Having(pendingCount+" > 0", entity.CopyStatus_COPY_STATUS_PENDING, false)
 		}
 		if includeCompleted && !includePending {
-			query = query.Having("sum(CASE WHEN status = ? THEN 1 ELSE 0 END) = 0", entity.CopyStatus_COPY_STATUS_PENDING)
+			query = query.Having(pendingCount+" = 0", entity.CopyStatus_COPY_STATUS_PENDING, false)
 		}
 		return query
 	}
@@ -61,7 +64,8 @@ func (a *jobRestoreRunner) queryMedia(ctx context.Context, param *entity.ListRes
 		}
 		reply.TotalMediaCount = proto.Int64(total)
 	}
-	query := groups().Select("media_id, count(id) AS total, sum(CASE WHEN status = ? THEN 1 ELSE 0 END) AS pending", entity.CopyStatus_COPY_STATUS_PENDING)
+	query := groups().Select("media_id, count(id) AS total, sum(CASE WHEN rebuild = ? THEN 1 ELSE 0 END) AS rebuild, "+pendingCount+" AS pending",
+		true, entity.CopyStatus_COPY_STATUS_PENDING, false)
 	if hasCursor {
 		query = query.Where("media_id "+page.Comparison()+" ?", after)
 	}
@@ -96,7 +100,7 @@ func (a *jobRestoreRunner) queryMedia(ctx context.Context, param *entity.ListRes
 			status = entity.CopyStatus_COPY_STATUS_COMPLETED
 		}
 		results = append(results, &entity.RestoreMedia{
-			MediaId: media.ID, Identity: media.Identity, FileCount: count.Total, Status: status,
+			MediaId: media.ID, Identity: media.Identity, FileCount: count.Total, RebuildFileCount: count.Rebuild, Status: status,
 		})
 	}
 	reply.Media = results
@@ -173,7 +177,7 @@ func (a *jobRestoreRunner) queryFiles(ctx context.Context, param *entity.ListRes
 			Id: copy.ID, Status: copy.Status, SizeBytes: candidate.Size,
 			ResultFileId: output.ResultDetail.GetResultFileId(), Linked: output.ResultLinked, Damaged: output.ResultDamaged,
 			ActualSha256: signatureHash(output.ResultDetail.GetActualSignature()), ActualSizeBytes: output.ResultDetail.GetActualSize(),
-			ResultMessage: output.ResultDetail.GetMessage(),
+			ResultMessage: output.ResultDetail.GetMessage(), Source: restoreSourceOf(copy, output.Rebuild), Failed: output.ResultFailed,
 			File: &entity.RestoreFile{
 				FileId: candidate.FileID, FileVersionId: candidate.FileVersionID, Sha256: signatureHash(candidate.Signature), TargetPath: candidate.TargetPath,
 			},
@@ -190,7 +194,7 @@ func (a *jobRestoreRunner) queryFiles(ctx context.Context, param *entity.ListRes
 // counts them before its first checkpoint and every checkpoint advances them, so a progress request
 // never aggregates the manifest.
 type restoreSummary struct {
-	verified, damaged, unlinked, pending int64
+	verified, damaged, unlinked, failed, pending int64
 }
 
 // add adds one item's contribution n times: a pending item, or a completed item with its optional
@@ -198,6 +202,10 @@ type restoreSummary struct {
 func (s *restoreSummary) add(pending bool, output *File, n int64) {
 	if pending {
 		s.pending += n
+		return
+	}
+	if output != nil && output.ResultFailed {
+		s.failed += n
 		return
 	}
 	if output != nil && output.ResultDamaged {
@@ -211,7 +219,7 @@ func (s *restoreSummary) add(pending bool, output *File, n int64) {
 }
 
 func (s restoreSummary) toEntity() *entity.RestoreSummary {
-	return &entity.RestoreSummary{VerifiedFiles: s.verified, DamagedFiles: s.damaged, UnlinkedFiles: s.unlinked, PendingFiles: s.pending}
+	return &entity.RestoreSummary{VerifiedFiles: s.verified, DamagedFiles: s.damaged, UnlinkedFiles: s.unlinked, FailedFiles: s.failed, PendingFiles: s.pending}
 }
 
 // resultSummary returns the maintained counters. A runner that no attempt has counted yet, such as
@@ -251,6 +259,7 @@ func (a *jobRestoreRunner) advanceSummary(d restoreSummary) {
 	a.summary.verified += d.verified
 	a.summary.damaged += d.damaged
 	a.summary.unlinked += d.unlinked
+	a.summary.failed += d.failed
 	a.summary.pending += d.pending
 }
 
@@ -261,11 +270,14 @@ func (a *jobRestoreRunner) countSummary(ctx context.Context) (restoreSummary, er
 		VerifiedFiles int64
 		DamagedFiles  int64
 		UnlinkedFiles int64
+		FailedFiles   int64
 	}
 	if err := a.db.WithContext(ctx).Table("(?) AS completed", items).Joins("LEFT JOIN files ON files.item_id = completed.item_id").
-		Select("COALESCE(SUM(CASE WHEN COALESCE(result_damaged, ?) = ? THEN 1 ELSE 0 END), 0) AS verified_files, "+
+		Select("COALESCE(SUM(CASE WHEN COALESCE(result_damaged, ?) = ? AND COALESCE(result_failed, ?) = ? THEN 1 ELSE 0 END), 0) AS verified_files, "+
 			"COALESCE(SUM(CASE WHEN result_damaged = ? THEN 1 ELSE 0 END), 0) AS damaged_files, "+
-			"COALESCE(SUM(CASE WHEN COALESCE(result_linked, ?) = ? THEN 1 ELSE 0 END), 0) AS unlinked_files", false, false, true, false, false).
+			"COALESCE(SUM(CASE WHEN COALESCE(result_linked, ?) = ? AND COALESCE(result_failed, ?) = ? THEN 1 ELSE 0 END), 0) AS unlinked_files, "+
+			"COALESCE(SUM(CASE WHEN result_failed = ? THEN 1 ELSE 0 END), 0) AS failed_files",
+			false, false, false, false, true, false, false, false, false, true).
 		Scan(&counts).Error; err != nil {
 		return restoreSummary{}, fmt.Errorf("query Restore result summary failed, %w", err)
 	}
@@ -277,5 +289,5 @@ func (a *jobRestoreRunner) countSummary(ctx context.Context) (restoreSummary, er
 		return restoreSummary{}, fmt.Errorf("query pending Restore summary failed, %w", err)
 	}
 	return restoreSummary{verified: counts.VerifiedFiles, damaged: counts.DamagedFiles,
-		unlinked: counts.UnlinkedFiles, pending: pending}, nil
+		unlinked: counts.UnlinkedFiles, failed: counts.FailedFiles, pending: pending}, nil
 }

@@ -250,11 +250,12 @@ func TestDeviceSettingsRoundTripCompressionAndEchoedBuiltin(t *testing.T) {
 
 type stubReadRestoreService struct {
 	entity.UnimplementedRestoreJobServiceServer
-	target *entity.ReadMediaTarget
+	target       *entity.ReadMediaTarget
+	withoutMedia bool
 }
 
 func (s *stubReadRestoreService) RestoreMedia(_ context.Context, request *entity.RestoreMediaRequest) (*entity.RestoreMediaResponse, error) {
-	s.target = proto.Clone(request.Target).(*entity.ReadMediaTarget)
+	s.target, s.withoutMedia = proto.Clone(request.Target).(*entity.ReadMediaTarget), request.WithoutMedia
 	return &entity.RestoreMediaResponse{}, nil
 }
 
@@ -275,6 +276,17 @@ func TestTapeReadsNameOnlyTheDevice(t *testing.T) {
 	// The Media hint is gone.
 	exit, _, _ = executeTestCLI("http://127.0.0.1:1", "", "restore", "run", "tape", "31", "--device", "drive", "--media-id", "8")
 	require.Equal(t, exitUsage, exit)
+}
+
+func TestRestoreWithoutMediaNamesNoTarget(t *testing.T) {
+	restore := &stubReadRestoreService{}
+	server, _ := newGRPCWebTestServer(t, func(server *grpc.Server) {
+		entity.RegisterRestoreJobServiceServer(server, restore)
+	}, nil, nil)
+	exit, _, stderr := executeTestCLI(server.URL, "", "restore", "run", "without-media", "31")
+	require.Equal(t, exitSuccess, exit, stderr)
+	require.Nil(t, restore.target)
+	require.True(t, restore.withoutMedia)
 }
 
 func TestDiscReadsNameOnlyTheDevice(t *testing.T) {

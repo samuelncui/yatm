@@ -89,6 +89,8 @@ export interface RestoreCandidate {
      */
     id: bigint;
     /**
+     * Zero for an item that needs no Media.
+     *
      * @generated from protobuf field: int64 media_id = 2
      */
     mediaId: bigint;
@@ -145,6 +147,16 @@ export interface RestoreItem {
      * @generated from protobuf field: int64 actual_size_bytes = 12
      */
     actualSizeBytes: bigint;
+    /**
+     * @generated from protobuf field: yatm.v1.RestoreSource source = 13
+     */
+    source: RestoreSource;
+    /**
+     * The Job ended the item without restoring it; result_message says why.
+     *
+     * @generated from protobuf field: bool failed = 14
+     */
+    failed: boolean;
 }
 /**
  * @generated from protobuf message yatm.v1.CreateRestoreJobRequest
@@ -211,6 +223,13 @@ export interface RestoreMediaRequest {
      * @generated from protobuf field: yatm.v1.ReadMediaTarget target = 2
      */
     target?: ReadMediaTarget;
+    /**
+     * Set instead of target restores the pending files whose remaining sources all lie in the scratch
+     * directories, which the end of preparation and of each Media operation does by itself.
+     *
+     * @generated from protobuf field: bool without_media = 3
+     */
+    withoutMedia: boolean;
 }
 /**
  * @generated from protobuf message yatm.v1.RestoreMediaResponse
@@ -233,6 +252,12 @@ export interface RestoreMedia {
      * @generated from protobuf field: int64 file_count = 3
      */
     fileCount: bigint;
+    /**
+     * Those of file_count for which the Media holds a source of a rebuild instead of a copy.
+     *
+     * @generated from protobuf field: int64 rebuild_file_count = 4
+     */
+    rebuildFileCount: bigint;
     /**
      * @generated from protobuf field: yatm.v1.CopyStatus status = 17
      */
@@ -280,6 +305,12 @@ export interface RestoreSummary {
      * @generated from protobuf field: int64 pending_files = 4
      */
     pendingFiles: bigint;
+    /**
+     * Files without a usable copy that could not be rebuilt either.
+     *
+     * @generated from protobuf field: int64 failed_files = 5
+     */
+    failedFiles: bigint;
 }
 /**
  * @generated from protobuf message yatm.v1.ListRestoreJobMediaRequest
@@ -388,6 +419,35 @@ export interface ListRestoreJobFilesResponse {
      * @generated from protobuf field: optional int64 total_file_count = 3
      */
     totalFileCount?: bigint;
+}
+/**
+ * RestoreSource is where the content of a Restore item comes from.
+ *
+ * @generated from protobuf enum yatm.v1.RestoreSource
+ */
+export enum RestoreSource {
+    /**
+     * @generated from protobuf enum value: RESTORE_SOURCE_UNSPECIFIED = 0;
+     */
+    UNSPECIFIED = 0,
+    /**
+     * A copy on Media.
+     *
+     * @generated from protobuf enum value: RESTORE_SOURCE_COPY = 1;
+     */
+    COPY = 1,
+    /**
+     * The raw copy in the data-shard scratch directory of the copy's Media series; it needs no Media.
+     *
+     * @generated from protobuf enum value: RESTORE_SOURCE_SCRATCH = 2;
+     */
+    SCRATCH = 2,
+    /**
+     * A rebuild from the Media series of a copy that cannot be used.
+     *
+     * @generated from protobuf enum value: RESTORE_SOURCE_SERIES = 3;
+     */
+    SERIES = 3
 }
 // @generated message type with reflection information, may provide speed optimized methods
 class EstimateRestoreJobRequest$Type extends MessageType<EstimateRestoreJobRequest> {
@@ -676,7 +736,9 @@ class RestoreItem$Type extends MessageType<RestoreItem> {
             { no: 9, name: "result_message", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
             { no: 10, name: "linked", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
             { no: 11, name: "actual_sha256", kind: "scalar", T: 12 /*ScalarType.BYTES*/ },
-            { no: 12, name: "actual_size_bytes", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
+            { no: 12, name: "actual_size_bytes", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 13, name: "source", kind: "enum", T: () => ["yatm.v1.RestoreSource", RestoreSource, "RESTORE_SOURCE_"] },
+            { no: 14, name: "failed", kind: "scalar", T: 8 /*ScalarType.BOOL*/ }
         ]);
     }
     create(value?: PartialMessage<RestoreItem>): RestoreItem {
@@ -690,6 +752,8 @@ class RestoreItem$Type extends MessageType<RestoreItem> {
         message.linked = false;
         message.actualSha256 = new Uint8Array(0);
         message.actualSizeBytes = 0n;
+        message.source = 0;
+        message.failed = false;
         if (value !== undefined)
             reflectionMergePartial<RestoreItem>(this, message, value);
         return message;
@@ -731,6 +795,12 @@ class RestoreItem$Type extends MessageType<RestoreItem> {
                     break;
                 case /* int64 actual_size_bytes */ 12:
                     message.actualSizeBytes = reader.int64().toBigInt();
+                    break;
+                case /* yatm.v1.RestoreSource source */ 13:
+                    message.source = reader.int32();
+                    break;
+                case /* bool failed */ 14:
+                    message.failed = reader.bool();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -777,6 +847,12 @@ class RestoreItem$Type extends MessageType<RestoreItem> {
         /* int64 actual_size_bytes = 12; */
         if (message.actualSizeBytes !== 0n)
             writer.tag(12, WireType.Varint).int64(message.actualSizeBytes);
+        /* yatm.v1.RestoreSource source = 13; */
+        if (message.source !== 0)
+            writer.tag(13, WireType.Varint).int32(message.source);
+        /* bool failed = 14; */
+        if (message.failed !== false)
+            writer.tag(14, WireType.Varint).bool(message.failed);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -1001,12 +1077,14 @@ class RestoreMediaRequest$Type extends MessageType<RestoreMediaRequest> {
     constructor() {
         super("yatm.v1.RestoreMediaRequest", [
             { no: 1, name: "id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 2, name: "target", kind: "message", T: () => ReadMediaTarget }
+            { no: 2, name: "target", kind: "message", T: () => ReadMediaTarget },
+            { no: 3, name: "without_media", kind: "scalar", T: 8 /*ScalarType.BOOL*/ }
         ]);
     }
     create(value?: PartialMessage<RestoreMediaRequest>): RestoreMediaRequest {
         const message = globalThis.Object.create((this.messagePrototype!));
         message.id = 0n;
+        message.withoutMedia = false;
         if (value !== undefined)
             reflectionMergePartial<RestoreMediaRequest>(this, message, value);
         return message;
@@ -1021,6 +1099,9 @@ class RestoreMediaRequest$Type extends MessageType<RestoreMediaRequest> {
                     break;
                 case /* yatm.v1.ReadMediaTarget target */ 2:
                     message.target = ReadMediaTarget.internalBinaryRead(reader, reader.uint32(), options, message.target);
+                    break;
+                case /* bool without_media */ 3:
+                    message.withoutMedia = reader.bool();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -1040,6 +1121,9 @@ class RestoreMediaRequest$Type extends MessageType<RestoreMediaRequest> {
         /* yatm.v1.ReadMediaTarget target = 2; */
         if (message.target)
             ReadMediaTarget.internalBinaryWrite(message.target, writer.tag(2, WireType.LengthDelimited).fork(), options).join();
+        /* bool without_media = 3; */
+        if (message.withoutMedia !== false)
+            writer.tag(3, WireType.Varint).bool(message.withoutMedia);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -1095,6 +1179,7 @@ class RestoreMedia$Type extends MessageType<RestoreMedia> {
             { no: 1, name: "media_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 2, name: "identity", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
             { no: 3, name: "file_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 4, name: "rebuild_file_count", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 17, name: "status", kind: "enum", T: () => ["yatm.v1.CopyStatus", CopyStatus, "COPY_STATUS_"] }
         ]);
     }
@@ -1103,6 +1188,7 @@ class RestoreMedia$Type extends MessageType<RestoreMedia> {
         message.mediaId = 0n;
         message.identity = "";
         message.fileCount = 0n;
+        message.rebuildFileCount = 0n;
         message.status = 0;
         if (value !== undefined)
             reflectionMergePartial<RestoreMedia>(this, message, value);
@@ -1121,6 +1207,9 @@ class RestoreMedia$Type extends MessageType<RestoreMedia> {
                     break;
                 case /* int64 file_count */ 3:
                     message.fileCount = reader.int64().toBigInt();
+                    break;
+                case /* int64 rebuild_file_count */ 4:
+                    message.rebuildFileCount = reader.int64().toBigInt();
                     break;
                 case /* yatm.v1.CopyStatus status */ 17:
                     message.status = reader.int32();
@@ -1146,6 +1235,9 @@ class RestoreMedia$Type extends MessageType<RestoreMedia> {
         /* int64 file_count = 3; */
         if (message.fileCount !== 0n)
             writer.tag(3, WireType.Varint).int64(message.fileCount);
+        /* int64 rebuild_file_count = 4; */
+        if (message.rebuildFileCount !== 0n)
+            writer.tag(4, WireType.Varint).int64(message.rebuildFileCount);
         /* yatm.v1.CopyStatus status = 17; */
         if (message.status !== 0)
             writer.tag(17, WireType.Varint).int32(message.status);
@@ -1266,7 +1358,8 @@ class RestoreSummary$Type extends MessageType<RestoreSummary> {
             { no: 1, name: "verified_files", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 2, name: "damaged_files", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
             { no: 3, name: "unlinked_files", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 4, name: "pending_files", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
+            { no: 4, name: "pending_files", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 5, name: "failed_files", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
         ]);
     }
     create(value?: PartialMessage<RestoreSummary>): RestoreSummary {
@@ -1275,6 +1368,7 @@ class RestoreSummary$Type extends MessageType<RestoreSummary> {
         message.damagedFiles = 0n;
         message.unlinkedFiles = 0n;
         message.pendingFiles = 0n;
+        message.failedFiles = 0n;
         if (value !== undefined)
             reflectionMergePartial<RestoreSummary>(this, message, value);
         return message;
@@ -1295,6 +1389,9 @@ class RestoreSummary$Type extends MessageType<RestoreSummary> {
                     break;
                 case /* int64 pending_files */ 4:
                     message.pendingFiles = reader.int64().toBigInt();
+                    break;
+                case /* int64 failed_files */ 5:
+                    message.failedFiles = reader.int64().toBigInt();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -1320,6 +1417,9 @@ class RestoreSummary$Type extends MessageType<RestoreSummary> {
         /* int64 pending_files = 4; */
         if (message.pendingFiles !== 0n)
             writer.tag(4, WireType.Varint).int64(message.pendingFiles);
+        /* int64 failed_files = 5; */
+        if (message.failedFiles !== 0n)
+            writer.tag(5, WireType.Varint).int64(message.failedFiles);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);

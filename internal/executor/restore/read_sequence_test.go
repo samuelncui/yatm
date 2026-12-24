@@ -141,7 +141,7 @@ func TestRestoreReadSequenceLargeHandoffKeepsDatabaseJoinsBounded(t *testing.T) 
 			for i, item := range items {
 				require.Equal(t, baseCopy.ID+int64(i), item.(*copyJob).copy.ID)
 			}
-			require.LessOrEqual(t, maxParameters, batchSize+2)
+			require.LessOrEqual(t, maxParameters, batchSize+3)
 			_, err = source.nextPage(context.Background())
 			require.ErrorIs(t, err, io.EOF)
 			require.Empty(t, session.opened)

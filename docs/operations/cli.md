@@ -278,6 +278,14 @@ The [Jobs guide](jobs.md#close-a-series) explains when the series stops acceptin
 - `restore run disc JOB_ID --device DEVICE` and `restore run tape JOB_ID --device DEVICE` name only the
   drive; the loaded medium selects the pending Disc or Tape, and the server identifies a Tape with the
   configured `scripts.tape.info` script, LTFS and tar alike.
+- `restore run without-media JOB_ID` tries again the pending files whose bytes are all in the
+  [Media series](jobs.md#restore-from-a-media-series) scratch directories. Preparation and every Media
+  operation restore such files by themselves, so it is needed only after they failed, for example on a
+  full destination, or when every Media the Job still lists was marked lost since. In `restore media`,
+  `rebuild_file_count` counts the files a Media helps to rebuild; in `restore files`, `source` is
+  `RESTORE_SOURCE_COPY`, `RESTORE_SOURCE_SCRATCH` or `RESTORE_SOURCE_SERIES`, an item without
+  `candidate.media_id` needs no Media (its cursor starts with `0:`), and `failed` marks a file that ended
+  without being restored, which `job progress` counts in `failed_files`.
 - `scan media --device DEVICE` reads the medium in a configured Tape or Disc drive, or the Volume on a
   Hard disk named by its `/dev/disk/by-id` path (the kind comes from `device list`), with `--script-group
   GROUP` to choose the group that mounts it; `--signature`, `--force-rehash` and `--script-group` apply only to a Hard

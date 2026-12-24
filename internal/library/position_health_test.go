@@ -239,6 +239,7 @@ func TestReadsOfAContentUseItsIndex(t *testing.T) {
 		require.NoError(t, err)
 		require.EqualValues(t, 2, inspected.FileCount)
 		require.EqualValues(t, 1, inspected.MissingCopyCount)
+		require.Zero(t, inspected.SeriesCopyCount)
 
 		reads := 0
 		for _, step := range strings.Split(strings.Join(plans(), "\n"), "\n") {

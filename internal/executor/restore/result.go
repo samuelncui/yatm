@@ -176,18 +176,7 @@ func (a *jobRestoreRunner) checkpointResults(ctx context.Context, outputs []*fin
 				return err
 			}
 		}
-		// Indexing owns its final checkpoint; only the existence of an unsatisfied item matters.
-		var pending []int64
-		if err := tx.Model(&Copy{}).Where("status = ?", entity.CopyStatus_COPY_STATUS_PENDING).
-			Limit(1).Pluck("id", &pending).Error; err != nil {
-			return err
-		}
-		if len(pending) != 0 {
-			return nil
-		}
-
-		// Completion moves the manifest position with the state: both describe the same Job.
-		return executor.UpdateJobStatus(tx, entity.JobStatus_JOB_STATUS_READY, entity.JobStatus_JOB_STATUS_COMPLETED)
+		return completeWhenSettled(tx)
 	}); err != nil {
 		return err
 	}
@@ -248,4 +237,21 @@ func checkpointResult(tx *gorm.DB, summary *restoreSummary, copy *copyCandidate,
 	}
 	summary.add(false, output, 1)
 	return nil
+}
+
+// completeWhenSettled completes a READY Job whose items are all settled. Indexing owns its final
+// checkpoint, so a Job still being prepared stays as it is.
+func completeWhenSettled(tx *gorm.DB) error {
+	// Only the existence of an unsatisfied item matters.
+	var pending []int64
+	if err := tx.Model(&Copy{}).Where("status = ?", entity.CopyStatus_COPY_STATUS_PENDING).
+		Limit(1).Pluck("id", &pending).Error; err != nil {
+		return err
+	}
+	if len(pending) != 0 {
+		return nil
+	}
+
+	// Completion moves the manifest position with the state: both describe the same Job.
+	return executor.UpdateJobStatus(tx, entity.JobStatus_JOB_STATUS_READY, entity.JobStatus_JOB_STATUS_COMPLETED)
 }

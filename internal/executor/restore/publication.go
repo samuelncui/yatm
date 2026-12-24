@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/executor"
 	"gorm.io/gorm/clause"
 )
 
@@ -45,6 +46,39 @@ func (a *jobRestoreRunner) finalizeOutputs(ctx context.Context, mediaID int64) e
 	return errors.Join(failure, err)
 }
 
+// publishLostOutputs gives the outputs their results that earlier operations staged from a Media that has been
+// lost or deleted since. Nobody can load it to finalize it, and its outputs hold the verified bytes. The first
+// error is of single files, which stay staged; the second one ends the attempt.
+func (a *jobRestoreRunner) publishLostOutputs(ctx context.Context) (failed, err error) {
+	var ids []int64
+	if err := a.db.WithContext(ctx).Model(&File{}).Where("output_stage >= ? AND result_completed = ? AND output_read_media_id > 0",
+		entity.RestoreOutputStage_RESTORE_OUTPUT_STAGE_READY, false).Distinct("output_read_media_id").Pluck("output_read_media_id", &ids).Error; err != nil {
+		return nil, fmt.Errorf("query the Media of staged Restore outputs failed, %w", err)
+	}
+	planner := a.newRebuildPlanner()
+	for _, id := range ids {
+		media, err := planner.mediaByID(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if media != nil {
+			lost, err := planner.isLost(ctx, media)
+			if err != nil {
+				return nil, err
+			}
+			if !lost {
+				continue
+			}
+		}
+		if err := a.checkStaged(ctx, id); err != nil {
+			return nil, err
+		}
+		a.tracker = executor.NewTracker()
+		failed = errors.Join(failed, a.finalizeOutputs(ctx, id))
+	}
+	return failed, nil
+}
+
 // publishReadyOutputs gives the finalized outputs of a Media their results. It returns how many could not be
 // published, which leaves the others alone, with the failure of the first one; err ended it early.
 func (a *jobRestoreRunner) publishReadyOutputs(ctx context.Context, mediaID int64) (refused int, failure, err error) {
@@ -62,11 +96,17 @@ func (a *jobRestoreRunner) publishReadyOutputs(ctx context.Context, mediaID int6
 		if len(outputs) == 0 {
 			return refused, failure, nil
 		}
+
+		// A rebuilt output names no Media; any candidate of its rebuild describes it. The first of a file is
+		// picked here, because SQLite would read all copies of the Media to return them in ID order.
 		ids := make([]int64, len(outputs))
 		for index := range outputs {
 			ids[index] = outputs[index].ItemID
 		}
-		source := a.db.WithContext(ctx).Where("item_id IN ? AND media_id = ?", ids, mediaID)
+		source := a.db.WithContext(ctx).Where("item_id IN ? AND rebuild = ?", ids, mediaID == scratchMediaID)
+		if mediaID != scratchMediaID {
+			source = source.Where("media_id = ?", mediaID)
+		}
 		var copies []Copy
 		if err := source.Find(&copies).Error; err != nil {
 			return refused, failure, err

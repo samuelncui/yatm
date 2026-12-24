@@ -105,3 +105,30 @@ func TestDeleteJobTombstonesWhenShutdownInterruptsIt(t *testing.T) {
 	require.ErrorIs(t, err, ErrJobNotFound)
 	require.NoError(t, dataformat.CheckBundles(exe.db, exe.paths.Work))
 }
+
+func TestDeleteJobNeedsTheParityScratchDirectoryOnlyForARestore(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission fixture requires an unprivileged user")
+	}
+	ctx := t.Context()
+	exe := setupTestExecutor(t)
+	scratch := t.TempDir()
+	exe.paths.DataShardScratch, exe.paths.ParityShardScratch = scratch, scratch
+	archive := waitJobStatus(t, exe, createTestJob(t, exe, entity.JobKind_JOB_KIND_ARCHIVE, 0).ID, entity.JobStatus_JOB_STATUS_READY)
+	restore := waitJobStatus(t, exe, createTestJob(t, exe, entity.JobKind_JOB_KIND_RESTORE, 0).ID, entity.JobStatus_JOB_STATUS_FAILED)
+	results := exe.RestoreScratch(restore.ID)
+	require.NoError(t, os.Mkdir(results, 0o700))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(scratch, 0o700)) })
+	require.NoError(t, os.Chmod(scratch, 0))
+
+	// Only a Restore can have left intermediate results there, and keeps its record until they are gone.
+	_, err := exe.DeleteJobs(ctx, false, archive.ID)
+	require.NoError(t, err)
+	_, err = exe.DeleteJobs(ctx, false, restore.ID)
+	require.ErrorIs(t, err, os.ErrPermission)
+	require.DirExists(t, exe.jobWorkPath(restore.ID))
+	require.NoError(t, os.Chmod(scratch, 0o700))
+	_, err = exe.DeleteJobs(ctx, false, restore.ID)
+	require.NoError(t, err)
+	require.NoDirExists(t, results)
+}

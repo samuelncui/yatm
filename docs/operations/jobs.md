@@ -46,8 +46,8 @@ before submitting.
 
 A Media series lets a set of Media protect each other: each new member also carries parity shards of the
 members before it, so that with the default 4+2 any two of six Media in a row can be lost. Files on a
-member are restored like those on any other Media, and those of a lost one can be rebuilt from the
-others. A series does not replace a copy in another place.
+member are restored like those on any other Media, and those of a lost one are [rebuilt from the
+others](#restore-from-a-media-series). A series does not replace a copy in another place.
 
 Before the first member, set the two scratch directories in `config.yaml` and restart the service:
 
@@ -94,7 +94,8 @@ protected only by what is in them.
 The files of an open series stay where they were written, so move them when you change a directory:
 
 1. Stop the service.
-2. Move the `series-<id>` directories from each old directory to the new one. When one directory
+2. Move the `series-<id>` directories from each old directory to the new one, and from the old
+   parity-shard directory also the `restore-<id>` directories of unfinished Restores. When one directory
    becomes two, the `data-…` files of a series go to the data-shard one and its `parity-…` files to the
    parity-shard one; when two become one, the two directories of a series merge.
 3. Change the paths in `config.yaml` and start the service.
@@ -131,8 +132,8 @@ A file with no saved version, such as one an Archive never finished writing, is 
 of the Restore: the Job log names each one.
 Files without a matching dated version remain in the waitlist. Change the cutoff,
 choose an explicit version, remove the entry, or tick **Skip items with no version matching this policy** (it needs a date)
-before creating; without it, preparation fails and the Job card names the cause. A version with no usable copy remains an error; skipping a date
-mismatch never substitutes newer content or bypasses a copy failure. Selecting a
+before creating; without it, preparation fails and the Job card names the cause. A version with no usable copy that its [Media series](#restore-from-a-media-series)
+cannot replace remains an error; skipping a date mismatch never substitutes newer content or bypasses a copy failure. Selecting a
 date chooses recorded file content, not a historical directory snapshot. Older
 metadata may retain only first/last archive dates, not every intermediate save.
 
@@ -163,6 +164,32 @@ their content although the Job counts them as restored, also after you continue 
 with **Read every file** and **View results only** lists them as changed. Delete them in YATM, which also
 removes their original link, and restore them again. A file that had no result yet and holds other content now
 stays pending with that reason; remove it and load the same Media again.
+
+## Restore from a Media Series
+
+When no copy of a version can be used, because the copies are damaged, missing or unreadable or their
+Media is lost, Restore gets the file from the [Media series](../architecture/media-series.md) of one of
+those copies without being told to. It reads the raw copy that is still in the scratch directory, which
+needs no Media at all, or rebuilds the file from other members. The Job lists the Media it needs like
+any other, and says how many files each one helps to rebuild. With the default 4+2 series, one file
+takes four of the other members and all files of one lost member take six; load them in any order. Each
+load adds its part to intermediate results in the parity-shard scratch directory, which therefore needs as
+much free space as the files being rebuilt; a load that does not fit is refused with the bytes needed and
+free.
+
+A copy or parity shard that turns out bad during a Restore is recorded, and when the operation ends the
+Job looks for other sources and lists the Media they need. A file is checked against its saved content
+in the end. When no combination is left, creating the Restore fails and names the version; in a Job that
+is already running, the file ends as **Not restored** with the reason and the other files go on.
+**Allow damaged copies** is used only after that.
+
+When you mark a Media lost that a prepared Job still lists, the Job replaces it in the same way at the end
+of its next operation. If no other Media is left to load, `yatm-cli restore run without-media JOB_ID` does it.
+A file that nothing else gives ends as **Not restored**, so scan a Media that turned up again first.
+
+Files that need no Media are restored when preparation or a Media operation ends. If they fail there, for
+example because the destination is full, use **Restore without Media** on the Job, or
+`yatm-cli restore run without-media JOB_ID`, once the cause is gone.
 
 ## Scan
 

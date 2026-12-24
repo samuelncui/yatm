@@ -66,6 +66,11 @@ var mediaOperationTransitions = map[[2]MediaOperationState]struct{}{
 	{MediaOperationCopying, MediaOperationWaitingForMedia}:          {},
 	{MediaOperationFinalizingMedia, MediaOperationWaitingForMedia}:  {},
 	{MediaOperationFinalizingMedia, MediaOperationCompleted}:        {},
+	// Files that need no Media are copied after preparation and after a Media operation.
+	{MediaOperationIndexing, MediaOperationCopying}:        {},
+	{MediaOperationFinalizingMedia, MediaOperationCopying}: {},
+	{MediaOperationCopying, MediaOperationCompleted}:       {},
+	{MediaOperationCopying, MediaOperationUnspecified}:     {},
 }
 
 // MediaOperationMachine is the state machine of one Archive or Restore runner. The runner's lock

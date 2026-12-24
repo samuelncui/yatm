@@ -353,6 +353,125 @@ export interface RestoreCopyHealth {
     checkedAtNs: bigint;
 }
 /**
+ * RestoreRebuild is how a Restore Job makes the stored bytes of a copy without reading that copy, stored
+ * in files.rebuild: each piece is the sum over GF(2^8) of its sources times their factors.
+ *
+ * @generated from protobuf message yatm.v1.RestoreRebuild
+ */
+export interface RestoreRebuild {
+    /**
+     * The archive path and the stored size of the copy.
+     *
+     * @generated from protobuf field: string media_path = 1
+     */
+    mediaPath: string;
+    /**
+     * @generated from protobuf field: int64 stored_size = 2
+     */
+    storedSize: bigint;
+    /**
+     * The Media series of the copy's Media.
+     *
+     * @generated from protobuf field: int64 series_id = 3
+     */
+    seriesId: bigint;
+    /**
+     * In the order of the stored bytes.
+     *
+     * @generated from protobuf field: repeated yatm.v1.RestoreRebuildPiece pieces = 4
+     */
+    pieces: RestoreRebuildPiece[];
+    /**
+     * The intermediate result in the parity-shard scratch directory, which holds the sources marked held;
+     * zero without one.
+     *
+     * @generated from protobuf field: uint64 generation = 5
+     */
+    generation: bigint;
+    /**
+     * The pieces gave other content than the selected version.
+     *
+     * @generated from protobuf field: bool failed = 6
+     */
+    failed: boolean;
+}
+/**
+ * RestoreRebuildPiece is the part of a copy that lies in one data shard.
+ *
+ * @generated from protobuf message yatm.v1.RestoreRebuildPiece
+ */
+export interface RestoreRebuildPiece {
+    /**
+     * @generated from protobuf field: int64 group = 1
+     */
+    group: bigint;
+    /**
+     * The data shard, by its member's series number and its place in that member's data area from 1 to k.
+     *
+     * @generated from protobuf field: int64 series_number = 2
+     */
+    seriesNumber: bigint;
+    /**
+     * @generated from protobuf field: uint32 index = 3
+     */
+    index: number;
+    /**
+     * The piece within the shard. Its sources hold the same bytes of theirs.
+     *
+     * @generated from protobuf field: int64 offset = 4
+     */
+    offset: bigint;
+    /**
+     * @generated from protobuf field: int64 length = 5
+     */
+    length: bigint;
+    /**
+     * @generated from protobuf field: repeated yatm.v1.RestoreRebuildSource sources = 6
+     */
+    sources: RestoreRebuildSource[];
+}
+/**
+ * RestoreRebuildSource is one shard of a piece's parity group.
+ *
+ * @generated from protobuf message yatm.v1.RestoreRebuildSource
+ */
+export interface RestoreRebuildSource {
+    /**
+     * The member of a data shard; zero for a parity shard.
+     *
+     * @generated from protobuf field: int64 series_number = 1
+     */
+    seriesNumber: bigint;
+    /**
+     * The data shard's place in its member's data area, or the parity shard's index in its group.
+     *
+     * @generated from protobuf field: uint32 index = 2
+     */
+    index: number;
+    /**
+     * From 1 to 255.
+     *
+     * @generated from protobuf field: uint32 factor = 3
+     */
+    factor: number;
+    /**
+     * The bytes of the piece the shard holds; the rest count as zeros.
+     *
+     * @generated from protobuf field: int64 length = 4
+     */
+    length: bigint;
+    /**
+     * The Media that holds the shard; zero reads it from the series' scratch directory.
+     *
+     * @generated from protobuf field: int64 media_id = 5
+     */
+    mediaId: bigint;
+    /**
+     * @generated from protobuf field: bool held = 6
+     */
+    held: boolean;
+}
+/**
  * @generated from protobuf enum yatm.v1.PreviewPolicy
  */
 export enum PreviewPolicy {
@@ -1259,3 +1378,264 @@ class RestoreCopyHealth$Type extends MessageType<RestoreCopyHealth> {
  * @generated MessageType for protobuf message yatm.v1.RestoreCopyHealth
  */
 export const RestoreCopyHealth = new RestoreCopyHealth$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class RestoreRebuild$Type extends MessageType<RestoreRebuild> {
+    constructor() {
+        super("yatm.v1.RestoreRebuild", [
+            { no: 1, name: "media_path", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 2, name: "stored_size", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 3, name: "series_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 4, name: "pieces", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => RestoreRebuildPiece },
+            { no: 5, name: "generation", kind: "scalar", T: 4 /*ScalarType.UINT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 6, name: "failed", kind: "scalar", T: 8 /*ScalarType.BOOL*/ }
+        ]);
+    }
+    create(value?: PartialMessage<RestoreRebuild>): RestoreRebuild {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.mediaPath = "";
+        message.storedSize = 0n;
+        message.seriesId = 0n;
+        message.pieces = [];
+        message.generation = 0n;
+        message.failed = false;
+        if (value !== undefined)
+            reflectionMergePartial<RestoreRebuild>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: RestoreRebuild): RestoreRebuild {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* string media_path */ 1:
+                    message.mediaPath = reader.string();
+                    break;
+                case /* int64 stored_size */ 2:
+                    message.storedSize = reader.int64().toBigInt();
+                    break;
+                case /* int64 series_id */ 3:
+                    message.seriesId = reader.int64().toBigInt();
+                    break;
+                case /* repeated yatm.v1.RestoreRebuildPiece pieces */ 4:
+                    message.pieces.push(RestoreRebuildPiece.internalBinaryRead(reader, reader.uint32(), options));
+                    break;
+                case /* uint64 generation */ 5:
+                    message.generation = reader.uint64().toBigInt();
+                    break;
+                case /* bool failed */ 6:
+                    message.failed = reader.bool();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: RestoreRebuild, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* string media_path = 1; */
+        if (message.mediaPath !== "")
+            writer.tag(1, WireType.LengthDelimited).string(message.mediaPath);
+        /* int64 stored_size = 2; */
+        if (message.storedSize !== 0n)
+            writer.tag(2, WireType.Varint).int64(message.storedSize);
+        /* int64 series_id = 3; */
+        if (message.seriesId !== 0n)
+            writer.tag(3, WireType.Varint).int64(message.seriesId);
+        /* repeated yatm.v1.RestoreRebuildPiece pieces = 4; */
+        for (let i = 0; i < message.pieces.length; i++)
+            RestoreRebuildPiece.internalBinaryWrite(message.pieces[i], writer.tag(4, WireType.LengthDelimited).fork(), options).join();
+        /* uint64 generation = 5; */
+        if (message.generation !== 0n)
+            writer.tag(5, WireType.Varint).uint64(message.generation);
+        /* bool failed = 6; */
+        if (message.failed !== false)
+            writer.tag(6, WireType.Varint).bool(message.failed);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.RestoreRebuild
+ */
+export const RestoreRebuild = new RestoreRebuild$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class RestoreRebuildPiece$Type extends MessageType<RestoreRebuildPiece> {
+    constructor() {
+        super("yatm.v1.RestoreRebuildPiece", [
+            { no: 1, name: "group", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 2, name: "series_number", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 3, name: "index", kind: "scalar", T: 13 /*ScalarType.UINT32*/ },
+            { no: 4, name: "offset", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 5, name: "length", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 6, name: "sources", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => RestoreRebuildSource }
+        ]);
+    }
+    create(value?: PartialMessage<RestoreRebuildPiece>): RestoreRebuildPiece {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.group = 0n;
+        message.seriesNumber = 0n;
+        message.index = 0;
+        message.offset = 0n;
+        message.length = 0n;
+        message.sources = [];
+        if (value !== undefined)
+            reflectionMergePartial<RestoreRebuildPiece>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: RestoreRebuildPiece): RestoreRebuildPiece {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* int64 group */ 1:
+                    message.group = reader.int64().toBigInt();
+                    break;
+                case /* int64 series_number */ 2:
+                    message.seriesNumber = reader.int64().toBigInt();
+                    break;
+                case /* uint32 index */ 3:
+                    message.index = reader.uint32();
+                    break;
+                case /* int64 offset */ 4:
+                    message.offset = reader.int64().toBigInt();
+                    break;
+                case /* int64 length */ 5:
+                    message.length = reader.int64().toBigInt();
+                    break;
+                case /* repeated yatm.v1.RestoreRebuildSource sources */ 6:
+                    message.sources.push(RestoreRebuildSource.internalBinaryRead(reader, reader.uint32(), options));
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: RestoreRebuildPiece, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* int64 group = 1; */
+        if (message.group !== 0n)
+            writer.tag(1, WireType.Varint).int64(message.group);
+        /* int64 series_number = 2; */
+        if (message.seriesNumber !== 0n)
+            writer.tag(2, WireType.Varint).int64(message.seriesNumber);
+        /* uint32 index = 3; */
+        if (message.index !== 0)
+            writer.tag(3, WireType.Varint).uint32(message.index);
+        /* int64 offset = 4; */
+        if (message.offset !== 0n)
+            writer.tag(4, WireType.Varint).int64(message.offset);
+        /* int64 length = 5; */
+        if (message.length !== 0n)
+            writer.tag(5, WireType.Varint).int64(message.length);
+        /* repeated yatm.v1.RestoreRebuildSource sources = 6; */
+        for (let i = 0; i < message.sources.length; i++)
+            RestoreRebuildSource.internalBinaryWrite(message.sources[i], writer.tag(6, WireType.LengthDelimited).fork(), options).join();
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.RestoreRebuildPiece
+ */
+export const RestoreRebuildPiece = new RestoreRebuildPiece$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class RestoreRebuildSource$Type extends MessageType<RestoreRebuildSource> {
+    constructor() {
+        super("yatm.v1.RestoreRebuildSource", [
+            { no: 1, name: "series_number", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 2, name: "index", kind: "scalar", T: 13 /*ScalarType.UINT32*/ },
+            { no: 3, name: "factor", kind: "scalar", T: 13 /*ScalarType.UINT32*/ },
+            { no: 4, name: "length", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 5, name: "media_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 6, name: "held", kind: "scalar", T: 8 /*ScalarType.BOOL*/ }
+        ]);
+    }
+    create(value?: PartialMessage<RestoreRebuildSource>): RestoreRebuildSource {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.seriesNumber = 0n;
+        message.index = 0;
+        message.factor = 0;
+        message.length = 0n;
+        message.mediaId = 0n;
+        message.held = false;
+        if (value !== undefined)
+            reflectionMergePartial<RestoreRebuildSource>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: RestoreRebuildSource): RestoreRebuildSource {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* int64 series_number */ 1:
+                    message.seriesNumber = reader.int64().toBigInt();
+                    break;
+                case /* uint32 index */ 2:
+                    message.index = reader.uint32();
+                    break;
+                case /* uint32 factor */ 3:
+                    message.factor = reader.uint32();
+                    break;
+                case /* int64 length */ 4:
+                    message.length = reader.int64().toBigInt();
+                    break;
+                case /* int64 media_id */ 5:
+                    message.mediaId = reader.int64().toBigInt();
+                    break;
+                case /* bool held */ 6:
+                    message.held = reader.bool();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: RestoreRebuildSource, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* int64 series_number = 1; */
+        if (message.seriesNumber !== 0n)
+            writer.tag(1, WireType.Varint).int64(message.seriesNumber);
+        /* uint32 index = 2; */
+        if (message.index !== 0)
+            writer.tag(2, WireType.Varint).uint32(message.index);
+        /* uint32 factor = 3; */
+        if (message.factor !== 0)
+            writer.tag(3, WireType.Varint).uint32(message.factor);
+        /* int64 length = 4; */
+        if (message.length !== 0n)
+            writer.tag(4, WireType.Varint).int64(message.length);
+        /* int64 media_id = 5; */
+        if (message.mediaId !== 0n)
+            writer.tag(5, WireType.Varint).int64(message.mediaId);
+        /* bool held = 6; */
+        if (message.held !== false)
+            writer.tag(6, WireType.Varint).bool(message.held);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.RestoreRebuildSource
+ */
+export const RestoreRebuildSource = new RestoreRebuildSource$Type();

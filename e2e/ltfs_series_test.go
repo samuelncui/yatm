@@ -17,8 +17,13 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/apis"
 	devicepkg "github.com/samuelncui/yatm/internal/device"
+	"github.com/samuelncui/yatm/internal/executor"
+	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/resource"
+	settingspkg "github.com/samuelncui/yatm/internal/settings"
 	"github.com/samuelncui/yatm/internal/transfer"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
@@ -195,5 +200,125 @@ func TestLTFSSeriesMember(t *testing.T) {
 		_, err = read.Finalize(ctx, nil)
 		require.NoError(t, err)
 		a.Leases.Release()
+	}
+}
+
+func TestLTFSSeriesGivesBackALostTape(t *testing.T) {
+	// Real Jobs write a 1+1 series to three LTFS Tapes of the official file backend, the last one a closing
+	// Media, and restore the files of the lost first Tape from the parity on the second.
+	if os.Getenv("YATM_E2E_LTFS") != "1" {
+		t.Skip("set YATM_E2E_LTFS=1 to run the LTFS file-backend E2E test")
+	}
+	for _, command := range []string{"mkltfs", "ltfs", "fusermount"} {
+		_, err := exec.LookPath(command)
+		require.NoErrorf(t, err, "%s is required", command)
+	}
+
+	// Build an isolated installation with a drive per cartridge and both scratch directories.
+	root := t.TempDir()
+	executorDB, err := resource.OpenSQLite(filepath.Join(root, "executor.db"))
+	require.NoError(t, err)
+	libraryDB, err := resource.OpenSQLite(filepath.Join(root, "library.db"))
+	require.NoError(t, err)
+	settings := settingspkg.New(libraryDB, settingspkg.PreviewDefinition{})
+	lib := library.NewWithSettings(libraryDB, settings.LibraryReader)
+	require.NoError(t, lib.AutoMigrate())
+	require.NoError(t, settings.AutoMigrate())
+	source, target := filepath.Join(root, "source"), filepath.Join(root, "target")
+	paths := executor.Paths{Work: filepath.Join(root, "work"), Source: source, Target: target,
+		Access:           []executor.AccessRange{{Root: source}, {Root: target}},
+		DataShardScratch: filepath.Join(root, "data"), ParityShardScratch: filepath.Join(root, "parity")}
+	require.NoError(t, lib.PrepareTemporary(paths.Work))
+	var drives []string
+	for _, barcode := range []string{"SER001", "SER002", "SER003"} {
+		drives = append(drives, filepath.Join(root, "tapes", barcode))
+	}
+	exe := executor.New(executorDB, lib, settings, drives, paths, executor.Scripts{Tapes: devicepkg.TapeScripts{
+		Encrypt: testScript(t, "encrypt-noop.sh"), Mkfs: testScript(t, "mkfs-file.sh"), Mount: testLTFSFileMount(t),
+		Umount: testScript(t, "umount-file.sh"), ReadInfo: testScript(t, "read-info-file.sh"),
+	}}, nil)
+	require.NoError(t, exe.AutoMigrate())
+	require.NoError(t, exe.ReconcileStorage(t.Context()))
+	for _, directory := range []string{paths.DataShardScratch, paths.ParityShardScratch, target} {
+		require.NoError(t, os.MkdirAll(directory, 0o755))
+	}
+
+	// Serve the public API.
+	conn := serveCLI(t, apis.New(lib, exe, settings), exe)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	jobs, media := entity.NewJobServiceClient(conn), entity.NewMediaServiceClient(conn)
+	archives, restores, scans := entity.NewArchiveJobServiceClient(conn), entity.NewRestoreJobServiceClient(conn), entity.NewScanJobServiceClient(conn)
+	created, err := media.CreateSeries(ctx, &entity.CreateSeriesRequest{Name: "Tapes", K: 1, M: 1, CapacityBytes: 64 << 20})
+	require.NoError(t, err)
+	series := created.Series.Id
+
+	// Write a Tape from an Archive that is ready for it.
+	write := func(id int64, number int, seriesID *int64) {
+		t.Helper()
+		waitForReadyJob(t, ctx, jobs, id)
+		_, err := archives.WriteMedia(ctx, &entity.WriteArchiveMediaRequest{Id: id, Target: &entity.ArchiveMediaTarget{
+			Kind: entity.MediaKind_MEDIA_KIND_TAPE, Device: drives[number], Identity: filepath.Base(drives[number]), Name: "Series Tape",
+			Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT, Profile: entity.NewTapeProfile(nil, ""), Compression: offCompression(), SeriesId: seriesID}})
+		require.NoError(t, err)
+		waitForCompletedJob(t, ctx, jobs, id)
+	}
+
+	// Two data members, then the closing Media with the parity of the second.
+	var archived []*entity.ArchiveItem
+	for number, name := range []string{"first", "second"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(source, name), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(source, name, "large.bin"), bytes.Repeat([]byte(name), 1<<20), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(source, name, "small.txt"), []byte(name), 0o644))
+		job, err := archives.Create(ctx, &entity.CreateArchiveJobRequest{Spec: &entity.ArchiveJobSpec{Selections: liveSelections(t, ctx, conn, source, name)}})
+		require.NoError(t, err)
+		write(job.Job.Id, number, &series)
+		if number == 0 {
+			items, err := archives.ListFiles(ctx, &entity.ListArchiveJobFilesRequest{Id: job.Job.Id})
+			require.NoError(t, err)
+			require.Len(t, items.Items, 2)
+			archived = items.Items
+		}
+	}
+	closing, err := archives.Create(ctx, &entity.CreateArchiveJobRequest{Spec: &entity.ArchiveJobSpec{CloseSeriesId: &series}})
+	require.NoError(t, err)
+	write(closing.Job.Id, 2, nil)
+	shown, err := media.InspectSeries(ctx, &entity.InspectSeriesRequest{Id: series})
+	require.NoError(t, err)
+	require.NotNil(t, shown.Series.ClosedAtNs)
+	require.Len(t, shown.Members, 3)
+
+	// A Scan of the second Tape reads its header, its parity shard and its files.
+	scan, err := scans.Create(ctx, &entity.CreateScanJobRequest{Spec: &entity.ScanJobSpec{
+		Target: &entity.ReadMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Device: drives[1]}}})
+	require.NoError(t, err)
+	waitForCompletedJob(t, ctx, jobs, scan.Job.Id)
+	result, err := scans.GetProgress(ctx, &entity.GetScanJobProgressRequest{Id: scan.Job.Id})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, result.MatchedCount)
+	require.Equal(t, entity.ScanFinding_SCAN_FINDING_MATCH, result.Series.MediaHeader)
+	require.EqualValues(t, 1, result.Series.HealthyParityShardCount)
+
+	// Without the first Tape, its files come back from the second.
+	_, err = media.Delete(ctx, &entity.DeleteMediaRequest{Ids: []int64{shown.Members[0].Media.Id}})
+	require.NoError(t, err)
+	var files []int64
+	for _, item := range archived {
+		files = append(files, item.File.Expected.FileId)
+	}
+	restored, err := restores.Create(ctx, &entity.CreateRestoreJobRequest{Spec: &entity.RestoreJobSpec{
+		Destination: restoreDestination(t, ctx, conn, target), Selections: librarySelections(files...)}})
+	require.NoError(t, err)
+	waitForReadyJob(t, ctx, jobs, restored.Job.Id)
+	_, err = restores.RestoreMedia(ctx, &entity.RestoreMediaRequest{Id: restored.Job.Id,
+		Target: &entity.ReadMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Device: drives[1]}})
+	require.NoError(t, err)
+	waitForCompletedJob(t, ctx, jobs, restored.Job.Id)
+	for _, item := range archived {
+		want, err := sha256File(filepath.Join(source, "first", filepath.Base(item.File.TargetPath)))
+		require.NoError(t, err)
+		got, err := sha256File(filepath.Join(target, item.File.TargetPath))
+		require.NoError(t, err)
+		require.Equal(t, want, got, item.File.TargetPath)
 	}
 }

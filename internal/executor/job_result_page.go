@@ -91,7 +91,7 @@ func JobResultCursorID(cursor string) (int64, bool, error) {
 	return value, true, nil
 }
 
-// JobResultCursorPair parses a composite "first:second" order key.
+// JobResultCursorPair parses a composite "first:second" order key, whose first part may be zero.
 func JobResultCursorPair(cursor string) (int64, int64, bool, error) {
 	if cursor == "" {
 		return 0, 0, false, nil
@@ -101,7 +101,7 @@ func JobResultCursorPair(cursor string) (int64, int64, bool, error) {
 		return 0, 0, false, fmt.Errorf("%w: Job result cursor %q is not a composite row key", ErrInvalidRequest, cursor)
 	}
 	firstValue, err := strconv.ParseInt(first, 10, 64)
-	if err != nil || firstValue <= 0 {
+	if err != nil || firstValue < 0 {
 		return 0, 0, false, fmt.Errorf("%w: Job result cursor %q is not a valid row key", ErrInvalidRequest, cursor)
 	}
 	secondValue, err := strconv.ParseInt(second, 10, 64)

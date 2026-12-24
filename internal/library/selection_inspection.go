@@ -95,8 +95,17 @@ func (l *Library) InspectSelection(ctx context.Context, request *entity.Selectio
 			missing := slices.DeleteFunc(page, func(signature []byte) bool { return found[string(signature)] })
 			reply.MissingCopyCount += int64(len(missing))
 
+			// Restore falls back to the Media series of any copy on a member.
+			members, err := view.contentHasCopy(ctx, missing, func(db *gorm.DB) *gorm.DB {
+				return db.Joins("JOIN media ON media.id = positions.media_id").Where("media.series_id IS NOT NULL")
+			})
+			for _, signature := range missing {
+				if members[string(signature)] {
+					reply.SeriesCopyCount++
+				}
+			}
 			page = page[:0]
-			return nil
+			return err
 		}
 		addVersion := func(version *FileVersion, name string) error {
 			// Keep missing copies separate from an absent version or date-policy match.

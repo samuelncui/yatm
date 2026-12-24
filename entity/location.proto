@@ -146,6 +146,9 @@ message SelectionInspectionResult {
   repeated RestoreVersionResolution resolved_versions = 12;
   // Present when a target Media count was given.
   optional int64 skipped_target_reached_count = 13;
+  // Of missing_copy_count, the versions with a copy on a Media series member, which Restore tries to
+  // read from the scratch directory or rebuild.
+  int64 series_copy_count = 14;
 }
 
 enum RestoreVersionMatch {
