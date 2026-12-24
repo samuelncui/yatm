@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/resource"
 	"gorm.io/gorm"
 )
 
@@ -51,8 +52,15 @@ type FileTag struct {
 }
 
 func (l *Library) MkdirAll(ctx context.Context, parentID int64, name string, perm fs.FileMode) (*File, error) {
-	// Each component is an independent row; a failure leaves valid, possibly empty, directories that a repeat reuses.
-	return l.mkdirAll(ctx, l.db.WithContext(ctx), parentID, name, perm)
+	var directory *File
+	err := resource.WriteTransaction(l.db.WithContext(ctx), func(tx *gorm.DB) (err error) {
+		directory, err = l.mkdirAll(ctx, tx, parentID, name, perm)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return directory, nil
 }
 
 func (l *Library) mkdirAll(ctx context.Context, tx *gorm.DB, parentID int64, name string, perm fs.FileMode) (*File, error) {

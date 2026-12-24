@@ -714,7 +714,8 @@ func TestPermanentPurgeContinuesAfterAnInterruptedBatch(t *testing.T) {
 
 func TestMkdirReusesADirectoryCommittedAfterItsRead(t *testing.T) {
 	// A directory another writer commits between mkdir's read and its insert is reused; the unique
-	// index rejection is that path's normal outcome and writes nothing to the database logger.
+	// index rejection is that path's normal outcome and writes nothing to the database logger. SQLite has no
+	// second writer during a transaction, so there the directory comes from the same one.
 	ctx := context.Background()
 	db, lib := newTestLibrary(t)
 	var logged bytes.Buffer
@@ -726,7 +727,11 @@ func TestMkdirReusesADirectoryCommittedAfterItsRead(t *testing.T) {
 			return
 		}
 		other := &fileRow{ParentID: Root.ID, Name: "shared", Kind: entity.FileKind_FILE_KIND_DIRECTORY}
-		require.NoError(t, db.Session(&gorm.Session{NewDB: true}).Create(other).Error)
+		writer := db
+		if tx.Dialector.Name() == "sqlite" {
+			writer = tx
+		}
+		require.NoError(t, writer.Session(&gorm.Session{NewDB: true}).Create(other).Error)
 		committed = other.ID
 	}))
 	defer func() { require.NoError(t, db.Callback().Query().Remove(callback)) }()

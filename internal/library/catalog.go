@@ -217,9 +217,8 @@ const archiveImportBatchSize = 50 * positionBatchSize
 
 // archiveAdmission creates the new Files of one admission in the order the copies are admitted,
 // committing each batch of copies on its own. Consecutive copies mostly share their parents, so it
-// keeps the directories the previous new File resolved: a resolved name never changes during the
-// admission, because the names before it stay taken by non-directories and the directory it names
-// stays a directory.
+// keeps the directories the previous new File resolved, within one batch: until its transaction ends, nothing
+// removes or renames them.
 type archiveAdmission struct {
 	db      *gorm.DB
 	result  *ArchiveImportResult
@@ -275,17 +274,15 @@ func (a *archiveAdmission) add(media *Media, copy *Position) error {
 	return a.commit()
 }
 
-// commit admits the queued copies in one transaction. A repeated attempt drops the directories it
-// kept and resolves them again in the committed Library.
+// commit admits the queued copies in one transaction, which resolves the directories above them itself: since
+// the batch before, or in a repeated attempt, they can have been merged into others.
 func (a *archiveAdmission) commit() error {
 	if len(a.pending) == 0 {
 		return nil
 	}
 	var batch *archiveImportBatch
 	if err := resource.WriteTransaction(a.db, func(tx *gorm.DB) error {
-		if batch != nil {
-			a.parents = nil
-		}
+		a.parents = nil
 		batch = &archiveImportBatch{tx: tx, unsaved: make(map[int64][]*archiveImportFile), names: make(map[int64]map[string]*fileRow)}
 		return a.admit(batch)
 	}); err != nil {
@@ -607,10 +604,15 @@ func (l *Library) CreateArchiveFile(ctx context.Context, targetPath string) (*Fi
 	}
 	// Independent Jobs allocate names concurrently; the naming attaches to a File without an original
 	// at the path, joins a directory, or numbers past any other entry another Job or admission left.
-	target := path.Join("Unforged", "Archive", targetPath)
-	files, err := newFileImport(l.db.WithContext(ctx)).files([]string{target})
+	var file *File
+	err := resource.WriteTransaction(l.db.WithContext(ctx), func(tx *gorm.DB) error {
+		target := path.Join("Unforged", "Archive", targetPath)
+		files, err := newFileImport(tx).files([]string{target})
+		file = files[target]
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	return files[target], nil
+	return file, nil
 }

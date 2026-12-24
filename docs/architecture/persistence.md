@@ -56,7 +56,8 @@ No foreign key ties a row to the File or the saved version it refers to, so a tr
 of these runs beside no other write transaction, as every transaction does on SQLite: on PostgreSQL an
 advisory lock, which the other ones share, is taken before anything else. An import, Trim, a merge, a permanent
 removal and the removal of a saved version therefore wait until a running publication batch has committed,
-and later writers wait for them. Two publications still run together and do not see each other's uncommitted
+and later writers wait for them. For the same reason, on either database, a transaction that writes a File
+below a directory reads that directory itself, and one that deletes a directory looks for Files below it. Two publications still run together and do not see each other's uncommitted
 rows: when a Scan records an original while an Archive commits a copy of the same content, neither may
 record the saved version of that original, and the next Scan of it does.
 

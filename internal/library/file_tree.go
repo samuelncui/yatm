@@ -251,32 +251,31 @@ func (s *fileTree) ApplyPrimitive(ctx context.Context, p treeops.Primitive) (tre
 	if err != nil {
 		return treeops.Receipt{}, fmt.Errorf("target parent is missing: %q", p.Target.Path)
 	}
-	db := s.lib.db.WithContext(ctx)
-	if err := validateFileParent(db, parentID, source.FileID); err != nil {
-		return treeops.Receipt{}, err
-	}
 
-	// Each is one row written by one statement; unique parent/name constraints provide the
-	// no-replace check at the actual write boundary.
+	// The directory is checked and the row written below it in one transaction, so no merge or removal takes
+	// the directory away in between. The unique parent/name index refuses a name that is taken.
 	var file File
-	switch p.Kind {
-	case treeops.Mkdir:
-		file = File{ParentID: parentID, Name: p.Target.Name, Kind: entity.FileKind_FILE_KIND_DIRECTORY}
-		if err := createFileRow(db, &file); err != nil {
-			return treeops.Receipt{}, err
+	if err := resource.WriteTransaction(s.lib.db.WithContext(ctx), func(tx *gorm.DB) error {
+		if err := validateFileParent(tx, parentID, source.FileID); err != nil {
+			return err
 		}
-	case treeops.Move:
-		var row fileRow
-		if err := db.First(&row, source.FileID).Error; err != nil {
-			return treeops.Receipt{}, err
+		switch p.Kind {
+		case treeops.Mkdir:
+			file = File{ParentID: parentID, Name: p.Target.Name, Kind: entity.FileKind_FILE_KIND_DIRECTORY}
+			return createFileRow(tx, &file)
+		case treeops.Move:
+			var row fileRow
+			if err := tx.First(&row, source.FileID).Error; err != nil {
+				return err
+			}
+			file = *row.file()
+			file.ParentID, file.Name = parentID, p.Target.Name
+			return saveFileRow(tx, &file)
+		default:
+			return fmt.Errorf("unsupported logical primitive")
 		}
-		file = *row.file()
-		file.ParentID, file.Name = parentID, p.Target.Name
-		if err := saveFileRow(db, &file); err != nil {
-			return treeops.Receipt{}, err
-		}
-	default:
-		return treeops.Receipt{}, fmt.Errorf("unsupported logical primitive")
+	}); err != nil {
+		return treeops.Receipt{}, err
 	}
 	return treeops.Receipt{Node: logicalNode(&file, p.Target.Path), Changed: true}, nil
 }
@@ -390,15 +389,29 @@ func (s *fileTree) merge(ctx context.Context, source, target treeops.Node) (tree
 
 // Purge permanently removes entries inside Trash with their saved versions and save observations,
 // tags, Notes and original associations. One transaction commits the batch, so each entry goes with
-// its dependent rows; the engine passes descendants before their directories, so a committed batch
-// never leaves a File without its parent. Media inventory, Preview and the original files on disk
-// are not touched.
+// its dependent rows; the engine passes descendants before their directories, and a batch with a directory
+// that got another File since it was listed is refused, so no File is left without its parent. Media
+// inventory, Preview and the original files on disk are not touched.
 func (s *fileTree) Purge(ctx context.Context, nodes []treeops.Node) error {
 	ids := make([]int64, 0, len(nodes))
 	for _, node := range nodes {
 		ids = append(ids, node.FileID)
 	}
-	return resource.ExclusiveTransaction(s.lib.db.WithContext(ctx), func(tx *gorm.DB) error { return deleteFileRows(ctx, tx, ids) })
+	return resource.ExclusiveTransaction(s.lib.db.WithContext(ctx), func(tx *gorm.DB) error {
+		if err := deleteFileRows(ctx, tx, ids); err != nil {
+			return err
+		}
+		for batch := range slices.Chunk(ids, batchSize) {
+			var added []string
+			if err := tx.Model(ModelFile).Where("parent_id IN ?", batch).Limit(1).Pluck("name", &added).Error; err != nil {
+				return err
+			}
+			if len(added) != 0 {
+				return fmt.Errorf("directory is not empty, %q was added meanwhile", added[0])
+			}
+		}
+		return nil
+	})
 }
 
 // CountPermanentRemoval counts what a permanent Remove of the given entries deletes, with one
