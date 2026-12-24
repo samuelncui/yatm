@@ -8,11 +8,10 @@ import (
 
 	querystring "github.com/bytedance/go-querystring-parser"
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/resource"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
-
-const likeEscape = '!'
 
 // Live rows expose observed facts rather than falling back to catalog history.
 func queryFactColumn(db *gorm.DB, name string) clause.Column {
@@ -260,17 +259,11 @@ func fileSizeRangeExpression(db *gorm.DB, value *querystring.NumberRangeConditio
 }
 
 func containsExpression(column, value string) clause.Expression {
-	return clause.Expr{
-		SQL:  fmt.Sprintf("LOWER(%s) LIKE ? ESCAPE '%c'", column, likeEscape),
-		Vars: []any{"%" + escapeLike(strings.ToLower(value), false) + "%"},
-	}
+	return resource.Like{Column: column, Pattern: "%" + escapeLike(value, false) + "%"}
 }
 
 func wildcardExpression(column, value string) clause.Expression {
-	return clause.Expr{
-		SQL:  fmt.Sprintf("LOWER(%s) LIKE ? ESCAPE '%c'", column, likeEscape),
-		Vars: []any{escapeLike(strings.ToLower(value), true)},
-	}
+	return resource.Like{Column: column, Pattern: escapeLike(value, true)}
 }
 
 func exactTagExpression(value string) clause.Expression {
@@ -278,10 +271,7 @@ func exactTagExpression(value string) clause.Expression {
 }
 
 func wildcardTagExpression(value string) clause.Expression {
-	return clause.Expr{
-		SQL:  fmt.Sprintf("file_tags.tag LIKE ? ESCAPE '%c'", likeEscape),
-		Vars: []any{escapeLike(strings.ToLower(strings.TrimSpace(value)), true)},
-	}
+	return resource.Like{Column: "file_tags.tag", Pattern: escapeLike(strings.ToLower(strings.TrimSpace(value)), true)}
 }
 
 func fileTagExpression(db *gorm.DB, condition clause.Expression) clause.Expression {
@@ -343,11 +333,11 @@ func escapeLike(value string, wildcard bool) string {
 	escaped.Grow(len(value))
 	for _, current := range value {
 		switch current {
-		case likeEscape:
-			escaped.WriteRune(likeEscape)
-			escaped.WriteRune(likeEscape)
+		case resource.LikeEscape:
+			escaped.WriteRune(resource.LikeEscape)
+			escaped.WriteRune(resource.LikeEscape)
 		case '%', '_':
-			escaped.WriteRune(likeEscape)
+			escaped.WriteRune(resource.LikeEscape)
 			escaped.WriteRune(current)
 		case '*':
 			if wildcard {

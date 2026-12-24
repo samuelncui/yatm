@@ -73,6 +73,24 @@ func TestSearchFilesSupportsFieldsBooleanTagsAndPaths(t *testing.T) {
 	}
 }
 
+func TestSearchFilesIgnoresTheCaseOfASCIILettersAlone(t *testing.T) {
+	// Text matches as it was typed, whatever letters it has; ASCII letters match in either case.
+	ctx := context.Background()
+	db, lib := newTestLibrary(t)
+	createFileRows(t, db, &File{ID: 1, Name: "Été Дача.JPG", Mode: 0o644}, &File{ID: 2, Name: "note.txt", Mode: 0o644, Note: "Über Дача"})
+	for query, want := range map[string][]int64{
+		"Дача": {1, 2}, "Été": {1}, "Über": {2}, "jpg": {1}, "TXT": {2}, "name:*ДАЧА*": {}, "name:*дача*": {}, "name:?t?*.jpg": {1},
+	} {
+		page, err := lib.ListFileRows(ctx, 0, entity.FileScope_FILE_SCOPE_ALL, true, query, "", 100)
+		require.NoError(t, err)
+		ids := make([]int64, 0, len(page.Files))
+		for _, file := range page.Files {
+			ids = append(ids, file.ID)
+		}
+		require.ElementsMatch(t, want, ids, query)
+	}
+}
+
 func TestSearchFilesRejectsUnsupportedQueries(t *testing.T) {
 	_, lib := newTestLibrary(t)
 	for _, query := range []string{"path:docs", "type:image", "size:-1", "name:/report.*/"} {
