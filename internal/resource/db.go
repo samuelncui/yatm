@@ -71,7 +71,8 @@ func NewDBConn(dialect, dsn string) (*gorm.DB, error) {
 	return db, nil
 }
 
-func init() { logger.Default = catalogLogger(os.Stdout) }
+// Standard output belongs to the programs: an export writes a backup there.
+func init() { logger.Default = catalogLogger(os.Stderr) }
 
 // catalogLogger is GORM's default logger except that it does not log a missing row: the caller reads
 // it as an answer, which GORM would otherwise log as an error with the whole statement. Every

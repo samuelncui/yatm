@@ -23,11 +23,15 @@ import (
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
+	"gorm.io/gorm/logger"
 )
 
 func TestExportLibraryProcess(t *testing.T) {
 	if os.Getenv("YATM_EXPORT_TEST_PROCESS") != "1" {
 		return
+	}
+	if message := os.Getenv("YATM_EXPORT_TEST_DATABASE_LOG"); message != "" {
+		logger.Default.Warn(context.Background(), message)
 	}
 	if fifo := os.Getenv("YATM_EXPORT_TEST_SIGNAL_FIFO"); fifo != "" {
 		// Report only signal readiness; the real named-output path then blocks waiting for a FIFO reader.
@@ -267,6 +271,24 @@ func TestExportLibraryStdoutRemainsStreaming(t *testing.T) {
 	pending, err := filepath.Glob(filepath.Join(root, ".yatm-export-*"))
 	require.NoError(t, err)
 	require.Empty(t, pending)
+}
+
+func TestExportLibraryKeepsLogsOutOfItsBackup(t *testing.T) {
+	// The database logs a statement that took long while the backup goes to stdout.
+	root := t.TempDir()
+	configuration := filepath.Join(root, "config.yaml")
+	require.NoError(t, os.WriteFile(configuration, []byte(fmt.Sprintf(
+		"database:\n  dialect: sqlite\n  dsn: %q\npaths:\n  work: %q\n", filepath.Join(root, "library.db"), root,
+	)), 0600))
+	command := exportCommand(t, "-config", configuration)
+	command.Dir, command.Env = root, append(command.Env, "YATM_EXPORT_TEST_DATABASE_LOG=a slow statement")
+	var output, logs bytes.Buffer
+	command.Stdout, command.Stderr = &output, &logs
+	require.NoError(t, command.Run())
+	require.Contains(t, logs.String(), "a slow statement")
+	for line := range bytes.Lines(output.Bytes()) {
+		require.True(t, json.Valid(line), string(line))
+	}
 }
 
 func TestExportLibraryFailurePreservesPreviousBackup(t *testing.T) {
