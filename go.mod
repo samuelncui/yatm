@@ -15,10 +15,10 @@ require (
 	github.com/hashicorp/go-multierror v1.1.1
 	github.com/improbable-eng/grpc-web v0.15.0
 	github.com/jessevdk/go-flags v1.5.0
-	github.com/klauspost/compress v1.17.0
+	github.com/klauspost/compress v1.21.0
 	github.com/lestrrat-go/file-rotatelogs v2.4.0+incompatible
 	github.com/modern-go/reflect2 v1.0.2
-	github.com/pierrec/lz4/v4 v4.1.34
+	github.com/pierrec/lz4/v4 v4.2.0
 	github.com/pmezard/go-difflib v1.0.0
 	github.com/rifflock/lfshook v0.0.0-20180920164130-b9218ef580f5
 	github.com/samuelncui/acp v0.3.0
