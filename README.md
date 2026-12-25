@@ -33,9 +33,9 @@ The default installer selects the stable release. Install the Alpha with its exa
 
 ```shell
 curl --fail --location --output install-release.sh \
-  https://raw.githubusercontent.com/samuelncui/yatm/v1.0.0-alpha.7/install-release.sh
-sudo bash install-release.sh --version v1.0.0-alpha.7 --check
-sudo bash install-release.sh --version v1.0.0-alpha.7
+  https://raw.githubusercontent.com/samuelncui/yatm/v1.0.0-alpha.7.1/install-release.sh
+sudo bash install-release.sh --version v1.0.0-alpha.7.1 --check
+sudo bash install-release.sh --version v1.0.0-alpha.7.1
 ```
 
 Run with permission to manage the installation and systemd service. The [installation guide](docs/operations/install.md) walks through a new installation step by step. A `v0.1.x` installation follows the [v0.1.x upgrade guide](docs/operations/migration.md), which the installer displays from the verified release package before it asks for approval to stop the service. An installation of an earlier Alpha cannot be upgraded; the [v1 upgrade guide](docs/operations/upgrade.md) applies from the first Beta.
