@@ -43,14 +43,19 @@ source review and physical acceptance retain their own explicit decisions.
    order. An incompatible contract change lands with all of its callers. Documentation lands with
    its concern, or in one final documentation commit when new documents and the index link to
    each other.
-   Every commit must build and pass its Go and frontend tests on its own, and the stack's final
-   tree must equal the reviewed source. Do not publish the backup branch or rewrite already
-   public history. Review every commit and message again; restructuring does not sanitize
+   Every commit must build on its own. The stack's final tree must equal the reviewed source and
+   pass every check; the commits below it need no test run of their own. Do not publish the backup
+   branch or rewrite already public history. Review every commit and message again; restructuring does not sanitize
    content. Finish required dependency releases and update their pins before freezing YATM.
 3. **Complete review and fixes with affected checks.** Review the stack and finish focused
    fixes/verification until no unresolved, unaccepted finding remains. Fold each fix into the
-   stack commit that owns the change and recheck the affected commits. Use
+   stack commit that owns the change and check that the commits from there on still build. Use
    [Evidence Reuse](#evidence-reuse); do not run a full preflight per fix.
+   On the final stack tip, run the tests of the changed code and the checks that the candidate
+   workflow does not run: `make test-decoders`, `make test-million` and the
+   [LTFS file-backend E2E](../development/e2e-test.md#ltfs-file-backend). When the packaged files changed, also run
+   one local `make release`, so that a packaging error shows before the push. Leave the full run to
+   the candidate workflow.
    Complete the [performance acceptance](../development/performance.md#performance-acceptance) before source-push approval,
    retaining unaffected measurements and checking only changed operations again.
    Start affected hardware verification from a reviewed local build as soon as its source and
