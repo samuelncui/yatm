@@ -843,7 +843,11 @@ func TestSeriesNeedsItsScratchDirectories(t *testing.T) {
 	ctx := context.Background()
 	f := newSeriesFixture(t, 1, 1, 1000, true)
 	dataRoot := filepath.Dir(f.data)
-	configure := func(data, parity string) { f.exe.paths.DataShardScratch, f.exe.paths.ParityShardScratch = data, parity }
+	// A computation that still runs reads the directories.
+	configure := func(data, parity string) {
+		f.idle()
+		f.exe.paths.DataShardScratch, f.exe.paths.ParityShardScratch = data, parity
+	}
 
 	// Neither a member write nor closing starts without both directories.
 	hold := f.hold()
