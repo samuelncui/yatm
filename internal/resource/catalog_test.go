@@ -212,6 +212,27 @@ func TestCatalogWriteContentionReturnsWithoutChangingTheOwner(t *testing.T) {
 	require.Equal(t, 2, value)
 }
 
+func TestOpenExistingCatalogNeverCreatesOne(t *testing.T) {
+	// A plain name and a URI reach the same file, as they do for the service.
+	path := filepath.Join(t.TempDir(), "catalog.db")
+	for _, dsn := range []string{path, "file:" + path, "file://" + path + "?mode=rwc"} {
+		_, err := OpenExistingCatalog("sqlite", dsn)
+		require.ErrorContains(t, err, "open sqlite database failed")
+		require.NoFileExists(t, path)
+	}
+	catalog, err := OpenCatalog("sqlite", path, admitTestCatalog)
+	require.NoError(t, err)
+	require.NoError(t, catalog.Write.Exec("CREATE TABLE example (value INTEGER)").Error)
+	require.NoError(t, catalog.Close())
+
+	for _, dsn := range []string{path, "file:" + path, "file://" + path + "?mode=rwc"} {
+		db, err := OpenExistingCatalog("sqlite", dsn)
+		require.NoError(t, err)
+		require.NoError(t, db.Exec("INSERT INTO example VALUES (1)").Error)
+		require.NoError(t, CloseDB(db))
+	}
+}
+
 func TestSQLiteIncludesWALResetFix(t *testing.T) {
 	// Both build-tag-selected drivers must embed an engine with the upstream fix.
 	db, err := OpenSQLite(":memory:")

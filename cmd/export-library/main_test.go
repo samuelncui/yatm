@@ -252,13 +252,57 @@ func TestExportLibraryRejectsInvalidTypesBeforeOpeningResources(t *testing.T) {
 	}
 }
 
+func TestExportLibraryRequiresAnExistingCatalog(t *testing.T) {
+	for _, name := range []string{"missing file", "empty file"} {
+		t.Run(name, func(t *testing.T) {
+			// The relative DSN of the installation names nothing useful in another working directory.
+			root := t.TempDir()
+			configuration := filepath.Join(t.TempDir(), "config.yaml")
+			require.NoError(t, os.WriteFile(configuration, []byte("database:\n  dialect: sqlite\n  dsn: ./library.db\n"), 0600))
+			want := "a relative SQLite path starts at the working directory"
+			if name == "empty file" {
+				require.NoError(t, os.WriteFile(filepath.Join(root, "library.db"), nil, 0600))
+				want = "holds no Catalog"
+			}
+			before, err := os.ReadDir(root)
+			require.NoError(t, err)
+			command := exportCommand(t, "-config", configuration, "-output", "export.jsonl")
+			command.Dir = root
+			result, err := command.CombinedOutput()
+			require.Error(t, err)
+			require.Contains(t, string(result), want)
+
+			// Neither a Catalog nor a backup of nothing may appear.
+			after, err := os.ReadDir(root)
+			require.NoError(t, err)
+			require.Len(t, after, len(before))
+			for _, entry := range after {
+				info, err := entry.Info()
+				require.NoError(t, err)
+				require.Zero(t, info.Size(), entry.Name())
+			}
+		})
+	}
+}
+
+// exportCatalog creates a Catalog and the configuration that names it in root, and returns the configuration.
+func exportCatalog(t *testing.T, root string) string {
+	t.Helper()
+	database, configuration := filepath.Join(root, "library.db"), filepath.Join(root, "config.yaml")
+	db, err := resource.OpenSQLite(database)
+	require.NoError(t, err)
+	require.NoError(t, library.New(db).AutoMigrate())
+	require.NoError(t, resource.CloseDB(db))
+	require.NoError(t, os.WriteFile(configuration, []byte(fmt.Sprintf(
+		"database:\n  dialect: sqlite\n  dsn: %q\npaths:\n  work: %q\n", database, root,
+	)), 0600))
+	return configuration
+}
+
 func TestExportLibraryStdoutRemainsStreaming(t *testing.T) {
 	// The default output flag writes JSONL to stdout without allocating a named-file staging object.
 	root := t.TempDir()
-	configuration := filepath.Join(root, "config.yaml")
-	require.NoError(t, os.WriteFile(configuration, []byte(fmt.Sprintf(
-		"database:\n  dialect: sqlite\n  dsn: %q\npaths:\n  work: %q\n", filepath.Join(root, "library.db"), root,
-	)), 0600))
+	configuration := exportCatalog(t, root)
 	command := exportCommand(t, "-config", configuration)
 	command.Dir = root
 	data, err := command.Output()
@@ -276,10 +320,7 @@ func TestExportLibraryStdoutRemainsStreaming(t *testing.T) {
 func TestExportLibraryKeepsLogsOutOfItsBackup(t *testing.T) {
 	// The database logs a statement that took long while the backup goes to stdout.
 	root := t.TempDir()
-	configuration := filepath.Join(root, "config.yaml")
-	require.NoError(t, os.WriteFile(configuration, []byte(fmt.Sprintf(
-		"database:\n  dialect: sqlite\n  dsn: %q\npaths:\n  work: %q\n", filepath.Join(root, "library.db"), root,
-	)), 0600))
+	configuration := exportCatalog(t, root)
 	command := exportCommand(t, "-config", configuration)
 	command.Dir, command.Env = root, append(command.Env, "YATM_EXPORT_TEST_DATABASE_LOG=a slow statement")
 	var output, logs bytes.Buffer
@@ -297,10 +338,7 @@ func TestExportLibraryFailurePreservesPreviousBackup(t *testing.T) {
 			// Retain a known backup before taking either the CLI validation or canceled-operation path.
 			root := t.TempDir()
 			t.Chdir(root)
-			configuration, output := filepath.Join(root, "config.yaml"), filepath.Join(root, "export.jsonl")
-			require.NoError(t, os.WriteFile(configuration, []byte(fmt.Sprintf(
-				"database:\n  dialect: sqlite\n  dsn: %q\npaths:\n  work: %q\n", filepath.Join(root, "library.db"), root,
-			)), 0600))
+			configuration, output := exportCatalog(t, root), filepath.Join(root, "export.jsonl")
 			require.NoError(t, os.WriteFile(output, []byte("previous backup"), 0640))
 			if name == "dependent selection" {
 				result, err := exportCommand(t, "-config", configuration, "-types", "position", "-output", output).CombinedOutput()
@@ -597,12 +635,10 @@ func TestExportLibraryReleasesResources(t *testing.T) {
 			t.Cleanup(func() { logrus.StandardLogger().ReplaceHooks(hooks) })
 			gc := debug.SetGCPercent(-1)
 			t.Cleanup(func() { debug.SetGCPercent(gc) })
-			database := filepath.Join(root, "library.db")
-			configuration := filepath.Join(root, "config.yaml")
-			require.NoError(t, os.WriteFile(configuration, []byte(fmt.Sprintf(
-				"database:\n  dialect: sqlite\n  dsn: %q\npaths:\n  work: %q\n", database, root,
-			)), 0600))
+			configuration := exportCatalog(t, root)
 			if name == "invalid catalog" {
+				database := filepath.Join(root, "library.db")
+				require.NoError(t, os.Remove(database))
 				db, err := resource.OpenSQLite(database)
 				require.NoError(t, err)
 				sqlDB, err := db.DB()

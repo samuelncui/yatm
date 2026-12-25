@@ -86,20 +86,29 @@ func streamLibrary(ctx context.Context, configPath string, output io.Writer, typ
 		return err
 	}
 	logrus.Info("configuration loaded")
-	db, err := resource.NewDBConn(conf.Database.Dialect, conf.Database.DSN)
+	db, err := resource.OpenExistingCatalog(conf.Database.Dialect, conf.Database.DSN)
 	if err != nil {
-		return err
+		return fmt.Errorf("open the Catalog of database.dsn failed, a relative SQLite path starts at the working directory, %w", err)
 	}
 	defer func() {
 		if err := resource.CloseDB(db); err != nil {
 			returnErr = errors.Join(returnErr, fmt.Errorf("close export database failed, %w", err))
 		}
 	}()
-	if err := dataformat.CheckAdmission(db, conf.Paths.Work); err != nil {
+
+	// Export only an existing Catalog of a supported format: an empty one would give a backup of nothing.
+	empty, err := dataformat.CheckCatalog(db)
+	if err != nil {
+		return err
+	}
+	if empty {
+		return errors.New("the database of database.dsn holds no Catalog")
+	}
+	if err := dataformat.CheckBundles(db, conf.Paths.Work); err != nil {
 		return err
 	}
 
-	// Initialize only the validated release format before streaming the export.
+	// Bring the validated release format up to date before streaming the export.
 	settings := settingspkg.New(db, settingspkg.PreviewDefinition{})
 	lib := library.NewWithSettings(db, settings.LibraryReader)
 	if err := lib.AutoMigrate(); err != nil {

@@ -110,7 +110,9 @@ interrupted download appear complete; import still rejects the missing end recor
 contain a partial stream on failure, so its exit status must be checked.
 
 The separate [standalone export tool](../../cmd/export-library/main.go) opens the configured local
-Catalog and delegates to the same Library snapshot writer. Its default selection is
+Catalog and delegates to the same Library snapshot writer. It fails when the configured database
+does not exist or holds no Catalog: a relative SQLite path in `database.dsn` starts at the working
+directory, so run it in the installation directory. Its default selection is
 `file,media,position`; related version groups follow Library selection rules. This selected export
 omits Location/original groups and Settings, so it is not a complete installation backup.
 Unknown or empty comma-separated type names fail before opening configuration, Catalog or output.

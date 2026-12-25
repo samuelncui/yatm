@@ -66,13 +66,11 @@ func OpenCatalog(dialect, dsn string, validate func(*gorm.DB) error) (_ *Catalog
 	}
 
 	// Separate read-only connections permit reads during the sole writer's transaction.
-	base, query, _ := strings.Cut(dsn, "?")
-	options, err := url.ParseQuery(query)
+	readDSN, err := withSQLiteMode(dsn, "ro")
 	if err != nil {
-		return nil, fmt.Errorf("parse Catalog connection options failed, %w", err)
+		return nil, err
 	}
-	options.Set("mode", "ro")
-	read, err := NewDBConn("sqlite", base+"?"+options.Encode())
+	read, err := NewDBConn("sqlite", readDSN)
 	if err != nil {
 		return nil, fmt.Errorf("open Catalog readers failed, %w", err)
 	}
@@ -84,6 +82,21 @@ func OpenCatalog(dialect, dsn string, validate func(*gorm.DB) error) (_ *Catalog
 	connections.SetMaxOpenConns(catalogReaders)
 	connections.SetMaxIdleConns(catalogReaders)
 	return catalog, nil
+}
+
+// OpenExistingCatalog opens one connection to the configured Catalog for a tool that only uses a Catalog the
+// service has created. SQLite refuses a missing file here instead of creating it.
+func OpenExistingCatalog(dialect, dsn string) (*gorm.DB, error) {
+	if dialect == "sqlite" {
+		uri, err := catalogSQLiteDSN(dsn)
+		if err != nil {
+			return nil, err
+		}
+		if dsn, err = withSQLiteMode(uri, "rw"); err != nil {
+			return nil, err
+		}
+	}
+	return NewDBConn(dialect, dsn)
 }
 
 // Close releases readers before the writer so SQLite owns final checkpoint cleanup.
@@ -105,6 +118,17 @@ func CloseDB(db *gorm.DB) error {
 		return err
 	}
 	return connections.Close()
+}
+
+// withSQLiteMode sets the access mode of a SQLite URI.
+func withSQLiteMode(dsn, mode string) (string, error) {
+	base, query, _ := strings.Cut(dsn, "?")
+	options, err := url.ParseQuery(query)
+	if err != nil {
+		return "", fmt.Errorf("parse Catalog connection options failed, %w", err)
+	}
+	options.Set("mode", mode)
+	return base + "?" + options.Encode(), nil
 }
 
 func catalogSQLiteDSN(dsn string) (string, error) {
