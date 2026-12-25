@@ -22,7 +22,8 @@ try {
       const downloaded = path.join(temporary, fixture.path);
       execFileSync('curl', ['--fail', '--location', '--silent', '--show-error', '--proto', '=https',
         '--proto-redir', '=https', '--max-time', '120', '--max-filesize', '67108864',
-        '--output', downloaded, fixture.url], { stdio: 'inherit', timeout: 125_000 });
+        '--retry', '5', '--retry-all-errors', '--retry-delay', '5', '--retry-max-time', '120',
+        '--output', downloaded, fixture.url], { stdio: 'inherit', timeout: 250_000 });
       assert.equal(checksum(downloaded), fixture.sha256, `RAW fixture checksum mismatch: ${fixture.path}`);
       fs.renameSync(downloaded, output);
     }

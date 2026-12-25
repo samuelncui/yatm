@@ -104,7 +104,7 @@ jobs:
         run: |
           set -euo pipefail
           archive="$RUNNER_TEMP/protoc.zip"
-          curl --fail --location --output "$archive" https://github.com/protocolbuffers/protobuf/releases/download/v26.0/protoc-26.0-linux-x86_64.zip
+          curl --fail --location --retry 5 --retry-all-errors --retry-delay 5 --output "$archive" https://github.com/protocolbuffers/protobuf/releases/download/v26.0/protoc-26.0-linux-x86_64.zip
           echo "3ed20f841fd9cb7a8344dd4158f6fcb67d333c8206b33a7dbb899bcbc08d92eb  $archive" | sha256sum --check
           unzip -q "$archive" -d "$RUNNER_TEMP/protoc"
           GOBIN="$RUNNER_TEMP/protoc/bin" go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.33.0
@@ -224,7 +224,7 @@ jobs:
       run: |
         set -euo pipefail
         archive="$RUNNER_TEMP/zig.tar.xz"
-        curl --fail --location --output "$archive" https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
+        curl --fail --location --retry 5 --retry-all-errors --retry-delay 5 --output "$archive" https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
         echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  $archive" | sha256sum --check
         tar -xJf "$archive" -C "$RUNNER_TEMP"
         echo "$RUNNER_TEMP/zig-x86_64-linux-0.17.1" >> "$GITHUB_PATH"

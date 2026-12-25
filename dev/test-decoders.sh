@@ -28,7 +28,7 @@ while read -r tool version sum; do
     zstd) project=facebook/zstd formats='(off|zstd)' ;;
   esac
   archive="$temporary/$tool.tar.gz"
-  curl --fail --location --silent --show-error --output "$archive" \
+  curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 5 --output "$archive" \
     "https://github.com/$project/archive/refs/tags/v$version.tar.gz"
   printf '%s  %s\n' "$sum" "$archive" | shasum -a 256 --check > /dev/null
   tar -xzf "$archive" -C "$temporary"

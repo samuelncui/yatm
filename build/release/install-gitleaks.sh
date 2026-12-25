@@ -13,13 +13,13 @@ esac
 temporary="$(mktemp -d "${TMPDIR:-/tmp}/yatm-gitleaks.XXXXXX")"
 trap 'rm -rf -- "$temporary"' EXIT
 archive="$temporary/gitleaks.tar.gz"
-curl --fail --location --silent --show-error --output "$archive" \
+curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 5 --output "$archive" \
   "https://github.com/gitleaks/gitleaks/releases/download/v$version/gitleaks_${version}_$target.tar.gz"
 printf '%s  %s\n' "$checksum" "$archive" | shasum -a 256 --check
 mkdir -p "$destination"
 tar -xzf "$archive" -C "$destination" gitleaks
 test "$("$destination/gitleaks" version)" = "$version"
-curl --fail --location --silent --show-error --output "$temporary/default.toml" \
+curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 5 --output "$temporary/default.toml" \
   "https://raw.githubusercontent.com/gitleaks/gitleaks/v$version/config/gitleaks.toml"
 printf '%s  %s\n' e163e53b9e7e8a8511e77271e2b323ed057759542a6d988258afe3a1fa329caf "$temporary/default.toml" | shasum -a 256 --check
 cp "$temporary/default.toml" "$destination/gitleaks-default.toml"
