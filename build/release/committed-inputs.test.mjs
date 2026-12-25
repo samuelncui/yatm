@@ -135,7 +135,7 @@ test('release-check disables inherited and command-line workspaces without chang
     const result = spawnSync('make', ['--no-print-directory', '-s', ...args], {
       cwd: root, encoding: 'utf8', env: { ...process.env, PATH: `${tools}:${process.env.PATH}`,
         // Parent release-check invokes recursive make with GOWORK=off; this fixture owns its own command-line policy.
-        MAKEFLAGS: '', MFLAGS: '', MAKEOVERRIDES: '',
+        MAKEFLAGS: '', MFLAGS: '', MAKEOVERRIDES: '', RELEASE_CHECKS: undefined,
         GOWORK: workspace, CGO_ENABLED: '1', WORKSPACE_OBSERVED: observed, SQLITE_OBSERVED: sqlite },
     });
     assert.equal(result.status, 0, result.stderr);

@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help build backend backend-linux frontend release release-check preview generate demo demo-dev check test-race test-million test-postgres test-decoders test-e2e test-performance-tools performance-collect performance-check
+.PHONY: help build backend backend-linux frontend release release-check preview generate demo demo-dev check test-race test-pure-go test-million test-postgres test-decoders test-e2e test-package-tools test-performance-tools performance-collect performance-check
 
 PERF_TIER ?= fast
 
@@ -18,6 +18,7 @@ help:
 	  '  demo-dev      Start the Demo backend and Vite hot reload' \
 	  '  check         Run full integration checks (use affected runners during review)' \
 	  '  test-race     Run Go race checks' \
+	  '  test-pure-go  Run the Go tests that use SQLite with its driver without cgo' \
 	  '  test-million  List and Scan a million files' \
 	  '  test-postgres Run Go tests on PostgreSQL Catalogs (YATM_TEST_POSTGRES_DSN, or a local Docker postgres:17)' \
 	  '  test-decoders Decode compressed frames with released zstd and lz4 versions' \
@@ -66,14 +67,14 @@ check:
 	$(MAKE) test-package-tools
 	./dev/check-shell.sh
 
-# Candidate CI runs this once before the platform matrix; no duplicate local preflight is required.
+# Candidate CI runs this once before the platform matrix, with the race tests in a job of their own; no
+# duplicate local preflight is required.
+RELEASE_CHECKS ?= check test-race test-pure-go
 release-check:
 	node build/release/check-source.mjs
 	node build/release/check-content.mjs source . HEAD
 	node build/release/check-preview-fixtures.mjs
-	$(MAKE) GOWORK=off check
-	$(MAKE) GOWORK=off test-race
-	GOWORK=off CGO_ENABLED=0 go test ./internal/library ./entity ./internal/executor/... ./internal/files ./internal/apis ./internal/migrate/legacy ./internal/demo ./internal/preview/... ./internal/media/... ./internal/resource
+	$(MAKE) GOWORK=off $(RELEASE_CHECKS)
 	$(MAKE) GOWORK=off generate
 	node build/release/check-source.mjs
 	$(MAKE) GOWORK=off generate
@@ -81,6 +82,9 @@ release-check:
 
 test-race:
 	go test -race ./...
+
+test-pure-go:
+	CGO_ENABLED=0 go test ./internal/library ./entity ./internal/executor/... ./internal/files ./internal/apis ./internal/migrate/legacy ./internal/demo ./internal/preview/... ./internal/media/... ./internal/resource
 
 test-million:
 	YATM_PERF_MILLION=1 YATM_SCAN_PERF_MILLION=1 go test -count=1 -v -timeout 60m -run 'MillionStructural$$' ./internal/apis ./internal/executor/scan
@@ -106,6 +110,5 @@ test-e2e:
 	@if test -n "$(YATM_TEST_PREVIEW_HELPER)"; then node build/release/check-preview-fixtures.mjs; fi
 	YATM_E2E_BIN_DIR="$(abspath $(YATM_E2E_BIN_DIR))" go test -tags=e2e -count=1 -v ./e2e
 
-.PHONY: test-package-tools
 test-package-tools:
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s e2e -p 'test_*.py'

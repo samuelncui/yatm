@@ -93,8 +93,8 @@ source review and physical acceptance retain their own explicit decisions.
 5. **Build and accept one candidate set.** GitHub Actions requires the exact reviewed commit to
    exist in this repository's remote. Obtain explicit authorization for that source push before
    dispatch; this does not authorize a tag, Release or asset upload. Dispatch the Release candidate
-   workflow with `publish=false`. Its platform matrix waits for `make release-check`. Candidate CI
-   validates the complete [package set](#release-backend-builds), public archive content, packaged documents, licenses,
+   workflow with `publish=false`. Its platform matrix waits for `make release-check`, whose race tests
+   run in a job of their own. Candidate CI validates the complete [package set](#release-backend-builds), public archive content, packaged documents, licenses,
    identities and checksums. Check the exact extracted bytes at affected package boundaries
    for installation/upgrade, supported `v0.1.x` migration, Archive, Restore, Scan, Volume/LTFS
    and native Preview. Apply [Evidence Reuse](#evidence-reuse) to retain valid

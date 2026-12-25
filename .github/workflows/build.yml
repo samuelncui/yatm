@@ -110,8 +110,8 @@ jobs:
           GOBIN="$RUNNER_TEMP/protoc/bin" go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.33.0
           GOBIN="$RUNNER_TEMP/protoc/bin" go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.3.0
           echo "$RUNNER_TEMP/protoc/bin" >> "$GITHUB_PATH"
-      - name: Run the release source preflight
-        run: make release-check
+      - name: Run the release source preflight except the race tests
+        run: make release-check RELEASE_CHECKS='check test-pure-go'
       - name: Collect the checked frontend and its notices
         run: bash build/release/build-frontend.sh "$RUNNER_TEMP/shared-frontend" frontend/dist
       - uses: actions/upload-artifact@v4
@@ -119,6 +119,22 @@ jobs:
           name: shared-frontend
           path: ${{ runner.temp }}/shared-frontend
           if-no-files-found: error
+
+  # The race tests take as long as all the other source checks together.
+  race-check:
+    needs: prepare
+    if: ${{ !inputs.publish }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.8'
+      - name: Run the Go tests with the race detector
+        run: make test-race
 
   postgres-check:
     needs: prepare
@@ -153,7 +169,7 @@ jobs:
         run: make test-postgres
 
   build:
-    needs: [prepare, source-check]
+    needs: [prepare, source-check, race-check]
     if: ${{ !inputs.publish }}
     strategy:
       matrix:
@@ -246,7 +262,7 @@ jobs:
         if-no-files-found: error
 
   preview-build:
-    needs: [prepare, source-check]
+    needs: [prepare, source-check, race-check]
     if: ${{ !inputs.publish }}
     strategy:
       fail-fast: false
