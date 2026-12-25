@@ -63,7 +63,7 @@ copies all of that.
 In **Choose archive storage**, a new Media of any kind (FORMAT) has a **Media series** field. It starts
 with the series of the Media this Job wrote last, or with the open series written most recently; clear
 it to write an ordinary Media, or use **Create…** for a new series, whose estimated capacity should be
-that of the Media you will use. Then:
+that of the Media you will use. **Create…** in **Library → Media series** creates one ahead of time. Then:
 
 - Starting a member seals the one before it, which takes no more data after that. To fill a Tape or
   Volume member first, choose APPEND for it instead; a series needs no choice there. A Disc is closed

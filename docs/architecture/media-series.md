@@ -258,7 +258,7 @@ Following [Persistence](persistence.md), only values queried on their own are co
 typed fields, and derivable facts are not stored.
 
 - The series table holds the ID, name, k, m, S, code, and the creation and closing times. Creating a
-  series in the write dialog creates its row.
+  series creates its row.
 - The parity shard table holds one row per parity shard written to Media: its series, group and
   index; the holding Media and the shard's place there (a Tape file number, or a path under
   `.yatm/parity/`); the payload length and SHA-256; its health with check time and Job, which Media

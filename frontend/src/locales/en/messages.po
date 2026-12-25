@@ -2590,8 +2590,8 @@ msgstr "No matching tags"
 msgid "No Media identity detected"
 msgstr "No Media identity detected"
 
-msgid "No Media series yet. Create one when an Archive writes a new Media."
-msgstr "No Media series yet. Create one when an Archive writes a new Media."
+msgid "No Media series yet."
+msgstr "No Media series yet."
 
 msgid "No Media yet"
 msgstr "No Media yet"

@@ -2590,8 +2590,8 @@ msgstr "没有匹配的标签"
 msgid "No Media identity detected"
 msgstr "未检测到介质标识"
 
-msgid "No Media series yet. Create one when an Archive writes a new Media."
-msgstr "还没有介质序列。可在归档写入新介质时创建。"
+msgid "No Media series yet."
+msgstr "还没有介质序列。"
 
 msgid "No Media yet"
 msgstr "还没有介质"

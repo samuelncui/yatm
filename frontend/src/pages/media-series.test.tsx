@@ -6,8 +6,13 @@ import { MediaKind, MediaSeries, SeriesWriteState } from "@/entity";
 import { render } from "@/state/test-render";
 import { photosSeries, seriesMember, seriesReply } from "@/test/media-series";
 
-const { listSeries, inspectSeries, deleteSeries } = vi.hoisted(() => ({ listSeries: vi.fn(), inspectSeries: vi.fn(), deleteSeries: vi.fn() }));
-vi.mock("@/api", () => ({ mediaCli: { listSeries, inspectSeries, deleteSeries } }));
+const { listSeries, inspectSeries, createSeries, deleteSeries } = vi.hoisted(() => ({
+  listSeries: vi.fn(),
+  inspectSeries: vi.fn(),
+  createSeries: vi.fn(),
+  deleteSeries: vi.fn(),
+}));
+vi.mock("@/api", () => ({ mediaCli: { listSeries, inspectSeries, createSeries, deleteSeries } }));
 import { MediaSeriesBrowser } from "./media-series";
 
 const call = (value: unknown) => ({ response: Promise.resolve(value) });
@@ -60,6 +65,32 @@ describe("Media series list", () => {
     await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByText("Library offline")).toBeVisible();
     expect(screen.queryByText(/^No Media series yet\./)).not.toBeInTheDocument();
+  });
+});
+
+describe("Creating a Media series from the list", () => {
+  it("is offered with and without series, and opens the page of the new one", async () => {
+    listSeries.mockReturnValueOnce(call({ series: [], hasMore: false }));
+    createSeries.mockReturnValue(call({ series: MediaSeries.create({ ...photosSeries, id: 9n, name: "Films" }) }));
+    show("/media/series");
+    await screen.findByText(/^No Media series yet\./);
+    await userEvent.click(screen.getByRole("button", { name: "Create…" }));
+    const dialog = screen.getByRole("dialog", { name: "Create Media series" });
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "Name" }), "Films");
+    await userEvent.type(within(dialog).getByRole("spinbutton", { name: "Estimated capacity of one Media (GiB)" }), "931");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(route()).toHaveTextContent("/media/series/9"));
+    expect(createSeries).toHaveBeenCalledExactlyOnceWith({ name: "Films", k: 4, m: 2, capacityBytes: 931n << 30n });
+  });
+
+  it("changes nothing when cancelled", async () => {
+    show("/media/series");
+    await screen.findByRole("table", { name: "Media series" });
+    await userEvent.click(screen.getByRole("button", { name: "Create…" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(createSeries).not.toHaveBeenCalled();
+    expect(route()).toHaveTextContent("/media/series");
   });
 });
 

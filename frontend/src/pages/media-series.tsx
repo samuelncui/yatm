@@ -8,6 +8,7 @@ import { mediaCli } from "@/api";
 import { ActionRow } from "@/components/action-row";
 import { useActionDialog } from "@/components/action-dialog";
 import { contentTime } from "@/components/content-status";
+import { CreateSeriesDialog } from "@/components/create-series-dialog";
 import { Feedback } from "@/components/feedback";
 import { ScratchNotConfigured, memberStates, parityOnMedia, scratchConfigured, unhealthyParityShards, useSeries } from "@/components/media-series";
 import { PageHeading } from "@/components/page-heading";
@@ -42,6 +43,8 @@ const seriesState = (series: MediaSeries) =>
   series.closedAtNs === undefined ? t({ message: "Open", context: "Media series state" }) : t({ message: "Closed", context: "Media series state" });
 
 const SeriesList = () => {
+  const navigate = useNavigate();
+  const [creating, setCreating] = useState(false);
   const [series, setSeries] = useState<MediaSeries[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -108,14 +111,18 @@ const SeriesList = () => {
       )}
       {!loading && !error && !series.length && (
         <Typography variant="body2" color="text.secondary">
-          {t`No Media series yet. Create one when an Archive writes a new Media.`}
+          {t`No Media series yet.`}
         </Typography>
       )}
       <ActionRow>
+        <Button variant="contained" onClick={() => setCreating(true)}>
+          {t`Create…`}
+        </Button>
         <Button disabled={loading} onClick={() => void load()}>
           {t`Refresh`}
         </Button>
       </ActionRow>
+      {creating && <CreateSeriesDialog onClose={() => setCreating(false)} onCreated={(created) => navigate(`/media/series/${created.id}`)} />}
     </SeriesPage>
   );
 };

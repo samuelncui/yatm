@@ -379,7 +379,8 @@ physical access rules.
 ### Media Series
 
 The [series list](../../frontend/src/pages/media-series.tsx) at `/media/series` is a third tab beside
-Files and Media, and each series has its page at `/media/series/:id`. The page shows k, m, the shard
+Files and Media, and each series has its page at `/media/series/:id`. **Create…** below the list opens the
+same dialog as the storage dialog below, with no capacity filled in, and then the page of the new series. The page shows k, m, the shard
 size, the creation and closing times and the scratch bytes in use; the members in series-number order
 with their kind, name, identity, state, parity on Media and count of damaged, missing or unreadable
 parity shards they hold; and the parity computation with its progress and remaining time, or why it
