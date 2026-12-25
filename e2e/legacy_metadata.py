@@ -16,7 +16,8 @@ import posixpath
 import re
 import sqlite3
 import subprocess
-import xml.etree.ElementTree as ET
+
+from package_physical_evidence import parse_index
 
 # The reserved Trash row keeps its ID; current releases name it .trash.
 TRASH_ID, TRASH_NAME = -1, ".trash"
@@ -111,23 +112,7 @@ def _indexes(original, original_directory):
         path = original_directory / "captured_indices" / (tape["barcode"] + ".schema")
         if not path.exists() or path.stat().st_size == 0:
             continue
-        values = {}
-
-        def walk(directory, base=""):
-            contents = directory.find("contents")
-            if contents is None:
-                return
-            for item in contents:
-                name = item.findtext("name")
-                if item.tag == "directory":
-                    walk(item, posixpath.join(base, name))
-                elif item.tag == "file":
-                    values[posixpath.join(base, name)] = int(item.findtext("length"))
-
-        directory = ET.parse(path).getroot().find("directory")
-        assert directory is not None, "Captured LTFS index has no root directory"
-        walk(directory)
-        result[tape["id"]] = values
+        result[tape["id"]] = {name: entry["size"] for name, entry in parse_index(path.read_bytes()).items()}
     return result
 
 

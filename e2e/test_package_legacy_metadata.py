@@ -253,6 +253,10 @@ class MetadataAuditTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "Position IDs differ"):
             audit.check(self.original, self.migrated)
 
+    def test_escaped_index_names_match_their_positions(self):
+        self.index.write_text(self.index.read_text().replace("<name>sample<", '<name percentencoded="true">s%61mple<'))
+        self.assertEqual(audit.check(self.original, self.migrated)["positions"], 1)
+
     def test_derived_directory_ids_may_change_after_import(self):
         self.sql(self.catalog, "UPDATE positions SET id=100 WHERE is_dir=1")
         self.sql(self.catalog, "UPDATE positions SET parent_id=100 WHERE parent_id=9")
