@@ -215,6 +215,14 @@ descriptors, and the worker stops. The next device command is refused, the attem
 granted may still settle. Misses log at warning level with the consecutive failure count and recovery
 logs at info level; shutdown cancellation is quiet.
 
+## Drive Counters
+
+**Decided, not implemented.** [TODO](../../TODO.md) tracks it. At the end of an Archive write and of a
+Media read, YATM reads the drive's own counts of underruns and stops once and writes them to the
+[Job log](jobs.md#job-log). They show whether the [buffers](media-io.md#buffers) kept the Tape moving,
+which YATM can otherwise only infer. The log pages differ between vendors, so each one is confirmed on a
+physical drive first; for a drive without a confirmed page the Job log says nothing about them.
+
 ## Load, Unload and Mode Controls
 
 A LOAD is one synchronous LOAD (LOAD UNLOAD with LOAD set and IMMED clear) on a descriptor under the attempt lease, as the bundled Tape info adapter's `mt load` does. It
