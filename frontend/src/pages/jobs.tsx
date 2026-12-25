@@ -14,7 +14,7 @@ import { JobFilters, jobFilterFromParams } from "@/components/job-filters";
 
 import { JobCard, isJobRunning, jobLabel } from "@/components/job-progress";
 import { contentTime } from "@/components/content-status";
-import { PageHeading } from "@/components/page-heading";
+import { Page } from "@/components/page";
 import { errorMessage } from "@/tools";
 import { ArchiveCard } from "@/components/job-archive";
 import { RestoreCard } from "@/components/job-restore";
@@ -101,23 +101,14 @@ const FocusedJob = ({ id }: { id: bigint }) => {
   }, [running, refresh]);
   return (
     <RefreshContext.Provider value={refresh}>
-      <Box className="browser-box jobs-page focused-job-page">
-        <Box sx={{ pb: 2.5 }}>
-          <PageHeading title={t`${kindName} details`} description={job ? t`Created ${createdTime}` : undefined} />
-        </Box>
+      <Page title={t`${kindName} details`} description={job ? t`Created ${createdTime}` : undefined}>
         {error && (
           <Feedback severity="error" action={<Button onClick={() => void refresh()}>{t`Retry`}</Button>}>
             {error}
           </Feedback>
         )}
-        {job ? (
-          <div className="job-list">
-            <GetJobCard job={job} />
-          </div>
-        ) : (
-          !error && <LinearProgress />
-        )}
-      </Box>
+        {job ? <GetJobCard job={job} /> : !error && <LinearProgress />}
+      </Page>
     </RefreshContext.Provider>
   );
 };

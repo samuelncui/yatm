@@ -2,23 +2,11 @@ import { i18n } from "@lingui/core";
 import { msg, t } from "@lingui/core/macro";
 import { Feedback } from "@/components/feedback";
 import { useId, useState } from "react";
-import {
-  Button,
-  Checkbox,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  FormControlLabel,
-  InputAdornment,
-  IconButton,
-  MenuItem,
-  Stack,
-  TextField,
-} from "@mui/material";
+import { Button, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, IconButton, MenuItem, Stack, TextField } from "@mui/material";
 import { Clear, SearchRounded, Tune } from "@mui/icons-material";
 import { useNavigate } from "react-router";
 import type { Location } from "@/entity";
+import { CheckboxField } from "./settings-field";
 import { useLocationChoices } from "./use-location-choices";
 
 export const archiveFilters = [
@@ -97,7 +85,6 @@ export const LibraryFilters = ({
         }}
       >
         <TextField
-          size="small"
           fullWidth
           label={t`Search query`}
           placeholder="name:*.jpg AND tag:travel"
@@ -114,7 +101,6 @@ export const LibraryFilters = ({
               endAdornment: (
                 <InputAdornment position="end">
                   <IconButton
-                    size="small"
                     aria-label={t`Clear search`}
                     disabled={!text && !searchActive}
                     onClick={() => {
@@ -146,7 +132,7 @@ export const LibraryFilters = ({
       <Dialog open={open} onClose={() => setOpen(false)} aria-labelledby={titleID} fullWidth maxWidth="sm">
         <DialogTitle id={titleID}>{t`Filter ${scopeLabel}`}</DialogTitle>
         <DialogContent>
-          <Stack spacing={2} sx={{ pt: 1 }}>
+          <Stack spacing={2}>
             <TextField label={t`Tag`} value={tag} onChange={(event) => setTag(event.target.value)} />
             <TextField label={t`Note`} value={note} onChange={(event) => setNote(event.target.value)} />
             <TextField
@@ -172,11 +158,7 @@ export const LibraryFilters = ({
                 </MenuItem>
               ))}
             </TextField>
-            <FormControlLabel
-              control={<Checkbox checked={duplicates} onChange={(_, checked) => setDuplicates(checked)} />}
-              label={t`Duplicates in Locations`}
-              slotProps={{ typography: { sx: { fontSize: 12 } } }}
-            />
+            <CheckboxField label={t`Duplicates in Locations`} checked={duplicates} onChange={setDuplicates} />
             {showLocations && error && (
               <Feedback
                 severity="warning"

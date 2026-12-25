@@ -78,7 +78,6 @@ export const InlineFileMetadata = ({ reference, tags, note, editable, onRefresh 
             helperText={tagError || undefined}
           />
           <TextField
-            size="small"
             label={t`Note`}
             placeholder={t`Add context about this file`}
             value={draft.note}

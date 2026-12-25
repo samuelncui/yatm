@@ -87,7 +87,6 @@ export const IdenticalScopePicker = ({
       <Autocomplete
         multiple
         disablePortal
-        size="small"
         disabled={disabled}
         open={open && !disabled}
         onOpen={() => setOpen(true)}

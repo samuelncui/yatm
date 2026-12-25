@@ -11,10 +11,8 @@ import {
 } from "@samuelncui/chonky";
 import { useAppDispatch, useAppSelector } from "@/state/react";
 import { defaultFileListPreferences, fileListActions, type FileListPreferences } from "@/state/file-lists";
-import { theme } from "@/theme";
+import { browserTheme, browserThemeOptions, theme } from "@/theme";
 
-const browserTheme = { root: { borderRadius: 12 } };
-const muiThemeOptions = { palette: { divider: theme.palette.divider } };
 const viewActionIds = [ChonkyActions.EnableListView.id, ChonkyActions.EnableGridView.id];
 // Chonky initializes the view through a registered action. Keep it without a menu button.
 const listViewAction: FileAction = { ...ChonkyActions.EnableListView, button: undefined };
@@ -78,11 +76,21 @@ export const FileBrowser = forwardRef<FileBrowserHandle, Props>(
     return (
       <Box
         className="file-browser"
-        sx={{ display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0, width: "100%", height: "100%", overflow: "hidden" }}
+        sx={{
+          display: "flex",
+          flexDirection: "column",
+          minWidth: 0,
+          minHeight: 0,
+          width: "100%",
+          height: "100%",
+          overflow: "hidden",
+          // Chonky's root names a generic font and offers no option for it.
+          "&& > *": { fontFamily: theme.typography.fontFamily },
+        }}
       >
         <ChonkyFileBrowser
           theme={browserTheme}
-          muiThemeOptions={muiThemeOptions}
+          muiThemeOptions={browserThemeOptions}
           {...props}
           ref={ref}
           defaultSortActionId={activeSortId}

@@ -46,7 +46,6 @@ export const JobSettingsBrowser = () => {
       <Stack
         component="form"
         noValidate
-        useFlexGap
         spacing={2}
         onSubmit={(event) => {
           event.preventDefault();

@@ -1,5 +1,5 @@
 import Button, { buttonClasses, type ButtonProps } from "@mui/material/Button";
-import { styled } from "@mui/material/styles";
+import { alpha, styled } from "@mui/material/styles";
 
 const ChoiceButton = styled(Button)(({ theme }) => ({
   display: "flex",
@@ -8,24 +8,20 @@ const ChoiceButton = styled(Button)(({ theme }) => ({
   gap: "8px",
   width: "100%",
   minWidth: 0,
-  padding: "7px 9px",
-  borderColor: "#e0e6ee",
-  borderRadius: "8px",
+  padding: "8px 12px",
+  borderColor: theme.palette.divider,
   backgroundColor: theme.palette.background.paper,
-  color: "#344054",
-  font: "inherit",
-  letterSpacing: "normal",
-  textTransform: "none",
+  color: theme.palette.text.primary,
+  ...theme.typography.body2,
   textAlign: "left",
-  "& > strong": { minWidth: 0, flex: "1 1 auto", fontSize: "12px", lineHeight: 1.4, fontWeight: 600 },
-  "& small": { display: "block", color: theme.palette.text.secondary, fontSize: "12px", fontWeight: 400 },
-  "& > small": { flex: "0 0 auto", fontSize: "11px", lineHeight: 1.4 },
-  "&:hover": { borderColor: "#e0e6ee", backgroundColor: "#f6f8fc" },
+  "& > strong": { minWidth: 0, flex: "1 1 auto" },
+  "& small": { ...theme.typography.caption, display: "block", color: theme.palette.text.secondary },
+  "& > small": { flex: "0 0 auto" },
+  "&:hover": { borderColor: theme.palette.divider, backgroundColor: theme.palette.grey[50] },
   '&[aria-pressed="true"]': {
-    borderColor: "#5586e8",
-    backgroundColor: "#f1f6ff",
-    boxShadow: "inset 3px 0 #3973dd",
-    "&:hover": { borderColor: "#5586e8", backgroundColor: "#f1f6ff" },
+    borderColor: theme.palette.primary.main,
+    backgroundColor: alpha(theme.palette.primary.main, 0.08),
+    "&:hover": { borderColor: theme.palette.primary.main },
   },
   [`&:focus-visible, &.${buttonClasses.focusVisible}`]: { outline: `2px solid ${theme.palette.primary.main}`, outlineOffset: "2px" },
   [`&.${buttonClasses.disabled}`]: {

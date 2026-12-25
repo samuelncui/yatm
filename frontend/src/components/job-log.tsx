@@ -296,7 +296,7 @@ const LogConsole = ({ jobId, active }: { jobId: bigint; active: boolean }) => {
   return (
     <div className="job-log-console">
       <div className="job-log-controls">
-        <TextField select size="small" label={t`Level`} className="job-log-level" value={level} onChange={(event) => setLevel(event.target.value)}>
+        <TextField select label={t`Level`} className="job-log-level" value={level} onChange={(event) => setLevel(event.target.value)}>
           <MenuItem value="">{t`All levels`}</MenuItem>
           {(["error", "warning", "info", "debug", "trace", "fatal", "panic"] as const).map((value) => (
             <MenuItem key={value} value={value}>
@@ -304,7 +304,7 @@ const LogConsole = ({ jobId, active }: { jobId: bigint; active: boolean }) => {
             </MenuItem>
           ))}
         </TextField>
-        <TextField size="small" label={t`Search log`} className="job-log-query" value={queryInput} onChange={(event) => setQueryInput(event.target.value)} />
+        <TextField label={t`Search log`} className="job-log-query" value={queryInput} onChange={(event) => setQueryInput(event.target.value)} />
         {loading && (level || query) && (
           <>
             <span role="status">{t`Searching log…`}</span>

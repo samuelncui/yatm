@@ -1,6 +1,7 @@
 import { t } from "@lingui/core/macro";
 import { useState } from "react";
 import { Button, Stack, TextField } from "@mui/material";
+import { ActionRow } from "@/components/action-row";
 import { useSettingsEditor } from "@/components/settings-editor";
 import { SettingsActions, SettingsEditorFeedback, SettingsSection } from "@/components/settings-page";
 import { CompressionSettings, ExtensionList, SettingsGroup } from "@/entity";
@@ -58,7 +59,7 @@ const ExtensionListField = ({
   }
   const error = extensionsError(parseExtensions(current));
   return (
-    <Stack useFlexGap spacing={1}>
+    <Stack spacing={1}>
       <TextField
         fullWidth
         multiline
@@ -74,11 +75,11 @@ const ExtensionListField = ({
           onChange(ExtensionList.create({ extensions: parseExtensions(event.target.value) }));
         }}
       />
-      <div>
+      <ActionRow>
         <Button type="button" size="small" disabled={disabled || !value} aria-label={t`Reset ${label} to built-in`} onClick={() => onChange(undefined)}>
           {t`Reset to built-in`}
         </Button>
-      </div>
+      </ActionRow>
     </Stack>
   );
 };
@@ -106,7 +107,6 @@ export const CompressionSettingsBrowser = () => {
       <Stack
         component="form"
         noValidate
-        useFlexGap
         spacing={2}
         onSubmit={(event) => {
           event.preventDefault();

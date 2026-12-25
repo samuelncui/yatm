@@ -785,7 +785,6 @@ export const IdenticalFiles = () => {
       <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
         <TextField
           select
-          size="small"
           label={t`Source`}
           value={source}
           onChange={(event) => setSource(Number(event.target.value) === IdenticalSource.LOCATIONS ? IdenticalSource.LOCATIONS : IdenticalSource.LIBRARY)}
@@ -799,6 +798,7 @@ export const IdenticalFiles = () => {
           {t`Find`}
         </Button>
         <FormControlLabel
+          sx={{ ml: 0 }}
           control={<Switch checked={includeHidden} disabled={switchingHidden} onChange={(_, checked) => void switchHidden(checked)} />}
           label={t`Show hidden files`}
         />
@@ -818,7 +818,7 @@ export const IdenticalFiles = () => {
           {t`Could not load some rows.`} {[...new Set(sparse.errors.values())].join("; ")}
         </Feedback>
       )}
-      <Grid className="browser-container" container columnSpacing={1.5}>
+      <Grid className="browser-container" container columnSpacing={2}>
         <Grid className="browser" size={7} component="section" aria-label={t`Identical file groups`}>
           <FileBrowser
             instanceId="identical"

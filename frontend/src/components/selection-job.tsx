@@ -1,10 +1,11 @@
 import { t } from "@lingui/core/macro";
 import { FileBrowser } from "@/components/file-browser";
+import { CheckboxField } from "@/components/settings-field";
 import { SettingsSection } from "@/components/settings-page";
 import { Feedback } from "@/components/feedback";
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
-import { Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Stack, TextField } from "@mui/material";
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField } from "@mui/material";
 import {
   ChonkyActions,
   FileContextMenu,
@@ -357,7 +358,7 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
         }}
       >
         <DialogTitle id={creationTitleID}>{closing ? t`Close a Media series` : kindLabel(kind)}</DialogTitle>
-        <DialogContent dividers>
+        <DialogContent>
           <Stack spacing={2}>
             {closing ? (
               <CloseSeriesFields close={closeSeries} disabled={busy} />
@@ -391,17 +392,13 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
                 )}
                 <RestoreDestinationPicker value={destination} onChange={chooseDestination} disabled={busy} last={lastRestore?.destination} />
                 {destinationError && <Feedback severity="error">{destinationError}</Feedback>}
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      checked={skipUnmatchedVersions}
-                      disabled={busy || cutoff === undefined}
-                      onChange={(_, checked) => setSkipConsent(checked ? consentKey : "")}
-                    />
-                  }
+                <CheckboxField
                   label={t`Skip items with no version matching this policy`}
+                  description={t`Without this, preparation fails when an item has no matching version. Requires a "Latest archive at or before" date.`}
+                  checked={skipUnmatchedVersions}
+                  disabled={busy || cutoff === undefined}
+                  onChange={(checked) => setSkipConsent(checked ? consentKey : "")}
                 />
-                <span>{t`Without this, preparation fails when an item has no matching version. Requires a "Latest archive at or before" date.`}</span>
                 <SettingsSection
                   title={t`Advanced`}
                   collapsible
@@ -415,32 +412,21 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
                       .join(" · ") || undefined
                   }
                 >
-                  <FormControlLabel
-                    control={<Checkbox checked={allowDamagedCopies} disabled={busy} onChange={(_, checked) => setAllowDamagedCopies(checked)} />}
-                    label={t`Allow damaged copies`}
-                  />
-                  <FormControlLabel
-                    control={
-                      <Checkbox
-                        checked={restoreCache.source}
-                        disabled={busy}
-                        onChange={(_, source) => setRestoreCache((current) => ({ ...current, source }))}
-                      />
-                    }
+                  <CheckboxField label={t`Allow damaged copies`} checked={allowDamagedCopies} disabled={busy} onChange={setAllowDamagedCopies} />
+                  <CheckboxField
                     label={t`Write signature cache onto Media`}
+                    description={t`Writes an extended attribute; file content is unchanged. A Restore from a Tape or Disc leaves the Media unchanged.`}
+                    checked={restoreCache.source}
+                    disabled={busy}
+                    onChange={(source) => setRestoreCache((current) => ({ ...current, source }))}
                   />
-                  <span>{t`Writes an extended attribute; file content is unchanged. A Restore from a Tape or Disc leaves the Media unchanged.`}</span>
-                  <FormControlLabel
-                    control={
-                      <Checkbox
-                        checked={restoreCache.target}
-                        disabled={busy}
-                        onChange={(_, target) => setRestoreCache((current) => ({ ...current, target }))}
-                      />
-                    }
+                  <CheckboxField
                     label={t`Write signature cache onto restored files`}
+                    description={t`Writes an extended attribute; file content is unchanged.`}
+                    checked={restoreCache.target}
+                    disabled={busy}
+                    onChange={(target) => setRestoreCache((current) => ({ ...current, target }))}
                   />
-                  <span>{t`Writes an extended attribute; file content is unchanged.`}</span>
                 </SettingsSection>
                 {allowDamagedCopies && (
                   <Alert severity="warning">
@@ -468,18 +454,17 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
                 {!validPreview && <Feedback severity="warning">{t`Choose a Preview option before preparing.`}</Feedback>}
                 {previewPolicy !== PreviewPolicy.NONE && (
                   <SettingsSection title={t`Advanced Preview`} collapsible description={force ? t`Source hashes will be rechecked` : undefined}>
-                    <FormControlLabel
-                      control={<Checkbox checked={force} disabled={busy} onChange={(_, checked) => setForce(checked)} />}
-                      label={t`Recheck source hashes for previews`}
-                    />
+                    <CheckboxField label={t`Recheck source hashes for previews`} checked={force} disabled={busy} onChange={setForce} />
                   </SettingsSection>
                 )}
                 <SettingsSection title={t`Advanced`} collapsible description={writeSignatureCache ? undefined : t`No signature cache`}>
-                  <FormControlLabel
-                    control={<Checkbox checked={writeSignatureCache} disabled={busy} onChange={(_, checked) => setWriteSignatureCache(checked)} />}
+                  <CheckboxField
                     label={t`Write signature cache`}
+                    description={t`Writes an extended attribute; file content is unchanged.`}
+                    checked={writeSignatureCache}
+                    disabled={busy}
+                    onChange={setWriteSignatureCache}
                   />
-                  <span>{t`Writes an extended attribute; file content is unchanged.`}</span>
                 </SettingsSection>
               </Stack>
             )}

@@ -25,7 +25,6 @@ export const JobFilters = () => {
       <TextField
         className="job-filter"
         select
-        size="small"
         label={t`Job type`}
         slotProps={{ inputLabel: { shrink: true }, select: { displayEmpty: true } }}
         value={filter.kind ?? ""}

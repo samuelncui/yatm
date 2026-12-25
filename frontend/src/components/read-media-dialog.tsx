@@ -213,7 +213,6 @@ export const ReadMediaDialog = ({ mediaIDs, onRead }: { mediaIDs: bigint[]; onRe
                 select
                 required
                 disabled={submitting}
-                margin="normal"
                 label={t`Storage type`}
                 fullWidth
                 value={backend}
@@ -312,7 +311,7 @@ export const ReadMediaDialog = ({ mediaIDs, onRead }: { mediaIDs: bigint[]; onRe
               ))}
           </DialogContent>
           <DialogActions>
-            <Button type="submit" disabled={!canSubmit}>
+            <Button type="submit" variant="contained" disabled={!canSubmit}>
               {t`Start restore`}
             </Button>
             <Button disabled={submitting} onClick={close}>

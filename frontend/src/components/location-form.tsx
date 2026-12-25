@@ -72,7 +72,6 @@ export const LocationForm = ({
       <Stack
         component="form"
         noValidate
-        useFlexGap
         spacing={2}
         onSubmit={(event) => {
           event.preventDefault();
@@ -101,7 +100,7 @@ export const LocationForm = ({
                   value={value.rootPath}
                   onChange={(event) => setValue({ ...value, rootPath: event.target.value })}
                 />
-                <Button disabled={busy} onClick={() => setBrowsing(true)} sx={{ flexShrink: 0, mt: { sm: 1 } }}>
+                <Button disabled={busy} onClick={() => setBrowsing(true)} sx={{ flexShrink: 0, alignSelf: "flex-start" }}>
                   {t`Browse directories`}
                 </Button>
               </Stack>

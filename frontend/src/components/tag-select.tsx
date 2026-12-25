@@ -143,7 +143,6 @@ export const TagSelect = ({ value, onChange, disabled = false, error = false, he
       <Autocomplete
         multiple
         disablePortal
-        size="small"
         freeSolo
         disableClearable
         filterSelectedOptions
@@ -180,7 +179,7 @@ export const TagSelect = ({ value, onChange, disabled = false, error = false, he
         slotProps={{
           paper: { footer, onMouseDown: (event) => event.preventDefault() } as SearchPaperProps,
           popper: { popperOptions: { strategy: "fixed" } },
-          chip: { size: "small", sx: { height: 26, color: "primary.main", bgcolor: "#e8f2fb" } },
+          chip: { color: "primary" },
         }}
         renderInput={(params) => (
           <TextField

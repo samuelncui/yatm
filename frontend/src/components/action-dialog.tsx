@@ -84,7 +84,6 @@ export const ActionDialog = ({
             multiline
             minRows={1}
             maxRows={4}
-            margin="dense"
             label={input.label}
             value={value}
             disabled={busy}

@@ -34,7 +34,7 @@ export const RelocateOriginalDialog = ({ file, onClose, onSaved }: { file: Pick<
   return (
     <Dialog open onClose={busy ? undefined : onClose} fullWidth maxWidth="md">
       <DialogTitle>{t`Locate original · ${fileName}`}</DialogTitle>
-      <DialogContent>
+      <DialogContent dividers>
         <Stack spacing={2}>
           <TextField
             select

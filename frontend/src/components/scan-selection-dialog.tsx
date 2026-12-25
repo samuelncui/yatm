@@ -112,7 +112,7 @@ export const ScanSelectionDialog = ({
   return (
     <Dialog open fullWidth maxWidth="md" onClose={close} aria-labelledby="scan-selection-title">
       <DialogTitle id="scan-selection-title">{t`Choose files and folders`}</DialogTitle>
-      <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 1, minHeight: 0 }}>
+      <DialogContent dividers sx={{ display: "flex", flexDirection: "column", gap: 1, minHeight: 0 }}>
         <Box sx={{ height: 340, minHeight: 220, flexShrink: 0 }}>
           <FileBrowser
             {...browser.browserProps}
@@ -155,7 +155,6 @@ export const ScanSelectionDialog = ({
                 disableGutters
                 secondaryAction={
                   <IconButton
-                    size="small"
                     aria-label={removeLabel(entry.path)}
                     onClick={() => setDraft((current) => current.filter((item) => scanSelectionKey(item) !== scanSelectionKey(entry)))}
                   >

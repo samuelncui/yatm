@@ -183,14 +183,14 @@ export const ArchiveSeriesFields = ({ series, submitting }: { series: ArchiveSer
   }
   if (series.closing)
     return reply ? (
-      <Stack useFlexGap spacing={1} sx={{ my: 1 }}>
+      <Stack spacing={1}>
         <SeriesMixWarning reply={reply} kind={write.kind} />
       </Stack>
     ) : null;
   const waiting = !series.facts || (details.loading && !reply);
   const next = reply ? String((reply.members.at(-1)?.media?.seriesNumber ?? 0n) + 1n) : "";
   return (
-    <Stack useFlexGap spacing={1} sx={{ mt: 2, mb: 1 }}>
+    <Stack spacing={1}>
       <Stack direction="row" spacing={1} sx={{ alignItems: "flex-start" }}>
         <SeriesSearchSelect
           optional
@@ -199,7 +199,7 @@ export const ArchiveSeriesFields = ({ series, submitting }: { series: ArchiveSer
           helperText={next ? t`The new Media gets series number ${next}.` : t`Optional. Parity lets the Media of a series replace a lost one.`}
           onChange={series.setChoice}
         />
-        <Button type="button" disabled={submitting || !series.facts} sx={{ mt: 1, flexShrink: 0 }} onClick={() => setCreating(true)}>
+        <Button type="button" disabled={submitting || !series.facts} sx={{ flexShrink: 0 }} onClick={() => setCreating(true)}>
           {t`Create…`}
         </Button>
       </Stack>

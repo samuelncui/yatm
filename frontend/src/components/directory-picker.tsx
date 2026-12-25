@@ -152,7 +152,6 @@ const DirectoryPickerContents = ({
         <Tooltip title={t`Parent directory`}>
           <span>
             <IconButton
-              size="small"
               aria-label={t`Parent directory`}
               disabled={loading || path === rootKey}
               onClick={() => navigate(library ? (breadcrumbs.at(-2)?.path ?? rootKey) : path.split("/").slice(0, -1).join("/"))}
@@ -171,8 +170,7 @@ const DirectoryPickerContents = ({
             [`& .${breadcrumbsClasses.li}`]: { minWidth: 0 },
             [`& .${buttonClasses.root}`]: {
               minWidth: 0,
-              p: "2px 4px",
-              fontSize: 13,
+              px: 0.5,
               maxWidth: 180,
               overflow: "hidden",
               textOverflow: "ellipsis",

@@ -124,9 +124,7 @@ export const ScanDeviceSelect = ({
         {options}
         {!listed && value && <MenuItem value={key}>{value.device}</MenuItem>}
       </TextField>
-      {value?.kind === "volume" && (
-        <ScriptGroupSelect groups={scriptGroups} value={scriptGroup.value} disabled={disabled} margin="none" onChange={scriptGroup.choose} />
-      )}
+      {value?.kind === "volume" && <ScriptGroupSelect groups={scriptGroups} value={scriptGroup.value} disabled={disabled} onChange={scriptGroup.choose} />}
     </>
   );
 };

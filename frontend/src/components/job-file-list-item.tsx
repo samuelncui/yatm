@@ -13,13 +13,13 @@ import { CopyStatus } from "@/entity";
 import { formatFilesize } from "@/tools";
 
 export const jobResultRowHeight = 54;
-export const JobResultRow = styled(ListItem)<ListItemProps>({
+export const JobResultRow = styled(ListItem)<ListItemProps>(({ theme }) => ({
   boxSizing: "border-box",
   height: jobResultRowHeight,
   minHeight: jobResultRowHeight,
-  padding: "0 16px",
-  borderBottom: "1px solid rgba(15, 23, 42, 0.08)",
-});
+  padding: "0 24px",
+  borderBottom: `1px solid ${theme.palette.divider}`,
+}));
 const ResultText = styled(ListItemText)({ padding: 0, margin: "4px 0" });
 export const JobResultText = ({ primary, secondary }: { primary: string; secondary: string }) => (
   <ResultText

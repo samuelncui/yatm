@@ -50,7 +50,7 @@ export const useMediaInspect = () => {
 export const MediaInspectResult = ({ reply, loading, error }: { reply: InspectMediaResponse | null; loading: boolean; error?: string }) => {
   if (loading) {
     return (
-      <Stack direction="row" spacing={1} sx={{ mt: 2, alignItems: "center" }}>
+      <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
         <CircularProgress size={18} />
         <span>{t`Inspecting Media…`}</span>
       </Stack>
@@ -73,7 +73,7 @@ export const MediaInspectResult = ({ reply, loading, error }: { reply: InspectMe
   const serialNumber = profile?.serialNumber ?? "";
   const scriptGroup = reply.recommendedScriptGroup;
   return (
-    <Stack spacing={0.5} sx={{ mt: 2, overflowWrap: "anywhere" }}>
+    <Stack spacing={0.5} sx={{ overflowWrap: "anywhere" }}>
       <strong>{media?.name || reply.identity || t`No Media identity detected`}</strong>
       {media?.name && media.name !== reply.identity && <span>{reply.identity}</span>}
       {(disc || profile?.label) && <span>{t`Filesystem label: ${filesystemLabel}`}</span>}
@@ -86,7 +86,7 @@ export const MediaInspectResult = ({ reply, loading, error }: { reply: InspectMe
           {media.kind === MediaKind.VOLUME && <span>{space}</span>}
         </>
       ) : (
-        <Alert severity="info">{t`This Media is not registered in the Library.`}</Alert>
+        <Alert severity="info" sx={{ mt: 1 }}>{t`This Media is not registered in the Library.`}</Alert>
       )}
     </Stack>
   );

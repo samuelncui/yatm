@@ -1,3 +1,4 @@
+import { dialogContentClasses } from "@mui/material/DialogContent";
 import { operationResponse, streamListing } from "@/test/files-fixture";
 import { useState } from "react";
 import { act, screen, waitFor, within } from "@testing-library/react";
@@ -145,7 +146,7 @@ it("uses a compact Location selector above the directory browser in a preferred-
   expect(list).toHaveBeenCalledExactlyOnceWith({ afterId: 0n, limit: 50, query: "" });
   expect(screen.queryByRole("navigation", { name: "Preferred Locations" })).not.toBeInTheDocument();
   expect(screen.getByRole("combobox", { name: "Location" })).toHaveTextContent("Recovered files");
-  const content = screen.getByRole("dialog", { name: "Choose restore target" }).querySelector(".restore-target-dialog")!;
+  const content = screen.getByRole("dialog", { name: "Choose restore target" }).querySelector(`.${dialogContentClasses.root}`)!;
   expect(content.firstElementChild).toContainElement(screen.getByRole("combobox", { name: "Location" }));
   expect(content.lastElementChild).toContainElement(screen.getByRole("button", { name: "Choose" }));
   expect(screen.queryByLabelText("Show destinations")).not.toBeInTheDocument();

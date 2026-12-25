@@ -3,6 +3,7 @@ import { msg, t } from "@lingui/core/macro";
 import { type ReactNode, useContext, useRef, useEffect } from "react";
 import format from "format-duration";
 
+import Chip, { type ChipProps } from "@mui/material/Chip";
 import Typography from "@mui/material/Typography";
 import Card from "@mui/material/Card";
 import CardActions from "@mui/material/CardActions";
@@ -182,6 +183,12 @@ export const CancelJobButton = ({ jobID }: { jobID: bigint }) => {
   );
 };
 
+const statusColor = (job: Job): ChipProps["color"] => {
+  if (job.status === JobStatus.COMPLETED) return "success";
+  if (job.status === JobStatus.FAILED) return "error";
+  return jobActivity(job) === "active" ? "primary" : "default";
+};
+
 export const JobCard = ({
   job,
   detail,
@@ -203,17 +210,16 @@ export const JobCard = ({
     }
   }, [isVisible, onVisibilityChange]);
 
-  const status = JobStatus[job.status] ?? "UNKNOWN";
   const jobNumber = String(job.id);
   const heading = `${jobLabel(job.kind)} · ${t`Job ${jobNumber}`}`;
   const creationRoute = job.kind === JobKind.ARCHIVE ? "archive" : job.kind === JobKind.RESTORE ? "restore" : job.kind === JobKind.SCAN ? "scan" : undefined;
 
   return (
     <Card sx={{ overflow: "hidden", textAlign: "left" }} className="job-detail" ref={containerRef}>
-      <CardContent sx={{ p: "18px 20px 16px" }}>
+      <CardContent sx={{ p: 2, "&:last-child": { pb: 2 }, display: "flex", flexDirection: "column", gap: 2 }}>
         <div className="job-card-header">
           <div className="job-heading">
-            <Typography className="job-title" component="h2" sx={{ fontSize: 19, fontWeight: 700 }}>
+            <Typography className="job-title" component="h2" variant="subtitle1">
               {location.pathname === `/jobs/${job.id}` ? (
                 heading
               ) : (
@@ -223,22 +229,22 @@ export const JobCard = ({
               )}
             </Typography>
             {job.targetName && (
-              <Typography variant="body2" color="text.secondary" noWrap title={job.targetName}>
+              <Typography variant="body2" color="textSecondary" noWrap title={job.targetName}>
                 {job.targetName}
               </Typography>
             )}
           </div>
-          <span className={`job-status job-status-${status.toLowerCase()}`}>{jobStatusLabel(job)}</span>
+          <Chip color={statusColor(job)} label={jobStatusLabel(job)} />
         </div>
         {(job.error || job.status === JobStatus.FAILED) && <Feedback>{job.error || t`The attempt recorded no reason.`}</Feedback>}
         {detail ? <div className="job-card-body">{detail}</div> : null}
       </CardContent>
       <Divider />
-      <CardActions disableSpacing sx={{ display: "block", minHeight: 48, p: "6px 12px", boxSizing: "border-box", bgcolor: "#fafbfd" }}>
+      <CardActions disableSpacing sx={{ display: "block", px: 2, py: 1, boxSizing: "border-box", bgcolor: "grey.50" }}>
         <ActionRow>
           {buttons}
           {creationRoute && (
-            <Button component={Link} to={`/${creationRoute}?recreate=${job.id}`}>
+            <Button size="small" component={Link} to={`/${creationRoute}?recreate=${job.id}`}>
               {t`Recreate`}
             </Button>
           )}

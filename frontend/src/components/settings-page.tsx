@@ -11,20 +11,9 @@ import LinearProgress from "@mui/material/LinearProgress";
 import Stack from "@mui/material/Stack";
 import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
 import { ActionRow } from "@/components/action-row";
-import { PageHeading } from "@/components/page-heading";
+import { Page } from "@/components/page";
 import { ActionDialog } from "@/components/action-dialog";
 import { useBeforeUnload, useBlocker } from "react-router";
-
-/**
- * A whole Settings surface: its heading and the settings it holds across the available width.
- * Surfaces compose sections; none of them brings its own frame.
- */
-export const SettingsPage = ({ title, children }: { title: string; children: ReactNode }) => (
-  <Stack useFlexGap spacing={2} sx={{ width: "100%", height: "100%", minHeight: 0, p: 3, overflowY: "auto", textAlign: "left" }}>
-    <PageHeading title={title} />
-    {children}
-  </Stack>
-);
 
 /**
  * One group of settings: its heading and controls.
@@ -58,18 +47,16 @@ export const SettingsSection = ({
           aria-controls={collapsible ? contentID : undefined}
           action={collapsible && <ExpandMoreRoundedIcon sx={{ transform: visible ? "rotate(180deg)" : "none" }} />}
           slotProps={{
-            title: { variant: "subtitle1", fontWeight: 650 },
-            subheader: { variant: "body2" },
+            title: { variant: "subtitle1" },
+            subheader: { variant: "caption" },
             action: { sx: { alignSelf: "center", m: 0 } },
           }}
-          sx={{ width: "100%", textAlign: "left", px: 2.5, py: 1.5, borderBottom: visible ? 1 : 0, borderColor: "divider", bgcolor: "grey.50" }}
+          sx={{ width: "100%", textAlign: "left", px: 2, py: 1.5, borderBottom: visible ? 1 : 0, borderColor: "divider", bgcolor: "grey.50" }}
         />
       )}
       {children && (
-        <CardContent id={contentID} hidden={!visible} sx={{ px: 2.5, py: 2, "&:last-child": { pb: 2 } }}>
-          <Stack useFlexGap spacing={2}>
-            {children}
-          </Stack>
+        <CardContent id={contentID} hidden={!visible} sx={{ p: 2, "&:last-child": { pb: 2 } }}>
+          <Stack spacing={2}>{children}</Stack>
         </CardContent>
       )}
     </Card>
@@ -93,9 +80,9 @@ export const SettingsLoading = ({ loading }: { loading: boolean }) => (loading ?
 
 /** Keep the page frame in place while its editor code and then its values load. */
 export const SettingsEditorPage = ({ title, children }: { title: string; children: ReactNode }) => (
-  <SettingsPage title={title}>
+  <Page title={title}>
     <Suspense fallback={<SettingsLoading loading />}>{children}</Suspense>
-  </SettingsPage>
+  </Page>
 );
 
 /** Shared feedback for loading and saving one Settings group. */

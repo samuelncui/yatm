@@ -1,13 +1,12 @@
 import { t } from "@lingui/core/macro";
 import { useState, type ReactNode } from "react";
 
-import Checkbox from "@mui/material/Checkbox";
 import TextField from "@mui/material/TextField";
 
 import { ArchiveWriteMode, MediaKind, ArchiveMediaTarget, type CompressionOptions, type DeviceSettings } from "@/entity";
 import { ArchiveCompressionSection, changedCompressionFields, concreteCompressionError, resolveCompression } from "@/components/compression-options";
 import { Feedback } from "@/components/feedback";
-import { SettingsField } from "@/components/settings-field";
+import { CheckboxField } from "@/components/settings-field";
 import { TapeDeviceChoice, soleAvailableDevice } from "@/components/tape-device-choice";
 import { useTapeDevices } from "@/components/use-tape-devices";
 
@@ -96,7 +95,6 @@ export const ArchiveDiscFields = ({ disc, submitting, seriesFields }: { disc: Ar
       }}
     />
     <TextField
-      margin="normal"
       fullWidth
       label={t`Disc name`}
       placeholder={t`The Disc's filesystem UUID`}
@@ -106,17 +104,12 @@ export const ArchiveDiscFields = ({ disc, submitting, seriesFields }: { disc: Ar
       onChange={(event) => disc.setName(event.target.value)}
     />
     {disc.settingsMissing && <Feedback severity="error">{t`Device defaults are unavailable. Refresh devices to try again.`}</Feedback>}
-    <SettingsField
+    <CheckboxField
       label={t`Read back after burning`}
       description={t`Reads every burned file back and keeps only matching files. This choice applies to this burn only.`}
-      control={
-        <Checkbox
-          checked={disc.checked ?? false}
-          indeterminate={disc.checked === undefined}
-          disabled={submitting || !disc.device}
-          onChange={(_, value) => disc.setReadBack(value)}
-        />
-      }
+      checked={disc.checked}
+      disabled={submitting || !disc.device}
+      onChange={disc.setReadBack}
     />
     {seriesFields}
     {disc.device && <ArchiveCompressionSection value={disc.compression} disabled={submitting} onChange={disc.setCompression} />}

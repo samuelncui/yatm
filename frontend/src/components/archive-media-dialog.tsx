@@ -114,7 +114,6 @@ export const WriteMediaDialog = ({ job }: { job: Job }) => {
             <TextField
               select
               required
-              margin="normal"
               label={t`Storage type`}
               fullWidth
               value={backend}
@@ -139,7 +138,7 @@ export const WriteMediaDialog = ({ job }: { job: Job }) => {
             {submitError && <Feedback severity="error">{submitError}</Feedback>}
           </DialogContent>
           <DialogActions>
-            <Button type="submit" disabled={!canSubmit}>
+            <Button type="submit" variant="contained" disabled={!canSubmit}>
               {t`Start archive`}
             </Button>
             <Button disabled={submitting} onClick={close}>

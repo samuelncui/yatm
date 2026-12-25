@@ -24,7 +24,7 @@ export const DeviceCompressionFields = ({
   const reset = (label: string, field: keyof CompressionOptions) => (
     <Button
       type="button"
-      size="small"
+      sx={{ flexShrink: 0 }}
       disabled={disabled || current[field] === undefined}
       aria-label={t`Reset ${label} to built-in`}
       onClick={() => set({ ...current, [field]: undefined })}
@@ -44,7 +44,7 @@ export const DeviceCompressionFields = ({
   const frameSizeError = compressionError({ frameSizeMib: current.frameSizeMib });
   return (
     <>
-      <Stack direction="row" useFlexGap spacing={1} sx={{ alignItems: "flex-start", justifyContent: "space-between" }}>
+      <Stack direction="row" spacing={1} sx={{ alignItems: "flex-start", justifyContent: "space-between" }}>
         <SettingsField
           label={labels.enabled}
           description={t`Built-in: ${builtinSwitch}`}
@@ -54,7 +54,7 @@ export const DeviceCompressionFields = ({
         />
         {reset(labels.enabled, "enabled")}
       </Stack>
-      <Stack direction="row" useFlexGap spacing={1} sx={{ alignItems: "flex-start" }}>
+      <Stack direction="row" spacing={1} sx={{ alignItems: "flex-start" }}>
         <TextField
           select
           fullWidth
@@ -72,7 +72,7 @@ export const DeviceCompressionFields = ({
         </TextField>
         {reset(labels.algorithm, "algorithm")}
       </Stack>
-      <Stack direction="row" useFlexGap spacing={1} sx={{ alignItems: "flex-start" }}>
+      <Stack direction="row" spacing={1} sx={{ alignItems: "flex-start" }}>
         <TextField
           select
           fullWidth
@@ -90,10 +90,9 @@ export const DeviceCompressionFields = ({
         </TextField>
         {reset(labels.level, "level")}
       </Stack>
-      <Stack direction="row" useFlexGap spacing={1} sx={{ alignItems: "flex-start" }}>
+      <Stack direction="row" spacing={1} sx={{ alignItems: "flex-start" }}>
         <TextField
           fullWidth
-          size="small"
           type="number"
           label={labels.workers}
           placeholder={String(builtinWorkers)}
@@ -106,10 +105,9 @@ export const DeviceCompressionFields = ({
         />
         {reset(labels.workers, "workers")}
       </Stack>
-      <Stack direction="row" useFlexGap spacing={1} sx={{ alignItems: "flex-start" }}>
+      <Stack direction="row" spacing={1} sx={{ alignItems: "flex-start" }}>
         <TextField
           fullWidth
-          size="small"
           type="number"
           label={labels.frameSizeMib}
           placeholder={String(builtinFrameSize)}

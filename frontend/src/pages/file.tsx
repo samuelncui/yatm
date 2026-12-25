@@ -172,7 +172,7 @@ export const FileBrowser = ({ layout }: { layout: LibraryLayout }) => {
           )
         }
       />
-      <Grid className="browser-container" container columnSpacing={1.5}>
+      <Grid className="browser-container" container columnSpacing={2}>
         <Grid
           component="section"
           aria-label={t`Left file pane`}

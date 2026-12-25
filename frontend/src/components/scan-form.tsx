@@ -2,21 +2,7 @@ import { t } from "@lingui/core/macro";
 import { Feedback } from "@/components/feedback";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import {
-  Button,
-  Card,
-  Checkbox,
-  CircularProgress,
-  FormControlLabel,
-  IconButton,
-  List,
-  ListItem,
-  ListItemText,
-  MenuItem,
-  Stack,
-  TextField,
-  Typography,
-} from "@mui/material";
+import { Button, Card, CardContent, CircularProgress, IconButton, List, ListItem, ListItemText, MenuItem, Stack, TextField, Typography } from "@mui/material";
 import Close from "@mui/icons-material/Close";
 import { mediaCli, locationCli, scanJobCli } from "@/api";
 import { FileScope, FileSelection, Location, MediaKind, PreviewPolicy, ScanJobSpec, ScanResultPolicy, ScanSignaturePolicy } from "@/entity";
@@ -33,6 +19,8 @@ import { PreviewPolicySelect, usePreviewGeneration } from "./preview-policy-sele
 import { ScanSelectionDialog } from "./scan-selection-dialog";
 import { scanSelectionKey, type ScanSelectionEntry } from "./scan-selection";
 import { ActionRow } from "./action-row";
+import { Page } from "./page";
+import { CheckboxField } from "./settings-field";
 import { SettingsSection } from "./settings-page";
 
 type ScanTarget =
@@ -222,203 +210,199 @@ export const ScanForm = ({ initial }: { initial: InitialScan }) => {
     }
   };
   return (
-    <div className="job-create-page">
-      <div className="short-form-page">
-        <Card className="job-create-card">
-          {initial.priority !== undefined && (
-            <Feedback severity="info">{t`Review the original selections and options, then submit to create a new Job. Priority: ${priorityLabel}.`}</Feedback>
-          )}
-          {initial.creationReason && <Feedback severity="warning">{initial.creationReason}</Feedback>}
-          <TextField
-            select
-            label={t`Source`}
-            value={target.kind}
-            disabled={busy}
-            onChange={(event) => changeTarget(emptyTarget(event.target.value as ScanTarget["kind"]))}
-          >
-            <MenuItem value="location">{t`Location`}</MenuItem>
-            <MenuItem value="files">{t`Files`}</MenuItem>
-            <MenuItem value="device">{t`Device`}</MenuItem>
-          </TextField>
-          {target.kind === "location" && (
-            <>
-              <LocationSearchSelect
-                value={target.location}
-                disabled={busy}
-                onChange={(location) => changeTarget({ kind: "location", location, partial: false, entries: [] })}
-              />
-              <TextField
-                select
-                label={t`Scope`}
-                value={target.partial ? "selected" : "all"}
-                disabled={busy || loadingTarget || !target.location}
-                onChange={(event) => setTarget({ ...target, partial: event.target.value === "selected" })}
-              >
-                <MenuItem value="all">{t`Entire Location`}</MenuItem>
-                <MenuItem value="selected">{t`Selected files and folders`}</MenuItem>
-              </TextField>
-            </>
-          )}
-          {target.kind === "device" && !loadingTarget && (
-            <ScanDeviceSelect value={target.device} hint={target.hint} list={list} scriptGroup={scriptGroup} disabled={busy} onChange={chooseDevice} />
-          )}
-          {!!inspectedDevice && (
-            <>
-              <MediaInspectResult reply={inspection.reply} loading={inspection.loading} error={inspection.error} />
-              {inspection.error && (
-                <div>
-                  <Button disabled={busy} onClick={inspectDevice}>
-                    {t`Retry`}
-                  </Button>
-                </div>
-              )}
-              {unrecorded && <ScanTapeReadFields value={tapeRead} disabled={busy} onChange={setTapeRead} />}
-            </>
-          )}
-          {loadingTarget && (
-            <Stack direction="row" role="status" sx={{ gap: 1, alignItems: "center" }}>
-              <CircularProgress size={16} />
-              <Typography variant="body2">{t`Loading source…`}</Typography>
-            </Stack>
-          )}
-          {selectedRange && (
-            <>
-              <Stack direction="row" sx={{ alignItems: "center", gap: 1 }}>
-                <Typography variant="body2" sx={{ flex: 1 }}>
-                  {entryCount === 1 ? t`${entryCount} selected root` : t`${entryCount} selected roots`}
-                </Typography>
-                <Button disabled={busy || loadingTarget} onClick={() => setChoosing(true)}>
-                  {t`Edit selection`}
-                </Button>
-                <Button disabled={busy || !entries.length} onClick={() => setEntries([])}>
-                  {t`Clear`}
-                </Button>
-              </Stack>
-              {!!entries.length && (
-                <List dense aria-label={t`Selected roots`} sx={{ maxHeight: 220, overflowY: "auto", py: 0 }}>
-                  {entries.map((entry, index) => (
-                    <ListItem
-                      key={`${scanSelectionKey(entry)}:${index}`}
-                      secondaryAction={
-                        <IconButton disabled={busy} aria-label={removeLabel(entry.path)} onClick={() => setEntries(entries.filter((_, at) => at !== index))}>
-                          <Close fontSize="small" />
-                        </IconButton>
-                      }
-                    >
-                      <ListItemText
-                        primary={entry.name}
-                        secondary={[entry.path, entry.unavailableReason].filter(Boolean).join(" · ")}
-                        slotProps={{ primary: { noWrap: true }, secondary: { noWrap: true, title: entry.path } }}
-                      />
-                    </ListItem>
-                  ))}
-                </List>
-              )}
-            </>
-          )}
-          {target.kind !== "device" && (
+    <Page title={t({ message: "Scan", context: "Job kind" })}>
+      <Card>
+        <CardContent sx={{ p: 2, "&:last-child": { pb: 2 } }}>
+          <Stack spacing={2}>
+            {initial.priority !== undefined && (
+              <Feedback severity="info">{t`Review the original selections and options, then submit to create a new Job. Priority: ${priorityLabel}.`}</Feedback>
+            )}
+            {initial.creationReason && <Feedback severity="warning">{initial.creationReason}</Feedback>}
             <TextField
               select
-              label={t`Results`}
-              helperText={
-                options.resultPolicy === ScanResultPolicy.REPORT_ONLY
-                  ? t`Does not publish Library or inventory changes. Selected reads and Preview generation still run.`
-                  : undefined
-              }
+              label={t`Source`}
+              value={target.kind}
               disabled={busy}
-              value={options.resultPolicy}
-              onChange={(event) => update({ resultPolicy: Number(event.target.value) })}
+              onChange={(event) => changeTarget(emptyTarget(event.target.value as ScanTarget["kind"]))}
             >
-              <MenuItem value={ScanResultPolicy.REPORT_ONLY}>{t`View results only`}</MenuItem>
-              <MenuItem value={ScanResultPolicy.PUBLISH_ORIGINALS}>{t`Update Library originals`}</MenuItem>
+              <MenuItem value="location">{t`Location`}</MenuItem>
+              <MenuItem value="files">{t`Files`}</MenuItem>
+              <MenuItem value="device">{t`Device`}</MenuItem>
             </TextField>
-          )}
-          <PreviewPolicySelect
-            generation={generation}
-            value={options.previewPolicy}
-            disabled={busy || (!canPreview && options.previewPolicy === PreviewPolicy.NONE)}
-            onChange={(previewPolicy) => update({ previewPolicy })}
-            helperText={!canPreview ? t`Not supported on Tape` : undefined}
-          />
-          <SettingsSection
-            title={t`Advanced`}
-            collapsible
-            hasError={!!error}
-            description={[
-              complete || options.signaturePolicy === ScanSignaturePolicy.FORCE_READ
-                ? t`Read every file`
-                : options.signaturePolicy === ScanSignaturePolicy.FILL_MISSING
-                  ? t`Read new and changed files`
-                  : t`Reuse known signatures only`,
-              !cacheApplies || options.writeSignatureCache ? "" : t`No signature cache`,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          >
-            {!complete && (
+            {target.kind === "location" && (
+              <>
+                <LocationSearchSelect
+                  value={target.location}
+                  disabled={busy}
+                  onChange={(location) => changeTarget({ kind: "location", location, partial: false, entries: [] })}
+                />
+                <TextField
+                  select
+                  label={t`Scope`}
+                  value={target.partial ? "selected" : "all"}
+                  disabled={busy || loadingTarget || !target.location}
+                  onChange={(event) => setTarget({ ...target, partial: event.target.value === "selected" })}
+                >
+                  <MenuItem value="all">{t`Entire Location`}</MenuItem>
+                  <MenuItem value="selected">{t`Selected files and folders`}</MenuItem>
+                </TextField>
+              </>
+            )}
+            {target.kind === "device" && !loadingTarget && (
+              <ScanDeviceSelect value={target.device} hint={target.hint} list={list} scriptGroup={scriptGroup} disabled={busy} onChange={chooseDevice} />
+            )}
+            {!!inspectedDevice && (
+              <>
+                <MediaInspectResult reply={inspection.reply} loading={inspection.loading} error={inspection.error} />
+                {inspection.error && (
+                  <ActionRow>
+                    <Button disabled={busy} onClick={inspectDevice}>
+                      {t`Retry`}
+                    </Button>
+                  </ActionRow>
+                )}
+                {unrecorded && <ScanTapeReadFields value={tapeRead} disabled={busy} onChange={setTapeRead} />}
+              </>
+            )}
+            {loadingTarget && (
+              <Stack direction="row" role="status" sx={{ gap: 1, alignItems: "center" }}>
+                <CircularProgress size={16} />
+                <Typography variant="body2">{t`Loading source…`}</Typography>
+              </Stack>
+            )}
+            {selectedRange && (
+              <>
+                <Stack direction="row" sx={{ alignItems: "center", gap: 1 }}>
+                  <Typography variant="body2" sx={{ flex: 1 }}>
+                    {entryCount === 1 ? t`${entryCount} selected root` : t`${entryCount} selected roots`}
+                  </Typography>
+                  <Button disabled={busy || loadingTarget} onClick={() => setChoosing(true)}>
+                    {t`Edit selection`}
+                  </Button>
+                  <Button disabled={busy || !entries.length} onClick={() => setEntries([])}>
+                    {t`Clear`}
+                  </Button>
+                </Stack>
+                {!!entries.length && (
+                  <List dense aria-label={t`Selected roots`} sx={{ maxHeight: 220, overflowY: "auto", py: 0 }}>
+                    {entries.map((entry, index) => (
+                      <ListItem
+                        key={`${scanSelectionKey(entry)}:${index}`}
+                        secondaryAction={
+                          <IconButton disabled={busy} aria-label={removeLabel(entry.path)} onClick={() => setEntries(entries.filter((_, at) => at !== index))}>
+                            <Close fontSize="small" />
+                          </IconButton>
+                        }
+                      >
+                        <ListItemText
+                          primary={entry.name}
+                          secondary={[entry.path, entry.unavailableReason].filter(Boolean).join(" · ")}
+                          slotProps={{ primary: { noWrap: true }, secondary: { noWrap: true, title: entry.path } }}
+                        />
+                      </ListItem>
+                    ))}
+                  </List>
+                )}
+              </>
+            )}
+            {target.kind !== "device" && (
               <TextField
                 select
-                label={t`Signatures`}
-                value={options.signaturePolicy}
+                label={t`Results`}
+                helperText={
+                  options.resultPolicy === ScanResultPolicy.REPORT_ONLY
+                    ? t`Does not publish Library or inventory changes. Selected reads and Preview generation still run.`
+                    : undefined
+                }
                 disabled={busy}
-                onChange={(event) => update({ signaturePolicy: Number(event.target.value) })}
+                value={options.resultPolicy}
+                onChange={(event) => update({ resultPolicy: Number(event.target.value) })}
               >
-                <MenuItem value={ScanSignaturePolicy.KNOWN_ONLY}>{t`Reuse known signatures only`}</MenuItem>
-                <MenuItem value={ScanSignaturePolicy.FILL_MISSING}>{t`Read new and changed files`}</MenuItem>
-                <MenuItem value={ScanSignaturePolicy.FORCE_READ}>{t`Read every file`}</MenuItem>
+                <MenuItem value={ScanResultPolicy.REPORT_ONLY}>{t`View results only`}</MenuItem>
+                <MenuItem value={ScanResultPolicy.PUBLISH_ORIGINALS}>{t`Update Library originals`}</MenuItem>
               </TextField>
             )}
-            <FormControlLabel
-              control={
-                <Checkbox
-                  disabled={busy || !cacheApplies}
-                  checked={cacheApplies && options.writeSignatureCache}
-                  onChange={(_, writeSignatureCache) => update({ writeSignatureCache })}
-                />
-              }
-              label={t`Write signature cache`}
+            <PreviewPolicySelect
+              generation={generation}
+              value={options.previewPolicy}
+              disabled={busy || (!canPreview && options.previewPolicy === PreviewPolicy.NONE)}
+              onChange={(previewPolicy) => update({ previewPolicy })}
+              helperText={!canPreview ? t`Not supported on Tape` : undefined}
             />
-            <Typography variant="body2" color="text.secondary">
-              {t`Writes an extended attribute; file content is unchanged.`}
-            </Typography>
-          </SettingsSection>
-          {!complete && options.signaturePolicy === ScanSignaturePolicy.KNOWN_ONLY && options.previewPolicy !== PreviewPolicy.NONE && (
-            <Feedback
-              severity="info"
-              action={
-                <Button disabled={busy} onClick={() => update({ signaturePolicy: ScanSignaturePolicy.FILL_MISSING })}>
-                  {t`Read new and changed files`}
-                </Button>
-              }
+            <SettingsSection
+              title={t`Advanced`}
+              collapsible
+              hasError={!!error}
+              description={[
+                complete || options.signaturePolicy === ScanSignaturePolicy.FORCE_READ
+                  ? t`Read every file`
+                  : options.signaturePolicy === ScanSignaturePolicy.FILL_MISSING
+                    ? t`Read new and changed files`
+                    : t`Reuse known signatures only`,
+                !cacheApplies || options.writeSignatureCache ? "" : t`No signature cache`,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             >
-              {t`Preview generation skips files whose signatures are unknown. Read new and changed files to include them.`}
-            </Feedback>
-          )}
-          {!canPreview && options.previewPolicy !== PreviewPolicy.NONE && (
-            <Feedback severity="error">{t`A Tape cannot generate Previews. Choose another device or turn Previews off.`}</Feedback>
-          )}
-          {entries.some((entry) => entry.unavailableReason) && (
-            <Feedback severity="error">{t`Some selected entries are unavailable. Remove them or select them again before starting.`}</Feedback>
-          )}
-          {error && <Feedback severity="error">{error}</Feedback>}
-          <ActionRow className="job-create-actions">
-            <Button variant="contained" disabled={busy || !ready} onClick={() => void submit()}>
-              {busy ? t`Creating…` : t`Start scan`}
-            </Button>
-          </ActionRow>
-          {choosing && target.kind !== "device" && (
-            <ScanSelectionDialog
-              entries={entries}
-              location={target.kind === "location" ? (target.location ?? undefined) : undefined}
-              onClose={() => setChoosing(false)}
-              onChoose={(next) => {
-                setEntries(next);
-                setChoosing(false);
-              }}
-            />
-          )}
-        </Card>
-      </div>
-    </div>
+              {!complete && (
+                <TextField
+                  select
+                  label={t`Signatures`}
+                  value={options.signaturePolicy}
+                  disabled={busy}
+                  onChange={(event) => update({ signaturePolicy: Number(event.target.value) })}
+                >
+                  <MenuItem value={ScanSignaturePolicy.KNOWN_ONLY}>{t`Reuse known signatures only`}</MenuItem>
+                  <MenuItem value={ScanSignaturePolicy.FILL_MISSING}>{t`Read new and changed files`}</MenuItem>
+                  <MenuItem value={ScanSignaturePolicy.FORCE_READ}>{t`Read every file`}</MenuItem>
+                </TextField>
+              )}
+              <CheckboxField
+                label={t`Write signature cache`}
+                description={t`Writes an extended attribute; file content is unchanged.`}
+                checked={cacheApplies && options.writeSignatureCache}
+                disabled={busy || !cacheApplies}
+                onChange={(writeSignatureCache) => update({ writeSignatureCache })}
+              />
+            </SettingsSection>
+            {!complete && options.signaturePolicy === ScanSignaturePolicy.KNOWN_ONLY && options.previewPolicy !== PreviewPolicy.NONE && (
+              <Feedback
+                severity="info"
+                action={
+                  <Button disabled={busy} onClick={() => update({ signaturePolicy: ScanSignaturePolicy.FILL_MISSING })}>
+                    {t`Read new and changed files`}
+                  </Button>
+                }
+              >
+                {t`Preview generation skips files whose signatures are unknown. Read new and changed files to include them.`}
+              </Feedback>
+            )}
+            {!canPreview && options.previewPolicy !== PreviewPolicy.NONE && (
+              <Feedback severity="error">{t`A Tape cannot generate Previews. Choose another device or turn Previews off.`}</Feedback>
+            )}
+            {entries.some((entry) => entry.unavailableReason) && (
+              <Feedback severity="error">{t`Some selected entries are unavailable. Remove them or select them again before starting.`}</Feedback>
+            )}
+            {error && <Feedback severity="error">{error}</Feedback>}
+          </Stack>
+        </CardContent>
+      </Card>
+      <ActionRow>
+        <Button variant="contained" disabled={busy || !ready} onClick={() => void submit()}>
+          {busy ? t`Creating…` : t`Start scan`}
+        </Button>
+      </ActionRow>
+      {choosing && target.kind !== "device" && (
+        <ScanSelectionDialog
+          entries={entries}
+          location={target.kind === "location" ? (target.location ?? undefined) : undefined}
+          onClose={() => setChoosing(false)}
+          onChoose={(next) => {
+            setEntries(next);
+            setChoosing(false);
+          }}
+        />
+      )}
+    </Page>
   );
 };

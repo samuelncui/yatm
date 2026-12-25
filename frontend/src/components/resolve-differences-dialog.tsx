@@ -18,6 +18,7 @@ import {
 import { toast } from "react-toastify";
 import { mediaCli } from "@/api";
 import { PositionHealth, ScanContentChoice, ScanVanishedChoice, type Position } from "@/entity";
+import { ActionRow } from "@/components/action-row";
 import { Feedback } from "@/components/feedback";
 import { copyHealthLabel } from "@/components/file-content";
 import { errorMessage } from "@/tools";
@@ -40,7 +41,7 @@ const ChoiceGroup = <T extends number>({
 }) => {
   const labelID = useId();
   return (
-    <FormControl margin="normal" fullWidth>
+    <FormControl fullWidth>
       <FormLabel id={labelID}>{label}</FormLabel>
       <RadioGroup aria-labelledby={labelID} value={value === 0 ? "" : String(value)} onChange={(event) => onChange(Number(event.target.value) as T)}>
         {options.map(([option, text]) => (
@@ -164,7 +165,7 @@ export const ResolveDifferencesDialog = ({
       }}
     >
       <DialogTitle>{t`${mediaName} · Resolve differences`}</DialogTitle>
-      <DialogContent>
+      <DialogContent dividers>
         {error && <Feedback severity="error">{error}</Feedback>}
         {(loadError || probeError) && (
           <Feedback severity="error" action={<Button onClick={retry}>{t`Try again`}</Button>}>
@@ -179,9 +180,11 @@ export const ResolveDifferencesDialog = ({
           ))}
         </List>
         {more && (
-          <Button disabled={loading} onClick={() => void load(positions.at(-1)?.path)}>
-            {t`Load more`}
-          </Button>
+          <ActionRow>
+            <Button disabled={loading} onClick={() => void load(positions.at(-1)?.path)}>
+              {t`Load more`}
+            </Button>
+          </ActionRow>
         )}
         {loading && positions.length === 0 && <p role="status">{t`Loading pending differences…`}</p>}
         {present && !showChanged && !showVanished && <p role="status">{t`No pending differences`}</p>}

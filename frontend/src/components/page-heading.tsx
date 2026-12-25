@@ -10,11 +10,11 @@ import Typography from "@mui/material/Typography";
 export const PageHeading = ({ title, description, actions }: { title: string; description?: ReactNode; actions?: ReactNode }) => (
   <Stack spacing={1}>
     <Stack sx={{ minWidth: 0 }}>
-      <Typography component="h1" variant="h5" sx={{ fontWeight: 650 }}>
+      <Typography component="h1" variant="h5">
         {title}
       </Typography>
       {description && (
-        <Typography variant="body2" color="text.secondary">
+        <Typography variant="body2" color="textSecondary">
           {description}
         </Typography>
       )}

@@ -109,7 +109,7 @@ export const CreateSeriesDialog = ({
     >
       <DialogTitle id={titleID}>{t`Create Media series`}</DialogTitle>
       <DialogContent>
-        <Grid container spacing={2} sx={{ pt: 1 }}>
+        <Grid container spacing={2}>
           <Grid size={12}>
             <TextField autoFocus required fullWidth label={t`Name`} value={name} disabled={busy} onChange={(event) => setName(event.target.value)} />
           </Grid>
@@ -184,12 +184,12 @@ const SeriesSizes = ({ k, m, bytes }: { k: number; m: number; bytes?: bigint }) 
   const peaks = scratchPeaks(k, m);
   const space = (shards: number) => (shard === undefined ? "—" : formatFilesize(shard * BigInt(shards)));
   return (
-    <Stack spacing={1} sx={{ mt: 2 }}>
+    <Stack spacing={1}>
       <Typography variant="body2">{t`Of any ${consecutive} consecutive Media, ${losses} can be lost.`}</Typography>
       <Typography variant="body2">{t`Shard size: ${size}`}</Typography>
       <Typography variant="body2">{t`The most scratch space the series needs:`}</Typography>
       <TableContainer>
-        <Table size="small" aria-label={t`Scratch space`}>
+        <Table aria-label={t`Scratch space`}>
           <TableHead>
             <TableRow>
               <TableCell sx={labelCell} />

@@ -159,12 +159,12 @@ const restoreSummary = (summary: GetRestoreJobProgressResponse["summary"]) => {
   const pending = String(summary!.pendingFiles);
   const failed = String(summary!.failedFiles);
   return (
-    <Stack className="product-actions" direction="row" spacing={1} useFlexGap sx={{ alignItems: "center", flexWrap: "wrap" }} aria-label={t`Restore results`}>
-      <Chip label={t`${verified} verified`} color="success" variant="outlined" />
-      {summary!.damagedFiles > 0n && <Chip label={t`${damaged} recovered with damage`} color="warning" variant="outlined" />}
-      {summary!.unlinkedFiles > 0n && <Chip label={t`${unlinked} not linked`} variant="outlined" />}
-      {summary!.failedFiles > 0n && <Chip label={t`${failed} not restored`} color="error" variant="outlined" />}
-      {summary!.pendingFiles > 0n && <Chip label={t`${pending} pending`} variant="outlined" />}
+    <Stack direction="row" spacing={1} sx={{ alignItems: "center", flexWrap: "wrap" }} aria-label={t`Restore results`}>
+      <Chip label={t`${verified} verified`} color="success" />
+      {summary!.damagedFiles > 0n && <Chip label={t`${damaged} recovered with damage`} color="warning" />}
+      {summary!.unlinkedFiles > 0n && <Chip label={t`${unlinked} not linked`} />}
+      {summary!.failedFiles > 0n && <Chip label={t`${failed} not restored`} color="error" />}
+      {summary!.pendingFiles > 0n && <Chip label={t`${pending} pending`} />}
     </Stack>
   );
 };
@@ -179,13 +179,12 @@ const mediaStatusLabel = (name: string, status: CopyStatus, rebuildFileCount: bi
 };
 
 const restoreMediaChips = (media: RestoreMedia[], storage?: Map<bigint, Media>) => (
-  <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap", marginTop: 2 }}>
+  <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap" }}>
     {media.map((value) => (
       <Chip
         key={value.mediaId.toString()}
         label={mediaStatusLabel(storage?.get(value.mediaId)?.name || value.identity, value.status, value.rebuildFileCount)}
         color={value.status === CopyStatus.COMPLETED ? "success" : "primary"}
-        variant="outlined"
       />
     ))}
   </Stack>

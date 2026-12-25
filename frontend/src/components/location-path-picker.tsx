@@ -12,12 +12,12 @@ import {
   ListItemButton,
   ListItemIcon,
   ListItemText,
-  Stack,
   Typography,
 } from "@mui/material";
 import FolderOutlined from "@mui/icons-material/FolderOutlined";
 import { locationCli } from "@/api";
 import type { BrowsePathsResponse } from "@/entity";
+import { ActionRow } from "@/components/action-row";
 import { Feedback } from "@/components/feedback";
 import { errorMessage } from "@/tools";
 
@@ -73,15 +73,15 @@ export const LocationPathPicker = ({ initialPath, onChoose, onClose }: { initial
     <Dialog open onClose={close} maxWidth="sm" fullWidth scroll="paper">
       <DialogTitle>{t`Choose directory`}</DialogTitle>
       <DialogContent dividers>
-        <Stack direction="row" sx={{ alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+        <ActionRow>
           <Button disabled={!path} onClick={() => navigate(paths.slice(0, -1))}>
             {t`Back`}
           </Button>
           <Button disabled={!path} onClick={() => navigate([])}>
             {t`Allowed directories`}
           </Button>
-        </Stack>
-        {path && <Typography sx={{ overflowWrap: "anywhere", my: 1 }}>{page?.path ?? path}</Typography>}
+        </ActionRow>
+        {path && <Typography sx={{ overflowWrap: "anywhere" }}>{page?.path ?? path}</Typography>}
         {loading &&
           (page?.directories.length ? <LinearProgress aria-label={t`Loading directories`} /> : <ListPlaceholder loading label={t`Loading directories…`} />)}
         {error && <Feedback action={<Button onClick={() => void load(error.cursor, error.path)}>{t`Retry`}</Button>}>{error.message}</Feedback>}
@@ -97,9 +97,11 @@ export const LocationPathPicker = ({ initialPath, onChoose, onClose }: { initial
         </List>
         {!loading && !error && page?.directories.length === 0 && <ListPlaceholder label={t`No directories.`} />}
         {page?.nextCursor && (
-          <Button disabled={loading || !!error} onClick={() => void load(page.nextCursor, page.path)}>
-            {t`Load more directories`}
-          </Button>
+          <ActionRow>
+            <Button disabled={loading || !!error} onClick={() => void load(page.nextCursor, page.path)}>
+              {t`Load more directories`}
+            </Button>
+          </ActionRow>
         )}
       </DialogContent>
       <DialogActions>

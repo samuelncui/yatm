@@ -41,7 +41,6 @@ export const PreviewSettingsBrowser = () => {
       <Stack
         component="form"
         noValidate
-        useFlexGap
         spacing={2}
         onSubmit={(event) => {
           event.preventDefault();
@@ -76,11 +75,10 @@ export const PreviewSettingsBrowser = () => {
             {draft.generators.length === 0 && <Alert severity="info">{t`No Preview generators are configured.`}</Alert>}
             {draft.generators.length > 0 && (
               <SettingsSection title={t`Output`} description={t`File routes, dimensions, format and quality are captured by new Jobs.`}>
-                <Stack useFlexGap spacing={2}>
+                <Stack spacing={2}>
                   <Autocomplete
                     disableClearable
                     openOnFocus
-                    size="small"
                     disabled={loading || saving}
                     options={draft.generators.map((_, index) => index)}
                     value={activeSelected}
@@ -114,7 +112,6 @@ export const PreviewSettingsBrowser = () => {
                 <Grid size={{ xs: 12, lg: 8 }}>
                   <TextField
                     fullWidth
-                    size="small"
                     label={t`Executable`}
                     helperText={
                       commandChanged
@@ -159,7 +156,7 @@ export const PreviewSettingsBrowser = () => {
               </Grid>
             </SettingsSection>
             <SettingsSection title={t`Supported formats`} collapsible hasError={!!generation.error}>
-              <Stack useFlexGap spacing={1}>
+              <Stack spacing={1}>
                 {generation.capabilities && (
                   <>
                     <div>
@@ -235,7 +232,7 @@ const GeneratorForm = ({
         ];
   return (
     <FormControl component="fieldset" fullWidth disabled={disabled} aria-label={label}>
-      <Stack useFlexGap spacing={2}>
+      <Stack spacing={2}>
         <SettingsField
           label={t`Enabled`}
           control={<Checkbox checked={generator.enabled} disabled={disabled} onChange={(_, enabled) => onChange({ ...generator, enabled })} />}
@@ -251,7 +248,6 @@ const GeneratorForm = ({
               select
               fullWidth
               disabled={disabled}
-              size="small"
               label={t`Output format`}
               value={value.format}
               onChange={(event) => change("format", event.target.value)}
@@ -306,7 +302,6 @@ const GeneratorForm = ({
             freeSolo
             clearOnBlur
             disableCloseOnSelect
-            size="small"
             disabled={disabled}
             options={[...new Set([...(supportedExtensions ?? []), ...generator.extensions.map((entry) => entry.name)])]}
             value={generator.extensions.filter((entry) => entry.enabled).map((entry) => entry.name)}
@@ -343,7 +338,6 @@ const GeneratorForm = ({
                       // Let Chip own deletion instead of Autocomplete turning it into an uncheck.
                       if (event.key === "Backspace" || event.key === "Delete") event.stopPropagation();
                     }}
-                    size="small"
                     label={value}
                     color={supportedExtensions?.includes(value) ? "default" : "warning"}
                   />

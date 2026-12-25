@@ -13,45 +13,12 @@
 .job-title {
   min-width: 0;
   overflow-wrap: anywhere;
-  color: #162238;
-  letter-spacing: -0.01em;
-}
-
-.job-status {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  min-height: 24px;
-  padding: 0 9px;
-  border-radius: 999px;
-  color: #526173;
-  background: #edf1f5;
-  font-size: 11px;
-  font-weight: 750;
-  letter-spacing: 0.04em;
-}
-
-.job-status-completed {
-  color: #047857;
-  background: #dff7ee;
-}
-
-.job-status-running,
-.job-status-indexing {
-  color: #1d4ed8;
-  background: #e3edff;
-}
-
-.job-status-failed {
-  color: #b42318;
-  background: #fee9e7;
 }
 
 .job-card-body {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  margin-top: 18px;
+  gap: 16px;
 }
 
 .job-progress {
@@ -59,10 +26,10 @@
 }
 
 .job-metrics {
-  margin-top: 17px;
+  margin-top: 16px;
   display: grid;
   grid-template-columns: repeat(4, minmax(120px, 1fr));
-  gap: 18px 24px;
+  gap: 16px 24px;
 }
 
 .job-metric {
@@ -72,9 +39,8 @@
   gap: 4px;
 
   span {
-    color: #7a8797;
-    font-size: 12px;
-    font-weight: 600;
+    color: var(--yatm-palette-text-secondary);
+    font: var(--yatm-font-overline);
   }
 
   .job-metric-label {
@@ -85,9 +51,7 @@
 
   strong {
     overflow: hidden;
-    color: #26354a;
-    font-size: 14px;
-    font-weight: 650;
+    font: var(--yatm-font-subtitle2);
     text-overflow: ellipsis;
     white-space: nowrap;
   }

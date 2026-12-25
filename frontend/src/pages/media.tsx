@@ -475,7 +475,7 @@ export const MediaBrowser = () => {
     <Fragment>
       {mediaDialog}
       <Box className="browser-box">
-        <Grid className="browser-container" container columnSpacing={1.5}>
+        <Grid className="browser-container" container columnSpacing={2}>
           <Grid component="section" aria-label={t`Media browser`} className="browser" size={7}>
             <FileBrowser instanceId="media" {...browserProps} clearSelectionOnOutsideClick={false}>
               <FileNavbar />

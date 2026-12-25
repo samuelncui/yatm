@@ -9,15 +9,15 @@ import Dialog from "@mui/material/Dialog";
 import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
-import FormControlLabel from "@mui/material/FormControlLabel";
 import TextField from "@mui/material/TextField";
-import { Checkbox, Stack, Typography } from "@mui/material";
+import { Stack, Typography } from "@mui/material";
 
 import { filesCli } from "@/api";
 import type { FileData } from "@samuelncui/chonky";
 import { fileOperationReference } from "@/components/file-operations";
 import { allowsFileOperation, filesEntryData } from "@/components/files-browser";
 import { FileOperationKind } from "@/entity";
+import { CheckboxField } from "@/components/settings-field";
 import { TagSelect } from "@/components/tag-select";
 import { errorMessage } from "@/tools";
 import { maxNoteLength, normalizeTags, tagDelta, unicodeLength, validateNote, validateTags } from "./file-metadata";
@@ -90,8 +90,8 @@ const FileMetadataEditor = ({ files, onClose, onSaved }: Omit<Props, "open">) =>
     <Dialog open onClose={submitting ? undefined : onClose} maxWidth="sm" fullWidth>
       <DialogTitle>{t`Edit tags & note`}</DialogTitle>
       <DialogContent>
-        <Stack spacing={2} sx={{ pt: 1 }}>
-          <Typography variant="body2" color="text.secondary">
+        <Stack spacing={2}>
+          <Typography variant="body2" color="textSecondary">
             {t`${selectedCount} selected files`}
           </Typography>
           <TagSelect
@@ -101,10 +101,7 @@ const FileMetadataEditor = ({ files, onClose, onSaved }: Omit<Props, "open">) =>
             error={Boolean(tagError)}
             helperText={tagError || t`Shared tags are shown. Tags unique to individual files are kept.`}
           />
-          <FormControlLabel
-            control={<Checkbox checked={replaceNote} onChange={(_, checked) => setReplaceNote(checked)} disabled={submitting} />}
-            label={t`Replace the note on every selected file`}
-          />
+          <CheckboxField label={t`Replace the note on every selected file`} checked={replaceNote} disabled={submitting} onChange={setReplaceNote} />
           {replaceNote && (
             <TextField
               multiline

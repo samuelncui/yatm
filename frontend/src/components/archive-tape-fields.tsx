@@ -7,6 +7,7 @@ import TextField from "@mui/material/TextField";
 
 import { ArchiveWriteMode, DeviceReason, TapeRecordMode } from "@/entity";
 import { ArchiveCompressionSection } from "@/components/compression-options";
+import { ActionRow } from "@/components/action-row";
 import { Feedback } from "@/components/feedback";
 import { MediaInspectResult } from "@/components/media-inspect";
 import { tapeEncryption } from "@/components/media-inspector";
@@ -40,7 +41,6 @@ export const ArchiveTapeFields = ({ tape, submitting, seriesFields }: { tape: Ar
           <TextField
             select
             fullWidth
-            margin="normal"
             label={t`Tape format`}
             value={form.format}
             disabled={submitting || form.mode === ArchiveWriteMode.APPEND}
@@ -56,7 +56,6 @@ export const ArchiveTapeFields = ({ tape, submitting, seriesFields }: { tape: Ar
             <TextField
               select
               fullWidth
-              margin="normal"
               label={t`Tape action`}
               value={form.mode}
               disabled={submitting}
@@ -99,7 +98,6 @@ const TapeBarcodeFields = ({ tape, submitting }: { tape: ArchiveTape; submitting
         <>
           <TextField
             required
-            margin="normal"
             label={t`Tape barcode`}
             placeholder="ABC123"
             helperText={t`Enter six letters or digits, without the LTO suffix.`}
@@ -108,12 +106,14 @@ const TapeBarcodeFields = ({ tape, submitting }: { tape: ArchiveTape; submitting
             disabled={submitting}
             onChange={(event) => tape.changeBarcode(event.target.value)}
           />
-          <Button disabled={submitting || tape.checking || tape.devicesLoading || !/^[A-Z0-9]{6}$/.test(tape.barcode)} onClick={tape.check}>
-            {t`Check Tape`}
-          </Button>
+          <ActionRow>
+            <Button disabled={submitting || tape.checking || tape.devicesLoading || !/^[A-Z0-9]{6}$/.test(tape.barcode)} onClick={tape.check}>
+              {t`Check Tape`}
+            </Button>
+          </ActionRow>
         </>
       )}
-      {!tar && inspection.reply?.identity && <TextField margin="normal" label={t`Tape barcode`} fullWidth value={inspection.reply.identity} disabled />}
+      {!tar && inspection.reply?.identity && <TextField label={t`Tape barcode`} fullWidth value={inspection.reply.identity} disabled />}
     </>
   );
 };
@@ -153,7 +153,6 @@ const FormatFields = ({ tape, submitting }: { tape: ArchiveTape; submitting: boo
       <Alert severity="warning">{t`FORMAT erases the Tape. Confirm its barcode before starting.`}</Alert>
       {!tape.existing && <Alert severity="info">{t`A new key is generated for FORMAT.`}</Alert>}
       <TextField
-        margin="normal"
         label={t`Tape Name`}
         placeholder={tape.defaultName}
         fullWidth
@@ -163,7 +162,6 @@ const FormatFields = ({ tape, submitting }: { tape: ArchiveTape; submitting: boo
       />
       <TextField
         required
-        margin="normal"
         label={t`Confirm FORMAT barcode`}
         fullWidth
         value={tape.confirmation}

@@ -1,4 +1,5 @@
 import { t } from "@lingui/core/macro";
+import { ActionRow } from "@/components/action-row";
 import { Feedback } from "@/components/feedback";
 import { ListPlaceholder } from "@/components/list-placeholder";
 import { useEffect, useRef, useState } from "react";
@@ -98,9 +99,11 @@ export const ChooseVersionDialog = ({
           ))}
         </Stack>
         {more && (
-          <Button disabled={loading || saving} onClick={() => void load(versions.at(-1)?.id)}>
-            {t`More versions`}
-          </Button>
+          <ActionRow>
+            <Button disabled={loading || saving} onClick={() => void load(versions.at(-1)?.id)}>
+              {t`More versions`}
+            </Button>
+          </ActionRow>
         )}
         {selected && <VersionDetails key={String(selected.id)} version={selected} cutoff={cutoff} allowDamagedCopies={allowDamagedCopies} />}
       </DialogContent>
@@ -143,7 +146,7 @@ const VersionDetails = ({ version, cutoff, allowDamagedCopies }: { version: File
   }, [version.id, allowDamagedCopies, availabilityAttempt]);
   const afterCutoff = cutoff !== undefined && version.firstArchivedAtNs !== undefined && version.firstArchivedAtNs > cutoff;
   return (
-    <Stack spacing={1} sx={{ mt: 2 }}>
+    <Stack spacing={1}>
       {!!preview?.length && (
         <Box sx={{ "& img": { maxWidth: "100%", maxHeight: 180, objectFit: "contain" } }}>
           <PreviewMedia key={JSON.stringify(preview)} assets={preview} />

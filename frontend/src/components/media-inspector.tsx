@@ -10,6 +10,7 @@ import { archiveColors, contentHex, contentMode, contentTime } from "@/component
 import { accessLabel, isArchivePosition, mediaCli, isMediaFile, type MediaFileData, type MediaPositionFileData } from "@/api";
 import { mediaKindLabel } from "@/media-kind";
 import { formatFilesize } from "@/tools";
+import { ActionRow } from "./action-row";
 import { DetailSurface } from "./detail-surface";
 import { Feedback } from "./feedback";
 import { memberStates, parityOnMedia, unhealthyParityShards, useSeries } from "./media-series";
@@ -143,9 +144,11 @@ const MediaContent = ({ media, onResolved }: { media: Media; onResolved?: () => 
       {media.seriesId > 0n && <SeriesContent media={media} />}
       {pending && (
         <section className="file-detail-facts-section">
-          <Button size="small" onClick={() => setResolving(true)}>
-            {t`Resolve differences…`}
-          </Button>
+          <ActionRow>
+            <Button variant="outlined" onClick={() => setResolving(true)}>
+              {t`Resolve differences…`}
+            </Button>
+          </ActionRow>
         </section>
       )}
       {resolving && <ResolveDifferencesDialog mediaID={media.id} mediaName={mediaName} onClose={() => setResolving(false)} onResolved={() => onResolved?.()} />}

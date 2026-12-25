@@ -221,7 +221,7 @@ export const DeviceInspectionResult = ({ reply }: { reply: InspectDeviceResponse
   const tape = reply.report.oneofKind === "tape" ? reply.report.tape : undefined;
   const densities = tape?.supportedDensityCodes.length ? tape.supportedDensityCodes.map((code) => densityLabel(code)).join(", ") : t`Unknown`;
   return (
-    <Stack spacing={1} sx={{ mt: 2, overflowWrap: "anywhere" }}>
+    <Stack spacing={1} sx={{ overflowWrap: "anywhere" }}>
       <strong>{reply.device?.device}</strong>
       {reply.device?.busy && <Alert severity="info">{reply.device.detail || t`Device is busy.`}</Alert>}
       {reply.reason !== DeviceReason.UNSPECIFIED && (
@@ -370,7 +370,6 @@ export const TapeDeviceChoice = ({
         select
         required
         disabled={disabled || refreshing || loading || devices === null}
-        margin="normal"
         label={volume ? t`Hard disk` : disc ? t`Disc device` : t`Tape device`}
         fullWidth
         value={value}
@@ -419,14 +418,7 @@ export const TapeDeviceChoice = ({
         <Dialog open onClose={closeDetails} maxWidth="sm" fullWidth>
           <DialogTitle>{t`Device details`}</DialogTitle>
           <DialogContent>
-            <TextField
-              select
-              margin="normal"
-              label={t`Device to inspect`}
-              fullWidth
-              value={detailDevice}
-              onChange={(event) => void inspect(event.target.value)}
-            >
+            <TextField select label={t`Device to inspect`} fullWidth value={detailDevice} onChange={(event) => void inspect(event.target.value)}>
               {entries.map((device) => (
                 <MenuItem key={device.device} value={device.device}>
                   {device.device}

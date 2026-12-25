@@ -3,6 +3,7 @@ import { Feedback } from "@/components/feedback";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Virtuoso, type ListRange } from "react-virtuoso";
 
+import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Dialog from "@mui/material/Dialog";
 import DialogActions from "@mui/material/DialogActions";
@@ -224,26 +225,28 @@ export const JobResultsDialog = ({ jobId, title, view }: { jobId: bigint; title:
           slotProps={{ paper: { sx: { height: "calc(100% - 64px)" } } }}
         >
           <DialogTitle>{title}</DialogTitle>
-          <DialogContent dividers className="job-results-content" sx={{ p: 0 }}>
+          <DialogContent dividers sx={{ p: 0, display: "flex", flexDirection: "column", minHeight: 0 }}>
             <div className="job-results-page">
               {loading && <LinearProgress className="job-results-loading" aria-label={t`Loading Job results`} />}
               {error && (
-                <Feedback
-                  severity="error"
-                  action={
-                    <Button
-                      onClick={() => {
-                        failed.current = false;
-                        setError("");
-                        schedule({ startIndex: visibleRange.current.start, endIndex: visibleRange.current.end }, totalRef.current === 0);
-                      }}
-                    >
-                      {t`Retry`}
-                    </Button>
-                  }
-                >
-                  {error}
-                </Feedback>
+                <Box sx={{ px: 3, py: 2 }}>
+                  <Feedback
+                    severity="error"
+                    action={
+                      <Button
+                        onClick={() => {
+                          failed.current = false;
+                          setError("");
+                          schedule({ startIndex: visibleRange.current.start, endIndex: visibleRange.current.end }, totalRef.current === 0);
+                        }}
+                      >
+                        {t`Retry`}
+                      </Button>
+                    }
+                  >
+                    {error}
+                  </Feedback>
+                </Box>
               )}
               {total > 0 && (
                 <Virtuoso

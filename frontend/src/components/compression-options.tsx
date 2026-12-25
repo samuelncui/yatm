@@ -1,5 +1,6 @@
 import { t } from "@lingui/core/macro";
-import { Checkbox, FormControlLabel, MenuItem, TextField } from "@mui/material";
+import { MenuItem, TextField } from "@mui/material";
+import { CheckboxField } from "@/components/settings-field";
 import { SettingsSection } from "@/components/settings-page";
 import { CompressionLevel, CompressionOptions } from "@/entity";
 
@@ -67,14 +68,10 @@ export const CompressionOptionsFields = ({
   const frameSizeError = value.frameSizeMib === undefined ? frameSizeIssue() : compressionError({ frameSizeMib: value.frameSizeMib });
   return (
     <>
-      <FormControlLabel
-        control={<Checkbox checked={value.enabled ?? false} disabled={disabled} onChange={(_, enabled) => onChange({ ...value, enabled })} />}
-        label={t`Compress files`}
-      />
+      <CheckboxField label={t`Compress files`} checked={value.enabled ?? false} disabled={disabled} onChange={(enabled) => onChange({ ...value, enabled })} />
       <TextField
         select
         fullWidth
-        margin="normal"
         label={t`Algorithm`}
         value={value.algorithm ?? "zstd"}
         disabled={disabled}
@@ -89,7 +86,6 @@ export const CompressionOptionsFields = ({
       <TextField
         select
         fullWidth
-        margin="normal"
         label={t`Level`}
         value={value.level ?? CompressionLevel.DEFAULT}
         disabled={disabled}
@@ -103,7 +99,6 @@ export const CompressionOptionsFields = ({
       </TextField>
       <TextField
         fullWidth
-        margin="normal"
         type="number"
         label={t`Workers`}
         value={value.workers ?? ""}
@@ -115,7 +110,6 @@ export const CompressionOptionsFields = ({
       />
       <TextField
         fullWidth
-        margin="normal"
         type="number"
         label={t`Frame size (MiB)`}
         value={value.frameSizeMib ?? ""}

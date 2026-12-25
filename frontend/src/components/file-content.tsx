@@ -39,17 +39,17 @@ import { DetailSurface } from "./detail-surface";
 import { ActionRow } from "./action-row";
 
 const ArchivedCopy = styled(Accordion)(({ theme }) => ({
-  margin: "7px 0",
+  margin: 0,
   background: theme.palette.background.paper,
   border: `1px solid ${theme.palette.divider}`,
   borderRadius: 8,
   boxShadow: "none",
-  [`&.${accordionClasses.expanded}`]: { margin: "7px 0" },
+  [`&.${accordionClasses.expanded}`]: { margin: 0 },
   "&:before": { display: "none" },
-  [`& .${accordionSummaryClasses.root}`]: { minHeight: 0, padding: 10 },
+  [`& .${accordionSummaryClasses.root}`]: { minHeight: 0, padding: 12 },
   [`& .${accordionSummaryClasses.content}, & .${accordionSummaryClasses.content}.${accordionSummaryClasses.expanded}`]: { margin: 0 },
   [`& .${accordionSummaryClasses.expandIconWrapper}`]: { color: theme.palette.text.secondary, alignSelf: "flex-start", marginTop: 0 },
-  [`& .${accordionDetailsClasses.root}`]: { padding: 10, borderTop: `1px solid ${theme.palette.divider}`, "& > a": { display: "inline-block", marginTop: 12 } },
+  [`& .${accordionDetailsClasses.root}`]: { display: "grid", gap: 12, justifyItems: "start", padding: 12, borderTop: `1px solid ${theme.palette.divider}` },
 }));
 import { PreviewMedia } from "./file-preview";
 import { SavedVersionChoice } from "./saved-version-choice";
@@ -189,6 +189,7 @@ export const FileContent = ({
       preview={preview}
     >
       <div
+        className="detail-surface-content"
         role={regular ? "tabpanel" : undefined}
         id={regular ? `${panelID}-panel-overview` : undefined}
         aria-labelledby={regular ? `${panelID}-tab-overview` : undefined}
@@ -204,7 +205,7 @@ export const FileContent = ({
         />
         <OverviewTechnical detail={detail} />
         {(archiveEligible || (regular && fileID !== undefined)) && (
-          <section className="file-detail-actions" aria-label={t`File actions`}>
+          <section aria-label={t`File actions`}>
             <ActionRow>
               {archiveEligible && (
                 <Button variant="outlined" onClick={() => addToSelection("archive")}>
@@ -374,7 +375,13 @@ const Versions = ({
     onSelectedVersion(selected);
   }, [onSelectedVersion, selected]);
   return (
-    <div role="tabpanel" id={`${panelID}-panel-versions`} aria-labelledby={`${panelID}-tab-versions`} aria-label={t`Saved versions`}>
+    <div
+      className="detail-surface-content"
+      role="tabpanel"
+      id={`${panelID}-panel-versions`}
+      aria-labelledby={`${panelID}-tab-versions`}
+      aria-label={t`Saved versions`}
+    >
       {error && (
         <Feedback severity="error" action={<Button onClick={() => void load()}>{t`Retry`}</Button>}>
           {error}
@@ -400,9 +407,11 @@ const Versions = ({
         })}
       </div>
       {more && (
-        <Button disabled={loading} onClick={() => void load(versions.at(-1)?.id)}>
-          {t`Load more saved versions`}
-        </Button>
+        <ActionRow>
+          <Button disabled={loading} onClick={() => void load(versions.at(-1)?.id)}>
+            {t`Load more saved versions`}
+          </Button>
+        </ActionRow>
       )}
       {selected && (
         <>
@@ -576,14 +585,16 @@ const CopyList = ({ signature, versionID, fileID }: CopyProps) => {
           </ArchivedCopy>
         );
       })}
-      {more && (
-        <Button disabled={loading} onClick={() => void load(positions.at(-1)?.id)}>
-          {t`Load more copies`}
+      <ActionRow>
+        {more && (
+          <Button size="small" disabled={loading} onClick={() => void load(positions.at(-1)?.id)}>
+            {t`Load more copies`}
+          </Button>
+        )}
+        <Button size="small" onClick={() => setDuplicates(!duplicates)} aria-expanded={duplicates}>
+          {duplicates ? t`Hide matching files` : t`Find matching files`}
         </Button>
-      )}
-      <Button size="small" onClick={() => setDuplicates(!duplicates)} aria-expanded={duplicates}>
-        {duplicates ? t`Hide matching files` : t`Find matching files`}
-      </Button>
+      </ActionRow>
       {duplicates && <ContentDuplicates signature={signature} fileID={fileID} />}
     </section>
   );
@@ -657,9 +668,11 @@ const ContentDuplicates = ({ signature, fileID }: { signature: Uint8Array; fileI
       ))}
       {!loading && !error && matches.length === 0 && <p className="product-muted">{t`No other matching files on this page.`}</p>}
       {more && (
-        <Button disabled={loading} onClick={() => void load(cursor)}>
-          {t`Load more matching files`}
-        </Button>
+        <ActionRow>
+          <Button disabled={loading} onClick={() => void load(cursor)}>
+            {t`Load more matching files`}
+          </Button>
+        </ActionRow>
       )}
     </div>
   );

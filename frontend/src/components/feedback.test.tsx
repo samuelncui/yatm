@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { alertClasses, AlertTitle, Button } from "@mui/material";
 import { describe, expect, it, vi } from "vitest";
 import { FileBrowser, FileList } from "@samuelncui/chonky";
+import { theme } from "@/theme";
 import { Feedback } from "./feedback";
 
 describe("Inline feedback", () => {
@@ -13,7 +14,7 @@ describe("Inline feedback", () => {
       </FileBrowser>,
     );
     expect(await screen.findByRole("button", { name: "Retry" })).toHaveStyle({ textTransform: "none" });
-    expect(screen.getByRole("alert")).toHaveStyle({ borderRadius: "10px" });
+    expect(screen.getByRole("alert")).toHaveStyle({ borderRadius: `${theme.shape.borderRadius}px` });
   });
 
   it("keeps diagnostics accessible and delegates retry to the caller", async () => {

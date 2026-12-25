@@ -151,8 +151,8 @@ Macros come from `@lingui/core/macro` and run through the Lingui Vite plugin's n
 ## Inline feedback
 
 Use `Feedback` for inline errors and any Alert with actions; put controls in its `action` slot.
-It owns message wrapping, icon/action alignment, responsive placement and surrounding
-space. Callers retain their existing retry and cancellation behavior. The lint rule
+It owns message wrapping, icon/action alignment and responsive placement; the gap of its parent
+spaces it. Callers retain their existing retry and cancellation behavior. The lint rule
 rejects direct MUI error Alerts and Alerts with controls outside this component.
 Use the shared `errorMessage` formatter for failures; it decodes RPC status text once
 and preserves ordinary errors and malformed wire text without throwing.
@@ -203,7 +203,7 @@ changed queries/pages and explicit Retry perform a new read. Scan Location searc
 in Jobs filters use the same configured catalog; changing a Job filter retains loaded Media choices. The RPC transport does not log request or
 response bodies; request owners present failures, and obsolete cancellation is not an application error.
 
-Styling has four owners:
+[Visual design](../docs/architecture/visual-design.md) states how each element looks. In the code, styling has four owners:
 
 | Concern                                                     | Implementation                                                                                                                                                                                                 |
 | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -212,7 +212,8 @@ Styling has four owners:
 | Page layout and native application-owned elements           | Co-located Less/CSS; shared components keep these styles together with their markup, and no stylesheet targets another component's private DOM or state classes.                                               |
 | Measured row positions and dimensions                       | Dynamic styles owned by the virtual list or resizer.                                                                                                                                                           |
 
-`styled` and `sx` use MUI's Emotion styling system. Less styles page layout and application-owned
+The theme publishes its palette and typography as `--yatm-*` CSS variables, which Less reads instead of
+stating a colour or text size. `styled` and `sx` use MUI's Emotion styling system. Less styles page layout and application-owned
 HTML; it does not reskin framework components. A shared component's native markup may retain
 co-located Less, while MUI controls use the theme and component APIs above.
 Components own text alignment; root layout containers leave it unset.
@@ -232,7 +233,8 @@ must not stand in for a scrollbar, including when the list fits without scrollin
 Component states must work under lazy route loading,
 portals, narrow layouts and nested browsers without depending on import order.
 
-`pnpm styles:check` and ESLint reject known boundary violations. Direct configured-Location
+`pnpm styles:check` and ESLint reject known boundary violations, and the former also text sizes, colors and
+gaps outside the scales of the visual design. Direct configured-Location
 list reads and Settings Get/Update calls are restricted to their shared owners, as are Job result
 page reads and Tape device list reads ([`useTapeDevices`](src/components/use-tape-devices.ts)). Visual acceptance still checks
 alignment, wrapping, focus, disabled/loading states and both browser panes; a static guard cannot

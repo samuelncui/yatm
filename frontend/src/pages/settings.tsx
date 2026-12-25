@@ -38,7 +38,6 @@ export const SettingsBrowser = () => {
       <Stack
         component="form"
         noValidate
-        useFlexGap
         spacing={2}
         onSubmit={(event) => {
           event.preventDefault();
@@ -61,7 +60,7 @@ export const SettingsBrowser = () => {
           </SettingsSection>
         )}
         <SettingsSection title={t`Library data`}>
-          <Typography variant="body2" color="text.secondary">
+          <Typography variant="body2" color="textSecondary">
             {t`Export includes the Library, Locations and original links. Import replaces these from the backup; global preferences stay unchanged. Disk files are not restored.`}
           </Typography>
           <ActionRow>
@@ -118,7 +117,7 @@ const ImportLibraryButton = () => {
         <Dialog open onClose={status === "pending" ? undefined : close} maxWidth="sm" fullWidth>
           <DialogTitle>{t`Import Library Backup`}</DialogTitle>
           <DialogContent>
-            <Stack useFlexGap spacing={2}>
+            <Stack spacing={2}>
               <Alert severity="info">
                 {t`Import replaces the Library, including Locations and original links, from this backup. Global preferences stay unchanged. Disk files are not restored.`}
               </Alert>
@@ -127,7 +126,7 @@ const ImportLibraryButton = () => {
                 <Alert severity="success">{t`Library, Locations and original links imported. Global preferences were not changed.`}</Alert>
               )}
               {status === "error" && <Feedback severity="error">{error}</Feedback>}
-              <Button variant="outlined" component="label" startIcon={<UploadRoundedIcon />} disabled={status === "pending"}>
+              <Button variant="outlined" component="label" startIcon={<UploadRoundedIcon />} disabled={status === "pending"} sx={{ alignSelf: "flex-start" }}>
                 {t`Select backup`}
                 <input type="file" accept=".json,.jsonl,application/json,application/x-ndjson" onChange={selectFile} hidden />
               </Button>

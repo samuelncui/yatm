@@ -1,10 +1,11 @@
 import { t } from "@lingui/core/macro";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
-import { Alert, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, FormControlLabel, TextField } from "@mui/material";
+import { Alert, Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, TextField } from "@mui/material";
 
 import { calibrationJobCli } from "@/api";
 import { CalibrationJobSpec, MediaKind } from "@/entity";
+import { CheckboxField } from "@/components/settings-field";
 import { ActionRow } from "@/components/action-row";
 import { Feedback } from "@/components/feedback";
 import { MediaInspectResult, useMediaInspect } from "@/components/media-inspect";
@@ -101,7 +102,7 @@ const CalibrationDialog = ({ device, onClose }: { device: string; onClose: () =>
     >
       <DialogTitle id={titleID}>{t`Calibrate ${device}`}</DialogTitle>
       <DialogContent>
-        <DialogContentText>
+        <DialogContentText variant="body2">
           {t`Measures this drive's positioning times on the loaded cartridge and stores them as its read parameters for that density code. It takes about nine minutes on LTO-5, plus the time to write test data when requested.`}
         </DialogContentText>
         <MediaInspectResult {...inspection} />
@@ -110,19 +111,15 @@ const CalibrationDialog = ({ device, onClose }: { device: string; onClose: () =>
             {t`Check Tape`}
           </Button>
         </ActionRow>
-        <FormControlLabel
-          control={
-            <Checkbox
-              checked={writeTestData}
-              disabled={busy}
-              onChange={(_, checked) => {
-                setWriteTestData(checked);
-                setConfirmation("");
-                setAcknowledged(false);
-              }}
-            />
-          }
+        <CheckboxField
           label={t`Write test data`}
+          checked={writeTestData}
+          disabled={busy}
+          onChange={(checked) => {
+            setWriteTestData(checked);
+            setConfirmation("");
+            setAcknowledged(false);
+          }}
         />
         {!writeTestData && (
           <Alert severity="info">
@@ -136,16 +133,12 @@ const CalibrationDialog = ({ device, onClose }: { device: string; onClose: () =>
             </Alert>
             {/* A spare cartridge has no barcode until FORMAT writes one, so it is confirmed by naming the drive instead. */}
             {settled && !registered && !identity && (
-              <FormControlLabel
-                control={<Checkbox checked={acknowledged} disabled={busy} onChange={(_, checked) => setAcknowledged(checked)} />}
-                label={t`Overwrite the cartridge in ${device}`}
-              />
+              <CheckboxField label={t`Overwrite the cartridge in ${device}`} checked={acknowledged} disabled={busy} onChange={setAcknowledged} />
             )}
             {settled && !registered && identity && (
               <TextField
                 required
                 fullWidth
-                margin="normal"
                 label={t`Confirm barcode`}
                 value={confirmation}
                 disabled={busy}

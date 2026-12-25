@@ -2,6 +2,7 @@ import { t } from "@lingui/core/macro";
 import type { FileVersion } from "@/entity";
 import { formattingLocale } from "@/i18n/locale";
 import { dateFromNs } from "@/tools/time";
+import { theme } from "@/theme";
 
 export const contentTime = (value?: bigint, fallback?: string) =>
   dateFromNs(value)?.toLocaleString(formattingLocale(), { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) ??
@@ -20,4 +21,10 @@ export const contentHex = (value: Uint8Array) => Array.from(value, (byte) => byt
 export type ArchiveTone = "success" | "warning" | "archive" | "error" | "info";
 export type ArchiveMarker = { label: string; color: string; kind: "warning" | "changed" | "unknown" };
 
-export const archiveColors = { success: "#15803d", warning: "#b77900", archive: "#2563eb", error: "#dc2626", info: "#87909e" } as const;
+export const archiveColors: Record<ArchiveTone, string> = {
+  success: theme.palette.success.main,
+  warning: theme.palette.warning.main,
+  archive: theme.palette.primary.main,
+  error: theme.palette.error.main,
+  info: theme.palette.text.disabled,
+};

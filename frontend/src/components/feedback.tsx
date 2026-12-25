@@ -3,7 +3,7 @@ import { ThemeProvider } from "@mui/material/styles";
 import { theme } from "@/theme";
 import { Alert, alertClasses, buttonClasses, type AlertColor } from "@mui/material";
 
-/** Inline feedback owns message wrapping, action alignment and surrounding space. */
+/** Inline feedback owns message wrapping and action alignment; the gap of its parent spaces it. */
 export const Feedback = ({ children, action, severity = "error" }: { children: ReactNode; action?: ReactNode; severity?: AlertColor }) => {
   const controls = typeof action === "boolean" ? undefined : action;
   return (
@@ -20,13 +20,12 @@ export const Feedback = ({ children, action, severity = "error" }: { children: R
           minWidth: 0,
           flexShrink: 0,
           textAlign: "left",
-          my: 1.5,
           px: 2,
           py: 1,
-          [`& .${alertClasses.icon}`]: { m: 0, mt: "3px", p: 0 },
-          [`& .${alertClasses.message}`]: { minWidth: 0, px: 0, py: 0.5, lineHeight: "20px", overflowWrap: "anywhere" },
+          [`& .${alertClasses.icon}`]: { m: 0, p: 0, height: 28, alignItems: "center" },
+          [`& .${alertClasses.message}`]: { minWidth: 0, px: 0, py: 0.5, overflowWrap: "anywhere" },
           [`& .${alertClasses.action}`]: { gridColumn: { xs: 2, sm: 3 }, m: 0, p: 0, alignItems: "center" },
-          [`& .${alertClasses.action} .${buttonClasses.root}`]: { py: 0.5, lineHeight: "20px", whiteSpace: "nowrap" },
+          [`& .${alertClasses.action} .${buttonClasses.root}`]: { py: 0.5, whiteSpace: "nowrap" },
         }}
       >
         {children}

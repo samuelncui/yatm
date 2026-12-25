@@ -1,4 +1,5 @@
 import { t } from "@lingui/core/macro";
+import { ActionRow } from "@/components/action-row";
 import { useState } from "react";
 
 import Button from "@mui/material/Button";
@@ -48,11 +49,11 @@ export const HardDiskInspection = ({ choice, disabled }: { choice: Pick<HardDisk
   <>
     <MediaInspectResult {...choice.inspection} />
     {choice.inspection.error && (
-      <div>
+      <ActionRow>
         <Button disabled={disabled} onClick={choice.retry}>
           {t`Retry`}
         </Button>
-      </div>
+      </ActionRow>
     )}
   </>
 );

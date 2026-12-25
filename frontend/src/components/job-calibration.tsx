@@ -76,7 +76,7 @@ export const CalibrationCard = ({ job }: { job: Job }) => {
 
 const CalibrationMoves = ({ reply }: { reply: GetCalibrationJobProgressResponse }) => (
   <TableContainer sx={{ maxHeight: 280 }}>
-    <Table aria-label={t`Measured moves`} size="small" stickyHeader>
+    <Table aria-label={t`Measured moves`} stickyHeader>
       <TableHead>
         <TableRow>
           <TableCell>{t`From wrap`}</TableCell>

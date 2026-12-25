@@ -5,8 +5,8 @@ import { Link, Route, Routes, useNavigate, useParams, useSearchParams } from "re
 import { Box, Button, Card, Chip, Stack, Tab, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from "@mui/material";
 import { locationCli } from "@/api";
 import { ActionRow } from "@/components/action-row";
-import { SettingsLoading, SettingsPage } from "@/components/settings-page";
-import { PageHeading } from "@/components/page-heading";
+import { SettingsLoading } from "@/components/settings-page";
+import { Page } from "@/components/page";
 import { PageTabs } from "@/components/page-navigation";
 import { GetLocationResponse } from "@/entity";
 import { contentTime } from "@/components/content-status";
@@ -63,12 +63,12 @@ const LocationList = () => {
     };
   }, [locations]);
   return (
-    <SettingsPage title={t`Locations`}>
+    <Page title={t`Locations`}>
       <SettingsLoading loading={catalogLoading} />
       {error && <Feedback severity="error">{error}</Feedback>}
       <Card>
         <TableContainer>
-          <Table aria-label={t`Locations`} size="small">
+          <Table aria-label={t`Locations`}>
             <TableHead>
               <TableRow>
                 <TableCell>{t`Name / directory`}</TableCell>
@@ -84,8 +84,8 @@ const LocationList = () => {
                   <TableRow key={String(location.id)} hover>
                     <TableCell>
                       <Link to={String(location.id)}>{location.name}</Link>
-                      {location.restoreTarget && <Chip size="small" label={t`Preferred`} sx={{ ml: 1 }} />}
-                      <Typography variant="caption" color="text.secondary" component="div">
+                      {location.restoreTarget && <Chip label={t`Preferred`} sx={{ ml: 1 }} />}
+                      <Typography variant="caption" color="textSecondary" component="div">
                         <code>{location.rootPath}</code>
                       </Typography>
                     </TableCell>
@@ -94,7 +94,7 @@ const LocationList = () => {
                         {!observation ? (accessError ? t`Check failed` : t`Not checked`) : observation.accessible ? t`Available` : t`Unavailable`}
                       </span>
                       {observation && accessError && (
-                        <Typography variant="caption" color="text.secondary" component="div" title={accessError}>
+                        <Typography variant="caption" color="textSecondary" component="div" title={accessError}>
                           {t`Refresh failed`}
                         </Typography>
                       )}
@@ -107,7 +107,7 @@ const LocationList = () => {
         </TableContainer>
       </Card>
       {!loading && !error && !locations.length && (
-        <Typography variant="body2" color="text.secondary">
+        <Typography variant="body2" color="textSecondary">
           {t`No locations.`}
         </Typography>
       )}
@@ -119,7 +119,7 @@ const LocationList = () => {
           {t`Refresh`}
         </Button>
       </ActionRow>
-    </SettingsPage>
+    </Page>
   );
 };
 
@@ -127,7 +127,7 @@ const NewLocation = () => {
   const store = useAppStore();
   const navigate = useNavigate();
   return (
-    <SettingsPage title={t`Add location`}>
+    <Page title={t`Add location`}>
       <LocationForm
         onCancel={() => navigate("/settings/locations")}
         onSaved={(location) => {
@@ -135,7 +135,7 @@ const NewLocation = () => {
           navigate(`/settings/locations/${location.id}`, { replace: true });
         }}
       />
-    </SettingsPage>
+    </Page>
   );
 };
 
@@ -177,19 +177,21 @@ const LocationDetail = () => {
   const source = reply?.location;
   const sourceName = source?.name ?? "";
   const failure = error && <Feedback action={<Button onClick={() => void load()}>{t`Retry`}</Button>}>{error}</Feedback>;
-  if (!source) return <SettingsPage title={t`Location`}>{failure || <SettingsLoading loading />}</SettingsPage>;
+  if (!source) return <Page title={t`Location`}>{failure || <SettingsLoading loading />}</Page>;
   return (
-    <Stack useFlexGap spacing={2} sx={{ width: "100%", height: "100%", minHeight: 0, p: 3, textAlign: "left" }}>
-      <PageHeading
-        title={source.name}
-        actions={
-          <Chip
-            size="small"
-            label={!reply?.accessibility ? t`Not checked` : reply.accessibility.accessible ? t`Available` : t`Unavailable`}
-            variant="outlined"
-          />
-        }
-      />
+    <Page
+      fill
+      title={source.name}
+      actions={
+        !reply?.accessibility ? (
+          <Chip label={t`Not checked`} />
+        ) : reply.accessibility.accessible ? (
+          <Chip color="success" label={t`Available`} />
+        ) : (
+          <Chip color="error" label={t`Unavailable`} />
+        )
+      }
+    >
       {failure}
       <PageTabs value={tab} onChange={(_, value) => setParams({ tab: value })} aria-label={t`Location details`}>
         <Tab value="configuration" label={t`Configuration`} />
@@ -197,7 +199,7 @@ const LocationDetail = () => {
       </PageTabs>
       <Box sx={{ flex: 1, minHeight: 0, overflowY: tab === "files" ? "hidden" : "auto" }}>
         {tab === "configuration" && (
-          <Stack useFlexGap spacing={2}>
+          <Stack spacing={2}>
             <LocationForm
               key={String(source.revision)}
               source={source}
@@ -247,6 +249,6 @@ const LocationDetail = () => {
         )}
       </Box>
       {actionDialog}
-    </Stack>
+    </Page>
   );
 };

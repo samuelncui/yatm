@@ -162,7 +162,7 @@ const CatalogSearchSelect = <T extends { id: bigint }>({
           <Box component="li" key={key} {...optionProps}>
             <Box sx={{ minWidth: 0 }}>
               <Typography sx={{ overflowWrap: "anywhere" }}>{name(item)}</Typography>
-              <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>
+              <Typography variant="caption" color="textSecondary" sx={{ overflowWrap: "anywhere" }}>
                 {detail(item)}
               </Typography>
             </Box>

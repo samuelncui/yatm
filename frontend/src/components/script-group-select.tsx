@@ -24,19 +24,16 @@ export const ScriptGroupSelect = ({
   groups,
   value,
   disabled,
-  margin = "normal",
   onChange,
 }: {
   groups: ScriptGroup[];
   value: string;
   disabled?: boolean;
-  margin?: "none" | "normal";
   onChange: (name: string) => void;
 }) => (
   <TextField
     select
     required
-    margin={margin}
     fullWidth
     label={t`Script group`}
     value={groups.some((group) => group.name === value) ? value : ""}

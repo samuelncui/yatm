@@ -278,7 +278,6 @@ export const DeviceSettingsBrowser = () => {
                 <TarFormatFields value={options} disabled={disabled} onChange={(tarFormat) => change({ ...tape, tarFormat })} />
                 <TextField
                   fullWidth
-                  size="small"
                   type="number"
                   label={t`Tar capacity polling interval (seconds)`}
                   placeholder={t`Auto (5 seconds)`}
@@ -291,7 +290,6 @@ export const DeviceSettingsBrowser = () => {
                 />
                 <TextField
                   fullWidth
-                  size="small"
                   type="number"
                   label={t`Read planning budget (seconds)`}
                   placeholder={t`300 seconds (default)`}
@@ -425,7 +423,7 @@ const ReadParametersEditor = ({
       <Feedback severity="info">
         {t`A read uses the set for the loaded cartridge's density code, otherwise built-in values. Missing values stay unknown.`}
       </Feedback>
-      <Typography variant="body2" color="text.secondary">
+      <Typography variant="body2" color="textSecondary">
         {t`Values override the built-in ones for their density code. Empty fields stay unknown; do not enter 0 for a value you have not measured. Changes take effect after Save.`}
       </Typography>
       {setsError && <Feedback severity="error">{setsError}</Feedback>}
@@ -579,7 +577,7 @@ const ReadParametersSet = ({
       sx={{ border: 1, borderColor: "divider", borderRadius: 1, p: 2, display: "flex", flexDirection: "column", gap: 2 }}
     >
       <Stack direction="row" spacing={1} sx={{ alignItems: "center", flexWrap: "wrap", rowGap: 1 }}>
-        <Typography component="h3" variant="subtitle1" sx={{ fontWeight: 600 }}>
+        <Typography component="h3" variant="subtitle2">
           {label}
         </Typography>
         <Stack direction="row" spacing={1} sx={{ ml: "auto" }}>
@@ -598,7 +596,7 @@ const ReadParametersSet = ({
         </Stack>
       </Stack>
       {(!report || reportMismatch) && (
-        <Typography variant="body2" color="text.secondary">
+        <Typography variant="body2" color="textSecondary">
           {!report
             ? t`From device details needs a report: use Refresh device details on this page first.`
             : t`The displayed device details report ${reportLabel}, not this set's density code.`}

@@ -58,7 +58,7 @@ export const DetailSurface = ({ title, titleId, icon, status, busy, tabs, select
         </div>
         {busy && <CircularProgress size={16} aria-label={t`Refreshing details`} />}
         {onClose && (
-          <IconButton size="small" aria-label={t`Close details`} onClick={onClose}>
+          <IconButton aria-label={t`Close details`} onClick={onClose}>
             <CloseRoundedIcon fontSize="small" />
           </IconButton>
         )}

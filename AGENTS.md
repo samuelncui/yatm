@@ -98,7 +98,7 @@ Before changing a file, read [CONTEXT](CONTEXT.md), every `README.md` in a direc
 | `internal/preview/`, `internal/previewprotocol/`, `previewworker/` | [Preview storage](docs/architecture/preview.md), [Scan](docs/architecture/scan.md) |
 | `internal/tools/`, `internal/buildinfo/` | [Architecture overview](docs/architecture/overview.md) |
 | `cmd/yatm-cli/` | [Interface contracts](docs/architecture/contracts.md), [Command-line reference](docs/operations/cli.md), [CLI coverage and Skill](docs/development/testing.md#cli-coverage-and-skill) |
-| `frontend/` | [User interface](docs/architecture/ui.md), [APIs and services](docs/architecture/api.md), [Interface contracts](docs/architecture/contracts.md) |
+| `frontend/` | [User interface](docs/architecture/ui.md), [Visual design](docs/architecture/visual-design.md), [APIs and services](docs/architecture/api.md), [Interface contracts](docs/architecture/contracts.md) |
 | `cmd/demo/`, `internal/demo/` | [Local Demo](docs/development/demo.md) |
 | `e2e/` | [Automated E2E](docs/development/e2e-test.md), [Package acceptance](docs/release/package-acceptance.md), [Physical Tape E2E](docs/release/physical-tape-e2e.md), [Physical Tape host runbook](docs/release/physical-tape-runbook.md), [Physical tar acceptance](docs/release/physical-tar-acceptance.md), [Physical Tape measurements](docs/release/physical-measurements.md) |
 | `dev/` | [Development checks](docs/development/testing.md), [Documentation rules](docs/development/documentation.md), [Performance acceptance](docs/development/performance.md), [Local Demo](docs/development/demo.md), [Interface contracts](docs/architecture/contracts.md) |

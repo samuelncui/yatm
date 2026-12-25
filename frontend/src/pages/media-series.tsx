@@ -1,7 +1,7 @@
 import { t } from "@lingui/core/macro";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, Route, Routes, useNavigate, useParams } from "react-router";
-import { Box, Button, Card, Chip, LinearProgress, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from "@mui/material";
+import { Box, Button, Card, Chip, LinearProgress, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from "@mui/material";
 import format from "format-duration";
 
 import { mediaCli } from "@/api";
@@ -11,7 +11,7 @@ import { contentTime } from "@/components/content-status";
 import { CreateSeriesDialog } from "@/components/create-series-dialog";
 import { Feedback } from "@/components/feedback";
 import { ScratchNotConfigured, memberStates, parityOnMedia, scratchConfigured, unhealthyParityShards, useSeries } from "@/components/media-series";
-import { PageHeading } from "@/components/page-heading";
+import { Page } from "@/components/page";
 import { SettingsSection } from "@/components/settings-page";
 import type { InspectSeriesResponse, MediaSeries, SeriesComputation } from "@/entity";
 import { mediaKindLabel } from "@/media-kind";
@@ -27,16 +27,6 @@ export const MediaSeriesBrowser = () => (
     <Route index element={<SeriesList />} />
     <Route path=":id" element={<SeriesRoute />} />
   </Routes>
-);
-
-const SeriesPage = ({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) => (
-  // The page scrolls outside the stack, so its cards keep their full height.
-  <Box sx={{ width: "100%", height: "100%", p: 3, overflowY: "auto", textAlign: "left" }}>
-    <Stack useFlexGap spacing={2}>
-      <PageHeading title={title} actions={actions} />
-      {children}
-    </Stack>
-  </Box>
 );
 
 const seriesState = (series: MediaSeries) =>
@@ -76,13 +66,13 @@ const SeriesList = () => {
     };
   }, [load]);
   return (
-    <SeriesPage title={t`Media series`}>
+    <Page title={t`Media series`}>
       {loading && <LinearProgress aria-label={t`Reading the Media series`} />}
       {error && <Feedback severity="error">{error}</Feedback>}
       {!!series.length && (
         <Card>
           <TableContainer>
-            <Table aria-label={t`Media series`} size="small">
+            <Table aria-label={t`Media series`}>
               <TableHead>
                 <TableRow>
                   <TableCell>{t`Name`}</TableCell>
@@ -110,7 +100,7 @@ const SeriesList = () => {
         </Card>
       )}
       {!loading && !error && !series.length && (
-        <Typography variant="body2" color="text.secondary">
+        <Typography variant="body2" color="textSecondary">
           {t`No Media series yet.`}
         </Typography>
       )}
@@ -123,7 +113,7 @@ const SeriesList = () => {
         </Button>
       </ActionRow>
       {creating && <CreateSeriesDialog onClose={() => setCreating(false)} onCreated={(created) => navigate(`/media/series/${created.id}`)} />}
-    </SeriesPage>
+    </Page>
   );
 };
 
@@ -131,9 +121,9 @@ const SeriesRoute = () => {
   const { id = "" } = useParams();
   if (!/^[1-9]\d*$/.test(id))
     return (
-      <SeriesPage title={t`Media series`}>
+      <Page title={t`Media series`}>
         <Feedback severity="error">{t`Invalid Media series`}</Feedback>
-      </SeriesPage>
+      </Page>
     );
   return <SeriesDetail key={id} id={BigInt(id)} />;
 };
@@ -155,12 +145,12 @@ const SeriesDetail = ({ id }: { id: bigint }) => {
       {error}
     </Feedback>
   );
-  if (!series) return <SeriesPage title={t`Media series`}>{failure || <LinearProgress aria-label={t`Reading the Media series`} />}</SeriesPage>;
+  if (!series) return <Page title={t`Media series`}>{failure || <LinearProgress aria-label={t`Reading the Media series`} />}</Page>;
   const name = series.name;
   const open = series.closedAtNs === undefined;
   const members = reply.members.length;
   return (
-    <SeriesPage title={name} actions={<Chip size="small" label={seriesState(series)} variant="outlined" />}>
+    <Page title={name} actions={<Chip color={open ? "primary" : "default"} label={seriesState(series)} />}>
       {failure}
       {open && !scratchConfigured(reply) && <ScratchNotConfigured />}
       {reply.computation && <ComputationState computation={reply.computation} />}
@@ -171,7 +161,7 @@ const SeriesDetail = ({ id }: { id: bigint }) => {
         {members ? (
           <MemberTable reply={reply} m={series.m} />
         ) : (
-          <Typography variant="body2" color="text.secondary">
+          <Typography variant="body2" color="textSecondary">
             {t`No Media yet. An Archive adds a member when it writes a new Media.`}
           </Typography>
         )}
@@ -206,7 +196,7 @@ const SeriesDetail = ({ id }: { id: bigint }) => {
         )}
       </ActionRow>
       {dialog}
-    </SeriesPage>
+    </Page>
   );
 };
 
@@ -222,10 +212,13 @@ const SeriesFacts = ({ reply, series }: { reply: InspectSeriesResponse; series: 
     [t`Parity-shard scratch in use`, scratch(reply.parityShardScratchBytes)],
   ];
   return (
-    <Box component="dl" sx={{ m: 0, display: "grid", gridTemplateColumns: { xs: "1fr 1fr", sm: "minmax(200px, 0.35fr) 1fr" }, gap: "10px 16px" }}>
+    <Box
+      component="dl"
+      sx={{ m: 0, display: "grid", gridTemplateColumns: { xs: "1fr 1fr", sm: "minmax(200px, 0.35fr) 1fr" }, columnGap: 2, rowGap: 1, alignItems: "baseline" }}
+    >
       {facts.map(([label, value]) => (
         <Box key={label} sx={{ display: "contents" }}>
-          <Typography component="dt" variant="body2" color="text.secondary">
+          <Typography component="dt" variant="overline" color="textSecondary">
             {label}
           </Typography>
           <Typography component="dd" variant="body2" sx={{ m: 0 }}>
@@ -239,7 +232,7 @@ const SeriesFacts = ({ reply, series }: { reply: InspectSeriesResponse; series: 
 
 const MemberTable = ({ reply, m }: { reply: InspectSeriesResponse; m: number }) => (
   <TableContainer>
-    <Table aria-label={t`Members`} size="small">
+    <Table aria-label={t`Members`}>
       <TableHead>
         <TableRow>
           <TableCell>{t`Series number`}</TableCell>
@@ -260,7 +253,7 @@ const MemberTable = ({ reply, m }: { reply: InspectSeriesResponse; m: number }) 
               <TableCell sx={nameCell}>
                 {media.name || media.identity}
                 {media.name && media.name !== media.identity && (
-                  <Typography variant="caption" color="text.secondary" component="div">
+                  <Typography variant="caption" color="textSecondary" component="div">
                     {media.identity}
                   </Typography>
                 )}

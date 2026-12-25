@@ -179,9 +179,11 @@ export const SelectionWaitlist = ({
         <FileNavbar />
         <FileToolbar layout="inline" />
         {(directory ? browse.error : rootVersions.error) && (
-          <Feedback severity="error" action={<Button onClick={directory ? browse.retry : rootVersions.retry}>{t`Retry`}</Button>}>
-            {directory ? browse.error : rootVersions.error}
-          </Feedback>
+          <Box sx={{ my: 1 }}>
+            <Feedback severity="error" action={<Button onClick={directory ? browse.retry : rootVersions.retry}>{t`Retry`}</Button>}>
+              {directory ? browse.error : rootVersions.error}
+            </Feedback>
+          </Box>
         )}
         <FileList
           onScroll={({ currentTarget }) => {

@@ -49,14 +49,13 @@ export const PaneSourceSelector = ({
           color="inherit"
           onClick={onNavigateRoot}
           aria-label={rootLabel}
-          sx={{ textTransform: "none", fontSize: 13, fontWeight: 650, minWidth: 0, maxWidth: 200, height: 28, px: 0.25 }}
+          sx={{ fontSize: "inherit", minWidth: 0, maxWidth: 200, height: 28, px: 0.5 }}
         >
           <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {sourceName}
           </Box>
         </Button>
         <IconButton
-          size="small"
           color="inherit"
           sx={{ height: 28, width: 22, borderRadius: 1 }}
           aria-label={t`Choose file source`}

@@ -140,12 +140,11 @@ const RestoreDestinationDialog = ({
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="sm" slotProps={{ paper: { "aria-label": t`Choose restore target` } }}>
       <DialogTitle>{t`Choose restore target`}</DialogTitle>
-      <DialogContent dividers className="restore-target-dialog" sx={{ p: 2 }}>
+      <DialogContent dividers>
         <div className="restore-target-location">
           <TextField
             select
             fullWidth
-            size="small"
             label={t`Location`}
             value={location ? String(location.id) : ""}
             disabled={loading && !options.length}

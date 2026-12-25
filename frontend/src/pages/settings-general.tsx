@@ -41,7 +41,6 @@ export const GeneralSettingsBrowser = () => {
       <Stack
         component="form"
         noValidate
-        useFlexGap
         spacing={2}
         onSubmit={(event) => {
           event.preventDefault();

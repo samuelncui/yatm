@@ -141,7 +141,6 @@ export const ArchiveVolumeFields = ({ volume, submitting, seriesFields }: { volu
             <TextField
               select
               fullWidth
-              margin="normal"
               label={t`Hard disk action`}
               value={format ? "format" : "append"}
               disabled={submitting}
@@ -160,7 +159,6 @@ export const ArchiveVolumeFields = ({ volume, submitting, seriesFields }: { volu
           />
           {!registered && (
             <TextField
-              margin="normal"
               fullWidth
               label={t`Name`}
               placeholder={namePlaceholder}
@@ -172,7 +170,6 @@ export const ArchiveVolumeFields = ({ volume, submitting, seriesFields }: { volu
           {format && (
             <TextField
               required
-              margin="normal"
               label={t`Confirm FORMAT device name`}
               fullWidth
               value={volume.confirmation}
@@ -196,7 +193,7 @@ const DiskFormatNotes = ({ volume, submitting }: { volume: ArchiveVolume; submit
     <>
       <Alert severity="warning">{t`FORMAT erases the whole Hard disk. Confirm its device name before starting.`}</Alert>
       <DiskSignatures signatures={signatures} />
-      <DialogContentText sx={{ mt: 1 }}>
+      <DialogContentText variant="body2">
         {t`A Hard disk that is a member of a storage pool, a RAID or LVM, or that holds LUKS data is refused, and so is one whose filesystem is registered in the Library.`}
       </DialogContentText>
       {!volume.formatGroups.length && !submitting && <Feedback severity="error">{t`No Script group can format a Hard disk.`}</Feedback>}
@@ -205,11 +202,11 @@ const DiskFormatNotes = ({ volume, submitting }: { volume: ArchiveVolume; submit
 };
 
 const DiskSignatures = ({ signatures }: { signatures: DiskSignature[] }) => {
-  if (!signatures.length) return <DialogContentText sx={{ mt: 1 }}>{t`No existing data was found on this Hard disk.`}</DialogContentText>;
+  if (!signatures.length) return <DialogContentText variant="body2">{t`No existing data was found on this Hard disk.`}</DialogContentText>;
   return (
     <>
-      <DialogContentText sx={{ mt: 1 }}>{t`The existing data on this disk will be erased:`}</DialogContentText>
-      <Table size="small" aria-label={t`Existing data on this disk`}>
+      <DialogContentText variant="body2">{t`The existing data on this disk will be erased:`}</DialogContentText>
+      <Table aria-label={t`Existing data on this disk`}>
         <TableHead>
           <TableRow>
             <TableCell>{t`Type`}</TableCell>

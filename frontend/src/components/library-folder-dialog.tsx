@@ -20,7 +20,7 @@ export const LibraryFolderDialog = ({
 }) => (
   <Dialog open onClose={onClose} fullWidth maxWidth="sm" slotProps={{ paper: { "aria-label": title } }}>
     <DialogTitle>{title}</DialogTitle>
-    <DialogContent dividers sx={{ p: 2 }}>
+    <DialogContent dividers>
       <DirectoryPicker
         library
         exclude={exclude}

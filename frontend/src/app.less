@@ -7,24 +7,32 @@
   flex-direction: row;
 
   .app-sidebar {
+    // The only dark surface has colours of its own.
+    --sidebar-top: #0b1628;
+    --sidebar-middle: #122640;
+    --sidebar-bottom: #15324d;
+    --sidebar-text: #aebdd0;
+    --sidebar-text-strong: #ffffff;
+    --sidebar-line: rgba(255, 255, 255, 0.1);
+    --sidebar-hover: rgba(255, 255, 255, 0.07);
+    --sidebar-selected: rgba(45, 212, 191, 0.16);
     z-index: 2;
     width: 216px;
-    padding: 18px 14px;
+    padding: 16px 12px;
     box-sizing: border-box;
     display: flex;
     flex: 0 0 216px;
     flex-direction: column;
     align-items: center;
-    color: #ffffff;
-    background: linear-gradient(165deg, #0b1628 0%, #122640 72%, #15324d 100%);
-    box-shadow: 2px 0 14px rgba(8, 18, 35, 0.18);
+    color: var(--sidebar-text-strong);
+    background: linear-gradient(165deg, var(--sidebar-top) 0%, var(--sidebar-middle) 72%, var(--sidebar-bottom) 100%);
   }
 
   .app-brand {
     width: 100%;
     display: flex;
     align-items: center;
-    gap: 11px;
+    gap: 12px;
     text-align: left;
   }
 
@@ -45,26 +53,22 @@
   .app-brand-copy {
     display: flex;
     flex-direction: column;
-    line-height: 1.05;
 
     strong {
-      font-size: 17px;
+      font: var(--yatm-font-subtitle1);
       letter-spacing: 0.08em;
     }
 
     small {
-      margin-top: 5px;
-      color: #aebdd0;
-      font-size: 11px;
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
+      color: var(--sidebar-text);
+      font: var(--yatm-font-caption);
     }
   }
 
   .tabs {
     width: 100%;
     min-height: 0;
-    margin-top: 30px;
+    margin-top: 24px;
     flex: 0 0 auto;
   }
 
@@ -73,12 +77,10 @@
     margin-top: auto;
     padding: 12px;
     box-sizing: border-box;
-    border-top: 1px solid rgba(255, 255, 255, 0.1);
-    color: #8295ad;
-    font-size: 10px;
-    letter-spacing: 0.08em;
+    border-top: 1px solid var(--sidebar-line);
+    color: var(--sidebar-text);
+    font: var(--yatm-font-caption);
     text-align: left;
-    text-transform: uppercase;
   }
 
   .app-content {
@@ -103,7 +105,7 @@
 }
 
 .browser-box {
-  padding: 12px;
+  padding: 24px;
   height: 100%;
   box-sizing: border-box;
   overflow-y: hidden;
@@ -118,13 +120,6 @@
       height: 100%;
       box-sizing: border-box;
       min-width: 0;
-
-      .job-detail {
-        margin-bottom: 10px;
-        &:last-child {
-          margin-bottom: 0;
-        }
-      }
     }
   }
 }
@@ -132,6 +127,7 @@
 .library-file-browser {
   display: flex;
   flex-direction: column;
+  gap: 16px;
 
   .browser-container {
     min-height: 0;
@@ -140,16 +136,19 @@
   }
 
   .browser-active {
-    outline: 2px solid rgba(25, 118, 210, 0.38);
+    outline: 2px solid rgba(var(--yatm-palette-primary-mainChannel) / 0.4);
     outline-offset: 0;
-    border-radius: 10px;
+    border-radius: 12px;
   }
 }
 
-.jobs-page {
+.browser-box.jobs-page {
+  // The list scrolls to the edge of the window and keeps the page margin below its last card.
+  padding-bottom: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  gap: 16px;
 
   > :not(.job-list) {
     flex: 0 0 auto;
@@ -162,9 +161,9 @@
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
+  padding-bottom: 24px;
   overflow-y: auto;
-  scrollbar-gutter: stable;
 
   > * {
     flex-shrink: 0;
@@ -176,28 +175,12 @@
   flex: 0 0 auto;
 }
 
-.job-create-page {
-  height: 100%;
-  padding: 12px;
-  box-sizing: border-box;
-  overflow-y: auto;
-  text-align: left;
-}
-
-.job-create-card {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 22px;
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-
 .job-view-dialog {
   .job-log-console {
     display: flex;
     flex: 1;
     flex-direction: column;
+    gap: 12px;
     min-height: 0;
   }
 
@@ -206,7 +189,6 @@
     align-items: center;
     flex-wrap: wrap;
     gap: 12px;
-    margin-bottom: 12px;
   }
 
   .job-log-level {
@@ -219,73 +201,65 @@
   }
 
   .job-log-line {
-    min-height: 18px;
-    padding: 3px 0;
-    border-bottom: 1px solid #e8edf2;
+    padding: 4px 0;
+    border-bottom: 1px solid var(--yatm-palette-divider);
+    font: var(--yatm-font-caption);
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    font-size: 12px;
-    line-height: 1.5;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
 
   .job-log-line--error {
-    color: #b42318;
+    color: var(--yatm-palette-error-dark);
   }
 
   .job-log-line--warning {
-    color: #9a6700;
+    color: var(--yatm-palette-warning-dark);
   }
 
   .job-log-line--info {
-    color: #17618c;
+    color: var(--yatm-palette-primary-dark);
   }
 
   .job-log-timestamp {
-    color: #687481;
+    color: var(--yatm-palette-text-secondary);
   }
 
   .job-log-continuation {
-    color: #687481;
+    color: var(--yatm-palette-text-secondary);
   }
 
   .job-log-key {
-    color: #687481;
+    color: var(--yatm-palette-text-secondary);
   }
 
   .job-log-msg {
-    font-weight: 600;
+    font-weight: 650;
   }
 
   .job-log-error-value {
-    color: #b42318;
+    color: var(--yatm-palette-error-dark);
   }
 
   .job-log-level-value {
-    font-weight: 700;
+    font-weight: 650;
   }
 
   .job-log-level-value--error {
-    color: #b42318;
+    color: var(--yatm-palette-error-dark);
   }
 
   .job-log-level-value--warning {
-    color: #9a6700;
+    color: var(--yatm-palette-warning-dark);
   }
 
   .job-log-level-value--info {
-    color: #17618c;
+    color: var(--yatm-palette-primary-dark);
   }
 
   .job-log-level-value--debug {
-    color: #687481;
+    color: var(--yatm-palette-text-secondary);
   }
-}
-
-.job-results-content {
-  display: flex;
-  min-height: 0;
-  flex-direction: column;
 }
 
 .job-results-page {
@@ -306,7 +280,7 @@
 
 .job-results-empty {
   padding: 24px;
-  color: #7a8797;
+  color: var(--yatm-palette-text-secondary);
   text-align: center;
 }
 
@@ -314,7 +288,7 @@
   #app {
     .app-sidebar {
       width: 68px;
-      padding: 14px 10px;
+      padding: 12px 8px;
       flex-basis: 68px;
     }
 
@@ -332,10 +306,6 @@
   }
 
   .browser-box {
-    padding: 8px;
-  }
-
-  .job-create-page {
-    padding: 8px;
+    padding: 12px;
   }
 }

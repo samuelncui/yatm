@@ -12,7 +12,7 @@ import EditNoteOutlinedIcon from "@mui/icons-material/EditNoteOutlined";
 import RefreshIcon from "@mui/icons-material/RefreshRounded";
 import FilterAltOutlinedIcon from "@mui/icons-material/FilterAltOutlined";
 
-const MUIStyled = (Icon: typeof DataUsageIcon) => styled(Icon)({ verticalAlign: "-0.2em", fontSize: "1.1rem" });
+const MUIStyled = (Icon: typeof DataUsageIcon) => styled(Icon)({ verticalAlign: "-0.2em", fontSize: "18px" });
 
 const MUIIconMap = {
   filter: MUIStyled(FilterAltOutlinedIcon),

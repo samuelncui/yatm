@@ -3,6 +3,7 @@
 Status: Current v1 development architecture.
 
 The browser application: routes, browsers, dialogs, selection models and presentation.
+[Visual design](visual-design.md) owns its text sizes, spacing, colours and alignment.
 [APIs and services](api.md) owns the endpoints it calls, the
 [command-line interface](../operations/cli.md) owns the scripted surface over the same operations, and
 [Interface contracts](contracts.md) owns the rules shared across them, which this
@@ -226,13 +227,13 @@ without leaving the draft.
 
 Confirmations and name prompts use the application-owned [action dialog](../../frontend/src/components/action-dialog.tsx), not browser `alert`, `confirm` or `prompt`; lint enforces this boundary. Dialogs name the operation and target, retain destructive-action scope, and accept operation-specific content/options. The dialog paper is the form, keeping its scrolling content and fixed footer in one flex layout. Cancel/Escape does not execute the action; submission locks dismiss and repeat-submit controls, and failures remain in the dialog. A successful mutation followed by a refresh failure reports the refresh separately instead of inviting another mutation. Inline errors and notifications remain appropriate for non-blocking feedback; browser unload protection is a separate platform capability.
 
-Inline operation errors and Alerts with actions use the shared [Feedback](../../frontend/src/components/feedback.tsx) component. It restores the application theme inside browser slots and owns message wrapping, icon alignment, the optional action slot, responsive layout and uniform surrounding spacing. Callers supply the message and action and own its callback and request state; lint rejects direct error Alerts, action-bearing Alerts and native alert regions outside this component. Field validation uses the control's helper text with its error state, preserving the input's accessible description instead of adding a separately styled error paragraph.
+Inline operation errors and Alerts with actions use the shared [Feedback](../../frontend/src/components/feedback.tsx) component. It restores the application theme inside browser slots and owns message wrapping, icon alignment, the optional action slot and responsive layout. Callers supply the message and action and own its callback and request state; lint rejects direct error Alerts, action-bearing Alerts and native alert regions outside this component. Field validation uses the control's helper text with its error state, preserving the input's accessible description instead of adding a separately styled error paragraph.
 
 File Overview offers **Locate original** for regular Library Files, including associated entries viewed through a Location. It reviews the selected Location and observed file before replacing the association through the existing relocation operation. Choosing another Location or file clears the prior selection's error. Successful linking closes its dialog before refreshing details; a refresh failure reports separately and cannot repeat the association change.
 
 ### Job Review and Cards
 
-Job creation must have a review surface before execution: Archive/Restore creation dialogs, Scan configuration, and Media read/write dialogs provide it through their target/options and final action button. Creation pages use their top tabs as labels, without redundant New headings or a Locations shortcut. Stop and delete require confirmation. Navigation to a creation page, Properties, results or logs does not require confirmation or start a Job.
+Job creation must have a review surface before execution: Archive/Restore creation dialogs, Scan configuration, and Media read/write dialogs provide it through their target/options and final action button. The Archive and Restore pages use their top tabs as labels, without a heading; the Scan page has the title and layout of a Settings page. Stop and delete require confirmation. Navigation to a creation page, Properties, results or logs does not require confirmation or start a Job.
 
 **Recreate** opens the normal Archive, Restore or Scan form with the retained creation inputs from the [read-only creation API](api.md). It never changes or submits the old Job. Archive/Restore ask before replacing a nonempty waitlist, and concurrent draft edits require a fresh confirmation. Missing roots, versions or destinations stay visible and require correction; a failed lookup never widens a selection or chooses another destination. Original options, priority and an unchanged Restore cutoff are preserved exactly. Submission remains an explicit action through the normal pre-submit checks. Imported Jobs without retained creation inputs explain why the form cannot be restored.
 
