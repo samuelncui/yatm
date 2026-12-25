@@ -31,8 +31,7 @@ export function comparePair(directory) {
   const evidence = validatePair(directory);
   const baseline = readSamples(readFileSync(resolve(directory, "baseline.bench"), "utf8"));
   const candidate = readSamples(readFileSync(resolve(directory, "candidate.bench"), "utf8"));
-  const result = { sources: evidence.sources, structural: evidence.structural,
-    ...evaluateComparison(baseline, candidate, evidence.suites) };
+  const result = { sources: evidence.sources, ...evaluateComparison(baseline, candidate, evidence.suites) };
   if (evidence.quality?.length) {
     result.quality = evidence.quality.map((check) => compareReadQuality(readQuality(directory, check.outputs.baseline.file), readQuality(directory, check.outputs.candidate.file)));
     result.rawRouteRegressions = result.quality.flatMap((report) => report.regressions);

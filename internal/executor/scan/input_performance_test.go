@@ -117,7 +117,7 @@ func waitInputJob(t testing.TB, exe *executor.Executor, id int64) *executor.Job 
 
 func TestScanInputMillionStructural(t *testing.T) {
 	if os.Getenv("YATM_SCAN_PERF_MILLION") != "1" {
-		t.Skip("set YATM_SCAN_PERF_MILLION=1 in the reserved performance window")
+		t.Skip("make test-million sets YATM_SCAN_PERF_MILLION=1")
 	}
 
 	// One large logical selection proves manifest completeness through bounded public result pages.

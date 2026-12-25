@@ -18,7 +18,7 @@ The [suite manifest](../../dev/performance/suites.json) selects the appropriate 
 | --- | --- | --- |
 | `fast` | 10,000-entry List, Ignore, Search and Scan; 1,000/10,000-entry Archive result pages | Related pull requests and local changes |
 | `critical` | List/Search/Scan and Archive result pages with 100,000 entries | Traversal, SQL, projection and buffering changes |
-| `release` | Critical List/Search/Scan, Archive pages at 1,000/10,000/100,000/1,000,000 entries, and candidate-only million-entry correctness checks | Release acceptance |
+| `release` | Critical List/Search/Scan, Archive pages at 1,000/10,000/100,000/1,000,000 entries | Release acceptance |
 | `migration` | 10,000 Files and 20,000 physical copies on disk SQLite | Legacy archived-content reconciliation changes |
 | `read-fast` | Representative tar/LTFS planning benchmarks and all five development seeds | Restore planning development and affected pull requests |
 | `read` | The same planning benchmarks, all five development and five acceptance seeds, and fixed references | Complete Restore route-quality acceptance |
@@ -26,8 +26,9 @@ The [suite manifest](../../dev/performance/suites.json) selects the appropriate 
 | `transfer` | Archive, Restore and Media Scan of 4 × 1 GiB and 100,000 × 10 KiB files on a tar Tape and a Volume, uncompressed, zstd and lz4 | Transfer-layer changes, on a Linux host |
 
 For List/Scan choose one of `fast`, `critical` or `release`; do not repeat the smaller tiers inside
-a release run. Use `migration` separately when its reconciliation changes. Large-data correctness
-checks remain separate from timing and run once. Frontend changes also use the relevant list
+a release run. Use `migration` separately when its reconciliation changes. `make test-million` checks
+that List and Scan are complete with a million files; it measures nothing, so it needs no idle host and
+runs once, on the candidate. Frontend changes also use the relevant list
 interaction and virtualization tests in the frontend suite, and the
 [frontend benchmark](../../frontend/README.md#frontend-benchmarks) uses Vitest's native comparison
 with one invocation per source. Browser tests cover actual rendering and interaction. Shared loading or virtual-list changes
@@ -49,7 +50,7 @@ large recorded Location, and renamed originals across three Locations. Each case
 completion, first-result-page and total latency, plus allocations. Scan intentionally uses
 `-benchtime=1x -count=1`: it modifies catalog state, so a second operation on that same catalog
 would measure a different workload. Catalog setup and Job deletion remain outside the timer.
-The million-entry Scan check verifies completion and all result pages once on the candidate.
+The million-entry Scan check verifies completion and all result pages.
 
 An unchanged Volume re-scan uses `go test ./internal/executor/scan -run '^$' -bench
 '^BenchmarkScanVolumeInventoryRescan$' -benchtime=1x -benchmem -count=1`: 10,000 files, or the count in
@@ -169,7 +170,7 @@ matching the Device default; the fixed 1.5 TB workload must not receive a shorte
 budget. Explicit resource deadline/cancellation tests retain their separate budgets. Reports retain
 bounded per-pass search diagnostics so exhausted budgets can be explained without rerunning or
 resampling the workload.
-Both read tiers check that the scenario budget reaches the instrumented production evaluator;
+The Go suite checks that the scenario budget reaches the instrumented production evaluator;
 quality and timing consumers cannot independently override it.
 The two fixed 1.5 TB cases retain their LOGICAL, generated and selected costs, including a tied
 LOGICAL fallback. Complete the selected experiments before comparing route quality, planning
@@ -213,8 +214,8 @@ route costs and parameter sensitivity are likewise reported for review without a
 Use repeatable `--package ./internal/apis`, `--package ./internal/executor/scan` or
 `--package ./internal/executor/archive` to compare only that package's suites within the
 selected tier. Package names must match the manifest;
-structural checks and common harness files follow the selected packages. `pair.json` records
-requested, selected, executed and skipped packages and structural scope. A completed subset is
+the common harness files follow the selected packages. `pair.json` records
+requested, selected, executed and skipped packages. A completed subset is
 not a full release comparison. Baseline and candidate use independent mutable temporary fixtures.
 The manifest and shared harness are captured once and applied identically to both sources.
 
@@ -229,6 +230,8 @@ It records commits and actual source hashes, including dirty changes, then compi
 before measuring. Each suite executes its standard Go test binary once per source. This is the
 same benchmark mechanism as `go test -run '^$' -bench PATTERN -benchmem -benchtime=1s -count=1`;
 precompilation keeps compilation out of the measurement window. It adds no custom sampling loop.
+To compare a candidate with several baselines, repeat `--baseline` and `--out` together: the candidate
+is measured once, next to all of them, and every `--out` directory is a complete pair of its own.
 
 ```shell
 node --test dev/check-performance.test.mjs dev/performance/*.test.mjs
@@ -259,7 +262,7 @@ weigh observed route quality, planning cost, resource use and applicability toge
 losses and tradeoffs. Do not repeat the whole suite until it passes or automatically replace the
 baseline. The comparison reports measurements, not release approval.
 
-Keep `pair.json`, raw `.bench` files, structural logs and `comparison.json` as verification
+Keep `pair.json`, raw `.bench` files and `comparison.json` as verification
 artifacts outside maintained documentation. Read tiers additionally seal paired full-case JSON
 reports and logs. Failed quality runs retain full inputs and any partial routes for diagnosis;
 failed or unexecuted cases cannot complete acceptance. An interrupted collection remains incomplete.
@@ -281,8 +284,8 @@ Release preparation requires one completed, reviewed `release` comparison of the
 against the recorded accepted source baseline, collected locally or through the hosted workflow.
 Both sides must use the same host, tools and reviewed harness under the conditions above. Evidence
 must identify the exact baseline, candidate and harness commits and content hashes, including any
-dirty changes, with the commands, raw results and flag resolutions. Complete the structural checks
-and relevant frontend checks as well. Review the completed results and record the implementation
+dirty changes, with the commands, raw results and flag resolutions. Complete `make test-million`
+and the relevant frontend checks as well. Review the completed results and record the implementation
 choice and tradeoffs before candidate or source-push approval. An incomplete comparison remains
 open work. A completed local comparison
 satisfies this requirement without uploading its baseline or repeating it on a hosted runner.

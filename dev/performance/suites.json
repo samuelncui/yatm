@@ -1,16 +1,6 @@
 {
   "tiers": {
     "read-fast": {
-      "structural": [
-        {
-          "package": "./internal/media",
-          "scope": "candidate",
-          "run": "^TestReadSequenceScenarioPlanningBudget$",
-          "tests": [
-            "TestReadSequenceScenarioPlanningBudget"
-          ]
-        }
-      ],
       "harness": [
         "internal/media/read_sequence_scenarios_fixture_test.go",
         "internal/media/read_sequence_scenarios_oracle_test.go",
@@ -96,16 +86,6 @@
       ]
     },
     "read": {
-      "structural": [
-        {
-          "package": "./internal/media",
-          "scope": "candidate",
-          "run": "^TestReadSequenceScenarioPlanningBudget$",
-          "tests": [
-            "TestReadSequenceScenarioPlanningBudget"
-          ]
-        }
-      ],
       "harness": [
         "internal/media/read_sequence_scenarios_fixture_test.go",
         "internal/media/read_sequence_scenarios_oracle_test.go",
@@ -423,30 +403,6 @@
             "rows/op",
             "protobuf-B/op"
           ]
-        }
-      ],
-      "structural": [
-        {
-          "scope": "candidate",
-          "package": "./internal/apis",
-          "run": "^TestFilesListMillionStructural$",
-          "tests": [
-            "TestFilesListMillionStructural"
-          ],
-          "env": {
-            "YATM_PERF_MILLION": "1"
-          }
-        },
-        {
-          "scope": "candidate",
-          "package": "./internal/executor/scan",
-          "run": "^TestScanInputMillionStructural$",
-          "tests": [
-            "TestScanInputMillionStructural"
-          ],
-          "env": {
-            "YATM_SCAN_PERF_MILLION": "1"
-          }
         }
       ]
     },

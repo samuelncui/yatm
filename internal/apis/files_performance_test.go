@@ -150,9 +150,9 @@ func TestFilesPerformanceHarness(t *testing.T) {
 }
 
 func TestFilesListMillionStructural(t *testing.T) {
-	// Release acceptance opts into real filesystem scale; regular correctness tests stay bounded.
+	// make test-million opts into real filesystem scale; regular correctness tests stay bounded.
 	if os.Getenv("YATM_PERF_MILLION") != "1" {
-		t.Skip("set YATM_PERF_MILLION=1 for the one-million-entry structural tier")
+		t.Skip("make test-million sets YATM_PERF_MILLION=1")
 	}
 	const count, size = 1000000, 256
 	service, directory, _ := setupFilesLocationBenchmark(t, count, 4, "*.tmp\ncache/\n")

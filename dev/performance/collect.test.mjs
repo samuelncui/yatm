@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test from "node:test";
@@ -57,12 +57,12 @@ function fixture(t) {
     assert.ok(args.includes("-test.count=1"));
     return "goos: linux\ngoarch: amd64\ncpu: synthetic test CPU\nBenchmarkList-2 1 100 ns/op 0 B/op 0 allocs/op\nPASS\n";
   };
-  return { root, config, tier, calls, run };
+  return { root, config, out: config.pairs[0].out, tier, calls, run };
 }
 
 test("runs each Go benchmark once per source with identical harness and owned cleanup", (t) => {
   const f = fixture(t);
-  const record = collect(f.config, f.run, () => {});
+  const [record] = collect(f.config, f.run, () => {});
   assert.equal(record.complete, true);
   assert.notEqual(record.sources.baseline.sha256, record.sources.candidate.sha256);
   assert.deepEqual(record.runs.map((run) => run.side), ["baseline", "candidate"]);
@@ -70,12 +70,43 @@ test("runs each Go benchmark once per source with identical harness and owned cl
   assert.equal(record.suites[0].benchtime, "1s");
   for (const call of f.calls.filter((call) => call.file.endsWith(".test"))) assert.ok(call.args.includes("-test.benchtime=1s"));
   assert.equal(readdirSync(f.root).some((name) => name.startsWith(".yatm-performance-")), false);
-  assert.equal(validatePair(f.config.out).complete, true);
+  assert.equal(validatePair(f.out).complete, true);
   assert.equal(readFileSync(join(f.root, "baseline/internal/example/old_test.go"), "utf8"), "removed harness\n");
-  const result = comparePair(f.config.out);
+  const result = comparePair(f.out);
   assert.equal(result.flagged, false);
-  writeFileSync(join(f.config.out, "candidate.bench"), "replaced evidence");
-  assert.throws(() => validatePair(f.config.out), /changed/);
+  writeFileSync(join(f.out, "candidate.bench"), "replaced evidence");
+  assert.throws(() => validatePair(f.out), /changed/);
+});
+
+test("several baselines share one measurement of the candidate", (t) => {
+  const f = qualityFixture(t), older = join(f.root, "older"), out = join(f.root, "older-evidence");
+  cpSync(join(f.root, "baseline"), older, { recursive: true });
+  writeFileSync(join(older, "internal/example/source.go"), "package example // older\n");
+  f.config.pairs.push({ baseline: older, out });
+  const speed = { baseline: 100, baseline2: 200, candidate: 150 };
+  const records = collect(f.config, (file, args, settings) => {
+    const tree = basename(file).split("-")[0];
+    if (args.includes("-test.run=^TestReadQuality$")) {
+      writeFileSync(settings.env.YATM_READ_QUALITY_OUTPUT, JSON.stringify(f.report));
+      return "--- PASS: TestReadQuality (0.01s)\nPASS\n";
+    }
+    if (args.includes("-test.list=^TestReadQuality$")) return "TestReadQuality\n";
+    return f.run(file, args, settings).replace("100 ns/op", `${speed[tree]} ns/op`);
+  }, () => {});
+  const benchmarks = f.calls.filter((call) => call.args.includes("-test.run=^$"));
+  assert.deepEqual(benchmarks.map((call) => basename(call.file)), ["baseline-0.test", "baseline2-0.test", "candidate-0.test"]);
+
+  // Each evidence directory is a complete pair, valid and comparable without the other.
+  const directories = [f.out, out];
+  assert.deepEqual(records.map((record) => record.sources.candidate), Array(2).fill(records[0].sources.candidate));
+  assert.notEqual(records[0].sources.baseline.sha256, records[1].sources.baseline.sha256);
+  for (const [index, directory] of directories.entries()) {
+    assert.deepEqual(validatePair(directory).runs.map((run) => run.side), ["baseline", "candidate"]);
+    const [time] = comparePair(directory).results;
+    assert.deepEqual([time.baseline, time.candidate, time.status], [[100, 150, "investigate"], [200, 150, "pass"]][index].map((value) => typeof value === "number" ? value / 1e9 : value));
+  }
+  assert.throws(() => collect({ ...f.config, pairs: f.config.pairs.map((pair) => ({ ...pair, out: join(f.root, "same") })) }, f.run, () => {}), /directory of its own/);
+  assert.throws(() => options(["--baseline", "a", "--baseline", "b", "--candidate", "c", "--out", "d", "--environment", "e", "--idle"]), /directory of its own/);
 });
 
 test("comparison CLI retains visible review flags while invalid evidence still fails", (t) => {
@@ -84,17 +115,17 @@ test("comparison CLI retains visible review flags while invalid evidence still f
     const output = f.run(file, args, settings);
     return basename(file) === "candidate-0.test" ? output.replace("100 ns/op", "150 ns/op") : output;
   }, () => {});
-  const compare = () => spawnSync(process.execPath, [fileURLToPath(new URL("../check-performance.mjs", import.meta.url)), f.config.out], {
+  const compare = () => spawnSync(process.execPath, [fileURLToPath(new URL("../check-performance.mjs", import.meta.url)), f.out], {
     encoding: "utf8", env: { ...process.env, GITHUB_ACTIONS: "true" },
   });
   const result = compare();
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /flagged workloads require review/);
   assert.match(result.stdout, /::warning::Benchmark increases require review/);
-  const report = JSON.parse(readFileSync(join(f.config.out, "comparison.json"), "utf8"));
+  const report = JSON.parse(readFileSync(join(f.out, "comparison.json"), "utf8"));
   assert.equal(report.flagged, true);
   assert.equal("passed" in report, false, "completed measurements do not grant acceptance");
-  writeFileSync(join(f.config.out, "candidate.bench"), "incomplete output");
+  writeFileSync(join(f.out, "candidate.bench"), "incomplete output");
   assert.notEqual(compare().status, 0);
 });
 
@@ -106,7 +137,6 @@ test("Scan uses identical fresh-operation args while List retains duration calib
   const harness = release.harness.filter((name) => name.startsWith("internal/executor/scan/"));
   f.tier.suites.push(scan);
   f.tier.harness.push(...harness);
-  f.tier.structural = release.structural.filter((check) => check.package === scan.package);
   f.config.tier = "release";
   f.config.benchtime = "250ms";
   writeFileSync(f.config.manifest, JSON.stringify({ tiers: { release: f.tier } }));
@@ -114,20 +144,13 @@ test("Scan uses identical fresh-operation args while List retains duration calib
     mkdirSync(join(f.root, side, "internal/executor/scan"), { recursive: true });
     for (const name of harness) writeFileSync(join(f.root, side, name), `${name} from ${side}\n`);
   }
-  const record = collect(f.config, (file, args, settings) => {
+  const [record] = collect(f.config, (file, args, settings) => {
     if (file === "git" && args.includes("ls-files")) return f.run(file, args, settings) + harness.join("\0") + "\0";
     if (basename(file) === "go" && args[0] === "test") {
       for (const name of harness) assert.equal(readFileSync(join(settings.cwd, name), "utf8"), `${name} from candidate\n`);
     }
     if (file.endsWith("-1.test")) {
       f.calls.push({ file, args, settings });
-      if (args.some((arg) => arg.includes("TestScanInputMillionStructural"))) {
-        assert.equal(basename(file), "candidate-1.test");
-        assert.equal(settings.env.YATM_SCAN_PERF_MILLION, "1");
-        if (args[0].startsWith("-test.list=")) return "TestScanInputMillionStructural\n";
-        return "=== RUN   TestScanInputMillionStructural\n--- PASS: TestScanInputMillionStructural (0.00s)\nPASS\n";
-      }
-      assert.equal(settings.env.YATM_SCAN_PERF_MILLION, undefined, "the structural opt-in is not a timed fixture setting");
       return "goos: linux\ngoarch: amd64\ncpu: synthetic test CPU\n" + scan.benchmarks.map((name) =>
         `${name}-2 1 100 ns/op 0 B/op 0 allocs/op 20 create-ns/op 70 complete-ns/op 10 page-ns/op\n`).join("") + "PASS\n";
     }
@@ -148,10 +171,8 @@ test("Scan uses identical fresh-operation args while List retains duration calib
       .map((run) => run.side), ["baseline", "candidate"]);
   }
   assert.deepEqual(record.harness.files.map(([name]) => name), f.tier.harness);
-  assert.equal(validatePair(f.config.out).complete, true);
-  assert.equal(record.structural[0].scope, "candidate");
-  assert.deepEqual(Object.keys(record.structural[0].outputs), ["candidate"]);
-  const samples = readSamples(readFileSync(join(f.config.out, "candidate.bench"), "utf8"));
+  assert.equal(validatePair(f.out).complete, true);
+  const samples = readSamples(readFileSync(join(f.out, "candidate.bench"), "utf8"));
   for (const name of scan.benchmarks) {
     const rows = samples.samples.get(JSON.stringify([record.suites[1].importPath, `${name}-2`]));
     assert.equal(rows.length, 1);
@@ -160,7 +181,7 @@ test("Scan uses identical fresh-operation args while List retains duration calib
     assert.equal(rows[0]["page-sec/op"], 10 / 1e9);
   }
 
-  const result = comparePair(f.config.out);
+  const result = comparePair(f.out);
   assert.equal(result.investigationThreshold, 0.1);
   assert.equal(result.flagged, false);
   assert.equal(result.results.filter((row) => scan.metrics.includes(row.unit)).length, 15);
@@ -174,7 +195,7 @@ test("suite overrides accept only one fresh operation and reject invalid policie
       writeFileSync(f.config.manifest, JSON.stringify({ tiers: { fast: f.tier } }));
       assert.throws(() => collect(f.config, f.run, () => {}), /Suite benchtime override must be 1x/);
       assert.equal(f.calls.length, 0);
-      assert.equal(existsSync(f.config.out), false);
+      assert.equal(existsSync(f.out), false);
     });
   }
   assert.throws(() => options(["--baseline", "a", "--candidate", "b", "--out", "c", "--environment", "d", "--idle", "--benchtime", "1x"]), /duration benchtime/);
@@ -216,10 +237,10 @@ test("missing required Scan or Archive metrics cannot produce completed evidence
         const present = metrics.filter((metric) => !file.endsWith(`${side}-0.test`) || metric !== missing);
         return stdout.replace("0 allocs/op", "0 allocs/op" + present.map((metric) => ` 10 ${metric.replace("sec/op", "ns/op")}`).join(""));
       }, () => {}), /missing required/);
-      const record = JSON.parse(readFileSync(join(f.config.out, "pair.json"), "utf8"));
+      const record = JSON.parse(readFileSync(join(f.out, "pair.json"), "utf8"));
       assert.equal(record.complete, false);
       assert.ok(record.error.includes(missing));
-      assert.throws(() => validatePair(f.config.out), /completed/);
+      assert.throws(() => validatePair(f.out), /completed/);
     });
   }
 });
@@ -271,14 +292,7 @@ test("every tier requires complete List/Search, Scan and Archive inventories wit
         assert.throws(() => validateInventory(readSamples(header + rows.filter((_, index) => index !== missing).join("")), suites), /inventory/);
       }
     }
-    assert.equal(tier.structural?.length ?? 0, name === "release" ? 2 : 0);
   }
-  assert.deepEqual(tiers.release.structural, [
-    { scope: "candidate", package: "./internal/apis", run: "^TestFilesListMillionStructural$",
-      tests: ["TestFilesListMillionStructural"], env: { YATM_PERF_MILLION: "1" } },
-    { scope: "candidate", package: "./internal/executor/scan", run: "^TestScanInputMillionStructural$",
-      tests: ["TestScanInputMillionStructural"], env: { YATM_SCAN_PERF_MILLION: "1" } },
-  ]);
 });
 
 test("records incomplete evidence and closes staging on a failed benchmark", (t) => {
@@ -287,9 +301,9 @@ test("records incomplete evidence and closes staging on a failed benchmark", (t)
     if (file.endsWith("candidate-0.test")) throw Object.assign(new Error("fixture incompatible with this implementation"), { stdout: "partial benchmark output", stderr: "fixture error" });
     return f.run(file, args, settings);
   }, () => {}), /incompatible/);
-  assert.equal(JSON.parse(readFileSync(join(f.config.out, "pair.json"))).complete, false);
-  assert.throws(() => validatePair(f.config.out), /completed/);
-  assert.match(readFileSync(join(f.config.out, "failure.log"), "utf8"), /partial benchmark output\nfixture error/);
+  assert.equal(JSON.parse(readFileSync(join(f.out, "pair.json"))).complete, false);
+  assert.throws(() => validatePair(f.out), /completed/);
+  assert.match(readFileSync(join(f.out, "failure.log"), "utf8"), /partial benchmark output\nfixture error/);
   assert.equal(readdirSync(f.root).some((name) => name.startsWith(".yatm-performance-")), false);
 });
 
@@ -311,95 +325,37 @@ test("rejects unreviewed fixture paths, absent idle declaration and obsolete rep
   assert.throws(() => validateTier({ ...f.tier, harness: ["internal/example/source.go"] }), /only selected/);
   assert.throws(() => options(["--baseline", "a", "--candidate", "b", "--out", "c", "--environment", "d"]), /idle/);
   assert.throws(() => options(["--baseline", "a", "--candidate", "b", "--out", "c", "--environment", "d", "--idle", "--samples", "9"]), /Unknown or incomplete option --samples/);
-  mkdirSync(f.config.out);
+  mkdirSync(f.out);
   assert.throws(() => collect(f.config, f.run, () => {}), /never overwritten/);
-});
-
-function releaseFixture(t) {
-  const f = fixture(t);
-  const structural = [{ scope: "candidate", package: "./internal/example", run: "^TestMillionRows$", tests: ["TestMillionRows"], env: { YATM_PERF_SIZE: "1000000" } }];
-  writeFileSync(f.config.manifest, JSON.stringify({ tiers: { release: { ...f.tier, structural } } }));
-  f.config.tier = "release";
-  return f;
-}
-
-test("release gates candidate correctness and retains identical paired timing requirements", (t) => {
-  const f = releaseFixture(t);
-  const record = collect(f.config, (file, args, settings) => {
-    if (args.some((arg) => arg.includes("TestMillionRows"))) assert.equal(basename(file), "candidate-0.test", "the old baseline's completeness defect must not gate the fix");
-    if (args.includes("-test.list=^TestMillionRows$")) return "TestMillionRows\n";
-    if (args.includes("-test.run=^TestMillionRows$")) {
-      assert.equal(settings.env.YATM_PERF_SIZE, "1000000");
-      return "=== RUN   TestMillionRows\n--- PASS: TestMillionRows (1.00s)\nPASS\n";
-    }
-    return f.run(file, args, settings);
-  }, () => {});
-  assert.equal(record.structural[0].passed, true);
-  assert.equal(record.structural[0].scope, "candidate");
-  assert.deepEqual(Object.keys(record.structural[0].outputs), ["candidate"]);
-  for (const side of ["baseline", "candidate"]) assert.equal(record.runs.filter((run) => run.side === side).length, 1);
-  assert.equal(validatePair(f.config.out).complete, true);
-  for (const change of [
-    (value) => { delete value.structural[0].scope; },
-    (value) => { value.structural[0].scope = "baseline"; },
-    (value) => { value.structural[0].outputs.baseline = value.structural[0].outputs.candidate; },
-    (value) => { delete value.structural[0].outputs.candidate; },
-  ]) {
-    const invalid = structuredClone(record); change(invalid);
-    writeFileSync(join(f.config.out, "pair.json"), JSON.stringify(invalid));
-    assert.throws(() => validatePair(f.config.out), /candidate correctness/);
-  }
-  writeFileSync(join(f.config.out, "pair.json"), JSON.stringify(record));
-  writeFileSync(join(f.config.out, record.structural[0].outputs.candidate.file), "--- SKIP: TestMillionRows\nPASS\n");
-  assert.throws(() => validatePair(f.config.out), /Structural evidence changed/);
-});
-
-test("missing, skipped or failing candidate structural evidence cannot pass release", async (t) => {
-  for (const outcome of ["missing", "skipped", "failed"]) await t.test(outcome, (t) => {
-    const f = releaseFixture(t);
-    assert.throws(() => collect(f.config, (file, args, settings) => {
-      if (args.includes("-test.list=^TestMillionRows$")) return outcome === "missing" ? "" : "TestMillionRows\n";
-      if (args.includes("-test.run=^TestMillionRows$")) {
-        if (outcome === "failed") throw new Error("candidate structural failure");
-        return "--- SKIP: TestMillionRows\nPASS\n";
-      }
-      return f.run(file, args, settings);
-    }, () => {}), /structural/);
-    const record = JSON.parse(readFileSync(join(f.config.out, "pair.json")));
-    assert.equal(record.complete, false);
-    assert.equal(record.structural[0].scope, "candidate");
-    assert.equal(record.structural[0].passed, false);
-    assert.throws(() => validatePair(f.config.out), /completed/);
-  });
 });
 
 test("load rejection leaves no accepted evidence and preserves prior results", (t) => {
   const f = fixture(t);
   assert.throws(() => collect(f.config, f.run, () => { throw new Error("host busy"); }), /host busy/);
-  assert.equal(existsSync(f.config.out), false);
-  assert.throws(() => collect({ ...f.config, out: join(f.config.candidate, "output") }, f.run, () => {}), /outside all/);
+  assert.equal(existsSync(f.out), false);
+  assert.throws(() => collect({ ...f.config, pairs: [{ ...f.config.pairs[0], out: join(f.config.candidate, "output") }] }, f.run, () => {}), /outside all/);
   symlinkSync(f.config.candidate, join(f.root, "alias"), "dir");
-  assert.throws(() => collect({ ...f.config, out: join(f.root, "alias/new/output") }, f.run, () => {}), /outside all/);
+  assert.throws(() => collect({ ...f.config, pairs: [{ ...f.config.pairs[0], out: join(f.root, "alias/new/output") }] }, f.run, () => {}), /outside all/);
 });
 
 test("unmatched output remains available and metadata cannot conceal a different toolchain target", (t) => {
   const f = fixture(t);
   assert.throws(() => collect(f.config, (file, args, settings) => file.endsWith(".test") ? "PASS\n" : f.run(file, args, settings), () => {}), /No benchmark/);
-  assert.match(readFileSync(join(f.config.out, "baseline.bench"), "utf8"), /PASS/);
-  rmSync(f.config.out, { recursive: true });
-  const record = collect(f.config, f.run, () => {});
+  assert.match(readFileSync(join(f.out, "baseline.bench"), "utf8"), /PASS/);
+  rmSync(f.out, { recursive: true });
+  const [record] = collect(f.config, f.run, () => {});
   record.environment.go.GOARCH = "other";
-  writeFileSync(join(f.config.out, "pair.json"), JSON.stringify(record));
-  assert.throws(() => validatePair(f.config.out), /recorded toolchain/);
+  writeFileSync(join(f.out, "pair.json"), JSON.stringify(record));
+  assert.throws(() => validatePair(f.out), /recorded toolchain/);
 });
 
 test("snapshot rejects source symlinks including dangling links", async (t) => {
   for (const kind of ["existing", "dangling"]) await t.test(kind, (t) => {
     const f = fixture(t), path = join(f.config.candidate, "internal/example/source.go");
     rmSync(path);
-    symlinkSync(kind === "existing" ? join(f.config.baseline, "internal/example/source.go") : "missing-source.go", path);
+    symlinkSync(kind === "existing" ? join(f.config.pairs[0].baseline, "internal/example/source.go") : "missing-source.go", path);
     assert.throws(() => collect(f.config, f.run, () => {}), /ordinary files, not symlinks/);
-    assert.equal(JSON.parse(readFileSync(join(f.config.out, "pair.json"))).complete, false);
+    assert.equal(JSON.parse(readFileSync(join(f.out, "pair.json"))).complete, false);
   });
 });
 
@@ -408,8 +364,6 @@ function packageFixture(t) {
   const extra = "internal/other/performance_test.go";
   f.tier.harness.push(extra);
   f.tier.suites.push({ package: "./internal/other", bench: "^BenchmarkOther$", benchmarks: ["BenchmarkOther"], benchtime: "1x" });
-  f.tier.structural = f.tier.suites.map((suite, index) => ({ scope: "candidate", package: suite.package,
-    run: `^TestRows${index}$`, tests: [`TestRows${index}`] }));
   f.config.tier = "release";
   writeFileSync(f.config.manifest, JSON.stringify({ tiers: { release: f.tier } }));
   for (const side of ["baseline", "candidate"]) {
@@ -429,10 +383,6 @@ function packageFixture(t) {
     }
     if (file.endsWith(".test")) {
       f.calls.push({ file, args, settings });
-      const list = /^-test.list=\^(TestRows\d+)\$$/.exec(args[0]);
-      if (list) return list[1] + "\n";
-      const structural = /^-test.run=\^(TestRows\d+)\$$/.exec(args[0]);
-      if (structural) return `--- PASS: ${structural[1]} (0.00s)\nPASS\n`;
       const benchmark = basename(settings.cwd) === "other" ? "BenchmarkOther" : "BenchmarkList";
       return `goos: linux\ngoarch: amd64\ncpu: synthetic test CPU\n${benchmark}-2 1 100 ns/op 0 B/op 0 allocs/op\nPASS\n`;
     }
@@ -441,10 +391,10 @@ function packageFixture(t) {
   return f;
 }
 
-test("package selection filters an existing tier, harness and applicable structural checks", (t) => {
+test("package selection filters an existing tier and its harness", (t) => {
   const f = packageFixture(t);
   f.config.packages = ["./internal/other", "./internal/other"];
-  const record = collect(f.config, (file, args, settings) => {
+  const [record] = collect(f.config, (file, args, settings) => {
     if (args.includes("-test.run=^$")) {
       const state = join(settings.env.TMPDIR, "mutable-fixture");
       assert.equal(existsSync(state), false, "the baseline fixture cannot leak into the candidate");
@@ -453,9 +403,7 @@ test("package selection filters an existing tier, harness and applicable structu
     return f.run(file, args, settings);
   }, () => {});
   assert.deepEqual(record.scope, { requestedPackages: ["./internal/other"], selectedPackages: ["./internal/other"],
-    executedPackages: ["./internal/other"], skippedPackages: ["./internal/example"], fullTier: false,
-    structural: [{ package: "./internal/other", tests: ["TestRows1"] }],
-    skippedStructural: [{ package: "./internal/example", tests: ["TestRows0"] }] });
+    executedPackages: ["./internal/other"], skippedPackages: ["./internal/example"], fullTier: false });
   assert.equal(record.fullReleaseComparison, false, "a completed subset cannot claim release comparison");
   assert.deepEqual(record.harness.files.map(([name]) => name), ["internal/other/performance_test.go"]);
   assert.deepEqual(record.runs.map(({ side, package: pkg }) => [side, pkg]), [["baseline", "./internal/other"], ["candidate", "./internal/other"]]);
@@ -465,30 +413,29 @@ test("package selection filters an existing tier, harness and applicable structu
   assert.ok(benchmarks[0].args.includes("-test.count=1"));
   assert.ok(benchmarks[0].args.includes("-test.benchtime=1x"));
   assert.notEqual(benchmarks[0].settings.env.TMPDIR, benchmarks[1].settings.env.TMPDIR);
-  assert.equal(validatePair(f.config.out).fullReleaseComparison, false);
-  assert.equal(comparePair(f.config.out).flagged, false);
+  assert.equal(validatePair(f.out).fullReleaseComparison, false);
+  assert.equal(comparePair(f.out).flagged, false);
 
   for (const change of [
     (value) => { value.fullReleaseComparison = true; },
     (value) => { value.scope.fullTier = true; },
     (value) => { value.scope.executedPackages = []; },
-    (value) => { value.structural = []; },
     (value) => { delete value.scope; },
   ]) {
     const invalid = structuredClone(record); change(invalid);
-    writeFileSync(join(f.config.out, "pair.json"), JSON.stringify(invalid));
-    assert.throws(() => validatePair(f.config.out), /scope|structural/);
+    writeFileSync(join(f.out, "pair.json"), JSON.stringify(invalid));
+    assert.throws(() => validatePair(f.out), /scope/);
   }
 });
 
 test("explicit package requests retain manifest order and complete default release scope", (t) => {
   const f = packageFixture(t);
   f.config.packages = ["./internal/other", "./internal/example"];
-  const record = collect(f.config, f.run, () => {});
+  const [record] = collect(f.config, f.run, () => {});
   assert.deepEqual(record.scope.requestedPackages, f.config.packages);
   assert.deepEqual(record.scope.executedPackages, ["./internal/example", "./internal/other"]);
   assert.equal(record.fullReleaseComparison, true);
-  assert.equal(validatePair(f.config.out).scope.fullTier, true);
+  assert.equal(validatePair(f.out).scope.fullTier, true);
   const compile = f.calls.filter((call) => call.args.includes("-c"));
   const benchmarks = f.calls.filter((call) => call.args.includes("-test.run=^$"));
   assert.equal(compile.length, 4);
@@ -503,7 +450,7 @@ test("unknown or incomplete package requests fail before source or fixture setup
   const f = packageFixture(t);
   assert.throws(() => collect({ ...f.config, packages: ["./internal/absent"] }, f.run, () => {}), /not in the release tier/);
   assert.equal(f.calls.length, 0);
-  assert.equal(existsSync(f.config.out), false);
+  assert.equal(existsSync(f.out), false);
   const args = ["--baseline", "a", "--candidate", "b", "--out", "c", "--environment", "d", "--idle"];
   assert.deepEqual(options([...args, "--package", "./internal/apis", "--package", "./internal/executor/scan", "--package", "./internal/executor/archive"]).packages,
     ["./internal/apis", "./internal/executor/scan", "./internal/executor/archive"]);
@@ -519,7 +466,7 @@ test("collection records attempted package scope on failure and hashes the consu
     if (file.endsWith("baseline-0.test")) throw new Error("selected benchmark failed");
     return f.run(file, args, settings);
   }, () => {}), /selected benchmark failed/);
-  const record = JSON.parse(readFileSync(join(f.config.out, "pair.json")));
+  const record = JSON.parse(readFileSync(join(f.out, "pair.json")));
   assert.equal(record.collector.manifestSHA256, digest(manifest));
   assert.deepEqual(record.scope.executedPackages, ["./internal/other"]);
   assert.equal(record.complete, false);
@@ -555,16 +502,16 @@ function qualityFixture(t) {
 }
 
 test("read quality uses the common harness on both sources and seals full-case evidence", (t) => {
-  const f = qualityFixture(t), record = collect(f.config, f.qualityRun, () => {});
+  const f = qualityFixture(t), [record] = collect(f.config, f.qualityRun, () => {});
   assert.equal(record.complete, true);
   assert.deepEqual(Object.keys(record.quality[0].outputs), ["baseline", "candidate"]);
   assert.deepEqual(record.scope.quality, [{ package: "./internal/example", tests: ["TestReadQuality"], profile: "all" }]);
-  assert.equal(validatePair(f.config.out).quality[0].complete, true);
-  const comparison = comparePair(f.config.out);
+  assert.equal(validatePair(f.out).quality[0].complete, true);
+  const comparison = comparePair(f.out);
   assert.deepEqual(comparison.rawRouteRegressions, []);
   assert.equal(comparison.quality[0].families[0].unchanged, 1);
-  writeFileSync(join(f.config.out, record.quality[0].outputs.candidate.file), "changed quality");
-  assert.throws(() => validatePair(f.config.out), /quality evidence changed/);
+  writeFileSync(join(f.out, record.quality[0].outputs.candidate.file), "changed quality");
+  assert.throws(() => validatePair(f.out), /quality evidence changed/);
 });
 
 test("read quality cost increases remain reported without failing the comparison", (t) => {
@@ -577,10 +524,10 @@ test("read quality cost increases remain reported without failing the comparison
     }
     return stdout;
   }, () => {});
-  const result = comparePair(f.config.out);
+  const result = comparePair(f.out);
   assert.equal(result.flagged, false);
   assert.deepEqual(result.rawRouteRegressions, ["case"]);
-  const cli = spawnSync(process.execPath, [fileURLToPath(new URL("../check-performance.mjs", import.meta.url)), f.config.out], { encoding: "utf8" });
+  const cli = spawnSync(process.execPath, [fileURLToPath(new URL("../check-performance.mjs", import.meta.url)), f.out], { encoding: "utf8" });
   assert.equal(cli.status, 0);
   assert.match(cli.stdout, /Higher modeled route costs for review/);
 });
@@ -599,7 +546,7 @@ test("absent, skipped, incomplete or mismatched quality checks cannot complete e
       writeFileSync(settings.env.YATM_READ_QUALITY_OUTPUT, JSON.stringify(report));
       return stdout;
     }, () => {}), /quality/i);
-    assert.equal(JSON.parse(readFileSync(join(f.config.out, "pair.json"))).complete, false);
+    assert.equal(JSON.parse(readFileSync(join(f.out, "pair.json"))).complete, false);
     assert.equal(readdirSync(f.root).some((name) => name.startsWith(".yatm-performance-")), false);
   });
 });
@@ -618,13 +565,13 @@ test("a failed quality subprocess preserves and seals reconstructable incomplete
     }
     return f.qualityRun(file, args, settings);
   }, () => {}), /quality fixture failed/);
-  const record = JSON.parse(readFileSync(join(f.config.out, "pair.json")));
+  const record = JSON.parse(readFileSync(join(f.out, "pair.json")));
   assert.equal(record.complete, false);
   const output = record.quality[0].outputs.baseline;
-  assert.equal(output.sha256, digest(readFileSync(join(f.config.out, output.file))));
-  assert.equal(JSON.parse(readFileSync(join(f.config.out, output.file))).cases[0].input.fixture, "case");
-  assert.match(readFileSync(join(f.config.out, output.log), "utf8"), /FAIL: TestReadQuality/);
-  assert.throws(() => validatePair(f.config.out), /completed/);
+  assert.equal(output.sha256, digest(readFileSync(join(f.out, output.file))));
+  assert.equal(JSON.parse(readFileSync(join(f.out, output.file))).cases[0].input.fixture, "case");
+  assert.match(readFileSync(join(f.out, output.log), "utf8"), /FAIL: TestReadQuality/);
+  assert.throws(() => validatePair(f.out), /completed/);
 });
 
 test("the transfer tier times each stage of every Media kind, fixture and Compression choice once", () => {
@@ -687,11 +634,11 @@ test("the comparison CLI reports mixed parameter changes and reference gaps with
       }
       return stdout;
     }, () => {});
-    const result = comparePair(f.config.out);
+    const result = comparePair(f.out);
     assert.deepEqual(result.rawRouteRegressions, ["case"]);
     assert.deepEqual(result.routeReferenceGaps, ["case"]);
     assert.equal(result.quality[0].results[0].referenceDeltaNS, 1);
-    const cli = spawnSync(process.execPath, [fileURLToPath(new URL("../check-performance.mjs", import.meta.url)), f.config.out], { encoding: "utf8" });
+    const cli = spawnSync(process.execPath, [fileURLToPath(new URL("../check-performance.mjs", import.meta.url)), f.out], { encoding: "utf8" });
     assert.equal(cli.status, 0);
     assert.match(cli.stdout, /Higher modeled route costs for review/);
     assert.match(cli.stdout, /Modeled costs above fixed references for review/);

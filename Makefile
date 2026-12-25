@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help build backend backend-linux frontend release release-check preview generate demo demo-dev check test-race test-postgres test-decoders test-e2e test-performance-tools performance-collect performance-check
+.PHONY: help build backend backend-linux frontend release release-check preview generate demo demo-dev check test-race test-million test-postgres test-decoders test-e2e test-performance-tools performance-collect performance-check
 
 PERF_TIER ?= fast
 
@@ -18,6 +18,7 @@ help:
 	  '  demo-dev      Start the Demo backend and Vite hot reload' \
 	  '  check         Run full integration checks (use affected runners during review)' \
 	  '  test-race     Run Go race checks' \
+	  '  test-million  List and Scan a million files' \
 	  '  test-postgres Run Go tests on PostgreSQL Catalogs (YATM_TEST_POSTGRES_DSN, or a local Docker postgres:17)' \
 	  '  test-decoders Decode compressed frames with released zstd and lz4 versions' \
 	  '  test-e2e      Run CLI E2E against explicitly selected candidate binaries' \
@@ -80,6 +81,9 @@ release-check:
 
 test-race:
 	go test -race ./...
+
+test-million:
+	YATM_PERF_MILLION=1 YATM_SCAN_PERF_MILLION=1 go test -count=1 -v -timeout 60m -run 'MillionStructural$$' ./internal/apis ./internal/executor/scan
 
 test-postgres:
 	./dev/test-postgres.sh

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statfsSync, writeFileSync, appendFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statfsSync, writeFileSync, appendFileSync } from "node:fs";
 import { cpus, loadavg, platform, release, totalmem } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,15 +8,19 @@ import { digest, readSamples, validateInventory, validateSamples } from "./evide
 import { readQuality } from "./read-quality.mjs";
 
 export function options(args) {
-  const result = { tier: "fast", cpu: 2, benchtime: "1s", cgo: "1", packages: [] };
+  const result = { tier: "fast", cpu: 2, benchtime: "1s", cgo: "1", packages: [] }, baselines = [], outputs = [];
   for (let index = 0; index < args.length; index++) {
     const key = args[index].replace(/^--/, "");
     if (key === "idle") { result.idle = true; continue; }
     if (!["baseline", "candidate", "harness", "out", "tier", "cpu", "benchtime", "cgo", "environment", "manifest", "package"].includes(key) || !args[index + 1] || args[index + 1].startsWith("--")) throw new Error(`Unknown or incomplete option ${args[index]}`);
     if (key === "package") { result.packages.push(args[++index]); continue; }
+    if (key === "baseline") { baselines.push(args[++index]); continue; }
+    if (key === "out") { outputs.push(args[++index]); continue; }
     result[key] = args[++index];
   }
-  for (const key of ["baseline", "candidate", "out", "environment"]) if (!result[key]) throw new Error(`--${key} is required`);
+  for (const key of ["candidate", "environment"]) if (!result[key]) throw new Error(`--${key} is required`);
+  if (!baselines.length || baselines.length !== outputs.length) throw new Error("Every --baseline needs an --out directory of its own");
+  result.pairs = baselines.map((baseline, index) => ({ baseline, out: outputs[index] }));
   if (!result.idle) throw new Error("--idle requires the operator to confirm an otherwise idle, stable host");
   result.cpu = Number(result.cpu);
   if (!Number.isInteger(result.cpu) || result.cpu < 1 || !/^[1-9]\d*(?:ms|s)$/.test(result.benchtime) || !["0", "1"].includes(result.cgo)) throw new Error("Require a positive CPU count, duration benchtime and cgo 0 or 1");
@@ -50,10 +54,9 @@ export function validateTier(tier) {
     if (suite.timeout !== undefined && !/^[1-9]\d*h$/.test(suite.timeout)) throw new Error("Suite timeout override must be a whole number of hours");
     packages.add(suite.package);
   }
-  for (const env of [tier.env, ...(tier.structural ?? []).map((check) => check.env), ...(tier.quality ?? []).map((check) => check.env)]) {
+  for (const env of [tier.env, ...(tier.quality ?? []).map((check) => check.env)]) {
     for (const [key, value] of Object.entries(env ?? {})) if (!/^YATM_[A-Z0-9_]+$/.test(key) || typeof value !== "string") throw new Error("Only explicit YATM fixture environment variables belong in the tier");
   }
-  for (const check of tier.structural ?? []) if (check.scope !== "candidate" || !packages.has(check.package) || !check.run?.startsWith("^") || !check.run.endsWith("$") || !check.tests?.length) throw new Error("Structural checks must explicitly scope candidate correctness, use the common harness and list required tests");
   for (const check of tier.quality ?? []) if (!packages.has(check.package) || !check.run?.startsWith("^") || !check.run.endsWith("$")
     || !check.tests?.length || !["development", "acceptance", "all", "regressions"].includes(check.env?.YATM_READ_QUALITY_PROFILE)
     || check.env.YATM_READ_QUALITY_OUTPUT !== undefined) throw new Error("Read quality checks require a paired common harness, explicit profile and collector-owned output");
@@ -94,36 +97,41 @@ export function collect(config, run = command, checkIdle = idle) {
   const manifestPath = resolve(config.manifest ?? join(dirname(fileURLToPath(import.meta.url)), "suites.json"));
   const manifest = readFileSync(manifestPath);
   const fullTier = validateTier(JSON.parse(manifest).tiers[config.tier]);
-  if (config.tier === "release" && !fullTier.structural?.length) throw new Error("Release tier requires explicit 1m structural checks");
   const requested = [...new Set(config.packages ?? [])];
   for (const pkg of requested) if (!fullTier.suites.some((suite) => suite.package === pkg)) throw new Error(`Package is not in the ${config.tier} tier: ${pkg}`);
   const suites = fullTier.suites.filter((suite) => !requested.length || requested.includes(suite.package));
   const packages = suites.map((suite) => suite.package);
   const tier = { ...fullTier, suites, harness: fullTier.harness.filter((name) => packages.some((pkg) => name.startsWith(localPath(pkg) + "/"))
     || packages.includes("./internal/media") && name.startsWith("e2e/fixtures/restore-1p5tb-v1/")),
-    structural: (fullTier.structural ?? []).filter((check) => packages.includes(check.package)),
     quality: (fullTier.quality ?? []).filter((check) => packages.includes(check.package)) };
-  const output = physicalPath(config.out), harnessRoot = realpathSync(config.harness ?? config.candidate);
-  if (existsSync(output)) throw new Error("Output must be a new directory; existing evidence is never overwritten");
-  for (const root of [config.baseline, config.candidate, harnessRoot]) {
-    const offset = relative(realpathSync(root), output);
-    if (!offset.startsWith(`..${sep}`) && !isAbsolute(offset)) throw new Error("Evidence output must be outside all source checkouts");
+  const harnessRoot = realpathSync(config.harness ?? config.candidate);
+  const pairs = config.pairs.map(({ baseline, out }) => ({ baseline, output: physicalPath(out) }));
+  if (new Set(pairs.map((pair) => pair.output)).size !== pairs.length) throw new Error("Every --baseline needs an --out directory of its own");
+  for (const { output } of pairs) {
+    if (existsSync(output)) throw new Error("Output must be a new directory; existing evidence is never overwritten");
+    for (const root of [...pairs.map((pair) => pair.baseline), config.candidate, harnessRoot]) {
+      const offset = relative(realpathSync(root), output);
+      if (!offset.startsWith(`..${sep}`) && !isAbsolute(offset)) throw new Error("Evidence output must be outside all source checkouts");
+    }
   }
   checkIdle();
-  mkdirSync(output, { recursive: true });
-  const workspace = mkdtempSync(join(dirname(output), ".yatm-performance-"));
-  const record = { format: 1, complete: false, tier: config.tier, idleConfirmed: true, startedAt: new Date().toISOString(), sources: {}, runs: [], structural: [],
+  for (const { output } of pairs) mkdirSync(output, { recursive: true });
+  const workspace = mkdtempSync(join(dirname(pairs[0].output), ".yatm-performance-"));
+  const record = { format: 1, complete: false, tier: config.tier, idleConfirmed: true, startedAt: new Date().toISOString(), sources: {}, runs: [],
     fullReleaseComparison: false, scope: { requestedPackages: requested.length ? requested : packages, selectedPackages: packages, executedPackages: [],
-      skippedPackages: fullTier.suites.map((suite) => suite.package).filter((pkg) => !packages.includes(pkg)),
-      structural: tier.structural.map(({ package: pkg, tests }) => ({ package: pkg, tests })),
-      skippedStructural: (fullTier.structural ?? []).filter((check) => !packages.includes(check.package)).map(({ package: pkg, tests }) => ({ package: pkg, tests })) } };
+      skippedPackages: fullTier.suites.map((suite) => suite.package).filter((pkg) => !packages.includes(pkg)) } };
   if (fullTier.quality?.length) {
     record.quality = [];
     record.scope.quality = tier.quality.map(({ package: pkg, tests, env }) => ({ package: pkg, tests, profile: env.YATM_READ_QUALITY_PROFILE }));
     record.scope.skippedQuality = fullTier.quality.filter((check) => !packages.includes(check.package)).map(({ package: pkg, tests, env }) => ({ package: pkg, tests, profile: env.YATM_READ_QUALITY_PROFILE }));
   }
   record.scope.fullTier = record.scope.skippedPackages.length === 0;
-  const save = () => writeFileSync(join(output, "pair.json"), JSON.stringify(record, null, 2) + "\n");
+  // Each baseline gets a complete pair of its own. The candidate is measured once and recorded in all of them.
+  for (const pair of pairs) pair.record = structuredClone(record);
+  const sides = [...pairs.map((pair, index) => ({ side: "baseline", tree: index ? `baseline${index + 1}` : "baseline", source: pair.baseline, pairs: [pair] })),
+    { side: "candidate", tree: "candidate", source: config.candidate, pairs }];
+  const all = (values) => { for (const pair of pairs) Object.assign(pair.record, values); };
+  const save = () => { for (const pair of pairs) writeFileSync(join(pair.output, "pair.json"), JSON.stringify(pair.record, null, 2) + "\n"); };
   try {
     // One environment and fixture filesystem serve both source revisions.
     let env = Object.fromEntries(["PATH", "HOME", "USER", "LANG", "LC_ALL", "SYSTEMROOT", "GOCACHE", "GOPATH", "GOPROXY", "GOSUMDB", "SSL_CERT_FILE", "SSL_CERT_DIR"].filter((key) => process.env[key]).map((key) => [key, process.env[key]]));
@@ -133,19 +141,23 @@ export function collect(config, run = command, checkIdle = idle) {
     mkdirSync(env.TMPDIR);
     const selectedGo = resolveGo(`go${toolchain}`, harnessRoot, env, run);
     env = selectedGo.env;
-    const fixtureEnvs = Object.fromEntries(["baseline", "candidate"].map((side) => {
-      const TMPDIR = join(env.TMPDIR, side); mkdirSync(TMPDIR);
-      return [side, { ...env, TMPDIR }];
-    }));
+    for (const side of sides) {
+      const TMPDIR = join(env.TMPDIR, side.tree); mkdirSync(TMPDIR);
+      side.env = { ...env, TMPDIR };
+    }
     const go = selectedGo.info;
     const fs = statfsSync(workspace);
-    record.environment = { label: config.environment, go, compiler: config.cgo === "1" ? run(go.CC, ["--version"], { env }).split("\n")[0] : null,
+    const environment = { label: config.environment, go, compiler: config.cgo === "1" ? run(go.CC, ["--version"], { env }).split("\n")[0] : null,
       host: { platform: platform(), release: release(), cpu: cpus()[0]?.model, logicalCPUs: cpus().length, totalMemory: totalmem() }, filesystem: { type: fs.type, blockSize: fs.bsize },
       cpu: config.cpu, benchtime: config.benchtime, fixtureEnv: tier.env ?? {}, GOGC: env.GOGC, GOMEMLIMIT: env.GOMEMLIMIT };
-    for (const side of ["baseline", "candidate"]) record.sources[side] = snapshot(config[side], join(workspace, side), run);
+    all({ environment });
+    for (const { side, tree, source, pairs } of sides) {
+      const identity = snapshot(source, join(workspace, tree), run);
+      for (const { record } of pairs) record.sources[side] = identity;
+    }
     const moduleName = /^module\s+(\S+)/m.exec(readFileSync(join(workspace, "candidate", "go.mod"), "utf8"))?.[1];
-    if (!moduleName || !readFileSync(join(workspace, "baseline", "go.mod"), "utf8").includes(`module ${moduleName}\n`)) throw new Error("Source module identities differ");
-    record.suites = tier.suites.map((suite) => ({ ...suite, benchtime: suite.benchtime ?? config.benchtime, importPath: `${moduleName}/${localPath(suite.package)}` }));
+    if (!moduleName || sides.some(({ tree }) => !readFileSync(join(workspace, tree, "go.mod"), "utf8").includes(`module ${moduleName}\n`))) throw new Error("Source module identities differ");
+    const measured = tier.suites.map((suite) => ({ ...suite, benchtime: suite.benchtime ?? config.benchtime, importPath: `${moduleName}/${localPath(suite.package)}` }));
 
     // Install exactly the same reviewed test files, dropping each implementation's old package tests.
     const harness = tier.harness.map((name) => {
@@ -153,63 +165,58 @@ export function collect(config, run = command, checkIdle = idle) {
       if (!lstatSync(path).isFile()) throw new Error(`Harness paths must name files: ${name}`);
       return { name, bytes: readFileSync(path) };
     });
-    record.collector = { sha256: digest(readFileSync(fileURLToPath(import.meta.url))), manifestSHA256: digest(manifest) };
-    record.harness = { commit: run("git", ["-C", harnessRoot, "rev-parse", "HEAD"]).trim(), files: harness.map(({ name, bytes }) => [name, digest(bytes)]), sha256: digest(JSON.stringify(harness.map(({ name, bytes }) => [name, digest(bytes)]))) };
-    for (const side of ["baseline", "candidate"]) {
+    const collector = { sha256: digest(readFileSync(fileURLToPath(import.meta.url))), manifestSHA256: digest(manifest) };
+    all({ suites: measured, collector, harness: { commit: run("git", ["-C", harnessRoot, "rev-parse", "HEAD"]).trim(), files: harness.map(({ name, bytes }) => [name, digest(bytes)]), sha256: digest(JSON.stringify(harness.map(({ name, bytes }) => [name, digest(bytes)]))) } });
+    for (const { side, tree, env, pairs } of sides) {
       for (const suite of tier.suites) {
-        const directory = join(workspace, side, localPath(suite.package));
+        const directory = join(workspace, tree, localPath(suite.package));
         for (const name of readdirSync(directory)) if (name.endsWith("_test.go") || name === "testdata") rmSync(join(directory, name), { recursive: true, force: true });
       }
       for (const { name, bytes } of harness) {
-        mkdirSync(dirname(join(workspace, side, name)), { recursive: true });
-        writeFileSync(join(workspace, side, name), bytes);
+        mkdirSync(dirname(join(workspace, tree, name)), { recursive: true });
+        writeFileSync(join(workspace, tree, name), bytes);
       }
-      writeFileSync(join(output, `${side}.bench`), "");
-      for (const [index, suite] of record.suites.entries()) run(selectedGo.file, ["test", "-c", "-p=1", "-o", join(workspace, `${side}-${index}.test`), suite.package], { cwd: join(workspace, side), env: fixtureEnvs[side] });
+      for (const { output } of pairs) writeFileSync(join(output, `${side}.bench`), "");
+      for (const [index, suite] of measured.entries()) run(selectedGo.file, ["test", "-c", "-p=1", "-o", join(workspace, `${tree}-${index}.test`), suite.package], { cwd: join(workspace, tree), env });
     }
     save();
 
     // Run each standard Go benchmark suite once per source. Go calibrates its own loop.
-    for (const [index, suite] of record.suites.entries()) {
-      for (const side of ["baseline", "candidate"]) {
-        if (!record.scope.executedPackages.includes(suite.package)) record.scope.executedPackages.push(suite.package);
-        save();
+    for (const [index, suite] of measured.entries()) {
+      for (const { record } of pairs) record.scope.executedPackages.push(suite.package);
+      save();
+      for (const { side, tree, env, pairs } of sides) {
         // A suite that moves gigabytes may extend Go's 30-minute timeout; its process then gets ten more minutes.
         const args = ["-test.run=^$", `-test.bench=${suite.bench}`, "-test.benchmem", `-test.benchtime=${suite.benchtime}`, "-test.count=1", `-test.cpu=${config.cpu}`, "-test.parallel=1", `-test.timeout=${suite.timeout ?? "30m"}`];
-        const settings = { cwd: join(workspace, side, localPath(suite.package)), env: fixtureEnvs[side] };
+        const settings = { cwd: join(workspace, tree, localPath(suite.package)), env };
         if (suite.timeout) settings.timeout = (Number.parseInt(suite.timeout, 10) * 60 + 10) * 60 * 1000;
-        const stdout = run(join(workspace, `${side}-${index}.test`), args, settings);
+        const stdout = run(join(workspace, `${tree}-${index}.test`), args, settings);
         const text = `pkg: ${suite.importPath}\n${stdout}\n`;
-        appendFileSync(join(output, `${side}.bench`), text);
+        for (const { output } of pairs) appendFileSync(join(output, `${side}.bench`), text);
         if (!/^PASS\s*$/m.test(stdout)) throw new Error("Benchmark suite did not complete");
         validateInventory(readSamples(text), [suite]);
-        record.runs.push({ side, package: suite.package, finishedAt: new Date().toISOString(), loadAverage: loadavg(), sha256: digest(text) });
+        const finished = { side, package: suite.package, finishedAt: new Date().toISOString(), loadAverage: loadavg(), sha256: digest(text) };
+        for (const { record } of pairs) record.runs.push(finished);
         save();
       }
-    }
-    for (const [index, check] of (tier.structural ?? []).entries()) {
-      const suiteIndex = tier.suites.findIndex((suite) => suite.package === check.package);
-      const result = { ...check, passed: false, outputs: {} }; record.structural.push(result);
-      // Structural correctness is checked once on the candidate, separately from timing.
-      const binary = join(workspace, `candidate-${suiteIndex}.test`);
-      const settings = { cwd: join(workspace, "candidate", localPath(check.package)), env: { ...fixtureEnvs.candidate, ...check.env } };
-      const listed = run(binary, [`-test.list=${check.run}`], settings).trim().split(/\r?\n/).sort();
-      if (JSON.stringify(listed) !== JSON.stringify([...check.tests].sort())) throw new Error("Required candidate structural tests are absent");
-      const stdout = run(binary, [`-test.run=${check.run}`, "-test.count=1", "-test.v", "-test.timeout=60m"], settings);
-      const file = `structural-${index}-candidate.log`; writeFileSync(join(output, file), stdout);
-      if (/--- SKIP:/.test(stdout) || !/^PASS\s*$/m.test(stdout)) throw new Error("Candidate structural checks skipped or did not pass");
-      result.outputs.candidate = { file, sha256: digest(stdout) };
-      result.passed = true; save();
     }
     // Quality uses every fixed case in its profile, separately from the representative timed subset.
     for (const [index, check] of tier.quality.entries()) {
       const suiteIndex = tier.suites.findIndex((suite) => suite.package === check.package);
-      const result = { ...check, complete: false, outputs: {} }; record.quality.push(result); save();
-      for (const side of ["baseline", "candidate"]) {
-        const file = `quality-${index}-${side}.json`, log = `quality-${index}-${side}.log`;
-        const binary = join(workspace, `${side}-${suiteIndex}.test`);
-        const settings = { cwd: join(workspace, side, localPath(check.package)), env: { ...fixtureEnvs[side], ...check.env,
-          YATM_READ_QUALITY_OUTPUT: join(output, file) } };
+      for (const { record } of pairs) record.quality.push({ ...check, complete: false, outputs: {} });
+      save();
+      for (const { side, tree, env, pairs } of sides) {
+        const [{ output }] = pairs, file = `quality-${index}-${side}.json`, log = `quality-${index}-${side}.log`;
+        const keep = (text, report) => {
+          const evidence = { file, sha256: digest(readFileSync(join(output, file))), log, logSHA256: digest(text), cases: report.cases.length };
+          for (const pair of pairs) {
+            if (pair.output !== output) for (const name of [file, log]) copyFileSync(join(output, name), join(pair.output, name));
+            pair.record.quality[index].outputs[side] = evidence;
+          }
+          save();
+        };
+        const binary = join(workspace, `${tree}-${suiteIndex}.test`);
+        const settings = { cwd: join(workspace, tree, localPath(check.package)), env: { ...env, ...check.env, YATM_READ_QUALITY_OUTPUT: join(output, file) } };
         const listed = run(binary, [`-test.list=${check.run}`], settings).trim().split(/\r?\n/).sort();
         if (JSON.stringify(listed) !== JSON.stringify([...check.tests].sort())) throw new Error("Required read quality tests are absent");
         let stdout;
@@ -218,31 +225,30 @@ export function collect(config, run = command, checkIdle = idle) {
         } catch (error) {
           const failure = [error.stdout, error.stderr, error.message].filter(Boolean).join("\n");
           writeFileSync(join(output, log), failure);
-          if (existsSync(join(output, file))) {
-            const report = readQuality(output, file, { allowIncomplete: true });
-            result.outputs[side] = { file, sha256: digest(readFileSync(join(output, file))), log, logSHA256: digest(failure), cases: report.cases.length };
-            save();
-          }
+          if (existsSync(join(output, file))) keep(failure, readQuality(output, file, { allowIncomplete: true }));
           throw error;
         }
         writeFileSync(join(output, log), stdout);
         if (/--- SKIP:/.test(stdout) || !/^PASS\s*$/m.test(stdout)) throw new Error("Read quality checks skipped or did not pass");
         const report = readQuality(output, file);
         if (report.profile !== check.env.YATM_READ_QUALITY_PROFILE) throw new Error("Read quality profile differs from the requested profile");
-        result.outputs[side] = { file, sha256: digest(readFileSync(join(output, file))), log, logSHA256: digest(stdout), cases: report.cases.length };
-        save();
+        keep(stdout, report);
         if (report.cases.some((row) => row.status === "failed")) throw new Error("Read quality cases failed");
       }
-      result.complete = true; save();
+      for (const { record } of pairs) record.quality[index].complete = true;
+      save();
     }
-    validateSamples(readSamples(readFileSync(join(output, "baseline.bench"), "utf8")), readSamples(readFileSync(join(output, "candidate.bench"), "utf8")), record.suites);
-    record.outputs = Object.fromEntries(["baseline", "candidate"].map((side) => [side, digest(readFileSync(join(output, `${side}.bench`)))]));
-    record.complete = true; record.fullReleaseComparison = config.tier === "release" && record.scope.fullTier;
-    record.finishedAt = new Date().toISOString(); save();
-    return record;
+    for (const { output, record } of pairs) {
+      const [baseline, candidate] = ["baseline", "candidate"].map((side) => readFileSync(join(output, `${side}.bench`), "utf8"));
+      validateSamples(readSamples(baseline), readSamples(candidate), measured);
+      Object.assign(record, { outputs: { baseline: digest(baseline), candidate: digest(candidate) }, complete: true,
+        fullReleaseComparison: config.tier === "release" && record.scope.fullTier, finishedAt: new Date().toISOString() });
+    }
+    save();
+    return pairs.map((pair) => pair.record);
   } catch (error) {
-    record.error = error.message; save();
-    writeFileSync(join(output, "failure.log"), [error.message, error.stdout, error.stderr].filter(Boolean).join("\n"));
+    all({ error: error.message }); save();
+    for (const { output } of pairs) writeFileSync(join(output, "failure.log"), [error.message, error.stdout, error.stderr].filter(Boolean).join("\n"));
     throw error;
   } finally { rmSync(workspace, { recursive: true, force: true }); }
 }

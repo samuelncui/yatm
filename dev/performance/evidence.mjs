@@ -74,8 +74,6 @@ export function validatePair(directory) {
       || !Array.isArray(scope.skippedPackages) || scope.skippedPackages.some((pkg) => packages.includes(pkg))
       || scope.fullTier !== (scope.skippedPackages.length === 0)
       || record.fullReleaseComparison !== (record.tier === "release" && scope.fullTier)) throw new Error("Recorded package scope differs from executed comparison");
-    const checks = (record.structural ?? []).map(({ package: pkg, tests }) => ({ package: pkg, tests }));
-    if (JSON.stringify(scope.structural) !== JSON.stringify(checks)) throw new Error("Required selected structural checks did not finish");
     const quality = (record.quality ?? []).map(({ package: pkg, tests, env }) => ({ package: pkg, tests, profile: env?.YATM_READ_QUALITY_PROFILE }));
     if ((scope.quality || quality.length) && JSON.stringify(scope.quality) !== JSON.stringify(quality)) throw new Error("Required selected read quality checks did not finish");
   }
@@ -88,11 +86,6 @@ export function validatePair(directory) {
   const candidate = readSamples(readFileSync(resolve(directory, "candidate.bench"), "utf8"));
   validateSamples(base, candidate, record.suites);
   if (base.headers.goos !== record.environment.go.GOOS || base.headers.goarch !== record.environment.go.GOARCH) throw new Error("Benchmark environment differs from recorded toolchain");
-  for (const check of record.structural ?? []) {
-    if (!check.passed || !check.outputs || !check.tests?.length) throw new Error("Required structural checks did not finish");
-    if (check.scope !== "candidate" || JSON.stringify(Object.keys(check.outputs)) !== '["candidate"]') throw new Error("Structural evidence must explicitly cover only candidate correctness");
-    if (digest(readFileSync(resolve(directory, check.outputs.candidate.file))) !== check.outputs.candidate.sha256) throw new Error("Structural evidence changed");
-  }
   for (const check of record.quality ?? []) {
     if (!check.complete || !check.tests?.length || JSON.stringify(Object.keys(check.outputs ?? {}).sort()) !== '["baseline","candidate"]') throw new Error("Read quality evidence must cover both sources");
     for (const side of ["baseline", "candidate"]) {
@@ -103,6 +96,5 @@ export function validatePair(directory) {
       if (report.profile !== check.env?.YATM_READ_QUALITY_PROFILE || report.cases.length !== output.cases) throw new Error("Read quality scope differs from collected evidence");
     }
   }
-  if (record.tier === "release" && record.scope?.fullTier !== false && !record.structural?.length) throw new Error("Release evidence requires the 1m structural checks");
   return record;
 }
