@@ -20,6 +20,7 @@ import (
 	"github.com/samuelncui/yatm/internal/device/tape"
 	"github.com/samuelncui/yatm/internal/device/tape/tapetest"
 	"github.com/samuelncui/yatm/internal/executor"
+	"github.com/samuelncui/yatm/internal/executor/archive"
 	_ "github.com/samuelncui/yatm/internal/executor/restore"
 	_ "github.com/samuelncui/yatm/internal/executor/scan"
 	"github.com/samuelncui/yatm/internal/library"
@@ -269,14 +270,18 @@ func TestSeriesDataAreaEqualsItsMediaHoweverAWriteEnds(t *testing.T) {
 	})
 
 	t.Run("source failure", func(t *testing.T) {
-		// The first file is longer than what the buffers hold, so the second one shrinks before it is read. The voided file stays in the data area,
-		// but it is no copy.
+		// The first file is longer than what the buffers hold, so the second one shrinks before it is read.
+		// The voided file stays in the data area, but it is no copy.
 		l, _, _ := member(t)
 		series := l.series("voids", k, m, 32<<20)
 		target := tapeTargetWithRecords("SER002", series.ID)
 		id := l.archive(36<<20, 3<<20, 10*kib)
 		shrinks := l.original(fmt.Sprintf("job%03d", l.jobCount), "file001")
-		l.onWrite("SER002", 2, func() { require.NoError(t, os.Truncate(shrinks, 1<<20)) })
+		recorded := archive.SourcesRecorded(t, l.exe, id)
+		l.onWrite("SER002", 2, func() {
+			<-recorded
+			require.NoError(t, os.Truncate(shrinks, 1<<20))
+		})
 		job := l.write(id, target)
 		require.Equal(t, entity.JobStatus_JOB_STATUS_READY, job.Status)
 		require.Equal(t, []string{"file001"}, l.pending(id))

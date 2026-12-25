@@ -492,6 +492,26 @@ func TestArchiveTarVoidedMemberFailsTheAttemptAfterANormalFinalize(t *testing.T)
 	}
 }
 
+// SourcesRecorded returns a channel that closes once the next copy of a Job asks for files behind the last
+// one. The engine has then recorded the size of every original, so a test can change one between that and
+// its read. On a busy host the first records are written before that.
+func SourcesRecorded(t *testing.T, exe *executor.Executor, jobID int64) <-chan struct{} {
+	t.Helper()
+	runner, err := exe.GetJobRunner(t.Context(), jobID)
+	require.NoError(t, err)
+	db := runner.(*jobArchiveRunner).db
+	var last string
+	require.NoError(t, db.Model(&Item{}).Select("max(target_path)").Where("status = ?", entity.CopyStatus_COPY_STATUS_PENDING).Scan(&last).Error)
+	recorded, once := make(chan struct{}), sync.Once{}
+	require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:sources-recorded", func(tx *gorm.DB) {
+		vars := tx.Statement.Vars
+		if tx.Statement.Table == "items" && len(vars) > 1 && vars[0] == entity.CopyStatus_COPY_STATUS_PENDING && vars[1] == last {
+			once.Do(func() { close(recorded) })
+		}
+	}))
+	return recorded
+}
+
 // testArchiveTarVoidedMember archives three originals, of which the second has size when it is read.
 func testArchiveTarVoidedMember(t *testing.T, size int64) {
 	ctx := context.Background()
@@ -506,11 +526,12 @@ func testArchiveTarVoidedMember(t *testing.T, size int64) {
 	require.NoError(t, err)
 	runner := value.(*jobArchiveRunner)
 
-	// The first member is longer than what the buffers hold, so its first records are written before the
-	// second original is read, after the engine has recorded every source of the page.
-	changed := filepath.Join(exe.Paths().Source, "b-changes")
+	// The first member is longer than what the buffers hold, so the second original is not read while the
+	// device keeps an early record waiting. Its size changes once the engine has recorded it.
+	changed, recorded := filepath.Join(exe.Paths().Source, "b-changes"), SourcesRecorded(t, exe, job.ID)
 	device := &voidingTarDevice{onWrite: func(write int) {
 		if write == 4 {
+			<-recorded
 			if err := os.Truncate(changed, size); err != nil {
 				t.Error(err)
 			}

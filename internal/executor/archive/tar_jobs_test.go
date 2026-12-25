@@ -13,6 +13,7 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/device/tape"
 	"github.com/samuelncui/yatm/internal/device/tape/tapetest"
+	"github.com/samuelncui/yatm/internal/executor/archive"
 	"github.com/samuelncui/yatm/internal/library"
 	settingspkg "github.com/samuelncui/yatm/internal/settings"
 	"github.com/stretchr/testify/require"
@@ -76,7 +77,11 @@ func TestTarJobs(t *testing.T) {
 			_, err := group.settings.Job.Save(t.Context(), &entity.JobSettings{Execution: execution})
 			require.NoError(t, err)
 			shrinks := filepath.Join(root, source.name, "b-shrinks.bin")
-			writes, shrink := 0, sync.OnceValue(func() error { return os.Truncate(shrinks, 1<<20) })
+			var sizes <-chan struct{}
+			writes, shrink := 0, sync.OnceValue(func() error {
+				<-sizes
+				return os.Truncate(shrinks, 1<<20)
+			})
 			group.exe.UseTapes(group.drive.Scripts, writeHookDrive{transferDrive{group.drive}, &writes, func(write int) bool {
 				if err := shrink(); err != nil {
 					t.Error(err)
@@ -84,6 +89,7 @@ func TestTarJobs(t *testing.T) {
 				return write == warning
 			}})
 			id := group.prepareArchive(t)
+			sizes = archive.SourcesRecorded(t, group.exe, id)
 			target := &entity.ArchiveMediaTarget{Kind: entity.MediaKind_MEDIA_KIND_TAPE, Device: group.device, Mode: entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT,
 				Identity: "ABC001", Compression: group.compression, Profile: entity.NewTapeProfile(entity.TapeDefaultTarFormat(), "")}
 			group.writeTar(t, id, target)
