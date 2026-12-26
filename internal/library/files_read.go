@@ -318,7 +318,7 @@ func (l *Library) readStatusFacts(tx *gorm.DB, facts map[int64]*FileReadFacts, o
 		}
 		for _, row := range held {
 			found := copies[string(row.Signature)]
-			healthy := row.HealthStatus == entity.PositionHealth_POSITION_HEALTH_HEALTHY
+			healthy := PositionRestoreEligible(row.HealthStatus)
 			copies[string(row.Signature)] = copyFacts{any: true, healthy: found.healthy || healthy, bad: found.bad || !healthy}
 		}
 	}

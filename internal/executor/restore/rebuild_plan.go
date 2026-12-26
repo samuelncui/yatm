@@ -137,8 +137,7 @@ func (p *rebuildPlanner) badSpans(ctx context.Context, series *plannedSeries, me
 		return known, nil
 	}
 	var bad spans
-	unusable := []entity.PositionHealth{entity.PositionHealth_POSITION_HEALTH_DAMAGED, entity.PositionHealth_POSITION_HEALTH_MISSING,
-		entity.PositionHealth_POSITION_HEALTH_UNREADABLE, entity.PositionHealth_POSITION_HEALTH_PENDING_CHANGED, entity.PositionHealth_POSITION_HEALTH_PENDING_VANISHED}
+	unusable := library.UnusablePositionHealth()
 	for after, more := "", true; more; {
 		var positions []*library.Position
 		var err error

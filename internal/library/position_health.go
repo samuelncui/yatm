@@ -86,6 +86,18 @@ func PositionRestoreEligible(health entity.PositionHealth) bool {
 	return slices.Contains(RestoreCandidateHealth(false), health)
 }
 
+// UnusablePositionHealth lists every recorded health PositionRestoreEligible excludes.
+func UnusablePositionHealth() []entity.PositionHealth {
+	var health []entity.PositionHealth
+	for value := range entity.PositionHealth_name {
+		if h := entity.PositionHealth(value); h != entity.PositionHealth_POSITION_HEALTH_UNSPECIFIED && !PositionRestoreEligible(h) {
+			health = append(health, h)
+		}
+	}
+	slices.Sort(health)
+	return health
+}
+
 // ContentMedia lists, for each signature, the distinct Media holding a regular Position of that
 // content that Restore may read; the list length is the content's Media count. Several copies on one
 // Media count once, and damaged, unreadable or missing copies do not count. Callers pass a bounded
