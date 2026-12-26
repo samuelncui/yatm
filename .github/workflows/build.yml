@@ -73,7 +73,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v7
         with:
-          go-version: '1.26.8'
+          go-version-file: go.mod
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
@@ -132,7 +132,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v7
         with:
-          go-version: '1.26.8'
+          go-version-file: go.mod
       - name: Run the Go tests with the race detector
         run: make test-race
 
@@ -157,7 +157,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v7
         with:
-          go-version: '1.26.8'
+          go-version-file: go.mod
       # Each test creates its own byte-ordered database on this disposable server, which need not be durable.
       - name: Stop the test server waiting for its disk
         run: |
@@ -228,7 +228,7 @@ jobs:
     - name: Set up Go
       uses: actions/setup-go@v7
       with:
-        go-version: '1.26.8'
+        go-version-file: go.mod
 
     - name: Setup Node.js environment
       uses: actions/setup-node@v7
@@ -283,7 +283,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v7
         with:
-          go-version: '1.26.8'
+          go-version-file: go.mod
           cache-dependency-path: previewworker/go.sum
       - uses: actions/setup-node@v7
         with:
@@ -363,7 +363,7 @@ jobs:
           node-version: '24'
       - uses: actions/setup-go@v7
         with:
-          go-version: '1.26.8'
+          go-version-file: go.mod
       - name: Restore verified pinned source archives
         uses: actions/cache@v4
         with:
