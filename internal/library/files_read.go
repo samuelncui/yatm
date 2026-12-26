@@ -63,7 +63,8 @@ func (f *FileReadFacts) Status(original entity.OriginalAvailability, currentKnow
 }
 
 // LiveQueryContent returns the content facts a live query matches for one observed original: its
-// recorded signature only while the observation still agrees with it, and whether a restorable copy exists.
+// recorded signature only while the observation still agrees with it, and whether that content has a
+// restorable copy. Copies of earlier versions do not count, as in a search of the Library.
 func (f *FileReadFacts) LiveQueryContent(currentKnown bool) ([]byte, bool) {
 	if f == nil {
 		return nil, false
@@ -72,7 +73,7 @@ func (f *FileReadFacts) LiveQueryContent(currentKnown bool) ([]byte, bool) {
 	if currentKnown && f.Original != nil {
 		signature = f.Original.Signature
 	}
-	return signature, f.archived(currentKnown)
+	return signature, currentKnown && f.CurrentArchive
 }
 
 // archived reports a restorable saved copy, or one of the current content while that content is known.

@@ -113,11 +113,15 @@ func compileFileMatch(db *gorm.DB, field, value string) (clause.Expression, erro
 		case "original":
 			return clause.Expr{SQL: "EXISTS (?)", Vars: []any{db.Model(&FileLocation{}).Select("1").Where("file_locations.file_id = files.id")}}, nil
 		case "archive":
-			// The content of the original counts, or the latest saved one of a File without an original. An unsigned
-			// original never falls back to history. A directory on Media has no signature to match.
+			// The content of the original counts, or the latest saved one of a File without an original, and only in a
+			// copy that Restore may read. An unsigned original never falls back to history. A directory on Media has no
+			// signature to match.
+			health := RestoreCandidateHealth(false)
 			original := db.Model(&FileLocation{}).Select("1").Where("file_locations.file_id = files.id")
-			current := original.Session(&gorm.Session{}).Joins("JOIN positions ON positions.signature = file_locations.signature")
-			saved := db.Model(ModelPosition).Select("1").Where("positions.signature = (?)", latestVersionFact("signature"))
+			current := original.Session(&gorm.Session{}).Joins("JOIN positions ON positions.signature = file_locations.signature").
+				Where("positions.health_status IN ?", health)
+			saved := db.Model(ModelPosition).Select("1").
+				Where("positions.signature = (?) AND positions.health_status IN ?", latestVersionFact("signature"), health)
 			return clause.Expr{SQL: "(EXISTS (?) OR NOT EXISTS (?) AND EXISTS (?))", Vars: []any{current, original, saved}}, nil
 		case "unknown":
 			return clause.Expr{SQL: "EXISTS (?)", Vars: []any{db.Model(&FileLocation{}).Select("1").Where("file_locations.file_id = files.id AND signature IS NULL")}}, nil

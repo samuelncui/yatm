@@ -146,11 +146,73 @@ func TestFilesSearchRecordedLibraryAndLiveLocation(t *testing.T) {
 	require.Equal(t, recordedTime.UnixNano(), original.MtimeNS)
 }
 
+func TestSearchArchivedMeansTheSameInLibraryAndLocation(t *testing.T) {
+	// Each original has one kind of saved copy, and its recorded content is the one on disk.
+	api, db := setupMeasureAPI(t)
+	ctx := context.Background()
+	root := api.exe.AccessRanges()[0].Root
+	created, err := (&locationService{api: api}).Create(ctx, &entity.CreateLocationRequest{
+		Location: &entity.Location{Name: "Originals", RootPath: root},
+	})
+	require.NoError(t, err)
+	for _, original := range []struct {
+		name string
+		// saved is the health of a copy of an earlier version, current that of a copy of the content on disk.
+		saved, current entity.PositionHealth
+	}{
+		{name: "archived", current: entity.PositionHealth_POSITION_HEALTH_HEALTHY},
+		{name: "changed since", saved: entity.PositionHealth_POSITION_HEALTH_HEALTHY},
+		{name: "damaged copy", current: entity.PositionHealth_POSITION_HEALTH_DAMAGED},
+		{name: "never"},
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, original.name), []byte(original.name), 0644))
+		id := admitLocationEntry(t, api, &entity.LocationEntryRef{LocationId: created.Location.Id, Path: original.name})
+		require.NoError(t, db.Table("file_locations").Where("file_id = ?", id).
+			Update("signature", []byte("now "+original.name)).Error)
+		for signature, health := range map[string]entity.PositionHealth{"was ": original.saved, "now ": original.current} {
+			if health == entity.PositionHealth_POSITION_HEALTH_UNSPECIFIED {
+				continue
+			}
+			content := []byte(signature + original.name)
+			require.NoError(t, db.Create(&library.FileVersion{FileID: id, Signature: content}).Error)
+			require.NoError(t, db.Create(&library.Position{
+				MediaID: 1, Path: signature + original.name, Signature: content, HealthStatus: health,
+			}).Error)
+		}
+	}
+
+	// Only a healthy copy of the current content is an archived copy, as for a target Media count.
+	service := &filesService{api: api}
+	for name, directory := range map[string]*entity.FileOperationRef{
+		"Library": {Target: &entity.FileOperationRef_FileId{}},
+		"Location": {Target: &entity.FileOperationRef_Location{
+			Location: &entity.LocationEntryRef{LocationId: created.Location.Id},
+		}},
+	} {
+		for query, want := range map[string][]string{
+			"has:archive": {"archived"},
+			"has:original AND NOT has:unknown AND NOT has:archive": {"changed since", "damaged copy", "never"},
+		} {
+			t.Run(name+"/"+query, func(t *testing.T) {
+				page, err := service.Search(ctx, &entity.SearchFilesRequest{
+					Directory: directory, Recursive: name == "Library", Scope: entity.FileScope_FILE_SCOPE_ALL, Query: query,
+				})
+				require.NoError(t, err)
+				var names []string
+				for _, entry := range page.Entries {
+					names = append(names, entry.Name)
+				}
+				require.ElementsMatch(t, want, names)
+			})
+		}
+	}
+}
+
 func TestLibrarySearchCatalogContentAndPagination(t *testing.T) {
 	// Originals, unsigned originals and saved-only Files use distinct published content facts.
 	api, db := setupMeasureAPI(t)
 	ctx := context.Background()
-	files := []*library.File{{Name: "a"}, {Name: "b"}, {Name: "c"}, {Name: "d"}, {Name: "e"}, {Name: "f"}}
+	files := []*library.File{{Name: "a"}, {Name: "b"}, {Name: "c"}, {Name: "d"}, {Name: "e"}, {Name: "f"}, {Name: "g"}}
 	for _, file := range files {
 		require.NoError(t, api.lib.SaveFile(ctx, file))
 	}
@@ -164,8 +226,10 @@ func TestLibrarySearchCatalogContentAndPagination(t *testing.T) {
 			FileID: files[index].ID, Signature: []byte("shared"), Size: 200,
 		}).Error)
 	}
-	require.NoError(t, db.Create(&library.Position{
-		MediaID: 1, Path: "saved", Signature: []byte("shared"), HealthStatus: entity.PositionHealth_POSITION_HEALTH_DAMAGED,
+	require.NoError(t, db.Create(&library.FileVersion{FileID: files[6].ID, Signature: []byte("lost"), Size: 300}).Error)
+	require.NoError(t, db.Create([]*library.Position{
+		{MediaID: 1, Path: "saved", Signature: []byte("shared"), HealthStatus: entity.PositionHealth_POSITION_HEALTH_HEALTHY},
+		{MediaID: 1, Path: "lost", Signature: []byte("lost"), HealthStatus: entity.PositionHealth_POSITION_HEALTH_MISSING},
 	}).Error)
 	service := &filesService{api: api}
 	directory := &entity.FileOperationRef{Target: &entity.FileOperationRef_FileId{}}
@@ -179,7 +243,8 @@ func TestLibrarySearchCatalogContentAndPagination(t *testing.T) {
 		{"has:archive", []int64{files[0].ID, files[1].ID, files[4].ID}},
 		{"has:unknown", []int64{files[2].ID}},
 		{"has:duplicates", []int64{files[0].ID, files[1].ID}},
-		{"NOT has:original", []int64{files[4].ID, files[5].ID}},
+		{"NOT has:original", []int64{files[4].ID, files[5].ID, files[6].ID}},
+		{"NOT has:original AND NOT has:archive", []int64{files[5].ID, files[6].ID}},
 		{"(has:unknown OR size:200) AND NOT name:d", []int64{files[2].ID, files[4].ID}},
 		{"has:original AND NOT has:archive", []int64{files[2].ID, files[3].ID}},
 		{"location:100 OR has:archive", []int64{files[0].ID, files[1].ID, files[2].ID, files[3].ID, files[4].ID}},
