@@ -16,7 +16,7 @@ for artifact in "$CURDIR"/*.pb.go; do
     base=$(basename "$artifact" .pb.go)
     [[ -f "$CURDIR/$base.proto" ]] && continue
     for output in "$artifact" "$CURDIR/${base}_grpc.pb.go" "$CURDIR/../frontend/src/entity/${base}.ts" "$CURDIR/../frontend/src/entity/${base}.client.ts"; do
-        if [[ -f "$output" ]] && rg -q '@generated|Code generated' "$output"; then
+        if [[ -f "$output" ]] && grep -qE '@generated|Code generated' "$output"; then
             rm -f -- "$output"
         fi
     done
@@ -29,12 +29,12 @@ protoc --go_out="$GO_DST_DIR" --go_opt=paths=source_relative \
 
 # Remove only generated RPC artifacts whose source no longer declares a service.
 for source in ./*.proto; do
-    if rg -q '^[[:space:]]*service[[:space:]]' "$source"; then
+    if grep -qE '^[[:space:]]*service[[:space:]]' "$source"; then
         continue
     fi
     base=$(basename "$source" .proto)
     for artifact in "$CURDIR/${base}_grpc.pb.go" "$CURDIR/../frontend/src/entity/${base}.client.ts"; do
-        if [[ -f "$artifact" ]] && rg -q '@generated|Code generated' "$artifact"; then
+        if [[ -f "$artifact" ]] && grep -qE '@generated|Code generated' "$artifact"; then
             rm -f -- "$artifact"
         fi
     done
@@ -45,7 +45,7 @@ go generate ./...
 # The frozen legacy wire adapter is generated independently of the current API.
 LEGACY_DIR="$CURDIR/../internal/migrate/legacy/pb"
 protoc --go_out="$LEGACY_DIR" --go_opt=paths=source_relative -I="$LEGACY_DIR" "$LEGACY_DIR/legacy.proto"
-if [[ -f "$LEGACY_DIR/v1.pb.go" ]] && rg -q 'Code generated' "$LEGACY_DIR/v1.pb.go"; then
+if [[ -f "$LEGACY_DIR/v1.pb.go" ]] && grep -q 'Code generated' "$LEGACY_DIR/v1.pb.go"; then
     rm -f -- "$LEGACY_DIR/v1.pb.go"
 fi
 
