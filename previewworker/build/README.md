@@ -12,13 +12,13 @@ implementation.
 
 ## Native Build
 
-Supported build hosts are Linux amd64 and macOS arm64. Use Go 1.26.8, Node 24, a native C/C++
-compiler, make, pkg-config, curl, tar and shasum; Linux additionally requires patchelf, macOS
-requires the Xcode command-line tools, and every amd64 target requires nasm for FFmpeg's assembly.
-The helper uses go-astiav v0.42.0, FFmpeg 8.0, libwebp 1.6.0, zlib 1.3.1, LibRaw 0.22.2 and IJG JPEG
-9f. Native source archives are checksum-verified by the [build script](build.sh). Optional
-system-library discovery, network protocols, capture devices and FFmpeg command-line programs are
-disabled.
+Supported build hosts are Linux amd64 and macOS arm64. Use the Go version of the
+[helper module](../go.mod), the Node.js version of the [frontend](../../frontend/.node-version), a
+native C/C++ compiler, make, pkg-config, curl, tar and shasum; Linux additionally requires patchelf,
+macOS requires the Xcode command-line tools, and every amd64 target requires nasm for FFmpeg's
+assembly. The [build script](build.sh) pins and checksum-verifies the native library sources, and the
+module pins the Go bindings. Optional system-library discovery, network protocols, capture devices and
+FFmpeg command-line programs are disabled.
 
 The included [configure patch](ffmpeg-sysctl-header.patch) checks the `sysctl` header as well as its
 symbol; some cross sysroots retain the legacy symbol without that header. The corresponding-source
@@ -62,7 +62,7 @@ FFmpeg's embedded configure metadata uses that public root before library compil
 changes preserve configure flags, LGPL choices and the private libraries' runtime identities.
 Linux package libraries also discard debug sections after relocation, preserving exported symbols.
 
-`PREVIEW_TARGET=linux-amd64` permits local cross compilation with Zig 0.17.1, host patchelf and LLVM objcopy. It
+`PREVIEW_TARGET=linux-amd64` permits local cross compilation with the Zig version the [build script](build.sh) checks, host patchelf and LLVM objcopy. It
 targets glibc 2.35 and packages the same private native libraries. Cross builds compile helper tests
 but cannot run them or discover capabilities; `preview-support/VALIDATION` records that limitation.
 Validate those exact bytes on the intended isolated Linux host before accepting them.

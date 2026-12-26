@@ -3,7 +3,8 @@
 Follow these steps for a new installation. To upgrade from v0.1.x, follow the
 [v0.1.x upgrade guide](migration.md). An installation of an earlier Alpha cannot be upgraded; the
 [v1 upgrade guide](upgrade.md) applies from the first Beta.
-The examples install `v1.0.0-alpha.7.1` into `/opt/yatm` as the `yatm-httpd.service` unit.
+The examples install into `/opt/yatm` as the `yatm-httpd.service` unit. Set `VERSION` to the tag you
+want from the [releases page](https://github.com/samuelncui/yatm/releases); the commands below use it.
 
 ## Requirements
 
@@ -22,8 +23,9 @@ hardware qualification.
 1. **Download the installer** for the version you want. Alpha releases need an explicit version:
 
    ```shell
+   VERSION=vX.Y.Z  # the release tag
    curl --fail --location --output install-release.sh \
-     https://raw.githubusercontent.com/samuelncui/yatm/v1.0.0-alpha.7.1/install-release.sh
+     "https://raw.githubusercontent.com/samuelncui/yatm/$VERSION/install-release.sh"
    bash install-release.sh --help
    ```
 
@@ -34,13 +36,13 @@ hardware qualification.
    an unusable installation directory. It changes nothing:
 
    ```shell
-   sudo bash install-release.sh --version v1.0.0-alpha.7.1 --check
+   sudo bash install-release.sh --version "$VERSION" --check
    ```
 
 3. **Install.** Run the same command without `--check`:
 
    ```shell
-   sudo bash install-release.sh --version v1.0.0-alpha.7.1
+   sudo bash install-release.sh --version "$VERSION"
    ```
 
    The installer asks, in order:
@@ -85,9 +87,9 @@ package, add `--archive FILE --checksum FILE`, plus `--preview-archive FILE --pr
 for its Preview helper:
 
 ```shell
-sudo bash install-release.sh --version v1.0.0-alpha.7.1 \
-  --archive ./yatm-linux-amd64-v1.0.0-alpha.7.1.tar.gz \
-  --checksum ./yatm-linux-amd64-v1.0.0-alpha.7.1.tar.gz.sha256 --check
+sudo bash install-release.sh --version "$VERSION" \
+  --archive "./yatm-linux-amd64-$VERSION.tar.gz" \
+  --checksum "./yatm-linux-amd64-$VERSION.tar.gz.sha256" --check
 ```
 
 v1 packages require a matching SHA-256 checksum before any included program executes. Recognized official `v0.1.x` releases predate publisher checksums; the installer identifies this limitation before confirmation. An explicitly supplied checksum is always checked. Alpha, Beta and RC versions accept dot-separated numeric revisions, such as `alpha.2.1`; revisions compare numerically and a patch follows its parent. Lower-version installation is rejected; rollback restores a matching complete backup.
@@ -97,10 +99,10 @@ v1 packages require a matching SHA-256 checksum before any included program exec
 For a fresh manual installation from a downloaded archive, verify its companion checksum before extraction. Then install the package and bind acceptance to the versioned programs and the systemd-owned process:
 
 ```shell
-RELEASE_VERSION=v1.0.0-alpha.7.1
-sha256sum --check "yatm-linux-amd64-${RELEASE_VERSION}.tar.gz.sha256"
+VERSION=vX.Y.Z  # the release tag
+sha256sum --check "yatm-linux-amd64-${VERSION}.tar.gz.sha256"
 sudo mkdir -p /opt/yatm
-sudo tar -xzf "yatm-linux-amd64-${RELEASE_VERSION}.tar.gz" -C /opt/yatm
+sudo tar -xzf "yatm-linux-amd64-${VERSION}.tar.gz" -C /opt/yatm
 sudo cp /opt/yatm/templates/config.example.yaml /opt/yatm/config.yaml
 sudo cp -a /opt/yatm/templates/scripts /opt/yatm/scripts
 sudo cp /opt/yatm/templates/yatm-httpd.service /opt/yatm/yatm-httpd.service

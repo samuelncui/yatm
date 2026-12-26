@@ -29,13 +29,14 @@ workflows do not require a Tape drive. See [installation requirements](docs/oper
 
 ## Get Started
 
-The default installer selects the stable release. Install the Alpha with its exact-version installer; no local compilation is required:
+The default installer selects the stable release. Install an Alpha with its exact-version installer; no local compilation is required:
 
 ```shell
+VERSION=vX.Y.Z  # a release tag from https://github.com/samuelncui/yatm/releases
 curl --fail --location --output install-release.sh \
-  https://raw.githubusercontent.com/samuelncui/yatm/v1.0.0-alpha.7.1/install-release.sh
-sudo bash install-release.sh --version v1.0.0-alpha.7.1 --check
-sudo bash install-release.sh --version v1.0.0-alpha.7.1
+  "https://raw.githubusercontent.com/samuelncui/yatm/$VERSION/install-release.sh"
+sudo bash install-release.sh --version "$VERSION" --check
+sudo bash install-release.sh --version "$VERSION"
 ```
 
 Run with permission to manage the installation and systemd service. The [installation guide](docs/operations/install.md) walks through a new installation step by step. A `v0.1.x` installation follows the [v0.1.x upgrade guide](docs/operations/migration.md), which the installer displays from the verified release package before it asks for approval to stop the service. An installation of an earlier Alpha cannot be upgraded; the [v1 upgrade guide](docs/operations/upgrade.md) applies from the first Beta.

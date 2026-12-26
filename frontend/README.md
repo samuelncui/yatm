@@ -1,6 +1,6 @@
 # YATM frontend
 
-Use Node.js 24 and the repository's pnpm lockfile. During development/review, select
+Use the Node.js version in [.node-version](.node-version) and the repository's pnpm lockfile. During development/review, select
 affected Vitest files (for example `pnpm exec vitest run src/components/files-browser.test.ts`)
 and run `pnpm typecheck`; add the relevant style/lint, build or browser checks when those
 boundaries change. `pnpm check` runs all formatting, lint, tests, type checking and the
