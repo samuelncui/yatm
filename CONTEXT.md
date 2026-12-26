@@ -34,7 +34,7 @@ _Avoid_: File ID, pathname, tracking UUID, signature cache entry
 _Chinese_: 签名
 
 **Position**:
-A physical archive path and recorded content on Media, with its health: healthy unless a read of it differed from the recorded content, found it missing or unreadable, or left a pending difference. It is independent inventory, queried by signature rather than owned by a File or FileVersion. Derived directory rows support physical browsing.
+A physical archive path and recorded content on Media, with its latest [health](docs/architecture/library.md#copy-health). It is independent inventory, queried by signature rather than owned by a File or FileVersion. Derived directory rows support physical browsing.
 _Avoid_: logical File, deletion unit
 _Chinese_: 介质位置
 
@@ -179,7 +179,7 @@ _Avoid_: archive copying, filesystem snapshot
 _Chinese_: 分析
 
 **Pending difference**:
-A Volume copy whose content a Media Scan found changed along with its size or modification time, or found gone, kept with its record until the user resolves it per Media: a changed copy takes the content the read found or is marked damaged, a gone copy loses its record or is marked missing. Until then it is neither a Restore candidate nor counted toward a Target Media count.
+A Volume copy that a Media Scan found changed or gone and left for the user to resolve per Media, kept with its record. Until then it is neither a Restore candidate nor counted toward a Target Media count. [Scan](docs/architecture/scan.md#media-scans) decides which changes wait, and [Library](docs/architecture/library.md#copy-health) what resolving does.
 _Avoid_: diff, conflict, unresolved change
 _Chinese_: 待处理的差异
 

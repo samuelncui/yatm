@@ -111,7 +111,7 @@ recorded medium its capabilities decide what applying does:
 | Class | Media that cannot change in place: Tape, Disc | Media that can: Volume |
 | --- | --- | --- |
 | Added | A new healthy copy | A new healthy copy |
-| Unchanged | Records the observed mode and mtime, healthy when read; a copy recorded without content records what the read found | The same |
+| Unchanged | Records the observed mode and mtime, healthy when read; a copy recorded without content records what the read found, healthy | The same |
 | Changed: likely damage | Damaged, keeping its record | Damaged, keeping its record |
 | Changed: another size or mtime | Damaged, keeping its record | A pending difference that keeps its record and placement, with what the read found in its health detail |
 | Unreadable | Unreadable, keeping its record | The same |
