@@ -47,6 +47,11 @@ describe("convertMedia", () => {
     });
     expect(convertMedia([disc])[0]?.details).toContain("Disc");
 
+    // A Volume shows its recorded disk type, and never a guessed one.
+    const disk = (type: string) =>
+      Media.create({ id: 5n, kind: MediaKind.VOLUME, identity: "x", profile: { type, kind: { oneofKind: "volume", volume: { sequentialWrite: false } } } });
+    expect(convertMedia([disk("SSD"), disk("HDD"), disk("")]).map((file) => file.details)).toEqual([["SSD"], ["HDD"], ["Volume"]]);
+
     // A burned Disc keeps the blank disc's capacity but has no space left to offer.
     const sized = (kind: MediaKind) => Media.create({ id: 4n, kind, identity: "x", capacityBytes: 1000n, writtenBytes: 400n });
     expect(convertMedia([sized(MediaKind.TAPE)])[0]?.details).toContain("Tape · 600 B available");

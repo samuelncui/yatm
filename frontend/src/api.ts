@@ -123,13 +123,15 @@ export function convertMedia(media: Array<Media>): MediaFileData[] {
   });
 }
 
+/** The disk type recorded for a Volume; its kind names one whose type is unknown. */
+function volumeTypeLabel(volume: Media): string {
+  if (volume.profile?.type) return volume.profile.type;
+  const sequential = volume.profile?.kind.oneofKind === "volume" && volume.profile.kind.volume.sequentialWrite;
+  return sequential ? "HM-SMR" : mediaKindLabel(volume.kind);
+}
+
 function mediaCapabilityLabel(media: Media): string {
-  const kind =
-    media.kind === MediaKind.TAPE || media.kind === MediaKind.DISC
-      ? mediaKindLabel(media.kind)
-      : media.profile?.kind.oneofKind === "volume" && media.profile.kind.volume.sequentialWrite
-        ? "HM-SMR"
-        : "HDD";
+  const kind = media.kind === MediaKind.VOLUME ? volumeTypeLabel(media) : mediaKindLabel(media.kind);
   // A burned Disc keeps the blank disc's capacity but is closed, so it has no free space to show.
   if (media.kind === MediaKind.DISC || media.capacityBytes <= 0n) return kind;
   const space = volumeSpaceLabel(media);
