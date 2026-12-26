@@ -9,7 +9,6 @@ import (
 	"runtime/debug"
 
 	"github.com/gin-gonic/gin"
-	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/sirupsen/logrus"
 )
@@ -92,13 +91,7 @@ func (api *API) Uploader() *gin.Engine {
 		// Keep streaming on every HTTP version; JSONL's end record identifies a complete snapshot.
 		ctx.Header("Content-Type", library.JSONLContentType)
 		ctx.Header("Content-Disposition", `attachment; filename="library.jsonl"`)
-		if err := api.lib.Export(ctx, ctx.Writer, []entity.LibraryEntityType{
-			entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_MEDIA,
-			entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_FILE,
-			entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_POSITION,
-			entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_LOCATION,
-			entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_FILE_LOCATION,
-		}); err != nil {
+		if err := api.lib.ExportBackup(ctx, ctx.Writer); err != nil {
 			logrus.WithContext(ctx).WithError(err).Error("export library failed")
 			if ctx.Writer.Written() {
 				panic(http.ErrAbortHandler)

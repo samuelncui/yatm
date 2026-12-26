@@ -71,12 +71,20 @@ func PositionRecord(position *Position) ([]byte, error) {
 
 // Export reads every selected entity from one consistent metadata snapshot.
 func (l *Library) Export(ctx context.Context, w io.Writer, types []entity.LibraryEntityType) error {
-	return l.readDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return (&Library{db: tx}).exportSnapshot(ctx, w, types)
-	}, resource.Snapshot)
+	records, err := exportRecords(types)
+	if err != nil {
+		return err
+	}
+	return l.exportSnapshot(ctx, w, records)
 }
 
-func (l *Library) exportSnapshot(ctx context.Context, w io.Writer, types []entity.LibraryEntityType) error {
+// ExportBackup reads a complete Library backup, every record type, from one consistent metadata snapshot.
+func (l *Library) ExportBackup(ctx context.Context, w io.Writer) error {
+	return l.exportSnapshot(ctx, w, catalogRecordOrder)
+}
+
+// exportRecords returns the record types of the requested entity groups, in their stable order.
+func exportRecords(types []entity.LibraryEntityType) ([]string, error) {
 	// Expand requested entity groups to their dependent saved-content and provenance records.
 	selected := map[string]struct{}{}
 	for _, kind := range types {
@@ -99,17 +107,27 @@ func (l *Library) exportSnapshot(ctx context.Context, w io.Writer, types []entit
 		case entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_FILE_TRACKING_KEY:
 			selected[recordTypeTracking] = struct{}{}
 		default:
-			return fmt.Errorf("unsupported export entity %s", kind)
+			return nil, fmt.Errorf("unsupported export entity %s", kind)
 		}
 	}
 
-	// Declare a stable record order and validate the complete snapshot before writing its header.
 	names := []string{}
 	for _, name := range catalogRecordOrder {
 		if _, ok := selected[name]; ok {
 			names = append(names, name)
 		}
 	}
+	return names, nil
+}
+
+func (l *Library) exportSnapshot(ctx context.Context, w io.Writer, names []string) error {
+	return l.readDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return (&Library{db: tx}).writeSnapshot(ctx, w, names)
+	}, resource.Snapshot)
+}
+
+func (l *Library) writeSnapshot(ctx context.Context, w io.Writer, names []string) error {
+	// Validate the complete snapshot before writing its header.
 	header := &jsonlInputRecord{Type: recordTypeHeader, Format: jsonlFormat, Version: jsonlFormatVersion, Entities: names}
 	if _, err := validateJSONLHeader(header); err != nil {
 		return err
