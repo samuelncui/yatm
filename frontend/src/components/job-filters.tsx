@@ -1,10 +1,9 @@
 import { t } from "@lingui/core/macro";
 import { MenuItem, TextField } from "@mui/material";
 import { useSearchParams } from "react-router";
-import { JobKind, type JobFilter } from "@/entity";
-import { jobLabel } from "@/components/job-progress";
+import type { JobFilter } from "@/entity";
+import { jobKinds, jobLabel } from "@/components/job-progress";
 
-export const jobKinds = [JobKind.ARCHIVE, JobKind.RESTORE, JobKind.SCAN, JobKind.CALIBRATION];
 export function jobFilterFromParams(params: URLSearchParams): JobFilter {
   const kind = Number(params.get("kind"));
   return {

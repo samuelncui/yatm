@@ -52,44 +52,50 @@ export type StageView = {
 /** The phases of a Media series write that work on parity shards; their bytes are in the stage, not in the Job's counters. */
 const parityPhases = new Set([JobPhase.WAITING_FOR_PARITY, JobPhase.COMPUTING_PARITY, JobPhase.WRITING_PARITY]);
 
-const activePhases = new Set([
-  ...parityPhases,
-  JobPhase.INDEXING,
-  JobPhase.PREPARING_MEDIA,
-  JobPhase.COPYING_TO_MEDIA,
-  JobPhase.COPYING_FROM_MEDIA,
-  JobPhase.FINALIZING_MEDIA,
-  JobPhase.GENERATING_PREVIEWS,
-  JobPhase.PUBLISHING_SOURCE,
-  JobPhase.PROCESSING_CONTENT,
-  JobPhase.CALIBRATING,
-]);
+// Every phase is classified here, so that a new one does not compile until it is.
+const phaseActivity: Record<JobPhase, JobActivity> = {
+  [JobPhase.UNSPECIFIED]: "terminal",
+  [JobPhase.INDEXING]: "active",
+  [JobPhase.QUEUED]: "waiting",
+  [JobPhase.PREPARING_MEDIA]: "active",
+  [JobPhase.COPYING_TO_MEDIA]: "active",
+  [JobPhase.COPYING_FROM_MEDIA]: "active",
+  [JobPhase.FINALIZING_MEDIA]: "active",
+  [JobPhase.COMPLETED]: "terminal",
+  [JobPhase.GENERATING_PREVIEWS]: "active",
+  [JobPhase.PUBLISHING_SOURCE]: "active",
+  [JobPhase.PROCESSING_CONTENT]: "active",
+  [JobPhase.CALIBRATING]: "active",
+  [JobPhase.WAITING_FOR_PARITY]: "active",
+  [JobPhase.COMPUTING_PARITY]: "active",
+  [JobPhase.WRITING_PARITY]: "active",
+};
 
 // One phase classification owns the status label, the action buttons and the bar, including live
 // cleanup after the durable completion checkpoint.
-export const jobActivity = (job: Job): JobActivity => {
-  if (job.phase === JobPhase.QUEUED) return "waiting";
-  if (activePhases.has(job.phase)) return "active";
-  return "terminal";
-};
+// A phase this page does not know, from a newer server, counts as ended.
+export const jobActivity = (job: Job): JobActivity => phaseActivity[job.phase] ?? "terminal";
 
 // An admitted attempt offers Cancel even while queued for a shared Media resource.
 export const isJobRunning = (job: Job): boolean => jobActivity(job) !== "terminal";
 
 // Enum values map to messages explicitly: a message is extracted from source text, never built from an enum name.
-const kindLabels: Partial<Record<JobKind, MessageDescriptor>> = {
+const kindLabels: Record<Exclude<JobKind, JobKind.UNSPECIFIED>, MessageDescriptor> = {
   [JobKind.ARCHIVE]: msg({ message: "Archive", context: "Job kind" }),
   [JobKind.RESTORE]: msg({ message: "Restore", context: "Job kind" }),
   [JobKind.SCAN]: msg({ message: "Scan", context: "Job kind" }),
   [JobKind.CALIBRATION]: msg({ message: "Calibration", context: "Job kind" }),
 };
 
+/** Every Job kind, in the order a filter offers them. */
+export const jobKinds: JobKind[] = Object.keys(kindLabels).map(Number);
+
 export const jobLabel = (kind: JobKind) => {
-  const label = kindLabels[kind];
+  const label = kind === JobKind.UNSPECIFIED ? undefined : kindLabels[kind];
   return label ? i18n._(label) : t`Job`;
 };
 
-const phaseLabels: Partial<Record<JobPhase, MessageDescriptor>> = {
+const phaseLabels: Record<Exclude<JobPhase, JobPhase.UNSPECIFIED>, MessageDescriptor> = {
   [JobPhase.INDEXING]: msg({ message: "indexing", context: "Job phase" }),
   [JobPhase.QUEUED]: msg({ message: "Queued — waiting for Media", context: "Job phase" }),
   [JobPhase.PREPARING_MEDIA]: msg({ message: "preparing media", context: "Job phase" }),

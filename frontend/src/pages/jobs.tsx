@@ -1,6 +1,6 @@
 import { t } from "@lingui/core/macro";
 import { Feedback } from "@/components/feedback";
-import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { memo, type ReactNode, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -272,17 +272,16 @@ const AllJobsBrowser = ({ filter, filterKey }: { filter: JobFilter; filterKey: s
   );
 };
 
+// A Job of no known kind has only the shared card.
+const jobCards: Record<JobKind, (props: { job: Job }) => ReactNode> = {
+  [JobKind.UNSPECIFIED]: JobCard,
+  [JobKind.ARCHIVE]: ArchiveCard,
+  [JobKind.RESTORE]: RestoreCard,
+  [JobKind.SCAN]: ScanCard,
+  [JobKind.CALIBRATION]: CalibrationCard,
+};
+
 const GetJobCard = memo(({ job }: { job: Job }) => {
-  switch (job.kind) {
-    case JobKind.ARCHIVE:
-      return <ArchiveCard job={job} />;
-    case JobKind.RESTORE:
-      return <RestoreCard job={job} />;
-    case JobKind.SCAN:
-      return <ScanCard job={job} />;
-    case JobKind.CALIBRATION:
-      return <CalibrationCard job={job} />;
-    default:
-      return <JobCard job={job} />;
-  }
+  const Card = jobCards[job.kind] ?? JobCard;
+  return <Card job={job} />;
 });
