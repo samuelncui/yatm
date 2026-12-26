@@ -9,7 +9,7 @@ policy its submitter chose, copied from the selected device's saved settings by 
 APPEND and reads use the stored profile. LTFS needs the partitions of LTO-5 or later: an LTFS FORMAT on a drive whose reported supported
 densities are all [formats](tape.md#lto-formats) with a single partition is refused under the attempt lease,
 from a passive report taken before any script or motion. Unknown densities, including unavailable
-raw access, leave LTFS allowed. The loaded cartridge's generation is not checked. A tar record holds at most 4 MiB. Native record and transport limits remain mandatory: an incompatible choice fails preparation rather than silently changing the mode or size.
+raw access, leave LTFS allowed. The loaded cartridge's generation is not checked. [Device settings](settings.md#device-settings) own the sizes a tar record can have. Native record and transport limits remain mandatory: an incompatible choice fails preparation rather than silently changing the mode or size.
 APPEND and reads retain the recorded policy. Tar options cannot be supplied to LTFS, and conflicting
 APPEND options fail before access. Tar data is written with [drive compression off](tape.md#drive-compression), which is neither an option nor a profile fact.
 

@@ -10,7 +10,7 @@ Global configuration uses `settings(key, value)`. The independent typed groups i
 
 Device settings are user-owned; each save replaces the whole group. Getting or saving Device settings issues no hardware command and grants no access to an unconfigured device; saving validates all entries structurally, including inactive entries, and deployment configuration alone authorizes devices. A device's Tape read order is LOGICAL or AUTO and defaults to LOGICAL when unset; [read planning](read-planning.md#software-read-ordering) owns what each does.
 
-The built-in tar choice, used when the device saves none, is variable records with a 512 KiB (524288-byte) maximum.
+A device that saves no format writes `tar_pax_v1`. The built-in tar choice, used when the device saves none, is variable records with a 512 KiB (524288-byte) maximum.
 A saved or submitted tar record size is a multiple of 512 bytes of at most 4 MiB; a write also requires
 it to fit the [device and driver limits](tape-formats.md#tape-profile).
 

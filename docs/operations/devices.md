@@ -276,11 +276,12 @@ The available formats are `ltfs_v1` and `tar_pax_v1`. Without a saved format, FO
 LTFS needs a drive of LTO-5 or later. When the drive reports its supported densities and none is
 LTO-5 or later, the FORMAT dialog offers only Tar and an LTFS FORMAT is refused before any script
 runs or the Tape moves. A drive that does not report its densities keeps both formats.
-Tar accepts fixed or variable records. The built-in FORMAT size is 512 KiB (524288 bytes), used when the device saves none; the submitted FORMAT carries its concrete values; APPEND and reads keep the cartridge's recorded size.
-Record bytes must be a multiple of 512 bytes of at most 4 MiB (4194304). Saving checks this shape; the operation checks the current device,
-driver and transfer limits before allocating buffers or writing. An incompatible size fails rather
-than being silently reduced. For variable records, record bytes is the maximum physical record size;
-for fixed records, it is the size of every physical record.
+Tar accepts fixed or variable records. A device that saves no record choice uses the built-in one; the submitted
+FORMAT carries its concrete values; APPEND and reads keep the cartridge's recorded size. Saving refuses
+a record size outside the [allowed sizes](../architecture/settings.md#device-settings), and the operation
+checks the current device, driver and transfer limits before allocating buffers or writing: an
+incompatible size fails rather than being silently reduced. For variable records, record bytes is the
+maximum physical record size; for fixed records, it is the size of every physical record.
 
 Each tar Tape file is an ordinary `tar.zst`, or `tar.lz4` when the write compressed with LZ4, so its files
 can be extracted without YATM. The commands need the `mt` of the mt-st package, not the one of GNU cpio.

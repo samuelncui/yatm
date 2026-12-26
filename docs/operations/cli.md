@@ -248,8 +248,8 @@ The [Jobs guide](jobs.md#close-a-series) explains when the series stops acceptin
   settings without device access. [Device settings](devices.md#save-device-settings) and
   [Auto read order](read-order.md) explain the fields and give JSON examples.
 - `archive write tape format` sends concrete values: omitted `--format`, `--record-mode` and
-  `--record-bytes` are copied from the selected device's saved settings, or from the built-in
-  values (`tar_pax_v1`, variable records of 524288 bytes), and read the Device settings once.
+  `--record-bytes` are copied from the selected device's saved settings, or from the
+  [built-in values](../architecture/settings.md#device-settings), and read the Device settings once.
   `--format ltfs_v1|tar_pax_v1`, `--record-mode` and `--record-bytes` override them as
   [Tar Format](devices.md#tar-format) describe; tar always writes with drive
   compression off; LTFS rejects tar options. `--barcode` is normalized to six uppercase letters or digits
