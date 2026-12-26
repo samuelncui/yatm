@@ -63,7 +63,8 @@ Every maintained fact has one owner; other documents link to it instead of resta
 | Component `README.md` files | Commands and usage local to that component, such as `frontend/` conventions | Product behavior owned by `docs/` |
 
 - Detailed implementation plans belong in an Issue or pull request, published change notes in GitHub Releases, and raw acceptance logs, checksums, measurements, screenshots and host-specific reports in CI artifacts. The repository has no documentation archive, ADR archive or redirect stubs; Git retains deleted text and rationale, and completed TODO items are removed.
-- Where the packaged user guides or the CLI Skill restate an architecture fact for their readers, they agree with the architecture document that owns it and change with it.
+- The packaged user guides and the CLI Skill say what the reader has to do or will see, and link to the
+  document that owns the rule behind it instead of restating it.
 - Use English Markdown, short topic-based kebab-case filenames and repository-relative links; architecture filenames are version-independent. Add a document only for a distinct owner that no existing document expresses clearly, and index it in the same change: an architecture document in the Governing Documents table, any other in `docs/README.md`.
 
 ### Governing Documents
