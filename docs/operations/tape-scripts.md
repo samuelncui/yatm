@@ -45,9 +45,9 @@ run it again. It writes one JSON object to `OUT`. `identity` is the Tape's barco
 are present, so a script that only writes `{"barcode":"ABC001L5"}` works unchanged. The other keys
 report facts YATM shows and never matches on: `type` (such as `LTO-8`), `serial_number`, `label`,
 `format`, `sequential_write` and `capacity_bytes` (an integer, at least 0). `name` is optional and
-common to every identification script (`scripts.tape.info`, `scripts.disc.info`, `scripts.volume.info`): the
-name a new Media record takes when the user gives none; absent, empty or invalid (not a valid Media name, and for a Disc not a valid volume label) is ignored and keeps the kind's
-default (a Tape's barcode; a Disc's or a Volume's identity). The bundled `info` does not print
+common to every identification script (`scripts.tape.info`, `scripts.disc.info`, `scripts.volume.info`): it
+suggests the name of a new Media. [How a new Media is named](../architecture/media-io.md#naming-a-new-media)
+says when a suggestion is used and which ones are ignored. The bundled `info` does not print
 `name`, so a FORMAT keeps naming a new Tape after its barcode; a script you install may print one.
 Unknown keys are ignored.
 The service accepts the historical full cartridge label (for example `ABC001L5`), takes its first six

@@ -347,7 +347,7 @@ passive recommendations can supply other remaining choices. Review the reported 
 admission error.
 
 FORMAT is destructive even when the cartridge memory barcode is empty. Enter the six-character
-alphanumeric barcode and, optionally, a Tape name; an empty name uses the valid `name` that `scripts.tape.info` suggests, else the barcode. Then confirm the
+alphanumeric barcode and, optionally, a Tape name; an empty name takes the Tape's [default name](../architecture/media-io.md#naming-a-new-media). Then confirm the
 exact barcode before submission. A reported
 different barcode or an existing Library registration stops FORMAT. To reinitialize registered
 Media, explicitly delete its metadata first; metadata deletion alone never erases Tape contents.
@@ -445,8 +445,8 @@ yatm-cli archive write disc JOB_ID --device /dev/sr0 [--name NAME] [--read-back 
 A Disc's name is its volume label, the name other computers show, so it is the name to write on the
 sleeve. It must be a valid ISO 9660 label, at most 32 bytes without control characters, and a longer
 or invalid name is rejected as an invalid request before any attempt starts. A Disc is identified by the filesystem UUID the burned
-disc reports, not by its name, and a Disc you give no name takes the info script's suggested `name` when
-it identified the blank disc with one, else the UUID the burn will use.
+disc reports, not by its name, and a Disc you give no name takes its
+[default name](../architecture/media-io.md#naming-a-new-media).
 
 YATM checks with `scripts.disc.info` that the disc is blank and copies pending files until the disc is
 full (or, for compressed copies, the work filesystem). A file stored as is is read from its original
@@ -501,7 +501,7 @@ format, and for tar its record mode, record size and key; an LTFS key is optiona
 profile in the export holds `ltfs`: give `ltfs_v1`. The Scan form
 asks for them when its inspection of the loaded Tape finds no record. Missing values stop the Scan
 before it reads the Tape's filesystem, and a tar Tape written with another record policy fails when its
-records are read. Applying the result creates the record, named by the valid `name` that `scripts.tape.info` suggests, else the barcode, with the key and the given record policy.
+records are read. Applying the result creates the record under its [default name](../architecture/media-io.md#naming-a-new-media), with the key and the given record policy.
 Values given for a Tape that has a record are not used.
 
 ```shell
