@@ -33,7 +33,9 @@ PRUNE_KEEP=
 RESTORE_RETAINED=
 LEGACY=0
 REQUIRED_TOOLS=(curl jq tar sha256sum systemctl cp du df readlink mktemp find flock tee awk grep sed mv rm mkdir rmdir chmod date sleep id uname cat diff)
-MANAGED_ITEMS=(yatm-httpd yatm-cli yatm-export-library yatm-lto-info yatm-migrate install-release.sh frontend README.md CONTEXT.md docs VERSION COMMIT LICENSE licenses skills templates)
+# The release check reads these two lines: a release archive holds these programs and top-level items.
+PROGRAMS=(yatm-httpd yatm-cli yatm-export-library yatm-lto-info yatm-migrate)
+MANAGED_ITEMS=("${PROGRAMS[@]}" install-release.sh frontend README.md CONTEXT.md docs VERSION COMMIT LICENSE licenses skills templates)
 OBSOLETE_MANAGED_ITEMS=(config.example.yaml)
 
 fail() { echo "error: $*" >&2; return 1; }
@@ -315,7 +317,7 @@ download_release() {
   for item in "${MANAGED_ITEMS[@]}"; do
     [[ -e "$RELEASE_DIRECTORY/$item" ]] || { fail "Candidate is missing managed resource $item."; return 1; }
   done
-  for program in yatm-httpd yatm-cli yatm-migrate yatm-export-library yatm-lto-info; do
+  for program in "${PROGRAMS[@]}"; do
     [[ -x "$RELEASE_DIRECTORY/$program" ]] || { fail "Missing executable $program."; return 1; }
     "$RELEASE_DIRECTORY/$program" --version | jq -e --arg program "$program" --arg version "$RELEASE_VERSION" \
       --arg commit "$(< "$RELEASE_DIRECTORY/COMMIT")" '.program == $program and .version == $version and .commit == $commit' >/dev/null
@@ -951,7 +953,7 @@ main() {
     { [[ "$LEGACY" == 1 ]] || managed_install_matches_candidate; }; then
     if [[ "$LEGACY" == 0 ]]; then
       local program
-      for program in yatm-httpd yatm-cli yatm-migrate yatm-export-library yatm-lto-info; do
+      for program in "${PROGRAMS[@]}"; do
         "$INSTALL_DIRECTORY/$program" --version | jq -e --arg program "$program" --arg version "$RELEASE_VERSION" \
           --arg commit "$(< "$RELEASE_DIRECTORY/COMMIT")" '.program == $program and .version == $version and .commit == $commit' >/dev/null
       done

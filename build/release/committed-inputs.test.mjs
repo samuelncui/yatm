@@ -30,12 +30,12 @@ function fixture(t) {
   for (const name of yatmSourceFiles) {
     write(root, name, fs.readFileSync(path.join(repository, name)), fs.statSync(path.join(repository, name)).mode);
   }
-  for (const name of ['LICENSE', 'README.md', 'CONTEXT.md', 'install-release.sh', 'config.example.yaml', 'cmd/httpd/yatm-httpd.service',
+  for (const name of ['LICENSE', 'README.md', 'CONTEXT.md', 'config.example.yaml', 'cmd/httpd/yatm-httpd.service',
     'docs/README.md', 'docs/architecture/media-io.md', 'docs/research/tar-tape.md', ...['index', 'install', 'upgrade', 'migration', 'locations', 'library', 'jobs', 'devices', 'tape-scripts', 'read-order', 'cli', 'offline-migration'].map(guide => `docs/operations/${guide}.md`), '.agents/skills/yatm/SKILL.md',
     ...['disc/burn', 'disc/info', 'disc/mount', 'disc/umount', 'tape/encrypt', 'tape/format', 'tape/get_device', 'tape/info', 'tape/mount', 'tape/mount.openltfs', 'tape/umount', 'volume/format', 'volume/format.btrfs-zoned', 'volume/info', 'volume/mount', 'volume/umount'].map(name => `scripts/${name}`),
     ...['encrypt', 'get_device', 'mkfs', 'mount', 'readinfo', 'umount', 'README.md'].map(name => `e2e/ltfs-file-backend/${name}`)]) write(root, name, 'committed fixture');
   write(root, 'e2e/ltfs-file-backend/mount.test.mjs', '// maintained local regression, not a runtime adapter');
-  for (const name of ['build/release/build.sh', 'build/release/check-release.mjs', 'build/release/build-frontend.sh', 'build/release/frontend-artifact.mjs', 'build/release/package-assets.mjs']) {
+  for (const name of ['install-release.sh', 'build/release/build.sh', 'build/release/check-release.mjs', 'build/release/build-frontend.sh', 'build/release/frontend-artifact.mjs', 'build/release/package-assets.mjs']) {
     write(root, name, fs.readFileSync(path.join(repository, name)), fs.statSync(path.join(repository, name)).mode);
   }
   write(root, 'build/backend/build.sh', '#!/usr/bin/env bash\nset -eu\n[[ "${GOWORK:-}" == off ]] || { echo "backend inherited a workspace" >&2; exit 1; }\nfor item in yatm-httpd yatm-cli yatm-export-library yatm-lto-info yatm-migrate; do printf fixture > "$OUTPUT_DIRECTORY/$item"; done\n', 0o755);

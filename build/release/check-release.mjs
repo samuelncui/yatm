@@ -12,8 +12,16 @@ export function checkRelease(archive, digest) {
   assert.equal(checksum, `${digest ?? sha256File(archive)}  ${path.basename(archive)}`);
   const members = readArchive(archive);
   const { files } = members;
-  const roots = ['yatm-httpd', 'yatm-cli', 'yatm-export-library', 'yatm-lto-info', 'yatm-migrate',
-    'install-release.sh', 'VERSION', 'COMMIT', 'LICENSE', 'README.md', 'CONTEXT.md'];
+  // The packaged installer owns which programs and top-level items an archive holds. The items that are
+  // directories have their files checked below.
+  const installer = files.get('install-release.sh')?.toString() ?? '';
+  const list = pattern => {
+    const found = installer.match(pattern);
+    assert(found, 'The packaged installer does not list its programs and items');
+    return found[1].split(' ');
+  };
+  const roots = [...list(/^PROGRAMS=\((.+)\)$/m), ...list(/^MANAGED_ITEMS=\("\$\{PROGRAMS\[@\]\}" (.+)\)$/m)]
+    .filter(name => !['frontend', 'docs', 'licenses', 'skills', 'templates'].includes(name));
   const documents = ['index', 'install', 'upgrade', 'migration', 'locations', 'library', 'jobs', 'devices', 'tape-scripts', 'read-order', 'cli', 'offline-migration']
     .map(name => `docs/operations/${name}.md`);
   const scripts = ['disc/burn', 'disc/info', 'disc/mount', 'disc/umount', 'tape/encrypt', 'tape/format', 'tape/get_device', 'tape/info', 'tape/mount', 'tape/mount.openltfs', 'tape/umount', 'volume/format', 'volume/format.btrfs-zoned', 'volume/info', 'volume/mount', 'volume/umount'].map(name => `templates/scripts/${name}`);

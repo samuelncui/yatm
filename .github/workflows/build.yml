@@ -408,8 +408,9 @@ jobs:
           set -euo pipefail
           target=$(mktemp -d)
           tar -xzf "candidates/yatm-linux-amd64-$RELEASE_VERSION.tar.gz" -C "$target"
-          for program in yatm-httpd yatm-cli yatm-export-library yatm-lto-info yatm-migrate; do
-            node build/release/check-static-linux.mjs "$target/$program"
+          for path in "$target"/yatm-*; do
+            program=$(basename "$path")
+            node build/release/check-static-linux.mjs "$path"
             output=$(cd "$target" && "./$program" --version)
             jq -e --arg version "$RELEASE_VERSION" --arg commit "$(git rev-parse HEAD)" --arg program "$program" '.version == $version and .commit == $commit and .program == $program' <<< "$output"
           done

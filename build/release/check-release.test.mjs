@@ -41,7 +41,7 @@ function fixture(t, change = () => {}) {
     ["docs/operations/cli.md", "# Command-Line Reference\n"],
     ["docs/operations/offline-migration.md", "# Offline Migration\n"],
     ["docs/operations/tape-scripts.md", "# Tape Scripts\n"],
-    ["install-release.sh", "#!/usr/bin/env bash\nexit 0\n"],
+    ["install-release.sh", fs.readFileSync(new URL("../../install-release.sh", import.meta.url), "utf8")],
     ["frontend/index.html", `<meta name="yatm-version" content="${version}"><meta name="yatm-commit" content="${commit}">`],
   ]);
   change(files);
