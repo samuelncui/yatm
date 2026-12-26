@@ -63,12 +63,9 @@ type jobResultPageOptions struct {
 	Limit        *int32 `long:"limit" description:"Maximum results in this page"`
 }
 
-// jobResultPageLimit mirrors the server bound so an oversized page fails before transport.
-const jobResultPageLimit = 1000
-
 func (o jobResultPageOptions) validate() error {
-	if o.Limit != nil && (*o.Limit <= 0 || *o.Limit > jobResultPageLimit) {
-		return usageError(fmt.Errorf("limit must be between 1 and %d", jobResultPageLimit))
+	if o.Limit != nil && (*o.Limit <= 0 || *o.Limit > entity.MaxJobResultPageSize) {
+		return usageError(fmt.Errorf("limit must be between 1 and %d", entity.MaxJobResultPageSize))
 	}
 	return validateOffset("Job result offset", o.Offset)
 }

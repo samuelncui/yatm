@@ -1,10 +1,17 @@
 import { t } from "@lingui/core/macro";
-import { ltoFormats, MediaProfile, type InspectDeviceResponse, type Media, type TapeProfile, type TarFormat } from "@/entity";
+import {
+  ltoFormats,
+  MediaProfile,
+  type InspectDeviceResponse,
+  type Media,
+  type TapeProfile,
+  type TarFormat,
+  tapeBarcodeLength,
+  writableTapeFormats,
+} from "@/entity";
 
-/** Formats YATM writes. */
-export const writableTapeFormats = ["ltfs_v1", "tar_pax_v1"];
-/** The format FORMAT uses when a device has no saved default. */
-export const defaultTapeFormat = "tar_pax_v1";
+/** Whether text is a complete Tape barcode in its stored form. */
+export const isTapeBarcode = (value: string) => value.length === tapeBarcodeLength && /^[A-Z0-9]*$/.test(value);
 
 /** The Tape profile of a Media, when it is a Tape. */
 export const tapeProfileOf = (media?: Media): TapeProfile | undefined => (media?.profile?.kind.oneofKind === "tape" ? media.profile.kind.tape : undefined);

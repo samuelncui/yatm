@@ -52,7 +52,6 @@ func TestBuffersDivideTheBufferMemory(t *testing.T) {
 func TestBuffersAreSizedInOnePlace(t *testing.T) {
 	known := map[string]string{
 		"compression.ChunkBytes":       "the frame size of a write that names none",
-		"compression.MaxFrameBytes":    "the largest frame that is written or read",
 		"compression.lz4BlockBytes":    "a block size of the LZ4 format",
 		"fileio.MaxMetadataBytes":      "the most attributes one file may have",
 		"fileio.prefetchMaxSize":       "the largest mapped original the kernel is told to fetch whole",

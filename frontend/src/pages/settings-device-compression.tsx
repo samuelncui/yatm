@@ -1,8 +1,8 @@
 import { t } from "@lingui/core/macro";
 import { Button, Checkbox, MenuItem, Stack, TextField } from "@mui/material";
-import { algorithmName, algorithms, compressionError, frameSizeHelp, levelName, levels, maxFrameSizeMib, maxWorkers } from "@/components/compression-options";
+import { algorithmName, algorithms, compressionError, frameSizeHelp, levelName, levels } from "@/components/compression-options";
 import { SettingsField } from "@/components/settings-field";
-import { CompressionLevel, CompressionOptions } from "@/entity";
+import { CompressionLevel, CompressionOptions, maxCompressionFrameMib, maxCompressionWorkers } from "@/entity";
 
 /**
  * A Tape device's Compression switch, algorithm, level, workers and frame size. A field the device does not
@@ -98,7 +98,7 @@ export const DeviceCompressionFields = ({
           placeholder={String(builtinWorkers)}
           value={current.workers ?? ""}
           disabled={disabled}
-          slotProps={{ htmlInput: { min: 1, max: maxWorkers, step: 1 }, inputLabel: { shrink: true } }}
+          slotProps={{ htmlInput: { min: 1, max: maxCompressionWorkers, step: 1 }, inputLabel: { shrink: true } }}
           error={!!workersError}
           helperText={workersError || t`Built-in: ${builtinWorkers}`}
           onChange={(event) => set({ ...current, workers: event.target.value === "" ? undefined : Number(event.target.value) })}
@@ -113,7 +113,7 @@ export const DeviceCompressionFields = ({
           placeholder={String(builtinFrameSize)}
           value={current.frameSizeMib ?? ""}
           disabled={disabled}
-          slotProps={{ htmlInput: { min: 1, max: maxFrameSizeMib, step: 1 }, inputLabel: { shrink: true } }}
+          slotProps={{ htmlInput: { min: 1, max: maxCompressionFrameMib, step: 1 }, inputLabel: { shrink: true } }}
           error={!!frameSizeError}
           helperText={
             frameSizeError || (

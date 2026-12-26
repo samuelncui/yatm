@@ -132,23 +132,18 @@ type compressionWriteOptions struct {
 	CompressionFrameSize *uint32 `long:"compression-frame-size" value-name:"MIB" description:"Most content in one frame, 1 to 128 whole MiB; omitted, the device's setting (Tape only) or 16. A tar write uses it also with Compression off; compressing holds up to (workers + 3) x 2 x this size in memory"`
 }
 
-const (
-	maxCompressionWorkers  = 256
-	maxCompressionFrameMiB = 128
-)
-
 // flagged returns only the values the flags set.
 func (c compressionWriteOptions) flagged() (*entity.CompressionOptions, error) {
 	flagged := &entity.CompressionOptions{}
 	if c.CompressionWorkers != nil {
-		if *c.CompressionWorkers < 1 || *c.CompressionWorkers > maxCompressionWorkers {
-			return nil, usageError(fmt.Errorf("compression-workers must be between 1 and %d", maxCompressionWorkers))
+		if *c.CompressionWorkers < 1 || *c.CompressionWorkers > entity.MaxCompressionWorkers {
+			return nil, usageError(fmt.Errorf("compression-workers must be between 1 and %d", entity.MaxCompressionWorkers))
 		}
 		flagged.Workers = c.CompressionWorkers
 	}
 	if c.CompressionFrameSize != nil {
-		if *c.CompressionFrameSize < 1 || *c.CompressionFrameSize > maxCompressionFrameMiB {
-			return nil, usageError(fmt.Errorf("compression-frame-size must be between 1 and %d", maxCompressionFrameMiB))
+		if *c.CompressionFrameSize < 1 || *c.CompressionFrameSize > entity.MaxCompressionFrameMiB {
+			return nil, usageError(fmt.Errorf("compression-frame-size must be between 1 and %d", entity.MaxCompressionFrameMiB))
 		}
 		flagged.FrameSizeMib = c.CompressionFrameSize
 	}

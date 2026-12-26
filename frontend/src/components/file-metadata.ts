@@ -1,6 +1,4 @@
-export const maxTagLength = 128;
-export const maxAddedTags = 16;
-export const maxNoteLength = 4096;
+import { maxAddedTags, maxNoteLength, maxTagLength } from "@/entity";
 
 export const normalizeTags = (values: string[]) => Array.from(new Set(values.map((value) => value.trim().toLowerCase()).filter(Boolean)));
 export const unicodeLength = (value: string) => Array.from(value).length;

@@ -16,11 +16,11 @@ import { filesCli } from "@/api";
 import type { FileData } from "@samuelncui/chonky";
 import { fileOperationReference } from "@/components/file-operations";
 import { allowsFileOperation, filesEntryData } from "@/components/files-browser";
-import { FileOperationKind } from "@/entity";
+import { FileOperationKind, maxNoteLength } from "@/entity";
 import { CheckboxField } from "@/components/settings-field";
 import { TagSelect } from "@/components/tag-select";
 import { errorMessage } from "@/tools";
-import { maxNoteLength, normalizeTags, tagDelta, unicodeLength, validateNote, validateTags } from "./file-metadata";
+import { normalizeTags, tagDelta, unicodeLength, validateNote, validateTags } from "./file-metadata";
 
 type Props = {
   files: FileData[];

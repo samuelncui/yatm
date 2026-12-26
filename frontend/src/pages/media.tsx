@@ -24,7 +24,7 @@ import { TapeDeviceChoice, diskUsable, soleAvailableDevice } from "@/components/
 import { useTapeDevices } from "@/components/use-tape-devices";
 import { useMediaInspect } from "@/components/media-inspect";
 import { HardDiskInspection } from "@/components/hard-disk-choice";
-import { MediaKind, type InspectSeriesResponse } from "@/entity";
+import { MediaKind, type InspectSeriesResponse, maxMediaPositionPageSize } from "@/entity";
 import { chonkyI18n, errorMessage, runUIAction } from "@/tools";
 import { DirectoryReadError } from "@/components/directory-read-error";
 import { MediaInspector } from "@/components/media-inspector";
@@ -60,8 +60,7 @@ const readBrowserPage = async (page: BrowserPage): Promise<{ converted: FileArra
     next: reply.hasMore ? { kind: "positions", mediaID: page.mediaID, directory: page.directory, afterPath: reply.positions.at(-1)?.path } : null,
   };
 };
-// The most the server returns at once.
-const positionPageSize = 1000n;
+const positionPageSize = BigInt(maxMediaPositionPageSize);
 
 const isSeriesMember = (file: MediaFileData) => !!file.media.seriesId;
 

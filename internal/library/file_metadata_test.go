@@ -80,7 +80,7 @@ func TestEditFileMetadataLimitsAddedTagsPerRequest(t *testing.T) {
 	createFileRows(t, db, &File{ID: 1, Name: "one.txt", Mode: 0o644})
 
 	// Accept the complete per-request allowance after normalizing the Tag set.
-	tags := make([]string, maxAddedTagsPerEdit)
+	tags := make([]string, MaxAddedTagsPerEdit)
 	for index := range tags {
 		tags[index] = fmt.Sprintf("tag-%03d", index)
 	}
@@ -275,10 +275,10 @@ func TestTagListCountsReferencesAndDropsUnusedTags(t *testing.T) {
 func TestFileMetadataEnforcesPublicBounds(t *testing.T) {
 	ctx := context.Background()
 	_, lib := newTestLibrary(t)
-	note := strings.Repeat("界", maxNoteRunes+1)
+	note := strings.Repeat("界", MaxNoteRunes+1)
 	require.Error(t, lib.EditFileMetadata(ctx, []int64{1}, FileMetadataEdit{Note: &note}))
 	require.Error(t, lib.EditFileMetadata(ctx, []int64{1}, FileMetadataEdit{
-		AddTags: []string{strings.Repeat("界", maxTagRunes+1)},
+		AddTags: []string{strings.Repeat("界", MaxTagRunes+1)},
 	}))
 	require.Error(t, lib.EditFileMetadata(ctx, []int64{1}, FileMetadataEdit{}))
 

@@ -51,6 +51,12 @@ msgstr "{counter}文件"
 msgid "{damaged} recovered with damage"
 msgstr "{damaged} 个带损坏恢复"
 
+msgid "{defaultKib} KiB (default)"
+msgstr "{defaultKib} KiB（默认）"
+
+msgid "{defaultPlanningSeconds} seconds (default)"
+msgstr "{defaultPlanningSeconds} 秒（默认）"
+
 msgid "{deleteCount, plural, one {Delete # selected file.} other {Delete # selected files.}}"
 msgstr "{deleteCount, plural, other {删除 # 个所选文件。}}"
 
@@ -265,12 +271,6 @@ msgstr "# 行"
 msgctxt "file browser"
 msgid "# selected"
 msgstr "已选择 #"
-
-msgid "300 seconds (default)"
-msgstr "300 秒（默认）"
-
-msgid "512 KiB (default)"
-msgstr "512 KiB（默认）"
 
 msgid "A file operation is already in progress for this group."
 msgstr "此分组已有文件操作正在进行。"
@@ -535,8 +535,8 @@ msgstr "最多 32 字节，不能含控制字符。驱动器中的光盘必须�
 msgid "Auto"
 msgstr "自动"
 
-msgid "Auto (5 seconds)"
-msgstr "自动（5 秒）"
+msgid "Auto ({defaultPollSeconds} seconds)"
+msgstr "自动（{defaultPollSeconds} 秒）"
 
 msgid "Auto plans the selection when positions and costs apply; otherwise it reads in logical order."
 msgstr "当位置和代价信息适用时，自动规划所选内容的读取顺序；否则按逻辑顺序读取。"
@@ -646,8 +646,8 @@ msgstr "取消计算数据用量"
 msgid "Capacity"
 msgstr "容量"
 
-msgid "Capacity polling interval must be 0 (Off) or a whole number between 5 and 4294967295 seconds."
-msgstr "容量轮询间隔必须为 0（关闭），或介于 5 到 4294967295 之间的整数秒。"
+msgid "Capacity polling interval must be 0 (Off) or a whole number between {min} and 4294967295 seconds."
+msgstr "容量轮询间隔必须为 0（关闭），或介于 {min} 到 4294967295 之间的整数秒。"
 
 msgid "Capacity quality: {quality}"
 msgstr "容量质量：{quality}"
@@ -886,8 +886,8 @@ msgstr "并发数"
 msgid "Concurrency {concurrency} · timeout {timeoutSeconds} seconds · maximum input {maxInputPixels} pixels"
 msgstr "并发 {concurrency} · 超时 {timeoutSeconds} 秒 · 最大输入 {maxInputPixels} 像素"
 
-msgid "Concurrency must be between 1 and 16."
-msgstr "并发数必须介于 1 到 16 之间。"
+msgid "Concurrency must be between 1 and {max}."
+msgstr "并发数必须介于 1 到 {max} 之间。"
 
 msgid "concurrent random"
 msgstr "并发随机"
@@ -1312,8 +1312,8 @@ msgstr "默认"
 msgid "Default Tape format"
 msgstr "默认磁带格式"
 
-msgid "Defaults to 512 KiB (524288 bytes) unless set for the device or FORMAT. Sizes must be aligned to 512 bytes."
-msgstr "默认为 512 KiB（524288 字节），除非在设备或 FORMAT 中另行设置。大小必须按 512 字节对齐。"
+msgid "Defaults to {defaultKib} KiB ({defaultBytes} bytes) unless set for the device or FORMAT. Sizes must be aligned to {unit} bytes."
+msgstr "默认为 {defaultKib} KiB（{defaultBytes} 字节），除非在设备或 FORMAT 中另行设置。大小必须按 {unit} 字节对齐。"
 
 msgid "Delete"
 msgstr "删除"
@@ -1476,8 +1476,8 @@ msgstr "编辑标签和备注"
 msgid "Elapsed Time"
 msgstr "已用时间"
 
-msgid "Empty for Auto, 0 for Off, otherwise at least 5 seconds."
-msgstr "留空为自动，0 为关闭，否则至少 5 秒。"
+msgid "Empty for Auto, 0 for Off, otherwise at least {minPollSeconds} seconds."
+msgstr "留空为自动，0 为关闭，否则至少 {minPollSeconds} 秒。"
 
 msgid "Enable generation"
 msgstr "启用生成"
@@ -1782,8 +1782,8 @@ msgstr "已发现"
 msgid "Frame size (MiB)"
 msgstr "帧大小（MiB）"
 
-msgid "Frame size must be a whole number of MiB between 1 and 128."
-msgstr "帧大小必须是 1 到 128 之间的整数 MiB。"
+msgid "Frame size must be a whole number of MiB between 1 and {max}."
+msgstr "帧大小必须是 1 到 {max} 之间的整数 MiB。"
 
 msgid "From device details"
 msgstr "从设备详情填入"
@@ -2312,8 +2312,8 @@ msgstr "最大高度（px）"
 msgid "Maximum input pixels"
 msgstr "最大输入像素"
 
-msgid "Maximum input pixels must be between 1 and 64000000."
-msgstr "最大输入像素必须介于 1 到 64000000 之间。"
+msgid "Maximum input pixels must be between 1 and {max}."
+msgstr "最大输入像素必须介于 1 到 {max} 之间。"
 
 msgid "Maximum queued reads."
 msgstr "最多排队的读取数。"
@@ -3184,8 +3184,8 @@ msgctxt "Device field"
 msgid "Record size (bytes)"
 msgstr "记录大小（字节）"
 
-msgid "Record size must be a multiple of 512 bytes between 512 and 4194304 (4 MiB)."
-msgstr "记录大小必须是 512 的倍数，且介于 512 和 4194304（4 MiB）之间。"
+msgid "Record size must be a multiple of {unit} bytes between {unit} and {maxBytes} ({maxMib} MiB)."
+msgstr "记录大小必须是 {unit} 的倍数，且介于 {unit} 和 {maxBytes}（{maxMib} MiB）之间。"
 
 msgid "Records {recordSize}."
 msgstr "记录大小 {recordSize}。"
@@ -3691,8 +3691,8 @@ msgstr "大小不可用"
 msgid "size unresolved"
 msgstr "大小未确定"
 
-msgid "Sizes must be aligned to 512 bytes."
-msgstr "大小必须按 512 字节对齐。"
+msgid "Sizes must be aligned to {unit} bytes."
+msgstr "大小必须按 {unit} 字节对齐。"
 
 msgid "Skip items with no version matching this policy"
 msgstr "跳过没有符合此策略版本的项"
@@ -4175,8 +4175,8 @@ msgstr "时间轴缩略图宽度（px）"
 msgid "Timeout (seconds)"
 msgstr "超时（秒）"
 
-msgid "Timeout must be between 1 and 86400 seconds."
-msgstr "超时必须介于 1 到 86400 秒之间。"
+msgid "Timeout must be between 1 and {max} seconds."
+msgstr "超时必须介于 1 到 {max} 秒之间。"
 
 msgid "To span"
 msgstr "目标跨度"
@@ -4420,8 +4420,8 @@ msgstr "不勾选时，有项目没有匹配的版本，准备阶段会失败。
 msgid "Workers"
 msgstr "线程数"
 
-msgid "Workers must be a whole number between 1 and 256."
-msgstr "线程数必须是 1 到 256 之间的整数。"
+msgid "Workers must be a whole number between 1 and {max}."
+msgstr "线程数必须是 1 到 {max} 之间的整数。"
 
 msgid "Working…"
 msgstr "处理中…"

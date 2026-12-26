@@ -1,11 +1,12 @@
 import { t } from "@lingui/core/macro";
 import { MenuItem, TextField } from "@mui/material";
-import { TarFormat, TapeRecordMode } from "@/entity";
+import { TarFormat, TapeRecordMode, defaultTarRecordBytes, defaultTarRecordMode, maxTarRecordBytes, tarRecordUnit } from "@/entity";
 
-/** The largest tar record the service accepts. */
-export const maxRecordBytes = 4194304;
 /** The tar record options a device without saved values uses. */
-export const builtInTarFormat: TarFormat = { recordMode: TapeRecordMode.VARIABLE, recordBytes: 524288 };
+export const builtInTarFormat: TarFormat = { recordMode: defaultTarRecordMode, recordBytes: defaultTarRecordBytes };
+const defaultKib = String(defaultTarRecordBytes / 1024);
+const defaultBytes = String(defaultTarRecordBytes);
+const unit = String(tarRecordUnit);
 
 /**
  * Edits tar record options. Device settings preserve absent fields; with `concrete`, the options
@@ -31,8 +32,8 @@ export const TarFormatFields = ({
         slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}
         fullWidth
         label={t`Record mode`}
-        // Unset means Variable, so it shows as Variable rather than as a separate entry.
-        value={value.recordMode ?? TapeRecordMode.VARIABLE}
+        // Unset means the built-in mode, so it shows as that mode rather than as a separate entry.
+        value={value.recordMode ?? defaultTarRecordMode}
         helperText={concrete ? undefined : t`New tar FORMAT uses this unless the FORMAT overrides it.`}
         disabled={disabled}
         onChange={(event) => onChange({ ...value, recordMode: Number(event.target.value) })}
@@ -44,16 +45,16 @@ export const TarFormatFields = ({
         fullWidth
         type="number"
         label={t`Record size (bytes)`}
-        placeholder="524288 (512 KiB)"
+        placeholder={`${defaultTarRecordBytes} (${defaultKib} KiB)`}
         value={value.recordBytes ?? ""}
         disabled={disabled}
-        slotProps={{ htmlInput: { min: 512, max: maxRecordBytes, step: 512 }, inputLabel: { shrink: true } }}
+        slotProps={{ htmlInput: { min: tarRecordUnit, max: maxTarRecordBytes, step: tarRecordUnit }, inputLabel: { shrink: true } }}
         error={!!sizeError}
         helperText={
           sizeError ||
           (concrete
-            ? t`Sizes must be aligned to 512 bytes.`
-            : t`Defaults to 512 KiB (524288 bytes) unless set for the device or FORMAT. Sizes must be aligned to 512 bytes.`)
+            ? t`Sizes must be aligned to ${unit} bytes.`
+            : t`Defaults to ${defaultKib} KiB (${defaultBytes} bytes) unless set for the device or FORMAT. Sizes must be aligned to ${unit} bytes.`)
         }
         onChange={(event) => onChange({ ...value, recordBytes: event.target.value === "" ? undefined : Number(event.target.value) })}
       />
@@ -61,10 +62,12 @@ export const TarFormatFields = ({
   );
 };
 
-const recordSizeError = (size?: number): string =>
-  size !== undefined && (!Number.isInteger(size) || size < 512 || size > maxRecordBytes || size % 512 !== 0)
-    ? t`Record size must be a multiple of 512 bytes between 512 and 4194304 (4 MiB).`
-    : "";
+const recordSizeError = (size?: number): string => {
+  if (size === undefined || (Number.isInteger(size) && size >= tarRecordUnit && size <= maxTarRecordBytes && size % tarRecordUnit === 0)) return "";
+  const maxBytes = String(maxTarRecordBytes);
+  const maxMib = String(maxTarRecordBytes / 1048576);
+  return t`Record size must be a multiple of ${unit} bytes between ${unit} and ${maxBytes} (${maxMib} MiB).`;
+};
 
 export const validateTarFormat = (value: TarFormat): string => recordSizeError(value.recordBytes);
 /** Validates a FORMAT's options, which must carry a record size. */

@@ -110,6 +110,9 @@ func ValidateTarProfile(tar *TarFormat) error {
 	return ValidateTarRecordPolicy(tar.GetRecordMode(), tar.GetRecordBytes())
 }
 
+// TarRecordUnit is what a tar record size is a multiple of, and the smallest record.
+const TarRecordUnit = 512
+
 // MaxTarRecordBytes is the largest tar record a Tape is formatted with.
 const MaxTarRecordBytes = 4 << 20
 
@@ -118,8 +121,8 @@ func ValidateTarRecordPolicy(mode TapeRecordMode, size uint32) error {
 	if mode != TapeRecordMode_TAPE_RECORD_MODE_FIXED && mode != TapeRecordMode_TAPE_RECORD_MODE_VARIABLE {
 		return fmt.Errorf("tar record mode must be FIXED or VARIABLE")
 	}
-	if size == 0 || size%512 != 0 || size > MaxTarRecordBytes {
-		return fmt.Errorf("tar record bytes must be a multiple of 512, from 512 to %d", MaxTarRecordBytes)
+	if size == 0 || size%TarRecordUnit != 0 || size > MaxTarRecordBytes {
+		return fmt.Errorf("tar record bytes must be a multiple of %d, from %d to %d", TarRecordUnit, TarRecordUnit, MaxTarRecordBytes)
 	}
 	return nil
 }
@@ -131,7 +134,7 @@ func ValidateTarFormat(value *TarFormat) error {
 	}
 
 	// An unset field is replaced by a supported unit so only supplied fields can fail.
-	mode, size := TapeRecordMode_TAPE_RECORD_MODE_FIXED, uint32(512)
+	mode, size := TapeRecordMode_TAPE_RECORD_MODE_FIXED, uint32(TarRecordUnit)
 	if value.RecordMode != nil {
 		mode = value.GetRecordMode()
 	}

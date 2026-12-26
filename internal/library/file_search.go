@@ -12,8 +12,7 @@ import (
 
 const (
 	defaultFileSearchLimit = 100
-	maxFileSearchLimit     = 500
-	maxFileSearchRunes     = 4096
+	MaxFileSearchRunes     = 4096
 	maxFilePathDepth       = entity.MaxPathDepth
 )
 
@@ -40,8 +39,8 @@ func (l *Library) ListTags(ctx context.Context, prefix, cursor string, limit int
 	if !validText(prefix) {
 		return nil, fmt.Errorf("%w, Tag prefix is not valid UTF-8 text", ErrInvalidPage)
 	}
-	if utf8.RuneCountInString(prefix) > maxTagRunes {
-		return nil, fmt.Errorf("%w, Tag prefix exceeds %d characters", ErrInvalidPage, maxTagRunes)
+	if utf8.RuneCountInString(prefix) > MaxTagRunes {
+		return nil, fmt.Errorf("%w, Tag prefix exceeds %d characters", ErrInvalidPage, MaxTagRunes)
 	}
 	pageLimit, err := normalizeFileSearchLimit(limit)
 	if err != nil {
@@ -103,8 +102,8 @@ func normalizeFileSearchLimit(limit int64) (int, error) {
 	if limit == 0 {
 		return defaultFileSearchLimit, nil
 	}
-	if limit < 0 || limit > maxFileSearchLimit {
-		return 0, fmt.Errorf("%w, limit must be between 1 and %d, limit=%d", ErrInvalidPage, maxFileSearchLimit, limit)
+	if limit < 0 || limit > entity.MaxFileSearchLimit {
+		return 0, fmt.Errorf("%w, limit must be between 1 and %d, limit=%d", ErrInvalidPage, entity.MaxFileSearchLimit, limit)
 	}
 	return int(limit), nil
 }

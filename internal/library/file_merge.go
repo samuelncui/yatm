@@ -184,8 +184,8 @@ func (l *Library) mergeSourceMetadata(ctx context.Context, tx *gorm.DB, sources 
 		} else if source.Note != "" && source.Note != note {
 			note += "\n\n" + source.Note
 		}
-		if utf8.RuneCountInString(note) > maxNoteRunes {
-			return fmt.Errorf("merged note exceeds %d characters", maxNoteRunes)
+		if utf8.RuneCountInString(note) > MaxNoteRunes {
+			return fmt.Errorf("merged note exceeds %d characters", MaxNoteRunes)
 		}
 		tags = append(tags, tagsByID[source.ID]...)
 	}

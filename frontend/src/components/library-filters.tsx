@@ -5,7 +5,7 @@ import { useId, useState } from "react";
 import { Button, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, IconButton, MenuItem, Stack, TextField } from "@mui/material";
 import { Clear, SearchRounded, Tune } from "@mui/icons-material";
 import { useNavigate } from "react-router";
-import type { Location } from "@/entity";
+import { type Location, maxSearchLength } from "@/entity";
 import { CheckboxField } from "./settings-field";
 import { useLocationChoices } from "./use-location-choices";
 
@@ -91,7 +91,7 @@ export const LibraryFilters = ({
           value={text}
           onChange={(event) => setText(event.target.value)}
           slotProps={{
-            htmlInput: { maxLength: 4096 },
+            htmlInput: { maxLength: maxSearchLength },
             input: {
               startAdornment: (
                 <InputAdornment position="start">

@@ -267,6 +267,17 @@ func DefaultJobExecution() *entity.JobExecutionSettings {
 	}
 }
 
+// The range of each limit of a Job attempt.
+const (
+	MaxJobBufferItems     = 1_000_000
+	MinJobFlushIntervalMs = 100
+	MaxDiskTurnMib        = 1024
+	MinBufferMemoryMib    = 32
+	MaxBufferMemoryMib    = 65536
+	// MinBufferTurns is how many disk turns the buffer memory holds at least.
+	MinBufferTurns = 4
+)
+
 // ValidateJob rejects limits that an attempt cannot run with.
 func ValidateJob(value *entity.JobSettings) error {
 	// Each pipeline limit stays within what the transfer engine can run with.
@@ -274,11 +285,11 @@ func ValidateJob(value *entity.JobSettings) error {
 	if settings.GetReadBatch() < 1 {
 		return fmt.Errorf("Job execution read batch must be at least 1")
 	}
-	if settings.GetReadBufferMax() < 1 || settings.GetReadBufferMax() > 1_000_000 {
-		return fmt.Errorf("Job execution read buffer must be between 1 and 1000000")
+	if settings.GetReadBufferMax() < 1 || settings.GetReadBufferMax() > MaxJobBufferItems {
+		return fmt.Errorf("Job execution read buffer must be between 1 and %d", MaxJobBufferItems)
 	}
-	if settings.GetWriteBufferMax() < 1 || settings.GetWriteBufferMax() > 1_000_000 {
-		return fmt.Errorf("Job execution write buffer must be between 1 and 1000000")
+	if settings.GetWriteBufferMax() < 1 || settings.GetWriteBufferMax() > MaxJobBufferItems {
+		return fmt.Errorf("Job execution write buffer must be between 1 and %d", MaxJobBufferItems)
 	}
 	if settings.GetWriteBatchSize() < 1 {
 		return fmt.Errorf("Job execution write batch must be at least 1")
@@ -286,16 +297,16 @@ func ValidateJob(value *entity.JobSettings) error {
 	if settings.GetWriteBatchSize() > settings.GetWriteBufferMax() {
 		return fmt.Errorf("Job execution write batch must not exceed the write buffer")
 	}
-	if settings.GetFlushIntervalMs() < 100 {
-		return fmt.Errorf("Job execution flush interval must be at least 100 milliseconds")
+	if settings.GetFlushIntervalMs() < MinJobFlushIntervalMs {
+		return fmt.Errorf("Job execution flush interval must be at least %d milliseconds", MinJobFlushIntervalMs)
 	}
-	if settings.GetDiskTurnMib() < 1 || settings.GetDiskTurnMib() > 1024 {
-		return fmt.Errorf("Job execution disk turn must be between 1 and 1024 MiB")
+	if settings.GetDiskTurnMib() < 1 || settings.GetDiskTurnMib() > MaxDiskTurnMib {
+		return fmt.Errorf("Job execution disk turn must be between 1 and %d MiB", MaxDiskTurnMib)
 	}
-	if settings.GetBufferMemoryMib() < 32 || settings.GetBufferMemoryMib() > 65536 {
-		return fmt.Errorf("Job execution buffer memory must be between 32 and 65536 MiB")
+	if settings.GetBufferMemoryMib() < MinBufferMemoryMib || settings.GetBufferMemoryMib() > MaxBufferMemoryMib {
+		return fmt.Errorf("Job execution buffer memory must be between %d and %d MiB", MinBufferMemoryMib, MaxBufferMemoryMib)
 	}
-	if settings.GetBufferMemoryMib() < 4*settings.GetDiskTurnMib() {
+	if settings.GetBufferMemoryMib() < MinBufferTurns*settings.GetDiskTurnMib() {
 		return fmt.Errorf("Job execution buffer memory must hold at least four disk turns")
 	}
 	return nil

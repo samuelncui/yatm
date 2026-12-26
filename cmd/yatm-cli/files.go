@@ -123,8 +123,8 @@ func (c *filesListCommand) searchLimit() (int32, error) {
 	if c.Limit != nil {
 		limit = *c.Limit
 	}
-	if limit < 1 || limit > 500 {
-		return 0, usageError(fmt.Errorf("limit must be between 1 and 500"))
+	if limit < 1 || limit > entity.MaxFileSearchLimit {
+		return 0, usageError(fmt.Errorf("limit must be between 1 and %d", entity.MaxFileSearchLimit))
 	}
 	return limit, nil
 }

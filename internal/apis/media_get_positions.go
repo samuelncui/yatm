@@ -9,8 +9,6 @@ import (
 	"github.com/samuelncui/yatm/internal/library"
 )
 
-const maxMediaPositionPageSize = 1000
-
 func (s *mediaService) ListPositions(ctx context.Context, req *entity.ListMediaPositionsRequest) (*entity.ListMediaPositionsResponse, error) {
 	if req == nil {
 		return nil, fmt.Errorf("%w: Media positions request is missing", executor.ErrInvalidRequest)
@@ -19,7 +17,7 @@ func (s *mediaService) ListPositions(ctx context.Context, req *entity.ListMediaP
 	if limit == 0 {
 		limit = 200
 	}
-	if limit < 0 || limit > maxMediaPositionPageSize {
+	if limit < 0 || limit > entity.MaxMediaPositionPageSize {
 		return nil, fmt.Errorf("%w: Media position page limit is invalid, limit=%d", executor.ErrInvalidRequest, limit)
 	}
 	if len(req.Health) > 0 && req.Directory != "" {

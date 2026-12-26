@@ -72,7 +72,7 @@ func newTestLibraryWithSettings(t *testing.T) (*gorm.DB, *Library, *settingspkg.
 // listTestChildren reads one complete directory level through the Files listing.
 func listTestChildren(t testing.TB, l *Library, parentID int64) []*File {
 	t.Helper()
-	page, err := l.ListFileRows(context.Background(), parentID, entity.FileScope_FILE_SCOPE_ALL, false, "", "", maxFileSearchLimit)
+	page, err := l.ListFileRows(context.Background(), parentID, entity.FileScope_FILE_SCOPE_ALL, false, "", "", entity.MaxFileSearchLimit)
 	require.NoError(t, err)
 	require.Empty(t, page.NextCursor)
 	return page.Files

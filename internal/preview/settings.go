@@ -108,13 +108,19 @@ func generatorConfigsFor(
 	return configs, nil
 }
 
+// The largest concurrency and per-file timeout Preview settings accept.
+const (
+	MaxConcurrency    = 16
+	MaxTimeoutSeconds = 86400
+)
+
 func ValidateSettings(settings *entity.PreviewSettings) error {
 	// Validate scheduling independently of dependency availability and enablement.
-	if settings.GetConcurrency() < 1 || settings.GetConcurrency() > 16 {
-		return fmt.Errorf("Preview concurrency must be between 1 and 16")
+	if settings.GetConcurrency() < 1 || settings.GetConcurrency() > MaxConcurrency {
+		return fmt.Errorf("Preview concurrency must be between 1 and %d", MaxConcurrency)
 	}
-	if settings.GetTimeoutSeconds() < 1 || settings.GetTimeoutSeconds() > 86400 {
-		return fmt.Errorf("Preview timeout must be between 1 and 86400 seconds")
+	if settings.GetTimeoutSeconds() < 1 || settings.GetTimeoutSeconds() > MaxTimeoutSeconds {
+		return fmt.Errorf("Preview timeout must be between 1 and %d seconds", MaxTimeoutSeconds)
 	}
 	if settings.GetMaxInputPixels() < 1 || settings.GetMaxInputPixels() > previewprotocol.MaxInputPixels {
 		return fmt.Errorf("Preview input pixel limit must be between 1 and %d", previewprotocol.MaxInputPixels)

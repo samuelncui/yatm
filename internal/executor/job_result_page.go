@@ -12,7 +12,7 @@ const (
 	// DefaultJobResultPageSize is the page size used when a listing request omits one.
 	DefaultJobResultPageSize = 100
 	// MaxJobResultPageSize bounds every Job manifest result page.
-	MaxJobResultPageSize = 1000
+	MaxJobResultPageSize = entity.MaxJobResultPageSize
 )
 
 // JobResultPage is one validated page request shared by every Job manifest

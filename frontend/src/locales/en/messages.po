@@ -51,6 +51,12 @@ msgstr "{counter} Files"
 msgid "{damaged} recovered with damage"
 msgstr "{damaged} recovered with damage"
 
+msgid "{defaultKib} KiB (default)"
+msgstr "{defaultKib} KiB (default)"
+
+msgid "{defaultPlanningSeconds} seconds (default)"
+msgstr "{defaultPlanningSeconds} seconds (default)"
+
 msgid "{deleteCount, plural, one {Delete # selected file.} other {Delete # selected files.}}"
 msgstr "{deleteCount, plural, one {Delete # selected file.} other {Delete # selected files.}}"
 
@@ -265,12 +271,6 @@ msgstr "# rows"
 msgctxt "file browser"
 msgid "# selected"
 msgstr "# selected"
-
-msgid "300 seconds (default)"
-msgstr "300 seconds (default)"
-
-msgid "512 KiB (default)"
-msgstr "512 KiB (default)"
 
 msgid "A file operation is already in progress for this group."
 msgstr "A file operation is already in progress for this group."
@@ -535,8 +535,8 @@ msgstr "At most 32 bytes, no control characters. The disc in the drive must be b
 msgid "Auto"
 msgstr "Auto"
 
-msgid "Auto (5 seconds)"
-msgstr "Auto (5 seconds)"
+msgid "Auto ({defaultPollSeconds} seconds)"
+msgstr "Auto ({defaultPollSeconds} seconds)"
 
 msgid "Auto plans the selection when positions and costs apply; otherwise it reads in logical order."
 msgstr "Auto plans the selection when positions and costs apply; otherwise it reads in logical order."
@@ -646,8 +646,8 @@ msgstr "Cancel Data Usage"
 msgid "Capacity"
 msgstr "Capacity"
 
-msgid "Capacity polling interval must be 0 (Off) or a whole number between 5 and 4294967295 seconds."
-msgstr "Capacity polling interval must be 0 (Off) or a whole number between 5 and 4294967295 seconds."
+msgid "Capacity polling interval must be 0 (Off) or a whole number between {min} and 4294967295 seconds."
+msgstr "Capacity polling interval must be 0 (Off) or a whole number between {min} and 4294967295 seconds."
 
 msgid "Capacity quality: {quality}"
 msgstr "Capacity quality: {quality}"
@@ -886,8 +886,8 @@ msgstr "Concurrency"
 msgid "Concurrency {concurrency} · timeout {timeoutSeconds} seconds · maximum input {maxInputPixels} pixels"
 msgstr "Concurrency {concurrency} · timeout {timeoutSeconds} seconds · maximum input {maxInputPixels} pixels"
 
-msgid "Concurrency must be between 1 and 16."
-msgstr "Concurrency must be between 1 and 16."
+msgid "Concurrency must be between 1 and {max}."
+msgstr "Concurrency must be between 1 and {max}."
 
 msgid "concurrent random"
 msgstr "concurrent random"
@@ -1312,8 +1312,8 @@ msgstr "Default"
 msgid "Default Tape format"
 msgstr "Default Tape format"
 
-msgid "Defaults to 512 KiB (524288 bytes) unless set for the device or FORMAT. Sizes must be aligned to 512 bytes."
-msgstr "Defaults to 512 KiB (524288 bytes) unless set for the device or FORMAT. Sizes must be aligned to 512 bytes."
+msgid "Defaults to {defaultKib} KiB ({defaultBytes} bytes) unless set for the device or FORMAT. Sizes must be aligned to {unit} bytes."
+msgstr "Defaults to {defaultKib} KiB ({defaultBytes} bytes) unless set for the device or FORMAT. Sizes must be aligned to {unit} bytes."
 
 msgid "Delete"
 msgstr "Delete"
@@ -1476,8 +1476,8 @@ msgstr "Edit tags & note"
 msgid "Elapsed Time"
 msgstr "Elapsed Time"
 
-msgid "Empty for Auto, 0 for Off, otherwise at least 5 seconds."
-msgstr "Empty for Auto, 0 for Off, otherwise at least 5 seconds."
+msgid "Empty for Auto, 0 for Off, otherwise at least {minPollSeconds} seconds."
+msgstr "Empty for Auto, 0 for Off, otherwise at least {minPollSeconds} seconds."
 
 msgid "Enable generation"
 msgstr "Enable generation"
@@ -1782,8 +1782,8 @@ msgstr "Found"
 msgid "Frame size (MiB)"
 msgstr "Frame size (MiB)"
 
-msgid "Frame size must be a whole number of MiB between 1 and 128."
-msgstr "Frame size must be a whole number of MiB between 1 and 128."
+msgid "Frame size must be a whole number of MiB between 1 and {max}."
+msgstr "Frame size must be a whole number of MiB between 1 and {max}."
 
 msgid "From device details"
 msgstr "From device details"
@@ -2312,8 +2312,8 @@ msgstr "Maximum height (px)"
 msgid "Maximum input pixels"
 msgstr "Maximum input pixels"
 
-msgid "Maximum input pixels must be between 1 and 64000000."
-msgstr "Maximum input pixels must be between 1 and 64000000."
+msgid "Maximum input pixels must be between 1 and {max}."
+msgstr "Maximum input pixels must be between 1 and {max}."
 
 msgid "Maximum queued reads."
 msgstr "Maximum queued reads."
@@ -3184,8 +3184,8 @@ msgctxt "Device field"
 msgid "Record size (bytes)"
 msgstr "Record size (bytes)"
 
-msgid "Record size must be a multiple of 512 bytes between 512 and 4194304 (4 MiB)."
-msgstr "Record size must be a multiple of 512 bytes between 512 and 4194304 (4 MiB)."
+msgid "Record size must be a multiple of {unit} bytes between {unit} and {maxBytes} ({maxMib} MiB)."
+msgstr "Record size must be a multiple of {unit} bytes between {unit} and {maxBytes} ({maxMib} MiB)."
 
 msgid "Records {recordSize}."
 msgstr "Records {recordSize}."
@@ -3691,8 +3691,8 @@ msgstr "Size unavailable"
 msgid "size unresolved"
 msgstr "size unresolved"
 
-msgid "Sizes must be aligned to 512 bytes."
-msgstr "Sizes must be aligned to 512 bytes."
+msgid "Sizes must be aligned to {unit} bytes."
+msgstr "Sizes must be aligned to {unit} bytes."
 
 msgid "Skip items with no version matching this policy"
 msgstr "Skip items with no version matching this policy"
@@ -4175,8 +4175,8 @@ msgstr "Timeline tile width (px)"
 msgid "Timeout (seconds)"
 msgstr "Timeout (seconds)"
 
-msgid "Timeout must be between 1 and 86400 seconds."
-msgstr "Timeout must be between 1 and 86400 seconds."
+msgid "Timeout must be between 1 and {max} seconds."
+msgstr "Timeout must be between 1 and {max} seconds."
 
 msgid "To span"
 msgstr "To span"
@@ -4420,8 +4420,8 @@ msgstr "Without this, preparation fails when an item has no matching version. Re
 msgid "Workers"
 msgstr "Workers"
 
-msgid "Workers must be a whole number between 1 and 256."
-msgstr "Workers must be a whole number between 1 and 256."
+msgid "Workers must be a whole number between 1 and {max}."
+msgstr "Workers must be a whole number between 1 and {max}."
 
 msgid "Working…"
 msgstr "Working…"

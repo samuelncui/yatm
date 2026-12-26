@@ -14,7 +14,7 @@ import { tapeEncryption } from "@/components/media-inspector";
 import { closingMediaRegistered } from "@/components/media-series";
 import { SettingsSection } from "@/components/settings-page";
 import { DeviceInspectionResult, TapeDeviceChoice } from "@/components/tape-device-choice";
-import { isWritableTapeFormat, ltfsUnsupported, ltfsUnsupportedReason, tapeFormatOf, tapeProfileOf, tapeTarOf } from "@/components/tape-format";
+import { isWritableTapeFormat, ltfsUnsupported, ltfsUnsupportedReason, tapeFormatOf, tapeProfileOf, tapeTarOf, isTapeBarcode } from "@/components/tape-format";
 import { formatFilesize } from "@/tools";
 import { TarFormatFields } from "@/components/tar-format";
 import type { ArchiveTape } from "@/components/use-archive-tape";
@@ -107,7 +107,7 @@ const TapeBarcodeFields = ({ tape, submitting }: { tape: ArchiveTape; submitting
             onChange={(event) => tape.changeBarcode(event.target.value)}
           />
           <ActionRow>
-            <Button disabled={submitting || tape.checking || tape.devicesLoading || !/^[A-Z0-9]{6}$/.test(tape.barcode)} onClick={tape.check}>
+            <Button disabled={submitting || tape.checking || tape.devicesLoading || !isTapeBarcode(tape.barcode)} onClick={tape.check}>
               {t`Check Tape`}
             </Button>
           </ActionRow>

@@ -2,7 +2,7 @@ import { i18n } from "@lingui/core";
 import { t } from "@lingui/core/macro";
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router";
-import { defaultTapeFormat, isWritableTapeFormat, ltfsUnsupported, ltfsUnsupportedReason } from "@/components/tape-format";
+import { isWritableTapeFormat, ltfsUnsupported, ltfsUnsupportedReason } from "@/components/tape-format";
 import { Alert, Box, Button, Checkbox, LinearProgress, MenuItem, Stack, TextField, Typography } from "@mui/material";
 import { mediaCli } from "@/api";
 import {
@@ -17,6 +17,11 @@ import {
   TarFormat,
   ltoFormats,
   type InspectDeviceResponse,
+  defaultCapacityPollSeconds,
+  defaultReadPlanningSeconds,
+  defaultTapeFormat,
+  defaultTarRecordBytes,
+  minCapacityPollSeconds,
 } from "@/entity";
 import { useSettingsEditor } from "@/components/settings-editor";
 import { SettingsActions, SettingsEditorFeedback, SettingsSection } from "@/components/settings-page";
@@ -81,9 +86,17 @@ export const DeviceSettingsBrowser = () => {
   const noLtfs = ltfsUnsupported(report);
   const recordBytes = String(options.recordBytes);
   const pollSeconds = String(tape.capacityPollIntervalSeconds);
-  const records = options.recordBytes === undefined ? t`512 KiB (default)` : t`${recordBytes} bytes`;
+  const defaultKib = String(defaultTarRecordBytes / 1024);
+  const defaultPollSeconds = String(defaultCapacityPollSeconds);
+  const minPollSeconds = String(minCapacityPollSeconds);
+  const defaultPlanningSeconds = String(defaultReadPlanningSeconds);
+  const records = options.recordBytes === undefined ? t`${defaultKib} KiB (default)` : t`${recordBytes} bytes`;
   const polling =
-    tape.capacityPollIntervalSeconds === undefined ? t`Auto (5 seconds)` : tape.capacityPollIntervalSeconds === 0 ? t`Off` : t`${pollSeconds} seconds`;
+    tape.capacityPollIntervalSeconds === undefined
+      ? t`Auto (${defaultPollSeconds} seconds)`
+      : tape.capacityPollIntervalSeconds === 0
+        ? t`Off`
+        : t`${pollSeconds} seconds`;
   const advancedSummary = t`Tar records ${records} · capacity polling ${polling}`;
   const change = (next: TapeDeviceSettings) => replace(DeviceConfig.create({ device, options: { oneofKind: "tape", tape: next } }));
   const changeDisc = (next: DiscDeviceSettings) => replace(DeviceConfig.create({ device, options: { oneofKind: "disc", disc: next } }));
@@ -280,19 +293,21 @@ export const DeviceSettingsBrowser = () => {
                   fullWidth
                   type="number"
                   label={t`Tar capacity polling interval (seconds)`}
-                  placeholder={t`Auto (5 seconds)`}
+                  placeholder={t`Auto (${defaultPollSeconds} seconds)`}
                   value={tape.capacityPollIntervalSeconds ?? ""}
                   disabled={disabled}
                   slotProps={{ htmlInput: { min: 0, max: 0xffffffff, step: 1 }, inputLabel: { shrink: true } }}
                   error={!!capacityPollError(tape.capacityPollIntervalSeconds)}
-                  helperText={capacityPollError(tape.capacityPollIntervalSeconds) || t`Empty for Auto, 0 for Off, otherwise at least 5 seconds.`}
+                  helperText={
+                    capacityPollError(tape.capacityPollIntervalSeconds) || t`Empty for Auto, 0 for Off, otherwise at least ${minPollSeconds} seconds.`
+                  }
                   onChange={(event) => change({ ...tape, capacityPollIntervalSeconds: event.target.value === "" ? undefined : Number(event.target.value) })}
                 />
                 <TextField
                   fullWidth
                   type="number"
                   label={t`Read planning budget (seconds)`}
-                  placeholder={t`300 seconds (default)`}
+                  placeholder={t`${defaultPlanningSeconds} seconds (default)`}
                   value={tape.readPlanningSeconds ?? ""}
                   disabled={disabled}
                   slotProps={{ htmlInput: { min: 1, max: 0xffffffff, step: 1 }, inputLabel: { shrink: true } }}
@@ -650,10 +665,11 @@ const unsupportedLabel = (value: string) => t`${value} · unsupported`;
 const readOrderError = (order: TapeReadOrder): string =>
   order === TapeReadOrder.UNSPECIFIED || order === TapeReadOrder.LOGICAL || order === TapeReadOrder.AUTO ? "" : t`Choose Logical or Auto read order.`;
 
-const capacityPollError = (seconds?: number): string =>
-  seconds !== undefined && (!Number.isInteger(seconds) || seconds < 0 || seconds > 0xffffffff || (seconds > 0 && seconds < 5))
-    ? t`Capacity polling interval must be 0 (Off) or a whole number between 5 and 4294967295 seconds.`
-    : "";
+const capacityPollError = (seconds?: number): string => {
+  if (seconds === undefined || seconds === 0 || (Number.isInteger(seconds) && seconds >= minCapacityPollSeconds && seconds <= 0xffffffff)) return "";
+  const min = String(minCapacityPollSeconds);
+  return t`Capacity polling interval must be 0 (Off) or a whole number between ${min} and 4294967295 seconds.`;
+};
 
 const readPlanningError = (seconds?: number): string =>
   seconds !== undefined && (!Number.isInteger(seconds) || seconds < 1 || seconds > 0xffffffff)

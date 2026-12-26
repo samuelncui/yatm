@@ -166,11 +166,14 @@ func (x *TapeProfile) FormatName() string {
 	}
 }
 
+// TapeBarcodeLength is the number of letters and digits of a Tape barcode.
+const TapeBarcodeLength = 6
+
 // NormalizeTapeBarcode returns the six-character upper-case form of a user-supplied Tape barcode.
 func NormalizeTapeBarcode(value string) (string, error) {
 	barcode := strings.ToUpper(strings.TrimSpace(value))
-	if len(barcode) != 6 {
-		return "", fmt.Errorf("Tape barcode must contain 6 characters")
+	if len(barcode) != TapeBarcodeLength {
+		return "", fmt.Errorf("Tape barcode must contain %d characters", TapeBarcodeLength)
 	}
 	for _, character := range barcode {
 		if (character < 'A' || character > 'Z') && (character < '0' || character > '9') {

@@ -4,7 +4,19 @@ import { Alert, Autocomplete, Button, Checkbox, Chip, createFilterOptions, FormC
 import { useSettingsEditor } from "@/components/settings-editor";
 import { SettingsField, SettingsNumberField } from "@/components/settings-field";
 import { SettingsActions, SettingsEditorFeedback, SettingsSection } from "@/components/settings-page";
-import { PreviewSettings, type PreviewGeneratorSettings, SettingsGroup } from "@/entity";
+import {
+  PreviewSettings,
+  type PreviewGeneratorSettings,
+  SettingsGroup,
+  maxPreviewConcurrency,
+  maxPreviewDimension,
+  maxPreviewInputPixels,
+  maxPreviewQuality,
+  maxPreviewTimelineFrames,
+  maxPreviewTimelinePixels,
+  maxPreviewTimeoutSeconds,
+  previewTimelineColumns,
+} from "@/entity";
 import { usePreviewGeneration } from "@/components/preview-policy-select";
 
 export const PreviewSettingsBrowser = () => {
@@ -128,7 +140,7 @@ export const PreviewSettingsBrowser = () => {
                     label={t`Concurrency`}
                     helperText={t`Maximum files generating Previews at the same time. Higher values use more memory.`}
                     value={draft.concurrency}
-                    max={16}
+                    max={maxPreviewConcurrency}
                     disabled={loading || saving}
                     onChange={(concurrency) => setDraft({ ...draft, concurrency })}
                   />
@@ -138,7 +150,7 @@ export const PreviewSettingsBrowser = () => {
                     label={t`Timeout (seconds)`}
                     helperText={t`Maximum generation time per file, after it acquires a slot.`}
                     value={draft.timeoutSeconds}
-                    max={86400}
+                    max={maxPreviewTimeoutSeconds}
                     disabled={loading || saving}
                     onChange={(timeoutSeconds) => setDraft({ ...draft, timeoutSeconds })}
                   />
@@ -148,7 +160,7 @@ export const PreviewSettingsBrowser = () => {
                     label={t`Maximum input pixels`}
                     helperText={t`Larger inputs are rejected before decoding; this is not the output size.`}
                     value={Number(draft.maxInputPixels)}
-                    max={64000000}
+                    max={maxPreviewInputPixels}
                     disabled={loading || saving}
                     onChange={(value) => setDraft({ ...draft, maxInputPixels: BigInt(Number.isFinite(value) ? Math.trunc(value) : 0) })}
                   />
@@ -240,7 +252,7 @@ const GeneratorForm = ({
         <Grid container spacing={2}>
           {dimensions.map(({ field, label, value }) => (
             <Grid key={field} size={{ xs: 12, sm: 6, lg: 3 }}>
-              <SettingsNumberField label={label} value={value} max={8192} disabled={disabled} onChange={(next) => change(field, next)} />
+              <SettingsNumberField label={label} value={value} max={maxPreviewDimension} disabled={disabled} onChange={(next) => change(field, next)} />
             </Grid>
           ))}
           <Grid size={{ xs: 12, sm: 6, lg: 3 }}>
@@ -262,7 +274,7 @@ const GeneratorForm = ({
             <SettingsNumberField
               label={t`Quality`}
               value={value.quality}
-              max={100}
+              max={maxPreviewQuality}
               disabled={disabled || value.format === "png"}
               helperText={value.format === "png" ? t`PNG is lossless; quality does not apply.` : undefined}
               onChange={(next) => change("quality", next)}
@@ -290,7 +302,7 @@ const GeneratorForm = ({
                 <SettingsNumberField
                   label={t`Maximum timeline frames`}
                   value={options.video.timelineMaxFrames}
-                  max={1000}
+                  max={maxPreviewTimelineFrames}
                   disabled={disabled}
                   onChange={(next) => change("timelineMaxFrames", next)}
                 />
@@ -377,10 +389,18 @@ const validatePreview = (settings: PreviewSettings): { index: number; message: s
 
 // Runtime limits are validated separately so only their own section reports an error.
 const validateRuntime = (settings: PreviewSettings): string => {
-  if (!Number.isInteger(settings.concurrency) || settings.concurrency < 1 || settings.concurrency > 16) return t`Concurrency must be between 1 and 16.`;
-  if (!Number.isInteger(settings.timeoutSeconds) || settings.timeoutSeconds < 1 || settings.timeoutSeconds > 86400)
-    return t`Timeout must be between 1 and 86400 seconds.`;
-  if (settings.maxInputPixels < 1n || settings.maxInputPixels > 64000000n) return t`Maximum input pixels must be between 1 and 64000000.`;
+  if (!Number.isInteger(settings.concurrency) || settings.concurrency < 1 || settings.concurrency > maxPreviewConcurrency) {
+    const max = String(maxPreviewConcurrency);
+    return t`Concurrency must be between 1 and ${max}.`;
+  }
+  if (!Number.isInteger(settings.timeoutSeconds) || settings.timeoutSeconds < 1 || settings.timeoutSeconds > maxPreviewTimeoutSeconds) {
+    const max = String(maxPreviewTimeoutSeconds);
+    return t`Timeout must be between 1 and ${max} seconds.`;
+  }
+  if (settings.maxInputPixels < 1n || settings.maxInputPixels > BigInt(maxPreviewInputPixels)) {
+    const max = String(maxPreviewInputPixels);
+    return t`Maximum input pixels must be between 1 and ${max}.`;
+  }
   return "";
 };
 
@@ -404,14 +424,21 @@ const validateGenerators = (settings: PreviewSettings): { index: number; message
     for (const [field, value] of Object.entries(values)) {
       if (typeof value === "string" && !value.trim()) return invalid(t`Complete all required fields.`);
       if (typeof value !== "number") continue;
-      const limit = field === "quality" ? 100 : field === "timelineMaxFrames" ? 1000 : field === "timelineIntervalSeconds" ? 2147483647 : 8192;
+      const limit =
+        field === "quality"
+          ? maxPreviewQuality
+          : field === "timelineMaxFrames"
+            ? maxPreviewTimelineFrames
+            : field === "timelineIntervalSeconds"
+              ? 2147483647
+              : maxPreviewDimension;
       if (!Number.isInteger(value) || value < 1 || value > limit) return invalid(t`Enter valid dimensions, quality and sampling values.`);
     }
     if (options.oneofKind === "video") {
       const video = options.video;
-      const columns = Math.min(video.timelineMaxFrames, 10);
+      const columns = Math.min(video.timelineMaxFrames, previewTimelineColumns);
       const rows = Math.ceil(video.timelineMaxFrames / columns);
-      if (columns * rows * video.timelineWidth * video.timelineHeight > 100000000)
+      if (columns * rows * video.timelineWidth * video.timelineHeight > maxPreviewTimelinePixels)
         return invalid(t`Reduce the timeline tile size or maximum frames to stay within 100 million pixels.`);
     }
   }

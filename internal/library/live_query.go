@@ -71,8 +71,8 @@ func parseFilesQuery(query string) (querystring.Condition, error) {
 	if query == "" {
 		return nil, nil
 	}
-	if !validText(query) || utf8.RuneCountInString(query) > maxFileSearchRunes {
-		return nil, fmt.Errorf("query must be valid UTF-8 text and at most %d characters", maxFileSearchRunes)
+	if !validText(query) || utf8.RuneCountInString(query) > MaxFileSearchRunes {
+		return nil, fmt.Errorf("query must be valid UTF-8 text and at most %d characters", MaxFileSearchRunes)
 	}
 	return querystring.Parse(query)
 }

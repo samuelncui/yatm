@@ -3,7 +3,17 @@ import { Grid, Stack } from "@mui/material";
 import { useSettingsEditor } from "@/components/settings-editor";
 import { SettingsNumberField } from "@/components/settings-field";
 import { SettingsActions, SettingsEditorFeedback, SettingsSection } from "@/components/settings-page";
-import { JobExecutionSettings, JobSettings, SettingsGroup } from "@/entity";
+import {
+  JobExecutionSettings,
+  JobSettings,
+  SettingsGroup,
+  maxBufferMemoryMib,
+  maxDiskTurnMib,
+  maxJobBufferItems,
+  minBufferMemoryMib,
+  minBufferTurns,
+  minJobFlushIntervalMs,
+} from "@/entity";
 
 // Mirrors the service's rule that a result batch never exceeds the queue that feeds it.
 const validateExecution = (execution: JobExecutionSettings): string =>
@@ -11,7 +21,7 @@ const validateExecution = (execution: JobExecutionSettings): string =>
 
 // Mirrors the service's rule that the buffer memory holds at least four turns.
 const validateMemory = (execution: JobExecutionSettings): string =>
-  execution.bufferMemoryMib < 4 * execution.diskTurnMib ? t`Buffer memory must hold at least four disk turns.` : "";
+  execution.bufferMemoryMib < minBufferTurns * execution.diskTurnMib ? t`Buffer memory must hold at least four disk turns.` : "";
 
 /** The Executor's pipeline limits: what an attempt batches, buffers and flushes while it runs. */
 export const JobSettingsBrowser = () => {
@@ -70,7 +80,7 @@ export const JobSettingsBrowser = () => {
                   helperText={t`Maximum queued reads.`}
                   disabled={loading || saving}
                   value={execution.readBufferMax}
-                  max={1000000}
+                  max={maxJobBufferItems}
                   onChange={(readBufferMax) => changeExecution({ readBufferMax })}
                 />
               </Grid>
@@ -80,7 +90,7 @@ export const JobSettingsBrowser = () => {
                   helperText={t`Maximum results waiting to be recorded.`}
                   disabled={loading || saving}
                   value={execution.writeBufferMax}
-                  max={1000000}
+                  max={maxJobBufferItems}
                   onChange={(writeBufferMax) => changeExecution({ writeBufferMax })}
                 />
               </Grid>
@@ -100,7 +110,7 @@ export const JobSettingsBrowser = () => {
                   helperText={t`Maximum wait before an update, in milliseconds.`}
                   disabled={loading || saving}
                   value={execution.flushIntervalMs}
-                  min={100}
+                  min={minJobFlushIntervalMs}
                   onChange={(flushIntervalMs) => changeExecution({ flushIntervalMs })}
                 />
               </Grid>
@@ -116,7 +126,7 @@ export const JobSettingsBrowser = () => {
                   helperText={t`What one file reads or writes on a disk before another file's turn.`}
                   disabled={loading || saving}
                   value={execution.diskTurnMib}
-                  max={1024}
+                  max={maxDiskTurnMib}
                   onChange={(diskTurnMib) => changeExecution({ diskTurnMib })}
                 />
               </Grid>
@@ -129,8 +139,8 @@ export const JobSettingsBrowser = () => {
                   error={!!memoryValidation}
                   disabled={loading || saving}
                   value={execution.bufferMemoryMib}
-                  min={32}
-                  max={65536}
+                  min={minBufferMemoryMib}
+                  max={maxBufferMemoryMib}
                   onChange={(bufferMemoryMib) => changeExecution({ bufferMemoryMib })}
                 />
               </Grid>

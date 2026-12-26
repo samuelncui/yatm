@@ -13,11 +13,12 @@ import {
   TarFormat,
   ArchiveMediaTarget,
   type InspectDeviceResponse,
+  defaultTapeFormat,
 } from "@/entity";
 import { useMediaInspect } from "@/components/media-inspect";
 import { getSettingsGroup } from "@/components/settings-editor";
 import { soleAvailableDevice } from "@/components/tape-device-choice";
-import { defaultTapeFormat, tapeFormatOf, tapeProfileFor } from "@/components/tape-format";
+import { isTapeBarcode, tapeFormatOf, tapeProfileFor } from "@/components/tape-format";
 import { builtInTarFormat, validateConcreteTarFormat } from "@/components/tar-format";
 import { useTapeDevices } from "@/components/use-tape-devices";
 import { errorMessage } from "@/tools";
@@ -320,7 +321,7 @@ export const useArchiveTape = ({ opening, onError, formatOnly }: { opening: bool
   const canSubmit =
     !devicesLoading &&
     devices?.some((value) => value.device === form.device && !value.busy) &&
-    /^[A-Z0-9]{6}$/.test(barcode) &&
+    isTapeBarcode(barcode) &&
     (tar ? !formatMode || !optionError : form.format === "ltfs_v1") &&
     form.mode !== ArchiveWriteMode.UNSPECIFIED &&
     !compressionIssue &&

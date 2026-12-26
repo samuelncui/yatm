@@ -1,8 +1,10 @@
 import { t } from "@lingui/core/macro";
 import { MenuItem, TextField } from "@mui/material";
-import { TapeRecordMode, type MediaProfile, type TarFormat } from "@/entity";
+import { TapeRecordMode, type MediaProfile, type TarFormat, maxTarRecordBytes, tarRecordUnit } from "@/entity";
 import { tapeProfileFor } from "./tape-format";
-import { maxRecordBytes, validateConcreteTarFormat } from "./tar-format";
+import { validateConcreteTarFormat } from "./tar-format";
+
+const unit = String(tarRecordUnit);
 
 /**
  * What a Media Scan needs to read a Tape the Library has no record of. It lives in the form only:
@@ -65,9 +67,9 @@ export const ScanTapeReadFields = ({ value, disabled, onChange }: { value: TapeR
             label={t`Record size (bytes)`}
             value={value.options.recordBytes ?? ""}
             disabled={disabled}
-            slotProps={{ htmlInput: { min: 512, max: maxRecordBytes, step: 512 } }}
+            slotProps={{ htmlInput: { min: tarRecordUnit, max: maxTarRecordBytes, step: tarRecordUnit } }}
             error={!!sizeError}
-            helperText={sizeError || t`Sizes must be aligned to 512 bytes.`}
+            helperText={sizeError || t`Sizes must be aligned to ${unit} bytes.`}
             onChange={(event) =>
               onChange({ ...value, options: { ...value.options, recordBytes: event.target.value === "" ? undefined : Number(event.target.value) } })
             }

@@ -2,10 +2,8 @@ import { t } from "@lingui/core/macro";
 import { MenuItem, TextField } from "@mui/material";
 import { CheckboxField } from "@/components/settings-field";
 import { SettingsSection } from "@/components/settings-page";
-import { CompressionLevel, CompressionOptions } from "@/entity";
+import { CompressionLevel, CompressionOptions, maxCompressionFrameMib, maxCompressionWorkers } from "@/entity";
 
-export const maxWorkers = 256;
-export const maxFrameSizeMib = 128;
 export const algorithms = ["zstd", "lz4"];
 export const levels = [CompressionLevel.FASTEST, CompressionLevel.DEFAULT, CompressionLevel.BETTER, CompressionLevel.BEST];
 
@@ -24,8 +22,14 @@ export const levelName = (level: CompressionLevel) => {
 };
 
 const outside = (value: number, max: number) => !Number.isInteger(value) || value < 1 || value > max;
-const workersIssue = () => t`Workers must be a whole number between 1 and 256.`;
-const frameSizeIssue = () => t`Frame size must be a whole number of MiB between 1 and 128.`;
+const workersIssue = () => {
+  const max = String(maxCompressionWorkers);
+  return t`Workers must be a whole number between 1 and ${max}.`;
+};
+const frameSizeIssue = () => {
+  const max = String(maxCompressionFrameMib);
+  return t`Frame size must be a whole number of MiB between 1 and ${max}.`;
+};
 
 /** What the frame size limits and costs, beside its field. */
 export const frameSizeHelp = () =>
@@ -34,8 +38,8 @@ export const frameSizeHelp = () =>
 /** The error of a device's Compression choice, or an empty string when the service would accept it. */
 export const compressionError = (value?: CompressionOptions): string => {
   if (!value) return "";
-  if (value.workers !== undefined && outside(value.workers, maxWorkers)) return workersIssue();
-  if (value.frameSizeMib !== undefined && outside(value.frameSizeMib, maxFrameSizeMib)) return frameSizeIssue();
+  if (value.workers !== undefined && outside(value.workers, maxCompressionWorkers)) return workersIssue();
+  if (value.frameSizeMib !== undefined && outside(value.frameSizeMib, maxCompressionFrameMib)) return frameSizeIssue();
   if (value.algorithm !== undefined && !algorithms.includes(value.algorithm)) return t`Choose Zstandard or LZ4.`;
   if (value.level !== undefined && !levels.includes(value.level)) return t`Choose Fastest, Default, Better or Best.`;
   return "";
@@ -103,7 +107,7 @@ export const CompressionOptionsFields = ({
         label={t`Workers`}
         value={value.workers ?? ""}
         disabled={disabled}
-        slotProps={{ htmlInput: { min: 1, max: maxWorkers, step: 1 }, inputLabel: { shrink: true } }}
+        slotProps={{ htmlInput: { min: 1, max: maxCompressionWorkers, step: 1 }, inputLabel: { shrink: true } }}
         error={!!workersError}
         helperText={workersError}
         onChange={(event) => onChange({ ...value, workers: event.target.value === "" ? undefined : Number(event.target.value) })}
@@ -114,7 +118,7 @@ export const CompressionOptionsFields = ({
         label={t`Frame size (MiB)`}
         value={value.frameSizeMib ?? ""}
         disabled={disabled}
-        slotProps={{ htmlInput: { min: 1, max: maxFrameSizeMib, step: 1 }, inputLabel: { shrink: true } }}
+        slotProps={{ htmlInput: { min: 1, max: maxCompressionFrameMib, step: 1 }, inputLabel: { shrink: true } }}
         error={!!frameSizeError}
         helperText={frameSizeError || frameSizeHelp()}
         onChange={(event) => onChange({ ...value, frameSizeMib: event.target.value === "" ? undefined : Number(event.target.value) })}

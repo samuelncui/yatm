@@ -16,6 +16,7 @@ import (
 	"sync"
 
 	"github.com/klauspost/compress/zstd"
+	"github.com/samuelncui/yatm/entity"
 )
 
 // ChunkBytes is the frame size of a StreamWriter whose options name none.
@@ -26,7 +27,7 @@ const MinFrameBytes = 1 << 20
 
 // MaxFrameBytes is the largest frame size, and the most plaintext a reader accepts in one frame: the
 // largest window `zstd -d` decodes without options.
-const MaxFrameBytes = 128 << 20
+const MaxFrameBytes = entity.MaxCompressionFrameMiB * MinFrameBytes
 
 const (
 	zstdMagic      = 0xFD2FB528

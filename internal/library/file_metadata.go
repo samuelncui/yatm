@@ -14,10 +14,10 @@ import (
 
 const (
 	maxFileEditIDs           = 1000
-	maxAddedTagsPerEdit      = 16
+	MaxAddedTagsPerEdit      = 16
 	fileTagMutationBatchSize = 256
-	maxTagRunes              = 128
-	maxNoteRunes             = 4096
+	MaxTagRunes              = 128
+	MaxNoteRunes             = 4096
 )
 
 type FileMetadataEdit struct {
@@ -63,8 +63,8 @@ func validateFileNote(note string) error {
 	if !validText(note) {
 		return fmt.Errorf("File note is not valid UTF-8 text")
 	}
-	if utf8.RuneCountInString(note) > maxNoteRunes {
-		return fmt.Errorf("File note exceeds %d characters", maxNoteRunes)
+	if utf8.RuneCountInString(note) > MaxNoteRunes {
+		return fmt.Errorf("File note exceeds %d characters", MaxNoteRunes)
 	}
 	return nil
 }
@@ -79,8 +79,8 @@ func (l *Library) EditFileMetadata(ctx context.Context, ids []int64, edit FileMe
 	if err != nil {
 		return err
 	}
-	if len(edit.AddTags) > maxAddedTagsPerEdit {
-		return fmt.Errorf("File edit exceeds %d added Tags", maxAddedTagsPerEdit)
+	if len(edit.AddTags) > MaxAddedTagsPerEdit {
+		return fmt.Errorf("File edit exceeds %d added Tags", MaxAddedTagsPerEdit)
 	}
 	edit.RemoveTags, err = normalizeTags(edit.RemoveTags)
 	if err != nil {
@@ -165,8 +165,8 @@ func normalizeTags(tags []string) ([]string, error) {
 		if tag == "" {
 			return nil, fmt.Errorf("Tag must not be empty")
 		}
-		if utf8.RuneCountInString(tag) > maxTagRunes {
-			return nil, fmt.Errorf("Tag %q exceeds %d characters", tag, maxTagRunes)
+		if utf8.RuneCountInString(tag) > MaxTagRunes {
+			return nil, fmt.Errorf("Tag %q exceeds %d characters", tag, MaxTagRunes)
 		}
 		if _, ok := seen[tag]; ok {
 			continue

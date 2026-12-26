@@ -99,9 +99,9 @@ func TestSearchFilesRejectsUnsupportedQueries(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
-	_, err := lib.ListFileRows(context.Background(), 0, entity.FileScope_FILE_SCOPE_ALL, true, strings.Repeat("a", maxFileSearchRunes+1), "", 100)
+	_, err := lib.ListFileRows(context.Background(), 0, entity.FileScope_FILE_SCOPE_ALL, true, strings.Repeat("a", MaxFileSearchRunes+1), "", 100)
 	require.ErrorContains(t, err, "at most")
-	_, err = lib.ListFileRows(context.Background(), 0, entity.FileScope_FILE_SCOPE_ALL, true, "name:report", "", maxFileSearchLimit+1)
+	_, err = lib.ListFileRows(context.Background(), 0, entity.FileScope_FILE_SCOPE_ALL, true, "name:report", "", entity.MaxFileSearchLimit+1)
 	require.ErrorIs(t, err, ErrInvalidPage)
 	_, err = lib.ListTags(context.Background(), "", "", -1)
 	require.ErrorIs(t, err, ErrInvalidPage)

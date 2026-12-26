@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/media/readplan"
 )
 
 // DeviceGroup is the Device settings group. Saves and read-parameter replacements are serialized
@@ -87,8 +88,8 @@ func ValidateDevice(value *entity.DeviceSettings) error {
 		if tape.GetReadOrder() != entity.TapeReadOrder_TAPE_READ_ORDER_UNSPECIFIED && tape.GetReadOrder() != entity.TapeReadOrder_TAPE_READ_ORDER_LOGICAL && tape.GetReadOrder() != entity.TapeReadOrder_TAPE_READ_ORDER_AUTO {
 			return fmt.Errorf("Device Tape read order must be LOGICAL or AUTO, device=%q", key)
 		}
-		if seconds := tape.GetCapacityPollIntervalSeconds(); seconds > 0 && seconds < 5 {
-			return fmt.Errorf("Device capacity polling interval must be zero or at least 5 seconds, device=%q", key)
+		if seconds := tape.GetCapacityPollIntervalSeconds(); seconds > 0 && seconds < MinCapacityPollSeconds {
+			return fmt.Errorf("Device capacity polling interval must be zero or at least %d seconds, device=%q", MinCapacityPollSeconds, key)
 		}
 		if tape.ReadPlanningSeconds != nil && tape.GetReadPlanningSeconds() == 0 {
 			return fmt.Errorf("Device read planning seconds must be positive, device=%q", key)
@@ -200,10 +201,17 @@ func TapeDefaultReadOrder(value *entity.TapeDeviceSettings) entity.TapeReadOrder
 	return value.GetReadOrder()
 }
 
+const (
+	// MinCapacityPollSeconds is the shortest capacity polling interval; zero turns polling off.
+	MinCapacityPollSeconds = 5
+	// DefaultCapacityPollInterval is the cadence of a device that sets none.
+	DefaultCapacityPollInterval = 5 * time.Second
+)
+
 // TapeCapacityPollInterval resolves the default cadence while preserving an explicit Off.
 func TapeCapacityPollInterval(value *entity.TapeDeviceSettings) time.Duration {
 	if value == nil || value.CapacityPollIntervalSeconds == nil {
-		return 5 * time.Second
+		return DefaultCapacityPollInterval
 	}
 	return time.Duration(value.GetCapacityPollIntervalSeconds()) * time.Second
 }
@@ -211,7 +219,7 @@ func TapeCapacityPollInterval(value *entity.TapeDeviceSettings) time.Duration {
 // TapeReadPlanningBudget resolves the attempt's frozen whole-Tape planning allowance.
 func TapeReadPlanningBudget(value *entity.TapeDeviceSettings) time.Duration {
 	if value == nil || value.ReadPlanningSeconds == nil {
-		return 300 * time.Second
+		return readplan.DefaultBudget
 	}
 	return time.Duration(value.GetReadPlanningSeconds()) * time.Second
 }
