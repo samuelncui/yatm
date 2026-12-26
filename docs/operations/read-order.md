@@ -3,10 +3,8 @@
 Restoring files scattered across a Tape is usually dominated by positioning, not reading. LTO
 records data in wraps that run back and forth along the tape, so files read in recorded
 (**Logical**) order can send the drive along the tape length again and again. **Auto** plans the
-complete selection on the loaded cartridge before reading. It uses the cartridge's position map and
-the device's read parameters (configured for the cartridge's density, or built-in) to choose the order with the lowest predicted positioning, reading and
-completion time. When its inputs do not apply or no order is predicted to save at least one
-positioning base time (`base_seconds`), it keeps Logical. The order
+complete selection on the loaded cartridge before reading, to find an order it predicts to be faster.
+It keeps Logical when it cannot predict one or the predicted saving is too small. The order
 never changes which files are read or how they are verified.
 
 On one HP LTO-5 drive (Z6ED firmware) reading uncompressed tar, Auto took 47–69% less time to
@@ -17,8 +15,7 @@ These results are not a guarantee on other drives, compressed media or LTFS. The
 drive, so qualification on other drives, generations or LTFS depends on reports from users with that
 hardware; report results or problems in [Issue #14](https://github.com/samuelncui/yatm/issues/14).
 Unrecognized inputs keep Logical order rather than failing. Planning stops within
-the **Read planning budget** (default 300 seconds), or earlier once it has taken longer than the
-predicted time it saved, and always keeps a complete order.
+the [Read planning budget](#read-planning-budget) and always keeps a complete order.
 
 ## Use Auto
 
@@ -33,37 +30,19 @@ remains the default because Auto has been measured only on the hardware above.
 ## How Auto Decides
 
 **Read order** applies to each later read attempt on the selected device. **Logical** is the default
-and preserves file order; eligible exact seek can still be used. **Auto** evaluates an alternative
-order when eligible member seek, applicable geometry and a cost model are available. Otherwise it
-keeps logical order and reports the fallback reason in the Job log. Saving Auto is allowed offline and
-does not qualify the hardware. The selected READ timings can support continued reading and
-record reuse in Logical mode; missing seek costs never justify reading through an avoidable gap.
-Complete positioning parameters and a usable map can enable Auto. Parameters come from the device's
-set for the loaded cartridge's density code first, then built-in initial references. Those follow the
-published layout, rate and rewind time of the cartridge's LTO format; the short fixed times of a movement
-come from one measured HP LTO-5 drive and are not a measurement of every device. Incomplete observations retain normal reads.
-For LTFS, Auto maps partitions by the LTFS convention (`I:a,D:b` is physical partition 0 and 1); a
-different mounted partition map keeps the Logical order. LTFS ends every file with a short block, so
-when the drive's complete wraps hold object counts more than 0.5% apart, as wraps of many small files
-do, positions cannot be interpolated and the read keeps Logical.
-LTFS mounting reads the Index near the start of the tape, so Auto prices the first file from the
-start of the Data partition and may read any selected file first.
-Auto also considers the final position. Native tar includes its normal rewind/unload. LTFS assumes
-completion does not rewrite the Index and estimates rewind/unload from the final position plus the
-unmount time. This
-assumption changes neither mount scripts nor write protection; an actual Index rewrite is outside
-the estimate. These scores compare candidate orders rather than predict a complete ETA.
-Auto retains the complete order with the lowest available predicted cost, and adopts it only when it
-saves at least one `base_seconds` (never less than the built-in value) over Logical; a smaller predicted saving is within the estimate's
-error, so Logical is kept and the Job log states the saving. Prediction errors remain
-visible, and offline verification checks sensitivity to positioning, longitudinal movement and read
-speed. These estimates do not guarantee a speedup on unmeasured hardware.
+and preserves file order; eligible exact seek can still be used. **Auto** evaluates another order
+when it can predict what the moves cost, and otherwise keeps Logical and reports the reason in the
+Job log. Saving Auto is allowed offline and does not qualify the hardware. The prediction uses the
+cartridge's position map, read from the drive or else from the cartridge memory, and the device's
+[read parameters](#read-parameters) for the loaded cartridge's density code, else the built-in
+initial references, which are not a measurement of your drive. Cartridge memory support has
+[documented limits](../research/tape-read-ordering.md#direct-physical-coordinates).
 
-Read preparation prefers the drive's wrap report, then the cartridge-memory (CM) tape
-directory. Position maps exist only for the current read and are never saved. If neither is usable,
-ordinary Logical reading remains available. CM is queried once during preparation, not per file or during device-details refresh;
-its source and any fallback reason appear in the Job log. It stores no per-file wrap assignment.
-CM format support and physical validation have the [documented limits](../research/tape-read-ordering.md#direct-physical-coordinates).
+On LTFS, Auto also keeps Logical when the mounted partition map is not the conventional one or when
+complete wraps hold very different object counts, as wraps of many small files do. The scores
+compare candidate orders and are not a complete ETA.
+[Tape read planning](../architecture/read-planning.md) owns what is priced, when another order is
+adopted and when a read keeps Logical.
 
 Migrated LTFS tapes do not need a historical XML file. A copy whose record has no extents is read
 in the order of the start LTFS reports for it on the mounted filesystem, not planned by cost
@@ -121,21 +100,10 @@ complete span** (`seek_seconds_per_wrap`), **Added time when arriving against th
 (`bytes_per_second`), **Filemark overhead** (`filemark_overhead_seconds`), the Completion
 **Fixed time**, **Full-span time** and **LTFS unmount time** (`fixed_seconds`,
 `full_span_seconds`, `ltfs_unmount_seconds`) and **Nominal wraps** (`nominal_wraps`).
-Positioning uses `base_seconds` (the fixed time of every LOCATE the drive does not stream through),
-`approach_reversal_seconds` (the tape arrives moving against the target wrap's read direction, or
-turns at a wrap end while reading) and
-a seek-speed slope; every value is nonnegative. For uncompressed linear interpolation,
-`seek_seconds_per_wrap` means seconds to move one complete longitudinal tape span at seek speed,
-not seconds to read all data in a wrap. `streaming_bytes` is how far logically ahead the drive
-reaches by continuing to read instead of positioning: a target at most that many bytes ahead costs
-the skipped records at `bytes_per_second` plus one `approach_reversal_seconds` for each wrap turn
-crossed; omitted or zero never applies. Reading a file through a wrap turn also pays one
-`approach_reversal_seconds` per turn. A longer forward move within one half of the same wrap is a
-read-speed locate:
-`base_seconds` plus the skipped records at `bytes_per_second`. Every other move, including a
-backward move, a forward move across the middle of the tape and every wrap change, costs
-`base_seconds` plus the distance at seek speed, plus one `approach_reversal_seconds` when it arrives
-against the target wrap's read direction.
+Every value is nonnegative. `seek_seconds_per_wrap` is the time to move one complete longitudinal
+tape span at seek speed, not the time to read all data in a wrap. The
+[cost model](../architecture/read-planning.md#cost-model) owns how these values price a move and a
+read.
 Deriving geometry from a live wrap report requires
 an explicit nominal wrap count and assumes four equal bands with alternating wrap directions; without
 it the read keeps Logical order. Validate the applicable layout

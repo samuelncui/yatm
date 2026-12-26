@@ -1,6 +1,6 @@
 # Tape Read Planning
 
-How Tape reads choose an order: Logical and Auto read order, the planner, the cost model, the use of a position map and the tar and LTFS planning. [Tape formats](tape-formats.md) own cartridge formats and locators, [Settings](settings.md#read-parameters) which saved read parameters apply to a device, and [Tape](tape.md#position-maps) how a drive's position maps are derived.
+How Tape reads choose an order: Logical and Auto read order, the planner, the [cost model](#cost-model), the use of a position map and the tar and LTFS planning. [Tape formats](tape-formats.md) own cartridge formats and locators, [Settings](settings.md#read-parameters) which saved read parameters apply to a device, and [Tape](tape.md#position-maps) how a drive's position maps are derived.
 
 ## Software Read Ordering
 
@@ -50,7 +50,7 @@ synchronous unload, priced as fixed work plus the physical longitudinal fraction
 rewind time. Missing completion parameters keep LOGICAL. LTFS delegates completion to the configured
 unmount adapter and prices the same rewind/unload from the final forecast position plus
 `ltfs_unmount_seconds` (absent is zero) for the adapter and Session finalization, assuming
-completion does not rewrite the Index; an adapter-caused Index rewrite lies outside this estimate. Scores are
+completion does not rewrite the Index; an adapter-caused Index rewrite lies outside this estimate. The assumption changes neither mount scripts nor write protection. Scores are
 route-comparison estimates, not elapsed-time guarantees. A provider with an unknown initial position
 fixes the first LOGICAL file and compares only the remainder; otherwise an unknown origin keeps LOGICAL.
 
@@ -67,6 +67,8 @@ lower route was adopted) and its reason in the Device read-optimization status; 
 The order is chosen from the difference between two routes over the same files, so a cost every
 order pays alike, such as the drive regaining speed after each positioning, cancels and is not
 modelled; it makes both absolute estimates slightly low without changing the choice.
+
+## Cost Model
 
 The cost model applies only to uncompressed content (every tar Media, and LTFS volumes whose label
 records compression off) and has no compression term; its read rate is the density's native rate (or the configured one), because gap reads are discarded on the host and member reads cost the same in every order.
