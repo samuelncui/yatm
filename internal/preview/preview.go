@@ -21,15 +21,9 @@ import (
 )
 
 const (
-	manifestName             = "manifest.pb"
-	maxManifestSize          = 1 << 20
-	maxAssetCount            = 256
-	maxPreviewAssetSize      = 128 << 20
-	maxPreviewAssetsSize     = 256 << 20
-	maxPreviewDimension      = 8192
-	maxPreviewTimelineFrames = 1000
-	maxPreviewTimelinePixels = 100_000_000
-	maxInputPixels           = 64_000_000
+	manifestName    = "manifest.pb"
+	maxManifestSize = 1 << 20
+	maxAssetCount   = 256
 )
 
 var ErrUnsupported = errors.New("Preview source type is unsupported")
@@ -142,7 +136,7 @@ func (m *Manager) Generate(
 	}
 	generators := m.generators
 	if settings != nil {
-		configs, err := generatorConfigsFor(settings.GetGenerators(), "", maxInputPixels)
+		configs, err := generatorConfigsFor(settings.GetGenerators(), "", previewprotocol.MaxInputPixels)
 		if err != nil {
 			return nil, err
 		}
@@ -367,20 +361,20 @@ func buildManifest(
 		if !info.Mode().IsRegular() {
 			return nil, fmt.Errorf("generated Preview asset is not a regular file, name=%q", asset.Name)
 		}
-		if asset.Width > maxPreviewTimelinePixels || asset.Height > maxPreviewTimelinePixels ||
-			uint64(asset.Width)*uint64(asset.Height) > maxPreviewTimelinePixels {
+		if asset.Width > previewprotocol.MaxTimelinePixels || asset.Height > previewprotocol.MaxTimelinePixels ||
+			uint64(asset.Width)*uint64(asset.Height) > previewprotocol.MaxTimelinePixels {
 			return nil, fmt.Errorf("generated Preview dimensions exceed limit, name=%q", asset.Name)
 		}
-		if info.Size() > maxPreviewAssetSize {
+		if info.Size() > previewprotocol.MaxAssetBytes {
 			return nil, fmt.Errorf(
 				"generated Preview asset exceeds size limit, name=%q size=%d limit=%d",
 				asset.Name,
 				info.Size(),
-				maxPreviewAssetSize,
+				previewprotocol.MaxAssetBytes,
 			)
 		}
-		if info.Size() > maxPreviewAssetsSize-assetsSize {
-			return nil, fmt.Errorf("generated Preview assets exceed total size limit, limit=%d", maxPreviewAssetsSize)
+		if info.Size() > previewprotocol.MaxAssetsBytes-assetsSize {
+			return nil, fmt.Errorf("generated Preview assets exceed total size limit, limit=%d", previewprotocol.MaxAssetsBytes)
 		}
 		assetsSize += info.Size()
 

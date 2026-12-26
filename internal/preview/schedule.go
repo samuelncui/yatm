@@ -22,7 +22,7 @@ func (m *Manager) currentSettings(ctx context.Context) (*entity.PreviewSettings,
 	if m.settings != nil {
 		return m.settings(ctx)
 	}
-	return &entity.PreviewSettings{Enabled: true, Concurrency: 2, TimeoutSeconds: 600, MaxInputPixels: maxInputPixels}, nil
+	return &entity.PreviewSettings{Enabled: true, Concurrency: 2, TimeoutSeconds: 600, MaxInputPixels: previewprotocol.MaxInputPixels}, nil
 }
 
 func (m *Manager) beginGeneration(ctx context.Context, key, sourcePath, identity string) (*generation, bool, error) {

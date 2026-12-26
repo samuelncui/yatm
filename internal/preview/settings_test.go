@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/previewprotocol"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
@@ -40,7 +41,7 @@ func TestValidateSettingsRejectsMissingAndUnboundedRoutes(t *testing.T) {
 	// Generator dimensions remain bounded independently from extension enablement.
 	settings, err = SettingsFromConfig(Config{})
 	require.NoError(t, err)
-	settings.Generators[0].GetImage().MaxWidth = maxPreviewDimension + 1
+	settings.Generators[0].GetImage().MaxWidth = previewprotocol.MaxDimension + 1
 	require.ErrorContains(t, ValidateSettings(settings), "dimensions exceed limit")
 }
 

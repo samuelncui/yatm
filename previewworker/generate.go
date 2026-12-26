@@ -66,8 +66,7 @@ func generateVideo(ctx context.Context, m *media, request previewprotocol.Reques
 	// Allocate only the bounded small sprite; decoded full-size frames are reused.
 	interval := math.Max(float64(request.TimelineIntervalSeconds), m.duration/float64(request.TimelineMaxFrames))
 	count := max(1, min(request.TimelineMaxFrames, int(math.Ceil(m.duration/interval))))
-	columns := min(count, 10)
-	rows := (count + columns - 1) / columns
+	columns, rows := previewprotocol.TimelineGrid(count)
 	sprite := image.NewNRGBA(image.Rect(0, 0, columns*request.TimelineWidth, rows*request.TimelineHeight))
 	times := make([]float64, 0, count)
 	var assets []previewprotocol.Asset
@@ -112,8 +111,7 @@ func generateVideo(ctx context.Context, m *media, request previewprotocol.Reques
 	}
 
 	// Compact duplicate keyframes and map playback intervals to the actual retained samples.
-	usedColumns := min(len(times), 10)
-	usedRows := (len(times) + usedColumns - 1) / usedColumns
+	usedColumns, usedRows := previewprotocol.TimelineGrid(len(times))
 	if usedColumns != columns || usedRows != rows {
 		compact := image.NewNRGBA(image.Rect(0, 0, usedColumns*request.TimelineWidth, usedRows*request.TimelineHeight))
 		for index := range times {
@@ -149,7 +147,7 @@ func generateVideo(ctx context.Context, m *media, request previewprotocol.Reques
 			return nil, err
 		}
 		size += info.Size()
-		if size > maxAssetsBytes {
+		if size > previewprotocol.MaxAssetsBytes {
 			return nil, fmt.Errorf("assets exceed total byte limit")
 		}
 	}

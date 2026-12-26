@@ -26,7 +26,7 @@ func init() {
 
 func newImageGenerator(values map[string]any) (Generator, error) {
 	// Decode the configured command and derivative settings over safe defaults.
-	options := imageOptions{MaxInputPixels: maxInputPixels, MaxWidth: 512, MaxHeight: 512, Format: "webp", Quality: 80}
+	options := imageOptions{MaxInputPixels: previewprotocol.MaxInputPixels, MaxWidth: 512, MaxHeight: 512, Format: "webp", Quality: 80}
 	if err := decodeOptions(values, &options); err != nil {
 		return nil, err
 	}
@@ -35,15 +35,15 @@ func newImageGenerator(values map[string]any) (Generator, error) {
 	if options.MaxWidth <= 0 || options.MaxHeight <= 0 {
 		return nil, fmt.Errorf("invalid image Preview dimensions, width=%d height=%d", options.MaxWidth, options.MaxHeight)
 	}
-	if options.MaxWidth > maxPreviewDimension || options.MaxHeight > maxPreviewDimension {
+	if options.MaxWidth > previewprotocol.MaxDimension || options.MaxHeight > previewprotocol.MaxDimension {
 		return nil, fmt.Errorf(
 			"image Preview dimensions exceed limit, width=%d height=%d limit=%d",
 			options.MaxWidth,
 			options.MaxHeight,
-			maxPreviewDimension,
+			previewprotocol.MaxDimension,
 		)
 	}
-	if options.Quality < 1 || options.Quality > 100 {
+	if options.Quality < 1 || options.Quality > previewprotocol.MaxQuality {
 		return nil, fmt.Errorf("invalid image Preview quality, quality=%d", options.Quality)
 	}
 

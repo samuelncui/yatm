@@ -225,11 +225,11 @@ func validateNativeImage(
 	case "timeline":
 		if request.TimelineWidth < 1 || request.TimelineHeight < 1 || request.TimelineMaxFrames < 1 ||
 			width%request.TimelineWidth != 0 || height%request.TimelineHeight != 0 ||
-			(width/request.TimelineWidth)*(height/request.TimelineHeight) > request.TimelineMaxFrames+9 {
+			(width/request.TimelineWidth)*(height/request.TimelineHeight) > request.TimelineMaxFrames+previewprotocol.TimelineColumns-1 {
 			return fmt.Errorf("Preview helper returned invalid timeline geometry")
 		}
-		maxWidth = min(request.TimelineMaxFrames, 10) * request.TimelineWidth
-		maxHeight = ((request.TimelineMaxFrames + 9) / 10) * request.TimelineHeight
+		columns, rows := previewprotocol.TimelineGrid(request.TimelineMaxFrames)
+		maxWidth, maxHeight = columns*request.TimelineWidth, rows*request.TimelineHeight
 	}
 	if width > maxWidth || height > maxHeight {
 		return fmt.Errorf("Preview helper exceeded requested image dimensions")

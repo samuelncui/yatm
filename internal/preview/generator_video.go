@@ -31,7 +31,7 @@ func init() {
 func newVideoGenerator(values map[string]any) (Generator, error) {
 	// Decode the configured commands and derivative settings over safe defaults.
 	options := videoOptions{
-		MaxInputPixels: maxInputPixels, PosterWidth: 512, PosterHeight: 512,
+		MaxInputPixels: previewprotocol.MaxInputPixels, PosterWidth: 512, PosterHeight: 512,
 		TimelineWidth: 320, TimelineHeight: 180, TimelineIntervalSecond: 10,
 		TimelineMaxFrames: 30, Format: "webp", Quality: 75,
 	}
@@ -43,34 +43,30 @@ func newVideoGenerator(values map[string]any) (Generator, error) {
 	if options.PosterWidth <= 0 || options.PosterHeight <= 0 || options.TimelineWidth <= 0 || options.TimelineHeight <= 0 {
 		return nil, fmt.Errorf("invalid video Preview dimensions")
 	}
-	if options.PosterWidth > maxPreviewDimension || options.PosterHeight > maxPreviewDimension ||
-		options.TimelineWidth > maxPreviewDimension || options.TimelineHeight > maxPreviewDimension {
-		return nil, fmt.Errorf("video Preview dimensions exceed limit, limit=%d", maxPreviewDimension)
+	if options.PosterWidth > previewprotocol.MaxDimension || options.PosterHeight > previewprotocol.MaxDimension ||
+		options.TimelineWidth > previewprotocol.MaxDimension || options.TimelineHeight > previewprotocol.MaxDimension {
+		return nil, fmt.Errorf("video Preview dimensions exceed limit, limit=%d", previewprotocol.MaxDimension)
 	}
 	if options.TimelineIntervalSecond <= 0 || options.TimelineMaxFrames <= 0 {
 		return nil, fmt.Errorf("invalid video Preview timeline sampling")
 	}
-	if options.TimelineMaxFrames > maxPreviewTimelineFrames {
+	if options.TimelineMaxFrames > previewprotocol.MaxTimelineFrames {
 		return nil, fmt.Errorf(
 			"video Preview frame count exceeds limit, frames=%d limit=%d",
 			options.TimelineMaxFrames,
-			maxPreviewTimelineFrames,
+			previewprotocol.MaxTimelineFrames,
 		)
 	}
-	columns := options.TimelineMaxFrames
-	if columns > 10 {
-		columns = 10
-	}
-	rows := (options.TimelineMaxFrames + columns - 1) / columns
+	columns, rows := previewprotocol.TimelineGrid(options.TimelineMaxFrames)
 	pixels := int64(columns) * int64(rows) * int64(options.TimelineWidth) * int64(options.TimelineHeight)
-	if pixels > maxPreviewTimelinePixels {
+	if pixels > previewprotocol.MaxTimelinePixels {
 		return nil, fmt.Errorf(
 			"video Preview timeline exceeds pixel limit, pixels=%d limit=%d",
 			pixels,
-			maxPreviewTimelinePixels,
+			previewprotocol.MaxTimelinePixels,
 		)
 	}
-	if options.Quality < 1 || options.Quality > 100 {
+	if options.Quality < 1 || options.Quality > previewprotocol.MaxQuality {
 		return nil, fmt.Errorf("invalid video Preview quality, quality=%d", options.Quality)
 	}
 

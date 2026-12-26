@@ -19,14 +19,6 @@ import (
 	"github.com/samuelncui/yatm/internal/previewprotocol"
 )
 
-const (
-	maxDimension    = 8192
-	maxFrames       = 1000
-	maxSpritePixels = 100_000_000
-	maxAssetBytes   = 128 << 20
-	maxAssetsBytes  = 256 << 20
-)
-
 var version = "dev"
 
 func main() {
@@ -113,27 +105,26 @@ func validate(request previewprotocol.Request) error {
 	if !slices.Contains(capabilities().OutputFormats, request.Format) {
 		return fmt.Errorf("unsupported output format %q", request.Format)
 	}
-	if request.Quality < 1 || request.Quality > 100 {
-		return fmt.Errorf("quality must be between 1 and 100")
+	if request.Quality < 1 || request.Quality > previewprotocol.MaxQuality {
+		return fmt.Errorf("quality must be between 1 and %d", previewprotocol.MaxQuality)
 	}
-	if request.MaxInputPixels <= 0 || request.MaxInputPixels > 64_000_000 {
-		return fmt.Errorf("input pixel limit must be between 1 and 64000000")
+	if request.MaxInputPixels <= 0 || request.MaxInputPixels > previewprotocol.MaxInputPixels {
+		return fmt.Errorf("input pixel limit must be between 1 and %d", previewprotocol.MaxInputPixels)
 	}
 	dimensions := []int{request.MaxWidth, request.MaxHeight}
 	if request.Kind == "video" {
 		dimensions = []int{request.PosterWidth, request.PosterHeight, request.TimelineWidth, request.TimelineHeight}
-		if request.TimelineIntervalSeconds <= 0 || request.TimelineMaxFrames <= 0 || request.TimelineMaxFrames > maxFrames {
+		if request.TimelineIntervalSeconds <= 0 || request.TimelineMaxFrames <= 0 || request.TimelineMaxFrames > previewprotocol.MaxTimelineFrames {
 			return fmt.Errorf("invalid timeline sampling")
 		}
-		columns := min(request.TimelineMaxFrames, 10)
-		rows := (request.TimelineMaxFrames + columns - 1) / columns
-		if int64(columns)*int64(rows)*int64(request.TimelineWidth)*int64(request.TimelineHeight) > maxSpritePixels {
+		columns, rows := previewprotocol.TimelineGrid(request.TimelineMaxFrames)
+		if int64(columns)*int64(rows)*int64(request.TimelineWidth)*int64(request.TimelineHeight) > previewprotocol.MaxTimelinePixels {
 			return fmt.Errorf("timeline exceeds pixel limit")
 		}
 	}
 	for _, dimension := range dimensions {
-		if dimension <= 0 || dimension > maxDimension {
-			return fmt.Errorf("dimension must be between 1 and %d", maxDimension)
+		if dimension <= 0 || dimension > previewprotocol.MaxDimension {
+			return fmt.Errorf("dimension must be between 1 and %d", previewprotocol.MaxDimension)
 		}
 	}
 

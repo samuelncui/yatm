@@ -116,7 +116,7 @@ func saveImage(directory, role, format string, quality int, img *image.NRGBA) (p
 	if err != nil {
 		return previewprotocol.Asset{}, fmt.Errorf("create %s failed: %w", role, err)
 	}
-	writer := &boundedWriter{writer: file, remaining: maxAssetBytes}
+	writer := &boundedWriter{writer: file, remaining: previewprotocol.MaxAssetBytes}
 	mediaType := "image/" + format
 	switch format {
 	case "png":

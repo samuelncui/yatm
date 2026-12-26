@@ -3,6 +3,26 @@ package previewprotocol
 
 const Version = 1
 
+// The limits of one request and its result, which the caller and the worker both enforce.
+const (
+	MaxQuality        = 100
+	MaxInputPixels    = 64_000_000
+	MaxDimension      = 8192
+	MaxTimelineFrames = 1000
+	MaxTimelinePixels = 100_000_000
+	MaxAssetBytes     = 128 << 20
+	MaxAssetsBytes    = 256 << 20
+
+	// TimelineColumns is the most tiles in one row of a timeline sprite.
+	TimelineColumns = 10
+)
+
+// TimelineGrid returns the columns and rows of a timeline sprite holding at least one frame.
+func TimelineGrid(frames int) (columns, rows int) {
+	columns = min(frames, TimelineColumns)
+	return columns, (frames + columns - 1) / columns
+}
+
 // Request describes one source and an otherwise empty, caller-owned output directory.
 type Request struct {
 	Protocol                int    `json:"protocol"`

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/previewprotocol"
 	settingspkg "github.com/samuelncui/yatm/internal/settings"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -18,7 +19,7 @@ func SettingsFromConfig(config Config) (*entity.PreviewSettings, error) {
 	if len(configs) == 0 {
 		configs = defaultGeneratorConfigs()
 	}
-	settings := &entity.PreviewSettings{Concurrency: 2, TimeoutSeconds: 600, MaxInputPixels: maxInputPixels}
+	settings := &entity.PreviewSettings{Concurrency: 2, TimeoutSeconds: 600, MaxInputPixels: previewprotocol.MaxInputPixels}
 	for _, config := range configs {
 		item := &entity.PreviewGeneratorSettings{Enabled: true}
 		for _, name := range config.Extensions {
@@ -115,8 +116,8 @@ func ValidateSettings(settings *entity.PreviewSettings) error {
 	if settings.GetTimeoutSeconds() < 1 || settings.GetTimeoutSeconds() > 86400 {
 		return fmt.Errorf("Preview timeout must be between 1 and 86400 seconds")
 	}
-	if settings.GetMaxInputPixels() < 1 || settings.GetMaxInputPixels() > maxInputPixels {
-		return fmt.Errorf("Preview input pixel limit must be between 1 and %d", maxInputPixels)
+	if settings.GetMaxInputPixels() < 1 || settings.GetMaxInputPixels() > previewprotocol.MaxInputPixels {
+		return fmt.Errorf("Preview input pixel limit must be between 1 and %d", previewprotocol.MaxInputPixels)
 	}
 
 	// Validate all saved routes, including disabled options retained for later use.

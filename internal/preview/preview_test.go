@@ -195,7 +195,7 @@ func TestBuildManifestRejectsOversizedAsset(t *testing.T) {
 	assetPath := filepath.Join(outputDir, "oversized.webp")
 	file, err := os.Create(assetPath)
 	require.NoError(t, err)
-	require.NoError(t, file.Truncate(maxPreviewAssetSize+1))
+	require.NoError(t, file.Truncate(previewprotocol.MaxAssetBytes+1))
 	require.NoError(t, file.Close())
 	signature, err := entity.NewFileSignature(make([]byte, sha256.Size), 0)
 	require.NoError(t, err)
@@ -212,14 +212,14 @@ func TestBuildManifestRejectsOversizedAsset(t *testing.T) {
 
 func TestBuiltinGeneratorsRejectUnboundedSettings(t *testing.T) {
 	// Enforce hard limits independently of trusted configuration defaults.
-	_, err := newImageGenerator(map[string]any{"max_width": maxPreviewDimension + 1})
+	_, err := newImageGenerator(map[string]any{"max_width": previewprotocol.MaxDimension + 1})
 	require.ErrorContains(t, err, "dimensions exceed limit")
-	_, err = newVideoGenerator(map[string]any{"timeline_max_frames": maxPreviewTimelineFrames + 1})
+	_, err = newVideoGenerator(map[string]any{"timeline_max_frames": previewprotocol.MaxTimelineFrames + 1})
 	require.ErrorContains(t, err, "frame count exceeds limit")
 	_, err = newVideoGenerator(map[string]any{
-		"timeline_width":      maxPreviewDimension,
-		"timeline_height":     maxPreviewDimension,
-		"timeline_max_frames": maxPreviewTimelineFrames,
+		"timeline_width":      previewprotocol.MaxDimension,
+		"timeline_height":     previewprotocol.MaxDimension,
+		"timeline_max_frames": previewprotocol.MaxTimelineFrames,
 	})
 	require.ErrorContains(t, err, "timeline exceeds pixel limit")
 }
