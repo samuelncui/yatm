@@ -1,5 +1,5 @@
 import { plural, t } from "@lingui/core/macro";
-import { Fragment, useCallback, useContext, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
@@ -27,6 +27,17 @@ import { errorMessage, runUIAction } from "@/tools";
 import { RefreshContext } from "./job-list-state";
 
 const mediaPageSize = 100;
+
+// The folder the Job writes to, as it was when the Job was created; a request that is not kept leaves it unknown.
+const readRestoreDestination = async (jobID: bigint, signal: AbortSignal): Promise<string> => {
+  try {
+    const { request } = await restoreJobCli.getCreation({ id: jobID, latest: false }, { abort: signal }).response;
+    const destination = request?.spec?.destination;
+    return destination?.rootPath ? [destination.rootPath, destination.path].filter(Boolean).join("/") : "";
+  } catch {
+    return "";
+  }
+};
 
 // The Media a Job reads, with the Library's record of each.
 const readRestoreMedia = async (jobID: bigint, signal: AbortSignal) => {
@@ -63,6 +74,15 @@ const readRestoreMedia = async (jobID: bigint, signal: AbortSignal) => {
 export const RestoreCard = ({ job }: { job: Job }) => {
   const [visible, setVisible] = useState(false);
   const listed = useRef<Awaited<ReturnType<typeof readRestoreMedia>> & { signal: AbortSignal; key: string }>(undefined);
+  const [destination, setDestination] = useState("");
+  useEffect(() => {
+    if (!visible) return;
+    const controller = new AbortController();
+    void readRestoreDestination(job.id, controller.signal).then((value) => {
+      if (!controller.signal.aborted) setDestination(value);
+    });
+    return () => controller.abort();
+  }, [visible, job.id]);
   const loadProgress = useCallback(
     async (signal: AbortSignal) => {
       const reply = await restoreJobCli.getProgress({ id: job.id }, { abort: signal }).response;
@@ -100,6 +120,7 @@ export const RestoreCard = ({ job }: { job: Job }) => {
       onVisibilityChange={setVisible}
       extras={
         <Fragment>
+          {destination && <span style={{ overflowWrap: "anywhere" }}>{t`Restore to ${destination}`}</span>}
           {summary && restoreSummary(summary)}
           {error && <Feedback severity="warning">{error}</Feedback>}
           {media.length > 0 && restoreMediaChips(media, storage)}

@@ -54,6 +54,7 @@ export const CalibrationCard = ({ job }: { job: Job }) => {
   const view = stageView(job, progress);
   const rows = [
     ...counterRows(view, progress).filter((row) => sharedRows.has(row.name)),
+    { name: t`Write test data`, value: data ? (data.spec?.writeTestData ? t`On` : t`Off`) : "--" },
     { name: t`Measured Moves`, value: data ? `${data.moves.length} / ${data.totalMoves}` : "--" },
   ];
   const device = data?.spec?.device || job.targetName || "";
@@ -111,7 +112,7 @@ const megabytesPerSecond = (value?: number) => {
   const amount = (value / 1e6).toFixed(1);
   return t`${amount} MB/s`;
 };
-const decimalBytes = (value?: bigint) => {
+export const decimalBytes = (value?: bigint) => {
   if (value === undefined) return t`Unknown`;
   const bytes = Number(value);
   const gigabytes = (bytes / 1e9).toFixed(2);

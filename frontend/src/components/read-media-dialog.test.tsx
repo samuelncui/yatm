@@ -348,6 +348,14 @@ describe("Job-bound Media selection", () => {
     expect(screen.getByRole("button", { name: "Start restore" })).toBeEnabled();
   });
 
+  it("names every Tape that a Restore still needs", async () => {
+    mediaList.mockReturnValue(call({ media: [tape, Media.create({ ...tape, id: 5n, name: "Yearly Tape", identity: "TAPE05" })] }));
+    render(<ReadMediaDialog mediaIDs={[4n, 5n]} onRead={vi.fn()} />);
+    await userEvent.click(screen.getByRole("button", { name: "Choose archive storage to read" }));
+    expect(await screen.findByText("Tape: Quarterly Tape", { selector: "strong" })).toBeInTheDocument();
+    expect(screen.getByText("Tape: Yearly Tape", { selector: "strong" })).toBeInTheDocument();
+  });
+
   it("retains both storage types for a Restore with candidates on both", async () => {
     mediaList.mockReturnValue(call({ media: [tape, volume] }));
     render(<ReadMediaDialog mediaIDs={[4n, 1n]} onRead={vi.fn()} />);

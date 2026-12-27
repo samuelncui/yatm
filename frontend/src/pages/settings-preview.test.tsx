@@ -391,6 +391,17 @@ describe("Preview settings", () => {
   });
 });
 
+it("says which type is off in the list of types and which extensions the folded output holds", async () => {
+  const settings = PreviewSettings.clone(initial);
+  settings.generators[1].enabled = false;
+  get.mockReturnValue({ response: Promise.resolve({ value: value(settings) }) });
+  renderPage(<PreviewSettingsBrowser />);
+  await screen.findByRole("group", { name: "Image · jpg, png" });
+  expect(screen.getByRole("button", { name: /Advanced output.*Extensions: jpg, png/ })).toBeVisible();
+  await userEvent.click(screen.getByRole("combobox", { name: "Type" }));
+  expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["Image · jpg, png", "Video · Off", "Image · heic"]);
+});
+
 it("keeps optional output, runtime and capability details folded while primary output stays visible", async () => {
   renderPage(<PreviewSettingsBrowser />);
   await screen.findByRole("group", { name: "Image · jpg, png" });

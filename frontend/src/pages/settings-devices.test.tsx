@@ -83,7 +83,7 @@ it("retains inactive tar settings and explicit false without hardware access on 
   renderPage(<DeviceSettingsBrowser />);
   await screen.findByText(/Tar settings are inactive for LTFS/);
   expect(inspectDevice).not.toHaveBeenCalled();
-  const advanced = screen.getByRole("button", { name: /Advanced/ });
+  const advanced = screen.getByRole("button", { name: /Advanced.*Tar records variable, .* · read planning/ });
   expect(advanced).toHaveAttribute("aria-expanded", "false");
   await userEvent.click(advanced);
   fireEvent.change(screen.getByRole("spinbutton", { name: "Record size (bytes)" }), { target: { value: "524288" } });
@@ -114,7 +114,7 @@ it("keeps read order visible and page actions together while encryption belongs 
   await screen.findByText(/Tar settings are inactive for LTFS/);
   expect(screen.getByRole("combobox", { name: "Read order" })).toBeVisible();
   expect(screen.getByRole("button", { name: /Advanced/ })).toHaveAttribute("aria-expanded", "false");
-  expect(screen.getByRole("button", { name: "Read parameters" })).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByRole("button", { name: /^Read parameters/ })).toHaveAttribute("aria-expanded", "false");
   expect(screen.getByRole("button", { name: /Device details/ })).toHaveAttribute("aria-expanded", "false");
   expect(screen.queryByRole("combobox", { name: "Tar hardware encryption" })).not.toBeInTheDocument();
   expect(screen.queryByText(/Encrypt script/)).not.toBeInTheDocument();
@@ -273,7 +273,7 @@ it("keeps the custom polling interval and save error for a retry without hardwar
 
 // openParameters expands the Read parameters section; the set of a density is its labelled region.
 const openParameters = async () => {
-  const section = screen.getByRole("button", { name: "Read parameters" });
+  const section = screen.getByRole("button", { name: /^Read parameters/ });
   if (section.getAttribute("aria-expanded") !== "true") await userEvent.click(section);
 };
 
@@ -567,7 +567,7 @@ it("offers Calibration beside the read parameters of an active device and shows 
   render(<RouterProvider router={router} />);
   await screen.findByText(/This saved entry is inactive/);
   expect(screen.getByRole("combobox", { name: "Device" })).toHaveTextContent("removed");
-  await userEvent.click(screen.getByRole("button", { name: "Read parameters" }));
+  await userEvent.click(screen.getByRole("button", { name: /^Read parameters/ }));
   expect(screen.getByRole("button", { name: "Calibrate…" })).toBeDisabled();
   await userEvent.click(screen.getByRole("combobox", { name: "Device" }));
   await userEvent.click(screen.getByRole("option", { name: "drive" }));
@@ -689,30 +689,37 @@ const refreshDetails = async () => {
   expect(inspectDevice).toHaveBeenCalled();
 };
 
-// builtinTexts reads each built-in line, found by its Edit button.
-const builtinTexts = () => screen.queryAllByRole("button", { name: /^Edit read parameters for / }).map((button) => button.parentElement!.textContent);
+// valuesInUse reads the rows of the table, each as the text of its cells.
+const valuesInUse = () =>
+  within(screen.getByRole("table", { name: "Values in use" }))
+    .getAllByRole("row")
+    .slice(1)
+    .map((row) =>
+      within(row)
+        .getAllByRole("cell")
+        .map((cell) => cell.textContent)
+        .join(" | "),
+    );
+const lto5InUse = "0x58 LTO-5 | Built-in | 6.15 s | 93.30 s | 4.78 s | 888.8 MB | 140.0 MB/s | Edit";
+const lto6InUse = "0x5A LTO-6 | Built-in | 6.15 s | 93.30 s | 4.78 s | 888.8 MB | 160.0 MB/s | Edit";
 
-it("lists built-in values for the reported density, or the supported densities, only after Device details", async () => {
-  withBuiltin({ supportedDensityCodes: [0x58, 0x5a, 0x46], encryptionEnabled: false });
+it("shows the values in use without a device query, and narrows them to the reported densities", async () => {
+  withBuiltin({ supportedDensityCodes: [0x5a, 0x46], encryptionEnabled: false });
   renderPage(<DeviceSettingsBrowser />);
   await screen.findByText(/Tar settings are inactive for LTFS/);
-  await userEvent.click(screen.getByRole("button", { name: "Read parameters" }));
-  expect(builtinTexts()).toEqual([]);
-  await refreshDetails();
-  // A supported density without built-in values adds no line.
-  expect(builtinTexts()).toEqual([
-    "0x58 LTO-5Built-inFixed positioning time 6.15 sSeek time for one span 93.30 sRead rate 140.0 MB/sEdit",
-    "0x5A LTO-6Built-inFixed positioning time 6.15 sSeek time for one span 93.30 sRead rate 160.0 MB/sEdit",
-  ]);
+  await userEvent.click(screen.getByRole("button", { name: /^Read parameters.*With Logical read order, only reads of tar Tapes use them\.$/ }));
+  expect(valuesInUse()).toEqual([lto5InUse, lto6InUse]);
+  expect(inspectDevice).not.toHaveBeenCalled();
 
-  // The loaded cartridge's density narrows the listing to that density.
-  withBuiltin({ densityCode: 0x5a, supportedDensityCodes: [0x58, 0x5a], encryptionEnabled: false });
+  // A supported density without built-in values adds no row.
+  await refreshDetails();
+  expect(valuesInUse()).toEqual([lto6InUse]);
+
+  // The loaded cartridge's density narrows the listing to that density and is the add row's default.
+  withBuiltin({ densityCode: 0x58, supportedDensityCodes: [0x58, 0x5a], encryptionEnabled: false });
   await userEvent.click(screen.getByRole("button", { name: "Refresh device details" }));
-  await vi.waitFor(() =>
-    expect(builtinTexts()).toEqual(["0x5A LTO-6Built-inFixed positioning time 6.15 sSeek time for one span 93.30 sRead rate 160.0 MB/sEdit"]),
-  );
-  // The cartridge's density is also the add row's default.
-  expect(screen.getByRole("combobox", { name: /Density code/ })).toHaveTextContent("0x5A LTO-6");
+  await vi.waitFor(() => expect(valuesInUse()).toEqual([lto5InUse]));
+  expect(screen.getByRole("combobox", { name: /Density code/ })).toHaveTextContent("0x58 LTO-5");
   expect(update).not.toHaveBeenCalled();
 });
 
@@ -739,14 +746,14 @@ it("starts a new set from the built-in values of the chosen density without clai
   expect(empty.appliesTo).toEqual({ densityCode: 0x46 });
 });
 
-it("edits a built-in line into a configured set and Reset returns the built-in line", async () => {
+it("edits a built-in row into a configured set and Reset returns the built-in row", async () => {
   withBuiltin({ densityCode: 0x58, encryptionEnabled: false });
   renderPage(<DeviceSettingsBrowser />);
   await screen.findByText(/Tar settings are inactive for LTFS/);
-  await userEvent.click(screen.getByRole("button", { name: "Read parameters" }));
+  await userEvent.click(screen.getByRole("button", { name: /^Read parameters/ }));
   await refreshDetails();
   await userEvent.click(screen.getByRole("button", { name: "Edit read parameters for 0x58 LTO-5" }));
-  expect(builtinTexts()).toEqual([]);
+  expect(valuesInUse()).toEqual(["0x58 LTO-5 | Edited | 6.15 s | 93.30 s | 4.78 s | 888.8 MB | 140.0 MB/s | "]);
   const set = parameterSet("0x58 LTO-5");
   expect(set.getByRole("textbox", { name: "Fixed positioning time (s)" })).toHaveValue("6.15");
   expect(set.getByRole("textbox", { name: "Source reference" })).toHaveValue("");
@@ -756,9 +763,9 @@ it("edits a built-in line into a configured set and Reset returns the built-in l
   const [parameters] = savedParameters();
   expect(parameters).toEqual({ ...builtinLTO5, positioning: { ...builtinLTO5.positioning, baseSeconds: 5.2 }, sourceReference: "" });
 
-  // Reset to built-in removes the configured set, and the built-in line is listed again.
+  // Reset to built-in removes the configured set, and the row shows the built-in values again.
   await userEvent.click(screen.getByRole("button", { name: "Reset 0x58 LTO-5 to built-in" }));
-  expect(builtinTexts()).toEqual(["0x58 LTO-5Built-inFixed positioning time 6.15 sSeek time for one span 93.30 sRead rate 140.0 MB/sEdit"]);
+  expect(valuesInUse()).toEqual([lto5InUse]);
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   await screen.findByText("Settings saved.");
   expect(savedParameters(1)).toEqual([]);
@@ -841,7 +848,7 @@ it("shows the built-in Compression values, saves only the fields changed and res
   get.mockReturnValue({ response: Promise.resolve({ value: stored }) });
   renderPage(<DeviceSettingsBrowser />);
   await screen.findByText(/Tar settings are inactive for LTFS/);
-  await userEvent.click(screen.getByRole("button", { name: /Compression/ }));
+  await userEvent.click(screen.getByRole("button", { name: /^Compression.*Off$/ }));
   const enabled = screen.getByRole("checkbox", { name: "Compression" });
   expect(enabled).not.toBeChecked();
   expect(screen.getByRole("combobox", { name: "Algorithm" })).toHaveTextContent("Zstandard");

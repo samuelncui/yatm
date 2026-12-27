@@ -127,6 +127,14 @@ export const CompressionOptionsFields = ({
   );
 };
 
+/** What a collapsed Compression section does with files, for its header. */
+export const compressionSummary = (value: CompressionOptions): string => {
+  const algorithm = algorithmName(value.algorithm ?? "zstd");
+  const level = levelName(value.level ?? CompressionLevel.DEFAULT);
+  const workers = String(value.workers ?? "");
+  return value.enabled ? t`On · ${algorithm} · ${level} · ${workers} workers` : t`Off`;
+};
+
 /** The fields `next` changes from `current`. */
 export const changedCompressionFields = (current: CompressionOptions, next: CompressionOptions): CompressionOptions => {
   const changed: CompressionOptions = {};
@@ -146,12 +154,8 @@ export const ArchiveCompressionSection = ({
   disabled?: boolean;
   onChange: (value: CompressionOptions) => void;
 }) => {
-  const algorithm = algorithmName(value.algorithm ?? "zstd");
-  const level = levelName(value.level ?? CompressionLevel.DEFAULT);
-  const workers = String(value.workers ?? "");
-  const summary = value.enabled ? t`On · ${algorithm} · ${level} · ${workers} workers` : t`Off`;
   return (
-    <SettingsSection title={t`Compression`} collapsible hasError={!!concreteCompressionError(value)} description={summary}>
+    <SettingsSection title={t`Compression`} collapsible hasError={!!concreteCompressionError(value)} description={compressionSummary(value)}>
       <CompressionOptionsFields value={value} disabled={disabled} onChange={onChange} />
     </SettingsSection>
   );

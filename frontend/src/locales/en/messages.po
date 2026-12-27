@@ -7,10 +7,6 @@ msgstr ""
 "X-Generator: @lingui/cli\n"
 "Language: en\n"
 
-#. placeholder {0}: drive.device
-msgid "{0} (busy)"
-msgstr "{0} (busy)"
-
 #. placeholder {0}: row.name
 msgid "{0} information"
 msgstr "{0} information"
@@ -172,6 +168,9 @@ msgstr "{pending} pending"
 
 msgid "{pendingCount} Library updates incomplete"
 msgstr "{pendingCount} Library updates incomplete"
+
+msgid "{planningSeconds} seconds"
+msgstr "{planningSeconds} seconds"
 
 msgid "{pollSeconds} seconds"
 msgstr "{pollSeconds} seconds"
@@ -582,6 +581,9 @@ msgstr "Buffered writes"
 msgid "Built-in"
 msgstr "Built-in"
 
+msgid "Built-in list."
+msgstr "Built-in list."
+
 msgid "Built-in: {builtinAlgorithm}"
 msgstr "Built-in: {builtinAlgorithm}"
 
@@ -655,6 +657,9 @@ msgstr "Capacity quality: {quality}"
 msgctxt "Device report"
 msgid "capacity to warning"
 msgstr "capacity to warning"
+
+msgid "Cartridge"
+msgstr "Cartridge"
 
 msgctxt "file action"
 msgid "Change version"
@@ -1473,6 +1478,9 @@ msgctxt "file action"
 msgid "Edit tags & note"
 msgstr "Edit tags & note"
 
+msgid "Edited"
+msgstr "Edited"
+
 msgid "Elapsed Time"
 msgstr "Elapsed Time"
 
@@ -1581,6 +1589,12 @@ msgstr "Export includes the Library, Locations and original links. Import replac
 msgid "Extensions"
 msgstr "Extensions"
 
+msgid "Extensions: {names}"
+msgstr "Extensions: {names}"
+
+msgid "Extensions: {names} and {more} more"
+msgstr "Extensions: {names} and {more} more"
+
 msgid "Failed"
 msgstr "Failed"
 
@@ -1610,9 +1624,6 @@ msgstr "File details are unavailable. Refresh this folder."
 
 msgid "File extensions"
 msgstr "File extensions"
-
-msgid "File extensions and video sampling."
-msgstr "File extensions and video sampling."
 
 msgid "File metadata"
 msgstr "File metadata"
@@ -1736,9 +1747,6 @@ msgstr "Fixed positioning time"
 
 msgid "Fixed positioning time (s)"
 msgstr "Fixed positioning time (s)"
-
-msgid "Fixed positioning time {fixedTime}"
-msgstr "Fixed positioning time {fixedTime}"
 
 msgctxt "Device field"
 msgid "Fixed records"
@@ -2538,6 +2546,9 @@ msgstr "No drive or Hard disk is available."
 msgid "No existing data was found on this Hard disk."
 msgstr "No existing data was found on this Hard disk."
 
+msgid "No file extensions"
+msgstr "No file extensions"
+
 msgid "No file results yet."
 msgstr "No file results yet."
 
@@ -3121,9 +3132,6 @@ msgstr "Read rate"
 msgid "Read rate (MB/s)"
 msgstr "Read rate (MB/s)"
 
-msgid "Read rate {readRate}"
-msgstr "Read rate {readRate}"
-
 msgid "Reading"
 msgstr "Reading"
 
@@ -3358,6 +3366,9 @@ msgstr "Restore time"
 msgid "Restore to"
 msgstr "Restore to"
 
+msgid "Restore to {destination}"
+msgstr "Restore to {destination}"
+
 msgid "Restore without Media"
 msgstr "Restore without Media"
 
@@ -3426,6 +3437,9 @@ msgstr "Save"
 
 msgid "Save changes"
 msgstr "Save changes"
+
+msgid "Save or cancel your changes to remove this Location."
+msgstr "Save or cancel your changes to remove this Location."
 
 msgid "Save to check this executable. Current capability results describe the saved executable."
 msgstr "Save to check this executable. Current capability results describe the saved executable."
@@ -3539,9 +3553,6 @@ msgstr "Seek time for one complete span (s)"
 
 msgid "Seek time for one span"
 msgstr "Seek time for one span"
-
-msgid "Seek time for one span {seekTime}"
-msgstr "Seek time for one span {seekTime}"
 
 msgid "Select a file"
 msgstr "Select a file"
@@ -3854,11 +3865,11 @@ msgstr "Tar"
 msgid "Tar capacity polling interval (seconds)"
 msgstr "Tar capacity polling interval (seconds)"
 
+msgid "Tar records {mode}, {records} · capacity polling {polling} · read planning {planning}"
+msgstr "Tar records {mode}, {records} · capacity polling {polling} · read planning {planning}"
+
 msgid "Tar records {recordMode} · {recordSize}"
 msgstr "Tar records {recordMode} · {recordSize}"
-
-msgid "Tar records {records} · capacity polling {polling}"
-msgstr "Tar records {records} · capacity polling {polling}"
 
 msgid "Tar settings are inactive for LTFS."
 msgstr "Tar settings are inactive for LTFS."
@@ -4306,8 +4317,14 @@ msgstr "Use memory mapping when Archive and Scan read original file content. Off
 msgid "Use mmap for content reads"
 msgstr "Use mmap for content reads"
 
+msgid "Used only when Read order is Auto."
+msgstr "Used only when Read order is Auto."
+
 msgid "UUID"
 msgstr "UUID"
+
+msgid "Values in use"
+msgstr "Values in use"
 
 msgid "Values override the built-in ones for their density code. Empty fields stay unknown; do not enter 0 for a value you have not measured. Changes take effect after Save."
 msgstr "Values override the built-in ones for their density code. Empty fields stay unknown; do not enter 0 for a value you have not measured. Changes take effect after Save."
@@ -4407,6 +4424,9 @@ msgstr "When set, the set does not apply to a drive reporting another serial num
 
 msgid "Whole number of wraps on the cartridge; required to derive geometry from a live wrap report."
 msgstr "Whole number of wraps on the cartridge; required to derive geometry from a live wrap report."
+
+msgid "With Logical read order, only reads of tar Tapes use them."
+msgstr "With Logical read order, only reads of tar Tapes use them."
 
 msgid "Without this, preparation fails when an item has no matching version. Requires a \"Latest archive at or before\" date."
 msgstr "Without this, preparation fails when an item has no matching version. Requires a \"Latest archive at or before\" date."

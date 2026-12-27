@@ -233,8 +233,8 @@ Archive's **Choose archive storage** step copies the selected Tape device's swit
 its collapsed **Compression** section, and a Volume's section starts from the built-in values with the
 switch off; change them in place for that write. Each write stores its concrete choice, for Tape
 FORMAT and APPEND alike, and an edit stays when you select another device.
-**Read parameters** has its own collapsed section: a table with one set per density code, plus the
-built-in values for the reported densities without a set, edited in a form, and, for a device in service, **Calibrate…**, which starts a [Calibration](read-order.md#calibration). **Device details** follows in a separate collapsed section. Saving changes
+**Read parameters** has its own collapsed section: a table of the [values in use](read-order.md#read-parameters) for each LTO
+generation, a form for each set of your own, and, for a device in service, **Calibrate…**, which starts a [Calibration](read-order.md#calibration). **Device details** follows in a separate collapsed section. Saving changes
 only persisted Device settings; it performs no hardware operation. Entries removed from service configuration remain editable as inactive Device settings and do not authorize
 access to those devices. Validation errors retain the edited values and reveal the affected fields.
 

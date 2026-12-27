@@ -7,10 +7,6 @@ msgstr ""
 "X-Generator: @lingui/cli\n"
 "Language: zh-CN\n"
 
-#. placeholder {0}: drive.device
-msgid "{0} (busy)"
-msgstr "{0}（忙）"
-
 #. placeholder {0}: row.name
 msgid "{0} information"
 msgstr "{0}说明"
@@ -172,6 +168,9 @@ msgstr "{pending} 个待处理"
 
 msgid "{pendingCount} Library updates incomplete"
 msgstr "{pendingCount} 项资料库更新未完成"
+
+msgid "{planningSeconds} seconds"
+msgstr "{planningSeconds} 秒"
 
 msgid "{pollSeconds} seconds"
 msgstr "{pollSeconds} 秒"
@@ -373,7 +372,7 @@ msgid "Added for the LTFS unmount script and finalization; tar ignores it."
 msgstr "LTFS 卸载脚本及收尾所需的附加时间；tar 忽略此项。"
 
 msgid "Added time when arriving against the wrap direction"
-msgstr "逆磁带道方向到达时的附加时间"
+msgstr "逆 wrap 方向到达时的附加时间"
 
 msgid "Added time when arriving against the wrap direction (s)"
 msgstr "逆 wrap 方向到达时的附加时间（秒）"
@@ -582,6 +581,9 @@ msgstr "缓冲写入"
 msgid "Built-in"
 msgstr "内置"
 
+msgid "Built-in list."
+msgstr "当前使用内置列表。"
+
 msgid "Built-in: {builtinAlgorithm}"
 msgstr "内置值：{builtinAlgorithm}"
 
@@ -655,6 +657,9 @@ msgstr "容量质量：{quality}"
 msgctxt "Device report"
 msgid "capacity to warning"
 msgstr "距预警的容量"
+
+msgid "Cartridge"
+msgstr "磁带"
 
 msgctxt "file action"
 msgid "Change version"
@@ -1473,6 +1478,9 @@ msgctxt "file action"
 msgid "Edit tags & note"
 msgstr "编辑标签和备注"
 
+msgid "Edited"
+msgstr "手动填写"
+
 msgid "Elapsed Time"
 msgstr "已用时间"
 
@@ -1581,6 +1589,12 @@ msgstr "导出内容包括资料库、存储位置和原文件链接。导入将
 msgid "Extensions"
 msgstr "扩展名"
 
+msgid "Extensions: {names}"
+msgstr "扩展名：{names}"
+
+msgid "Extensions: {names} and {more} more"
+msgstr "扩展名：{names} 等，另有 {more} 个"
+
 msgid "Failed"
 msgstr "失败"
 
@@ -1610,9 +1624,6 @@ msgstr "文件详情不可用。请刷新此文件夹。"
 
 msgid "File extensions"
 msgstr "文件扩展名"
-
-msgid "File extensions and video sampling."
-msgstr "文件扩展名和视频采样。"
 
 msgid "File metadata"
 msgstr "文件元数据"
@@ -1736,9 +1747,6 @@ msgstr "固定定位时间"
 
 msgid "Fixed positioning time (s)"
 msgstr "固定定位时间（秒）"
-
-msgid "Fixed positioning time {fixedTime}"
-msgstr "固定定位时间 {fixedTime}"
 
 msgctxt "Device field"
 msgid "Fixed records"
@@ -2538,6 +2546,9 @@ msgstr "没有可用的驱动器或硬盘。"
 msgid "No existing data was found on this Hard disk."
 msgstr "此硬盘上未发现已有的数据。"
 
+msgid "No file extensions"
+msgstr "没有扩展名"
+
 msgid "No file results yet."
 msgstr "暂无文件结果。"
 
@@ -3121,9 +3132,6 @@ msgstr "读取速率"
 msgid "Read rate (MB/s)"
 msgstr "读取速率（MB/s）"
 
-msgid "Read rate {readRate}"
-msgstr "读取速率 {readRate}"
-
 msgid "Reading"
 msgstr "读取"
 
@@ -3358,6 +3366,9 @@ msgstr "恢复时间"
 msgid "Restore to"
 msgstr "恢复到"
 
+msgid "Restore to {destination}"
+msgstr "恢复到 {destination}"
+
 msgid "Restore without Media"
 msgstr "不使用介质恢复"
 
@@ -3426,6 +3437,9 @@ msgstr "保存"
 
 msgid "Save changes"
 msgstr "保存更改"
+
+msgid "Save or cancel your changes to remove this Location."
+msgstr "请先保存或取消更改，再移除此存储位置。"
 
 msgid "Save to check this executable. Current capability results describe the saved executable."
 msgstr "保存后才会检查此可执行文件。当前的能力结果描述的是已保存的可执行文件。"
@@ -3538,10 +3552,7 @@ msgid "Seek time for one complete span (s)"
 msgstr "完整区段寻址时间（秒）"
 
 msgid "Seek time for one span"
-msgstr "单个跨度的寻道时间"
-
-msgid "Seek time for one span {seekTime}"
-msgstr "单个区段寻址时间 {seekTime}"
+msgstr "完整区段寻址时间"
 
 msgid "Select a file"
 msgstr "选择文件"
@@ -3854,11 +3865,11 @@ msgstr "Tar"
 msgid "Tar capacity polling interval (seconds)"
 msgstr "Tar 容量轮询间隔（秒）"
 
+msgid "Tar records {mode}, {records} · capacity polling {polling} · read planning {planning}"
+msgstr "Tar 记录 {mode}，{records} · 容量轮询 {polling} · 读取规划 {planning}"
+
 msgid "Tar records {recordMode} · {recordSize}"
 msgstr "Tar 记录 {recordMode} · {recordSize}"
-
-msgid "Tar records {records} · capacity polling {polling}"
-msgstr "Tar 记录 {records} · 容量轮询 {polling}"
 
 msgid "Tar settings are inactive for LTFS."
 msgstr "LTFS 下 Tar 设置不生效。"
@@ -4306,8 +4317,14 @@ msgstr "归档和扫描读取原始文件内容时使用内存映射。默认关
 msgid "Use mmap for content reads"
 msgstr "读取内容时使用 mmap"
 
+msgid "Used only when Read order is Auto."
+msgstr "仅在读取顺序为「自动」时使用。"
+
 msgid "UUID"
 msgstr "UUID"
+
+msgid "Values in use"
+msgstr "当前使用的值"
 
 msgid "Values override the built-in ones for their density code. Empty fields stay unknown; do not enter 0 for a value you have not measured. Changes take effect after Save."
 msgstr "所填值会覆盖对应密度代码的内置值。留空的字段保持未知；未测量的值请勿填 0。更改在保存后生效。"
@@ -4407,6 +4424,9 @@ msgstr "设置后，此参数集不适用于报告其他序列号的驱动器。
 
 msgid "Whole number of wraps on the cartridge; required to derive geometry from a live wrap report."
 msgstr "磁带上的 wrap 总数（整数）；根据实时 wrap 报告推导几何信息时必需。"
+
+msgid "With Logical read order, only reads of tar Tapes use them."
+msgstr "读取顺序为「逻辑」时，只有读取 tar 磁带会用到。"
 
 msgid "Without this, preparation fails when an item has no matching version. Requires a \"Latest archive at or before\" date."
 msgstr "不勾选时，有项目没有匹配的版本，准备阶段会失败。需要先选择「不晚于指定时间的最新归档」。"

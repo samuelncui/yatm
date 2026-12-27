@@ -55,7 +55,13 @@ describe("Routed Location settings", () => {
     get.mockImplementation(() => ({ response: Promise.reject(new Error("Access service unavailable")) }));
     show("/settings/locations");
     expect(await screen.findByText("Check failed")).toBeInTheDocument();
-    expect(screen.getByText("Check failed")).toHaveAttribute("title", "Access service unavailable");
+    expect(screen.getByText("Access service unavailable")).toBeVisible();
+
+    get.mockReturnValue(call(GetLocationResponse.create({ location: source, accessibility: { accessible: true, checkedAtNs: 1n } })));
+    await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText("Available")).toBeInTheDocument();
+    expect(screen.queryByText("Access service unavailable")).not.toBeInTheDocument();
+    expect(screen.queryByText("Refresh failed")).not.toBeInTheDocument();
     expect(screen.queryByText("Unavailable", { exact: true })).not.toBeInTheDocument();
     expect(screen.queryByText("Not checked")).not.toBeInTheDocument();
   });
@@ -65,6 +71,7 @@ describe("Routed Location settings", () => {
     get.mockImplementation(() => ({ response: Promise.reject(new Error("Connection lost")) }));
     await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByText("Refresh failed")).toBeInTheDocument();
+    expect(screen.getByText("Connection lost")).toBeVisible();
     expect(screen.getByText("Available")).toBeInTheDocument();
     expect(screen.queryByText("Not checked")).not.toBeInTheDocument();
   });
@@ -137,6 +144,7 @@ describe("Routed Location settings", () => {
     const { router } = show();
     fireEvent.change(await screen.findByRole("textbox", { name: "Name" }), { target: { value: "New name" } });
     expect(screen.getByRole("button", { name: "Remove location" })).toBeDisabled();
+    expect(screen.getByText("Save or cancel your changes to remove this Location.")).toBeVisible();
     await userEvent.click(screen.getByRole("tab", { name: "Files" }));
     expect(await screen.findByRole("dialog", { name: "Discard unsaved changes?" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Keep editing" }));
@@ -166,13 +174,14 @@ describe("Routed Location settings", () => {
       call(
         GetLocationResponse.create({
           location: source,
-          accessibility: { accessible: false, checkedAtNs: 200000000n },
+          accessibility: { accessible: false, checkedAtNs: 200000000n, error: "The folder is not mounted." },
         }),
       ),
     );
     listEntries.mockImplementationOnce(() => ({ response: Promise.reject(new Error("Directory unavailable")) }));
     show("/settings/locations/4?tab=files");
     expect(await screen.findByText("Unavailable")).toBeInTheDocument();
+    expect(screen.getByText("The folder is not mounted.")).toBeVisible();
     expect(await screen.findByText("Directory unavailable")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.queryByText("Directory unavailable")).not.toBeInTheDocument());

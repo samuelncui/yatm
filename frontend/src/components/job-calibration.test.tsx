@@ -44,12 +44,15 @@ beforeEach(() => {
 
 describe("Calibration Job", () => {
   it("shows measured moves out of the sequence, elapsed time and Cancel while calibrating", async () => {
-    progress.mockReturnValue(call(GetCalibrationJobProgressResponse.create({ moves, totalMoves: 22, elapsedMs: 65_000n, spec: { device: "drive" } })));
+    progress.mockReturnValue(
+      call(GetCalibrationJobProgressResponse.create({ moves, totalMoves: 22, elapsedMs: 65_000n, spec: { device: "drive", writeTestData: true } })),
+    );
     render(<CalibrationCard job={job({ status: JobStatus.PREPARING, phase: JobPhase.CALIBRATING })} />, { wrapper });
     expect(screen.getByRole("link", { name: "Calibration · Job 12" })).toBeInTheDocument();
     expect(screen.getByText("drive")).toHaveAttribute("title", "drive");
     expect(await screen.findByTitle("2 / 22")).toBeInTheDocument();
     expect(screen.getByTitle("1:05")).toBeInTheDocument();
+    expect(screen.getByText("Write test data").parentElement).toHaveTextContent("Write test dataOn");
     expect(screen.getAllByText("calibrating").length).toBeGreaterThan(0);
     expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", String((2 / 22) * 100));
     const rows = within(screen.getByRole("table", { name: "Measured moves" })).getAllByRole("row");

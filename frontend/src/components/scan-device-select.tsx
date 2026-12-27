@@ -81,14 +81,14 @@ export const ScanDeviceSelect = ({
   const options = [
     ...(tapes.length ? [<ListSubheader key="tape">{t`Tape drives`}</ListSubheader>] : []),
     ...tapes.map((drive) => (
-      <MenuItem key={`tape:${drive.device}`} value={`tape:${drive.device}`}>
-        {drive.busy ? t`${drive.device} (busy)` : drive.device}
+      <MenuItem key={`tape:${drive.device}`} value={`tape:${drive.device}`} sx={{ whiteSpace: "normal", overflowWrap: "anywhere" }}>
+        {deviceLabel(drive, false)}
       </MenuItem>
     )),
     ...(discs.length ? [<ListSubheader key="disc">{t`Disc drives`}</ListSubheader>] : []),
     ...discs.map((drive) => (
-      <MenuItem key={`disc:${drive.device}`} value={`disc:${drive.device}`}>
-        {drive.busy ? t`${drive.device} (busy)` : drive.device}
+      <MenuItem key={`disc:${drive.device}`} value={`disc:${drive.device}`} sx={{ whiteSpace: "normal", overflowWrap: "anywhere" }}>
+        {deviceLabel(drive, false)}
       </MenuItem>
     )),
     ...(disks.length ? [<ListSubheader key="volume">{t`Hard disks`}</ListSubheader>] : []),

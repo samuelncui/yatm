@@ -106,7 +106,7 @@ describe("ScanDeviceSelect", () => {
     expect(options.map((option) => option.textContent)).toEqual([
       "Tape drives",
       "/dev/nst0",
-      "/dev/nst1 (busy)",
+      "/dev/nst1 · Busy",
       "Disc drives",
       "/dev/sr0",
       "Hard disks",

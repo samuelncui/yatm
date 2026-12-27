@@ -3,7 +3,7 @@ import { SettingsSection } from "@/components/settings-page";
 import { isLtfsFormat, tapeFormatOf } from "@/components/tape-format";
 import { Feedback } from "@/components/feedback";
 import { Fragment, useContext, useEffect, useRef, useState, type FormEvent } from "react";
-import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, TextField } from "@mui/material";
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, TextField } from "@mui/material";
 import { mediaCli } from "@/api";
 import { type Media, MediaKind, type ReadMediaTarget, type InspectDeviceResponse } from "@/entity";
 import { MediaInspectResult, useMediaInspect } from "@/components/media-inspect";
@@ -198,16 +198,18 @@ export const ReadMediaDialog = ({ mediaIDs, onRead }: { mediaIDs: bigint[]; onRe
           <DialogContent>
             {error && <Feedback severity="error">{error}</Feedback>}
             {loading && <p role="status">{t`Loading required Media…`}</p>}
-            {!loading &&
-              (backend === "disc" || candidates.length === 1) &&
-              candidates.map((value) => (
-                <p key={value.id.toString()}>
-                  <strong>
-                    {mediaKindLabel(value.kind)}: {value.name || value.identity}
-                  </strong>
-                  {value.name && <span className="product-muted"> · {value.identity}</span>}
-                </p>
-              ))}
+            {!loading && candidates.length > 0 && (
+              <Box sx={{ maxHeight: 160, overflowY: "auto" }}>
+                {candidates.map((value) => (
+                  <div key={value.id.toString()}>
+                    <strong>
+                      {mediaKindLabel(value.kind)}: {value.name || value.identity}
+                    </strong>
+                    {value.name && <span className="product-muted"> · {value.identity}</span>}
+                  </div>
+                ))}
+              </Box>
+            )}
             {!loading && kindCount > 1 && (
               <TextField
                 select

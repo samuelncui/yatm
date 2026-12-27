@@ -12,7 +12,8 @@ import Typography from "@mui/material/Typography";
 import { CopyStatus } from "@/entity";
 import { formatFilesize } from "@/tools";
 
-export const jobResultRowHeight = 54;
+/** Room for a path and two lines about it, so that the reason of a failed file can be read in place. */
+export const jobResultRowHeight = 72;
 export const JobResultRow = styled(ListItem)<ListItemProps>(({ theme }) => ({
   boxSizing: "border-box",
   height: jobResultRowHeight,
@@ -27,7 +28,10 @@ export const JobResultText = ({ primary, secondary }: { primary: string; seconda
     secondary={secondary}
     slotProps={{
       primary: { noWrap: true, title: primary },
-      secondary: { noWrap: true, title: secondary },
+      secondary: {
+        title: secondary,
+        sx: { display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: 2, overflow: "hidden", overflowWrap: "anywhere" },
+      },
     }}
   />
 );

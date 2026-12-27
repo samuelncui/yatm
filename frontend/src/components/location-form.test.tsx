@@ -123,6 +123,7 @@ it("preserves Advanced draft values across keyboard expansion and saves them whi
   expect(advanced).toHaveAttribute("aria-expanded", "false");
   await userEvent.keyboard("{Enter}");
   expect(screen.getByRole("checkbox", { name: "Use mmap for content reads" })).toBeChecked();
+  expect(screen.getByRole("button", { name: /^Advanced.*Use mmap for content reads$/ })).toBeVisible();
   await userEvent.keyboard(" ");
   expect(advanced).toHaveAttribute("aria-expanded", "false");
   expect(update).not.toHaveBeenCalled();

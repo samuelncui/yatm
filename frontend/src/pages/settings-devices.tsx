@@ -3,7 +3,23 @@ import { t } from "@lingui/core/macro";
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router";
 import { isWritableTapeFormat, ltfsUnsupported, ltfsUnsupportedReason } from "@/components/tape-format";
-import { Alert, Box, Button, Checkbox, LinearProgress, MenuItem, Stack, TextField, Typography } from "@mui/material";
+import {
+  Alert,
+  Box,
+  Button,
+  Checkbox,
+  LinearProgress,
+  MenuItem,
+  Stack,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  TextField,
+  Typography,
+} from "@mui/material";
 import { mediaCli } from "@/api";
 import {
   DeviceConfig,
@@ -14,6 +30,7 @@ import {
   TapeDeviceSettings,
   TapeReadOrder,
   TapeReadParameters,
+  TapeRecordMode,
   TarFormat,
   ltoFormats,
   type InspectDeviceResponse,
@@ -21,6 +38,7 @@ import {
   defaultReadPlanningSeconds,
   defaultTapeFormat,
   defaultTarRecordBytes,
+  defaultTarRecordMode,
   minCapacityPollSeconds,
 } from "@/entity";
 import { useSettingsEditor } from "@/components/settings-editor";
@@ -35,7 +53,8 @@ import { Feedback } from "@/components/feedback";
 import { ActionRow } from "@/components/action-row";
 import { errorMessage } from "@/tools";
 import { CalibrationButton } from "./settings-device-calibration";
-import { compressionError } from "@/components/compression-options";
+import { compressionError, compressionSummary, resolveCompression } from "@/components/compression-options";
+import { decimalBytes } from "@/components/job-calibration";
 import { DeviceCompressionFields } from "./settings-device-compression";
 import {
   applyReadParametersForm,
@@ -90,6 +109,7 @@ export const DeviceSettingsBrowser = () => {
   const defaultPollSeconds = String(defaultCapacityPollSeconds);
   const minPollSeconds = String(minCapacityPollSeconds);
   const defaultPlanningSeconds = String(defaultReadPlanningSeconds);
+  const planningSeconds = String(tape.readPlanningSeconds);
   const records = options.recordBytes === undefined ? t`${defaultKib} KiB (default)` : t`${recordBytes} bytes`;
   const polling =
     tape.capacityPollIntervalSeconds === undefined
@@ -97,7 +117,12 @@ export const DeviceSettingsBrowser = () => {
       : tape.capacityPollIntervalSeconds === 0
         ? t`Off`
         : t`${pollSeconds} seconds`;
-  const advancedSummary = t`Tar records ${records} · capacity polling ${polling}`;
+  const mode =
+    (options.recordMode ?? defaultTarRecordMode) === TapeRecordMode.FIXED
+      ? t({ message: "fixed", context: "Tar record mode" })
+      : t({ message: "variable", context: "Tar record mode" });
+  const planning = tape.readPlanningSeconds === undefined ? t`${defaultPlanningSeconds} seconds (default)` : t`${planningSeconds} seconds`;
+  const advancedSummary = t`Tar records ${mode}, ${records} · capacity polling ${polling} · read planning ${planning}`;
   const change = (next: TapeDeviceSettings) => replace(DeviceConfig.create({ device, options: { oneofKind: "tape", tape: next } }));
   const changeDisc = (next: DiscDeviceSettings) => replace(DeviceConfig.create({ device, options: { oneofKind: "disc", disc: next } }));
   const replace = (value: DeviceConfig) => {
@@ -312,13 +337,21 @@ export const DeviceSettingsBrowser = () => {
                   disabled={disabled}
                   slotProps={{ htmlInput: { min: 1, max: 0xffffffff, step: 1 }, inputLabel: { shrink: true } }}
                   error={!!readPlanningError(tape.readPlanningSeconds)}
-                  helperText={readPlanningError(tape.readPlanningSeconds) || t`Limit for planning one Tape's read order.`}
+                  helperText={
+                    readPlanningError(tape.readPlanningSeconds) ||
+                    (tape.readOrder === TapeReadOrder.AUTO ? t`Limit for planning one Tape's read order.` : t`Used only when Read order is Auto.`)
+                  }
                   onChange={(event) => change({ ...tape, readPlanningSeconds: event.target.value === "" ? undefined : Number(event.target.value) })}
                 />
               </SettingsSection>
             )}
             {device && !disc && (
-              <SettingsSection title={t`Compression`} collapsible hasError={!!compressionError(tape.compression)}>
+              <SettingsSection
+                title={t`Compression`}
+                description={compressionSummary(resolveCompression(tape.compression, editor.draft.builtinCompression))}
+                collapsible
+                hasError={!!compressionError(tape.compression)}
+              >
                 <DeviceCompressionFields
                   value={tape.compression}
                   builtin={editor.draft.builtinCompression}
@@ -329,7 +362,12 @@ export const DeviceSettingsBrowser = () => {
             )}
             {device && !disc && (
               <>
-                <SettingsSection title={t`Read parameters`} collapsible hasError={invalidParameters || !!validateTapeReadParameterSets(tape.readParameters)}>
+                <SettingsSection
+                  title={t`Read parameters`}
+                  description={tape.readOrder === TapeReadOrder.AUTO ? undefined : t`With Logical read order, only reads of tar Tapes use them.`}
+                  collapsible
+                  hasError={invalidParameters || !!validateTapeReadParameterSets(tape.readParameters)}
+                >
                   <ReadParametersEditor
                     key={device}
                     value={tape.readParameters}
@@ -367,8 +405,8 @@ export const DeviceSettingsBrowser = () => {
 };
 
 // ReadParametersEditor edits one device's read parameters, at most one set per density code. Every field
-// writes straight into the page draft; page Save keeps it and page Cancel discards it. Built-in values for
-// the reported densities without a configured set are listed read-only and start new sets.
+// writes straight into the page draft; page Save keeps it and page Cancel discards it. A table lists the
+// values in use, configured or built-in, without a query of the device; a built-in row starts a new set.
 const ReadParametersEditor = ({
   value,
   builtin,
@@ -417,9 +455,23 @@ const ReadParametersEditor = ({
   };
   const tapeReport = report?.report.oneofKind === "tape" ? report.report.tape : undefined;
   const reportDensity = tapeReport?.densityCode;
-  // The reported cartridge's density, otherwise the densities the drive supports.
-  const listed = reportDensity !== undefined ? [reportDensity] : (tapeReport?.supportedDensityCodes ?? []);
-  const builtinRows = listed.flatMap((density) => (used.includes(density) ? [] : builtin.filter((entry) => entry.appliesTo?.densityCode === density)));
+  // What a read uses for each cartridge generation: of the loaded cartridge, else those the drive supports, else
+  // all. A set for another drive serial number does not apply to this drive.
+  const listed =
+    reportDensity !== undefined
+      ? [reportDensity]
+      : tapeReport?.supportedDensityCodes.length
+        ? tapeReport.supportedDensityCodes
+        : builtin.flatMap((entry) => entry.appliesTo?.densityCode ?? []);
+  const inUse = [...new Set([...used, ...listed])]
+    .sort((left, right) => left - right)
+    .flatMap((density) => {
+      const configured = value.find(
+        ({ appliesTo }) => appliesTo?.densityCode === density && (!appliesTo.driveSerial || !report || appliesTo.driveSerial === report.serialNumber?.trim()),
+      );
+      const parameters = configured ?? builtin.find((entry) => entry.appliesTo?.densityCode === density);
+      return parameters ? [{ parameters, configured: !!configured }] : [];
+    });
   const density = choice ?? (reportDensity !== undefined && !used.includes(reportDensity) ? String(reportDensity) : "");
   const densityError = readParametersFormErrors({ ...readParametersForm(TapeReadParameters.create()), density }, used).density;
   const shownError = attempted || density.trim() ? densityError : undefined;
@@ -442,6 +494,53 @@ const ReadParametersEditor = ({
         {t`Values override the built-in ones for their density code. Empty fields stay unknown; do not enter 0 for a value you have not measured. Changes take effect after Save.`}
       </Typography>
       {setsError && <Feedback severity="error">{setsError}</Feedback>}
+      <Typography variant="subtitle2">{t`Values in use`}</Typography>
+      <TableContainer>
+        <Table size="small" aria-label={t`Values in use`}>
+          <TableHead>
+            <TableRow>
+              <TableCell>{t`Cartridge`}</TableCell>
+              <TableCell>{t`Source`}</TableCell>
+              <TableCell align="right">{t`Fixed positioning time`}</TableCell>
+              <TableCell align="right">{t`Seek time for one span`}</TableCell>
+              <TableCell align="right">{t`Added time when arriving against the wrap direction`}</TableCell>
+              <TableCell align="right">{t`Streaming distance`}</TableCell>
+              <TableCell align="right">{t`Read rate`}</TableCell>
+              <TableCell />
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {inUse.map(({ parameters, configured }) => {
+              const code = parameters.appliesTo?.densityCode;
+              const label = densityLabel(code);
+              return (
+                <TableRow key={code}>
+                  <TableCell sx={{ whiteSpace: "nowrap" }}>{label}</TableCell>
+                  <TableCell>{configured ? parameters.sourceReference || t`Edited` : t`Built-in`}</TableCell>
+                  <TableCell align="right">{formatSeconds(parameters.positioning?.baseSeconds)}</TableCell>
+                  <TableCell align="right">{formatSeconds(parameters.positioning?.seekSecondsPerWrap)}</TableCell>
+                  <TableCell align="right">{formatSeconds(parameters.positioning?.approachReversalSeconds)}</TableCell>
+                  <TableCell align="right">{decimalBytes(parameters.positioning?.streamingBytes)}</TableCell>
+                  <TableCell align="right">{formatRate(parameters.reading?.bytesPerSecond)}</TableCell>
+                  <TableCell align="right" padding="none">
+                    {!used.includes(code!) && (
+                      <Button
+                        type="button"
+                        size="small"
+                        disabled={disabled}
+                        aria-label={t`Edit read parameters for ${label}`}
+                        onClick={() => onChange([...value, builtinStart(code!) ?? TapeReadParameters.create({ appliesTo: { densityCode: code } })])}
+                      >
+                        {t`Edit`}
+                      </Button>
+                    )}
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      </TableContainer>
       {value.map((parameters, at) => (
         <ReadParametersSet
           key={parameters.appliesTo?.densityCode ?? `at-${at}`}
@@ -454,37 +553,6 @@ const ReadParametersEditor = ({
           onInvalidChange={setInvalid}
         />
       ))}
-      {builtinRows.map((parameters) => {
-        const code = parameters.appliesTo!.densityCode!;
-        const label = densityLabel(code);
-        const fixedTime = formatSeconds(parameters.positioning?.baseSeconds);
-        const seekTime = formatSeconds(parameters.positioning?.seekSecondsPerWrap);
-        const readRate = formatRate(parameters.reading?.bytesPerSecond);
-        return (
-          <Stack
-            key={`builtin-${code}`}
-            direction="row"
-            spacing={2}
-            sx={{ alignItems: "center", flexWrap: "wrap", rowGap: 1, border: 1, borderColor: "divider", borderRadius: 1, px: 2, py: 1 }}
-          >
-            <strong>{label}</strong>
-            <span>{t`Built-in`}</span>
-            <span>{t`Fixed positioning time ${fixedTime}`}</span>
-            <span>{t`Seek time for one span ${seekTime}`}</span>
-            <span>{t`Read rate ${readRate}`}</span>
-            <Button
-              type="button"
-              size="small"
-              sx={{ ml: "auto" }}
-              disabled={disabled}
-              aria-label={t`Edit read parameters for ${label}`}
-              onClick={() => onChange([...value, builtinStart(code) ?? TapeReadParameters.create({ appliesTo: { densityCode: code } })])}
-            >
-              {t`Edit`}
-            </Button>
-          </Stack>
-        );
-      })}
       <Stack direction={{ xs: "column", md: "row" }} spacing={2} sx={{ alignItems: { md: "flex-start" } }}>
         <TextField
           select

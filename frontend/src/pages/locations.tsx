@@ -43,6 +43,7 @@ const LocationList = () => {
         const checks = await Promise.allSettled(page.map((location) => locationCli.get({ id: location.id }).response));
         if (sequence !== request.current) return;
         const observations: Record<string, GetLocationResponse> = {};
+        // An empty reason clears the one of an earlier check.
         const errors: Record<string, string> = {};
         checks.forEach((result, index) => {
           const id = String(page[index].id);
@@ -51,6 +52,7 @@ const LocationList = () => {
             return;
           }
           observations[id] = result.value;
+          errors[id] = "";
         });
         setObservations((current) => ({ ...current, ...observations }));
         setAccessErrors((current) => ({ ...current, ...errors }));
@@ -94,8 +96,13 @@ const LocationList = () => {
                         {!observation ? (accessError ? t`Check failed` : t`Not checked`) : observation.accessible ? t`Available` : t`Unavailable`}
                       </span>
                       {observation && accessError && (
-                        <Typography variant="caption" color="textSecondary" component="div" title={accessError}>
+                        <Typography variant="caption" color="textSecondary" component="div">
                           {t`Refresh failed`}
+                        </Typography>
+                      )}
+                      {(accessError || observation?.error) && (
+                        <Typography variant="caption" color="textSecondary" component="div" sx={{ overflowWrap: "anywhere" }}>
+                          {(accessError || observation!.error).split("\n")[0]}
                         </Typography>
                       )}
                     </TableCell>
@@ -193,6 +200,7 @@ const LocationDetail = () => {
       }
     >
       {failure}
+      {reply?.accessibility?.error && <Feedback>{reply.accessibility.error}</Feedback>}
       <PageTabs value={tab} onChange={(_, value) => setParams({ tab: value })} aria-label={t`Location details`}>
         <Tab value="configuration" label={t`Configuration`} />
         <Tab value="files" label={t`Files`} />
@@ -240,6 +248,11 @@ const LocationDetail = () => {
                 ),
               })}
             />
+            {dirty && (
+              <Typography variant="caption" color="textSecondary">
+                {t`Save or cancel your changes to remove this Location.`}
+              </Typography>
+            )}
           </Stack>
         )}
         {tab === "files" && (

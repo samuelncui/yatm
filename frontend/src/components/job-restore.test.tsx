@@ -20,7 +20,8 @@ import {
   RestoreSource,
 } from "@/entity";
 
-const { deviceList, mediaInspect, mediaListAPI, restoreMedia, getProgress, listMedia, listFiles } = vi.hoisted(() => ({
+const { deviceList, mediaInspect, mediaListAPI, restoreMedia, getProgress, getCreation, listMedia, listFiles } = vi.hoisted(() => ({
+  getCreation: vi.fn(),
   deviceList: vi.fn(),
   mediaInspect: vi.fn(),
   mediaListAPI: vi.fn(),
@@ -32,7 +33,7 @@ const { deviceList, mediaInspect, mediaListAPI, restoreMedia, getProgress, listM
 
 vi.mock("@/api", () => ({
   mediaCli: { listDevices: deviceList, inspect: mediaInspect, list: mediaListAPI },
-  restoreJobCli: { restoreMedia, getProgress, listMedia, listFiles },
+  restoreJobCli: { restoreMedia, getProgress, getCreation, listMedia, listFiles },
 }));
 
 vi.mock("react-virtuoso", () => ({
@@ -84,6 +85,7 @@ beforeEach(() => {
   deviceList.mockReturnValue(call({ devices: [{ device: "/dev/nst0", busy: false, detail: "", kind: 1 }] }));
   mediaListAPI.mockReturnValue(call({ media: [] }));
   restoreMedia.mockReturnValue(call({}));
+  getCreation.mockReset().mockReturnValue(call({ unavailableReason: "" }));
 });
 
 describe("RestoreCard", () => {
@@ -205,6 +207,18 @@ describe("RestoreCard", () => {
     expect(await screen.findByText(/Verified · Linked · From the scratch directory/)).toBeInTheDocument();
     expect(screen.getByText(/Not restored · no usable copy/)).toBeInTheDocument();
     expect(screen.getByText(/pending · Rebuilt from its Media series/)).toBeInTheDocument();
+  });
+
+  it("names the folder the Job restores to", async () => {
+    getProgress.mockReturnValue(call({ progress: Progress.create({ totalFileCount: 1n }), summary: { pendingFiles: 0n } }));
+    listMedia.mockReturnValue(call({ media: [], hasMore: false }));
+    getCreation.mockReturnValue(
+      call({ request: { spec: { destination: { locationId: 7n, rootPath: "/srv/restore", path: "2026/trip" } } }, unavailableReason: "" }),
+    );
+    render(<RestoreCard job={Job.create({ id: 20n, kind: JobKind.RESTORE, status: JobStatus.COMPLETED })} />);
+
+    expect(await screen.findByText("Restore to /srv/restore/2026/trip")).toBeVisible();
+    expect(getCreation).toHaveBeenCalledExactlyOnceWith({ id: 20n, latest: false }, expect.anything());
   });
 
   it("restores without Media the pending files that no Media is needed for", async () => {

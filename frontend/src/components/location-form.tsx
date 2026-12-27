@@ -133,7 +133,7 @@ export const LocationForm = ({
             </Grid>
           </Grid>
         </SettingsSection>
-        <SettingsSection title={t`Advanced`} collapsible>
+        <SettingsSection title={t`Advanced`} description={value.useMmap ? t`Use mmap for content reads` : undefined} collapsible>
           <SettingsField
             label={t`Use mmap for content reads`}
             description={t`Use memory mapping when Archive and Scan read original file content. Off by default.`}

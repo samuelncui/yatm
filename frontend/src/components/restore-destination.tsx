@@ -3,7 +3,7 @@ import { Trans } from "@lingui/react/macro";
 import { Feedback } from "@/components/feedback";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, ListItemText, MenuItem, TextField } from "@mui/material";
+import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, ListItemText, MenuItem, TextField, Typography } from "@mui/material";
 import { UnfoldMore } from "@mui/icons-material";
 import { filesCli, locationCli } from "@/api";
 import { FileOperationKind, FileOperationSpec, type Location, type RestoreDestination } from "@/entity";
@@ -69,7 +69,6 @@ export const RestoreDestinationPicker = ({
           variant="outlined"
           endIcon={<UnfoldMore />}
           aria-label={t`Choose restore target`}
-          title={value && [value.location.rootPath, value.path].filter(Boolean).join("/")}
           disabled={disabled}
           onClick={() => {
             restoreRequest.current?.abort();
@@ -79,6 +78,11 @@ export const RestoreDestinationPicker = ({
           {value ? [value.location.name, value.path].filter(Boolean).join(" / ") : t`Choose folder…`}
         </Button>
       </div>
+      {value && (
+        <Typography variant="caption" color="textSecondary" component="div" sx={{ overflowWrap: "anywhere" }}>
+          <code>{[value.location.rootPath, value.path].filter(Boolean).join("/")}</code>
+        </Typography>
+      )}
       {notice && <Alert severity="info">{notice}</Alert>}
       {open && <RestoreDestinationDialog initial={value} onChoose={choose} onClose={() => setOpen(false)} />}
     </>
@@ -161,8 +165,8 @@ const RestoreDestinationDialog = ({
               {t`Select a Location`}
             </MenuItem>
             {options.map((item) => (
-              <MenuItem key={String(item.id)} value={String(item.id)} title={item.rootPath}>
-                <ListItemText primary={item.name} />
+              <MenuItem key={String(item.id)} value={String(item.id)} aria-label={item.name} aria-description={item.rootPath}>
+                <ListItemText primary={item.name} secondary={item.rootPath} sx={{ whiteSpace: "normal", overflowWrap: "anywhere" }} />
               </MenuItem>
             ))}
           </TextField>

@@ -81,9 +81,11 @@ their error beside the field at once, and page **Save** is refused until they ar
 straight into the page draft; page **Save** persists it and page **Cancel** discards it.
 **Reset to built-in** removes that set from the draft, so after Save that density code uses the
 built-in values.
-After **Refresh device details**, the section also lists the built-in values, with the label
-**Built-in**, for the loaded cartridge's density (or, without a cartridge, each density the drive
-supports) that has no set of its own. Their **Edit** adds a set started from those values. Adding a
+The table at the top shows the values in use for each LTO generation and where they come from: **Built-in**,
+or the source reference of your set. After **Refresh device details** it is limited to the loaded cartridge's
+density (or, without a cartridge, to each density the drive supports) and your sets. With **Read order** set to
+**Logical**, a read of a tar Tape still uses the values to decide between reading on and positioning; a read
+of an LTFS Tape does not use them. **Edit** on a built-in row adds a set started from those values. Adding a
 set for a density code likewise starts it from that code's built-in values, when it has any, so you
 replace only what you measured; the source reference stays empty for you to describe your
 measurement. The CLI's

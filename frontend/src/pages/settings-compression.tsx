@@ -68,7 +68,7 @@ const ExtensionListField = ({
         value={current}
         disabled={disabled}
         error={!!error}
-        helperText={error || helper}
+        helperText={error || [!value && builtin.length ? t`Built-in list.` : "", helper].filter(Boolean).join(" ")}
         slotProps={{ inputLabel: { shrink: true } }}
         onChange={(event) => {
           setText(event.target.value);

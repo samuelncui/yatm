@@ -94,7 +94,7 @@ export const PreviewSettingsBrowser = () => {
                     disabled={loading || saving}
                     options={draft.generators.map((_, index) => index)}
                     value={activeSelected}
-                    getOptionLabel={(index) => generatorLabel(draft, index)}
+                    getOptionLabel={(index) => generatorLabel(draft, index) + (draft.generators[index]?.enabled ? "" : ` · ${t`Off`}`)}
                     filterOptions={createFilterOptions<number>({
                       stringify: (index) => generatorLabel(draft, index) + " " + draft.generators[index].extensions.map((entry) => entry.name).join(" "),
                     })}
@@ -281,7 +281,12 @@ const GeneratorForm = ({
             />
           </Grid>
         </Grid>
-        <SettingsSection title={t`Advanced output`} collapsible hasError={hasError} description={t`File extensions and video sampling.`}>
+        <SettingsSection
+          title={t`Advanced output`}
+          collapsible
+          hasError={hasError}
+          description={extensionsSummary(generator.extensions.filter((entry) => entry.enabled).map((entry) => entry.name))}
+        >
           {options.oneofKind === "video" && (
             <Alert severity="info">
               {t`Samples cover the whole video. The minimum interval and maximum frame count limit sampling; available keyframes may produce fewer samples.`}
@@ -362,6 +367,13 @@ const GeneratorForm = ({
       </Stack>
     </FormControl>
   );
+};
+
+const extensionsSummary = (extensions: string[]): string => {
+  if (!extensions.length) return t`No file extensions`;
+  const names = extensions.slice(0, 6).join(", ");
+  const more = String(extensions.length - 6);
+  return extensions.length > 6 ? t`Extensions: ${names} and ${more} more` : t`Extensions: ${names}`;
 };
 
 const kindLabel = (kind: string): string => (kind === "image" ? t`Image` : kind === "video" ? t`Video` : kind);

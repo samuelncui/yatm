@@ -44,6 +44,7 @@ describe("Compression Settings", () => {
     expect(excluded).toHaveValue("zip, jpg");
     expect(screen.getByRole("textbox", { name: "Only-compress extensions" })).toHaveValue("");
     expect(screen.getByRole("button", { name: "Reset Excluded extensions to built-in" })).toBeDisabled();
+    expect(screen.getByText("Built-in list.")).toBeVisible();
     expect(screen.getByText(/Files below 4 KiB are written as is/)).toBeVisible();
   });
 
