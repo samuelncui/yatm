@@ -299,6 +299,22 @@ func exportCatalog(t *testing.T, root string) string {
 	return configuration
 }
 
+func TestExportLibraryLeavesTheCatalogAsItIs(t *testing.T) {
+	root := t.TempDir()
+	configuration := exportCatalog(t, root)
+	before, err := os.ReadFile(filepath.Join(root, "library.db"))
+	require.NoError(t, err)
+	result, err := exportCommand(t, "-config", configuration, "-output", filepath.Join(root, "export.jsonl")).CombinedOutput()
+	require.NoError(t, err, "%s", result)
+	after, err := os.ReadFile(filepath.Join(root, "library.db"))
+	require.NoError(t, err)
+	require.True(t, bytes.Equal(before, after), "the export changed the database")
+	info, err := os.Stat(filepath.Join(root, "library.db-wal"))
+	if err == nil {
+		require.Zero(t, info.Size())
+	}
+}
+
 func TestExportLibraryStdoutRemainsStreaming(t *testing.T) {
 	// The default output flag writes JSONL to stdout without allocating a named-file staging object.
 	root := t.TempDir()

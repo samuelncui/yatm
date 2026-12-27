@@ -30,7 +30,7 @@ type FileLocation struct {
 	MtimeNS   int64  `json:"mtime_ns,string"`
 
 	// FileID is the File this is the original of. A directory has none, so zero is stored as NULL.
-	FileID int64 `gorm:"default:(-);uniqueIndex:idx_file_locations_file" json:"file_id"`
+	FileID int64 `gorm:"default:null;uniqueIndex:idx_file_locations_file" json:"file_id"`
 }
 
 // originalTable places the originals of a Location.

@@ -19,7 +19,6 @@ import (
 	"github.com/samuelncui/yatm/internal/dataformat"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/resource"
-	settingspkg "github.com/samuelncui/yatm/internal/settings"
 	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 )
@@ -109,18 +108,9 @@ func streamLibrary(ctx context.Context, configPath string, output io.Writer, typ
 		return err
 	}
 
-	// Bring the validated release format up to date before streaming the export.
-	settings := settingspkg.New(db, settingspkg.PreviewDefinition{})
-	lib := library.NewWithSettings(db, settings.LibraryReader)
-	if err := lib.AutoMigrate(); err != nil {
-		return err
-	}
-	if err := settings.AutoMigrate(); err != nil {
-		return err
-	}
-
-	// Stream the JSON Lines snapshot to its destination.
-	if err := lib.Export(ctx, output, types); err != nil {
+	// Stream the JSON Lines snapshot to its destination. An export only reads: the service that runs beside it owns
+	// the tables.
+	if err := library.New(db).Export(ctx, output, types); err != nil {
 		return fmt.Errorf("export library failed, %w", err)
 	}
 	return nil
