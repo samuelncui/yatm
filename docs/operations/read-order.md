@@ -126,7 +126,9 @@ that device's read parameters for the cartridge's recorded density. It names onl
 Job loads the cartridge. It runs on one of two cartridges:
 
 - Any cartridge with two full wraps of data (about 37 GB on LTO-5; a failed run states the amount
-  for the loaded cartridge), whether or not the Library knows it, tar or LTFS:
+  for the loaded cartridge), whether or not the Library knows it, tar or LTFS. The data must be evenly
+  distributed on these wraps: a cartridge with records of different sizes, or one the drive rewrote parts
+  of while writing, can fail, and a different cartridge is then the answer:
   `yatm-cli calibration create --device <configured device>`.
   The Job reads no files, changes no data and runs no Tape script, so the cartridge's encryption
   key is not needed. It converts wraps to bytes with the nominal native capacity of the
@@ -167,8 +169,8 @@ the read rate to a whole byte per second and the streaming distance to a whole b
 built-in values for that density, so the stored set is complete on its own.
 
 The result applies to that drive and density code only. Edit it or use **Reset to built-in** like
-any other set. Deleting the Job keeps the stored set. If the moves do not fit the positioning model
-the read planner assumes, the Job fails and leaves Device settings unchanged; so does any other
+any other set. Deleting the Job keeps the stored set. If the positioning times are too irregular
+for the read planner's model, the Job fails and leaves Device settings unchanged; so does any other
 failure or cancellation, which also unloads the cartridge unless it was the wrong cartridge (a
 different barcode, or a registered one for test data). There is no retry: create a new
 Calibration.
