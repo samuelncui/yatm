@@ -13,12 +13,20 @@ cd /opt/yatm
   -install-root /opt/yatm -service-stopped
 "$yatm_release_dir/yatm-migrate" -config ./config.yaml -phase config-plan \
   -plan-file "$yatm_reports_dir/config-plan.json"
-# Review the configuration diff, Location imports and preserved Settings before Prepare.
+```
+
+Review the configuration diff, Location imports and preserved Settings before Prepare:
+
+```shell
 "$yatm_release_dir/yatm-migrate" -config ./config.yaml -phase config-check \
   -plan-file "$yatm_reports_dir/config-plan.json" -service-stopped
 "$yatm_release_dir/yatm-migrate" -config ./config.yaml -phase prepare \
   -report-file "$yatm_reports_dir/migration.json"
-# Review the report and historical manifests before continuing.
+```
+
+Review the report and historical manifests before continuing:
+
+```shell
 "$yatm_release_dir/yatm-migrate" -config ./config.yaml -phase commit --confirm
 "$yatm_release_dir/yatm-migrate" -config ./config.yaml -phase cleanup \
   -install-root /opt/yatm -backup-root "$yatm_backup_dir" --confirm

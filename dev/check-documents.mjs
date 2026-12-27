@@ -93,6 +93,13 @@ for (const document of markdown) {
   const text = fs.readFileSync(path.join(repository, document), "utf8");
   assert(!/(?:^|[\s`'"(])\.local(?:\/|\b)/m.test(text), `Repository document refers to private workspace material: ${document}`);
 
+  // An interactive zsh runs a pasted comment as a command. Users paste from these documents; a block that starts
+  // with #! is a script file.
+  const pasted = document === "README.md" || document.startsWith("docs/operations/");
+  for (const [, block] of !pasted ? [] : text.matchAll(/^[ \t]*```(?:shell|bash|sh)\n([\s\S]*?)^[ \t]*```/gm)) {
+    assert(/^\s*#!/.test(block) || !/(?:^|\s)#(?:\s|$)/m.test(block), `Repository document has a comment in a command to paste: ${document}\n${block}`);
+  }
+
   for (const match of text.matchAll(localLink)) {
     const href = match[1].replace(/^<|>$/g, "");
     if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href)) continue;

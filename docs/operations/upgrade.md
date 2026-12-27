@@ -22,10 +22,11 @@ Before changing its programs by hand, take a
 2. **Let running Jobs finish.** The upgrade stops before touching the service while a Job is
    running. `yatm-cli --server http://127.0.0.1:8080 job list` shows their state.
 
-3. **Download the target version's installer.** Do not reuse the copy inside the installation:
+3. **Download the target version's installer.** Do not reuse the copy inside the installation.
+   Replace `vX.Y.Z` with the target [release tag](https://github.com/samuelncui/yatm/releases):
 
    ```shell
-   VERSION=vX.Y.Z  # the target release tag
+   VERSION=vX.Y.Z
    curl --fail --location --output install-release.sh \
      "https://raw.githubusercontent.com/samuelncui/yatm/$VERSION/install-release.sh"
    ```

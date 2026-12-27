@@ -20,10 +20,11 @@ hardware qualification.
 
 ## Step-by-Step Installation
 
-1. **Download the installer** for the version you want. Alpha releases need an explicit version:
+1. **Download the installer** for the version you want. Alpha releases need an explicit version.
+   Replace `vX.Y.Z` with the [release tag](https://github.com/samuelncui/yatm/releases):
 
    ```shell
-   VERSION=vX.Y.Z  # the release tag
+   VERSION=vX.Y.Z
    curl --fail --location --output install-release.sh \
      "https://raw.githubusercontent.com/samuelncui/yatm/$VERSION/install-release.sh"
    bash install-release.sh --help
@@ -96,10 +97,10 @@ v1 packages require a matching SHA-256 checksum before any included program exec
 
 ## Manual Installation
 
-For a fresh manual installation from a downloaded archive, verify its companion checksum before extraction. Then install the package and bind acceptance to the versioned programs and the systemd-owned process:
+For a fresh manual installation from a downloaded archive, verify its companion checksum before extraction. Then install the package and bind acceptance to the versioned programs and the systemd-owned process. `vX.Y.Z` is the release tag of the archive:
 
 ```shell
-VERSION=vX.Y.Z  # the release tag
+VERSION=vX.Y.Z
 sha256sum --check "yatm-linux-amd64-${VERSION}.tar.gz.sha256"
 sudo mkdir -p /opt/yatm
 sudo tar -xzf "yatm-linux-amd64-${VERSION}.tar.gz" -C /opt/yatm

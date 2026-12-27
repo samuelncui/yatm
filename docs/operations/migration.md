@@ -24,10 +24,11 @@ default `/opt/yatm` installation and the `yatm-httpd.service` unit; add `--insta
 
 ## Step-by-Step Upgrade
 
-1. **Download the v1 installer.** Do not reuse the `install-release.sh` inside the old installation:
+1. **Download the v1 installer.** Do not reuse the `install-release.sh` inside the old installation.
+   Replace `vX.Y.Z` with the [release tag](https://github.com/samuelncui/yatm/releases):
 
    ```shell
-   VERSION=vX.Y.Z  # the release tag, from https://github.com/samuelncui/yatm/releases
+   VERSION=vX.Y.Z
    curl --fail --location --output install-release.sh \
      "https://raw.githubusercontent.com/samuelncui/yatm/$VERSION/install-release.sh"
    ```
@@ -94,10 +95,10 @@ default `/opt/yatm` installation and the `yatm-httpd.service` unit; add `--insta
 If the upgrade fails, the installer prints the failed stage and the backup directory. Before the
 service stopped, the old service keeps running unchanged. After that, YATM stays stopped. Return to
 v0.1.x with the installed copy of the v1 installer, or the downloaded one if the upgrade failed
-before installing it:
+before installing it, and the name of that backup directory:
 
 ```shell
-sudo bash /opt/yatm/install-release.sh --restore-backup <backup directory name>
+sudo bash /opt/yatm/install-release.sh --restore-backup BACKUP_DIRECTORY
 ```
 
 [Restore a Backup](upgrade.md#restore-a-backup) describes what the command does. Rollback restores

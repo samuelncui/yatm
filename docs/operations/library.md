@@ -132,13 +132,13 @@ Open **Tools → Identical files**, or **Find identical files** from Files. Noth
 ```shell
 yatm-cli identical find --source library
 yatm-cli identical find --source locations --root 12 --root 18
-yatm-cli identical rows --result <result-id> --from-position 100 --limit 100
-yatm-cli identical rows --result <result-id> --sort-key size --from-position 100 --limit 100
-yatm-cli identical positions --result <result-id> --file-id <id>
-yatm-cli identical close --result <result-id>
-yatm-cli identical merge --group <id> --fingerprint <fingerprint> --target-file <id> [--dryrun]
-yatm-cli identical keep --source locations --root 12 --root 18 --group <id> --fingerprint <fingerprint> --keep-location 12 --keep-path Photos/image.jpg [--dryrun]
-yatm-cli files remove-version --file-id <id> --version-id <id> [--dryrun]
+yatm-cli identical rows --result RESULT_ID --from-position 100 --limit 100
+yatm-cli identical rows --result RESULT_ID --sort-key size --from-position 100 --limit 100
+yatm-cli identical positions --result RESULT_ID --file-id FILE_ID
+yatm-cli identical close --result RESULT_ID
+yatm-cli identical merge --group GROUP_ID --fingerprint FINGERPRINT --target-file FILE_ID
+yatm-cli identical keep --source locations --root 12 --root 18 --group GROUP_ID --fingerprint FINGERPRINT --keep-location 12 --keep-path Photos/image.jpg
+yatm-cli files remove-version --file-id FILE_ID --version-id VERSION_ID
 ```
 
-`find` returns a `result_id` and row counts; `rows` reads the result from a row position, a group header row carries the `--group` ID and `--fingerprint` that `merge` and `keep` take, and `close` releases the result early. A result expires after 30 minutes idle or a service restart, and then requires a new Find. Reuse the exact source/root scope and current fingerprint for mutations; changed groups require refresh. Keep acts on the whole current group, including members not yet loaded. Version removal deletes the catalog record only; later existing coverage reconciliation can recreate it.
+`find` returns a `result_id` and row counts; `rows` reads the result from a row position, a group header row carries the `--group` ID and `--fingerprint` that `merge` and `keep` take, and `close` releases the result early. `merge`, `keep` and `remove-version` show what they would change with `--dryrun`. A result expires after 30 minutes idle or a service restart, and then requires a new Find. Reuse the exact source/root scope and current fingerprint for mutations; changed groups require refresh. Keep acts on the whole current group, including members not yet loaded. Version removal deletes the catalog record only; later existing coverage reconciliation can recreate it.

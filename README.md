@@ -29,10 +29,10 @@ workflows do not require a Tape drive. See [installation requirements](docs/oper
 
 ## Get Started
 
-The default installer selects the stable release. Install an Alpha with its exact-version installer; no local compilation is required:
+The default installer selects the stable release. Install an Alpha with its exact-version installer; no local compilation is required. Replace `vX.Y.Z` with a [release tag](https://github.com/samuelncui/yatm/releases):
 
 ```shell
-VERSION=vX.Y.Z  # a release tag from https://github.com/samuelncui/yatm/releases
+VERSION=vX.Y.Z
 curl --fail --location --output install-release.sh \
   "https://raw.githubusercontent.com/samuelncui/yatm/$VERSION/install-release.sh"
 sudo bash install-release.sh --version "$VERSION" --check

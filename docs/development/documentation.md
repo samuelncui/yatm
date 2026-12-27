@@ -40,8 +40,10 @@ decision. When they conflict, update the lower-level documents, code and tests t
    for repository documentation.
 7. Before delivery, run `make check` or at minimum `node dev/check-documents.mjs` and
    `git diff --check`. The document check enforces the placement and index rules of
-   [AGENTS.md](../../AGENTS.md#documentation), valid relative links and the absence of
-   private/history references.
+   [AGENTS.md](../../AGENTS.md#documentation), valid relative links, the absence of
+   private/history references, and commands without comments in the fenced shell blocks of the README and
+   the user guides: users paste them, and an interactive zsh runs a comment as a command. Say it in the
+   text around the block.
 
 A research study states its objective, the source versions it studied, confirmed findings, community
 observations, unresolved questions and criteria for evaluating possible approaches. It describes the
