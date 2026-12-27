@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 type characterInfo struct{ fs.FileInfo }
@@ -90,4 +92,20 @@ func TestOwnershipReasonsAndAliases(t *testing.T) {
 			t.Fatalf("ownership error=%v, want=%v", err, tc.want)
 		}
 	}
+}
+
+func TestIdentityDriveReadsWhatTheKernelKeeps(t *testing.T) {
+	device := t.TempDir()
+	vendor, serial := Identity{Key: device}.Drive()
+	require.Empty(t, vendor)
+	require.Empty(t, serial)
+
+	// The vendor is padded, and the serial number follows the header of its page.
+	require.NoError(t, os.WriteFile(filepath.Join(device, "vendor"), []byte("HP      \n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(device, "vpd_pg80"), []byte("\x01\x80\x00\x0aTEST000001"), 0o600))
+	vendor, serial = Identity{Key: device}.Drive()
+	require.Equal(t, "HP", vendor)
+	require.Equal(t, "TEST000001", serial)
+	vendor, serial = Identity{}.Drive()
+	require.Empty(t, vendor+serial)
 }

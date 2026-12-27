@@ -12,6 +12,7 @@ service MediaService {
   rpc Delete(DeleteMediaRequest) returns (DeleteMediaResponse) {}
   rpc ListPositions(ListMediaPositionsRequest) returns (ListMediaPositionsResponse) {}
   rpc ResolveDifferences(ResolveDifferencesRequest) returns (ResolveDifferencesResponse) {}
+  rpc ListTapeWrites(ListTapeWritesRequest) returns (ListTapeWritesResponse) {}
   rpc ListDevices(ListDevicesRequest) returns (ListDevicesResponse) {}
   rpc InspectDevice(InspectDeviceRequest) returns (InspectDeviceResponse) {}
   rpc CreateSeries(CreateSeriesRequest) returns (CreateSeriesResponse) {}
@@ -123,6 +124,41 @@ message ResolveDifferencesRequest {
 message ResolveDifferencesResponse {
   // Copies this call resolved.
   int64 position_count = 1;
+}
+
+// Lists what the drives reported at the end of the writes to one registered Tape, newest first.
+message ListTapeWritesRequest {
+  int64 id = 1;
+  // At most 200; 50 when absent.
+  optional int64 limit = 2;
+  optional int64 offset = 3;
+}
+
+message ListTapeWritesResponse {
+  repeated TapeWriteReport reports = 1;
+  bool has_more = 2;
+}
+
+// One write with what it says about the Tape and the drive.
+message TapeWriteReport {
+  TapeWrite write = 1;
+  // Rewritten data sets as a percentage of the written ones; absent when unknown.
+  optional double rewritten_percent = 2;
+  // The capacity the write took beyond its data, as a percentage of the data; absent when unknown.
+  optional double extra_capacity_percent = 3;
+  TapeWriteQuality quality = 4;
+  // The names of the set TapeAlert flags.
+  repeated string alerts = 5;
+}
+
+enum TapeWriteQuality {
+  TAPE_WRITE_QUALITY_UNSPECIFIED = 0;
+  // The drive did not report enough, or the write was too short to judge.
+  TAPE_WRITE_QUALITY_UNKNOWN = 1;
+  TAPE_WRITE_QUALITY_GOOD = 2;
+  // The drive could not write a data set, rewrote more than 5% of the data or, when it does not report
+  // that, the write took more than 5% more capacity than its data.
+  TAPE_WRITE_QUALITY_ABOVE_LIMIT = 3;
 }
 
 message CreateSeriesRequest {

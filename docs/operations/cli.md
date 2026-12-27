@@ -325,6 +325,13 @@ The [Jobs guide](jobs.md#close-a-series) explains when the series stops acceptin
   `encryption_key_saved`, never the key. The Device's read order applies to each read attempt, and
   the Job log records the requested and effective order with any fallback reason.
 
+## Tape Write Reports
+
+`media writes ID` prints what the drives reported at the end of the writes to a Tape, newest first. Each report
+has the drive's values under `write`, where a value the drive did not give is absent, `rewritten_percent`
+or `extra_capacity_percent`, and the `quality`. `--limit` and `--offset` page through a long history.
+[Check How Well a Tape Was Written](devices.md#check-how-well-a-tape-was-written) explains the values.
+
 ## Device Diagnostics
 
 `device list` prints every configured Tape entry, then every configured Disc entry, then every Hard disk

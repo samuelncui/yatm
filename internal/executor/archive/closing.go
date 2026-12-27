@@ -190,7 +190,7 @@ func (a *jobArchiveRunner) writeClosingMember(
 		return err
 	}
 	session, err := a.exe.OpenWriteSession(ctx, a.job.ID, a.logger, a.state.MediaWait, target,
-		func(attempt *mediapkg.Attempt) { attempt.Series = series })
+		func(attempt *mediapkg.Attempt) { attempt.Series, attempt.TapeWritten = series, a.tapeWrite.Store })
 	if err != nil && member.media == nil {
 		return err
 	}

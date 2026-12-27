@@ -57,18 +57,25 @@ func TestDataAreaRange(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestMediaProfileEqualExceptSeries(t *testing.T) {
+func TestMediaProfileSameMedia(t *testing.T) {
 	left, right := NewVolumeProfile("serial", false), NewVolumeProfile("serial", false)
 	left.Series = &SeriesMemberProfile{WriteState: SeriesWriteState_SERIES_WRITE_STATE_WRITING}
-	require.True(t, left.EqualExceptSeries(right))
-	require.True(t, right.EqualExceptSeries(left))
+	require.True(t, left.SameMedia(right))
+	require.True(t, right.SameMedia(left))
 	require.NotNil(t, left.Series, "comparing changes neither profile")
 	right.Series = &SeriesMemberProfile{Lost: true}
-	require.True(t, left.EqualExceptSeries(right))
-	require.False(t, left.EqualExceptSeries(NewVolumeProfile("other", false)))
-	require.False(t, left.EqualExceptSeries(nil))
-	require.True(t, (*MediaProfile)(nil).EqualExceptSeries(nil))
+	require.True(t, left.SameMedia(right))
+	require.False(t, left.SameMedia(NewVolumeProfile("other", false)))
+	require.False(t, left.SameMedia(nil))
+	require.True(t, (*MediaProfile)(nil).SameMedia(nil))
 	require.False(t, proto.Equal(left, right))
+
+	// Every write to a Tape adds a record.
+	written := NewTapeProfile(nil, "key")
+	written.TapeWrites = []*TapeWrite{{WrittenAtNs: 1, DataBytes: proto.Uint64(5)}}
+	require.True(t, written.SameMedia(NewTapeProfile(nil, "key")))
+	require.False(t, written.SameMedia(NewTapeProfile(nil, "other")))
+	require.Len(t, written.TapeWrites, 1)
 }
 
 func TestDataAreaOffset(t *testing.T) {

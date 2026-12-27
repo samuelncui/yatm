@@ -13,6 +13,7 @@ import { reflectionMergePartial } from "@protobuf-ts/runtime";
 import { MessageType } from "@protobuf-ts/runtime";
 import { ArchiveMediaTarget } from "./media";
 import { MediaSeries } from "./media";
+import { TapeWrite } from "./media";
 import { ScanVanishedChoice } from "./position";
 import { ScanContentChoice } from "./position";
 import { Position } from "./position";
@@ -297,6 +298,73 @@ export interface ResolveDifferencesResponse {
      * @generated from protobuf field: int64 position_count = 1
      */
     positionCount: bigint;
+}
+/**
+ * Lists what the drives reported at the end of the writes to one registered Tape, newest first.
+ *
+ * @generated from protobuf message yatm.v1.ListTapeWritesRequest
+ */
+export interface ListTapeWritesRequest {
+    /**
+     * @generated from protobuf field: int64 id = 1
+     */
+    id: bigint;
+    /**
+     * At most 200; 50 when absent.
+     *
+     * @generated from protobuf field: optional int64 limit = 2
+     */
+    limit?: bigint;
+    /**
+     * @generated from protobuf field: optional int64 offset = 3
+     */
+    offset?: bigint;
+}
+/**
+ * @generated from protobuf message yatm.v1.ListTapeWritesResponse
+ */
+export interface ListTapeWritesResponse {
+    /**
+     * @generated from protobuf field: repeated yatm.v1.TapeWriteReport reports = 1
+     */
+    reports: TapeWriteReport[];
+    /**
+     * @generated from protobuf field: bool has_more = 2
+     */
+    hasMore: boolean;
+}
+/**
+ * One write with what it says about the Tape and the drive.
+ *
+ * @generated from protobuf message yatm.v1.TapeWriteReport
+ */
+export interface TapeWriteReport {
+    /**
+     * @generated from protobuf field: yatm.v1.TapeWrite write = 1
+     */
+    write?: TapeWrite;
+    /**
+     * Rewritten data sets as a percentage of the written ones; absent when unknown.
+     *
+     * @generated from protobuf field: optional double rewritten_percent = 2
+     */
+    rewrittenPercent?: number;
+    /**
+     * The capacity the write took beyond its data, as a percentage of the data; absent when unknown.
+     *
+     * @generated from protobuf field: optional double extra_capacity_percent = 3
+     */
+    extraCapacityPercent?: number;
+    /**
+     * @generated from protobuf field: yatm.v1.TapeWriteQuality quality = 4
+     */
+    quality: TapeWriteQuality;
+    /**
+     * The names of the set TapeAlert flags.
+     *
+     * @generated from protobuf field: repeated string alerts = 5
+     */
+    alerts: string[];
 }
 /**
  * @generated from protobuf message yatm.v1.CreateSeriesRequest
@@ -989,6 +1057,32 @@ export interface TapeDeviceReport {
      * @generated from protobuf field: repeated uint32 supported_density_codes = 20
      */
     supportedDensityCodes: number[];
+}
+/**
+ * @generated from protobuf enum yatm.v1.TapeWriteQuality
+ */
+export enum TapeWriteQuality {
+    /**
+     * @generated from protobuf enum value: TAPE_WRITE_QUALITY_UNSPECIFIED = 0;
+     */
+    UNSPECIFIED = 0,
+    /**
+     * The drive did not report enough, or the write was too short to judge.
+     *
+     * @generated from protobuf enum value: TAPE_WRITE_QUALITY_UNKNOWN = 1;
+     */
+    UNKNOWN = 1,
+    /**
+     * @generated from protobuf enum value: TAPE_WRITE_QUALITY_GOOD = 2;
+     */
+    GOOD = 2,
+    /**
+     * The drive could not write a data set, rewrote more than 5% of the data or, when it does not report
+     * that, the write took more than 5% more capacity than its data.
+     *
+     * @generated from protobuf enum value: TAPE_WRITE_QUALITY_ABOVE_LIMIT = 3;
+     */
+    ABOVE_LIMIT = 3
 }
 /**
  * @generated from protobuf enum yatm.v1.DeviceKind
@@ -2098,6 +2192,198 @@ class ResolveDifferencesResponse$Type extends MessageType<ResolveDifferencesResp
  * @generated MessageType for protobuf message yatm.v1.ResolveDifferencesResponse
  */
 export const ResolveDifferencesResponse = new ResolveDifferencesResponse$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class ListTapeWritesRequest$Type extends MessageType<ListTapeWritesRequest> {
+    constructor() {
+        super("yatm.v1.ListTapeWritesRequest", [
+            { no: 1, name: "id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 2, name: "limit", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 3, name: "offset", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
+        ]);
+    }
+    create(value?: PartialMessage<ListTapeWritesRequest>): ListTapeWritesRequest {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.id = 0n;
+        if (value !== undefined)
+            reflectionMergePartial<ListTapeWritesRequest>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ListTapeWritesRequest): ListTapeWritesRequest {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* int64 id */ 1:
+                    message.id = reader.int64().toBigInt();
+                    break;
+                case /* optional int64 limit */ 2:
+                    message.limit = reader.int64().toBigInt();
+                    break;
+                case /* optional int64 offset */ 3:
+                    message.offset = reader.int64().toBigInt();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: ListTapeWritesRequest, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* int64 id = 1; */
+        if (message.id !== 0n)
+            writer.tag(1, WireType.Varint).int64(message.id);
+        /* optional int64 limit = 2; */
+        if (message.limit !== undefined)
+            writer.tag(2, WireType.Varint).int64(message.limit);
+        /* optional int64 offset = 3; */
+        if (message.offset !== undefined)
+            writer.tag(3, WireType.Varint).int64(message.offset);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.ListTapeWritesRequest
+ */
+export const ListTapeWritesRequest = new ListTapeWritesRequest$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class ListTapeWritesResponse$Type extends MessageType<ListTapeWritesResponse> {
+    constructor() {
+        super("yatm.v1.ListTapeWritesResponse", [
+            { no: 1, name: "reports", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => TapeWriteReport },
+            { no: 2, name: "has_more", kind: "scalar", T: 8 /*ScalarType.BOOL*/ }
+        ]);
+    }
+    create(value?: PartialMessage<ListTapeWritesResponse>): ListTapeWritesResponse {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.reports = [];
+        message.hasMore = false;
+        if (value !== undefined)
+            reflectionMergePartial<ListTapeWritesResponse>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ListTapeWritesResponse): ListTapeWritesResponse {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* repeated yatm.v1.TapeWriteReport reports */ 1:
+                    message.reports.push(TapeWriteReport.internalBinaryRead(reader, reader.uint32(), options));
+                    break;
+                case /* bool has_more */ 2:
+                    message.hasMore = reader.bool();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: ListTapeWritesResponse, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* repeated yatm.v1.TapeWriteReport reports = 1; */
+        for (let i = 0; i < message.reports.length; i++)
+            TapeWriteReport.internalBinaryWrite(message.reports[i], writer.tag(1, WireType.LengthDelimited).fork(), options).join();
+        /* bool has_more = 2; */
+        if (message.hasMore !== false)
+            writer.tag(2, WireType.Varint).bool(message.hasMore);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.ListTapeWritesResponse
+ */
+export const ListTapeWritesResponse = new ListTapeWritesResponse$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class TapeWriteReport$Type extends MessageType<TapeWriteReport> {
+    constructor() {
+        super("yatm.v1.TapeWriteReport", [
+            { no: 1, name: "write", kind: "message", T: () => TapeWrite },
+            { no: 2, name: "rewritten_percent", kind: "scalar", opt: true, T: 1 /*ScalarType.DOUBLE*/ },
+            { no: 3, name: "extra_capacity_percent", kind: "scalar", opt: true, T: 1 /*ScalarType.DOUBLE*/ },
+            { no: 4, name: "quality", kind: "enum", T: () => ["yatm.v1.TapeWriteQuality", TapeWriteQuality, "TAPE_WRITE_QUALITY_"] },
+            { no: 5, name: "alerts", kind: "scalar", repeat: 2 /*RepeatType.UNPACKED*/, T: 9 /*ScalarType.STRING*/ }
+        ]);
+    }
+    create(value?: PartialMessage<TapeWriteReport>): TapeWriteReport {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.quality = 0;
+        message.alerts = [];
+        if (value !== undefined)
+            reflectionMergePartial<TapeWriteReport>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: TapeWriteReport): TapeWriteReport {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* yatm.v1.TapeWrite write */ 1:
+                    message.write = TapeWrite.internalBinaryRead(reader, reader.uint32(), options, message.write);
+                    break;
+                case /* optional double rewritten_percent */ 2:
+                    message.rewrittenPercent = reader.double();
+                    break;
+                case /* optional double extra_capacity_percent */ 3:
+                    message.extraCapacityPercent = reader.double();
+                    break;
+                case /* yatm.v1.TapeWriteQuality quality */ 4:
+                    message.quality = reader.int32();
+                    break;
+                case /* repeated string alerts */ 5:
+                    message.alerts.push(reader.string());
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: TapeWriteReport, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* yatm.v1.TapeWrite write = 1; */
+        if (message.write)
+            TapeWrite.internalBinaryWrite(message.write, writer.tag(1, WireType.LengthDelimited).fork(), options).join();
+        /* optional double rewritten_percent = 2; */
+        if (message.rewrittenPercent !== undefined)
+            writer.tag(2, WireType.Bit64).double(message.rewrittenPercent);
+        /* optional double extra_capacity_percent = 3; */
+        if (message.extraCapacityPercent !== undefined)
+            writer.tag(3, WireType.Bit64).double(message.extraCapacityPercent);
+        /* yatm.v1.TapeWriteQuality quality = 4; */
+        if (message.quality !== 0)
+            writer.tag(4, WireType.Varint).int32(message.quality);
+        /* repeated string alerts = 5; */
+        for (let i = 0; i < message.alerts.length; i++)
+            writer.tag(5, WireType.LengthDelimited).string(message.alerts[i]);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.TapeWriteReport
+ */
+export const TapeWriteReport = new TapeWriteReport$Type();
 // @generated message type with reflection information, may provide speed optimized methods
 class CreateSeriesRequest$Type extends MessageType<CreateSeriesRequest> {
     constructor() {
@@ -4023,6 +4309,7 @@ export const MediaService = new ServiceType("yatm.v1.MediaService", [
     { name: "Delete", options: {}, I: DeleteMediaRequest, O: DeleteMediaResponse },
     { name: "ListPositions", options: {}, I: ListMediaPositionsRequest, O: ListMediaPositionsResponse },
     { name: "ResolveDifferences", options: {}, I: ResolveDifferencesRequest, O: ResolveDifferencesResponse },
+    { name: "ListTapeWrites", options: {}, I: ListTapeWritesRequest, O: ListTapeWritesResponse },
     { name: "ListDevices", options: {}, I: ListDevicesRequest, O: ListDevicesResponse },
     { name: "InspectDevice", options: {}, I: InspectDeviceRequest, O: InspectDeviceResponse },
     { name: "CreateSeries", options: {}, I: CreateSeriesRequest, O: CreateSeriesResponse },

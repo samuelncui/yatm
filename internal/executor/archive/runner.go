@@ -9,6 +9,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
+	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 )
@@ -37,8 +38,10 @@ type jobArchiveRunner struct {
 	// previousMedia is the last Media this Job wrote, 0 for none; a reopened runner takes the newest one
 	// that holds an item.
 	previousMedia atomic.Int64
-	logFile       *executor.JobLogWriter
-	logger        *logrus.Logger
+	// tapeWrite is what the drive reported about the write that ends, until its Media record takes it.
+	tapeWrite atomic.Pointer[mediapkg.TapeWriteReport]
+	logFile   *executor.JobLogWriter
+	logger    *logrus.Logger
 }
 
 func newRunner(ctx context.Context, exe *executor.Executor, job *executor.Job) (executor.Runner, error) {

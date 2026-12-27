@@ -341,6 +341,7 @@ type ltfsWriteSession struct {
 	tapeDir    string
 	indexPath  string
 	recycleKey func()
+	reporter   *ltfsWriteReporter
 }
 
 // ltfsMedia is what an LTFS write needs to run its scripts: the Media, the file of its key and the step
@@ -437,8 +438,10 @@ func (b *ltfsBackend) mountWrite(
 	if err != nil {
 		return nil, err
 	}
+	var reporter *ltfsWriteReporter
 	defer func() {
 		if result == nil {
+			reporter.report()
 			returnErr = errors.Join(returnErr, handle.Unmount(context.WithoutCancel(ctx), mountPoint, tapeDir))
 		}
 	}()
@@ -448,9 +451,11 @@ func (b *ltfsBackend) mountWrite(
 		return nil, fmt.Errorf("remove mounted LTFS index failed, barcode=%q, %w", barcode, err)
 	}
 
-	// Transfer only the physical Session resources; the attempt still owns its device lease.
+	// Transfer only the physical Session resources; the attempt still owns its device lease. A member writes its
+	// parity before it has a Session, so a failure there ends a write too.
+	reporter = newLTFSWriteReporter(a, handle, mountPoint)
 	if a.Series != nil {
-		return b.openSeriesWrite(ctx, a, handle, pending, mountPoint, tapeDir, indexPath)
+		return b.openSeriesWrite(ctx, a, handle, pending, reporter, mountPoint, tapeDir, indexPath)
 	}
 	session := &ltfsWriteSession{
 		FileWriter: FileWriter{
@@ -459,7 +464,7 @@ func (b *ltfsBackend) mountWrite(
 		},
 		MountedFiles: MountedFiles{Root: mountPoint},
 		tape:         handle, barcode: barcode, tapeDir: tapeDir, indexPath: indexPath,
-		recycleKey: pending.recycle,
+		recycleKey: pending.recycle, reporter: reporter,
 	}
 	session.Namer.Existing = ExistingPath(mountPoint, a.RecordedPaths(ctx, pending.media))
 	return session, nil
@@ -469,7 +474,7 @@ func (b *ltfsBackend) mountWrite(
 // is unmounted and its captured Index lists it, so a new member is recorded then, and the data object is
 // as long as the Index says.
 func (b *ltfsBackend) openSeriesWrite(
-	ctx context.Context, a *Attempt, handle *device.Tape, pending *ltfsMedia, mountPoint, tapeDir, indexPath string,
+	ctx context.Context, a *Attempt, handle *device.Tape, pending *ltfsMedia, reporter *ltfsWriteReporter, mountPoint, tapeDir, indexPath string,
 ) (WriteSession, error) {
 	_, available, err := filesystemCapacity(mountPoint)
 	if err != nil {
@@ -484,6 +489,7 @@ func (b *ltfsBackend) openSeriesWrite(
 	}
 	session, places, err := openFileSeries(ctx, a, pending.media, files, false, a.RecordedPaths(ctx, pending.media), func(ctx context.Context) error {
 		defer pending.recycle()
+		reporter.report()
 		return handle.Unmount(ctx, mountPoint, tapeDir)
 	})
 	if err != nil {
@@ -561,6 +567,7 @@ func (s *ltfsWriteSession) Target(relative string, size int64) (TargetRef, error
 func (s *ltfsWriteSession) Finalize(ctx context.Context, cause error) (*WriteResult, error) {
 	// Establish the physical durability boundary before consulting any captured Index.
 	defer s.recycleKey()
+	s.reporter.report()
 	if err := s.tape.Unmount(ctx, s.Root, s.tapeDir); err != nil {
 		return nil, errors.Join(ErrFinalizeUnusable, err)
 	}

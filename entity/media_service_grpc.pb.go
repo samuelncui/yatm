@@ -25,6 +25,7 @@ const (
 	MediaService_Delete_FullMethodName             = "/yatm.v1.MediaService/Delete"
 	MediaService_ListPositions_FullMethodName      = "/yatm.v1.MediaService/ListPositions"
 	MediaService_ResolveDifferences_FullMethodName = "/yatm.v1.MediaService/ResolveDifferences"
+	MediaService_ListTapeWrites_FullMethodName     = "/yatm.v1.MediaService/ListTapeWrites"
 	MediaService_ListDevices_FullMethodName        = "/yatm.v1.MediaService/ListDevices"
 	MediaService_InspectDevice_FullMethodName      = "/yatm.v1.MediaService/InspectDevice"
 	MediaService_CreateSeries_FullMethodName       = "/yatm.v1.MediaService/CreateSeries"
@@ -43,6 +44,7 @@ type MediaServiceClient interface {
 	Delete(ctx context.Context, in *DeleteMediaRequest, opts ...grpc.CallOption) (*DeleteMediaResponse, error)
 	ListPositions(ctx context.Context, in *ListMediaPositionsRequest, opts ...grpc.CallOption) (*ListMediaPositionsResponse, error)
 	ResolveDifferences(ctx context.Context, in *ResolveDifferencesRequest, opts ...grpc.CallOption) (*ResolveDifferencesResponse, error)
+	ListTapeWrites(ctx context.Context, in *ListTapeWritesRequest, opts ...grpc.CallOption) (*ListTapeWritesResponse, error)
 	ListDevices(ctx context.Context, in *ListDevicesRequest, opts ...grpc.CallOption) (*ListDevicesResponse, error)
 	InspectDevice(ctx context.Context, in *InspectDeviceRequest, opts ...grpc.CallOption) (*InspectDeviceResponse, error)
 	CreateSeries(ctx context.Context, in *CreateSeriesRequest, opts ...grpc.CallOption) (*CreateSeriesResponse, error)
@@ -113,6 +115,15 @@ func (c *mediaServiceClient) ResolveDifferences(ctx context.Context, in *Resolve
 	return out, nil
 }
 
+func (c *mediaServiceClient) ListTapeWrites(ctx context.Context, in *ListTapeWritesRequest, opts ...grpc.CallOption) (*ListTapeWritesResponse, error) {
+	out := new(ListTapeWritesResponse)
+	err := c.cc.Invoke(ctx, MediaService_ListTapeWrites_FullMethodName, in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *mediaServiceClient) ListDevices(ctx context.Context, in *ListDevicesRequest, opts ...grpc.CallOption) (*ListDevicesResponse, error) {
 	out := new(ListDevicesResponse)
 	err := c.cc.Invoke(ctx, MediaService_ListDevices_FullMethodName, in, out, opts...)
@@ -177,6 +188,7 @@ type MediaServiceServer interface {
 	Delete(context.Context, *DeleteMediaRequest) (*DeleteMediaResponse, error)
 	ListPositions(context.Context, *ListMediaPositionsRequest) (*ListMediaPositionsResponse, error)
 	ResolveDifferences(context.Context, *ResolveDifferencesRequest) (*ResolveDifferencesResponse, error)
+	ListTapeWrites(context.Context, *ListTapeWritesRequest) (*ListTapeWritesResponse, error)
 	ListDevices(context.Context, *ListDevicesRequest) (*ListDevicesResponse, error)
 	InspectDevice(context.Context, *InspectDeviceRequest) (*InspectDeviceResponse, error)
 	CreateSeries(context.Context, *CreateSeriesRequest) (*CreateSeriesResponse, error)
@@ -207,6 +219,9 @@ func (UnimplementedMediaServiceServer) ListPositions(context.Context, *ListMedia
 }
 func (UnimplementedMediaServiceServer) ResolveDifferences(context.Context, *ResolveDifferencesRequest) (*ResolveDifferencesResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ResolveDifferences not implemented")
+}
+func (UnimplementedMediaServiceServer) ListTapeWrites(context.Context, *ListTapeWritesRequest) (*ListTapeWritesResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListTapeWrites not implemented")
 }
 func (UnimplementedMediaServiceServer) ListDevices(context.Context, *ListDevicesRequest) (*ListDevicesResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListDevices not implemented")
@@ -343,6 +358,24 @@ func _MediaService_ResolveDifferences_Handler(srv interface{}, ctx context.Conte
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(MediaServiceServer).ResolveDifferences(ctx, req.(*ResolveDifferencesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MediaService_ListTapeWrites_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListTapeWritesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MediaServiceServer).ListTapeWrites(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MediaService_ListTapeWrites_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MediaServiceServer).ListTapeWrites(ctx, req.(*ListTapeWritesRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -485,6 +518,10 @@ var MediaService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ResolveDifferences",
 			Handler:    _MediaService_ResolveDifferences_Handler,
+		},
+		{
+			MethodName: "ListTapeWrites",
+			Handler:    _MediaService_ListTapeWrites_Handler,
 		},
 		{
 			MethodName: "ListDevices",

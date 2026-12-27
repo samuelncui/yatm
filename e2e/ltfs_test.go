@@ -396,6 +396,7 @@ func TestLTFSArchiveRestore(t *testing.T) {
 	require.Equal(t, "ABC001", records[2].Identity)
 	require.Equal(t, originalTape.ID, records[2].MediaID)
 	require.Empty(t, records[2].Error)
+	requireUnknownTapeWrites(t, ctx, mediaClient, paths.Work, originalTape.ID, appendArchiveID, archiveID)
 	appendRecords := readMediaRecords(t, paths.Work, appendArchiveID)
 	require.Len(t, appendRecords, 1)
 	require.Equal(t, "archive", appendRecords[0].Operation)
@@ -626,6 +627,7 @@ func TestLTFSArchiveRestore(t *testing.T) {
 	replacementStats, err := lib.GetMediaStats(ctx, replacementTape.ID)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), replacementStats.FileCount)
+	requireUnknownTapeWrites(t, ctx, mediaClient, paths.Work, replacementTape.ID, overwriteArchiveID)
 	oldLogicalFile, err := lib.GetByPath(ctx, library.Root.ID, "Unforged/Archive/dataset/image.png")
 	require.NoError(t, err)
 	require.NotNil(t, oldLogicalFile)
@@ -751,6 +753,24 @@ type mediaRecord struct {
 	FileCount int64  `json:"file_count"`
 	Bytes     int64  `json:"bytes"`
 	Error     string `json:"error"`
+}
+
+// requireUnknownTapeWrites checks the write records of a Tape in the file backend, one per Job and newest first: it
+// is no drive, so what it does not count stays unknown and the Job log says so.
+func requireUnknownTapeWrites(t *testing.T, ctx context.Context, client entity.MediaServiceClient, work string, mediaID int64, jobIDs ...int64) {
+	t.Helper()
+	reply, err := client.ListTapeWrites(ctx, &entity.ListTapeWritesRequest{Id: mediaID})
+	require.NoError(t, err)
+	require.Len(t, reply.Reports, len(jobIDs))
+	for index, report := range reply.Reports {
+		require.Equal(t, jobIDs[index], report.Write.JobId)
+		require.Equal(t, entity.TapeWriteQuality_TAPE_WRITE_QUALITY_UNKNOWN, report.Quality, "%v", report)
+		require.Nil(t, report.RewrittenPercent)
+		log, err := os.ReadFile(filepath.Join(work, "jobs", fmt.Sprint(jobIDs[index]), "job.log"))
+		require.NoError(t, err)
+		require.Contains(t, string(log), "Tape write ended; the drive did not report every value")
+		t.Logf("write record of the file backend: %v", report.Write)
+	}
 }
 
 // readMediaRecords returns the lines of the Job's media.jsonl.

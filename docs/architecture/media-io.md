@@ -52,6 +52,9 @@ Media Scan and device inspection describe a medium without a record through its 
 identification reported and the profile the user gave. Restore and Media Scan identify their medium once through
 `IdentifyDevice`, whatever its kind, and select the Library or frozen record by identity.
 
+The end of a Tape write, whatever its outcome, hands the attempt the drive's [write report](tape.md#write-reports) just before
+it unloads or unmounts the Tape.
+
 Every Session implements the whole of its interface, and the flows never ask a Session for optional behavior. A
 Media that has nothing to offer returns the natural value: a read Session with no planned read order returns no
 provider, an empty order key and no captured Index, and a write Session that reserves no capacity returns no open

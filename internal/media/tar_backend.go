@@ -383,9 +383,10 @@ func (b *tarBackend) OpenWrite(ctx context.Context, a *Attempt, target *entity.A
 		return nil, err
 	}
 	opening := &tarWriteOpening{attempt: a, tapes: b.tapes, handle: handle, device: devicePath, prepared: prepared}
+	release := opening.release
 	defer func() {
 		if session == nil {
-			returnErr = errors.Join(returnErr, opening.release(ctx))
+			returnErr = errors.Join(returnErr, release(ctx))
 		}
 	}()
 
@@ -410,10 +411,22 @@ func (b *tarBackend) OpenWrite(ctx context.Context, a *Attempt, target *entity.A
 		return nil, err
 	}
 
+	// The drive forgets its counters at the unload, so from here on the release reads them first: a member
+	// writes its parity before it has a Session, and a failure there ends a write too. A new Tape holds
+	// nothing before this write.
+	recorded := new(uint64)
+	if target.GetMode() != entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT {
+		recorded = capacity.recordedBytes()
+	}
+	release = func(ctx context.Context) error {
+		reportTarWrite(context.WithoutCancel(ctx), a, opening.prepared, recorded)
+		return opening.release(ctx)
+	}
+
 	// Transfer cleanup ownership only after the real Session is complete.
 	options := TarSessionOptions{
 		Media: start.media, Mode: start.records.Mode, TapeFile: start.file, Offset: start.offset, Compression: a.Compression,
-		Release: opening.release, Logger: a.Logger, Navigator: navigator, Capacity: capacity, Buffer: a.Buffer,
+		Release: release, Logger: a.Logger, Navigator: navigator, Capacity: capacity, Buffer: a.Buffer,
 		Existing: a.RecordedPaths(ctx, start.media),
 	}
 	if a.Series != nil {

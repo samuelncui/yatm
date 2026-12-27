@@ -406,6 +406,34 @@ close a normal archive. File admission does not wait for a space query or pause 
 file. Unknown capacity permits baseline writing; actual EW still stops data writing and may leave
 an incomplete final member. That member stays pending for another explicitly selected cartridge.
 
+## Check How Well a Tape Was Written
+
+A drive checks what it writes and writes a part again further on when the check fails. Your data is good
+in the end, but it takes more Tape. Many rewrites can have several causes, such as a worn Tape or dirty heads. At the end
+of every Archive write YATM asks the drive how much it wrote again and keeps the answer with the Tape. This
+adds no noticeable time and reads nothing back.
+
+List the writes to a Tape by its Media ID:
+
+```shell
+yatm-cli media writes 12
+```
+
+| Quality | Meaning |
+| --- | --- |
+| Good | The drive wrote at most 5% of the data again |
+| Above limit | The drive wrote more than 5% again or, when it does not report this, the write took over 5% more Tape than its data. Also when the drive could not write some of the data |
+| Unknown | The drive reported too little, or the write was shorter than 10 GB |
+
+YATM changes nothing about the Tape or the drive because of the quality.
+
+- Rewrites are known for HP drives. For other drives the quality depends on the capacity the write took.
+- LTFS passes the drive's values on. An LTFS that does not provide them leaves them unknown.
+- The records belong to the Tape. They end when you delete its Media, which formatting it again requires.
+  The Job log keeps the line of each write until you delete the Job. A FORMAT that wrote no complete file and
+  the test data of a Calibration are only in the Job log.
+- A Tape written by a YATM version without these records shows no writes.
+
 ## Inspect a Disc
 
 Load a disc and inspect it to see its filesystem label, its filesystem UUID, which is the Disc

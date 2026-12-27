@@ -1,14 +1,12 @@
 package tape
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"sync"
 	"syscall"
-	"time"
 )
 
 // capacityTransport owns one lazy query attachment and a brief attempt-wide terminal gate.
@@ -36,9 +34,7 @@ func newCapacityTransport(primary *serializedTransport, open func() (*serialized
 }
 
 func exactCapacityCommand(command Command) bool {
-	return command.Direction == FromDevice && len(command.Data) == MaxQueryBytes &&
-		command.Timeout >= time.Millisecond && command.Timeout <= capacityObservationTimeout &&
-		bytes.Equal(command.CDB, []byte{0x4d, 0, 0x4c, 0, 0, 0, 0, 0x10, 0, 0})
+	return optionalLogCommand(command) && command.CDB[2] == 0x40|logSequentialAccess
 }
 
 func (t *capacityTransport) grant() error {
@@ -67,7 +63,7 @@ func (t *capacityTransport) fail(err error) error {
 
 func (t *capacityTransport) finishPrimary(command Command, response Response, err error) error {
 	// Preparation uses the primary lane, but an optional settled query failure cannot poison WRITE.
-	if exactCapacityCommand(command) && (onlyCapacityQueryError(err) || CleanUnsupported(err)) {
+	if optionalLogCommand(command) && (onlyCapacityQueryError(err) || CleanUnsupported(err)) {
 		return err
 	}
 

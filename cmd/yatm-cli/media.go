@@ -32,6 +32,13 @@ type mediaPositionsCommand struct {
 	Args      fileIDArgs `positional-args:"yes"`
 }
 
+type mediaWritesCommand struct {
+	runtime *runtime
+	Limit   *int64     `long:"limit" description:"Maximum results in this page; 50 by default"`
+	Offset  *int64     `long:"offset" description:"Skip this many of the newest writes"`
+	Args    fileIDArgs `positional-args:"yes"`
+}
+
 type mediaResolveDifferencesCommand struct {
 	runtime  *runtime
 	Changed  string     `long:"changed" choice:"take-current" choice:"mark-damaged" description:"Pending changed copies: take the content the read found, or mark them damaged"`
@@ -88,6 +95,7 @@ func registerMediaCommands(root *flags.Command, commandRuntime *runtime) error {
 		commandSpec{name: "list", description: "List one page of Media", handler: &mediaListCommand{runtime: commandRuntime}},
 		commandSpec{name: "get", description: "Get Media by ID", handler: &mediaGetCommand{runtime: commandRuntime}},
 		commandSpec{name: "positions", description: "List physical Positions", handler: &mediaPositionsCommand{runtime: commandRuntime}},
+		commandSpec{name: "writes", description: "List what the drives reported at the end of the writes to a Tape, newest first", handler: &mediaWritesCommand{runtime: commandRuntime}},
 		commandSpec{name: "resolve-differences", description: "Resolve a Media's pending differences, one choice per kind", handler: &mediaResolveDifferencesCommand{runtime: commandRuntime}},
 		commandSpec{name: "rename", description: "Rename a Media in the Library", handler: &mediaRenameCommand{runtime: commandRuntime}},
 		commandSpec{name: "delete", description: "Delete Media and Position metadata; a Media series member is kept and marked lost unless every member is selected", handler: &mediaDeleteCommand{runtime: commandRuntime}},
@@ -224,6 +232,27 @@ func positionHealths(values []string) []entity.PositionHealth {
 		result = append(result, choices[value])
 	}
 	return result
+}
+
+func (c *mediaWritesCommand) Execute(_ []string) error {
+	if err := positiveID("Media ID", c.Args.ID); err != nil {
+		return err
+	}
+	if err := validateLimit("Tape write limit", c.Limit); err != nil {
+		return err
+	}
+	if err := validateOffset("Tape write offset", c.Offset); err != nil {
+		return err
+	}
+
+	ctx, cancel := c.runtime.context()
+	defer cancel()
+	request := &entity.ListTapeWritesRequest{Id: c.Args.ID, Limit: c.Limit, Offset: c.Offset}
+	reply, err := callRPC[entity.ListTapeWritesRequest, entity.ListTapeWritesResponse](ctx, c.runtime, entity.MediaService_ListTapeWrites_FullMethodName, request)
+	if err != nil {
+		return err
+	}
+	return writeProto(c.runtime.stdout, reply)
 }
 
 func (c *mediaResolveDifferencesCommand) Execute(_ []string) error {

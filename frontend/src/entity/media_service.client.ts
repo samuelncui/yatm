@@ -16,6 +16,8 @@ import type { InspectDeviceResponse } from "./media_service";
 import type { InspectDeviceRequest } from "./media_service";
 import type { ListDevicesResponse } from "./media_service";
 import type { ListDevicesRequest } from "./media_service";
+import type { ListTapeWritesResponse } from "./media_service";
+import type { ListTapeWritesRequest } from "./media_service";
 import type { ResolveDifferencesResponse } from "./media_service";
 import type { ResolveDifferencesRequest } from "./media_service";
 import type { ListMediaPositionsResponse } from "./media_service";
@@ -59,6 +61,10 @@ export interface IMediaServiceClient {
      * @generated from protobuf rpc: ResolveDifferences
      */
     resolveDifferences(input: ResolveDifferencesRequest, options?: RpcOptions): UnaryCall<ResolveDifferencesRequest, ResolveDifferencesResponse>;
+    /**
+     * @generated from protobuf rpc: ListTapeWrites
+     */
+    listTapeWrites(input: ListTapeWritesRequest, options?: RpcOptions): UnaryCall<ListTapeWritesRequest, ListTapeWritesResponse>;
     /**
      * @generated from protobuf rpc: ListDevices
      */
@@ -136,45 +142,52 @@ export class MediaServiceClient implements IMediaServiceClient, ServiceInfo {
         return stackIntercept<ResolveDifferencesRequest, ResolveDifferencesResponse>("unary", this._transport, method, opt, input);
     }
     /**
+     * @generated from protobuf rpc: ListTapeWrites
+     */
+    listTapeWrites(input: ListTapeWritesRequest, options?: RpcOptions): UnaryCall<ListTapeWritesRequest, ListTapeWritesResponse> {
+        const method = this.methods[6], opt = this._transport.mergeOptions(options);
+        return stackIntercept<ListTapeWritesRequest, ListTapeWritesResponse>("unary", this._transport, method, opt, input);
+    }
+    /**
      * @generated from protobuf rpc: ListDevices
      */
     listDevices(input: ListDevicesRequest, options?: RpcOptions): UnaryCall<ListDevicesRequest, ListDevicesResponse> {
-        const method = this.methods[6], opt = this._transport.mergeOptions(options);
+        const method = this.methods[7], opt = this._transport.mergeOptions(options);
         return stackIntercept<ListDevicesRequest, ListDevicesResponse>("unary", this._transport, method, opt, input);
     }
     /**
      * @generated from protobuf rpc: InspectDevice
      */
     inspectDevice(input: InspectDeviceRequest, options?: RpcOptions): UnaryCall<InspectDeviceRequest, InspectDeviceResponse> {
-        const method = this.methods[7], opt = this._transport.mergeOptions(options);
+        const method = this.methods[8], opt = this._transport.mergeOptions(options);
         return stackIntercept<InspectDeviceRequest, InspectDeviceResponse>("unary", this._transport, method, opt, input);
     }
     /**
      * @generated from protobuf rpc: CreateSeries
      */
     createSeries(input: CreateSeriesRequest, options?: RpcOptions): UnaryCall<CreateSeriesRequest, CreateSeriesResponse> {
-        const method = this.methods[8], opt = this._transport.mergeOptions(options);
+        const method = this.methods[9], opt = this._transport.mergeOptions(options);
         return stackIntercept<CreateSeriesRequest, CreateSeriesResponse>("unary", this._transport, method, opt, input);
     }
     /**
      * @generated from protobuf rpc: ListSeries
      */
     listSeries(input: ListSeriesRequest, options?: RpcOptions): UnaryCall<ListSeriesRequest, ListSeriesResponse> {
-        const method = this.methods[9], opt = this._transport.mergeOptions(options);
+        const method = this.methods[10], opt = this._transport.mergeOptions(options);
         return stackIntercept<ListSeriesRequest, ListSeriesResponse>("unary", this._transport, method, opt, input);
     }
     /**
      * @generated from protobuf rpc: InspectSeries
      */
     inspectSeries(input: InspectSeriesRequest, options?: RpcOptions): UnaryCall<InspectSeriesRequest, InspectSeriesResponse> {
-        const method = this.methods[10], opt = this._transport.mergeOptions(options);
+        const method = this.methods[11], opt = this._transport.mergeOptions(options);
         return stackIntercept<InspectSeriesRequest, InspectSeriesResponse>("unary", this._transport, method, opt, input);
     }
     /**
      * @generated from protobuf rpc: DeleteSeries
      */
     deleteSeries(input: DeleteSeriesRequest, options?: RpcOptions): UnaryCall<DeleteSeriesRequest, DeleteSeriesResponse> {
-        const method = this.methods[11], opt = this._transport.mergeOptions(options);
+        const method = this.methods[12], opt = this._transport.mergeOptions(options);
         return stackIntercept<DeleteSeriesRequest, DeleteSeriesResponse>("unary", this._transport, method, opt, input);
     }
 }

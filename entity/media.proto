@@ -79,6 +79,31 @@ message MediaProfile {
     }
     // Present only on a Media series member.
     SeriesMemberProfile series = 7;
+    // One record per write that ended with this Tape registered, oldest first. Media responses omit it;
+    // ListTapeWrites lists it.
+    repeated TapeWrite tape_writes = 8;
+}
+
+// What the drive reported at the end of one write, before the unload. An absent field is unknown.
+message TapeWrite {
+    int64 written_at_ns = 1;
+    int64 job_id = 2;
+    // Empty when the drive reports none.
+    string drive_serial = 3;
+    // Bytes the drive put on the tape, after its own compression and without its error correction.
+    optional uint64 data_bytes = 4;
+    // Native capacity the write took from the partition.
+    optional uint64 used_bytes = 5;
+    // Data sets are the units a drive writes and checks.
+    optional uint64 written_data_sets = 6;
+    // Data sets the drive wrote again because the check right after writing them failed.
+    optional uint64 rewritten_data_sets = 7;
+    // Data sets the drive could not write.
+    optional uint64 failed_data_sets = 8;
+    // TapeAlert flags the drive had set, flag 1 in the lowest bit.
+    optional uint64 alert_flags = 9;
+    // The drive asks for a cleaning.
+    optional bool cleaning_required = 10;
 }
 
 message TapeProfile {

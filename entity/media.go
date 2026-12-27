@@ -54,14 +54,15 @@ func (x *MediaProfile) MediaKind() MediaKind {
 	}
 }
 
-// EqualExceptSeries reports whether both profiles describe the same Media: writing its Media series
-// changes a member's series facts, everything else stays as FORMAT made it.
-func (x *MediaProfile) EqualExceptSeries(other *MediaProfile) bool {
+// SameMedia reports whether both profiles describe the same Media: a write changes a member's series
+// facts and adds a Tape's write record, everything else stays as FORMAT made it.
+func (x *MediaProfile) SameMedia(other *MediaProfile) bool {
 	if x == nil || other == nil {
 		return x == other
 	}
 	left, right := proto.Clone(x).(*MediaProfile), proto.Clone(other).(*MediaProfile)
 	left.Series, right.Series = nil, nil
+	left.TapeWrites, right.TapeWrites = nil, nil
 	return proto.Equal(left, right)
 }
 

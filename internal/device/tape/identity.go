@@ -19,6 +19,24 @@ type Identity struct {
 	Aliases    []string
 }
 
+// Drive returns the vendor and serial number the kernel keeps for the device, each empty when it has none.
+func (i Identity) Drive() (vendor, serial string) {
+	if i.Key == "" {
+		return "", ""
+	}
+	name, err := os.ReadFile(filepath.Join(i.Key, "vendor"))
+	if err == nil {
+		vendor = strings.TrimSpace(string(name))
+	}
+
+	// The Unit Serial Number page has a four-byte header.
+	page, err := os.ReadFile(filepath.Join(i.Key, "vpd_pg80"))
+	if err == nil && len(page) > 4 && page[1] == 0x80 {
+		serial = strings.TrimSpace(strings.TrimRight(string(page[4:]), "\x00"))
+	}
+	return vendor, serial
+}
+
 // Resolver reads configuration/sysfs only. It never opens the drive or issues a SCSI command.
 type Resolver struct {
 	SysfsRoot, DeviceRoot string

@@ -44,7 +44,7 @@ func TestCapacityUsesRecordedEODDecimalMBAndPreservesUnknown(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Optional unknown fields never become zero, a head-distance sample or a lower bound.
-			remaining, complete, err := decodeCapacity(capacityPage(tc.values...))
+			remaining, _, complete, err := decodeCapacity(capacityPage(tc.values...))
 			if err != nil || complete != tc.complete || (remaining != nil) != tc.known || remaining != nil && *remaining != tc.bytes {
 				t.Fatalf("remaining=%v complete=%t err=%v", remaining, complete, err)
 			}
@@ -64,7 +64,7 @@ func TestCapacityRefusesMalformedOrInapplicableLayouts(t *testing.T) {
 		func(data []byte) []byte { data[13] = 4; return data },
 	} {
 		// Page/subpage, envelopes, exact field length/format and uniqueness are checked before arithmetic.
-		if _, _, err := decodeCapacity(change(capacityPage(100, 200))); !errors.Is(err, ErrMalformed) {
+		if _, _, _, err := decodeCapacity(change(capacityPage(100, 200))); !errors.Is(err, ErrMalformed) {
 			t.Fatalf("inapplicable capacity layout accepted: %v", err)
 		}
 	}
@@ -75,7 +75,7 @@ func TestCapacityAcceptsStandardBinaryAndDocumentedCounterFields(t *testing.T) {
 		// SSC binary-list and documented HP counter envelopes carry the same four-byte native fields.
 		data := capacityPage(100, 200)
 		data[6], data[14] = 0x60|format, 0x60|format
-		remaining, complete, err := decodeCapacity(data)
+		remaining, _, complete, err := decodeCapacity(data)
 		if err != nil || !complete || remaining == nil || *remaining != 100_000_000 {
 			t.Fatalf("format=%d remaining=%v complete=%t err=%v", format, remaining, complete, err)
 		}

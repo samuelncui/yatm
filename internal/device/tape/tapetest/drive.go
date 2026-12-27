@@ -5,12 +5,15 @@ package tapetest
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -78,6 +81,26 @@ type Drive struct {
 	LoadAttention, Attention bool
 	// FailWrite rejects that WRITE with a medium error.
 	FailWrite int
+	// Vendor replaces the vendor INQUIRY reports.
+	Vendor string
+	// LogPage answers LOG SENSE by page number, as LogPage encodes it; the drive rejects a page without an
+	// answer. LogFailure answers a page with a failed response instead. LogQueries records the pages asked
+	// for since the last LOAD.
+	LogPage    func(page byte) []byte
+	LogFailure map[byte]tape.Response
+	LogQueries []byte
+}
+
+// LogPage encodes a LOG SENSE reply with its parameters in code order.
+func LogPage(page byte, parameters map[uint16][]byte) []byte {
+	data := []byte{page, 0, 0, 0}
+	for _, code := range slices.Sorted(maps.Keys(parameters)) {
+		value := parameters[code]
+		data = append(data, byte(code>>8), byte(code), 0x60, byte(len(value)))
+		data = append(data, value...)
+	}
+	binary.BigEndian.PutUint16(data[2:4], uint16(len(data)-4))
+	return data
 }
 
 func (f *Drive) securityPage(page uint16) ([]byte, error) {
@@ -233,6 +256,7 @@ func (h *tarFixtureHandle) Execute(ctx context.Context, command tape.Command) (t
 		if bytes.Equal(command.CDB, []byte{0x1b, 0, 0, 0, 1, 0}) && command.Direction == tape.NoData {
 			f.Loads++
 			f.SecurityEvents = append(f.SecurityEvents, "load")
+			f.LogQueries = nil
 			if f.Empty {
 				sense := Sense(2, 0, 0, 0)
 				sense[12] = 0x3a
@@ -257,7 +281,7 @@ func (h *tarFixtureHandle) Execute(ctx context.Context, command tape.Command) (t
 		} else {
 			data = make([]byte, 96)
 			data[0], data[2], data[3], data[4] = 1, 5, 2, 91
-			copy(data[8:16], "FIXTURE ")
+			copy(data[8:16], fmt.Sprintf("%-8s", cmp.Or(f.Vendor, "FIXTURE")))
 			copy(data[16:32], "SSC RECORDS     ")
 			copy(data[32:36], "0001")
 		}
@@ -378,6 +402,21 @@ func (h *tarFixtureHandle) Execute(ctx context.Context, command tape.Command) (t
 			data[0] |= 4 // LONU/LOLU invalidate only the logical-object value, not the independently known file.
 		}
 	case 0x4d:
+		page := command.CDB[2] & 0x3f
+		f.LogQueries = append(f.LogQueries, page)
+		if failure, failed := f.LogFailure[page]; failed {
+			return failure, nil
+		}
+		if f.LogPage != nil {
+			if data = f.LogPage(page); data != nil {
+				break
+			}
+		}
+		if page != 0x0c {
+			sense := Sense(5, 0, 0, 0)
+			sense[12] = 0x24
+			return tape.Response{Completed: true, Status: 2, Residual: int32(len(command.Data)), Sense: sense}, nil
+		}
 		f.CapacityQueries = append(f.CapacityQueries, f.Filemarks)
 		if f.CapacityEOD == nil || f.CapacityEW == nil {
 			sense := Sense(5, 0, 0, 0)

@@ -153,9 +153,9 @@ func (t *sgTransport) executeCommand(command Command) (Response, error) {
 			}
 			return Response{}, &UncertainError{Cause: err}
 		}
-		if exactCapacityCommand(command) && capacitySubmissionRejected(err) {
+		if optionalLogCommand(command) && capacitySubmissionRejected(err) {
 			// A proven pre-submission rejection disables only the optional query.
-			return Response{}, fmt.Errorf("capacity query rejected before submission (%v): %w", err, ErrUnsupported)
+			return Response{}, fmt.Errorf("log page query rejected before submission (%v): %w", err, ErrUnsupported)
 		}
 		if errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOTTY) || errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM) {
 			return Response{}, fmt.Errorf("SG command rejected, %w", err)

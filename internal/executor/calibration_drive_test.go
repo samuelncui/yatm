@@ -1,11 +1,13 @@
 package executor
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"testing"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/device/tape"
 	"github.com/samuelncui/yatm/internal/device/tape/tapetest"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/sirupsen/logrus"
@@ -57,4 +59,32 @@ func TestCalibrationTestDataGuardUsesTheConfiguredReadinfo(t *testing.T) {
 	require.ErrorContains(t, err, "decode tape info failed")
 	require.Zero(t, fixture.Writes)
 	require.Equal(t, fixture.Opens, fixture.Closes)
+}
+
+func TestCalibrationTestDataLogsItsWrite(t *testing.T) {
+	ctx := context.Background()
+	exe, _, fixture, jobID := tarFactoryFixture(t)
+	fixture.LogPage = func(page byte) []byte {
+		if page != 0x0c {
+			return nil
+		}
+		return tapetest.LogPage(page, map[uint16][]byte{1: {0, 0, 0, 5, 0x57, 0xd8, 0, 0}, 4: {0, 0, 0x5f, 0xb4}})
+	}
+	exe.UseTapes(fixture.Scripts, &tapetest.MapDrive{ReportingDrive: &tapetest.ReportingDrive{Drive: fixture},
+		Endpoints: []tape.WrapEndpoint{{Wrap: 0, Object: 1}, {Wrap: 1, Object: 2}, {Wrap: 2, Object: 3}}})
+	require.NoError(t, exe.AcquireTapeDevice(ctx, jobID, "/dev/nst0", nil))
+	var log bytes.Buffer
+	logger := logrus.New()
+	logger.SetOutput(&log)
+
+	// The write from the beginning of tape took what is recorded, 24.5 GB for 22.9 GB of data.
+	drive, err := exe.writeCalibrationTestData(ctx, jobID, "/dev/nst0", entity.NewTarFormat(entity.TapeRecordMode_TAPE_RECORD_MODE_VARIABLE, 4096), 3*4096, logger)
+	require.NoError(t, err)
+	require.Equal(t, "ABC001", drive.Barcode(ctx))
+	require.NoError(t, drive.Finish(ctx))
+	require.Contains(t, log.String(), "Tape write ended")
+	for _, field := range []string{"barcode=ABC001", "drive_serial=SN1", "data_bytes=22948610048", "used_bytes=24500000000", "extra_capacity_percent=6.8", "quality=above_limit"} {
+		require.Contains(t, log.String(), field)
+	}
+	require.Equal(t, 1, fixture.Unloads)
 }

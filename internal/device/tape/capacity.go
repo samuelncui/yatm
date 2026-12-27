@@ -28,6 +28,8 @@ type CapacitySample struct {
 	IssuedAt, CompletedAt time.Time
 	RemainingBytes        *uint64
 	Quality               CapacityQuality
+	// RecordedBytes is the native capacity from the beginning of the partition to the end of data; nil when unknown.
+	RecordedBytes *uint64
 }
 
 // Capacity owns an attempt's optional query. Initial is immutable; the writer owns its cache.
@@ -41,10 +43,7 @@ type Capacity struct {
 // All capacity queries use the LTFS LTO LOG SENSE native timeout.
 const capacityObservationTimeout = 60 * time.Second
 
-func capacityCommand() Command {
-	return Command{CDB: []byte{0x4d, 0, 0x4c, 0, 0, 0, 0, 0x10, 0, 0}, Direction: FromDevice,
-		Data: make([]byte, MaxQueryBytes), Timeout: capacityObservationTimeout}
-}
+func capacityCommand() Command { return logCommand(logSequentialAccess) }
 
 // capacityQueryError records a matched, settled read-only timeout or busy response. It says
 // nothing about WRITE completion and never replaces another native or cleanup failure.
@@ -54,16 +53,16 @@ type capacityQueryError struct {
 }
 
 func (e *capacityQueryError) Error() string {
-	return fmt.Sprintf("capacity query failed, status=%02x host=%x driver=%x: %v",
+	return fmt.Sprintf("log page query failed, status=%02x host=%x driver=%x: %v",
 		e.response.Status, e.response.HostStatus, e.response.DriverStatus, e.cause)
 }
 
 func (e *capacityQueryError) Unwrap() error { return e.cause }
 
 func checkCommandResponse(command Command, response Response) error {
-	// Only the exact optional counter query can treat a clean completed timeout/busy as a miss.
+	// Only an exact optional counter query can treat a clean completed timeout/busy as a miss.
 	// CheckResponse stays strict for WRITE, controls, and ambiguous native response envelopes.
-	if !exactCapacityCommand(command) || !response.Completed || response.MessageStatus != 0 ||
+	if !optionalLogCommand(command) || !response.Completed || response.MessageStatus != 0 ||
 		len(response.Sense) != 0 || response.Residual < 0 || int(response.Residual) > len(command.Data) {
 		return CheckResponse(response)
 	}
@@ -147,7 +146,7 @@ func capacityResponse(command Command, response Response, partition uint32, star
 	if started.IsZero() {
 		return nil, true, &UncertainError{Cause: ErrMalformed}
 	}
-	remaining, complete, err := decodeCapacity(command.Data[:len(command.Data)-int(response.Residual)])
+	remaining, recorded, complete, err := decodeCapacity(command.Data[:len(command.Data)-int(response.Residual)])
 	if err != nil {
 		return nil, true, err
 	}
@@ -156,56 +155,40 @@ func capacityResponse(command Command, response Response, partition uint32, star
 		quality = CapacityEstimate
 	}
 	return &CapacitySample{Partition: partition, IssuedAt: started, CompletedAt: completed,
-		RemainingBytes: remaining, Quality: quality}, true, nil
+		RemainingBytes: remaining, RecordedBytes: recorded, Quality: quality}, true, nil
 }
 
-func decodeCapacity(data []byte) (*uint64, bool, error) {
+// decodeCapacity returns the native bytes from the end of data to early warning and from the beginning of
+// the partition to the end of data. complete reports whether the page carries both bounds.
+func decodeCapacity(data []byte) (remaining, recorded *uint64, complete bool, err error) {
 	// SSC-3 rev03e §8.2.2 and IBM GA32-0928-08 §6.4.8.1 define optional current-partition fields.
 	// HP's documented four-byte layout is accepted; unknown/new layouts cannot invent an estimate.
-	if len(data) < 4 || data[0]&0x7f != 0x0c || data[1] != 0 {
-		return nil, false, ErrMalformed
+	parameters, err := decodeLogPage(logSequentialAccess, data)
+	if err != nil {
+		return nil, nil, false, err
 	}
-	end := 4 + int(binary.BigEndian.Uint16(data[2:4]))
-	if end > len(data) {
-		return nil, false, ErrMalformed
+	var bounds [2]*uint64
+	for index, code := range []uint16{logEndOfData, logEarlyWarning} {
+		parameter, ok := parameters[code]
+		if !ok {
+			continue
+		}
+		if format := parameter.control & 3; len(parameter.value) != 4 || format != 0 && format != 3 {
+			return nil, nil, false, ErrMalformed
+		}
+		bounds[index] = proto.Uint64(uint64(binary.BigEndian.Uint32(parameter.value)))
 	}
-	var eod, warning *uint32
-	for offset := 4; offset < end; {
-		if end-offset < 4 {
-			return nil, false, ErrMalformed
-		}
-		code, size := binary.BigEndian.Uint16(data[offset:offset+2]), int(data[offset+3])
-		if offset+4+size > end {
-			return nil, false, ErrMalformed
-		}
-		if code == 4 || code == 5 {
-			format := data[offset+2] & 3
-			if size != 4 || format != 0 && format != 3 {
-				return nil, false, ErrMalformed
-			}
-			value := binary.BigEndian.Uint32(data[offset+4 : offset+8])
-			field := &eod
-			if code == 5 {
-				field = &warning
-			}
-			if *field != nil {
-				return nil, false, ErrMalformed
-			}
-			*field = &value
-		}
-		offset += 4 + size
+	eod, warning := bounds[0], bounds[1]
+	if eod != nil && *eod != math.MaxUint32 {
+		recorded = proto.Uint64(*eod * 1_000_000)
 	}
 	if eod == nil || warning == nil {
-		return nil, false, nil
+		return nil, recorded, false, nil
 	}
 	if *eod == math.MaxUint32 || *warning == math.MaxUint32 {
-		return nil, true, nil
+		return nil, recorded, true, nil
 	}
-	remaining := uint64(0)
-	if *warning > *eod {
-		remaining = uint64(*warning-*eod) * 1_000_000
-	}
-	return &remaining, true, nil
+	return proto.Uint64((max(*warning, *eod) - *eod) * 1_000_000), recorded, true, nil
 }
 
 // Capacity obtains a single preparation observation after the configured baseline proves partition zero.

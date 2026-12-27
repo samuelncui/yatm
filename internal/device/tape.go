@@ -117,6 +117,16 @@ func (t *Tape) UnloadAfterFailure(ctx context.Context, cause error) error {
 	return t.Unload(ctx, prepared)
 }
 
+// Drive returns the vendor and serial number of the leased drive as the kernel read them when it found the
+// drive, each empty when unknown. It sends the drive nothing, so it can neither fail nor disturb a write.
+func (t *Tape) Drive() (vendor, serial string) {
+	resolved := t.leases.tapeResolved(t.device)
+	if resolved == nil || resolved.err != nil {
+		return "", ""
+	}
+	return resolved.identity.Drive()
+}
+
 // SupportsLTFS refuses LTFS FORMAT before any script or motion when the leased drive's passive report
 // knows it supports no LTO-5 or later density. Unavailable raw facts leave support unknown.
 func (t *Tape) SupportsLTFS(ctx context.Context) error {

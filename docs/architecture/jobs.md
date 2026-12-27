@@ -105,7 +105,7 @@ write it is a logged warning and never fails the Job.
 
 ## Job Log
 
-`jobs/<id>/job.log` is the append-only log of one Job. It is retained until Job deletion without disk rotation, truncation or a size limit; bounded log reads do not bound retained disk usage. Each kind records its own events in it.
+`jobs/<id>/job.log` is the append-only log of one Job. It is retained until Job deletion without disk rotation, truncation or a size limit; bounded log reads do not bound retained disk usage. Each kind records its own events in it. Every Tape write ends with a line that holds what the drive [reported](tape.md#write-reports).
 
 `JobService.ListLogLines` is the one Job log read, serving the browser's bidirectional log view and the CLI: no cursor starts at
 the tail for older reads or the beginning for newer reads; returned byte cursors name the
@@ -138,7 +138,7 @@ Recovered inputs remain subject to the normal creation checks against current so
   Scan identify before a Session exists, so `IdentifyDevice` fails an empty identity there with a message
   that names the device. Only a Tape FORMAT accepts a cartridge without a barcode.
 - Restore and Scan identify their Media before the read: Restore reads the Library record of its
-  frozen ReadMediaTarget once by ID and requires its identity and profile to equal the frozen
+  frozen ReadMediaTarget once by ID and requires its identity and profile, [apart from what writes add](library.md#archive-inventory), to equal the frozen
   expectation; a Media Scan has no frozen record, so it looks the record up by the identity it
   identified and takes the target's expectation from that record, or describes a medium without one
   through its Backend. Read admission itself never reads the Library: it opens the Session from

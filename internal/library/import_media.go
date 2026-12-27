@@ -55,7 +55,7 @@ func validateRetainedImportMedia(tx *gorm.DB, owners map[int64]*Media) error {
 		// Names and capacity can be refreshed, but a physical copy cannot move through integer-ID reuse.
 		for _, value := range values {
 			owner := owners[value.ID]
-			if owner.Kind != value.Kind || owner.Identity != value.Identity || !owner.Profile.EqualExceptSeries(value.Profile) {
+			if owner.Kind != value.Kind || owner.Identity != value.Identity || !owner.Profile.SameMedia(value.Profile) {
 				return fmt.Errorf("Media-only import changes retained Position owner, media_id=%d", value.ID)
 			}
 		}

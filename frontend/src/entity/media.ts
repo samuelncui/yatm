@@ -137,6 +137,76 @@ export interface MediaProfile {
      * @generated from protobuf field: yatm.v1.SeriesMemberProfile series = 7
      */
     series?: SeriesMemberProfile;
+    /**
+     * One record per write that ended with this Tape registered, oldest first. Media responses omit it;
+     * ListTapeWrites lists it.
+     *
+     * @generated from protobuf field: repeated yatm.v1.TapeWrite tape_writes = 8
+     */
+    tapeWrites: TapeWrite[];
+}
+/**
+ * What the drive reported at the end of one write, before the unload. An absent field is unknown.
+ *
+ * @generated from protobuf message yatm.v1.TapeWrite
+ */
+export interface TapeWrite {
+    /**
+     * @generated from protobuf field: int64 written_at_ns = 1
+     */
+    writtenAtNs: bigint;
+    /**
+     * @generated from protobuf field: int64 job_id = 2
+     */
+    jobId: bigint;
+    /**
+     * Empty when the drive reports none.
+     *
+     * @generated from protobuf field: string drive_serial = 3
+     */
+    driveSerial: string;
+    /**
+     * Bytes the drive put on the tape, after its own compression and without its error correction.
+     *
+     * @generated from protobuf field: optional uint64 data_bytes = 4
+     */
+    dataBytes?: bigint;
+    /**
+     * Native capacity the write took from the partition.
+     *
+     * @generated from protobuf field: optional uint64 used_bytes = 5
+     */
+    usedBytes?: bigint;
+    /**
+     * Data sets are the units a drive writes and checks.
+     *
+     * @generated from protobuf field: optional uint64 written_data_sets = 6
+     */
+    writtenDataSets?: bigint;
+    /**
+     * Data sets the drive wrote again because the check right after writing them failed.
+     *
+     * @generated from protobuf field: optional uint64 rewritten_data_sets = 7
+     */
+    rewrittenDataSets?: bigint;
+    /**
+     * Data sets the drive could not write.
+     *
+     * @generated from protobuf field: optional uint64 failed_data_sets = 8
+     */
+    failedDataSets?: bigint;
+    /**
+     * TapeAlert flags the drive had set, flag 1 in the lowest bit.
+     *
+     * @generated from protobuf field: optional uint64 alert_flags = 9
+     */
+    alertFlags?: bigint;
+    /**
+     * The drive asks for a cleaning.
+     *
+     * @generated from protobuf field: optional bool cleaning_required = 10
+     */
+    cleaningRequired?: boolean;
 }
 /**
  * @generated from protobuf message yatm.v1.TapeProfile
@@ -1116,7 +1186,8 @@ class MediaProfile$Type extends MessageType<MediaProfile> {
             { no: 4, name: "tape", kind: "message", oneof: "kind", T: () => TapeProfile },
             { no: 5, name: "volume", kind: "message", oneof: "kind", T: () => VolumeProfile },
             { no: 6, name: "disc", kind: "message", oneof: "kind", T: () => DiscProfile },
-            { no: 7, name: "series", kind: "message", T: () => SeriesMemberProfile }
+            { no: 7, name: "series", kind: "message", T: () => SeriesMemberProfile },
+            { no: 8, name: "tape_writes", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => TapeWrite }
         ]);
     }
     create(value?: PartialMessage<MediaProfile>): MediaProfile {
@@ -1125,6 +1196,7 @@ class MediaProfile$Type extends MessageType<MediaProfile> {
         message.serialNumber = "";
         message.label = "";
         message.kind = { oneofKind: undefined };
+        message.tapeWrites = [];
         if (value !== undefined)
             reflectionMergePartial<MediaProfile>(this, message, value);
         return message;
@@ -1164,6 +1236,9 @@ class MediaProfile$Type extends MessageType<MediaProfile> {
                 case /* yatm.v1.SeriesMemberProfile series */ 7:
                     message.series = SeriesMemberProfile.internalBinaryRead(reader, reader.uint32(), options, message.series);
                     break;
+                case /* repeated yatm.v1.TapeWrite tape_writes */ 8:
+                    message.tapeWrites.push(TapeWrite.internalBinaryRead(reader, reader.uint32(), options));
+                    break;
                 default:
                     let u = options.readUnknownField;
                     if (u === "throw")
@@ -1197,6 +1272,9 @@ class MediaProfile$Type extends MessageType<MediaProfile> {
         /* yatm.v1.SeriesMemberProfile series = 7; */
         if (message.series)
             SeriesMemberProfile.internalBinaryWrite(message.series, writer.tag(7, WireType.LengthDelimited).fork(), options).join();
+        /* repeated yatm.v1.TapeWrite tape_writes = 8; */
+        for (let i = 0; i < message.tapeWrites.length; i++)
+            TapeWrite.internalBinaryWrite(message.tapeWrites[i], writer.tag(8, WireType.LengthDelimited).fork(), options).join();
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -1207,6 +1285,118 @@ class MediaProfile$Type extends MessageType<MediaProfile> {
  * @generated MessageType for protobuf message yatm.v1.MediaProfile
  */
 export const MediaProfile = new MediaProfile$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class TapeWrite$Type extends MessageType<TapeWrite> {
+    constructor() {
+        super("yatm.v1.TapeWrite", [
+            { no: 1, name: "written_at_ns", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 2, name: "job_id", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 3, name: "drive_serial", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 4, name: "data_bytes", kind: "scalar", opt: true, T: 4 /*ScalarType.UINT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 5, name: "used_bytes", kind: "scalar", opt: true, T: 4 /*ScalarType.UINT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 6, name: "written_data_sets", kind: "scalar", opt: true, T: 4 /*ScalarType.UINT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 7, name: "rewritten_data_sets", kind: "scalar", opt: true, T: 4 /*ScalarType.UINT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 8, name: "failed_data_sets", kind: "scalar", opt: true, T: 4 /*ScalarType.UINT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 9, name: "alert_flags", kind: "scalar", opt: true, T: 4 /*ScalarType.UINT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 10, name: "cleaning_required", kind: "scalar", opt: true, T: 8 /*ScalarType.BOOL*/ }
+        ]);
+    }
+    create(value?: PartialMessage<TapeWrite>): TapeWrite {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.writtenAtNs = 0n;
+        message.jobId = 0n;
+        message.driveSerial = "";
+        if (value !== undefined)
+            reflectionMergePartial<TapeWrite>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: TapeWrite): TapeWrite {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* int64 written_at_ns */ 1:
+                    message.writtenAtNs = reader.int64().toBigInt();
+                    break;
+                case /* int64 job_id */ 2:
+                    message.jobId = reader.int64().toBigInt();
+                    break;
+                case /* string drive_serial */ 3:
+                    message.driveSerial = reader.string();
+                    break;
+                case /* optional uint64 data_bytes */ 4:
+                    message.dataBytes = reader.uint64().toBigInt();
+                    break;
+                case /* optional uint64 used_bytes */ 5:
+                    message.usedBytes = reader.uint64().toBigInt();
+                    break;
+                case /* optional uint64 written_data_sets */ 6:
+                    message.writtenDataSets = reader.uint64().toBigInt();
+                    break;
+                case /* optional uint64 rewritten_data_sets */ 7:
+                    message.rewrittenDataSets = reader.uint64().toBigInt();
+                    break;
+                case /* optional uint64 failed_data_sets */ 8:
+                    message.failedDataSets = reader.uint64().toBigInt();
+                    break;
+                case /* optional uint64 alert_flags */ 9:
+                    message.alertFlags = reader.uint64().toBigInt();
+                    break;
+                case /* optional bool cleaning_required */ 10:
+                    message.cleaningRequired = reader.bool();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: TapeWrite, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* int64 written_at_ns = 1; */
+        if (message.writtenAtNs !== 0n)
+            writer.tag(1, WireType.Varint).int64(message.writtenAtNs);
+        /* int64 job_id = 2; */
+        if (message.jobId !== 0n)
+            writer.tag(2, WireType.Varint).int64(message.jobId);
+        /* string drive_serial = 3; */
+        if (message.driveSerial !== "")
+            writer.tag(3, WireType.LengthDelimited).string(message.driveSerial);
+        /* optional uint64 data_bytes = 4; */
+        if (message.dataBytes !== undefined)
+            writer.tag(4, WireType.Varint).uint64(message.dataBytes);
+        /* optional uint64 used_bytes = 5; */
+        if (message.usedBytes !== undefined)
+            writer.tag(5, WireType.Varint).uint64(message.usedBytes);
+        /* optional uint64 written_data_sets = 6; */
+        if (message.writtenDataSets !== undefined)
+            writer.tag(6, WireType.Varint).uint64(message.writtenDataSets);
+        /* optional uint64 rewritten_data_sets = 7; */
+        if (message.rewrittenDataSets !== undefined)
+            writer.tag(7, WireType.Varint).uint64(message.rewrittenDataSets);
+        /* optional uint64 failed_data_sets = 8; */
+        if (message.failedDataSets !== undefined)
+            writer.tag(8, WireType.Varint).uint64(message.failedDataSets);
+        /* optional uint64 alert_flags = 9; */
+        if (message.alertFlags !== undefined)
+            writer.tag(9, WireType.Varint).uint64(message.alertFlags);
+        /* optional bool cleaning_required = 10; */
+        if (message.cleaningRequired !== undefined)
+            writer.tag(10, WireType.Varint).bool(message.cleaningRequired);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message yatm.v1.TapeWrite
+ */
+export const TapeWrite = new TapeWrite$Type();
 // @generated message type with reflection information, may provide speed optimized methods
 class TapeProfile$Type extends MessageType<TapeProfile> {
     constructor() {

@@ -31,6 +31,7 @@ type stubService struct {
 	mediaInspect  func(context.Context, *entity.InspectMediaRequest) (*entity.InspectMediaResponse, error)
 	mediaRename   func(context.Context, *entity.RenameMediaRequest) (*entity.RenameMediaResponse, error)
 	mediaDelete   func(context.Context, *entity.DeleteMediaRequest) (*entity.DeleteMediaResponse, error)
+	tapeWrites    func(context.Context, *entity.ListTapeWritesRequest) (*entity.ListTapeWritesResponse, error)
 	deviceList    func(context.Context, *entity.ListDevicesRequest) (*entity.ListDevicesResponse, error)
 	deviceInspect func(context.Context, *entity.InspectDeviceRequest) (*entity.InspectDeviceResponse, error)
 	libraryTrim   func(context.Context, *entity.TrimLibraryRequest) (*entity.TrimLibraryResponse, error)
@@ -54,6 +55,13 @@ func (s *stubService) Inspect(
 		return s.mediaInspect(ctx, request)
 	}
 	return &entity.InspectMediaResponse{}, nil
+}
+
+func (s *stubService) ListTapeWrites(ctx context.Context, request *entity.ListTapeWritesRequest) (*entity.ListTapeWritesResponse, error) {
+	if s.tapeWrites != nil {
+		return s.tapeWrites(ctx, request)
+	}
+	return &entity.ListTapeWritesResponse{}, nil
 }
 
 func (s *stubService) Rename(
@@ -280,6 +288,39 @@ func TestTapeDeviceCommands(t *testing.T) {
 		{"device":"/dev/sr0","kind":"DEVICE_KIND_DISC"},
 		{"device":"/dev/disk/by-id/ata-A","kind":"DEVICE_KIND_VOLUME","state":"DEVICE_STATE_MOUNTED_ELSEWHERE","capacity_bytes":"8796093022208","detail":"mounted at /mnt/a"}
 	],"script_groups":[{"name":"ext4","types":["HDD"],"can_format":true}]}`, stdout)
+}
+
+func TestMediaWritesListsTheWritesToATape(t *testing.T) {
+	var request *entity.ListTapeWritesRequest
+	server, _ := newGRPCWebTestServer(t, func(server *grpc.Server) {
+		registerTestServices(server, &stubService{tapeWrites: func(_ context.Context, received *entity.ListTapeWritesRequest) (*entity.ListTapeWritesResponse, error) {
+			request = received
+			return &entity.ListTapeWritesResponse{HasMore: true, Reports: []*entity.TapeWriteReport{{
+				Write:   &entity.TapeWrite{WrittenAtNs: 5, JobId: 9, DriveSerial: "DRV1", DataBytes: proto.Uint64(7)},
+				Quality: entity.TapeWriteQuality_TAPE_WRITE_QUALITY_UNKNOWN}}}, nil
+		}})
+	}, nil, nil)
+
+	for _, test := range []struct {
+		args []string
+		want *entity.ListTapeWritesRequest
+	}{
+		{[]string{"3"}, &entity.ListTapeWritesRequest{Id: 3}},
+		{[]string{"3", "--limit", "2", "--offset", "4"}, &entity.ListTapeWritesRequest{Id: 3, Limit: proto.Int64(2), Offset: proto.Int64(4)}},
+	} {
+		exit, stdout, stderr := executeTestCLI(server.URL, "", append([]string{"media", "writes"}, test.args...)...)
+		require.Equal(t, exitSuccess, exit, stderr)
+		require.True(t, proto.Equal(test.want, request), "%v", request)
+		require.JSONEq(t, `{"reports":[{"write":{"written_at_ns":"5","job_id":"9","drive_serial":"DRV1","data_bytes":"7"},"quality":"TAPE_WRITE_QUALITY_UNKNOWN"}],"has_more":true}`, stdout)
+	}
+
+	// A missing or invalid Media ID and invalid bounds are usage errors before any request.
+	request = nil
+	for _, args := range [][]string{{}, {"0"}, {"3", "--limit", "0"}, {"3", "--offset=-1"}} {
+		exit, _, _ := executeTestCLI(server.URL, "", append([]string{"media", "writes"}, args...)...)
+		require.Equal(t, exitUsage, exit, "%v", args)
+	}
+	require.Nil(t, request)
 }
 
 func TestMediaInspectDiscSendsTheDeviceTarget(t *testing.T) {

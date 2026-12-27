@@ -62,6 +62,14 @@ func newTarCapacityBudget(options *TarCapacityOptions, closure uint64) (*tarCapa
 	return b, nil
 }
 
+// recordedBytes is the native capacity up to the end of data when the write was prepared, nil when unknown.
+func (o *TarCapacityOptions) recordedBytes() *uint64 {
+	if o == nil || o.Initial == nil {
+		return nil
+	}
+	return o.Initial.RecordedBytes
+}
+
 // next begins the accounting of the write's next object, whose end occupies at most closure bytes.
 func (b *tarCapacityBudget) next(closure uint64) {
 	if b == nil {

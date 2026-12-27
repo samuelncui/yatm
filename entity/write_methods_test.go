@@ -43,6 +43,7 @@ var readMethods = map[string]bool{
 	MediaService_ListDevices_FullMethodName:              true,
 	MediaService_ListPositions_FullMethodName:            true,
 	MediaService_ListSeries_FullMethodName:               true,
+	MediaService_ListTapeWrites_FullMethodName:           true,
 	PreviewService_Get_FullMethodName:                    true,
 	PreviewService_GetCapabilities_FullMethodName:        true,
 	RestoreJobService_Estimate_FullMethodName:            true,

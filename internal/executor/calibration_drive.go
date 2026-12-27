@@ -6,6 +6,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	devicepkg "github.com/samuelncui/yatm/internal/device"
+	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 )
@@ -74,8 +75,16 @@ func (e *Executor) writeCalibrationTestData(ctx context.Context, jobID int64, de
 	if err != nil {
 		return nil, err
 	}
-	return handle.OpenCalibrationTestDrive(ctx, profile, chunkBytes, func(written uint64, endpoints int) {
+	drive, err := handle.OpenCalibrationTestDrive(ctx, profile, chunkBytes, func(written uint64, endpoints int) {
 		logger.WithFields(logrus.Fields{"job_id": jobID, "written_bytes": written, "wrap_endpoints": endpoints}).
 			Info("Calibration test data written")
 	})
+	if err != nil {
+		return nil, err
+	}
+
+	// Test data begins at the beginning of tape. No Media keeps its write record, so only the Job log has it.
+	counters, missed := drive.WriteCounters(ctx)
+	LogTapeWrite(ctx, logger, identified.Identity, mediapkg.NewTapeWriteReport(jobID, drive.Serial(), counters, counters.RecordedBytes, missed))
+	return drive, nil
 }

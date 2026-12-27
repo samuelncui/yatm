@@ -44,6 +44,9 @@ type Attempt struct {
 	// settles it with the effective order once planning has finished.
 	PreparedRead        func(device string, value *entity.TapePreparedRead)
 	PreparedReadPlanned func(device string, preparedAt int64, order entity.TapeReadOrder, reason string)
+	// TapeWritten receives what the drive reported at the end of a Tape write, whatever its outcome, just
+	// before the unload; nil leaves the drive unasked.
+	TapeWritten func(*TapeWriteReport)
 }
 
 // AcquireDevice waits for one shared Media resource and restores the caller's phase afterwards.

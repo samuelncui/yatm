@@ -68,7 +68,7 @@ func (a *jobArchiveRunner) openWriteSession(
 		}
 	}
 	return a.exe.OpenWriteSession(ctx, a.job.ID, a.logger, a.state.MediaWait, target, func(attempt *mediapkg.Attempt) {
-		attempt.Series = series
+		attempt.Series, attempt.TapeWritten = series, a.tapeWrite.Store
 		attempt.Continue = func(ctx context.Context, media *mediapkg.Descriptor) (*mediapkg.SeriesWrite, error) {
 			return member.resume(ctx, target, media)
 		}
@@ -85,7 +85,7 @@ func (a *jobArchiveRunner) mediaRecord(target *entity.ArchiveMediaTarget) execut
 
 // recordMedia appends the end of a Media operation after the operation's own context may be done.
 func (a *jobArchiveRunner) recordMedia(ctx context.Context, record executor.MediaRecord, err error) {
-	record.Err = err
+	record.Err, record.TapeWrite = err, a.tapeWrite.Swap(nil)
 	a.exe.RecordMedia(context.WithoutCancel(ctx), a.job.ID, a.logger, record)
 	if record.MediaID != 0 {
 		a.previousMedia.Store(record.MediaID)

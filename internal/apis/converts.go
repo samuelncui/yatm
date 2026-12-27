@@ -49,9 +49,10 @@ func convertMedia(value *library.Media) (*entity.Media, error) {
 		keySaved, tape.EncryptionKey = tape.EncryptionKey != "", ""
 	}
 
-	// A member's series facts are reported as fields; its data object list stays in the Library.
+	// A member's series facts are reported as fields; its data object list stays in the Library. A Tape's
+	// write records have a listing of their own.
 	series := profile.GetSeries()
-	profile.Series = nil
+	profile.Series, profile.TapeWrites = nil, nil
 	var seriesID, seriesNumber int64
 	if value.SeriesID != nil && value.SeriesNumber != nil {
 		seriesID, seriesNumber = *value.SeriesID, *value.SeriesNumber

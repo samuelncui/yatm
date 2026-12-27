@@ -215,13 +215,56 @@ descriptors, and the worker stops. The next device command is refused, the attem
 granted may still settle. Misses log at warning level with the consecutive failure count and recovery
 logs at info level; shutdown cancellation is quiet.
 
-## Drive Counters
+## Write Reports
 
-**Decided, not implemented.** [TODO](../../TODO.md) tracks it. At the end of an Archive write and of a
-Media read, YATM reads the drive's own counts of underruns and stops once and writes them to the
-[Job log](jobs.md#job-log). They show whether the [buffers](media-io.md#buffers) kept the Tape moving,
-which YATM can otherwise only infer. The log pages differ between vendors, so each one is confirmed on a
-physical drive first; for a drive without a confirmed page the Job log says nothing about them.
+A drive reads everything back while it writes and writes a data set again further on when that check
+fails. The data is good in the end, but a worn Tape or dirty heads show in how much was written again. The
+drive counts it until the unload, so every Tape write that ends, whatever its outcome, first asks the drive
+once, just before the unload. That includes a [Media series](media-series.md#member-layout) member that fails while its parity is written. The [write counters](../../internal/device/tape/write_counters.go)
+come from these log pages:
+
+| Value | Log page and parameter | Asked of |
+| --- | --- | --- |
+| Data put on the tape, after the drive's own compression | 0Ch, 0001h | Every drive |
+| Native capacity up to the end of data | 0Ch, 0004h | Every drive |
+| Whether the drive asks for a cleaning | 0Ch, 0100h | Every drive |
+| Data sets written, written again and not written | 02h, 0005h, 0003h and 0006h | HP and HPE drives |
+| Changes of direction per 100 MB written | 34h, 0000h | HP and HPE drives |
+| TapeAlert flags | 2Eh | Every drive |
+
+- SSC defines pages 0Ch and 2Eh. The other two follow the HP LTO manuals. IBM numbers page 02h alike but
+  counts kibibytes in parameter 0005h, in six bytes instead of four, so only a four-byte counter is
+  taken. Another vendor's pages are added once its counts are confirmed on a physical drive.
+- The capacity a write took is the difference between the end of data before it and after it; a new Tape
+  starts at zero.
+- A value that is absent, has another size or is all ones stays unknown. An unsupported page, a malformed
+  reply and a query that times out never fail the write: the primary command lane treats exactly these
+  queries as optional, as it does the capacity query. After a timeout the drive is asked nothing more. An
+  unknown command outcome keeps its [terminal effect](#device-observation-and-raw-transport).
+- The queries move no tape. An idle HP LTO-5 drive answers each within a few milliseconds, and a writing one in a
+  median of [0.13 seconds](../research/tape-capacity.md#continuous-archive-measurements).
+- Reading page 2Eh clears its flags, so only the owner of the drive reads it: a passive inspection never does.
+
+LTFS owns the drive while it is mounted. An [LTFS write](../../internal/media/tape_write_report.go) therefore
+reads the pages through its `ltfs.vendor.IBM.logPage` attributes before the unmount, the flags through
+`ltfs.mediaStorageAlert`, which leaves them to LTFS, and the capacity as the change of
+`ltfs.mediaDataPartitionAvailableSpace` since the mount. What the installed LTFS does not provide stays unknown.
+The vendor and serial number come from what the kernel keeps of the drive, so an LTFS write sends the drive no
+command for its report. LTFS gives the same error for a page it lacks and for a drive that does not answer, but
+waits for the drive, so a query that failed after more than ten seconds is the last one.
+
+tar asks after the last data is synchronized. LTFS writes what it still holds back, and its Index, during the unmount,
+so its values miss the end of the write: the shares of rewritten and written data sets agree with each other, while
+the capacity can lag behind the data by [about one percent](../research/tape-capacity.md#continuous-archive-measurements) of a write of 90 GB.
+
+The Job log records the values with the [verdict](library.md#tape-write-records) in one line at information level, which names
+the pages the drive did not answer; the changes of direction appear only there. They show
+whether the [buffers](media-io.md#buffers) kept the Tape moving. The Library keeps the other values with the
+registered Tape. A FORMAT that registers no Media and the test data of a [Calibration](calibration.md) leave only the line.
+
+**Decided, not implemented.** [TODO](../../TODO.md) tracks it: the same counters at the end of a Media read, and the
+rewrites and changes of direction of other vendors' drives. The HP manuals define no count of direction changes
+while reading and none of buffer underruns.
 
 ## Load, Unload and Mode Controls
 

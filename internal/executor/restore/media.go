@@ -82,7 +82,7 @@ func (a *jobRestoreRunner) restoreMedia(ctx context.Context, target *entity.Read
 		return err
 	}
 	record.Identity, record.Name, record.MediaID = stored.Identity, stored.Name, stored.ID
-	if stored.Identity != target.ExpectedIdentity || !stored.Profile.EqualExceptSeries(target.ExpectedProfile) {
+	if stored.Identity != target.ExpectedIdentity || !stored.Profile.SameMedia(target.ExpectedProfile) {
 		return usertext.With(fmt.Errorf("Media read identity differs from the frozen expectation, media_id=%d identity=%q", stored.ID, stored.Identity), "The Library record of this Media changed after you created the Restore. Create the Restore again.")
 	}
 	target.ExpectedProfile = stored.Profile

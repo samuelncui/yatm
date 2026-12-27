@@ -212,7 +212,7 @@ func (s *mediaCommitState) resolve(tx *gorm.DB, requested *Media) (bool, error) 
 		return false, fmt.Errorf("read Media for commit failed, identity=%q, %w", requested.Identity, found.Error)
 	}
 	if found.RowsAffected != 0 {
-		if !stored.Profile.EqualExceptSeries(requested.Profile) {
+		if !stored.Profile.SameMedia(requested.Profile) {
 			return false, fmt.Errorf("Media identity is already registered, kind=%s identity=%q", requested.Kind, requested.Identity)
 		}
 		s.media, s.repeating = stored, true

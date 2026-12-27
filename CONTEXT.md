@@ -173,6 +173,16 @@ A Job that measures a Tape drive's positioning times on one cartridge and stores
 _Avoid_: drive benchmark, read learning, automatic tuning
 _Chinese_: 校准
 
+**Tape write**:
+One write to a Tape by one drive, from the load to the unload, with what the drive reported at its end. The Library keeps it as a write record of a registered Tape.
+_Avoid_: health report, media health, copy health, write session
+_Chinese_: 磁带写入
+
+**Write quality**:
+What a Tape write says about how well it went: good, above the limit, or unknown. It rates the write, not the archived copies on the Tape, whose state is their [health](docs/architecture/library.md#copy-health).
+_Avoid_: Tape health, drive health, error rate
+_Chinese_: 写入质量
+
 **Analyze**:
 A Scan configured to observe Location ranges and optionally publish original associations. Basic collection uses known-only content facts. Ordinary browsing does not require analysis.
 _Avoid_: archive copying, filesystem snapshot

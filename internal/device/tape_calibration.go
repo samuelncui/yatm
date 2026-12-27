@@ -209,11 +209,20 @@ func (d *CalibrationDrive) Serial() string { return strings.TrimSpace(d.Report.G
 // Barcode is the barcode in the cartridge memory, or empty when it cannot be read: it only names the
 // cartridge in the Job log.
 func (d *CalibrationDrive) Barcode(ctx context.Context) string {
-	barcode, err := d.prepared.Barcode(ctx)
+	reported, err := d.prepared.Barcode(ctx)
 	if err != nil {
 		return ""
 	}
+	barcode, err := normalizeReportedTapeBarcode(reported)
+	if err != nil {
+		return reported
+	}
 	return barcode
+}
+
+// WriteCounters reads what the drive counted since it loaded the cartridge, such as for test data.
+func (d *CalibrationDrive) WriteCounters(ctx context.Context) (tape.WriteCounters, error) {
+	return d.prepared.WriteCounters(ctx)
 }
 
 // Locate issues one LOCATE to a logical object of the calibrated partition.

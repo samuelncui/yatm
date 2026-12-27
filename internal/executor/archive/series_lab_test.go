@@ -65,6 +65,8 @@ type seriesLab struct {
 
 	disks volumetest.Disks
 	tapes map[string]*tapetest.Drive
+	// ltfsDrive is the drive behind the LTFS cartridge loaded last.
+	ltfsDrive *tapetest.Drive
 	// onCommand sees each command of the Tape drive before it runs, and its answer when it returns a
 	// function.
 	onCommand func(barcode string, command tape.Command) func(*tape.Response, *error)
@@ -311,6 +313,7 @@ func (l *seriesLab) loadLTFS(barcode string) {
 	dir, cartridge := filepath.Join(l.root, "scripts", barcode), filepath.Join(l.root, "ltfs", barcode)
 	require.NoError(l.t, os.MkdirAll(dir, 0o755))
 	require.NoError(l.t, os.MkdirAll(cartridge, 0o755))
+	l.ltfsDrive = tapetest.NewDrive()
 	l.exe.UseTapes(devicepkg.TapeScripts{
 		ReadInfo: writeTransferScript(l.t, dir, "info", fmt.Sprintf(`printf '{"barcode":"%s"}' > "$OUT"`, barcode)),
 		Encrypt:  writeTransferScript(l.t, dir, "encrypt", ""),
@@ -332,7 +335,7 @@ func (l *seriesLab) loadLTFS(barcode string) {
 { echo "<ltfsindex>"; emit %[1]q %[2]s; echo "</ltfsindex>"; } > "$TAPE_DIR/%[2]s.schema"
 rm -f "$MOUNT_POINT"
 mkdir -p "$MOUNT_POINT"`, cartridge, barcode)),
-	}, tapetest.NewDrive())
+	}, l.ltfsDrive)
 }
 
 // labDrive lets the lab see the commands of the drive.

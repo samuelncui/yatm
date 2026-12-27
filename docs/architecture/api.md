@@ -114,6 +114,11 @@ takes a Media `id` and one choice per kind of [pending difference](library.md#co
 unspecified choice leaves that kind pending, a request with neither or with an unknown value is
 `InvalidArgument`, and the reply counts the copies it resolved.
 
+MediaService.ListTapeWrites lists the [write records](library.md#tape-write-records) of one Tape, newest first, each with its
+shares and quality and the names of its TapeAlert flags, without the two that every write can set: the drive locks the
+cartridge, and an LTFS cartridge has less than its native capacity. A page holds 50 records, or up to 200 with `limit`,
+and `offset` continues. Media responses omit `profile.tape_writes`.
+
 Media List exposes tar profiles without the saved key; Media responses
 report its presence only through `encryption_key_saved`; existing ScanEntry storage and
 Library JSONL backups carry the locators. There is no separate recovery export.

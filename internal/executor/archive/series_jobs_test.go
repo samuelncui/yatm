@@ -405,7 +405,9 @@ func TestSeriesWarnsAboutUnlikeMedia(t *testing.T) {
 	series := l.series("mixed", 2, 1, 1<<20)
 	first := l.archive(10 * kib)
 	l.complete(first, tapeTarget("SER001", series.ID))
-	require.NotContains(t, l.log(first), "level=warning", "one Tape of unknown capacity is like the series")
+	for _, warning := range []string{"mixes Media kinds", "is not encrypted", "while the shard size"} {
+		require.NotContains(t, l.log(first), warning, "one Tape of unknown capacity is like the series")
+	}
 	second := l.archive(10 * kib)
 	l.complete(second, discTarget(l.disc(0), series.ID, false))
 	log := l.log(second)

@@ -26,7 +26,7 @@ The Signature is every table's content identity and always names the uncompresse
 
 ## Archive Inventory
 
-[Media](../../internal/library/media.go) retains its Tape/Volume/Disc contract: unique kind/identity, immutable typed profile and physical lifecycle/capacity facts. One `MediaProfile` shell holds what identification reports (`type`, `serial_number` and `label`, shown and never matched) and a `oneof` for the kind: a Tape's format (LTFS, or tar with its record mode and record size) and generated `encryption_key`, a Volume's `sequential_write` fact (HM-SMR), and an empty Disc profile. Each kind accepts only its own arm. FORMAT, a Disc burn and a Media Scan that creates a record store what the identification reported and the capacity of the medium (a Volume's is its filesystem's size when the disk is first mounted for the record); APPEND keeps the stored profile, and the Media List shows remaining capacity as capacity minus written bytes. A Disc's identity is its filesystem UUID as Linux reports it and its profile's label is its filesystem label, so the unique kind/identity index admits one Disc per UUID and copies of one image are one Disc. Disc Positions are random-readable and carry no storage metadata. An Archive burns each Disc once, in one closed session, and creates the Disc when it publishes the burned files; a Disc is never written again.
+[Media](../../internal/library/media.go) retains its Tape/Volume/Disc contract: unique kind/identity, immutable typed profile and physical lifecycle/capacity facts. Only two parts of a profile grow with later writes, a [Media series](#media-series-records) member's series facts and a Tape's [write records](#tape-write-records), and no comparison of a profile with a stored or frozen one regards them. One `MediaProfile` shell holds what identification reports (`type`, `serial_number` and `label`, shown and never matched) and a `oneof` for the kind: a Tape's format (LTFS, or tar with its record mode and record size) and generated `encryption_key`, a Volume's `sequential_write` fact (HM-SMR), and an empty Disc profile. Each kind accepts only its own arm. FORMAT, a Disc burn and a Media Scan that creates a record store what the identification reported and the capacity of the medium (a Volume's is its filesystem's size when the disk is first mounted for the record); APPEND keeps the stored profile, and the Media List shows remaining capacity as capacity minus written bytes. A Disc's identity is its filesystem UUID as Linux reports it and its profile's label is its filesystem label, so the unique kind/identity index admits one Disc per UUID and copies of one image are one Disc. Disc Positions are random-readable and carry no storage metadata. An Archive burns each Disc once, in one closed session, and creates the Disc when it publishes the burned files; a Disc is never written again.
 
 [Position](../../internal/library/position.go) stores Media ID, actual path, the directory flag, the written time, the Signature and content size, mode and mtime, an optional stored size (compressed copies and every tar copy), typed `storage_metadata`, which also names a compressed copy's algorithm (`zstd` or `lz4`; empty for a copy stored as is, and the only part a Volume or Disc copy carries), and the health status with `health_detail` (check time and Job). The directories above a copy are rows of the same table, through which a path is found ([Paths](persistence.md#paths)); a backup holds neither them nor the columns that refer to them. The read order derives from `storage_metadata` by [one function](../../entity/storage.go). A Position has no File or FileVersion owner column. Derived directory Positions are not ownership or deletion units; their mode says only that they are directories, and they hold no size and no times.
 
@@ -109,6 +109,26 @@ because a member that a Media Scan finds without a record is recorded outside a 
 a tar Tape. Nothing inside an object changes in place, so such a copy never becomes a
 [pending difference](#copy-health): applying a Media Scan marks it damaged when it changed and missing when
 it is gone, whatever its Media's record says.
+
+## Tape Write Records
+
+A Tape's profile keeps one record per write that ended with the Tape registered, oldest first: the time, the
+Job, the drive's serial number and what the drive [reported at the end](tape.md#write-reports). The
+[record](../../internal/library/tape_write.go) is stored after the Media operation, in a transaction of its own; a failure to store it is a warning in the
+Job log. The records go with the Tape: deleting its Media deletes them, so a Tape that is formatted again
+starts without any, while a [Media series](#media-series-records) member that is kept as lost keeps them. JSONL backups carry them in the profile.
+
+A write's verdict is its **write quality**, and it is computed whenever it is shown, never stored:
+
+- The share that counts is the rewritten data sets of the written ones. When the drive does not report
+  them, it is the capacity the write took beyond its data, as a share of the data, and none when it took less.
+- Above 5% the write is above the limit, otherwise it is good. HP recommends to act above 5%
+  ([LTO-5 technical reference, volume 2](https://docs.oracle.com/cd/E21419_04/en/LTO5_Vol2_E3a/LTO5_Vol2_E3a.pdf), RWW retry counts).
+- A write with a data set that the drive could not write is above the limit, whatever its share and size.
+- Any other write of less than 10 GB, or without either share, is unknown: in a short write one bad spot exceeds the limit.
+
+The verdict is a fact about the write and goes no further. A worn Tape, dirty heads and a failing drive look alike in
+one write, so YATM names no cause, recommends no action and never stops using a Tape: that decision is the user's.
 
 ## Registered Originals
 

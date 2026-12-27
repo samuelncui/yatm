@@ -109,6 +109,10 @@ func (c *cliConnection) arguments(method string, request any) ([]string, error) 
 			}
 		}
 		return args, nil
+	case *entity.ListTapeWritesRequest:
+		if r.Limit == nil && r.Offset == nil {
+			return []string{"media", "writes", decimal(r.Id)}, nil
+		}
 	case *entity.ListMediaPositionsRequest:
 		args := []string{"media", "positions", decimal(r.Id)}
 		if len(r.Health) == 0 {
