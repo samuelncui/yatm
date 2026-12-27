@@ -64,7 +64,7 @@ parse_options() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --version|--archive|--checksum|--install-dir|--service|--config|--preview-archive|--preview-checksum|--restore-backup|--prune-backups)
-        [[ $# -ge 2 && "$2" != --* && -n "$2" ]] || { fail "Missing value for $1."; return 1; } ;;
+        [[ $# -ge 2 && "$2" != --* && -n "$2" ]] || { fail "Missing value for $1. Give a value after it."; return 1; } ;;
     esac
     case "$1" in
       --version) RELEASE_VERSION="v${2#v}"; shift 2 ;;
@@ -81,7 +81,7 @@ parse_options() {
       --prune-backups) PRUNE_KEEP="$2"; shift 2 ;;
       --check) CHECK_ONLY=1; shift ;;
       -h|--help) SHOW_HELP=1; shift ;;
-      *) fail "Unknown option: $1"; return 1 ;;
+      *) fail "Unknown option: $1. Run install-release.sh --help to see the options."; return 1 ;;
     esac
   done
 }
@@ -90,9 +90,9 @@ parse_options() {
 # The Preview package can only replace its three owned resources, never configuration or main executables.
 verify_archive() {
   local kind="$1" archive="$2" checksum="$3"
-  local prefix= count_error='Expected one SHA-256 checksum.' format_error='Expected one SHA-256 checksum.' unsafe_error='Unsafe archive member.'
+  local prefix= count_error='Expected one SHA-256 checksum. Use the checksum file of this release.' format_error='Expected one SHA-256 checksum. Use the checksum file of this release.' unsafe_error='Unsafe archive member. Download the release archive again.'
   if [[ "$kind" == Preview ]]; then
-    prefix=preview- count_error='Expected one Preview checksum.' format_error='Invalid Preview checksum.' unsafe_error='Unsafe Preview archive member.'
+    prefix=preview- count_error='Expected one Preview checksum. Use the checksum file of the Preview package.' format_error='Invalid Preview checksum. Use the checksum file of the Preview package.' unsafe_error='Unsafe Preview archive member. Download the Preview package again.'
   fi
   if [[ -f "$checksum" ]]; then
     local expected actual extra
@@ -102,7 +102,7 @@ verify_archive() {
     read -r expected extra <<< "${lines[0]}"
     [[ "$expected" =~ ^[0-9a-fA-F]{64}$ ]] || { fail "$format_error"; return 1; }
     actual="$(sha256sum "$archive")"; actual="${actual%% *}"
-    [[ "${expected,,}" == "$actual" ]] || { fail "$kind checksum mismatch."; return 1; }
+    [[ "${expected,,}" == "$actual" ]] || { fail "$kind checksum mismatch. Download the archive and its checksum again."; return 1; }
   fi
 
   tar -tzf "$archive" > "$TMP_DIRECTORY/${prefix}members"
@@ -140,7 +140,7 @@ prepare_preview() {
   local archive="$TMP_DIRECTORY/$name" checksum="$TMP_DIRECTORY/preview-checksum"
   local url="https://github.com/samuelncui/yatm/releases/download/$RELEASE_VERSION/$name"
   if [[ -n "$PREVIEW_ARCHIVE" ]]; then
-    [[ -n "$PREVIEW_CHECKSUM" ]] || { fail '--preview-archive requires --preview-checksum.'; return 1; }
+    [[ -n "$PREVIEW_CHECKSUM" ]] || { fail '--preview-archive requires --preview-checksum. Give both options.'; return 1; }
     cp "$PREVIEW_ARCHIVE" "$archive"
   else
     fetch "$url" -o "$archive"
@@ -149,21 +149,21 @@ prepare_preview() {
   verify_archive Preview "$archive" "$checksum"
   tar -xzf "$archive" --no-same-owner --preserve-permissions -C "$RELEASE_DIRECTORY"
   [[ -x "$RELEASE_DIRECTORY/yatm-preview" && -d "$RELEASE_DIRECTORY/preview-lib" && -f "$RELEASE_DIRECTORY/preview-support/VERSION" ]] || {
-    fail 'Incomplete Preview package.'; return 1;
+    fail 'Incomplete Preview package. Download it again.'; return 1;
   }
-  [[ "$(< "$RELEASE_DIRECTORY/preview-support/VERSION")" == "$RELEASE_VERSION" ]] || { fail 'Preview package version mismatch.'; return 1; }
+  [[ "$(< "$RELEASE_DIRECTORY/preview-support/VERSION")" == "$RELEASE_VERSION" ]] || { fail 'Preview package version mismatch. Use the Preview package of this release.'; return 1; }
   [[ -f "$RELEASE_DIRECTORY/preview-support/COMMIT" && "$(< "$RELEASE_DIRECTORY/preview-support/COMMIT")" == "$(< "$RELEASE_DIRECTORY/COMMIT")" ]] || {
-    fail 'Preview package commit mismatch.'; return 1;
+    fail 'Preview package commit mismatch. Use the Preview package of this release.'; return 1;
   }
   if ! "$RELEASE_DIRECTORY/yatm-preview" --capabilities | jq -e --arg version "$RELEASE_VERSION" \
     '.protocol == 1 and .type == "capabilities" and .capabilities.version == $version' >/dev/null; then
-    fail 'Preview helper cannot run or has an incompatible protocol/version.'; return 1
+    fail 'Preview helper cannot run or has an incompatible protocol/version. Use --without-preview to skip it.'; return 1
   fi
   local item
   for item in yatm-preview preview-lib preview-support; do
     if [[ -e "$INSTALL_DIRECTORY/$item" || -L "$INSTALL_DIRECTORY/$item" ]]; then
       [[ -f "$INSTALL_DIRECTORY/preview-support/VERSION" && -f "$INSTALL_DIRECTORY/preview-support/COMMIT" && ! -L "$INSTALL_DIRECTORY/$item" ]] || {
-        fail "Unrecognized local Preview resource: $item. Preserve it before installing the managed helper."; return 1;
+        fail "Unrecognized local Preview resource: $item. Move it to another place. Then run the installer again."; return 1;
       }
     fi
   done
@@ -197,30 +197,30 @@ identify_platform() {
   for dependency in "${REQUIRED_TOOLS[@]}"; do
     command -v "$dependency" >/dev/null || { fail "Install the required tool '$dependency' first."; return 1; }
   done
-  [[ "$(tar --version)" == *'GNU tar'* ]] || { fail 'GNU tar is required for complete backup verification.'; return 1; }
+  [[ "$(tar --version)" == *'GNU tar'* ]] || { fail 'GNU tar is required to verify the backup. Install GNU tar first.'; return 1; }
   [[ "$INSTALL_DIRECTORY" =~ ^/[a-zA-Z0-9_./-]+$ && "$INSTALL_DIRECTORY" != */../* && "$INSTALL_DIRECTORY" != */.. ]] || {
-    fail 'Installation directory must be an absolute path without whitespace or parent traversal.'; return 1;
+    fail 'Invalid installation directory. Give an absolute path without spaces or ".." to --install-dir.'; return 1;
   }
   INSTALL_DIRECTORY="$(readlink -m "$INSTALL_DIRECTORY")"
-  case "$INSTALL_DIRECTORY" in /|/opt|/usr|/usr/local|/var|/tmp|/home|/root) fail 'Choose a dedicated YATM installation directory.'; return 1 ;; esac
-  [[ "$SERVICE_NAME" =~ ^[a-zA-Z0-9_-]+\.service$ ]] || { fail 'Invalid systemd service name.'; return 1; }
+  case "$INSTALL_DIRECTORY" in /|/opt|/usr|/usr/local|/var|/tmp|/home|/root) fail 'This is a system directory. Give a directory that only YATM uses to --install-dir.'; return 1 ;; esac
+  [[ "$SERVICE_NAME" =~ ^[a-zA-Z0-9_-]+\.service$ ]] || { fail 'Invalid systemd service name. Give a name that ends with .service to --service.'; return 1; }
 }
 
 lock_installation() {
   local upgrades="$INSTALL_DIRECTORY/.backup"
   if [[ -e "$upgrades" || -L "$upgrades" ]]; then
     [[ -d "$upgrades" && ! -L "$upgrades" ]] || {
-      fail 'Reserved .backup path is not a directory.'; return 1;
+      fail 'Reserved .backup path is not a directory. Move it away, then run the installer again.'; return 1;
     }
   else
     mkdir -m 700 "$upgrades"
   fi
   chmod 700 "$upgrades"
   [[ ! -L "$upgrades/lock" && ( ! -e "$upgrades/lock" || -f "$upgrades/lock" ) ]] || {
-    fail 'Backup lock is not a regular file.'; return 1;
+    fail 'Backup lock is not a regular file. Move it out of the .backup directory.'; return 1;
   }
   exec 9> "$upgrades/lock"
-  flock -n 9 || { fail 'Another installer is using this installation.'; return 1; }
+  flock -n 9 || { fail 'Another installer is using this installation. Wait until it ends.'; return 1; }
 }
 
 begin_attempt() {
@@ -245,36 +245,36 @@ begin_attempt() {
 reject_ambiguous_fresh_root() {
   [[ ! -e "$INSTALL_DIRECTORY" && ! -L "$INSTALL_DIRECTORY" ]] && return 0
   [[ -d "$INSTALL_DIRECTORY" && ! -L "$INSTALL_DIRECTORY" ]] || {
-    fail 'Installation path exists but is not a directory.'; return 1;
+    fail 'Installation path exists but is not a directory. Give another path to --install-dir.'; return 1;
   }
   [[ -f "$INSTALL_DIRECTORY/VERSION" ]] && return 0
   local backups="$INSTALL_DIRECTORY/.backup"
   if [[ -e "$backups" || -L "$backups" ]]; then
     [[ -d "$backups" && ! -L "$backups" ]] || {
-      fail 'Reserved .backup path is not a directory.'; return 1;
+      fail 'Reserved .backup path is not a directory. Move it away, then run the installer again.'; return 1;
     }
   fi
   # A cancelled fresh installation may retain reports without having installed a VERSION.
   if [[ -n "$(find "$INSTALL_DIRECTORY" -mindepth 1 -maxdepth 1 ! -name .backup -print -quit)" ]]; then
-    fail 'Refusing to use a non-empty installation directory without a recognized VERSION. Inspect or move its contents first.'; return 1
+    fail 'Refusing to use a non-empty installation directory without a recognized VERSION. Move its files away first.'; return 1
   fi
 }
 
 resolve_version() {
   if [[ -z "$RELEASE_VERSION" ]]; then
-    [[ -z "$LOCAL_ARCHIVE" ]] || { fail '--archive requires --version.'; return 1; }
+    [[ -z "$LOCAL_ARCHIVE" ]] || { fail '--archive requires --version. Give both options.'; return 1; }
     fetch https://api.github.com/repos/samuelncui/yatm/releases/latest > "$TMP_DIRECTORY/latest.json"
     RELEASE_VERSION="$(jq -er '.tag_name | select(type == "string")' "$TMP_DIRECTORY/latest.json")"
   fi
-  TARGET_KEY="$(version_key "$RELEASE_VERSION")" || { fail "Unsupported version: $RELEASE_VERSION"; return 1; }
+  TARGET_KEY="$(version_key "$RELEASE_VERSION")" || { fail "Unsupported version: $RELEASE_VERSION. Give a release tag such as v1.0.0 to --version."; return 1; }
   if [[ "$RELEASE_VERSION" =~ ^v0\.1\.([0-9]+)$ ]] && (( 10#${BASH_REMATCH[1]} <= 21 )); then LEGACY=1; fi
   if [[ -f "$INSTALL_DIRECTORY/VERSION" ]]; then
     CURRENT_VERSION="$(< "$INSTALL_DIRECTORY/VERSION")"
     CURRENT_VERSION="v${CURRENT_VERSION#v}"
     local current_key
-    current_key="$(version_key "$CURRENT_VERSION")" || { fail 'Installed VERSION is unrecognized; inspect the installation manually.'; return 1; }
+    current_key="$(version_key "$CURRENT_VERSION")" || { fail 'Installed VERSION is unrecognized. Inspect the installation manually.'; return 1; }
     if [[ "$TARGET_KEY" < "$current_key" ]]; then
-      fail "Refusing downgrade from $CURRENT_VERSION to $RELEASE_VERSION. Select an explicit compatible version; rollback requires its complete backup."; return 1
+      fail "Refusing downgrade from $CURRENT_VERSION to $RELEASE_VERSION. Select a compatible version. To go back, restore a complete backup."; return 1
     fi
   else
     CURRENT_VERSION=none
@@ -287,7 +287,7 @@ download_release() {
   ARCHIVE="$TMP_DIRECTORY/$name"
   url="https://github.com/samuelncui/yatm/releases/download/$RELEASE_VERSION/$name"
   if [[ -n "$LOCAL_ARCHIVE" ]]; then
-    [[ -n "$CHECKSUM_FILE" ]] || { fail 'A local candidate requires --checksum.'; return 1; }
+    [[ -n "$CHECKSUM_FILE" ]] || { fail 'A local candidate requires --checksum. Give the checksum file of the archive.'; return 1; }
     cp "$LOCAL_ARCHIVE" "$ARCHIVE"
   else
     fetch "$url" -o "$ARCHIVE"
@@ -304,26 +304,26 @@ download_release() {
   mkdir "$RELEASE_DIRECTORY"
   tar -xzf "$ARCHIVE" --no-same-owner --preserve-permissions -C "$RELEASE_DIRECTORY"
   local archive_version
-  [[ -f "$RELEASE_DIRECTORY/VERSION" ]] || { fail 'Archive VERSION is missing.'; return 1; }
+  [[ -f "$RELEASE_DIRECTORY/VERSION" ]] || { fail 'Archive VERSION is missing. Use a complete release archive.'; return 1; }
   archive_version="$(< "$RELEASE_DIRECTORY/VERSION")"
-  [[ "v${archive_version#v}" == "$RELEASE_VERSION" ]] || { fail 'Archive VERSION does not match the requested release.'; return 1; }
+  [[ "v${archive_version#v}" == "$RELEASE_VERSION" ]] || { fail 'Archive VERSION does not match the requested release. Give the matching archive or --version.'; return 1; }
   local program
   for program in yatm-httpd yatm-export-library yatm-lto-info; do
-    [[ -x "$RELEASE_DIRECTORY/$program" ]] || { fail "Missing executable $program."; return 1; }
+    [[ -x "$RELEASE_DIRECTORY/$program" ]] || { fail "Missing executable $program. Use a complete release archive."; return 1; }
   done
-  [[ -f "$RELEASE_DIRECTORY/frontend/index.html" ]] || { fail 'Missing frontend.'; return 1; }
+  [[ -f "$RELEASE_DIRECTORY/frontend/index.html" ]] || { fail 'Missing frontend. Use a complete release archive.'; return 1; }
   if [[ "$LEGACY" == 1 ]]; then return; fi
   local item
   for item in "${MANAGED_ITEMS[@]}"; do
-    [[ -e "$RELEASE_DIRECTORY/$item" ]] || { fail "Candidate is missing managed resource $item."; return 1; }
+    [[ -e "$RELEASE_DIRECTORY/$item" ]] || { fail "Candidate is missing managed resource $item. Use a complete release archive."; return 1; }
   done
   for program in "${PROGRAMS[@]}"; do
-    [[ -x "$RELEASE_DIRECTORY/$program" ]] || { fail "Missing executable $program."; return 1; }
+    [[ -x "$RELEASE_DIRECTORY/$program" ]] || { fail "Missing executable $program. Use a complete release archive."; return 1; }
     "$RELEASE_DIRECTORY/$program" --version | jq -e --arg program "$program" --arg version "$RELEASE_VERSION" \
       --arg commit "$(< "$RELEASE_DIRECTORY/COMMIT")" '.program == $program and .version == $version and .commit == $commit' >/dev/null
   done
   [[ -f "$RELEASE_DIRECTORY/templates/config.example.yaml" && -f "$RELEASE_DIRECTORY/templates/yatm-httpd.service" && -f "$RELEASE_DIRECTORY/skills/yatm/SKILL.md" ]] || {
-    fail 'Candidate is missing installation templates or its bundled Skill.'; return 1;
+    fail 'Candidate is missing installation templates or its bundled Skill. Use a complete release archive.'; return 1;
   }
 }
 
@@ -349,11 +349,11 @@ verify_service_ownership() {
   working_directory="$(service_property WorkingDirectory)" || return 1
   if [[ "$CURRENT_VERSION" == none ]]; then
     [[ "$load_state" == not-found && -z "$fragment" && -z "$working_directory" ]] || {
-      fail "Service $SERVICE_NAME already exists and is not owned by this fresh installation."; return 1;
+      fail "Service $SERVICE_NAME already exists and is not owned by this fresh installation. Give another name to --service."; return 1;
     }
     return 0
   fi
-  [[ "$load_state" != not-found ]] || { fail "Installed service unit $SERVICE_NAME was not found."; return 1; }
+  [[ "$load_state" != not-found ]] || { fail "Installed service unit $SERVICE_NAME was not found. Give its name to --service."; return 1; }
   local installation_root
   installation_root="$(readlink -m "$INSTALL_DIRECTORY")"
   [[ -n "$fragment" && "$(readlink -f "$fragment")" == "$installation_root/$SERVICE_NAME" ]] || {
@@ -372,7 +372,7 @@ prepare_fresh_config() {
   cp -a "$templates/scripts" "$INSPECTION_DIRECTORY/scripts"
   cp "${FRESH_CONFIG:-$templates/config.example.yaml}" "$INSPECTION_DIRECTORY/config.yaml"
   if [[ -z "$FRESH_CONFIG" && "$CHECK_ONLY" == 0 ]]; then
-    [[ -t 0 ]] || { fail 'A noninteractive fresh installation requires --config.'; return 1; }
+    [[ -t 0 ]] || { fail 'A noninteractive fresh installation requires --config. Give your configuration file.'; return 1; }
     "${EDITOR:-vi}" "$INSPECTION_DIRECTORY/config.yaml"
   fi
 }
@@ -382,20 +382,20 @@ inspect_installation() {
   if [[ "$CURRENT_VERSION" == none ]]; then
     prepare_fresh_config
   else
-    [[ -z "$FRESH_CONFIG" ]] || { fail '--config is only for a fresh installation; existing configuration is preserved.'; return 1; }
+    [[ -z "$FRESH_CONFIG" ]] || { fail '--config is only for a new installation. Run again without it to keep your configuration.'; return 1; }
     if systemctl is-active --quiet "$SERVICE_NAME"; then SERVICE_ACTIVE=1; fi
   fi
   verify_service_ownership
   if [[ "$LEGACY" == 1 ]]; then
     [[ "$CURRENT_VERSION" == none || "$CURRENT_VERSION" == "$RELEASE_VERSION" ]] || {
-      fail 'This legacy candidate has no read-only migration inspector. Use the legacy manual update guide or explicitly select current Alpha.'; return 1;
+      fail 'This old version cannot check the installation. Follow the manual update guide, or select a newer version.'; return 1;
     }
     return
   fi
   local stopped=()
   [[ "$SERVICE_ACTIVE" == 1 ]] || stopped=(-service-stopped)
   if [[ "$SERVICE_ACTIVE" == 1 ]]; then
-    SERVICE_PID="$(service_main_pid)" || { fail 'The active systemd service has no stable MainPID.'; return 1; }
+    SERVICE_PID="$(service_main_pid)" || { fail 'The systemd service has no stable process. Check its status with systemctl, then run again.'; return 1; }
     stopped+=(-service-pid "$SERVICE_PID")
   fi
   local inspection_root="$INSPECTION_DIRECTORY"
@@ -406,14 +406,14 @@ inspect_installation() {
   local preflight_file="$TMP_DIRECTORY/preflight.json"
   run_migrator -phase preflight -json -install-root "$inspection_root" "${stopped[@]}" > "$preflight_file"
   if [[ "$SERVICE_ACTIVE" == 1 ]]; then
-    [[ "$(service_main_pid)" == "$SERVICE_PID" ]] || { fail 'The systemd service changed during preflight.'; return 1; }
+    [[ "$(service_main_pid)" == "$SERVICE_PID" ]] || { fail 'The systemd service changed during the check. Run the installer again when the service is stable.'; return 1; }
   fi
   jq . "$TMP_DIRECTORY/preflight.json"
   SCHEMA="$(jq -er .schema "$TMP_DIRECTORY/preflight.json")"
   SERVER_URL="$(jq -er .server_url "$TMP_DIRECTORY/preflight.json")"
   PREVIEW_ROOT="$(jq -r '.preview_root // empty' "$TMP_DIRECTORY/preflight.json")"
   if [[ "$CURRENT_VERSION" != none && "$SCHEMA" != legacy && "$SCHEMA" != current ]]; then
-    fail 'Existing installation has no recognized catalog. Inspect its configured database before upgrading.'; return 1
+    fail 'Existing installation has no recognized database. Check database.dsn in its config.yaml.'; return 1
   fi
   if [[ "$CURRENT_VERSION" != none ]]; then
     local needed available candidate
@@ -426,7 +426,7 @@ inspect_installation() {
     candidate="$(du -sk "$RELEASE_DIRECTORY" | awk '{print $1}')"
     available="$(df -Pk "$INSTALL_DIRECTORY" | awk 'END {print $4}')"
     (( available > needed * 2 + candidate + 10240 )) || {
-      fail 'Insufficient installation-filesystem space for the complete backup, migration and candidate.'; return 1;
+      fail 'Not enough disk space for the backup and the new version. Free space, then run again.'; return 1;
     }
   fi
   # Kept for the attempt's log, which starts after this inspection.
@@ -528,11 +528,11 @@ backup_installation() {
   fi
   if ! tar "${archive_options[@]}" \
     -C "$INSTALL_DIRECTORY" -czf "$partial" .; then
-    fail "Installation backup failed; incomplete archive remains at $partial."
+    fail "Installation backup failed. An incomplete archive remains at $partial. Check the free disk space."
     return 1
   fi
   if ! tar --acls --xattrs --xattrs-include='*' --numeric-owner -C "$INSTALL_DIRECTORY" -dzf "$partial"; then
-    fail "Installation backup comparison failed; unverified archive remains at $partial."
+    fail "Installation backup comparison failed. An unverified archive remains at $partial. Run the installer again."
     return 1
   fi
   # tar --compare does not verify extended attributes or detect newly added files.
@@ -540,10 +540,10 @@ backup_installation() {
   local saved observed
   saved="$(sha256sum "$partial")"
   observed="$(tar "${archive_options[@]}" -C "$INSTALL_DIRECTORY" -czf - . | sha256sum)" || {
-    fail 'Could not verify the complete backup tree.'; return 1;
+    fail 'Could not verify the complete backup tree. Check the disk, then run again.'; return 1;
   }
   [[ "${saved%% *}" == "${observed%% *}" ]] || {
-    fail 'Installation changed while verifying the backup; the archive remains unverified.'; return 1;
+    fail 'Installation changed during the backup check. Stop other programs that write there, then run again.'; return 1;
   }
   mv "$partial" "$BACKUP_DIRECTORY/yatm.tar.gz"
   (cd "$BACKUP_DIRECTORY" && sha256sum yatm.tar.gz > yatm.tar.gz.sha256)
@@ -583,7 +583,7 @@ reverse_prepare() {
 restore_previous_service() {
   [[ "$SERVICE_ACTIVE" == 1 ]] || return 0
   if ! systemctl restart "$SERVICE_NAME"; then
-    fail 'The previous service could not be restarted; keep the installation unchanged and recover it manually.'
+    fail 'The previous service could not be restarted. Do not change the installation. Start the service manually.'
     return 1
   fi
   local attempt recovered=0
@@ -606,7 +606,7 @@ restore_previous_service() {
 quiesce_and_stop() {
   [[ "$SERVICE_ACTIVE" == 1 ]] || return 0
   local expected output
-  expected="$(service_main_pid)" || { fail 'The active systemd service has no stable MainPID.'; return 1; }
+  expected="$(service_main_pid)" || { fail 'The systemd service has no stable process. Check its status with systemctl, then run again.'; return 1; }
   if ! output="$(run_migrator -phase quiesce --confirm -install-root "$INSTALL_DIRECTORY" -service-pid "$expected" 2>&1)"; then
     printf '%s\n' "$output" >&2
     if [[ "$output" != *'running Jobs must finish'* ]]; then
@@ -617,7 +617,7 @@ quiesce_and_stop() {
   printf '%s\n' "$output"
   if [[ "$(service_main_pid)" != "$expected" ]]; then
     restore_previous_service || true
-    fail 'The systemd service changed while quiescing.'
+    fail 'The systemd service changed while it stopped taking work. Run the installer again.'
     return 1
   fi
 
@@ -625,7 +625,7 @@ quiesce_and_stop() {
   if ! systemctl stop "$SERVICE_NAME"; then
     if systemctl is-active --quiet "$SERVICE_NAME"; then
       restore_previous_service || true
-      fail 'Stopping the service failed; its admission state was restored if possible.'
+      fail 'Stopping the service failed. YATM takes work again if possible. Check the service with systemctl.'
       return 1
     fi
   fi
@@ -686,7 +686,7 @@ install_managed_files() {
   local item
   for item in "${MANAGED_ITEMS[@]}"; do
     if [[ ! -e "$RELEASE_DIRECTORY/$item" ]]; then
-      [[ "$LEGACY" == 1 ]] || { fail "Candidate is missing managed resource $item."; return 1; }
+      [[ "$LEGACY" == 1 ]] || { fail "Candidate is missing managed resource $item. Use a complete release archive."; return 1; }
       continue
     fi
     # Replace owned trees in full so obsolete release files cannot survive an overlay.
@@ -809,11 +809,11 @@ retire_entries() {
 
 restore_backup() {
   local backup="$INSTALL_DIRECTORY/.backup/$RESTORE_BACKUP" preview= replaced needed available attempt
-  complete_backup "$RESTORE_BACKUP" || { fail "No complete backup named $RESTORE_BACKUP under $INSTALL_DIRECTORY/.backup."; return 1; }
+  complete_backup "$RESTORE_BACKUP" || { fail "No complete backup named $RESTORE_BACKUP under $INSTALL_DIRECTORY/.backup. List that directory to see the names."; return 1; }
   CURRENT_VERSION=installed
   verify_service_ownership
   lock_installation
-  (cd "$backup" && sha256sum --check --quiet yatm.tar.gz.sha256) || { fail 'Backup checksum does not match.'; return 1; }
+  (cd "$backup" && sha256sum --check --quiet yatm.tar.gz.sha256) || { fail 'Backup checksum does not match. The backup is damaged. Select another backup.'; return 1; }
   if [[ -f "$backup/preview-root" ]]; then
     preview="$(< "$backup/preview-root")"
     [[ -n "$preview" && "$preview" != /* && "/$preview/" != */../* && "/$preview/" != */./* ]] || {
@@ -822,10 +822,10 @@ restore_backup() {
   fi
   # The replaced tree is renamed in place, so extraction needs room for the archive contents only.
   needed="$(tar -tvzf "$backup/yatm.tar.gz" | awk '{size += $3} END {print int(size / 1024) + 1}')" || {
-    fail 'Backup archive is unreadable.'; return 1;
+    fail 'Backup archive is unreadable. Select another backup.'; return 1;
   }
   available="$(df -Pk "$INSTALL_DIRECTORY" | awk 'END {print $4}')"
-  (( available > needed + 10240 )) || { fail 'Insufficient installation-filesystem space to extract the backup.'; return 1; }
+  (( available > needed + 10240 )) || { fail 'Not enough disk space to extract the backup. Free space, then run again.'; return 1; }
   echo "Restore $INSTALL_DIRECTORY from $backup/yatm.tar.gz."
   echo 'The service stops and the current installation moves to a new .backup/replaced-* directory.'
   if [[ -n "$preview" ]]; then
@@ -839,7 +839,7 @@ restore_backup() {
   echo "Current installation will be retained at $replaced."
   STAGE=stopping
   if systemctl is-active --quiet "$SERVICE_NAME" && ! systemctl stop "$SERVICE_NAME"; then
-    fail 'Stopping the service failed; the installation is unchanged.'; return 1
+    fail 'Stopping the service failed. The installation is unchanged. Check the service with systemctl.'; return 1
   fi
   INSTALLATION_CHANGED=1
   RESTORE_RETAINED="$replaced"
@@ -853,7 +853,7 @@ restore_backup() {
     systemctl is-active --quiet "$SERVICE_NAME" && break
     sleep 1
   done
-  systemctl is-active --quiet "$SERVICE_NAME" || { fail "$SERVICE_NAME did not start after the restore."; return 1; }
+  systemctl is-active --quiet "$SERVICE_NAME" || { fail "$SERVICE_NAME did not start after the restore. Check its log with journalctl."; return 1; }
   STAGE=complete
   echo "Restored $(< "$INSTALL_DIRECTORY/VERSION") from $backup."
   echo "Replaced installation: $replaced. Check the UI, Library and Jobs before resuming use, then remove it when no longer needed."
@@ -915,7 +915,7 @@ main() {
   if [[ -n "$RESTORE_BACKUP" || -n "$PRUNE_KEEP" ]]; then
     [[ -z "$RESTORE_BACKUP" || -z "$PRUNE_KEEP" ]] && [[ -z "$RELEASE_VERSION$LOCAL_ARCHIVE$CHECKSUM_FILE$FRESH_CONFIG$PREVIEW_ARCHIVE$PREVIEW_CHECKSUM" && \
       "$CHECK_ONLY" == 0 && "$PREVIEW_CHOICE" == ask ]] || {
-      fail '--restore-backup and --prune-backups run alone, without release or check options.'; return 1;
+      fail '--restore-backup and --prune-backups run alone. Remove the release and check options.'; return 1;
     }
     identify_platform
     trap 'on_failure "$?"' ERR
