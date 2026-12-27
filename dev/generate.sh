@@ -2,7 +2,7 @@
 set -euo pipefail
 
 REPO_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-(cd "$REPO_DIR" && go run ./dev/check-idl.go && go run ./dev/generate-frontend-constants.go)
+(cd "$REPO_DIR" && go run ./dev/check-idl.go)
 
 CURDIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../entity" && pwd);
 cd "${CURDIR}";
@@ -48,6 +48,9 @@ protoc --go_out="$LEGACY_DIR" --go_opt=paths=source_relative -I="$LEGACY_DIR" "$
 if [[ -f "$LEGACY_DIR/v1.pb.go" ]] && grep -q 'Code generated' "$LEGACY_DIR/v1.pb.go"; then
     rm -f -- "$LEGACY_DIR/v1.pb.go"
 fi
+
+# The generator compiles the packages that own the values, which use the Go code generated above.
+(cd "$REPO_DIR" && go run ./dev/generate-frontend-constants.go)
 
 cd ../frontend;
 pnpm run gen-proto;
