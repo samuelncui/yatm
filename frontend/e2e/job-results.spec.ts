@@ -6,6 +6,7 @@ import type { JobServiceClient } from "../src/entity";
 // The isolated Demo supplies the normal Job page; only its result RPC is replaced.
 test("Job results keep their scrollbar when long rows replace unloaded windows", async ({ page }) => {
   const total = 100_000;
+  const rowHeight = 72;
   const requests: ListScanJobEntriesRequest[] = [];
   let release: (() => void) | undefined;
   let delayNext = false;
@@ -53,10 +54,10 @@ test("Job results keep their scrollbar when long rows replace unloaded windows",
   const geometry = () => scroller.evaluate((node) => ({ height: node.scrollHeight, top: node.scrollTop }));
   const initial = await geometry();
   // Fixed rows make total height exact, independent of which windows are loaded.
-  expect(initial.height).toBe(total * 54);
+  expect(initial.height).toBe(total * rowHeight);
 
   delayNext = true;
-  await scroller.evaluate((node) => node.scrollTo({ top: 50_000 * 54 }));
+  await scroller.evaluate((node, top) => node.scrollTo({ top }), 50_000 * rowHeight);
   await expect.poll(() => Boolean(release)).toBe(true);
   const pending = await geometry();
   release!();
@@ -68,7 +69,7 @@ test("Job results keep their scrollbar when long rows replace unloaded windows",
 
   // Scrolling up a viewport uses the nearby leading cursor, not another offset.
   const lastOffset = requests.filter((request) => request.offset !== undefined).at(-1)!;
-  await scroller.evaluate((node, top) => node.scrollTo({ top }), Math.max(0, Number(lastOffset.offset) - 15) * 54);
+  await scroller.evaluate((node, top) => node.scrollTo({ top }), Math.max(0, Number(lastOffset.offset) - 15) * rowHeight);
   await expect.poll(() => requests.some((request) => request.order === JobResultOrder.DESCENDING)).toBe(true);
   await expect(dialog.getByRole("progressbar", { name: "Loading Job results" })).toHaveCount(0);
   expect((await geometry()).height).toBe(initial.height);

@@ -220,6 +220,9 @@ const fixture = async (page: Page) => {
           route,
           GetArchiveJobProgressResponse.toBinary(GetArchiveJobProgressResponse.create({ progress: Progress.create({ totalKnown: true, totalFileCount: 1n }) })),
         );
+      // The card reads the folder the Job writes to; this request was not kept.
+      case "yatm.v1.RestoreJobService/GetCreation":
+        return fulfill(route, new Uint8Array());
       case "yatm.v1.RestoreJobService/GetProgress":
         return fulfill(
           route,
@@ -294,7 +297,7 @@ for (const viewport of [
     await page.goto("/settings/devices");
     await page.getByRole("navigation", { name: "Settings views" }).getByRole("tab", { name: "Locations", exact: true }).click();
     await page.getByRole("navigation", { name: "Settings views" }).getByRole("tab", { name: "Devices", exact: true }).click();
-    const section = page.getByRole("button", { name: "Read parameters", exact: true });
+    const section = page.getByRole("button", { name: /^Read parameters/ });
     await section.focus();
     await page.keyboard.press("Enter");
     await page.getByRole("combobox", { name: /^Density code/ }).click();
