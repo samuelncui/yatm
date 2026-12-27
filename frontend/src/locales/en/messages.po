@@ -2411,9 +2411,6 @@ msgstr "Merge into…"
 msgid "Merged into {targetName}"
 msgstr "Merged into {targetName}"
 
-msgid "Message: "
-msgstr "Message: "
-
 msgid "Metadata editing is unavailable. Refresh this folder."
 msgstr "Metadata editing is unavailable. Refresh this folder."
 
@@ -3420,9 +3417,6 @@ msgstr "Rewind and unload time across one physical tape length; must be above 0.
 
 msgid "Right file pane"
 msgstr "Right file pane"
-
-msgid "RPC Request Error"
-msgstr "RPC Request Error"
 
 msgid "Samples cover the whole video. The minimum interval and maximum frame count limit sampling; available keyframes may produce fewer samples."
 msgstr "Samples cover the whole video. The minimum interval and maximum frame count limit sampling; available keyframes may produce fewer samples."

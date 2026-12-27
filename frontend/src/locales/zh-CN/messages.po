@@ -2411,9 +2411,6 @@ msgstr "合并到…"
 msgid "Merged into {targetName}"
 msgstr "已合并到 {targetName}"
 
-msgid "Message: "
-msgstr "消息："
-
 msgid "Metadata editing is unavailable. Refresh this folder."
 msgstr "元数据编辑不可用。请刷新此文件夹。"
 
@@ -3420,9 +3417,6 @@ msgstr "跨越整条磁带物理长度的倒带和卸载时间；必须大于 0�
 
 msgid "Right file pane"
 msgstr "右侧文件窗格"
-
-msgid "RPC Request Error"
-msgstr "RPC 请求错误"
 
 msgid "Samples cover the whole video. The minimum interval and maximum frame count limit sampling; available keyframes may produce fewer samples."
 msgstr "采样覆盖整个视频。最小间隔和最大帧数会限制采样；受可用关键帧影响，实际样本可能更少。"

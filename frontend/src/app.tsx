@@ -207,15 +207,11 @@ const App = () => {
       toast.error(
         <div>
           <ErrorMessage>
-            <b>{t`RPC Request Error`}</b>
+            <b>{errorMessage(error.reason, t`Request failed`)}</b>
           </ErrorMessage>
           <ErrorMessage>
-            <b>{t`Method: `}</b>
+            {t`Method: `}
             {error.reason.methodName}
-          </ErrorMessage>
-          <ErrorMessage>
-            <b>{t`Message: `}</b>
-            {errorMessage(error.reason, t`Request failed`)}
           </ErrorMessage>
         </div>,
       );

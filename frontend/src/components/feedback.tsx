@@ -23,7 +23,7 @@ export const Feedback = ({ children, action, severity = "error" }: { children: R
           px: 2,
           py: 1,
           [`& .${alertClasses.icon}`]: { m: 0, p: 0, height: 28, alignItems: "center" },
-          [`& .${alertClasses.message}`]: { minWidth: 0, px: 0, py: 0.5, overflowWrap: "anywhere" },
+          [`& .${alertClasses.message}`]: { minWidth: 0, px: 0, py: 0.5, overflowWrap: "anywhere", whiteSpace: "pre-line" },
           [`& .${alertClasses.action}`]: { gridColumn: { xs: 2, sm: 3 }, m: 0, p: 0, alignItems: "center" },
           [`& .${alertClasses.action} .${buttonClasses.root}`]: { py: 0.5, whiteSpace: "nowrap" },
         }}

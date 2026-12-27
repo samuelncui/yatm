@@ -99,7 +99,10 @@ const ImportLibraryButton = () => {
     setError("");
     try {
       const response = await fetch(fileBase + "/library/_import", { body: file, method: "POST" });
-      if (!response.ok) throw new Error((await response.text()) || t`Import failed (${response.status})`);
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as { reason?: string } | null;
+        throw new Error(body?.reason || t`Import failed (${response.status})`);
+      }
       void loadLocations(store, true);
       setStatus("success");
     } catch (failure) {
