@@ -206,6 +206,16 @@ func calibrationPartition(all []tape.WrapEndpoint) ([]tape.WrapEndpoint, error) 
 // Serial is the drive's reported serial number, or empty when unknown.
 func (d *CalibrationDrive) Serial() string { return strings.TrimSpace(d.Report.GetSerialNumber()) }
 
+// Barcode is the barcode in the cartridge memory, or empty when it cannot be read: it only names the
+// cartridge in the Job log.
+func (d *CalibrationDrive) Barcode(ctx context.Context) string {
+	barcode, err := d.prepared.Barcode(ctx)
+	if err != nil {
+		return ""
+	}
+	return barcode
+}
+
 // Locate issues one LOCATE to a logical object of the calibrated partition.
 func (d *CalibrationDrive) Locate(ctx context.Context, object uint64) error {
 	return d.navigation.Locate(ctx, d.partition, object)

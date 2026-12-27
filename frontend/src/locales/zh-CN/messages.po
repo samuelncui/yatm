@@ -635,8 +635,8 @@ msgctxt "Job kind"
 msgid "Calibration"
 msgstr "校准"
 
-msgid "Calibration only positions the tape: it reads no files and changes nothing. The cartridge needs two full wraps of data, tar or LTFS; for an emptier cartridge, write test data."
-msgstr "校准只对磁带定位：不读取文件，也不更改任何内容。磁带上需要有两个完整 wrap 的数据（tar 或 LTFS）；磁带较空时，请写入测试数据。"
+msgid "Calibration only positions the tape: it reads no files and changes nothing. The cartridge needs two full wraps of evenly distributed data, tar or LTFS; for any other cartridge, write test data."
+msgstr "校准只对磁带定位：不读取文件，也不更改任何内容。磁带上需要有两个完整 wrap 的数据（tar 或 LTFS），并且分布均匀；其他磁带请写入测试数据。"
 
 msgid "Cancel"
 msgstr "取消"

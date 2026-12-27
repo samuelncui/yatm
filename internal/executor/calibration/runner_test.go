@@ -2,9 +2,13 @@ package calibration
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
+	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -145,7 +149,7 @@ func setupCalibration(t *testing.T, drive *simulatedDrive) (*executor.Executor, 
 		}
 		builtin := &entity.TapeReadParameters{Geometry: &entity.TapeReadGeometry{NominalWraps: proto.Uint32(80)},
 			Completion: &entity.TapeReadCompletion{LtfsUnmountSeconds: proto.Float64(12.61)}}
-		return &session{drive: drive, serial: "SN1", density: proto.Uint32(0x58), endpoints: drive.endpoints, wrapBytes: float64(testEndpoints[0].Object) * 524288, builtin: builtin}, nil
+		return &session{drive: drive, barcode: "CAL001", serial: "SN1", density: proto.Uint32(0x58), endpoints: drive.endpoints, wrapBytes: float64(testEndpoints[0].Object) * 524288, builtin: builtin}, nil
 	}
 	return exe, media
 }
@@ -273,6 +277,91 @@ func TestCalibrationFailures(t *testing.T) {
 			if test.cancel {
 				require.Len(t, reply.Moves, 5)
 			}
+		})
+	}
+}
+
+// wrapsOf returns the endpoints of a partition whose full wraps hold these objects, and end of data in one more.
+func wrapsOf(lengths ...uint64) []tape.WrapEndpoint {
+	endpoints, object := []tape.WrapEndpoint{}, uint64(0)
+	for index, length := range append(lengths, 1000) {
+		object += length
+		endpoints = append(endpoints, tape.WrapEndpoint{Wrap: uint32(index), Object: object})
+	}
+	return endpoints
+}
+
+// TestCalibrationRefusesUnevenWraps covers a cartridge the drive rewrote parts of while writing: its first
+// wraps hold less data than the others, so it is refused before the tape moves for a measurement.
+func TestCalibrationRefusesUnevenWraps(t *testing.T) {
+	rewritten := []uint64{27930, 30502, 30502, 30502, 36750, 36750, 36750, 36750, 36750}
+	for name, test := range map[string]struct {
+		lengths  []uint64
+		testData bool
+		reason   string
+	}{
+		"rewritten cartridge": {lengths: rewritten, reason: textUnevenWraps +
+			"\nDetails: wrap 0 holds 27930 logical objects, the median of 9 full wraps is 36750"},
+		"just outside the bound": {lengths: []uint64{36000, 36181, 36000}, reason: textUnevenWraps +
+			"\nDetails: wrap 1 holds 36181 logical objects, the median of 3 full wraps is 36000"},
+		"rewritten test data": {lengths: []uint64{27930, 30502}, testData: true, reason: textUnevenTestDataWraps +
+			"\nDetails: wrap 0 holds 27930 logical objects, the median of 2 full wraps is 29216"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			drive := &simulatedDrive{endpoints: wrapsOf(test.lengths...)}
+			exe, _ := setupCalibration(t, drive)
+			created, err := (&service{exe: exe}).Create(t.Context(), &entity.CreateCalibrationJobRequest{
+				Spec: &entity.CalibrationJobSpec{Device: testDevice, WriteTestData: test.testData},
+			})
+			require.NoError(t, err)
+
+			// Nothing is measured or stored, and the cartridge leaves the drive.
+			reply := waitSettled(t, exe, created.Job.Id)
+			require.Equal(t, entity.JobStatus_JOB_STATUS_FAILED, reply.Job.Status)
+			require.Equal(t, test.reason, reply.Job.Error)
+			require.Zero(t, drive.locates)
+			require.Empty(t, reply.Moves)
+			require.Equal(t, 1, drive.finished)
+			require.Nil(t, reply.Parameters)
+			require.Empty(t, storedParameters(t, exe))
+
+			// The Job log keeps the cartridge and its wraps.
+			log, err := os.ReadFile(filepath.Join(exe.Paths().Work, "jobs", strconv.FormatInt(created.Job.Id, 10), "job.log"))
+			require.NoError(t, err)
+			require.Contains(t, string(log), "barcode=CAL001")
+			require.Contains(t, string(log), fmt.Sprintf("full_wraps=%q", fmt.Sprint(test.lengths)))
+		})
+	}
+}
+
+// TestCalibrationOnRecordedWraps runs on the wrap maps of healthy cartridges and one at the bound, and freezes
+// the parameters the sequence yields there.
+func TestCalibrationOnRecordedWraps(t *testing.T) {
+	recorded := func(name string, partition uint32) []tape.WrapEndpoint {
+		data, err := os.ReadFile("../../device/tape/testdata/cm/" + name)
+		require.NoError(t, err)
+		var all []tape.WrapEndpoint
+		require.NoError(t, json.Unmarshal(data, &all))
+		return slices.DeleteFunc(all, func(endpoint tape.WrapEndpoint) bool { return endpoint.Partition != partition })
+	}
+	for name, test := range map[string]struct {
+		endpoints            []tape.WrapEndpoint
+		seek, bytesPerSecond float64
+	}{
+		"LTFS data partition": {endpoints: recorded("hp-lto5-directory-v4-endpoints.json", 1), seek: 93.51, bytesPerSecond: 140003204},
+		"tar cartridge":       {endpoints: recorded("hp-lto5-single-partition-v4-endpoints.json", 0), seek: 93.5, bytesPerSecond: 140068529},
+		"at the bound":        {endpoints: wrapsOf(36000, 36180, 36000), seek: 93.5, bytesPerSecond: 140066808},
+	} {
+		t.Run(name, func(t *testing.T) {
+			exe, media := setupCalibration(t, &simulatedDrive{endpoints: test.endpoints})
+			reply := waitSettled(t, exe, createCalibration(t, exe, media).Id)
+			require.Equal(t, entity.JobStatus_JOB_STATUS_COMPLETED, reply.Job.Status, reply.Job.Error)
+			require.Len(t, reply.Moves, 21)
+			require.Equal(t, 6.2, reply.Parameters.Positioning.GetBaseSeconds())
+			require.Equal(t, 4.6, reply.Parameters.Positioning.GetApproachReversalSeconds())
+			require.Equal(t, uint64(845824000), reply.Parameters.Positioning.GetStreamingBytes())
+			require.Equal(t, test.seek, reply.Parameters.Positioning.GetSeekSecondsPerWrap())
+			require.Equal(t, test.bytesPerSecond, reply.Parameters.Reading.GetBytesPerSecond())
 		})
 	}
 }

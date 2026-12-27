@@ -157,11 +157,17 @@ invalidation withdraws live estimates. The four-band, alternating-wrap interpola
 a sourced nominal wrap count; complete intervals use their own boundaries. A partial final interval
 uses the greater of its observed length and typical complete interval length for scale, while actual
 EOD still bounds readable data. Locations whose wrap classification is ambiguous remain unknown.
-Interpolation places objects by count, and LTFS ends every file with a short block, so a wrap of many
-small files holds more objects and misplaces them. An LTFS Session ([planned in Media](../../internal/media/ltfs_read_prepare.go)) therefore has no position map when
-a full wrap's object count differs from its partition's median by more than 0.5%: that keeps the
-misplacement below 0.5% of a span, 0.48 seconds at the built-in full-span seek and about the held-out
-LTFS positioning error, while recorded HP LTO-5 maps deviate by at most 0.06%. The read keeps LOGICAL.
+
+### Wrap Evenness
+
+Interpolation places objects by count. LTFS ends every file with a short block, so a wrap of many small
+files holds more objects, and a wrap the drive [rewrote parts of](../research/tape-capacity.md) while writing holds fewer; both
+misplace them. A partition is even when no full wrap's object count [differs from their
+median](../../internal/device/tape/wraps.go) by more than 0.5%: that keeps the misplacement below 0.5% of a span, 0.48 seconds at the
+built-in full-span seek and about the held-out LTFS positioning error, while recorded maps of healthy HP
+LTO-5 cartridges deviate by at most 0.34%. An LTFS Session ([planned in
+Media](../../internal/media/ltfs_read_prepare.go)) with an uneven partition has no position map, and the read keeps LOGICAL. A
+[Calibration](calibration.md) refuses such a cartridge.
 
 ## Tar Planning
 

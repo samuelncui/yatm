@@ -2,7 +2,6 @@ package media
 
 import (
 	"math"
-	"sort"
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
@@ -130,7 +129,7 @@ func deriveTarPositionMap(parameters *entity.TapeReadParameters, geometry *tape.
 	if len(geometry.Endpoints) < 2 || uint64(len(geometry.Endpoints)) > uint64(layout.GetNominalWraps()) {
 		return nil, "A current complete reported-wrap map with a full interval is unavailable"
 	}
-	wraps, _ := tapePartitionWraps(layout.GetNominalWraps(), geometry.Endpoints)
+	wraps := tapePartitionWraps(layout.GetNominalWraps(), geometry.Endpoints)
 	return &tapePositionMap{Source: geometry.Source, Wraps: wraps,
 		EOD: map[uint32]uint64{0: geometry.Endpoints[len(wraps)-1].Object}}, ""
 }
@@ -152,38 +151,21 @@ func tarReportedWrapsReason(geometry *tape.WrapMap) string {
 
 // tapePartitionWraps lays one partition's consecutive reported endpoints out under the four-band
 // model. Reported logical addresses remain exact; the layout supplies only orientation and bands.
-// It returns the full-wrap object counts; with at least one, the final wrap's interpolation
-// denominator is the greater of its observed length and their median, never extending actual EOD.
-func tapePartitionWraps(nominalWraps uint32, endpoints []tape.WrapEndpoint) ([]ReadModelWrap, []uint64) {
+// With at least one full wrap, the final wrap's interpolation denominator is the greater of its
+// observed length and their median, never extending actual EOD.
+func tapePartitionWraps(nominalWraps uint32, endpoints []tape.WrapEndpoint) []ReadModelWrap {
+	last := len(endpoints) - 1
 	wraps := make([]ReadModelWrap, len(endpoints))
-	lengths := make([]uint64, 0, len(endpoints)-1)
-	low := uint64(0)
 	for index, endpoint := range endpoints {
-		last := index == len(endpoints)-1
 		band, direction := tapeWrapLayout(endpoint.Wrap, nominalWraps)
 		wraps[index] = ReadModelWrap{Partition: endpoint.Partition, Wrap: endpoint.Wrap, Band: band,
-			Direction: direction, Full: !last, Endpoint: proto.Uint64(endpoint.Object)}
-		if !last {
-			lengths = append(lengths, endpoint.Object-low)
-			low = endpoint.Object
-		}
+			Direction: direction, Full: index != last, Endpoint: proto.Uint64(endpoint.Object)}
 	}
-	if len(lengths) != 0 {
-		sort.Slice(lengths, func(i, j int) bool { return lengths[i] < lengths[j] })
-		eod := endpoints[len(endpoints)-1].Object
-		wraps[len(wraps)-1].EstimatedSpanObjects = proto.Uint64(max(eod-low, wrapMedian(lengths)))
+	if lengths := tape.FullWraps(endpoints); len(lengths) != 0 {
+		partial := endpoints[last].Object - endpoints[last-1].Object
+		wraps[last].EstimatedSpanObjects = proto.Uint64(max(partial, tape.MedianWrap(lengths)))
 	}
-	return wraps, lengths
-}
-
-// wrapMedian returns the median of sorted, nonempty full-wrap object counts.
-func wrapMedian(lengths []uint64) uint64 {
-	median := lengths[len(lengths)/2]
-	if len(lengths)%2 == 0 {
-		before := lengths[len(lengths)/2-1]
-		median = before + (median-before)/2
-	}
-	return median
+	return wraps
 }
 
 // tapeWrapLayout derives a wrap's band and direction from the generation's nominal wrap count:

@@ -28,7 +28,12 @@ device.
    reported and have built-in geometry. The Job works in the partition holding the most wraps
    (partition zero of a tar cartridge, the data partition of an LTFS one), whose wraps must be
    contiguous and begin on a forward wrap; its first two wraps must be complete, or the Job fails
-   stating the bytes two wraps need on this cartridge.
+   stating the bytes two wraps need on this cartridge. Every full wrap of the partition must also hold
+   its data evenly by the [rule read planning uses](read-planning.md#wrap-evenness), with and without
+   `write_test_data`: the sequence places its targets by interpolation, which an uneven wrap misplaces.
+   Otherwise the Job fails before the first timed LOCATE. The Job log records the cartridge's barcode,
+   when it has one, and the logical objects of every full wrap. Two full wraps that are short by the
+   same amount, and data uneven only inside a wrap, pass this check and can fail the fit.
 2. `CALIBRATING`: run the fixed [sequence](../../internal/executor/calibration/sequence.go). Each
    target wrap and span fraction becomes a logical object by linear interpolation inside that
    wrap's endpoint interval (wrap 0 forward, wrap 1 reverse); one LOCATE is timed on a monotonic

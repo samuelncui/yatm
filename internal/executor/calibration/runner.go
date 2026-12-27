@@ -54,9 +54,11 @@ func prepareSchema(db *gorm.DB) error {
 // drive is the native session the calibration moves: LOCATE, READ POSITION and the unloading release.
 // Every failure tells the operator what to do next.
 const (
-	textUneven         = "The positioning times on this Tape are irregular. Its data is possibly not evenly distributed. Use a different Tape, or write test data to a spare Tape. Test data erases that Tape."
-	textUnevenTestData = "The positioning times on this Tape are irregular. Use a different Tape. If the Calibration fails again, clean the drive."
-	textMove           = "The drive did not move the Tape correctly. Use a different Tape. If the Calibration fails again, check the drive."
+	textUnevenWraps         = "The data on this Tape is not evenly distributed. Use a different Tape, or write test data to a spare Tape. Test data erases that Tape."
+	textUnevenTestDataWraps = "The test data on this Tape is not evenly distributed. Use a different Tape. If the Calibration fails again, clean the drive."
+	textUneven              = "The positioning times on this Tape are irregular. Its data is possibly not evenly distributed. Use a different Tape, or write test data to a spare Tape. Test data erases that Tape."
+	textUnevenTestData      = "The positioning times on this Tape are irregular. Use a different Tape. If the Calibration fails again, clean the drive."
+	textMove                = "The drive did not move the Tape correctly. Use a different Tape. If the Calibration fails again, check the drive."
 )
 
 type drive interface {
@@ -68,6 +70,7 @@ type drive interface {
 // session is an opened drive with the facts its calibration needs.
 type session struct {
 	drive
+	barcode   string
 	serial    string
 	density   *uint32
 	endpoints []tape.WrapEndpoint
@@ -90,7 +93,7 @@ var (
 			return nil, err
 		}
 		density := opened.Report.GetTape().DensityCode
-		return &session{drive: opened, serial: opened.Serial(), density: density, endpoints: opened.Endpoints,
+		return &session{drive: opened, barcode: opened.Barcode(ctx), serial: opened.Serial(), density: density, endpoints: opened.Endpoints,
 			wrapBytes: settingspkg.TapeNominalWrapBytes(density), builtin: settingspkg.BuiltinTapeReadParametersFor(density)}, nil
 	}
 	now = time.Now
@@ -154,6 +157,9 @@ func (r *runner) Index(ctx context.Context) (returnErr error) {
 	if err != nil {
 		return err
 	}
+	if err := r.checkWraps(opened, spec.WriteTestData); err != nil {
+		return err
+	}
 
 	// An idle drive repositions itself, so measuring starts right after preparation.
 	r.setPhase(entity.JobPhase_JOB_PHASE_CALIBRATING)
@@ -203,6 +209,26 @@ func (r *runner) Index(ctx context.Context) (returnErr error) {
 	}
 	r.setPhase(entity.JobPhase_JOB_PHASE_COMPLETED)
 	return nil
+}
+
+// checkWraps refuses a cartridge whose wraps hold unequal amounts of data before any time is measured:
+// the sequence places its targets by interpolation, so every one of them would lie elsewhere on the tape.
+func (r *runner) checkWraps(opened *session, testData bool) error {
+	// The Job log keeps what the drive reported, so that a failure can be explained without the cartridge.
+	lengths := tape.FullWraps(opened.endpoints)
+	r.logger.WithFields(logrus.Fields{"job_id": r.job.ID, "barcode": opened.barcode, "full_wraps": fmt.Sprint(lengths)}).
+		Info("Calibration read the logical objects of every full wrap")
+
+	uneven := tape.UnevenWrap(lengths)
+	if uneven < 0 {
+		return nil
+	}
+	err := fmt.Errorf("wrap %d holds %d logical objects, the median of %d full wraps is %d",
+		opened.endpoints[uneven].Wrap, lengths[uneven], len(lengths), tape.MedianWrap(lengths))
+	if testData {
+		return usertext.With(err, textUnevenTestDataWraps)
+	}
+	return usertext.With(err, textUnevenWraps)
 }
 
 // measure drives the sequence, timing exactly each LOCATE and checking where it arrived.

@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"runtime"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -128,27 +127,6 @@ func ltfsStartUnread(filename string, err error) ([]byte, error) {
 		errors.Join(err, statErr))
 }
 
-// ltfsWrapDeviation bounds how far a full wrap's object count may differ from the partition's median,
-// as a fraction 1/ltfsWrapDeviation of that median. Interpolation places objects by count, and LTFS
-// ends every file with a short block, so a wrap of many small files holds more objects and misplaces
-// them. A deviation f misplaces an interior object by at most f of a span: 0.5% is 0.48 seconds at the
-// built-in 96-second full-span seek, the held-out LTFS positioning error. Recorded HP LTO-5 maps
-// deviate by at most 0.06%.
-const ltfsWrapDeviation = 200
-
-// ltfsUniformWraps reports whether every full-wrap object count lies within the deviation bound of
-// their median; it sorts lengths.
-func ltfsUniformWraps(lengths []uint64) bool {
-	sort.Slice(lengths, func(i, j int) bool { return lengths[i] < lengths[j] })
-	median := wrapMedian(lengths)
-	for _, length := range lengths {
-		if max(length, median)-min(length, median) > median/ltfsWrapDeviation {
-			return false
-		}
-	}
-	return true
-}
-
 // ltfsReadPositionMap derives a Session's map from the current reported wraps only; source names the
 // observation that reported them.
 func ltfsReadPositionMap(
@@ -191,11 +169,10 @@ func ltfsReadPositionMap(
 		}
 
 		// A partition with no full reported wrap has no interpolation scale; retain that explicit gap.
-		wraps, lengths := tapePartitionWraps(layout.GetNominalWraps(), endpoints)
-		if len(lengths) != 0 && !ltfsUniformWraps(lengths) {
+		if tape.UnevenWrap(tape.FullWraps(endpoints)) >= 0 {
 			return nil, "LTFS full wraps hold too unequal object counts for interpolation"
 		}
-		value.Wraps = append(value.Wraps, wraps...)
+		value.Wraps = append(value.Wraps, tapePartitionWraps(layout.GetNominalWraps(), endpoints)...)
 		value.EOD[partition] = low
 	}
 	return value, ""

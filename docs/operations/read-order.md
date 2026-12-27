@@ -129,9 +129,10 @@ Job loads the cartridge. It runs on one of two cartridges:
 
 - Any cartridge with two full wraps of data (about 37 GB on LTO-5; a failed run states the amount
   for the loaded cartridge), whether or not the Library knows it, tar or LTFS. The data must be evenly
-  distributed on these wraps: a cartridge with records of different sizes, or one the drive rewrote parts
-  of while writing, can fail, and a different cartridge is then the answer:
-  `yatm-cli calibration create --device <configured device>`.
+  distributed: the Job compares the full wraps right after it loads the cartridge, and refuses the
+  cartridge without a measurement when they differ. A cartridge with many small files on LTFS, or one the
+  drive rewrote parts of while writing, can be refused; use a different cartridge or write test data.
+  Start it with `yatm-cli calibration create --device <configured device>`.
   The Job reads no files, changes no data and runs no Tape script, so the cartridge's encryption
   key is not needed. It converts wraps to bytes with the nominal native capacity of the
   cartridge's recorded density (1.5 TB over 80 wraps on LTO-5), which was 2.7% below the measured

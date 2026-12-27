@@ -123,7 +123,7 @@ const CalibrationDialog = ({ device, onClose }: { device: string; onClose: () =>
         />
         {!writeTestData && (
           <Alert severity="info">
-            {t`Calibration only positions the tape: it reads no files and changes nothing. The cartridge needs two full wraps of data, tar or LTFS; for an emptier cartridge, write test data.`}
+            {t`Calibration only positions the tape: it reads no files and changes nothing. The cartridge needs two full wraps of evenly distributed data, tar or LTFS; for any other cartridge, write test data.`}
           </Alert>
         )}
         {writeTestData && (
