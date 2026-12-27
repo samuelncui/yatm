@@ -11,6 +11,7 @@ import (
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/samuelncui/yatm/internal/transfer"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/protobuf/proto"
 	"gorm.io/gorm"
 )
@@ -82,7 +83,7 @@ func (a *jobRestoreRunner) restoreMedia(ctx context.Context, target *entity.Read
 	}
 	record.Identity, record.Name, record.MediaID = stored.Identity, stored.Name, stored.ID
 	if stored.Identity != target.ExpectedIdentity || !stored.Profile.EqualExceptSeries(target.ExpectedProfile) {
-		return fmt.Errorf("Media read identity differs from the frozen expectation, media_id=%d identity=%q", stored.ID, stored.Identity)
+		return usertext.With(fmt.Errorf("Media read identity differs from the frozen expectation, media_id=%d identity=%q", stored.ID, stored.Identity), "The Library record of this Media changed after you created the Restore. Create the Restore again.")
 	}
 	target.ExpectedProfile = stored.Profile
 
@@ -113,7 +114,7 @@ func (a *jobRestoreRunner) restoreMedia(ctx context.Context, target *entity.Read
 		return err
 	}
 	if pending == 0 {
-		return fmt.Errorf("Restore Media has no pending items")
+		return usertext.With(fmt.Errorf("Restore Media has no pending items"), "This Restore does not need files from the loaded Media. Load a Media that the Job lists.")
 	}
 	if err := a.resetHealth(ctx, stored.ID); err != nil {
 		return err
@@ -284,7 +285,7 @@ func (a *jobRestoreRunner) frozenMedia(ctx context.Context, kind entity.MediaKin
 		return nil, fmt.Errorf("read frozen Restore Media failed, %w", err)
 	}
 	if selected == nil {
-		return nil, fmt.Errorf("Media %q has no frozen pending Restore candidate", identity)
+		return nil, usertext.With(fmt.Errorf("Media %q has no frozen pending Restore candidate", identity), "This Restore does not need files from the loaded Media. Load a Media that the Job lists.")
 	}
 	return selected, nil
 }

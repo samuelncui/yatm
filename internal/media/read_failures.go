@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/samuelncui/yatm/internal/transfer"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 // ReadFailureLimit is how many files in a row may fail with an I/O error before a read stops. A
@@ -15,7 +16,7 @@ const ReadFailureLimit = 10
 
 // ErrReadFailureLimit stops a read whose files failed with I/O errors ReadFailureLimit times in a
 // row. Callers treat it like a lost device: it describes the read, not the file it arrived with.
-var ErrReadFailureLimit = fmt.Errorf("read stopped after %d files in a row failed with an I/O error", ReadFailureLimit)
+var ErrReadFailureLimit = usertext.With(fmt.Errorf("read stopped after %d files in a row failed with an I/O error", ReadFailureLimit), "The read stopped because %d files in sequence had read errors. Check the Media and the device. Then start again.", ReadFailureLimit)
 
 // ReadFailures counts the files of one read that fail with an I/O error in a row. Issue and Observe
 // count files in the order they are handed to the engine, not the order their results arrive: the

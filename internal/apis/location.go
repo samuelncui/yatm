@@ -6,6 +6,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/library"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -57,7 +58,7 @@ func (s *locationService) Create(ctx context.Context, req *entity.CreateLocation
 	}
 	root, exclusions, err := s.configuration(req.Location.RootPath, locationIgnore(req.Location.Config.GetIgnore()))
 	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
+		return nil, status.Error(codes.InvalidArgument, usertext.Describe(err))
 	}
 	source := &library.Location{Name: req.Location.Name, ExecutorID: "local", RootPath: root, RestoreTarget: req.Location.RestoreTarget,
 		Config: &entity.LocationConfig{Ignore: exclusions, UseMmap: req.Location.Config.GetUseMmap()}}
@@ -117,13 +118,13 @@ func (s *locationService) Update(ctx context.Context, req *entity.UpdateLocation
 	}
 	exclusions, err := library.NormalizeIgnoreRules(locationIgnore(req.Location.Config.GetIgnore()))
 	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
+		return nil, status.Error(codes.InvalidArgument, usertext.Describe(err))
 	}
 	root := req.Location.RootPath
 	if stored.RootPath != root || !proto.Equal(stored.Config.GetIgnore(), exclusions) {
 		root, exclusions, err = s.configuration(root, exclusions)
 		if err != nil {
-			return nil, status.Error(codes.InvalidArgument, err.Error())
+			return nil, status.Error(codes.InvalidArgument, usertext.Describe(err))
 		}
 	}
 
@@ -166,7 +167,7 @@ func (s *locationService) reply(ctx context.Context, source *library.Location) *
 	_, err := s.api.exe.CheckLocation(source)
 	reply.Accessibility.Accessible = err == nil
 	if err != nil {
-		reply.Accessibility.Error = err.Error()
+		reply.Accessibility.Error = usertext.Describe(err)
 	}
 
 	return reply

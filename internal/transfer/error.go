@@ -4,17 +4,19 @@ import (
 	"errors"
 	"fmt"
 	"syscall"
+
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 var (
 	// ErrTargetNoSpace identifies a target device that has no space left, including a linear
 	// target whose capacity estimate refuses a file.
-	ErrTargetNoSpace = fmt.Errorf("transfer: target has no space")
+	ErrTargetNoSpace = usertext.With(fmt.Errorf("transfer: target has no space"), "The destination has no free space for this file. Make free space. Then start again.")
 	// ErrTargetDropToReadonly identifies a target device that turned read-only.
-	ErrTargetDropToReadonly = fmt.Errorf("transfer: target dropped to read-only")
+	ErrTargetDropToReadonly = usertext.With(fmt.Errorf("transfer: target dropped to read-only"), "The destination became read-only. Check the destination device. Then start again.")
 	// ErrTargetMetadata identifies a target that cannot hold the metadata of one file, such as an extended
 	// attribute larger than its filesystem stores. The device itself still takes files.
-	ErrTargetMetadata = fmt.Errorf("transfer: target has no room for the metadata of the file")
+	ErrTargetMetadata = usertext.With(fmt.Errorf("transfer: target has no room for the metadata of the file"), "The destination cannot hold the attributes of this file. Use a different filesystem.")
 	// ErrNotStarted marks the result of an item that a stopped run gave back. The error it comes with is why the
 	// run stopped, so it says nothing about the item, its source or its target.
 	ErrNotStarted = fmt.Errorf("transfer: item was not started")

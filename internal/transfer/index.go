@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/samuelncui/yatm/internal/fileio/signature"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 )
 
@@ -139,7 +140,7 @@ func (c *StreamCopyer) indexItem(job *baseJob) error {
 		}
 	}
 	if info != nil && !info.Mode().IsRegular() {
-		return fmt.Errorf("source is not a regular file, source= %q, mode= %s", job.path, info.Mode())
+		return usertext.With(fmt.Errorf("source is not a regular file, source= %q, mode= %s", job.path, info.Mode()), "%q is not a regular file. Remove it from the selection.", job.path)
 	}
 	var err error
 	if info != nil {

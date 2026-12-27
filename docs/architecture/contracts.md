@@ -111,6 +111,19 @@ over the built-in values, or the built-in values with the switch off for a Volum
 change them. The form and the CLI also copy a Disc device's saved `read_back` value, which the user may change for one burn.
 
 
+## Error messages
+
+An error has two texts, each with its own form, and [one package](../../internal/usertext/usertext.go) joins them where the error leaves the service or a program. A person reads the user text first and `Details:` with the chain after it:
+
+    The Media is full. Load another Media to continue.
+    Details: stream Archive copy failed, archive Media has no space for file, path="a/b", Media target has no space
+
+- **User text.** It tells the reader something they do not know and what to do next: the problem, the cause when it helps, then the action. It is in the style of ASD-STE100 Simplified Technical English: whole sentences that start with a capital letter and end with a full stop, at most 20 words each, active, with one instruction per sentence and the words of the [domain vocabulary](../../CONTEXT.md). "Possibly" marks a cause that YATM did not establish.
+- **Values in the user text.** A name, path, amount or limit goes in when the reader needs it and cannot see it, such as the one file of many that failed or the Media to load. What the reader already knows and what only a developer can read stay out.
+- **Chain.** Each layer adds the step that failed and its identifiers. It follows the [Go convention](https://go.dev/wiki/CodeReviewComments#error-strings) for composed errors: lower case except for names, no full stop. It carries no advice.
+
+An error that a user can cause or correct gets a user text where its cause is known. The outermost text of a chain is the one shown, so an error that only classifies its cause carries none. An error without a text shows its chain alone. The command line gives an error of the service its text back before it adds its own step. A [test](../../internal/usertext/usertext_test.go) checks the form of every user text.
+
 ## Synchronous operation reports
 
 A synchronous operation reports what it would do under the `dryrun` field of its own request and writes when the field is absent, so it needs no separate read RPC and no per-command confirmation flag. `--dryrun` is the CLI spelling of that field: `rm`, `mv`, `mkdir`, `files remove-version`, `files locate-original`, `identical keep`, `identical merge`, `location delete`, `library import`, `library trim`, `media delete` and `job delete` all resolve and report the same entries they would change, and a report's entries keep the `UNPROCESSED` outcome rather than claiming completed work. Adding Media content to the Library (`files import-positions`) has no dry run: it finds Files by Library path, so repeating it changes nothing while those Files stay at their paths. Deleting a Media series (`media series delete`) has none either: it deletes only a series without members, which `media series create` makes again. A background Job cannot close that loop in one call and therefore gets its own `Estimate` method instead, as `ArchiveJobService.Estimate` and `RestoreJobService.Estimate` do.

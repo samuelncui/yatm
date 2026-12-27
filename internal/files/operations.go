@@ -8,6 +8,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/library"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 // LibraryOperations lists what one Library entry offers. Listings show exactly this list and
@@ -126,9 +127,9 @@ func (s *service) admitLibrary(ctx context.Context, spec *entity.FileOperationSp
 		if rows[id] != nil || id == library.Root.ID {
 			if !slices.Contains(offered(id), entity.FileOperationKind_FILE_OPERATION_KIND_MKDIR) {
 				if id == library.TrashFileID || trashed[id] {
-					return fmt.Errorf("Trash cannot be an operation destination")
+					return usertext.With(fmt.Errorf("Trash cannot be an operation destination"), "You cannot put items into the Trash this way. Select another destination.")
 				}
-				return fmt.Errorf("operation destination is not a directory")
+				return usertext.With(fmt.Errorf("operation destination is not a directory"), "The destination is not a directory. Select a directory.")
 			}
 		}
 	}
@@ -142,7 +143,7 @@ func (s *service) admitLibrary(ctx context.Context, spec *entity.FileOperationSp
 			}
 		}
 		if len(unsaved) != 0 {
-			return fmt.Errorf("%w, name=%q", ErrNoSavedVersion, slices.Min(unsaved))
+			return usertext.With(fmt.Errorf("%w, name=%q", ErrNoSavedVersion, slices.Min(unsaved)), "The file %q has no saved version, so YATM cannot copy it. Archive it first.", slices.Min(unsaved))
 		}
 	}
 
@@ -153,9 +154,9 @@ func (s *service) admitLibrary(ctx context.Context, spec *entity.FileOperationSp
 		}
 		if id == library.TrashFileID {
 			if spec.Kind == entity.FileOperationKind_FILE_OPERATION_KIND_COPY {
-				return fmt.Errorf("Trash cannot be copied")
+				return usertext.With(fmt.Errorf("Trash cannot be copied"), "You cannot copy the Trash. Select other items.")
 			}
-			return fmt.Errorf("Trash cannot be moved or removed")
+			return usertext.With(fmt.Errorf("Trash cannot be moved or removed"), "You cannot move or delete the Trash directory. Select items in it.")
 		}
 		if !slices.Contains(offered(id), spec.Kind) {
 			return fmt.Errorf("operation is not available for this entry")
@@ -165,10 +166,10 @@ func (s *service) admitLibrary(ctx context.Context, spec *entity.FileOperationSp
 		}
 		inTrash := trashed[id]
 		if inTrash && !s.permanent {
-			return fmt.Errorf("deleting from Trash is permanent; use the permanent option to delete these entries")
+			return usertext.With(fmt.Errorf("deleting from Trash is permanent; use the permanent option to delete these entries"), "You can only delete items in the Trash permanently. Delete again with the permanent option.")
 		}
 		if !inTrash && s.permanent {
-			return fmt.Errorf("the permanent option applies only to entries inside Trash")
+			return usertext.With(fmt.Errorf("the permanent option applies only to entries inside Trash"), "You can delete permanently only items in the Trash. Delete again without the permanent option.")
 		}
 	}
 	return nil
@@ -178,7 +179,7 @@ func (s *service) admitLibrary(ctx context.Context, spec *entity.FileOperationSp
 // Location root is refused before this point.
 func admitLocationSource(kind entity.FileOperationKind, relative string, info os.FileInfo) error {
 	if !slices.Contains(LocationOperations(relative, LocationEntryKind(info.Mode())), kind) {
-		return fmt.Errorf("Trash entries can only be moved out; delete them on disk by hand")
+		return usertext.With(fmt.Errorf("Trash entries can only be moved out; delete them on disk by hand"), "You can only move items out of this Trash. Delete them on the disk by hand.")
 	}
 	return nil
 }
@@ -186,10 +187,10 @@ func admitLocationSource(kind entity.FileOperationKind, relative string, info os
 // admitLocationDestination applies the operations a live directory offers to a destination.
 func admitLocationDestination(relative string, info os.FileInfo) error {
 	if !info.IsDir() {
-		return fmt.Errorf("operation destination is not a directory")
+		return usertext.With(fmt.Errorf("operation destination is not a directory"), "The destination is not a directory. Select a directory.")
 	}
 	if !slices.Contains(LocationOperations(relative, entity.EntryKind_ENTRY_KIND_DIRECTORY), entity.FileOperationKind_FILE_OPERATION_KIND_MKDIR) {
-		return fmt.Errorf("Trash cannot be an operation destination")
+		return usertext.With(fmt.Errorf("Trash cannot be an operation destination"), "You cannot put items into the Trash this way. Select another destination.")
 	}
 	return nil
 }

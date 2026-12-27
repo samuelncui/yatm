@@ -11,6 +11,7 @@ import (
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/files"
 	"github.com/samuelncui/yatm/internal/library"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -44,6 +45,9 @@ func TestErrorInterceptorsMapSentinelsAndKeepStatuses(t *testing.T) {
 		{name: "wrapped status", err: fmt.Errorf("refresh failed: %w", created), code: codes.OutOfRange},
 		{name: "status beside sentinel", err: errors.Join(created, library.ErrLocationUnverified), code: codes.OutOfRange},
 		{name: "unknown", err: errors.New("plain failure"), code: codes.Unknown, message: "plain failure"},
+		{name: "sentinel with a user text", err: fmt.Errorf("start failed, %w", executor.ErrSeriesBusy), code: codes.FailedPrecondition,
+			message: "Another Job writes this Media series now. Start again when that Job ends.\nDetails: start failed, Media series is being written"},
+		{name: "unknown with a user text", err: usertext.With(errors.New("plain failure"), "Do this."), code: codes.Unknown, message: "Do this.\nDetails: plain failure"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	devicepkg "github.com/samuelncui/yatm/internal/device"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 )
 
@@ -65,7 +66,7 @@ func (e *Executor) writeCalibrationTestData(ctx context.Context, jobID int64, de
 			return nil, err
 		}
 		if stored != nil {
-			return nil, fmt.Errorf("the cartridge is Media in the Library and test data would overwrite it; turn off writing test data to calibrate on it, or use another cartridge, barcode=%q", identified.Identity)
+			return nil, usertext.With(fmt.Errorf("the cartridge is Media in the Library and test data would overwrite it; turn off writing test data to calibrate on it, or use another cartridge, barcode=%q", identified.Identity), "The Library has a record of this Tape, and test data would erase it. Turn off Write test data, or use another Tape.")
 		}
 	}
 

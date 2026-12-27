@@ -6,6 +6,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -37,7 +38,7 @@ func (e *Executor) deviceSettings(ctx context.Context) (*entity.DeviceSettings, 
 // Tape profile without a key, and for FORMAT the chosen format with both tar record fields.
 func checkTapeWriteShape(target *entity.ArchiveMediaTarget) error {
 	if _, err := entity.NormalizeTapeBarcode(target.Identity); err != nil {
-		return err
+		return usertext.With(err, "The barcode is not valid. Enter %d letters or digits.", entity.TapeBarcodeLength)
 	}
 	given := target.GetProfile().GetTape()
 	if target.Profile != nil && given == nil {
@@ -87,21 +88,21 @@ func (e *Executor) CheckTarWrite(ctx context.Context, report *entity.InspectDevi
 	}
 	target, err := CheckWriteTarget(target)
 	if err != nil {
-		report.WriteDetail = err.Error()
+		report.WriteDetail = usertext.Describe(err)
 		return
 	}
 	if err := e.tapes.CheckConfigured(target.Device); err != nil {
-		report.WriteDetail = err.Error()
+		report.WriteDetail = usertext.Describe(err)
 		return
 	}
 	barcode, err := entity.NormalizeTapeBarcode(target.Identity)
 	if err != nil {
-		report.WriteDetail = err.Error()
+		report.WriteDetail = usertext.Describe(err)
 		return
 	}
 	stored, err := e.Lib().GetMediaByIdentity(ctx, entity.MediaKind_MEDIA_KIND_TAPE, barcode)
 	if err != nil {
-		report.WriteDetail = err.Error()
+		report.WriteDetail = usertext.Describe(err)
 		return
 	}
 
@@ -111,7 +112,7 @@ func (e *Executor) CheckTarWrite(ctx context.Context, report *entity.InspectDevi
 	format := target.GetProfile().GetTape().FormatName()
 	if target.Mode == entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_APPEND {
 		if _, err := mediapkg.AdmitTapeWrite(target, descriptorOf(stored)); err != nil {
-			report.WriteDetail = err.Error()
+			report.WriteDetail = usertext.Describe(err)
 			return
 		}
 		format = stored.Profile.GetTape().FormatName()
@@ -121,7 +122,7 @@ func (e *Executor) CheckTarWrite(ctx context.Context, report *entity.InspectDevi
 		return
 	}
 	if _, err := mediapkg.AdmitTarWrite(target, descriptorOf(stored)); err != nil {
-		report.WriteDetail = err.Error()
+		report.WriteDetail = usertext.Describe(err)
 		return
 	}
 	if detail := tarWriteDeviceDetail(report); detail != "" {

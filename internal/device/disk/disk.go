@@ -6,6 +6,8 @@ package disk
 import (
 	"context"
 	"errors"
+
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 // State says whether YATM may take a disk for a Job.
@@ -37,7 +39,7 @@ type Disk struct {
 }
 
 // ErrNotFound reports a device that is not an attached, listable whole disk.
-var ErrNotFound = errors.New("not an attached hard disk")
+var ErrNotFound = usertext.With(errors.New("not an attached hard disk"), "This device is not an attached hard disk. Select a disk from the list.")
 
 // Provider finds the hard disks YATM may use.
 type Provider interface {

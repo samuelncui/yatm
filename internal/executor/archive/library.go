@@ -6,6 +6,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/library"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 func (a *jobArchiveRunner) applyLibrarySpec(ctx context.Context, spec *entity.ArchiveJobSpec) error {
@@ -74,10 +75,10 @@ func (a *jobArchiveRunner) applyLibrarySpec(ctx context.Context, spec *entity.Ar
 		return err
 	}
 	if files == 0 && len(skipped) > 0 {
-		return fmt.Errorf("every selected file already reaches the target Media count of %d", *spec.TargetMediaCount)
+		return usertext.With(fmt.Errorf("every selected file already reaches the target Media count of %d", *spec.TargetMediaCount), "All selected files are already on %d or more Media. To write more copies, increase Target Media count.", *spec.TargetMediaCount)
 	}
 	if files == 0 {
-		return fmt.Errorf("Archive selection contains no regular files")
+		return usertext.With(fmt.Errorf("Archive selection contains no regular files"), "The selection contains no files. Create the Archive again with at least one file.")
 	}
 	if spec.TargetMediaCount == nil {
 		return nil
@@ -148,7 +149,7 @@ func (a *jobArchiveRunner) uncapturedSelectionIDs(ctx context.Context, ids []int
 		target := targets[id]
 		if previous, exists := seen[target]; exists {
 			if previous != id {
-				return nil, fmt.Errorf("Archive selection changed at logical target %q", target)
+				return nil, usertext.With(fmt.Errorf("Archive selection changed at logical target %q", target), "Two selected files have the path %q in the Archive. Remove one of them from the selection.", target)
 			}
 			continue
 		}

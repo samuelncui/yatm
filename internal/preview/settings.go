@@ -9,6 +9,7 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/previewprotocol"
 	settingspkg "github.com/samuelncui/yatm/internal/settings"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
@@ -74,7 +75,7 @@ func generatorConfigsFor(
 	maxInputPixels int64,
 ) ([]GeneratorConfig, error) {
 	if len(generators) == 0 || len(generators) > 32 {
-		return nil, fmt.Errorf("Preview requires between 1 and 32 generator routes")
+		return nil, usertext.With(fmt.Errorf("Preview requires between 1 and 32 generator routes"), "Preview settings need 1 to 32 generators. Change the number of generators.")
 	}
 	configs := make([]GeneratorConfig, 0, len(generators))
 	for _, item := range generators {
@@ -92,7 +93,7 @@ func generatorConfigsFor(
 			return nil, fmt.Errorf("Preview generator options are missing")
 		}
 		if len(config.Extensions) == 0 || len(config.Extensions) > 100 {
-			return nil, fmt.Errorf("Preview generator requires between 1 and 100 extensions")
+			return nil, usertext.With(fmt.Errorf("Preview generator requires between 1 and 100 extensions"), "Each Preview generator needs 1 to 100 extensions. Change its extensions.")
 		}
 		encoded, err := (protojson.MarshalOptions{UseProtoNames: true, EmitUnpopulated: true}).Marshal(message)
 		if err != nil {
@@ -117,13 +118,13 @@ const (
 func ValidateSettings(settings *entity.PreviewSettings) error {
 	// Validate scheduling independently of dependency availability and enablement.
 	if settings.GetConcurrency() < 1 || settings.GetConcurrency() > MaxConcurrency {
-		return fmt.Errorf("Preview concurrency must be between 1 and %d", MaxConcurrency)
+		return usertext.With(fmt.Errorf("Preview concurrency must be between 1 and %d", MaxConcurrency), "Set the Preview concurrency to a value from 1 to %d.", MaxConcurrency)
 	}
 	if settings.GetTimeoutSeconds() < 1 || settings.GetTimeoutSeconds() > MaxTimeoutSeconds {
-		return fmt.Errorf("Preview timeout must be between 1 and %d seconds", MaxTimeoutSeconds)
+		return usertext.With(fmt.Errorf("Preview timeout must be between 1 and %d seconds", MaxTimeoutSeconds), "Set the Preview timeout to a value from 1 to %d seconds.", MaxTimeoutSeconds)
 	}
 	if settings.GetMaxInputPixels() < 1 || settings.GetMaxInputPixels() > previewprotocol.MaxInputPixels {
-		return fmt.Errorf("Preview input pixel limit must be between 1 and %d", previewprotocol.MaxInputPixels)
+		return usertext.With(fmt.Errorf("Preview input pixel limit must be between 1 and %d", previewprotocol.MaxInputPixels), "Set the Preview input pixel limit to a value from 1 to %d.", previewprotocol.MaxInputPixels)
 	}
 
 	// Validate all saved routes, including disabled options retained for later use.

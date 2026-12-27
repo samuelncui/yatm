@@ -8,6 +8,7 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 )
@@ -77,7 +78,7 @@ func keepAdmitted(exe *executor.Executor, req *entity.KeepIdenticalRequest, scop
 		for _, member := range members {
 			observation := observations[member.FileID]
 			if observation == nil || !observation.Valid || observation.Entry == nil {
-				return fmt.Errorf("group member %d is unavailable or changed: %w", member.FileID, library.ErrLocationConflict)
+				return usertext.With(fmt.Errorf("group member %d is unavailable or changed: %w", member.FileID, library.ErrLocationConflict), "A file in this group changed or is not available. Find identical files again.")
 			}
 			ref := observation.Entry.Reference
 			if ref.LocationId == req.Keep.GetLocation().LocationId && ref.Path == req.Keep.GetLocation().Path {
@@ -140,7 +141,7 @@ func keepAdmitted(exe *executor.Executor, req *entity.KeepIdenticalRequest, scop
 				return err
 			}
 			for _, row := range rows {
-				if sendErr := sendKeepEntry(stream, summary, &entity.FileOperationEntry{FileId: &row.FileID, SourcePath: row.Reference.Path, SizeBytes: row.Reference.Facts.SizeBytes, Outcome: entity.FileOperationOutcome_FILE_OPERATION_OUTCOME_FAILED, Error: err.Error()}); sendErr != nil {
+				if sendErr := sendKeepEntry(stream, summary, &entity.FileOperationEntry{FileId: &row.FileID, SourcePath: row.Reference.Path, SizeBytes: row.Reference.Facts.SizeBytes, Outcome: entity.FileOperationOutcome_FILE_OPERATION_OUTCOME_FAILED, Error: usertext.Describe(err)}); sendErr != nil {
 					return sendErr
 				}
 			}

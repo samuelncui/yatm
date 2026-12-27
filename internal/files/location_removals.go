@@ -11,6 +11,7 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/treeops"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 // LocationRemovals scopes one request to the Locations it declared up front. It removes regular
@@ -124,7 +125,7 @@ func (r *LocationRemovals) RemoveFiles(ctx context.Context, refs []*entity.Locat
 			for _, entry := range entries {
 				if entry.Outcome == entity.FileOperationOutcome_FILE_OPERATION_OUTCOME_SUCCEEDED {
 					entry.Outcome = entity.FileOperationOutcome_FILE_OPERATION_OUTCOME_PUBLICATION_PENDING
-					entry.Error = removalError(entry.SourcePath, fmt.Errorf("physical change completed; Library publication failed: %w", err))
+					entry.Error = removalError(entry.SourcePath, usertext.With(fmt.Errorf("physical change completed; Library publication failed: %w", err), "YATM changed the files on the disk, but it could not update the Library. Do not do this operation again."))
 				}
 			}
 		}
@@ -139,7 +140,7 @@ func (r *LocationRemovals) RemoveFiles(ctx context.Context, refs []*entity.Locat
 
 // removalError reports a failed removal as Remove's executor does.
 func removalError(source string, err error) string {
-	return fmt.Sprintf("%s %q to %q failed: %v", treeops.Delete, source, "", err)
+	return usertext.Describe(fmt.Errorf("%s %q failed: %w", treeops.Delete, source, err))
 }
 
 // admitLocation keeps one physical operation inside the Locations its caller declared.

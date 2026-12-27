@@ -9,6 +9,7 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -133,7 +134,7 @@ func (a *jobRestoreRunner) observeOutput(
 		return err
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("Restore output is not an ordinary file: %q", copy.TargetPath)
+		return usertext.With(fmt.Errorf("Restore output is not an ordinary file: %q", copy.TargetPath), "%q at the destination is not a regular file. Move it, and load the same Media again.", copy.TargetPath)
 	}
 	facts, err := executor.InspectLocationFacts(info)
 	if err != nil {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/samuelncui/yatm/internal/device/tape"
 	"github.com/samuelncui/yatm/internal/tools"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 )
 
@@ -131,7 +132,7 @@ func (t *Tape) SupportsLTFS(ctx context.Context) error {
 		return err
 	}
 	if tape.LTFSUnsupported(report.GetTape().GetSupportedDensityCodes()) {
-		return fmt.Errorf("Tape drive does not support LTFS (needs LTO-5 or later); use Tar, device=%q", t.device)
+		return usertext.With(fmt.Errorf("Tape drive does not support LTFS (needs LTO-5 or later); use Tar, device=%q", t.device), "This drive does not support LTFS, which needs LTO-5 or later. Select the tar format.")
 	}
 	return nil
 }
@@ -162,7 +163,7 @@ func (t *Tape) Encrypt(ctx context.Context, keyPath, barcode, name, tapeDir stri
 	cmd := t.encryptCmd(ctx, keyPath, barcode, name)
 	cmd.Env = append(cmd.Env, workDirEnv(tapeDir)...)
 	if err := tools.RunCmd(t.logger, cmd); err != nil {
-		return fmt.Errorf("configure Tape encryption failed, %w", err)
+		return usertext.With(fmt.Errorf("configure Tape encryption failed, %w", err), "YATM cannot set the encryption key in the drive. Read the log for the output of the script.")
 	}
 	return nil
 }
@@ -174,7 +175,7 @@ func (t *Tape) Format(ctx context.Context, barcode, name, tapeDir string) error 
 	cmd.Env = append(cmd.Env, identityEnv(barcode, name)...)
 	cmd.Env = append(cmd.Env, workDirEnv(tapeDir)...)
 	if err := tools.RunCmd(t.logger, cmd); err != nil {
-		return fmt.Errorf("format Tape failed, %w", err)
+		return usertext.With(fmt.Errorf("format Tape failed, %w", err), "YATM cannot format this Tape. Check its write-protect switch. Read the log for the output of the script.")
 	}
 	return nil
 }
@@ -198,7 +199,7 @@ func (t *Tape) Mount(ctx context.Context, tapeDir string) (result string, return
 	cmd.Env = append(cmd.Env, fmt.Sprintf("DEVICE=%s", t.device), fmt.Sprintf("MOUNT_POINT=%s", mountPoint))
 	cmd.Env = append(cmd.Env, workDirEnv(tapeDir)...)
 	if err := tools.RunCmd(t.logger, cmd); err != nil {
-		return "", fmt.Errorf("mount Tape failed, %w", err)
+		return "", usertext.With(fmt.Errorf("mount Tape failed, %w", err), "YATM cannot open this LTFS Tape. Read the log for the output of the script.")
 	}
 	return mountPoint, nil
 }
@@ -229,5 +230,5 @@ func (t *Tape) keepUnavailable() {
 	if resolved := t.leases.tapeResolved(t.device); resolved != nil {
 		key = resolved.key
 	}
-	t.leases.Retain(key, "Tape cleanup failed; device retained for investigation")
+	t.leases.Retain(key, "YATM could not release this device after a failure. Check the device. Then restart the service.")
 }

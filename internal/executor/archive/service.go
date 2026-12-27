@@ -7,6 +7,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/grpc"
 	"gorm.io/gorm"
 )
@@ -131,7 +132,7 @@ func (s *service) createClosing(ctx context.Context, req *entity.CreateArchiveJo
 		return nil, err
 	}
 	if unfinished != 0 {
-		return nil, fmt.Errorf("%w, Archive Job %d already closes series_id=%d; continue or delete it", executor.ErrSeriesBusy, unfinished, *spec.CloseSeriesId)
+		return nil, usertext.With(fmt.Errorf("%w, Archive Job %d already closes series_id=%d; continue or delete it", executor.ErrSeriesBusy, unfinished, *spec.CloseSeriesId), "Archive Job %d already closes this Media series. Continue that Job, or delete it.", unfinished)
 	}
 	return s.createJob(ctx, req.Priority, &Config{ID: 1, Spec: spec})
 }
@@ -214,8 +215,8 @@ func (s *service) checkClosingTarget(ctx context.Context, id int64, target *enti
 			return err
 		}
 		if target.Mode != entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT || target.SeriesId != nil {
-			return fmt.Errorf("%w: this Job closes Media series %d and writes only new Media, whose series it names itself",
-				executor.ErrInvalidRequest, *config.Spec.CloseSeriesId)
+			return usertext.With(fmt.Errorf("%w: this Job closes Media series %d and writes only new Media, whose series it names itself",
+				executor.ErrInvalidRequest, *config.Spec.CloseSeriesId), "This Job closes a Media series. Format a new Media, and do not select a series.")
 		}
 		return nil
 	})

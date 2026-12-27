@@ -13,6 +13,7 @@ import (
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/treeops"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 type locationTree struct {
@@ -40,6 +41,11 @@ func (s *locationTree) Stat(ctx context.Context, ref string) (treeops.Node, erro
 		}
 	}
 	return physicalNode(relative, info), nil
+}
+
+// excluded names the entry that the access rules keep an operation on its directory from reaching.
+func excluded(relative string) error {
+	return usertext.With(fmt.Errorf("%w, path=%q", executor.ErrAccessExcluded, relative), "The rules of paths.access in config.yaml exclude %q. Select items that do not contain it.", relative)
 }
 
 func physicalNode(relative string, info os.FileInfo) treeops.Node {
@@ -80,7 +86,7 @@ func (s *locationTree) WalkChildren(ctx context.Context, parent treeops.Node, vi
 			}
 			info := infos[row.Path]
 			if !reader.Allowed(info.Name(), info.IsDir()) {
-				return executor.ErrAccessExcluded
+				return excluded(row.Path)
 			}
 			if err := visit(physicalNode(row.Path, info)); err != nil {
 				return err
@@ -99,7 +105,7 @@ func (s *locationTree) CheckTree(ctx context.Context, node, _ treeops.Node) erro
 		return fmt.Errorf("check operation mount boundary failed, %w", err)
 	}
 	if mounted {
-		return fmt.Errorf("operation cannot cross a filesystem boundary: %q", node.Path)
+		return usertext.With(fmt.Errorf("operation cannot cross a filesystem boundary: %q", node.Path), "The directory %q contains another file system. Select the items around it, or change it by hand.", node.Path)
 	}
 	if !s.op.exe.LocationRestricted(s.location) {
 		return nil
@@ -119,7 +125,7 @@ func (s *locationTree) checkAccess(ctx context.Context, relative string, depth i
 	return reader.ReadEntries(ctx, func(children []os.DirEntry) error {
 		for _, child := range children {
 			if !reader.Allowed(child.Name(), child.IsDir()) {
-				return executor.ErrAccessExcluded
+				return excluded(path.Join(relative, child.Name()))
 			}
 			if !child.IsDir() {
 				continue
@@ -164,7 +170,7 @@ func (s *locationTree) ResolveChild(ctx context.Context, parent treeops.Node, na
 		relative = parent.Path + "/" + name
 	}
 	if library.IsLocationTrashPath(relative) {
-		return treeops.Node{}, fmt.Errorf("Trash cannot be an operation destination")
+		return treeops.Node{}, usertext.With(fmt.Errorf("Trash cannot be an operation destination"), "You cannot put items into the Trash this way. Select another destination.")
 	}
 	absent := treeops.Node{Ref: "path:" + relative, Parent: parent.Ref, Name: name, Path: relative}
 	if err := s.op.protectedRange(ctx, s.location, relative, true); err != nil {
@@ -238,7 +244,7 @@ func (s *locationTree) ApplyPrimitive(ctx context.Context, p treeops.Primitive) 
 	publicationErr := s.op.exe.Lib().PublishFileOperation(ctx, result)
 	if publicationErr != nil {
 		receipt.PublicationPending = true
-		return receipt, fmt.Errorf("physical change completed; Library publication failed: %w", publicationErr)
+		return receipt, usertext.With(fmt.Errorf("physical change completed; Library publication failed: %w", publicationErr), "YATM changed the files on the disk, but it could not update the Library. Do not do this operation again.")
 	}
 	return receipt, nil
 }

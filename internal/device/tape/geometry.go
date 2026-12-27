@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -233,7 +234,7 @@ func (d *Device) geometryReportError(err error) error {
 	// Optional unsupported/malformed queries do not disable baseline I/O; readiness or ownership loss is attempt-wide.
 	f := feature(d.report, entity.DeviceFeatureKind_DEVICE_FEATURE_KIND_END_OF_WRAP_POSITION)
 	d.invalidateGeometry()
-	f.Availability, f.Reason, f.Detail = entity.DeviceFeatureAvailability_DEVICE_FEATURE_AVAILABILITY_UNKNOWN, Reason(err), err.Error()
+	f.Availability, f.Reason, f.Detail = entity.DeviceFeatureAvailability_DEVICE_FEATURE_AVAILABILITY_UNKNOWN, Reason(err), usertext.Describe(err)
 	f.Limits, d.geometry = nil, nil
 	if f.Reason == entity.DeviceReason_DEVICE_REASON_UNSUPPORTED {
 		f.Availability = entity.DeviceFeatureAvailability_DEVICE_FEATURE_AVAILABILITY_UNAVAILABLE

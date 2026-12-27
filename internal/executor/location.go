@@ -11,10 +11,11 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/ignore"
 	"github.com/samuelncui/yatm/internal/library"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 // ErrAccessExcluded identifies intentional boundary and resource exclusions, not inspection failures.
-var ErrAccessExcluded = errors.New("path is excluded from permitted access")
+var ErrAccessExcluded = usertext.With(errors.New("path is excluded from permitted access"), "YATM does not have access to this path. Use a path that paths.access in config.yaml allows and that contains no symbolic link.")
 
 // AccessRanges returns configured administrator boundaries.
 func (e *Executor) AccessRanges() []AccessRange {
@@ -27,7 +28,7 @@ func (e *Executor) LocationRoot(value string) (string, error) {
 	ranges := e.access
 	if !filepath.IsAbs(value) {
 		if len(ranges) != 1 {
-			return "", fmt.Errorf("an absolute directory path is required")
+			return "", usertext.With(fmt.Errorf("an absolute directory path is required"), "Type the full path of the directory. The path must start with \"/\".")
 		}
 		value = filepath.Join(ranges[0].root, value)
 	}
@@ -65,7 +66,7 @@ func authorizedDirectory(root string, matcher *ignore.Matcher, value string) (st
 	}
 	canonical, err := filepath.EvalSymlinks(base)
 	if err != nil {
-		return "", fmt.Errorf("resolve source access boundary failed, %w", err)
+		return "", usertext.With(fmt.Errorf("resolve source access boundary failed, %w", err), "YATM cannot read %q, a directory of paths.access in config.yaml. Make sure that its disk is mounted.", root)
 	}
 	relative, err := filepath.Rel(base, filepath.Clean(value))
 	if err != nil {
@@ -89,16 +90,16 @@ func authorizedDirectory(root string, matcher *ignore.Matcher, value string) (st
 			resolved = filepath.Join(resolved, part)
 			info, err := os.Lstat(resolved)
 			if err != nil {
-				return "", fmt.Errorf("inspect online root failed, %w", err)
+				return "", usertext.With(fmt.Errorf("inspect online root failed, %w", err), "YATM cannot read the directory %q. Make sure that it exists and that its disk is mounted.", resolved)
 			}
 			if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-				return "", fmt.Errorf("online root is not a real directory %q: %w", resolved, ErrAccessExcluded)
+				return "", usertext.With(fmt.Errorf("online root is not a real directory %q: %w", resolved, ErrAccessExcluded), "%q is a file or a symbolic link. Select a real directory.", resolved)
 			}
 		}
 	}
 	directory, err := os.Open(resolved)
 	if err != nil {
-		return "", fmt.Errorf("open online root failed, %w", err)
+		return "", usertext.With(fmt.Errorf("open online root failed, %w", err), "YATM cannot read the directory %q. Make sure that the service has permission to read it.", resolved)
 	}
 	defer directory.Close()
 	info, err := directory.Stat()
@@ -106,7 +107,7 @@ func authorizedDirectory(root string, matcher *ignore.Matcher, value string) (st
 		return "", err
 	}
 	if !info.IsDir() {
-		return "", fmt.Errorf("online root is not a directory %q: %w", resolved, ErrAccessExcluded)
+		return "", usertext.With(fmt.Errorf("online root is not a directory %q: %w", resolved, ErrAccessExcluded), "%q is a file or a symbolic link. Select a real directory.", resolved)
 	}
 	return resolved, nil
 }
@@ -165,7 +166,7 @@ func (e *Executor) CheckLocation(source *library.Location) (string, error) {
 		return "", err
 	}
 	if root != source.RootPath {
-		return "", fmt.Errorf("online root is not the canonical path; update the Location")
+		return "", usertext.With(fmt.Errorf("online root is not the canonical path; update the Location"), "The path of this Location contains a symbolic link. Change the path to %q.", root)
 	}
 
 	return root, nil

@@ -13,6 +13,7 @@ import (
 
 	flags "github.com/jessevdk/go-flags"
 	"github.com/samuelncui/yatm/internal/buildinfo"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 const (
@@ -185,5 +186,5 @@ func writeCommandError(output io.Writer, err error) {
 	if errors.As(err, &commandErr) {
 		code = commandErr.code
 	}
-	_ = json.NewEncoder(output).Encode(errorOutput{Error: err.Error(), Code: code})
+	_ = json.NewEncoder(output).Encode(errorOutput{Error: usertext.Describe(err), Code: code})
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -23,7 +24,7 @@ func (s *filesService) Measure(req *entity.MeasureFilesRequest, stream entity.Fi
 	query := strings.TrimSpace(req.Query)
 	compiled, err := s.api.lib.CompileFilesQuery(query)
 	if err != nil {
-		return status.Error(codes.InvalidArgument, err.Error())
+		return status.Error(codes.InvalidArgument, usertext.Describe(err))
 	}
 	scope, err := s.api.lib.ResolveFileScope(ctx, req.Scope)
 	if err != nil {

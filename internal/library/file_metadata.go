@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/samuelncui/yatm/internal/usertext"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -64,7 +65,7 @@ func validateFileNote(note string) error {
 		return fmt.Errorf("File note is not valid UTF-8 text")
 	}
 	if utf8.RuneCountInString(note) > MaxNoteRunes {
-		return fmt.Errorf("File note exceeds %d characters", MaxNoteRunes)
+		return usertext.With(fmt.Errorf("File note exceeds %d characters", MaxNoteRunes), "The note is longer than %d characters. Make it shorter.", MaxNoteRunes)
 	}
 	return nil
 }
@@ -80,7 +81,7 @@ func (l *Library) EditFileMetadata(ctx context.Context, ids []int64, edit FileMe
 		return err
 	}
 	if len(edit.AddTags) > MaxAddedTagsPerEdit {
-		return fmt.Errorf("File edit exceeds %d added Tags", MaxAddedTagsPerEdit)
+		return usertext.With(fmt.Errorf("File edit exceeds %d added Tags", MaxAddedTagsPerEdit), "You can add at most %d tags at one time. Add fewer tags.", MaxAddedTagsPerEdit)
 	}
 	edit.RemoveTags, err = normalizeTags(edit.RemoveTags)
 	if err != nil {
@@ -102,7 +103,7 @@ func (l *Library) EditFileMetadata(ctx context.Context, ids []int64, edit FileMe
 	}
 	for _, tag := range edit.AddTags {
 		if _, conflict := removing[tag]; conflict {
-			return fmt.Errorf("Tag %q cannot be added and removed in one edit", tag)
+			return usertext.With(fmt.Errorf("Tag %q cannot be added and removed in one edit", tag), "You add and remove the tag %q at the same time. Keep only one of these changes.", tag)
 		}
 	}
 
@@ -143,7 +144,7 @@ func normalizeFileEditIDs(ids []int64) ([]int64, error) {
 		return nil, fmt.Errorf("File edit requires at least one ID")
 	}
 	if len(ids) > maxFileEditIDs {
-		return nil, fmt.Errorf("File edit exceeds %d IDs", maxFileEditIDs)
+		return nil, usertext.With(fmt.Errorf("File edit exceeds %d IDs", maxFileEditIDs), "You selected more than %d items. Select fewer items.", maxFileEditIDs)
 	}
 	return uniqueFileIDs(ids), nil
 }
@@ -166,7 +167,7 @@ func normalizeTags(tags []string) ([]string, error) {
 			return nil, fmt.Errorf("Tag must not be empty")
 		}
 		if utf8.RuneCountInString(tag) > MaxTagRunes {
-			return nil, fmt.Errorf("Tag %q exceeds %d characters", tag, MaxTagRunes)
+			return nil, usertext.With(fmt.Errorf("Tag %q exceeds %d characters", tag, MaxTagRunes), "A tag is longer than %d characters. Make it shorter.", MaxTagRunes)
 		}
 		if _, ok := seen[tag]; ok {
 			continue

@@ -144,7 +144,7 @@ func TestDiscReadSessionUnmountFailureRetainsDevice(t *testing.T) {
 	f.exe.endAttempt(1)
 	summary := f.exe.discSummary(f.device)
 	require.True(t, summary.Busy)
-	require.Contains(t, summary.Detail, "retained")
+	require.Contains(t, summary.Detail, "could not release this device")
 }
 
 func TestDiscReadSessionRejectsMismatchBeforeScripts(t *testing.T) {

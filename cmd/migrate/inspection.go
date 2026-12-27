@@ -20,6 +20,7 @@ import (
 	legacy "github.com/samuelncui/yatm/internal/migrate/legacy"
 	"github.com/samuelncui/yatm/internal/preview"
 	"github.com/samuelncui/yatm/internal/resource"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"gorm.io/gorm"
 )
 
@@ -59,17 +60,17 @@ func inspectFreshInstallation(conf *config.Config, root string) (*installationRe
 		return report, err
 	}
 	if conf.Paths.Source != "" || conf.Paths.Target != "" || len(conf.Preview.Generators) != 0 {
-		return report, errors.New("fresh installation requires current configuration; review the release configuration template")
+		return report, usertext.With(errors.New("fresh installation requires current configuration; review the release configuration template"), "A new installation needs the current config.yaml layout. Start from templates/config.example.yaml.")
 	}
 	if conf.Database.Dialect != "sqlite" {
-		return report, fmt.Errorf("automatic installation requires SQLite")
+		return report, usertext.With(fmt.Errorf("automatic installation requires SQLite"), "The automatic installation works only with SQLite. Install manually to use PostgreSQL.")
 	}
 	dbPath, _, err := sqliteFileAt(conf.Database.DSN, root)
 	if err != nil {
 		return report, err
 	}
 	if _, err := os.Lstat(dbPath); !errors.Is(err, fs.ErrNotExist) {
-		return report, fmt.Errorf("new installation database must not already exist: %s", dbPath)
+		return report, usertext.With(fmt.Errorf("new installation database must not already exist: %s", dbPath), "A database is already there. Upgrade that installation, or select an empty installation directory.")
 	}
 	work := conf.Paths.Work
 	if !filepath.IsAbs(work) {
@@ -77,7 +78,7 @@ func inspectFreshInstallation(conf *config.Config, root string) (*installationRe
 	}
 	for _, path := range []string{dbPath, work} {
 		if !withinRoot(root, path) || withinRoot(filepath.Join(root, ".backup"), path) {
-			return report, fmt.Errorf("new installation resource must fit inside the installation root: %s", path)
+			return report, usertext.With(fmt.Errorf("new installation resource must fit inside the installation root: %s", path), "%q is outside the installation directory. Correct database.dsn or paths.work in config.yaml.", path)
 		}
 	}
 
@@ -100,7 +101,7 @@ func sqliteFile(dsn string) (string, url.Values, error) {
 func sqliteFileAt(dsn, root string) (string, url.Values, error) {
 	// Inspection supports persistent SQLite files, never transient or remote stores.
 	if dsn == "" || dsn == ":memory:" {
-		return "", nil, errors.New("migration requires a persistent SQLite file")
+		return "", nil, usertext.With(errors.New("migration requires a persistent SQLite file"), "The value of database.dsn must name a SQLite file on disk. Correct it, or migrate manually.")
 	}
 	path, query, _ := strings.Cut(dsn, "?")
 	if strings.HasPrefix(path, "file:") {
@@ -116,7 +117,7 @@ func sqliteFileAt(dsn, root string) (string, url.Values, error) {
 	}
 	values, err := url.ParseQuery(query)
 	if err != nil || path == "" || values.Get("mode") == "memory" {
-		return "", nil, errors.New("migration requires a persistent SQLite file")
+		return "", nil, usertext.With(errors.New("migration requires a persistent SQLite file"), "The value of database.dsn must name a SQLite file on disk. Correct it, or migrate manually.")
 	}
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(root, path)
@@ -255,7 +256,7 @@ func inspectBackupScope(conf *config.Config, configPath, root string, report *in
 		}
 		info, err := os.Stat(script.Path)
 		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
-			return fmt.Errorf("configured script must be an executable file: %s", script.Path)
+			return usertext.With(fmt.Errorf("configured script must be an executable file: %s", script.Path), "The script %q is missing or not executable. Correct its path or its permissions.", script.Path)
 		}
 	}
 	if len(conf.TapeDevices) > 0 {
@@ -283,7 +284,7 @@ func inspectBackupScope(conf *config.Config, configPath, root string, report *in
 			return err
 		}
 		if !withinRoot(canonicalRoot, canonical) || withinRoot(filepath.Join(canonicalRoot, ".backup"), canonical) {
-			return fmt.Errorf("complete backup does not include required resource %s; use the manual upgrade guide", path)
+			return usertext.With(fmt.Errorf("complete backup does not include required resource %s; use the manual upgrade guide", path), "%q is outside the automatic backup of the installation. Follow the manual upgrade guide.", path)
 		}
 		report.BackupPaths = append(report.BackupPaths, canonical)
 	}
@@ -294,11 +295,11 @@ func inspectBackupScope(conf *config.Config, configPath, root string, report *in
 		return err
 	}
 	if withinRoot(previewRoot, canonicalRoot) || withinRoot(filepath.Join(canonicalRoot, ".backup"), previewRoot) {
-		return fmt.Errorf("Preview root must be a separate directory outside .backup: %s", previewRoot)
+		return usertext.With(fmt.Errorf("Preview root must be a separate directory outside .backup: %s", previewRoot), "The Preview directory overlaps files that the backup needs. Set preview.root to a separate directory.")
 	}
 	for _, path := range report.BackupPaths {
 		if withinRoot(previewRoot, path) {
-			return fmt.Errorf("required resource %s is inside the Preview root, which backups exclude", path)
+			return usertext.With(fmt.Errorf("required resource %s is inside the Preview root, which backups exclude", path), "The Preview directory overlaps files that the backup needs. Set preview.root to a separate directory.")
 		}
 	}
 	if withinRoot(canonicalRoot, previewRoot) {
@@ -323,7 +324,7 @@ func inspectBackupScope(conf *config.Config, configPath, root string, report *in
 			return filepath.SkipDir
 		}
 		if entry.Type()&os.ModeSocket != 0 {
-			return fmt.Errorf("installation contains a socket that cannot be archived: %s", path)
+			return usertext.With(fmt.Errorf("installation contains a socket that cannot be archived: %s", path), "The automatic backup cannot keep a link or socket in the installation. Upgrade manually.")
 		}
 		if entry.Type()&os.ModeSymlink == 0 {
 			return nil
@@ -333,17 +334,17 @@ func inspectBackupScope(conf *config.Config, configPath, root string, report *in
 			return nil
 		}
 		if err != nil || !withinRoot(canonicalRoot, target) {
-			return fmt.Errorf("installation contains an external or unresolved link %s; use a complete manual backup", path)
+			return usertext.With(fmt.Errorf("installation contains an external or unresolved link %s; use a complete manual backup", path), "The automatic backup cannot keep a link or socket in the installation. Upgrade manually.")
 		}
 		if withinRoot(filepath.Join(canonicalRoot, ".backup"), target) {
-			return fmt.Errorf("installation link %s points into the excluded backup directory; use a complete manual backup", path)
+			return usertext.With(fmt.Errorf("installation link %s points into the excluded backup directory; use a complete manual backup", path), "The automatic backup cannot keep a link or socket in the installation. Upgrade manually.")
 		}
 		link, err := os.Readlink(path)
 		if err != nil {
 			return fmt.Errorf("read installation link %s failed, %w", path, err)
 		}
 		if filepath.IsAbs(link) {
-			return fmt.Errorf("installation contains an absolute link %s that cannot relocate with its backup; use a complete manual backup", path)
+			return usertext.With(fmt.Errorf("installation contains an absolute link %s that cannot relocate with its backup; use a complete manual backup", path), "The automatic backup cannot keep a link or socket in the installation. Upgrade manually.")
 		}
 		return nil
 	})
@@ -371,8 +372,9 @@ func inspectLegacyScripts(conf *config.Config, report *installationReport) error
 			return err
 		}
 		if legacyEncryptTemplates[sum] {
-			return fmt.Errorf("configured encrypt script %s is the unmodified v0.1.x template, which exits successfully when every stenc attempt fails; "+
+			err := fmt.Errorf("configured encrypt script %s is the unmodified v0.1.x template, which exits successfully when every stenc attempt fails; "+
 				"make it exit nonzero as shown in %s, then rerun", tape.Encrypt, migrationGuide("tape-script-adaptation"))
+			return usertext.With(err, "The encrypt script is the old v0.1.x version, which hides failures. Change it as Details shows.")
 		}
 	}
 	if tape.Info == "" {
@@ -491,7 +493,7 @@ func inspectBusinessPath(root, path string) error {
 		return nil
 	}
 	if err != nil || len(entries) > 0 {
-		return fmt.Errorf("business files are mixed into the installation at %s; use a reviewed manual backup and upgrade", path)
+		return usertext.With(fmt.Errorf("business files are mixed into the installation at %s; use a reviewed manual backup and upgrade", path), "The installation directory contains your own files in %q. Move them out, or upgrade manually.", path)
 	}
 	return nil
 }

@@ -63,7 +63,7 @@ func TestDiscDeviceAttemptQueueAndRetention(t *testing.T) {
 	first.Release()
 	summary := discs.List(context.Background())[0]
 	require.True(t, summary.Busy)
-	require.Equal(t, "Disc cleanup failed; device retained for investigation", summary.Detail)
+	require.Equal(t, "YATM could not release this device after a failure. Check the device. Then restart the service.", summary.Detail)
 }
 
 func TestDiscResourceSharesOneLeaseAcrossSpellings(t *testing.T) {

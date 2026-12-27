@@ -6,6 +6,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/protobuf/proto"
 	"gorm.io/gorm"
 )
@@ -93,7 +94,7 @@ func (a *jobRestoreRunner) queryMedia(ctx context.Context, param *entity.ListRes
 	for _, count := range counts {
 		media := stored[count.MediaID]
 		if media == nil {
-			return nil, fmt.Errorf("Restore Media is no longer in Library, media_id=%d; restore its catalog metadata before continuing", count.MediaID)
+			return nil, usertext.With(fmt.Errorf("Restore Media is no longer in Library, media_id=%d; restore its catalog metadata before continuing", count.MediaID), "A Media that this Restore needs is not in the Library. Create the Restore again.")
 		}
 		status := entity.CopyStatus_COPY_STATUS_PENDING
 		if count.Pending == 0 {

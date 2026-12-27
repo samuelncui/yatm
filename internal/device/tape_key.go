@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/samuelncui/yatm/internal/resource"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 )
 
@@ -26,7 +27,7 @@ func ValidateTapeKey(encoded string) error {
 	key, err := DecodeTapeKey(encoded)
 	clear(key)
 	if err != nil {
-		return fmt.Errorf("a Tape encryption key is %q followed by 64 hexadecimal digits", keyV1Header)
+		return usertext.With(fmt.Errorf("a Tape encryption key is %q followed by 64 hexadecimal digits", keyV1Header), "The key is not valid. Enter %s followed by 64 hexadecimal digits.", keyV1Header)
 	}
 	return nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"io"
 	"os"
 	"path/filepath"
@@ -38,14 +39,14 @@ func TemporaryRoot(work string) string { return filepath.Join(work, "temporary")
 func prepareTemporaryRoot(work string) (string, error) {
 	// An explicit Work directory keeps disposable data out of shared system storage.
 	if work == "" {
-		return "", errors.New("temporary storage requires a configured Work directory")
+		return "", usertext.With(errors.New("temporary storage requires a configured Work directory"), "The value of paths.work in config.yaml is empty. Set it to a directory that YATM can write.")
 	}
 	root, err := filepath.Abs(TemporaryRoot(work))
 	if err != nil {
 		return "", fmt.Errorf("resolve temporary root failed, %w", err)
 	}
 	if err := os.MkdirAll(root, 0700); err != nil {
-		return "", fmt.Errorf("create temporary root failed, %w", err)
+		return "", usertext.With(fmt.Errorf("create temporary root failed, %w", err), "YATM cannot create the directory %q. Check paths.work in config.yaml and its permissions.", root)
 	}
 
 	// Refuse a redirected root before any recursive deletion can use it.
@@ -54,7 +55,7 @@ func prepareTemporaryRoot(work string) (string, error) {
 		return "", fmt.Errorf("inspect temporary root failed, %w", err)
 	}
 	if !info.IsDir() {
-		return "", fmt.Errorf("temporary root is not a directory: %q", root)
+		return "", usertext.With(fmt.Errorf("temporary root is not a directory: %q", root), "%q must be a real directory. Replace it, or change paths.work in config.yaml.", root)
 	}
 	return root, nil
 }
@@ -70,7 +71,7 @@ func NewTemporaryDirectory(work, prefix string) (*TemporaryDirectory, error) {
 	}
 	directory, err := os.MkdirTemp(root, time.Now().UTC().Format(temporaryTimestamp)+"-"+prefix)
 	if err != nil {
-		return nil, fmt.Errorf("create temporary directory failed, %w", err)
+		return nil, usertext.With(fmt.Errorf("create temporary directory failed, %w", err), "YATM cannot write to the directory %q. Check its free space and permissions.", root)
 	}
 	temporaryOwners.paths[directory] = struct{}{}
 	return &TemporaryDirectory{Directory: directory}, nil

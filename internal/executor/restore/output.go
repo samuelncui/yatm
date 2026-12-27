@@ -13,6 +13,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 // outputNames is what choosing outputs for many items learns, so that it does not ask again for each of them.
@@ -117,7 +118,7 @@ func (a *jobRestoreRunner) claimOutput(ctx context.Context, outputs *executor.Re
 			return err
 		}
 		if !a.emptyOutput(copy.TargetPath) {
-			return &restoreItemError{fmt.Errorf("reserved Restore output changed: %q", copy.TargetPath)}
+			return &restoreItemError{usertext.With(fmt.Errorf("reserved Restore output changed: %q", copy.TargetPath), "A different file is at the output path %q. Move that file. Then load the same Media again.", copy.TargetPath)}
 		}
 		return nil
 	}
@@ -162,14 +163,14 @@ func createOutput(outputs *executor.RestoreOutputs, relative string) (bool, erro
 	}
 	parent := filepath.Dir(filename)
 	if err := os.MkdirAll(parent, os.ModePerm); err != nil {
-		return false, &restoreItemError{fmt.Errorf("create Restore output directory failed, path=%q, %w", relative, err)}
+		return false, &restoreItemError{usertext.With(fmt.Errorf("create Restore output directory failed, path=%q, %w", relative, err), "YATM cannot create %q at the destination. Check the permissions and free space. Then try again.", relative)}
 	}
 	file, err := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if errors.Is(err, fs.ErrExist) {
 		return false, nil
 	}
 	if err != nil {
-		return false, &restoreItemError{fmt.Errorf("create Restore output failed, path=%q, %w", relative, err)}
+		return false, &restoreItemError{usertext.With(fmt.Errorf("create Restore output failed, path=%q, %w", relative, err), "YATM cannot create %q at the destination. Check the permissions and free space. Then try again.", relative)}
 	}
 	return true, file.Close()
 }
@@ -208,7 +209,7 @@ func (a *jobRestoreRunner) outputMatches(
 		return false, false, nil
 	}
 	if err != nil {
-		return false, false, &restoreItemError{fmt.Errorf("inspect existing Restore output failed, path=%q, %w", relative, err)}
+		return false, false, &restoreItemError{usertext.With(fmt.Errorf("inspect existing Restore output failed, path=%q, %w", relative, err), "YATM cannot read the existing file %q at the destination. Check the file and its disk.", relative)}
 	}
 	if !info.Mode().IsRegular() || info.Size() != size {
 		return false, true, nil
@@ -223,7 +224,7 @@ func (a *jobRestoreRunner) outputMatches(
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return false, true, err
 		}
-		return false, true, &restoreItemError{fmt.Errorf("verify existing Restore output failed, path=%q, %w", relative, err)}
+		return false, true, &restoreItemError{usertext.With(fmt.Errorf("verify existing Restore output failed, path=%q, %w", relative, err), "YATM cannot read the existing file %q at the destination. Check the file and its disk.", relative)}
 	}
 	return len(signature) > 0 && bytes.Equal(facts.Signature, signature), true, nil
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/dataformat"
 	"github.com/samuelncui/yatm/internal/resource"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"gorm.io/gorm"
 )
 
@@ -26,7 +27,7 @@ func (e *Executor) ReadJobConfig(ctx context.Context, jobID int64, kind entity.J
 	var row jobRow
 	if err := e.readDB().WithContext(ctx).Select("id", "kind").First(&row, jobID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return 0, fmt.Errorf("read Job config failed, id=%d, %w", jobID, ErrJobNotFound)
+			return 0, usertext.With(fmt.Errorf("read Job config failed, id=%d, %w", jobID, ErrJobNotFound), "Job %d does not exist. Refresh the Job list.", jobID)
 		}
 		return 0, fmt.Errorf("read Job catalog failed, id=%d, %w", jobID, err)
 	}
@@ -59,7 +60,7 @@ func (e *Executor) ReadJobConfig(ctx context.Context, jobID int64, kind entity.J
 		return 0, fmt.Errorf("read Job record failed, id=%d, %w", jobID, err)
 	}
 	if row.Kind != kind {
-		return 0, fmt.Errorf("unexpected job kind, id=%d got=%s want=%s", jobID, row.Kind, kind)
+		return 0, usertext.With(fmt.Errorf("unexpected job kind, id=%d got=%s want=%s", jobID, row.Kind, kind), "The command does not apply to this kind of Job. Check the Job ID.")
 	}
 	if err := db.WithContext(ctx).Find(config, 1).Error; err != nil {
 		return 0, fmt.Errorf("read Job config failed, id=%d, %w", jobID, err)

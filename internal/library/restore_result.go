@@ -12,6 +12,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/resource"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"gorm.io/gorm"
 )
 
@@ -206,11 +207,11 @@ func (p *restorePage) publish(publication *RestorePublication) (*RestoreResult, 
 
 	// Even a stale index owns its path; content equality does not authorize taking another File's slot.
 	if owner := p.owners[result.Path]; owner != nil {
-		return nil, fmt.Errorf("%w: its path is already linked to File %d", ErrRestoreRefused, owner.FileID)
+		return nil, usertext.With(fmt.Errorf("%w: its path is already linked to File %d", ErrRestoreRefused, owner.FileID), "Another File in the Library has the path of this restored file. Restore to a different directory.")
 	}
 	for parent := path.Dir(result.Path); parent != "."; parent = path.Dir(parent) {
 		if p.owners[parent] != nil {
-			return nil, fmt.Errorf("%w: its parent is an indexed file: %q", ErrRestoreRefused, parent)
+			return nil, usertext.With(fmt.Errorf("%w: its parent is an indexed file: %q", ErrRestoreRefused, parent), "The Library has a file where this restore needs a directory. Restore to a different directory.")
 		}
 	}
 	// Only this output becomes an original.

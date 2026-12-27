@@ -8,7 +8,11 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/device/tape"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
+
+// CalibrationUnsupported tells the user that the drive and the Tape do not allow a Calibration.
+const CalibrationUnsupported = "YATM cannot calibrate this drive with this Tape. Use a different Tape, or keep the current read parameters."
 
 // CalibrationDrive is a calibration attempt's native session on the loaded cartridge. It moves the
 // tape only through LOCATE and never reads records or mounts LTFS. Only writing test data runs a Tape
@@ -86,7 +90,7 @@ func (t *Tape) OpenCalibrationTestDrive(ctx context.Context, profile *entity.Tar
 				return nil, err
 			}
 			if _, err := records.Write(ctx, data); err != nil {
-				return nil, fmt.Errorf("write calibration test data failed, %w; check the cartridge is writable and run the Calibration again", err)
+				return nil, usertext.With(fmt.Errorf("write calibration test data failed, %w", err), "YATM cannot write the test data. Check the write-protect switch, or use a different Tape.")
 			}
 			total += uint64(len(data))
 		}
@@ -118,14 +122,14 @@ func (t *Tape) OpenCalibrationTestDrive(ctx context.Context, profile *entity.Tar
 			return opened, nil
 		}
 		if len(endpoints) == 0 {
-			return nil, errors.New("Calibration needs the drive's current wrap endpoint map, which is unavailable; this drive or cartridge cannot be calibrated: try another cartridge, or keep the current read parameters or edit them in Device settings")
+			return nil, usertext.With(errors.New("the drive's current wrap endpoint map is unavailable"), CalibrationUnsupported)
 		}
 		position, err := opened.Position(ctx)
 		if err != nil {
 			return nil, err
 		}
 		if end := endpoints[len(endpoints)-1].Object; position != end {
-			return nil, fmt.Errorf("Tape position %d after calibration test data differs from end of data %d; run the Calibration again", position, end)
+			return nil, fmt.Errorf("Tape position %d after calibration test data differs from end of data %d", position, end)
 		}
 		if records, err = prepared.Configure(ctx, profile, tape.Append); err != nil {
 			return nil, err
@@ -144,7 +148,7 @@ func (t *Tape) calibrationDrive(ctx context.Context, prepared *tape.Device, prof
 		return nil, err
 	}
 	if navigation == nil {
-		return nil, errors.New("Calibration needs an eligible standard READ POSITION/LOCATE pairing, which this drive does not report; it cannot be calibrated: keep the current read parameters or edit them in Device settings")
+		return nil, usertext.With(errors.New("the drive reports no eligible standard READ POSITION/LOCATE pairing"), "This drive does not support a Calibration. Keep the current read parameters, or edit them in Device settings.")
 	}
 
 	// The position source is the same wrap endpoint map read planning uses.
@@ -165,7 +169,7 @@ func (t *Tape) calibrationDrive(ctx context.Context, prepared *tape.Device, prof
 	// The sequence starts at the beginning of the calibrated partition.
 	if drive.partition != 0 {
 		if err := navigation.Locate(ctx, drive.partition, 0); err != nil {
-			return nil, fmt.Errorf("locate the beginning of partition %d failed, %w; run the Calibration again", drive.partition, err)
+			return nil, fmt.Errorf("locate the beginning of partition %d failed, %w", drive.partition, err)
 		}
 	}
 	return drive, nil
@@ -187,12 +191,12 @@ func calibrationPartition(all []tape.WrapEndpoint) ([]tape.WrapEndpoint, error) 
 		start = end
 	}
 	if best[0].Wrap%2 != 0 {
-		return nil, fmt.Errorf("Calibration needs a partition that begins on a forward wrap, partition=%d wrap=%d; calibrate another cartridge, or a spare one by writing test data", best[0].Partition, best[0].Wrap)
+		return nil, usertext.With(fmt.Errorf("Calibration needs a partition that begins on a forward wrap, partition=%d wrap=%d; calibrate another cartridge, or a spare one by writing test data", best[0].Partition, best[0].Wrap), "YATM cannot calibrate with this Tape. Use a different Tape, or write test data to a spare Tape.")
 	}
 	low := uint64(0)
 	for index, endpoint := range best {
 		if endpoint.Wrap != best[0].Wrap+uint32(index) || endpoint.Object <= low {
-			return nil, errors.New("Reported wrap boundaries are not contiguous, or are empty or reversed; calibrate another cartridge, or a spare one by writing test data")
+			return nil, usertext.With(errors.New("Reported wrap boundaries are not contiguous, or are empty or reversed; calibrate another cartridge, or a spare one by writing test data"), "YATM cannot calibrate with this Tape. Use a different Tape, or write test data to a spare Tape.")
 		}
 		low = endpoint.Object
 	}
@@ -214,7 +218,7 @@ func (d *CalibrationDrive) Position(ctx context.Context) (uint64, error) {
 		return 0, err
 	}
 	if position.Partition != d.partition || !position.ObjectKnown {
-		return 0, errors.New("Tape position is unknown or outside the calibrated partition; run the Calibration again")
+		return 0, errors.New("Tape position is unknown or outside the calibrated partition")
 	}
 	return position.Object, nil
 }

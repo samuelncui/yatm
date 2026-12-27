@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/samuelncui/yatm/internal/fileio"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 // resolveDirectory is a variable so a test can count and fail directory resolution at indexing.
@@ -70,7 +71,7 @@ func (c *StreamCopyer) indexTarget(name string, source os.FileInfo) (targetSpec,
 			return target, fmt.Errorf("source and target are the same file")
 		}
 		if !c.overwrite {
-			return target, fmt.Errorf("target already exists, %w", os.ErrExist)
+			return target, usertext.With(fmt.Errorf("target already exists, %w", os.ErrExist), "The file %q exists already. Move or rename it. Then start again.", target.path)
 		}
 		target.direct = info.Mode()&os.ModeDevice != 0
 		if !info.Mode().IsRegular() && !target.direct {

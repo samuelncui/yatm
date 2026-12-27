@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/schema"
@@ -27,7 +28,7 @@ const postgresMinVersion = 150000
 func openPostgres(dsn string) (gorm.Dialector, error) {
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
-		return nil, errors.New("invalid PostgreSQL Catalog DSN")
+		return nil, usertext.With(errors.New("invalid PostgreSQL Catalog DSN"), "The value of database.dsn in config.yaml is not a valid PostgreSQL address. Correct it.")
 	}
 	cfg.RuntimeParams["default_transaction_isolation"] = "read committed"
 	cfg.RuntimeParams["jit"] = "off"
@@ -59,7 +60,7 @@ func checkPostgres(db *gorm.DB) error {
 		return fmt.Errorf("read PostgreSQL version failed, %w", err)
 	}
 	if version < postgresMinVersion {
-		return fmt.Errorf("PostgreSQL 15 or later is required, server_version_num=%d", version)
+		return usertext.With(fmt.Errorf("PostgreSQL 15 or later is required, server_version_num=%d", version), "YATM needs PostgreSQL 15 or later. Upgrade the PostgreSQL server.")
 	}
 
 	var database struct{ Name, Encoding, Provider, Collation, CharacterType string }
@@ -70,9 +71,10 @@ func checkPostgres(db *gorm.DB) error {
 	if database.Encoding == "UTF8" && database.Provider == "c" && database.Collation == "C" && database.CharacterType == "C" {
 		return nil
 	}
-	return fmt.Errorf("the PostgreSQL Catalog database %q has encoding %s, collation %s and character type %s of provider %q, "+
+	err := fmt.Errorf("the PostgreSQL Catalog database %q has encoding %s, collation %s and character type %s of provider %q, "+
 		"create it with: CREATE DATABASE <name> %s",
 		database.Name, database.Encoding, database.Collation, database.CharacterType, database.Provider, PostgresDatabaseOptions)
+	return usertext.With(err, "The PostgreSQL database has the wrong encoding or collation. Create a new database as Details shows.")
 }
 
 // ContinueSequences makes the database give IDs behind the largest one of each table, after rows were

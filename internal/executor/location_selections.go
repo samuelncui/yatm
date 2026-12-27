@@ -12,6 +12,7 @@ import (
 	"github.com/samuelncui/yatm/internal/executor/observation"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/resource"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"gorm.io/gorm"
 )
 
@@ -95,7 +96,7 @@ func (e *Executor) walkLocationSelection(ctx context.Context, location *library.
 		if recursive {
 			return nil
 		}
-		return fmt.Errorf("Trash content cannot be selected for a Job")
+		return usertext.With(fmt.Errorf("Trash content cannot be selected for a Job"), "You cannot use items in the Trash for a Job. Move them out first.")
 	}
 	if !recursive && e.LocationExcluded(location, ref.Path, info.IsDir()) {
 		return nil

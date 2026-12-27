@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 // Direction uses SG's one-way transfer forms. No command transfers in both directions.
@@ -52,7 +53,7 @@ type Transport interface {
 
 var (
 	ErrUnsupported = errors.New("raw Tape transport is unsupported")
-	ErrUncertain   = errors.New("Tape command outcome is unknown")
+	ErrUncertain   = usertext.With(errors.New("Tape command outcome is unknown"), "The drive did not confirm its last command. Check the drive and its cable. Then restart the service.")
 	ErrMalformed   = errors.New("malformed Tape command response")
 )
 

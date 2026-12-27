@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 // FreezeSelections resolves presentation defaults before Create returns.
@@ -128,7 +129,7 @@ func (l *Library) readSelectionRoots(ctx context.Context, selections []*entity.F
 	if excludeTrash {
 		for _, state := range states {
 			if state.inTrash {
-				return nil, nil, fmt.Errorf("Library Trash cannot be scanned or archived")
+				return nil, nil, usertext.With(fmt.Errorf("Library Trash cannot be scanned or archived"), "You cannot scan or archive items in the Library Trash. Move them out first.")
 			}
 		}
 	}
@@ -415,7 +416,7 @@ func (l *Library) walkPhysicalSelection(ctx context.Context, root selectionRoot,
 			return err
 		}
 		if len(entries) == 0 {
-			return fmt.Errorf("selected Location path has no indexed files: %q", root.path)
+			return usertext.With(fmt.Errorf("selected Location path has no indexed files: %q", root.path), "The Library has no files for the directory %q. Run Analyze on this directory first.", root.path)
 		}
 		return nil
 	}
@@ -460,7 +461,7 @@ func (l *Library) walkPhysicalSelection(ctx context.Context, root selectionRoot,
 		return err
 	}
 	if !found && root.path != "" {
-		return fmt.Errorf("selected Location path has no indexed files: %q", root.path)
+		return usertext.With(fmt.Errorf("selected Location path has no indexed files: %q", root.path), "The Library has no files for the directory %q. Run Analyze on this directory first.", root.path)
 	}
 	return nil
 }

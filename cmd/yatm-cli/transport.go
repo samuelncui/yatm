@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,11 +16,18 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
 
 const maxHTTPErrorSize = 64 << 10
+
+// The texts for a server that a command cannot use, whichever transport met it.
+const (
+	unreachableText = "The command cannot reach the YATM server. Make sure that the service runs, then check --server."
+	loginText       = "The server did not accept the login. Check --basic-user and --basic-password-file."
+)
 
 type basicAuthTransport struct {
 	base     http.RoundTripper
@@ -138,7 +146,7 @@ func writeError(ctx context.Context, method string, err error) error {
 	if !entity.WriteMethods[method] || !errors.Is(ctx.Err(), context.DeadlineExceeded) || connect.CodeOf(err) != connect.CodeDeadlineExceeded {
 		return err
 	}
-	return fmt.Errorf("%w; the server finishes the write, check its result before repeating it", err)
+	return usertext.With(fmt.Errorf("%w; the server finishes the write, check its result before repeating it", err), "The command stopped waiting, but the server continues the change. Check the result before you repeat it.")
 }
 
 // rpcError reports a failed call under its Connect code. The server owns request validation, so its
@@ -168,6 +176,15 @@ func (r *runtime) httpURL(path string) string {
 	return r.baseURL + "/files" + path
 }
 
+// received gives an error of the service its user text back, so that the text comes before the whole chain.
+func received(err error) error {
+	var failure *connect.Error
+	if !connect.IsWireError(err) || !errors.As(err, &failure) {
+		return err
+	}
+	return connect.NewError(failure.Code(), usertext.Received(failure.Message()))
+}
+
 func callRPC[Request, Reply any](
 	ctx context.Context,
 	commandRuntime *runtime,
@@ -183,7 +200,15 @@ func callRPC[Request, Reply any](
 	ctx = commandRuntime.writeContext(ctx, method)
 	response, err := client.CallUnary(ctx, connect.NewRequest(request))
 	if err != nil {
-		return nil, rpcError(fmt.Errorf("call RPC failed, method=%q, %w", method, writeError(ctx, method, err)))
+		err = fmt.Errorf("call RPC failed, method=%q, %w", method, writeError(ctx, method, received(err)))
+		var network *net.OpError
+		if errors.As(err, &network) && network.Op == "dial" {
+			err = usertext.With(err, unreachableText)
+		}
+		if connect.CodeOf(err) == connect.CodeUnauthenticated {
+			err = usertext.With(err, loginText)
+		}
+		return nil, rpcError(err)
 	}
 	return response.Msg, nil
 }
@@ -209,7 +234,12 @@ func (r *runtime) request(
 		} else if errors.Is(err, context.Canceled) {
 			code = "canceled"
 		}
-		return nil, runtimeError(code, fmt.Errorf("perform HTTP request failed, %w", err))
+		err = fmt.Errorf("perform HTTP request failed, %w", err)
+		var network *net.OpError
+		if errors.As(err, &network) && network.Op == "dial" {
+			err = usertext.With(err, unreachableText)
+		}
+		return nil, runtimeError(code, err)
 	}
 	if response.StatusCode >= http.StatusOK && response.StatusCode < http.StatusMultipleChoices {
 		return response, nil
@@ -234,10 +264,11 @@ func (r *runtime) request(
 	if message == "" {
 		message = response.Status
 	}
-	return nil, runtimeError(
-		fmt.Sprintf("http_%d", response.StatusCode),
-		fmt.Errorf("HTTP request returned %s, reason=%q", response.Status, message),
-	)
+	err = fmt.Errorf("HTTP request returned %s, %w", response.Status, usertext.Received(message))
+	if response.StatusCode == http.StatusUnauthorized {
+		err = usertext.With(err, loginText)
+	}
+	return nil, runtimeError(fmt.Sprintf("http_%d", response.StatusCode), err)
 }
 
 func (r *runtime) checkStatus(ctx context.Context) error {
@@ -295,7 +326,7 @@ func (r *runtime) saveLibraryExport(ctx context.Context, output string) error {
 		return usageError(fmt.Errorf("export output must be a file path"))
 	}
 	if _, err := os.Lstat(output); err == nil {
-		return safetyError(fmt.Errorf("output already exists, path=%q", output))
+		return safetyError(usertext.With(fmt.Errorf("output already exists, path=%q", output), "The output file already exists. Give another path to --output."))
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return runtimeError("io", fmt.Errorf("inspect output path failed, path=%q, %w", output, err))
 	}

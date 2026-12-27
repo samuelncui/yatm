@@ -17,6 +17,7 @@ import (
 	"github.com/samuelncui/yatm/internal/media"
 	"github.com/samuelncui/yatm/internal/parity"
 	"github.com/samuelncui/yatm/internal/transfer"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/protobuf/proto"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -550,7 +551,7 @@ func (a *jobRestoreRunner) settleRebuilds(ctx context.Context, plan bool) (faile
 			return nil, err
 		}
 		if len(lost) > 0 {
-			failed = errors.Join(failed, fmt.Errorf("%d files cannot be restored, FileVersion %d: %w", len(lost), lost[0].fileVersionID, lost[0].reason))
+			failed = errors.Join(failed, usertext.With(fmt.Errorf("%d files cannot be restored, FileVersion %d: %w", len(lost), lost[0].fileVersionID, lost[0].reason), "YATM cannot restore %d files, because no copy of them is usable. See the results of the Job.", len(lost)))
 		}
 		failed = errors.Join(failed, copied)
 		if !a.replan.Load() {

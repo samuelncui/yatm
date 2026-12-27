@@ -15,6 +15,7 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/parity"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 )
 
@@ -197,7 +198,7 @@ func (s *seriesState) checkClosable() error {
 		return errSeriesClosed(s.series)
 	}
 	if s.last == nil {
-		return fmt.Errorf("%w, series %d %q has no data member to protect", library.ErrInvalidSeries, s.series.ID, s.series.Name)
+		return usertext.With(fmt.Errorf("%w, series %d %q has no data member to protect", library.ErrInvalidSeries, s.series.ID, s.series.Name), "The Media series %q has no data to protect. Archive files to the series before you close it.", s.series.Name)
 	}
 	return nil
 }

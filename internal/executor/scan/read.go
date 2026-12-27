@@ -17,6 +17,7 @@ import (
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/samuelncui/yatm/internal/media/readplan"
 	"github.com/samuelncui/yatm/internal/transfer"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/proto"
 )
@@ -583,7 +584,7 @@ func (r *runner) recordFileFailure(row *Entry, cause error) error {
 		row.MatchedFinding = entity.ScanFinding_SCAN_FINDING_MISSING
 	}
 	detail := row.observed()
-	detail.Failure, detail.CheckedAtNs, row.ObservedUnread = cause.Error(), time.Now().UnixNano(), false
+	detail.Failure, detail.CheckedAtNs, row.ObservedUnread = usertext.Describe(cause), time.Now().UnixNano(), false
 	return nil
 }
 

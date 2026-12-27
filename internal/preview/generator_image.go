@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/samuelncui/yatm/internal/previewprotocol"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 type imageOptions struct {
@@ -36,15 +37,15 @@ func newImageGenerator(values map[string]any) (Generator, error) {
 		return nil, fmt.Errorf("invalid image Preview dimensions, width=%d height=%d", options.MaxWidth, options.MaxHeight)
 	}
 	if options.MaxWidth > previewprotocol.MaxDimension || options.MaxHeight > previewprotocol.MaxDimension {
-		return nil, fmt.Errorf(
+		return nil, usertext.With(fmt.Errorf(
 			"image Preview dimensions exceed limit, width=%d height=%d limit=%d",
 			options.MaxWidth,
 			options.MaxHeight,
 			previewprotocol.MaxDimension,
-		)
+		), "Set the image width and height to at most %d.", previewprotocol.MaxDimension)
 	}
 	if options.Quality < 1 || options.Quality > previewprotocol.MaxQuality {
-		return nil, fmt.Errorf("invalid image Preview quality, quality=%d", options.Quality)
+		return nil, usertext.With(fmt.Errorf("invalid image Preview quality, quality=%d", options.Quality), "Set the image quality to a value from 1 to %d.", previewprotocol.MaxQuality)
 	}
 
 	// Resolve the validated output encoding once for every generated Preview.

@@ -17,13 +17,14 @@ import (
 	"github.com/samuelncui/yatm/internal/device/tape"
 	"github.com/samuelncui/yatm/internal/fileio/signature"
 	"github.com/samuelncui/yatm/internal/transfer"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 var (
 	// ErrCapacityBoundary tells a runner to stop before the next file and finalize the current deterministic prefix.
-	ErrCapacityBoundary = errors.New("Media capacity boundary reached")
+	ErrCapacityBoundary = usertext.With(errors.New("Media capacity boundary reached"), "The next file does not fit on this Media. Load another Media to continue.")
 	// ErrTargetNoSpace is the backend-neutral form of a physical target-full error.
-	ErrTargetNoSpace = errors.New("Media target has no space")
+	ErrTargetNoSpace = usertext.With(errors.New("Media target has no space"), "The Media is full. Load another Media to continue.")
 	// ErrFinalizeUnusable prevents publication when Backend validation cannot establish a durable result.
 	ErrFinalizeUnusable = errors.New("Media finalize result is unusable")
 	// ErrReadUnavailable identifies a stopped Session lane, not corruption of an unread file.

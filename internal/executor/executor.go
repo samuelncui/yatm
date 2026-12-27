@@ -18,13 +18,14 @@ import (
 	settingspkg "github.com/samuelncui/yatm/internal/settings"
 	"github.com/samuelncui/yatm/internal/tools"
 	"github.com/samuelncui/yatm/internal/transfer"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/proto"
 	"gorm.io/gorm"
 )
 
 var (
-	ErrJobBusy       = errors.New("job is running")
+	ErrJobBusy       = usertext.With(errors.New("job is running"), "This Job is in progress. Cancel the Job, or wait until it ends.")
 	ErrJobNotRunning = errors.New("job is not running")
 )
 
@@ -33,7 +34,7 @@ var (
 const attemptCancelledByOperator = "Cancelled by the operator"
 
 // attemptInterrupted is the reason of an attempt that ended with the process that ran it.
-const attemptInterrupted = "Interrupted: the service ended before the Job did"
+const attemptInterrupted = "The service stopped before this Job ended. Create the Job again."
 
 // errCancelledByOperator is the cancellation cause Cancel attaches, so an attempt that returns the
 // context error is still reported as the operator's action rather than as an unnamed cancellation.
@@ -280,7 +281,7 @@ func (e *Executor) CreateJob(
 
 func (e *Executor) createJob(ctx context.Context, kind entity.JobKind, priority int64, initialize func(*gorm.DB) error) (_ *Job, rerr error) {
 	if priority < 0 {
-		return nil, fmt.Errorf("%w: Job priority must not be negative, value=%d", ErrInvalidRequest, priority)
+		return nil, usertext.With(fmt.Errorf("%w: Job priority must not be negative, value=%d", ErrInvalidRequest, priority), "The priority must not be negative. Use 0 or a larger number.")
 	}
 	// Validate the type before creating any durable data.
 	if _, err := getRunnerFactory(kind); err != nil {
@@ -467,10 +468,10 @@ func (e *Executor) StartJob(
 		return err
 	}
 	if job.Status != entity.JobStatus_JOB_STATUS_READY {
-		return fmt.Errorf("job cannot start from status %s", job.Status)
+		return usertext.With(fmt.Errorf("job cannot start from status %s", job.Status), "This Job cannot start now. Refresh the Job list and check its status.")
 	}
 	if job.Kind != kind {
-		return fmt.Errorf("unexpected job kind, id=%d got=%s want=%s", jobID, job.Kind, kind)
+		return usertext.With(fmt.Errorf("unexpected job kind, id=%d got=%s want=%s", jobID, job.Kind, kind), "The command does not apply to this kind of Job. Check the Job ID.")
 	}
 	runner, err := e.GetJobRunner(ctx, jobID)
 	if err != nil {
@@ -490,7 +491,7 @@ func (e *Executor) Cancel(jobID int64) error {
 	e.attemptsLock.Unlock()
 
 	if attempt == nil {
-		return fmt.Errorf("cancel job failed, id=%d, %w", jobID, ErrJobNotRunning)
+		return usertext.With(fmt.Errorf("cancel job failed, id=%d, %w", jobID, ErrJobNotRunning), "This Job has no operation in progress. Refresh the Job list.")
 	}
 	// The cause is what the Job records as its reason, so the operator's action is named rather
 	// than left as the internal context error the runner returns.
@@ -514,7 +515,7 @@ func (e *Executor) UseJobRunner(
 		return err
 	}
 	if job.Kind != kind {
-		return fmt.Errorf("unexpected job kind, id=%d got=%s want=%s", jobID, job.Kind, kind)
+		return usertext.With(fmt.Errorf("unexpected job kind, id=%d got=%s want=%s", jobID, job.Kind, kind), "The command does not apply to this kind of Job. Check the Job ID.")
 	}
 	runner, err := e.GetJobRunner(ctx, jobID)
 	if err != nil {

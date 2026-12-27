@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"gorm.io/gorm"
 )
 
@@ -18,7 +19,7 @@ var ErrInvalidMediaName = errors.New("invalid Media name")
 func (l *Library) RenameMedia(ctx context.Context, id int64, name string) (*Media, error) {
 	name = strings.TrimSpace(name)
 	if err := entity.ValidatePathComponent(name); err != nil {
-		return nil, fmt.Errorf("%w, %w", ErrInvalidMediaName, err)
+		return nil, usertext.With(fmt.Errorf("%w, %w", ErrInvalidMediaName, err), "Give the Media a name of 1 to 255 bytes without \"/\".")
 	}
 
 	db := l.db.WithContext(ctx)

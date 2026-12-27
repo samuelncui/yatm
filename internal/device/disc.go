@@ -13,6 +13,7 @@ import (
 
 	"github.com/samuelncui/yatm/internal/device/disc"
 	"github.com/samuelncui/yatm/internal/tools"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 )
 
@@ -105,7 +106,7 @@ func (d *Disc) Burn(ctx context.Context, dir string, entries []disc.PathListEntr
 		fmt.Sprintf("MEDIA_NAME=%s", label), fmt.Sprintf("MEDIA_IDENTITY=%s", uuid),
 	)
 	if err := tools.RunCmd(d.logger, cmd); err != nil {
-		return fmt.Errorf("burn Disc failed, device=%q, %w", d.device, err)
+		return usertext.With(fmt.Errorf("burn Disc failed, device=%q, %w", d.device, err), "YATM cannot burn this Disc. Load another blank Disc. Read the log for the output of the script.")
 	}
 	return nil
 }
@@ -131,5 +132,5 @@ func writePathList(dir string, entries []disc.PathListEntry) (string, error) {
 
 // keepUnavailable retains the device through settlement, since its mount state is unknown.
 func (d *Disc) keepUnavailable() {
-	d.leases.Retain(discKey(d.device), "Disc cleanup failed; device retained for investigation")
+	d.leases.Retain(discKey(d.device), "YATM could not release this device after a failure. Check the device. Then restart the service.")
 }

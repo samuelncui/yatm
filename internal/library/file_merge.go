@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/samuelncui/yatm/internal/resource"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -185,7 +186,7 @@ func (l *Library) mergeSourceMetadata(ctx context.Context, tx *gorm.DB, sources 
 			note += "\n\n" + source.Note
 		}
 		if utf8.RuneCountInString(note) > MaxNoteRunes {
-			return fmt.Errorf("merged note exceeds %d characters", MaxNoteRunes)
+			return usertext.With(fmt.Errorf("merged note exceeds %d characters", MaxNoteRunes), "The merged note is longer than %d characters. Make one of the notes shorter. Then merge again.", MaxNoteRunes)
 		}
 		tags = append(tags, tagsByID[source.ID]...)
 	}

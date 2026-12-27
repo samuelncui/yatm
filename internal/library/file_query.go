@@ -9,6 +9,7 @@ import (
 	querystring "github.com/bytedance/go-querystring-parser"
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/resource"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -60,7 +61,7 @@ func compileFileQuery(db *gorm.DB, condition querystring.Condition) (clause.Expr
 	case *querystring.TimeRangeCondition:
 		return compileFileTimeRange(db, value)
 	case *querystring.RegexpCondition:
-		return nil, fmt.Errorf("regular expressions are not supported")
+		return nil, usertext.With(fmt.Errorf("regular expressions are not supported"), "Search does not support regular expressions. Use the wildcards * and ? instead.")
 	default:
 		return nil, fmt.Errorf("unsupported query condition %T", condition)
 	}
@@ -70,7 +71,7 @@ func compileFileMatch(db *gorm.DB, field, value string) (clause.Expression, erro
 	// Normalize the field and reject empty operands before typed dispatch.
 	field = strings.ToLower(strings.TrimSpace(field))
 	if value == "" {
-		return nil, fmt.Errorf("query value must not be empty")
+		return nil, usertext.With(fmt.Errorf("query value must not be empty"), "A search condition has no value. Type a value after the field name.")
 	}
 	// Each typed predicate uses bound values and the authoritative published metadata tables.
 	switch field {
@@ -91,7 +92,7 @@ func compileFileMatch(db *gorm.DB, field, value string) (clause.Expression, erro
 	case "location":
 		id, err := strconv.ParseInt(value, 10, 64)
 		if err != nil || id <= 0 {
-			return nil, fmt.Errorf("location requires a positive Location ID")
+			return nil, usertext.With(fmt.Errorf("location requires a positive Location ID"), "The location condition needs the number of a Location, such as location:1.")
 		}
 		if live, _ := db.Get("file_query_live"); live == true {
 			return clause.Eq{Column: "files.location_id", Value: id}, nil
@@ -106,7 +107,7 @@ func compileFileMatch(db *gorm.DB, field, value string) (clause.Expression, erro
 			case "duplicates":
 				return clause.Expr{SQL: "files.signature IS NOT NULL AND EXISTS (SELECT 1 FROM file_locations duplicate WHERE duplicate.signature = files.signature AND duplicate.file_id <> files.id)"}, nil
 			default:
-				return nil, fmt.Errorf("has supports original, archive, unknown or duplicates")
+				return nil, usertext.With(fmt.Errorf("has supports original, archive, unknown or duplicates"), "The has condition accepts only original, archive, unknown or duplicates. Use one of these.")
 			}
 		}
 		switch strings.ToLower(value) {
@@ -132,7 +133,7 @@ func compileFileMatch(db *gorm.DB, field, value string) (clause.Expression, erro
 				Where("file_locations.file_id = files.id AND signature IS NOT NULL").Where("EXISTS (?)", other)
 			return clause.Expr{SQL: "EXISTS (?)", Vars: []any{original}}, nil
 		default:
-			return nil, fmt.Errorf("has supports original, archive, unknown or duplicates")
+			return nil, usertext.With(fmt.Errorf("has supports original, archive, unknown or duplicates"), "The has condition accepts only original, archive, unknown or duplicates. Use one of these.")
 		}
 	case "size":
 		size, err := parseFileSize(value)
@@ -147,7 +148,7 @@ func compileFileMatch(db *gorm.DB, field, value string) (clause.Expression, erro
 		}
 		return clause.Eq{Column: queryFactColumn(db, "mtime_ns"), Value: modified}, nil
 	default:
-		return nil, fmt.Errorf("unknown query field %q", field)
+		return nil, usertext.With(fmt.Errorf("unknown query field %q", field), "Search has no field %q. Use name, tag, note, type, size, mtime, location or has.", field)
 	}
 }
 
@@ -170,9 +171,9 @@ func compileFileWildcard(db *gorm.DB, field, value string) (clause.Expression, e
 	case "tag":
 		return fileTagExpression(db, wildcardTagExpression(value)), nil
 	case "type", "size", "mtime":
-		return nil, fmt.Errorf("query field %q does not support wildcards", field)
+		return nil, usertext.With(fmt.Errorf("query field %q does not support wildcards", field), "The field %q does not accept wildcards. Type an exact value.", field)
 	default:
-		return nil, fmt.Errorf("unknown query field %q", field)
+		return nil, usertext.With(fmt.Errorf("unknown query field %q", field), "Search has no field %q. Use name, tag, note, type, size, mtime, location or has.", field)
 	}
 }
 
@@ -185,7 +186,7 @@ func compileFileNumberRange(db *gorm.DB, value *querystring.NumberRangeCondition
 		if field == "" {
 			return nil, fmt.Errorf("bare numeric ranges are not supported")
 		}
-		return nil, fmt.Errorf("query field %q does not support numeric ranges", field)
+		return nil, usertext.With(fmt.Errorf("query field %q does not support numeric ranges", field), "Only the size field accepts a range of numbers. Change the condition.")
 	}
 	return fileSizeRangeExpression(db, value)
 }
@@ -196,7 +197,7 @@ func compileFileTimeRange(db *gorm.DB, value *querystring.TimeRangeCondition) (c
 		if field == "" {
 			return nil, fmt.Errorf("bare time ranges are not supported")
 		}
-		return nil, fmt.Errorf("query field %q does not support time ranges", field)
+		return nil, usertext.With(fmt.Errorf("query field %q does not support time ranges", field), "Only the mtime field accepts a range of times. Change the condition.")
 	}
 
 	// Parse optional bounds and build each comparison explicitly.
@@ -294,17 +295,17 @@ func fileTypeExpression(value string) (clause.Expression, error) {
 	case "dir":
 		return clause.Eq{Column: "files.kind", Value: entity.FileKind_FILE_KIND_DIRECTORY}, nil
 	default:
-		return nil, fmt.Errorf("unexpected File type %q", value)
+		return nil, usertext.With(fmt.Errorf("unexpected File type %q", value), "The type condition accepts only file or dir.")
 	}
 }
 
 func parseFileSize(value string) (int64, error) {
 	size, err := strconv.ParseInt(value, 10, 64)
 	if err != nil {
-		return 0, fmt.Errorf("parse File size %q failed, %w", value, err)
+		return 0, usertext.With(fmt.Errorf("parse File size %q failed, %w", value, err), "Type the size as a whole number of bytes, such as size:>1048576.")
 	}
 	if size < 0 {
-		return 0, fmt.Errorf("File size must not be negative, size=%d", size)
+		return 0, usertext.With(fmt.Errorf("File size must not be negative, size=%d", size), "A size cannot be negative. Type 0 or a larger number.")
 	}
 	return size, nil
 }
@@ -313,11 +314,11 @@ func parseFileTime(value string) (int64, error) {
 	// Query time bounds share the persisted range and cannot wrap into a different instant.
 	modified, err := time.Parse(time.RFC3339, value)
 	if err != nil {
-		return 0, fmt.Errorf("parse File mtime %q failed, %w", value, err)
+		return 0, usertext.With(fmt.Errorf("parse File mtime %q failed, %w", value, err), "Type the time in quotation marks in this form: \"2026-01-01T00:00:00Z\".")
 	}
 	stamp, err := entity.Nanoseconds(modified)
 	if err != nil {
-		return 0, fmt.Errorf("parse File mtime %q failed, %w", value, err)
+		return 0, usertext.With(fmt.Errorf("parse File mtime %q failed, %w", value, err), "Type the time in quotation marks in this form: \"2026-01-01T00:00:00Z\".")
 	}
 	return stamp, nil
 }

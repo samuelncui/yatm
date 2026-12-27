@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"log"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"github.com/samuelncui/yatm/internal/config"
 	"github.com/samuelncui/yatm/internal/server"
 	"github.com/samuelncui/yatm/internal/tools"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 )
 
@@ -53,7 +55,7 @@ func main() {
 	tools.CancelOnShutdownSignal()
 	conf := config.GetConfig(*configOpt)
 	if conf.Paths.Source != "" || conf.Paths.Target != "" {
-		panic("legacy source/target configuration requires yatm-migrate config-apply")
+		panic(usertext.Describe(usertext.With(errors.New("legacy source/target configuration requires yatm-migrate config-apply"), "The file config.yaml has paths.source or paths.target from an old version. Convert it with yatm-migrate.")))
 	}
 
 	server.Run(conf, server.Options{})

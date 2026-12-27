@@ -18,6 +18,7 @@ import (
 	previewpkg "github.com/samuelncui/yatm/internal/preview"
 	"github.com/samuelncui/yatm/internal/previewprotocol"
 	"github.com/samuelncui/yatm/internal/transfer"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/proto"
@@ -189,7 +190,7 @@ func (r *runner) readMedia(ctx context.Context, config *Config, scope *Scope, se
 	}
 	if err != nil {
 		// Nothing was listed, so every recorded copy stays unread.
-		scope.Skipped, scope.Unlisted = []SkippedEntry{{Path: ".", Reason: err.Error()}}, true
+		scope.Skipped, scope.Unlisted = []SkippedEntry{{Path: ".", Reason: usertext.Describe(err)}}, true
 		return err, nil, nil
 	}
 	if err := r.startListing(ctx, config); err != nil {
@@ -346,7 +347,7 @@ func (r *runner) walkInventory(
 		// An entry the listing could not read is skipped, and the entry that stops the listing is
 		// skipped too, so the result knows where the listing ended.
 		if file.Err != nil && file.Info == nil {
-			skipped = append(skipped, SkippedEntry{Path: skippedPath(file), Reason: file.Err.Error()})
+			skipped = append(skipped, SkippedEntry{Path: skippedPath(file), Reason: usertext.Describe(file.Err)})
 			err := r.skipUnreadable(&failures, file)
 			stoppedAtSkipped = err != nil
 			return err
@@ -390,7 +391,7 @@ func (r *runner) walkInventory(
 	// A stop that left no skipped row of its own, at a file that has its row or inside the Backend's
 	// walker, is carried by the listing root, so every stop makes the result incomplete.
 	if err != nil && !stoppedAtSkipped {
-		skipped = append(skipped, SkippedEntry{Path: ".", Reason: err.Error()})
+		skipped = append(skipped, SkippedEntry{Path: ".", Reason: usertext.Describe(err)})
 	}
 	return skipped, err
 }
@@ -763,7 +764,7 @@ func (r *runner) generatePreviews(ctx context.Context, config *Config, scope *Sc
 				return r.clearPreviewFailure(ctx, row)
 			}
 			failed.Add(1)
-			return r.recordPreviewFailure(ctx, row, generation.err.Error())
+			return r.recordPreviewFailure(ctx, row, usertext.Describe(generation.err))
 		}
 		{
 			// A missing bundle is generated. Reuse never reaches here, so no decoder time is spent
@@ -808,7 +809,7 @@ func (r *runner) generatePreviews(ctx context.Context, config *Config, scope *Sc
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
-				return r.recordPreviewFailure(ctx, row, err.Error())
+				return r.recordPreviewFailure(ctx, row, usertext.Describe(err))
 			}
 			generated.Add(1)
 		}

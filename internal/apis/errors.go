@@ -10,6 +10,7 @@ import (
 	"github.com/samuelncui/yatm/internal/files"
 	"github.com/samuelncui/yatm/internal/library"
 	settingspkg "github.com/samuelncui/yatm/internal/settings"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -57,8 +58,11 @@ func StatusError(err error) error {
 	}
 	for _, mapping := range statusCodes {
 		if errors.Is(err, mapping.err) {
-			return status.Error(mapping.code, err.Error())
+			return status.Error(mapping.code, usertext.Describe(err))
 		}
+	}
+	if text := usertext.Describe(err); text != err.Error() {
+		return status.Error(status.FromContextError(err).Code(), text)
 	}
 	return err
 }

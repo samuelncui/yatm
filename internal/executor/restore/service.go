@@ -7,6 +7,7 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/grpc"
 	"gorm.io/gorm"
 )
@@ -54,7 +55,7 @@ func Create(ctx context.Context, exe *executor.Executor, priority int64, spec *e
 		return nil, fmt.Errorf("restore job spec is missing")
 	}
 	if len(spec.FileVersionIds)+len(spec.Selections) == 0 || len(spec.FileVersionIds)+len(spec.Selections) > 1000 {
-		return nil, fmt.Errorf("Restore requires between 1 and 1000 selection roots or versions")
+		return nil, usertext.With(fmt.Errorf("Restore requires between 1 and 1000 selection roots or versions"), "Select from 1 to 1000 files, directories, or versions for one Restore.")
 	}
 	for _, id := range spec.FileVersionIds {
 		if id <= 0 {

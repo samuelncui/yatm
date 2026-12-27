@@ -13,6 +13,7 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/device"
 	"github.com/samuelncui/yatm/internal/device/tape"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 // ltfsBackend is the Backend of an LTFS Tape. It composes the leased device.Tape, which runs the
@@ -378,7 +379,7 @@ func (b *ltfsBackend) OpenWrite(ctx context.Context, a *Attempt, target *entity.
 
 	// The record is read again under the lease: an APPEND still needs an LTFS record.
 	if stored.Profile.GetTape().FormatName() != entity.TapeFormatLTFSV1 {
-		return nil, fmt.Errorf("APPEND format differs from the immutable Tape profile")
+		return nil, usertext.With(fmt.Errorf("APPEND format differs from the immutable Tape profile"), "APPEND uses the format that is on this Tape. Select that format.")
 	}
 	if _, err := identifyTapeWrite(ctx, a, b.tapes, target); err != nil {
 		return nil, err

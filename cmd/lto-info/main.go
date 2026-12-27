@@ -10,6 +10,7 @@ import (
 
 	flags "github.com/jessevdk/go-flags"
 	"github.com/samuelncui/yatm/internal/buildinfo"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 type OptionsStruct struct {
@@ -76,7 +77,7 @@ waitfor:
 		select {
 		case openerr = <-syncerr:
 			if openerr != nil {
-				fmt.Fprintln(progress, "Failed")
+				fmt.Fprintf(progress, "Failed, %v\n", openerr)
 				os.Exit(1)
 			} else {
 				// openerr
@@ -115,7 +116,7 @@ waitfor:
 	if options.JSON {
 		report, err := jsonReport(drive)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
+			fmt.Fprintln(os.Stderr, usertext.Describe(err))
 			os.Exit(1)
 		}
 		fmt.Println(string(report))

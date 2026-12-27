@@ -13,6 +13,7 @@ import (
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/executor/observation"
 	"github.com/samuelncui/yatm/internal/library"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"gorm.io/gorm/clause"
 )
 
@@ -297,7 +298,7 @@ func (s *locationStage) explicitScope(name string) *Scope {
 func walkSelection(ctx context.Context, exe *executor.Executor, source *library.Location, selected string, yield func(string, os.FileInfo) error) error {
 	// openLocation admitted the Location once; the path guard rejects symlink ancestors and paths outside its root.
 	if library.IsLocationTrashPath(selected) {
-		return fmt.Errorf("Trash content cannot be selected for Scan")
+		return usertext.With(fmt.Errorf("Trash content cannot be selected for Scan"), "You cannot scan items in the Trash. Move them out first.")
 	}
 	if selected == "" {
 		return walk(ctx, exe, source, "", 0, yield)
@@ -307,13 +308,13 @@ func walkSelection(ctx context.Context, exe *executor.Executor, source *library.
 		return err
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("analysis path contains a symbolic link: %q", selected)
+		return usertext.With(fmt.Errorf("analysis path contains a symbolic link: %q", selected), "YATM does not scan symbolic links. Select the real file or directory.")
 	}
 	if info.IsDir() {
 		return walk(ctx, exe, source, selected, 0, yield)
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("analysis selection %q is not an ordinary file or directory", selected)
+		return usertext.With(fmt.Errorf("analysis selection %q is not an ordinary file or directory", selected), "You can scan only ordinary files and directories. Select another item.")
 	}
 
 	// The Executor enforces administrator boundaries; Location Ignore excludes the named file.

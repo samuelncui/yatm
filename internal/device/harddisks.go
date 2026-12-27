@@ -9,6 +9,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/device/disk"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 )
 
@@ -115,7 +116,7 @@ func (h *HardDisks) Inspect(ctx context.Context, device string) (*Inspection, er
 	key := hardDiskKey(device)
 	release, acquired := h.queue.TryAcquire(key)
 	if !acquired {
-		return nil, fmt.Errorf("inspect Volume disk is busy, device=%q", device)
+		return nil, usertext.With(fmt.Errorf("inspect Volume disk is busy, device=%q", device), "Another operation uses this disk. Wait until it ends. Then start again.")
 	}
 	defer release()
 
@@ -128,7 +129,7 @@ func (h *HardDisks) Inspect(ctx context.Context, device string) (*Inspection, er
 		return nil, err
 	}
 	if checked.State != disk.Usable {
-		return nil, fmt.Errorf("Volume disk is not usable, device=%q, %s", device, checked.Detail)
+		return nil, usertext.With(fmt.Errorf("Volume disk is not usable, device=%q, %s", device, checked.Detail), "Another program or a storage pool possibly uses this disk. Select a different disk, or release this one.")
 	}
 
 	identified, err := h.identify(ctx, device, nil)
@@ -176,7 +177,7 @@ func (h *HardDisks) Identify(ctx context.Context, leases *Leases, device string,
 		if checked.Detail == "" {
 			checked.Detail = "its state is unknown"
 		}
-		return nil, fmt.Errorf("Volume disk is not available, device=%q, %s", device, checked.Detail)
+		return nil, usertext.With(fmt.Errorf("Volume disk is not available, device=%q, %s", device, checked.Detail), "Another program or a storage pool possibly uses this disk. Select a different disk, or release this one.")
 	}
 	identified, err := h.identify(ctx, device, logger)
 	if err != nil {
@@ -191,7 +192,7 @@ func (h *HardDisks) Identify(ctx context.Context, leases *Leases, device string,
 // filesystem to mount.
 func (h *HardDisks) identify(ctx context.Context, device string, logger *logrus.Logger) (*Identification, error) {
 	if h.scripts.Info == "" {
-		return nil, fmt.Errorf("the Volume information script is not configured (scripts.volume.info); it identifies every Volume disk")
+		return nil, usertext.With(fmt.Errorf("the Volume information script is not configured (scripts.volume.info); it identifies every Volume disk"), "No Volume information script is configured. Set scripts.volume.info. Then restart the service.")
 	}
 	report, err := runIdentification(ctx, logger, h.work, h.scripts.Info, "Volume", device)
 	if err != nil {
@@ -216,7 +217,7 @@ func (h *HardDisks) identify(ctx context.Context, device string, logger *logrus.
 // protect.
 func checkDiskKey(device, leased string) error {
 	if now := hardDiskKey(device); now != leased {
-		return fmt.Errorf("the disk link no longer resolves to the leased disk, device=%q leased=%q now=%q", device, leased, now)
+		return usertext.With(fmt.Errorf("the disk link no longer resolves to the leased disk, device=%q leased=%q now=%q", device, leased, now), "The disk changed during the operation. Check the disk. Then start again.")
 	}
 	return nil
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/device"
 	"github.com/samuelncui/yatm/internal/device/tape"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -41,7 +42,7 @@ func AdmitTarWrite(target *entity.ArchiveMediaTarget, stored *Descriptor) (*enti
 	}
 	options := proto.Clone(registered.GetTar()).(*entity.TarFormat)
 	if given := resolved.GetProfile().GetTape().GetTar(); given != nil && !proto.Equal(options, entity.MergeTarFormat(options, given)) {
-		return nil, fmt.Errorf("APPEND options differ from the immutable Tape profile")
+		return nil, usertext.With(fmt.Errorf("APPEND options differ from the immutable Tape profile"), "APPEND uses the options that are on this Tape. Do not change them.")
 	}
 	resolved.Profile = entity.NewTapeProfile(options, "")
 	key, err := device.DecodeTapeKey(registered.EncryptionKey)
@@ -114,7 +115,7 @@ func checkTarReadProfile(profile *entity.MediaProfile) error {
 func (*tarBackend) Describe(identified *device.Identification, given *entity.MediaProfile) (*entity.MediaProfile, error) {
 	profile := given.GetTape()
 	if profile.GetEncryptionKey() == "" {
-		return nil, fmt.Errorf("a tar Tape is read with its key; give it")
+		return nil, usertext.With(fmt.Errorf("a tar Tape is read with its key; give it"), "YATM needs the key to read a tar Tape. Enter the key.")
 	}
 	return identified.Describe(entity.NewTapeProfile(entity.NewTarFormat(profile.GetTar().GetRecordMode(), profile.GetTar().GetRecordBytes()), profile.GetEncryptionKey())), nil
 }

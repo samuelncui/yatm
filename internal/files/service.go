@@ -11,6 +11,7 @@ import (
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/treeops"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -72,7 +73,7 @@ func (s *service) execute(input *entity.FileOperationSpec, dryRun bool, stream R
 		return err
 	}
 	if !logical && s.permanent {
-		return fmt.Errorf("the permanent option applies only to entries inside the Library Trash")
+		return usertext.With(fmt.Errorf("the permanent option applies only to entries inside the Library Trash"), "You can delete permanently only items in the Library Trash. Delete again without the permanent option.")
 	}
 	if !logical && s.mergeFiles {
 		return ErrMergeFilesLocation
@@ -262,7 +263,7 @@ func validateSpec(input *entity.FileOperationSpec) (*entity.FileOperationSpec, b
 	}
 	spec := proto.Clone(input).(*entity.FileOperationSpec)
 	if len(spec.Sources) > 1000 {
-		return nil, false, fmt.Errorf("select at most 1000 operation roots")
+		return nil, false, usertext.With(fmt.Errorf("select at most 1000 operation roots"), "You selected more than 1000 items. Select 1000 items or fewer.")
 	}
 	switch spec.Kind {
 	case entity.FileOperationKind_FILE_OPERATION_KIND_MOVE, entity.FileOperationKind_FILE_OPERATION_KIND_COPY:
@@ -345,7 +346,7 @@ func (s *service) validateLocation(ctx context.Context, request *entity.FileOper
 			return nil, fmt.Errorf("operations must stay within one Location")
 		}
 		if source.Path == "" {
-			return nil, fmt.Errorf("Location roots cannot be moved or removed")
+			return nil, usertext.With(fmt.Errorf("Location roots cannot be moved or removed"), "You cannot move or delete the root directory of a Location. Select items in it.")
 		}
 		_, _, sourceInfo, err := s.exe.ResolveLocationEntry(ctx, source)
 		if err != nil {

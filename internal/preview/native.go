@@ -19,6 +19,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/previewprotocol"
+	"github.com/samuelncui/yatm/internal/usertext"
 	_ "golang.org/x/image/webp"
 )
 
@@ -55,7 +56,7 @@ func runNative(ctx context.Context, command string, request *previewprotocol.Req
 	// Contain a single optional process; malformed output and cancellation kill it before waiting.
 	name, err := helperCommand(command)
 	if err != nil {
-		return nil, fmt.Errorf("Preview helper unavailable: %w", err)
+		return nil, usertext.With(fmt.Errorf("Preview helper unavailable: %w", err), "YATM cannot find the Preview helper program. Install it. Then start again.")
 	}
 	processCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -306,7 +307,7 @@ func (m *Manager) CheckGeneration(ctx context.Context) error {
 		return err
 	}
 	if !capabilities.Available {
-		return fmt.Errorf("Preview generation unavailable: %s", capabilities.Reason)
+		return usertext.With(fmt.Errorf("Preview generation unavailable: %s", capabilities.Reason), "Preview generation is not available on this server. Check the Preview helper installation.")
 	}
 	return nil
 }

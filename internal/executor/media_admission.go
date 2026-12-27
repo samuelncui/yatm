@@ -9,6 +9,7 @@ import (
 	devicepkg "github.com/samuelncui/yatm/internal/device"
 	discmedia "github.com/samuelncui/yatm/internal/device/disc"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/proto"
 )
@@ -142,7 +143,7 @@ func checkWriteTarget(target *entity.ArchiveMediaTarget) error {
 		}
 		if target.Name != "" {
 			if err := entity.ValidatePathComponent(target.Name); err != nil {
-				return invalid("invalid Volume name, %v", err)
+				return usertext.With(invalid("invalid Volume name, %v", err), "The Volume name is not valid. Use a name of at most 255 bytes without a slash.")
 			}
 		}
 		if target.Mode == entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT && target.Identity != "" {
@@ -164,7 +165,7 @@ func checkWriteTarget(target *entity.ArchiveMediaTarget) error {
 
 		// A Disc's name is its volume label.
 		if err := discmedia.ValidateLabel(target.Name); err != nil {
-			return invalid("burn Disc name is invalid, %v", err)
+			return usertext.With(invalid("burn Disc name is invalid, %v", err), "The Disc name is not valid. Use at most %d bytes and no control characters.", discmedia.LabelLimit)
 		}
 	default:
 		return invalid("archive Media kind is unsupported, kind=%s", target.Kind)
@@ -204,7 +205,7 @@ func (e *Executor) IdentifyDevice(ctx context.Context, jobID int64, kind entity.
 		return nil, err
 	}
 	if identified.Identity == "" {
-		return nil, fmt.Errorf("the loaded medium reports no identity, device=%q", device)
+		return nil, usertext.With(fmt.Errorf("the loaded medium reports no identity, device=%q", device), "YATM cannot read an identity from the loaded medium. Load the correct medium, and try again.")
 	}
 	return identified, nil
 }

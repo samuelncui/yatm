@@ -8,6 +8,7 @@ import (
 
 	flags "github.com/jessevdk/go-flags"
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 type jobListCommand struct {
@@ -238,7 +239,7 @@ func (c *jobWaitCommand) Execute(_ []string) error {
 			if err := writeProto(c.runtime.stdout, reply); err != nil {
 				return err
 			}
-			return runtimeError("action_required", fmt.Errorf("Job %s: %s", reply.Job.Status, jobAttemptReason(reply.Job)))
+			return runtimeError("action_required", fmt.Errorf("Job %s: %w", reply.Job.Status, usertext.Received(jobAttemptReason(reply.Job))))
 		case entity.JobStatus_JOB_STATUS_READY:
 			// Idle READY (Archive or Restore) awaits an explicit Media choice; an admitted attempt keeps polling.
 			if !jobRunning(reply.Job) {
@@ -246,7 +247,7 @@ func (c *jobWaitCommand) Execute(_ []string) error {
 					return err
 				}
 				if reply.Job.Error != "" {
-					return runtimeError("action_required", fmt.Errorf("Job %s: %s", reply.Job.Status, reply.Job.Error))
+					return runtimeError("action_required", fmt.Errorf("Job %s: %w", reply.Job.Status, usertext.Received(reply.Job.Error)))
 				}
 				return runtimeError("action_required", fmt.Errorf("Job requires intervention: %s", reply.Job.Status))
 			}

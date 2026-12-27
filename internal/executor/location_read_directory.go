@@ -10,6 +10,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/library"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 // ErrMeasureExcluded reports a measured root that Location Ignore excludes.
@@ -79,7 +80,7 @@ func (m *LocationMeasurement) ReadDirectory(ctx context.Context, relative string
 		return err
 	}
 	if !same {
-		return fmt.Errorf("measurement cannot cross a mount boundary: %q", relative)
+		return usertext.With(fmt.Errorf("measurement cannot cross a mount boundary: %q", relative), "YATM does not measure %q because it is on another file system.", relative)
 	}
 
 	// Registration boundaries remain provider-owned even when directories are explicitly selected.

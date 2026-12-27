@@ -64,7 +64,7 @@ func TestCalibrationTestDataOverwritesFromBeginningOfTape(t *testing.T) {
 	// reports no wrap map, so the Job cannot calibrate, and the failure unloads the cartridge.
 	var reported []uint64
 	_, err := handle.OpenCalibrationTestDrive(ctx, profile, 3*4096, func(bytes uint64, _ int) { reported = append(reported, bytes) })
-	require.ErrorContains(t, err, "wrap endpoint map, which is unavailable")
+	require.ErrorContains(t, err, "wrap endpoint map is unavailable")
 	require.Equal(t, []uint64{3 * 4096}, reported)
 	require.Len(t, fixture.Records, 3)
 	for _, record := range fixture.Records {

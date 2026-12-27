@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -159,5 +160,5 @@ func attemptFailureReason(ctx context.Context, failure error) string {
 	if errors.Is(failure, context.Canceled) && errors.Is(context.Cause(ctx), errCancelledByOperator) {
 		return attemptCancelledByOperator
 	}
-	return failure.Error()
+	return usertext.Describe(failure)
 }

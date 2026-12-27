@@ -189,7 +189,7 @@ func TestUnusableTapeCleanupRetainsAliases(t *testing.T) {
 	// Lifetime-retained exclusion stays visible under aliases, and inspection sends no commands.
 	for _, summary := range exe.List(context.Background()) {
 		require.True(t, summary.Busy)
-		require.Contains(t, summary.Detail, "cleanup failed")
+		require.Contains(t, summary.Detail, "could not release this device")
 	}
 	reply, err := exe.InspectDevice(context.Background(), "/dev/sg0")
 	require.NoError(t, err)
@@ -278,7 +278,7 @@ func TestDeviceInspectionKeepsObservationsAndRetainsUnknownCommandOutcome(t *tes
 				require.Equal(t, entity.DeviceReason_DEVICE_REASON_BUSY, again.Reason)
 				require.Equal(t, 1, provider.inspections)
 				for _, summary := range exe.List(context.Background()) {
-					require.Contains(t, summary.Detail, "command outcome is unknown")
+					require.Contains(t, summary.Detail, "did not confirm its last command")
 				}
 			} else {
 				require.Len(t, exe.ListAvailableDevices(), 3)

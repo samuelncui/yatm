@@ -13,6 +13,7 @@
 - Prototype a design in the real frontend with a mocked backend, not in separate mockups. When the developer compares alternatives, give each the same scenarios, data, fidelity and criteria, show only the screens that change beside a current-product baseline, and keep the recommendation apart from the comparison.
 - Follow the supported operating model in the [architecture overview](docs/architecture/overview.md#supported-operating-model). Defensive behavior for an unsupported situation is not a user-visible capability: remove its code, tests and lower-level documentation when the supporting requirement is absent.
 - Write source, comments, documentation, changelogs, commit messages, and release notes in English.
+- Write every error text that a user can see under the [error message rules](docs/architecture/contracts.md#error-messages).
 - Keep this public repository self-contained; do not reference or depend on private source repositories.
 - Configured Tape scripts are user-owned adapters: an incompatible change to them needs explicit developer authorization, even before the stable release. The [Tape script contract](docs/architecture/tape.md#tape-script-compatibility) owns what must be preserved.
 
@@ -97,6 +98,7 @@ Before changing a file, read [CONTEXT](CONTEXT.md), every `README.md` in a direc
 | `cmd/export-library/` | [Persistence](docs/architecture/persistence.md), [Command-line reference](docs/operations/cli.md) |
 | `internal/ignore/` | [Library](docs/architecture/library.md), [Library and Volumes](docs/operations/library.md) |
 | `internal/preview/`, `internal/previewprotocol/`, `previewworker/` | [Preview storage](docs/architecture/preview.md), [Scan](docs/architecture/scan.md) |
+| `internal/usertext/` | [Interface contracts](docs/architecture/contracts.md#error-messages) |
 | `internal/tools/`, `internal/buildinfo/` | [Architecture overview](docs/architecture/overview.md) |
 | `cmd/yatm-cli/` | [Interface contracts](docs/architecture/contracts.md), [Command-line reference](docs/operations/cli.md), [CLI coverage and Skill](docs/development/testing.md#cli-coverage-and-skill) |
 | `frontend/` | [User interface](docs/architecture/ui.md), [Visual design](docs/architecture/visual-design.md), [APIs and services](docs/architecture/api.md), [Interface contracts](docs/architecture/contracts.md) |

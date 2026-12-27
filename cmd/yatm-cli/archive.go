@@ -7,6 +7,7 @@ import (
 
 	flags "github.com/jessevdk/go-flags"
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -371,7 +372,7 @@ func (c *archiveWriteVolumeAppendCommand) Execute(_ []string) error {
 func (c *archiveWriteVolumeFormatCommand) Execute(_ []string) error {
 	// Confirm the destructive FORMAT before any request.
 	if device := strings.TrimSpace(c.Device); strings.TrimSpace(c.ConfirmFormat) != device {
-		return safetyError(fmt.Errorf("confirm-format must exactly match the Hard disk device, device=%q", device))
+		return safetyError(usertext.With(fmt.Errorf("confirm-format must exactly match the Hard disk device, device=%q", device), "The value of --confirm-format is not the device. Give the same device to --device and --confirm-format."))
 	}
 	series, err := c.seriesID()
 	if err != nil {
@@ -501,7 +502,7 @@ func (c *archiveWriteTapeAppendCommand) Execute(_ []string) error {
 		return err
 	}
 	if registered == nil {
-		return runtimeError("not_found", fmt.Errorf("Tape is not registered in the Library, barcode=%q", barcode))
+		return runtimeError("not_found", usertext.With(fmt.Errorf("Tape is not registered in the Library, barcode=%q", barcode), "The Library has no Tape with this barcode. Check the barcode, or format the Tape first."))
 	}
 	format := registered.GetProfile().GetTape().FormatName()
 	if c.Format != nil && *c.Format != format {
@@ -525,14 +526,14 @@ func (c *archiveWriteTapeAppendCommand) Execute(_ []string) error {
 			return err
 		}
 		if inspected.Media == nil || inspected.Media.Id != registered.Id {
-			return safetyError(fmt.Errorf("inspected Tape does not match its registered Media"))
+			return safetyError(usertext.With(fmt.Errorf("inspected Tape does not match its registered Media"), "The loaded cartridge does not match its Library record. Load the correct cartridge."))
 		}
 	case entity.TapeFormatTarPAXV1:
 		if err := checkTarWrite(ctx, c.runtime, target); err != nil {
 			return err
 		}
 	default:
-		return safetyError(fmt.Errorf("Tape does not support append, format=%q", format))
+		return safetyError(usertext.With(fmt.Errorf("Tape does not support append, format=%q", format), "You cannot add files to this Tape. Select another Tape."))
 	}
 	return writeArchiveTape(ctx, c.runtime, c.Args.ID, target)
 }
@@ -549,7 +550,7 @@ func (c *archiveWriteTapeFormatCommand) Execute(_ []string) error {
 
 	// Confirm destructive initialization before format resolution or physical inspection.
 	if c.ConfirmFormat != barcode {
-		return safetyError(fmt.Errorf("confirm-format must exactly match the Tape barcode, barcode=%q", barcode))
+		return safetyError(usertext.With(fmt.Errorf("confirm-format must exactly match the Tape barcode, barcode=%q", barcode), "The value of --confirm-format is not the Tape barcode. Give %q to --confirm-format.", barcode))
 	}
 	series, err := c.seriesID()
 	if err != nil {
@@ -590,10 +591,10 @@ func (c *archiveWriteTapeFormatCommand) Execute(_ []string) error {
 			return err
 		}
 		if inspected.Identity != "" && inspected.Identity != barcode {
-			return safetyError(fmt.Errorf("Tape barcode does not match the inspected identity, requested=%q inspected=%q", barcode, inspected.Identity))
+			return safetyError(usertext.With(fmt.Errorf("Tape barcode does not match the inspected identity, requested=%q inspected=%q", barcode, inspected.Identity), "The loaded cartridge has another barcode. Load the correct cartridge, or change --barcode."))
 		}
 		if inspected.Media != nil {
-			return safetyError(fmt.Errorf("Tape already exists in the Library; delete its Media metadata explicitly before formatting, barcode=%q", barcode))
+			return safetyError(usertext.With(fmt.Errorf("Tape already exists in the Library; delete its Media metadata explicitly before formatting, barcode=%q", barcode), "This Tape is already in the Library. Delete its Media metadata before you format it."))
 		}
 	case entity.TapeFormatTarPAXV1:
 		if err := checkTarWrite(ctx, c.runtime, target); err != nil {

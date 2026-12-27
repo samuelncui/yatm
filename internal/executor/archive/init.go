@@ -7,6 +7,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"gorm.io/gorm"
 )
 
@@ -21,7 +22,7 @@ func (a *jobArchiveRunner) applySpec(ctx context.Context, spec *entity.ArchiveJo
 		return err
 	}
 	if count == 0 {
-		return fmt.Errorf("archive selections are empty")
+		return usertext.With(fmt.Errorf("archive selections are empty"), "The selection contains no files. Create the Archive again with at least one file.")
 	}
 	return nil
 }

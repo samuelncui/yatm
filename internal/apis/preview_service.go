@@ -13,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -65,7 +66,7 @@ func previewSignature(req *entity.GetPreviewRequest) ([]byte, error) {
 		return nil, status.Error(codes.InvalidArgument, "Preview content signature is required")
 	}
 	if err := entity.ValidateFileSignature(req.Signature); err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
+		return nil, status.Error(codes.InvalidArgument, usertext.Describe(err))
 	}
 	return req.Signature, nil
 }

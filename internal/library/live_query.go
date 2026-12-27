@@ -8,6 +8,7 @@ import (
 
 	querystring "github.com/bytedance/go-querystring-parser"
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -72,7 +73,7 @@ func parseFilesQuery(query string) (querystring.Condition, error) {
 		return nil, nil
 	}
 	if !validText(query) || utf8.RuneCountInString(query) > MaxFileSearchRunes {
-		return nil, fmt.Errorf("query must be valid UTF-8 text and at most %d characters", MaxFileSearchRunes)
+		return nil, usertext.With(fmt.Errorf("query must be valid UTF-8 text and at most %d characters", MaxFileSearchRunes), "The search text is not valid. Use at most %d characters.", MaxFileSearchRunes)
 	}
 	return querystring.Parse(query)
 }

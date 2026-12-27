@@ -12,6 +12,7 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/parity"
 	"github.com/samuelncui/yatm/internal/resource"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"gorm.io/gorm"
 )
 
@@ -54,7 +55,7 @@ func (s *MediaSeries) ToEntity() *entity.MediaSeries {
 func validateSeries(value *MediaSeries) error {
 	value.Name = strings.TrimSpace(value.Name)
 	if value.Name == "" || len(value.Name) > 256 || !utf8.ValidString(value.Name) || strings.ContainsRune(value.Name, 0) {
-		return fmt.Errorf("%w, name %q must be nonempty valid UTF-8 of at most 256 bytes", ErrInvalidSeries, value.Name)
+		return usertext.With(fmt.Errorf("%w, name %q must be nonempty valid UTF-8 of at most 256 bytes", ErrInvalidSeries, value.Name), "Give the Media series a name of 1 to 256 bytes.")
 	}
 	if err := value.Params().Validate(); err != nil {
 		return fmt.Errorf("%w, %w", ErrInvalidSeries, err)
@@ -151,7 +152,7 @@ func (l *Library) DeleteSeries(ctx context.Context, id int64, removeScratch func
 		return fmt.Errorf("count Media series members failed, series_id=%d, %w", id, err)
 	}
 	if members > 0 {
-		return fmt.Errorf("%w, series_id=%d members=%d", ErrSeriesHasMembers, id, members)
+		return usertext.With(fmt.Errorf("%w, series_id=%d members=%d", ErrSeriesHasMembers, id, members), "This Media series still has Media. You can delete only a series without Media.")
 	}
 
 	// Remove the scratch files before the record that names them.

@@ -13,6 +13,7 @@ import (
 	"github.com/samuelncui/yatm/internal/executor"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/samuelncui/yatm/internal/transfer"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 // readBackItem is one staged file as a hash-only transfer item. Its result is compared with what the
@@ -105,7 +106,7 @@ func (a *jobArchiveRunner) readBackStaged(
 	checked := time.Now()
 	if r.unconfirmed > 0 {
 		return checked, errors.Join(
-			r.stop, fmt.Errorf("read-back did not confirm %d written files; they stay pending", r.unconfirmed),
+			r.stop, usertext.With(fmt.Errorf("read-back did not confirm %d written files; they stay pending", r.unconfirmed), "YATM could not confirm %d files after the write. These files stay pending. Archive them to another Media.", r.unconfirmed),
 		)
 	}
 	return checked, r.stop

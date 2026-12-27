@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 func (d *Device) inspectEncryption(ctx context.Context, status []byte) error {
@@ -34,7 +35,7 @@ func (d *Device) inspectEncryption(ctx context.Context, status []byte) error {
 	// Malformed optional algorithms retain the known status and their own diagnostic reason.
 	algorithms, err := decodeEncryptionCapabilities(data)
 	if err != nil {
-		f.Availability, f.Reason, f.Detail = entity.DeviceFeatureAvailability_DEVICE_FEATURE_AVAILABILITY_UNKNOWN, Reason(err), err.Error()
+		f.Availability, f.Reason, f.Detail = entity.DeviceFeatureAvailability_DEVICE_FEATURE_AVAILABILITY_UNKNOWN, Reason(err), usertext.Describe(err)
 		return err
 	}
 

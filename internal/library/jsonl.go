@@ -15,6 +15,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/resource"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"gorm.io/gorm"
 )
 
@@ -222,6 +223,7 @@ var ErrImportDryRun = errors.New("library import dry run")
 func (l *Library) Import(ctx context.Context, input io.Reader, dryRun bool) error {
 	format, reader, err := detectLibraryImport(input)
 	if err != nil {
+		err = usertext.With(err, "YATM cannot read this file as a Library backup. The Library did not change. Select a file that Export created.")
 		return err
 	}
 	if format == libraryImportLegacyJSON {
@@ -620,7 +622,7 @@ func validateJSONLHeader(header *jsonlInputRecord) (map[string]struct{}, error) 
 		return nil, fmt.Errorf("invalid Library header")
 	}
 	if header.Version != jsonlFormatVersion {
-		return nil, fmt.Errorf("unsupported Library backup version %d", header.Version)
+		return nil, usertext.With(fmt.Errorf("unsupported Library backup version %d", header.Version), "This YATM version cannot read this Library backup. Use the YATM version that created it.")
 	}
 
 	// Each allowed entity appears at most once in the snapshot declaration.

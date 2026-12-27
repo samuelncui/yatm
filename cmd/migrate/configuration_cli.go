@@ -9,6 +9,7 @@ import (
 
 	"github.com/samuelncui/yatm/internal/config"
 	"github.com/samuelncui/yatm/internal/resource"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 func runConfigurationPhase(ctx context.Context, phase string, conf *config.Config, filename, planFile string, stopped bool) error {
@@ -28,7 +29,7 @@ func runConfigurationPhase(ctx context.Context, phase string, conf *config.Confi
 		return err
 	}
 	if configPath == planPath {
-		return fmt.Errorf("plan file must not replace config.yaml")
+		return usertext.With(fmt.Errorf("plan file must not replace config.yaml"), "The plan file and config.yaml are the same file. Give another path to -plan-file.")
 	}
 	db, err := openMigrationDB(conf, phase != "config-apply")
 	if err != nil {

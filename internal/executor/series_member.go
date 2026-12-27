@@ -11,6 +11,7 @@ import (
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/samuelncui/yatm/internal/parity"
 	"github.com/samuelncui/yatm/internal/transfer"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 // fileListPage bounds the Positions one step of a parity shard's file list holds in memory.
@@ -32,8 +33,8 @@ func (h *SeriesHold) CheckFile(ctx context.Context, choice *entity.CompressionOp
 		return err
 	}
 	if limit := h.DataAreaBytes(); need > uint64(limit) {
-		return fmt.Errorf("%w, path=%q size=%d series=%q data_area=%d bytes; archive it to a Media outside the series",
-			errMemberFile, name, size, h.Series.Name, limit)
+		return usertext.With(fmt.Errorf("%w, path=%q size=%d series=%q data_area=%d bytes; archive it to a Media outside the series",
+			errMemberFile, name, size, h.Series.Name, limit), "%q is too large for a member of this Media series. Archive it to a Media outside the series.", name)
 	}
 	return nil
 }

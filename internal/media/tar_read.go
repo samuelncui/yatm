@@ -13,6 +13,7 @@ import (
 	"github.com/samuelncui/yatm/internal/device/tape"
 	"github.com/samuelncui/yatm/internal/media/readplan"
 	"github.com/samuelncui/yatm/internal/transfer/framedtar"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -690,7 +691,7 @@ func (s *tarReadSession) WalkInventory(ctx context.Context, content func(read in
 }
 
 // errTarOpenTail reports a Tape file without the filemark that ends it.
-var errTarOpenTail = errors.New("tar recorded tail has no terminating filemark")
+var errTarOpenTail = usertext.With(errors.New("tar recorded tail has no terminating filemark"), "The last write to this Tape did not finish. Use another copy of the missing files.")
 
 // walkDataObjects lists the recorded data Tape files of a Media series member. What lies between them
 // was never recorded and has no parity, so it holds no copies.

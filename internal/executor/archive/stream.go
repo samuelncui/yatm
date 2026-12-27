@@ -13,6 +13,7 @@ import (
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/samuelncui/yatm/internal/resource"
 	"github.com/samuelncui/yatm/internal/transfer"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"gorm.io/gorm"
 )
 
@@ -409,7 +410,7 @@ func (r *reporter) onResults(results []transfer.Result) error {
 			stop = err
 		}
 		if stop == nil && mediapkg.IsReadUnavailable(readErr) {
-			stop = fmt.Errorf("archive stopped, a device is unavailable, %w", readErr)
+			stop = usertext.With(fmt.Errorf("archive stopped, a device is unavailable, %w", readErr), "YATM stopped the write because a disk or device is not available. Connect it, and start the write again.")
 		}
 		if writeErr != nil && stop == nil && stopsMediaWrite(writeErr) {
 			stop = fmt.Errorf("archive Media write failed, path=%q, %w", item.item.TargetPath, writeErr)
@@ -452,7 +453,7 @@ func (r *reporter) recordUnread(item *Item, err error) {
 	if errors.Is(err, transfer.ErrNotStarted) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return
 	}
-	r.recordError(fmt.Errorf("archive original was not read, path=%q, %w", item.TargetPath, err))
+	r.recordError(usertext.With(fmt.Errorf("archive original was not read, path=%q, %w", item.TargetPath, err), "YATM cannot read the original of %q. Make sure that the file exists and that its disk is mounted.", item.TargetPath))
 }
 
 // stopsMediaWrite reports a target failure that describes the Media rather than this file. A

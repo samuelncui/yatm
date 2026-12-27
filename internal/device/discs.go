@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 )
 
@@ -48,7 +49,7 @@ func (d *Discs) CheckConfigured(device string) error {
 	if slices.Contains(d.devices, device) {
 		return nil
 	}
-	return fmt.Errorf("Disc device is not configured, device=%q", device)
+	return usertext.With(fmt.Errorf("Disc device is not configured, device=%q", device), "This Disc device is not in the configuration file. Select a configured device.")
 }
 
 // List reports the configured Disc devices ordered by configured name, without hardware access.
@@ -80,7 +81,7 @@ func (d *Discs) Inspect(ctx context.Context, device string) (*Inspection, error)
 		return nil, err
 	}
 	if !acquired {
-		return nil, fmt.Errorf("inspect Disc device is busy, device=%q", device)
+		return nil, usertext.With(fmt.Errorf("inspect Disc device is busy, device=%q", device), "Another operation uses this device. Wait until it ends. Then start again.")
 	}
 	defer release()
 
@@ -117,7 +118,7 @@ func (d *Discs) Identify(ctx context.Context, _ *Leases, device string, logger *
 
 func (d *Discs) identify(ctx context.Context, device string, logger *logrus.Logger) (*Identification, error) {
 	if d.scripts.Info == "" {
-		return nil, fmt.Errorf("the Disc information script is not configured (scripts.disc.info); it identifies every Disc")
+		return nil, usertext.With(fmt.Errorf("the Disc information script is not configured (scripts.disc.info); it identifies every Disc"), "No Disc information script is configured. Set scripts.disc.info. Then restart the service.")
 	}
 	report, err := runIdentification(ctx, logger, d.work, d.scripts.Info, "Disc", device)
 	if err != nil {
@@ -131,7 +132,7 @@ func (d *Discs) identify(ctx context.Context, device string, logger *logrus.Logg
 	}
 	identity := strings.TrimSpace(*report.Identity)
 	if identity != "" && report.Format != "iso9660" && report.Format != "udf" {
-		return nil, fmt.Errorf("read Disc info failed: format must be iso9660 or udf for a Disc with an identity, got %q, device=%q", report.Format, device)
+		return nil, usertext.With(fmt.Errorf("read Disc info failed: format must be iso9660 or udf for a Disc with an identity, got %q, device=%q", report.Format, device), "YATM supports only ISO 9660 and UDF discs. Load another disc.")
 	}
 	return report.Identification(identity), nil
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/resource"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"gorm.io/gorm"
 )
 
@@ -192,7 +193,7 @@ func validateFileParent(tx *gorm.DB, parentID, movingID int64) error {
 	seen := make(map[int64]struct{})
 	for parentID != 0 {
 		if parentID == movingID {
-			return fmt.Errorf("cannot move a File beneath itself or its descendants")
+			return usertext.With(fmt.Errorf("cannot move a File beneath itself or its descendants"), "You cannot put a directory into itself. Select another destination.")
 		}
 		if _, exists := seen[parentID]; exists {
 			return fmt.Errorf("File destination ancestry contains a cycle")

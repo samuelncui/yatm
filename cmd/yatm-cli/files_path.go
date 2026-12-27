@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 func (c *filesListCommand) directory(ctx context.Context) (*entity.FileOperationRef, error) {
@@ -114,7 +115,7 @@ func resolveLocationName(ctx context.Context, rt *runtime, name string) (int64, 
 
 	// An unmatched name is an error even when another source has a directory of that name.
 	if id == 0 {
-		return 0, runtimeError("not_found", fmt.Errorf("Location %q was not found", name))
+		return 0, runtimeError("not_found", usertext.With(fmt.Errorf("Location %q was not found", name), "No Location has this name. Run location list to see the names."))
 	}
 	return id, nil
 }

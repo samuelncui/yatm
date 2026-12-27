@@ -19,6 +19,7 @@ import (
 	"github.com/samuelncui/yatm/internal/migrate/legacy"
 	"github.com/samuelncui/yatm/internal/preview"
 	settingspkg "github.com/samuelncui/yatm/internal/settings"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/protobuf/proto"
 	"gorm.io/gorm"
 )
@@ -55,7 +56,7 @@ type configurationSetting[T proto.Message] struct {
 func loadConfiguration(filename string) (*config.Config, error) {
 	data, err := os.ReadFile(filename)
 	if err != nil {
-		return nil, fmt.Errorf("open config file failed, %w", err)
+		return nil, usertext.With(fmt.Errorf("open config file failed, %w", err), "YATM cannot read the configuration file %q. Check the path of -config and its permissions.", filename)
 	}
 	conf, err := config.Parse(data)
 	if !errors.Is(err, config.ErrFlatScripts) {
@@ -248,7 +249,7 @@ func checkConfigurationPlan(ctx context.Context, db *gorm.DB, filename string, p
 		return err
 	}
 	if !bytes.Equal(actual, expected) {
-		return fmt.Errorf("configuration or Settings changed since review; run config-plan and review again")
+		return usertext.With(fmt.Errorf("configuration or Settings changed since review; run config-plan and review again"), "The configuration or Settings changed after your review. Run config-plan again.")
 	}
 	return nil
 }
@@ -266,7 +267,7 @@ func applyConfigurationPlan(ctx context.Context, db *gorm.DB, filename string, p
 		return err
 	}
 	if schema != legacy.SchemaCurrent {
-		return fmt.Errorf("complete catalog migration before applying configuration")
+		return usertext.With(fmt.Errorf("complete catalog migration before applying configuration"), "The database is not migrated yet. Complete the migration before config-apply.")
 	}
 	module := configurationSettings(db)
 	if err := db.AutoMigrate(&library.Location{}); err != nil {

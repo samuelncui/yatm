@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/samuelncui/yatm/internal/usertext"
 	"gorm.io/gorm"
 )
 
@@ -65,7 +66,7 @@ func (e *Engine) Run(ctx context.Context, emit func(Result) error) error {
 			if err == nil {
 				continue
 			}
-			root.Error = err.Error()
+			root.Error = usertext.Describe(err)
 		}
 
 		// Entries left after a failure or cancellation are reported as not processed.
@@ -145,7 +146,7 @@ func (e *Engine) applyCopies(ctx context.Context, items []step, settled func(ste
 		item := &items[index]
 		if applyErr != nil {
 			item.Outcome = Failed
-			item.Error = fmt.Sprintf("%s %q to %q failed: %v", item.Kind, item.Source.Path, item.Target.Path, applyErr)
+			item.Error = usertext.Describe(fmt.Errorf("%s %q to %q failed: %w", item.Kind, item.Source.Path, item.Target.Path, applyErr))
 			continue
 		}
 		item.Result, item.Outcome = receipts[index].Node, Succeeded
@@ -179,7 +180,7 @@ func (e *Engine) apply(ctx context.Context, item step, settled func(step) error)
 		if receipt.PublicationPending {
 			item.Outcome = PublicationPending
 		}
-		item.Error = fmt.Sprintf("%s %q to %q failed: %v", item.Kind, item.Source.Path, item.Target.Path, applyErr)
+		item.Error = usertext.Describe(fmt.Errorf("%s %q to %q failed: %w", item.Kind, item.Source.Path, item.Target.Path, applyErr))
 	}
 	if err := e.db.WithContext(ctx).Save(&item).Error; err != nil {
 		return err
@@ -211,7 +212,7 @@ func (e *Engine) purgeRoot(ctx context.Context, root Root, last *int64, emit fun
 		// Once admitted, a batch settles its commit and receipts before stopping.
 		result := Result{Outcome: Succeeded}
 		if err := e.store.Purge(context.WithoutCancel(ctx), pending); err != nil {
-			failed = fmt.Errorf("%s %q and %d more entries failed: %w", Delete, pending[0].Path, len(pending)-1, err).Error()
+			failed = usertext.Describe(fmt.Errorf("%s %q and %d more entries failed: %w", Delete, pending[0].Path, len(pending)-1, err))
 			result = Result{Outcome: Failed, Error: failed}
 		}
 		for _, node := range pending {
@@ -242,12 +243,12 @@ func (e *Engine) purgeRoot(ctx context.Context, root Root, last *int64, emit fun
 	}
 	// The root is visited last, so a walk that failed has not reported it yet.
 	for _, node := range pending {
-		if err := report(node, Result{Outcome: Unprocessed, Error: "not executed: " + walkErr.Error()}); err != nil {
+		if err := report(node, Result{Outcome: Unprocessed, Error: usertext.Describe(fmt.Errorf("not executed: %w", walkErr))}); err != nil {
 			return err
 		}
 	}
 	pending = pending[:0]
-	return report(root.Source, Result{Outcome: Failed, Error: walkErr.Error()})
+	return report(root.Source, Result{Outcome: Failed, Error: usertext.Describe(walkErr)})
 }
 
 func (e *Engine) each(ctx context.Context, rootID int64, use func(step) error) error {

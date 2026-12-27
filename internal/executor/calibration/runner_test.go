@@ -241,10 +241,10 @@ func TestCalibrationFailures(t *testing.T) {
 		cancel bool
 		reason string
 	}{
-		"irregular moves": {drive: &simulatedDrive{extra: map[int]float64{18: 8}}, reason: ErrIrregular.Error()},
+		"irregular moves": {drive: &simulatedDrive{extra: map[int]float64{18: 8}}, reason: textUneven + "\nDetails: " + ErrIrregular.Error()},
 		"too little data": {
 			drive:  &simulatedDrive{endpoints: []tape.WrapEndpoint{{Wrap: 0, Object: 35000}, {Wrap: 1, Object: 40000}}},
-			reason: "Calibration needs two full wraps of data, about 37 GB on this cartridge, and it holds less; load a cartridge holding that much",
+			reason: "Use a Tape that contains 37 GB of data or more, or write test data to a spare Tape.",
 		},
 		"position mismatch": {drive: &simulatedDrive{offset: map[int]uint64{3: 1}}, reason: "not the target"},
 		"unmoved tape":      {drive: &simulatedDrive{extra: map[int]float64{4: -100}}, reason: "did not move the tape"},
@@ -302,7 +302,7 @@ func TestCalibrationInterruptedByTheEndOfTheService(t *testing.T) {
 	require.NoError(t, next.ReconcileStorage(t.Context()))
 	reply := waitSettled(t, next, job.Id)
 	require.Equal(t, entity.JobStatus_JOB_STATUS_FAILED, reply.Job.Status)
-	require.Contains(t, reply.Job.Error, "Interrupted")
+	require.Contains(t, reply.Job.Error, "The service stopped before this Job ended.")
 	require.Nil(t, reply.Parameters)
 	require.NotEmpty(t, reply.Moves, "what it measured stays")
 	require.Empty(t, storedParameters(t, next))

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/samuelncui/yatm/internal/usertext"
 	"gorm.io/gorm"
 )
 
@@ -14,7 +15,7 @@ const (
 	CatalogTable    = "catalog_metadata"
 )
 
-var ErrUnsupportedCatalog = errors.New("unsupported Catalog format; use yatm-migrate for legacy data")
+var ErrUnsupportedCatalog = usertext.With(errors.New("unsupported Catalog format; use yatm-migrate for legacy data"), "This YATM version cannot use this database. Use the version that created it. For data from v0.1.x, use yatm-migrate.")
 
 type catalogMetadata struct {
 	ID       int    `gorm:"primaryKey;autoIncrement:false"`

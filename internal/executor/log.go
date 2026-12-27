@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/samuelncui/yatm/internal/resource"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 )
@@ -199,7 +200,7 @@ type JobLogPage struct {
 // ListLogLines reads one bounded region from the retained Job log. A missing log is an empty page.
 func (e *Executor) ListLogLines(ctx context.Context, jobID int64, query JobLogQuery) (*JobLogPage, error) {
 	if query.Level != "" && !validLogLevel(query.Level) {
-		return nil, fmt.Errorf("%w: invalid log level, level=%q", ErrInvalidRequest, query.Level)
+		return nil, usertext.With(fmt.Errorf("%w: invalid log level, level=%q", ErrInvalidRequest, query.Level), "This log level does not exist. Use trace, debug, info, warning, error, fatal, or panic.")
 	}
 
 	reader, err := e.NewLogReader(ctx, jobID)

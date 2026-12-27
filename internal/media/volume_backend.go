@@ -11,6 +11,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/device"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 // A Volume on a Hard disk is mounted by the Script group's scripts for one Job attempt.
@@ -127,7 +128,7 @@ func (v *volumeBackend) OpenWrite(
 		request.Format, request.Label = true, target.Name
 	} else {
 		if identified.Identity == "" {
-			return nil, fmt.Errorf("Volume disk has no filesystem to mount, device=%q", target.Device)
+			return nil, usertext.With(fmt.Errorf("Volume disk has no filesystem to mount, device=%q", target.Device), "This disk has no filesystem. Select FORMAT, or load the correct disk.")
 		}
 		if media, err = a.Media(ctx, identified.Identity); err != nil {
 			return nil, err
@@ -307,7 +308,7 @@ func formatVolumeDisk(ctx context.Context, a *Attempt, hard *device.HardDisk, de
 	}
 	for _, signature := range signatures {
 		if strings.HasSuffix(signature.Type, "_member") || signature.Type == "crypto_LUKS" {
-			return fmt.Errorf("the disk holds another system's data and is not formatted, device=%q on=%q type=%q", device, signature.Device, signature.Type)
+			return usertext.With(fmt.Errorf("the disk holds another system's data and is not formatted, device=%q on=%q type=%q", device, signature.Device, signature.Type), "This disk holds other data, so YATM did not format it. Use a different disk.")
 		}
 	}
 	for _, identity := range identities {
@@ -319,7 +320,7 @@ func formatVolumeDisk(ctx context.Context, a *Attempt, hard *device.HardDisk, de
 			return err
 		}
 		if registered != nil {
-			return fmt.Errorf("the disk holds a registered Volume and is not formatted; delete its Media metadata first, device=%q identity=%q", device, identity)
+			return usertext.With(fmt.Errorf("the disk holds a registered Volume and is not formatted; delete its Media metadata first, device=%q identity=%q", device, identity), "This disk holds a Volume of the Library. To erase it, first remove its Media.")
 		}
 	}
 

@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 // validateTrash accepts the reserved Trash directory; a symlink or file of that name is not it.
@@ -20,7 +21,7 @@ func validateTrash(root string) error {
 		return fmt.Errorf("inspect Trash failed, %w", err)
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("Trash is not a directory")
+		return usertext.With(fmt.Errorf("Trash is not a directory"), "The name .trash in this Location is not a directory. Rename that item. Then delete again.")
 	}
 	return nil
 }
@@ -52,7 +53,7 @@ func (s *locationTree) trashContainer(ctx context.Context, batch uuid.UUID) (str
 		return "", fmt.Errorf("inspect Trash mount failed, %w", err)
 	}
 	if !same {
-		return "", fmt.Errorf("Trash must be on the Location filesystem")
+		return "", usertext.With(fmt.Errorf("Trash must be on the Location filesystem"), "The .trash directory is on another file system. YATM cannot move items there. Delete them on the disk by hand.")
 	}
 
 	container := path.Join(library.LocationTrashDirectory, batch.String())

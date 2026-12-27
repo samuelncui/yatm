@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/samuelncui/yatm/internal/resource"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 )
 
@@ -46,5 +47,8 @@ func RunCmd(logger *logrus.Logger, cmd *exec.Cmd) (rerr error) {
 	cmd.Stdout = writer
 	cmd.Stderr = writer
 
-	return cmd.Run()
+	if err := cmd.Run(); err != nil {
+		return usertext.With(err, "The device script failed. Read the log for the output of the script.")
+	}
+	return nil
 }

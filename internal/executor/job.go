@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/protobuf/proto"
 	"gorm.io/gorm"
 	"gorm.io/plugin/soft_delete"
@@ -220,7 +221,7 @@ func (e *Executor) MGetJob(ctx context.Context, ids ...int64) (map[int64]*Job, e
 	}
 	for _, id := range ids {
 		if result[id] == nil {
-			return nil, fmt.Errorf("get job failed, id=%d, %w", id, ErrJobNotFound)
+			return nil, usertext.With(fmt.Errorf("get job failed, id=%d, %w", id, ErrJobNotFound), "Job %d does not exist. Refresh the Job list.", id)
 		}
 	}
 	return result, nil
@@ -417,7 +418,7 @@ func jobPageSize(limit *int64) (int, error) {
 		return defaultJobPageSize, nil
 	}
 	if *limit <= 0 || *limit > maxJobPageSize {
-		return 0, fmt.Errorf("%w: Job page limit must be between 1 and %d, limit=%d", ErrInvalidRequest, maxJobPageSize, *limit)
+		return 0, usertext.With(fmt.Errorf("%w: Job page limit must be between 1 and %d, limit=%d", ErrInvalidRequest, maxJobPageSize, *limit), "This page size is not valid. Use a limit from 1 to %d.", maxJobPageSize)
 	}
 	return int(*limit), nil
 }

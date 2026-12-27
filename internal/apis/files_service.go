@@ -8,10 +8,14 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/files"
 	"github.com/samuelncui/yatm/internal/library"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"gorm.io/gorm"
 )
+
+// trashAnnotateText says why a File in Trash takes no tags or Note.
+const trashAnnotateText = "Files in Trash cannot get tags or a Note. Move the file out of Trash first."
 
 type filesService struct {
 	entity.UnimplementedFilesServiceServer
@@ -66,7 +70,7 @@ func (s *filesService) Search(ctx context.Context, req *entity.SearchFilesReques
 	query := strings.TrimSpace(req.Query)
 	compiled, err := s.api.lib.CompileFilesQuery(query)
 	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
+		return nil, status.Error(codes.InvalidArgument, usertext.Describe(err))
 	}
 	source, request, err := s.resolveSearchSource(req, compiled, limit)
 	if err != nil {
@@ -217,7 +221,7 @@ func (s *filesService) UpdateMetadata(ctx context.Context, req *entity.UpdateFil
 		}
 		if live := ref.GetLocation(); live != nil {
 			if library.IsLocationTrashPath(live.Path) {
-				return nil, status.Error(codes.FailedPrecondition, "trash content cannot be annotated")
+				return nil, status.Error(codes.FailedPrecondition, usertext.Describe(usertext.With(errors.New("trash content cannot be annotated"), trashAnnotateText)))
 			}
 			groups[live.LocationId] = append(groups[live.LocationId], live)
 		} else {
@@ -243,7 +247,7 @@ func (s *filesService) UpdateMetadata(ctx context.Context, req *entity.UpdateFil
 	}
 	for _, inTrash := range trashed {
 		if inTrash {
-			return nil, status.Error(codes.FailedPrecondition, "trash content cannot be annotated")
+			return nil, status.Error(codes.FailedPrecondition, usertext.Describe(usertext.With(errors.New("trash content cannot be annotated"), trashAnnotateText)))
 		}
 	}
 

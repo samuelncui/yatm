@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -150,7 +151,7 @@ func (d *Device) Configure(ctx context.Context, profile *entity.TarFormat, opera
 		d.invalidateGeometry()
 	}
 	if !d.report.GetTape().GetMediumPresent() || d.report.Reason == entity.DeviceReason_DEVICE_REASON_NOT_READY {
-		return Records{}, fmt.Errorf("Tape medium is not ready")
+		return Records{}, usertext.With(fmt.Errorf("Tape medium is not ready"), "No Tape is loaded, or the drive is not ready. Load a Tape. Then start again.")
 	}
 
 	// An SPC-3 sequential-access device supplies the SSC-2/3 baseline, not vendor-specific forms.
@@ -171,10 +172,10 @@ func (d *Device) Configure(ctx context.Context, profile *entity.TarFormat, opera
 	if limits == nil || limits.MinimumBytes == nil || limits.AlignmentBytes == nil ||
 		profile.GetRecordBytes() < limits.GetMinimumBytes() || limits.MaximumBytes != nil && profile.GetRecordBytes() > limits.GetMaximumBytes() ||
 		limits.GetAlignmentBytes() == 0 || (profile.GetRecordBytes()-limits.GetMinimumBytes())%limits.GetAlignmentBytes() != 0 {
-		return Records{}, fmt.Errorf("selected record is outside observed block limits")
+		return Records{}, usertext.With(fmt.Errorf("selected record is outside observed block limits"), "This drive does not support this record size. Use a different record size or drive.")
 	}
 	if mode.FixedBytes == 0 && (limits.Variable != nil && !limits.GetVariable() || limits.GetMinimumBytes() > 512 || limits.GetAlignmentBytes() > 512) {
-		return Records{}, fmt.Errorf("variable tar records are outside observed block limits")
+		return Records{}, usertext.With(fmt.Errorf("variable tar records are outside observed block limits"), "This drive does not support variable records. Select the fixed record mode.")
 	}
 	if reserve, ok := d.transport.(interface {
 		EnsureTransfer(context.Context, int) error
@@ -205,7 +206,7 @@ func (d *Device) Configure(ctx context.Context, profile *entity.TarFormat, opera
 			return Records{}, ErrMalformed
 		}
 		if current[3]&0x80 != 0 {
-			return Records{}, fmt.Errorf("Tape medium is write protected")
+			return Records{}, usertext.With(fmt.Errorf("Tape medium is write protected"), "The Tape is write-protected. Move its write-protect switch. Then start again.")
 		}
 		medium := pages[0x1d]
 		if len(medium) < 32 || medium[2]&1 != 0 {
@@ -243,7 +244,7 @@ func (d *Device) Configure(ctx context.Context, profile *entity.TarFormat, opera
 			}
 		}
 	} else if count != 1 && !anyLayout {
-		return Records{}, fmt.Errorf("tar access requires a known single partition")
+		return Records{}, usertext.With(fmt.Errorf("tar access requires a known single partition"), "This Tape has more than one partition, so it is not a tar Tape. Select the LTFS format.")
 	}
 
 	// FORMAT may leave an LTFS partition only through an explicitly reported partition-zero form.

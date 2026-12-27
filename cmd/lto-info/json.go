@@ -6,6 +6,7 @@ import (
 	"math"
 
 	"github.com/samuelncui/yatm/internal/lto"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 // driveJSON is what --json prints for the identification script: the cartridge memory barcode as the
@@ -26,7 +27,7 @@ func jsonReport(drive *TapeDrive) ([]byte, error) {
 	case err == nil && cm.Barcode.IsValid:
 		report.Identity = cm.Barcode.DataStr
 	case !errors.Is(err, errAttributeAbsent):
-		return nil, errors.New("Barcode is unavailable")
+		return nil, usertext.With(errors.New("Barcode is unavailable"), "YATM cannot read the barcode of the cartridge. Check the cartridge and the drive, then try again.")
 	}
 
 	// The medium density names the generation (LTO-N); an unknown code is left out.

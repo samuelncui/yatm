@@ -9,6 +9,7 @@ import (
 
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 const batchSize = 128
@@ -29,7 +30,7 @@ func (r *operation) protected(ctx context.Context, location *library.Location, r
 		return fmt.Errorf("check operation mount boundary failed, %w", err)
 	}
 	if !same {
-		return fmt.Errorf("operation cannot cross a filesystem boundary: %q", relative)
+		return usertext.With(fmt.Errorf("operation cannot cross a filesystem boundary: %q", relative), "The item %q is on another file system. YATM cannot change it. Change it on the disk by hand.", relative)
 	}
 	return r.protectedRange(ctx, location, relative, info.IsDir())
 }
@@ -45,7 +46,7 @@ func (r *operation) protectedRange(ctx context.Context, location *library.Locati
 			continue
 		}
 		if within(filepath.ToSlash(full), filepath.ToSlash(other.RootPath)) || directory && within(filepath.ToSlash(other.RootPath), filepath.ToSlash(full)) {
-			return fmt.Errorf("operation overlaps registered Location %q", other.Name)
+			return usertext.With(fmt.Errorf("operation overlaps registered Location %q", other.Name), "This operation affects the Location %q. Select items outside that Location.", other.Name)
 		}
 	}
 	return nil

@@ -10,6 +10,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/resource"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"gorm.io/gorm"
 )
 
@@ -302,7 +303,7 @@ func renamePaths(tx *gorm.DB, locationID int64, directories []int64, from, to st
 			return fmt.Errorf("measure moved paths failed, %w", err)
 		}
 		if longest+growth > entity.MaxPathBytes {
-			return fmt.Errorf("path exceeds %d bytes after the move, directory=%q bytes=%d", entity.MaxPathBytes, to, longest+growth)
+			return usertext.With(fmt.Errorf("path exceeds %d bytes after the move, directory=%q bytes=%d", entity.MaxPathBytes, to, longest+growth), "A path becomes longer than %d bytes after this move. Use shorter directory names.", entity.MaxPathBytes)
 		}
 	}
 

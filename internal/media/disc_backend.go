@@ -14,6 +14,7 @@ import (
 	"github.com/samuelncui/yatm/internal/device"
 	discmedia "github.com/samuelncui/yatm/internal/device/disc"
 	"github.com/samuelncui/yatm/internal/resource"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 )
 
@@ -153,7 +154,7 @@ func (d *discBackend) OpenWrite(
 
 	// A disc that is not blank cannot be burned; YATM leaves it untouched.
 	if !identified.Blank {
-		return nil, fmt.Errorf("the disc in the Disc device is not blank, device=%q", devicePath)
+		return nil, usertext.With(fmt.Errorf("the disc in the Disc device is not blank, device=%q", devicePath), "This disc is not blank. Load a blank disc.")
 	}
 	if identified.CapacityBytes <= 0 {
 		return nil, fmt.Errorf("Disc info is incomplete, device=%q", devicePath)

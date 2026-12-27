@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"github.com/samuelncui/yatm/internal/usertext"
 	"gorm.io/gorm"
 )
 
@@ -18,7 +19,7 @@ const (
 	BundleRevision = 1
 )
 
-var ErrBundleMissing = errors.New("job bundle is missing")
+var ErrBundleMissing = usertext.With(errors.New("job bundle is missing"), "YATM cannot find the directory of a Job. Check paths.work in config.yaml, or restore the directory from a backup.")
 
 type Bundle struct {
 	Format        string `json:"format"`
@@ -37,7 +38,7 @@ func CheckBundle(dir string, id int64) error {
 	filename := filepath.Join(dir, "job.json")
 	info, err := os.Lstat(filename)
 	if err != nil {
-		return fmt.Errorf("inspect Job bundle metadata failed, id=%d, %w", id, err)
+		return usertext.With(fmt.Errorf("inspect Job bundle metadata failed, id=%d, %w", id, err), "YATM cannot read job.json of a Job. Restore the Job directory from a backup.")
 	}
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("Job bundle metadata is not a regular file, id=%d", id)
@@ -66,7 +67,7 @@ func CheckBundle(dir string, id int64) error {
 
 	// Validate bundle identity against the current published format.
 	if metadata.Format != BundleFormat || metadata.FormatVersion != BundleRevision || metadata.ID != id {
-		return fmt.Errorf("unsupported Job bundle format, id=%d format=%q revision=%d", id, metadata.Format, metadata.FormatVersion)
+		return usertext.With(fmt.Errorf("unsupported Job bundle format, id=%d format=%q revision=%d", id, metadata.Format, metadata.FormatVersion), "This YATM version cannot use a Job directory. Use the version that created it.")
 	}
 	return nil
 }
@@ -93,14 +94,14 @@ func CheckBundles(db *gorm.DB, workRoot string) error {
 				if errors.Is(err, os.ErrNotExist) {
 					return fmt.Errorf("job_id=%d, %w: %w", id, ErrBundleMissing, err)
 				}
-				return fmt.Errorf("inspect Job bundle directory failed, id=%d, %w", id, err)
+				return usertext.With(fmt.Errorf("inspect Job bundle directory failed, id=%d, %w", id, err), "YATM cannot read the directory of a Job. Check the permissions below paths.work.")
 			}
 			if !info.IsDir() {
 				return fmt.Errorf("Job bundle path is not a directory, id=%d", id)
 			}
 			entries, err := os.ReadDir(dir)
 			if err != nil {
-				return fmt.Errorf("inspect Job bundle directory failed, id=%d, %w", id, err)
+				return usertext.With(fmt.Errorf("inspect Job bundle directory failed, id=%d, %w", id, err), "YATM cannot read the directory of a Job. Check the permissions below paths.work.")
 			}
 			// Existing recovery owns literally empty interrupted creations.
 			if len(entries) != 0 {

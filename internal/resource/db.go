@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/samuelncui/yatm/internal/usertext"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
@@ -30,13 +31,17 @@ func NewDBConn(dialect, dsn string) (*gorm.DB, error) {
 	case "sqlite":
 		dialector = openSQLite(dsn)
 	default:
-		return nil, fmt.Errorf("unsupported database dialect %q", dialect)
+		return nil, usertext.With(fmt.Errorf("unsupported database dialect %q", dialect), "YATM does not support the database type %q. Set database.dialect to sqlite or postgres.", dialect)
 	}
 
 	// Connection errors retain their cause but never append the full DSN.
 	db, err := gorm.Open(dialector)
 	if err != nil {
-		return nil, fmt.Errorf("open %s database failed, %w", dialect, err)
+		err = fmt.Errorf("open %s database failed, %w", dialect, err)
+		if dialect == "postgres" {
+			err = usertext.With(err, "YATM cannot connect to PostgreSQL. Make sure that the server runs. Then check database.dsn in config.yaml.")
+		}
+		return nil, err
 	}
 	sqlDB, err := db.DB()
 	if err != nil {

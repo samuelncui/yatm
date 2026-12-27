@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"math"
+
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 // errUnterminatedTail reports recorded data after the last filemark: the last write did not finish.
-var errUnterminatedTail = errors.New("the Tape has no terminating filemark at its end: its last write did not finish, so APPEND cannot continue it; restore what it holds and FORMAT it again")
+var errUnterminatedTail = usertext.With(errors.New("the Tape has no terminating filemark at its end: its last write did not finish, so APPEND cannot continue it; restore what it holds and FORMAT it again"), "The last write to this Tape did not finish. Restore the files from it. Then remove its Media and select FORMAT.")
 
 // appendSpaceLimit is the largest count SPACE(6) carries.
 const appendSpaceLimit = 0x7fffff

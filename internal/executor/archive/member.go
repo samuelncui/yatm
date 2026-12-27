@@ -11,6 +11,7 @@ import (
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
 	"github.com/samuelncui/yatm/internal/parity"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -73,11 +74,11 @@ func (m *memberWrite) resume(ctx context.Context, target *entity.ArchiveMediaTar
 	facts := media.Profile.GetSeries()
 	switch {
 	case facts.Closing:
-		return nil, fmt.Errorf("Media %q is a closing Media of its series and holds only parity shards", media.Name)
+		return nil, usertext.With(fmt.Errorf("Media %q is a closing Media of its series and holds only parity shards", media.Name), "This Media holds only parity data of its series. Write the files to another Media.")
 	case facts.Lost:
-		return nil, fmt.Errorf("Media %q is marked lost and takes no more data", media.Name)
+		return nil, usertext.With(fmt.Errorf("Media %q is marked lost and takes no more data", media.Name), "This Media is marked lost. Write the files to another Media.")
 	case facts.WriteState != entity.SeriesWriteState_SERIES_WRITE_STATE_WRITING:
-		return nil, fmt.Errorf("Media %q is sealed in its series and takes no more data", media.Name)
+		return nil, usertext.With(fmt.Errorf("Media %q is sealed in its series and takes no more data", media.Name), "This Media is sealed in its series and takes no more files. Write the files to another Media.")
 	}
 	stored, err := m.runner.exe.Lib().GetMedia(ctx, media.ID)
 	if err != nil {

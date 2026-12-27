@@ -11,7 +11,11 @@
 // Data positions on members before 1 are absent and count as zeros.
 package parity
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/samuelncui/yatm/internal/usertext"
+)
 
 // MaxShards is the largest k+m GF(2^8) Reed–Solomon supports.
 const MaxShards = 256
@@ -43,8 +47,8 @@ func (p Params) Validate() error {
 // validateCode reports whether k data and m parity shards form a supported code.
 func validateCode(k, m int) error {
 	if k < 1 || m < 1 || k+m > MaxShards {
-		return fmt.Errorf("parity code %d+%d is invalid: k and m must be at least 1 and k+m at most %d",
-			k, m, MaxShards)
+		return usertext.With(fmt.Errorf("parity code %d+%d is invalid: k and m must be at least 1 and k+m at most %d",
+			k, m, MaxShards), "The values k and m must be at least 1. Their sum must be at most %d.", MaxShards)
 	}
 	return nil
 }

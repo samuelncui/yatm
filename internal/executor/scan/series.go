@@ -13,6 +13,7 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/library"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/proto"
 )
@@ -123,7 +124,7 @@ func (c *seriesCheck) checkHeader(ctx context.Context) error {
 	c.runner.logResult("Scan checked the Media header", time.Time{}, err, logrus.Fields{"series_id": c.series.ID, "series_number": *c.media.SeriesNumber})
 	c.result.MediaHeader = finding
 	if err != nil {
-		c.result.MediaHeaderDetail = err.Error()
+		c.result.MediaHeaderDetail = usertext.Describe(err)
 	}
 	return c.runner.saveSeriesResult(ctx, c.config, c.result)
 }
@@ -220,7 +221,7 @@ func (c *seriesCheck) record(ctx context.Context, shard *library.ParityShard, fi
 	}
 	if cause != nil {
 		c.result.UnhealthyParityShards = append(c.result.UnhealthyParityShards, &entity.ScanParityShard{
-			Group: shard.GroupNumber, Index: uint32(shard.ShardIndex), Finding: finding, Detail: cause.Error(),
+			Group: shard.GroupNumber, Index: uint32(shard.ShardIndex), Finding: finding, Detail: usertext.Describe(cause),
 		})
 	}
 	return c.runner.saveSeriesResult(ctx, c.config, c.result)

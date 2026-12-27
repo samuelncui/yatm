@@ -9,6 +9,8 @@ import (
 	"os"
 	"runtime/debug"
 	"syscall"
+
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 // munmap is a variable so a test can count the mappings a failed open releases.
@@ -104,7 +106,7 @@ func (r *mappedReader) end() error {
 		return err
 	}
 	if info.Size() != int64(len(r.data)) {
-		return fmt.Errorf("file changed its size while it was mapped, path=%q mapped=%d size=%d", r.file.Name(), len(r.data), info.Size())
+		return usertext.With(fmt.Errorf("file changed its size while it was mapped, path=%q mapped=%d size=%d", r.file.Name(), len(r.data), info.Size()), "The file %q changed its size during the read. Stop programs that write it.", r.file.Name())
 	}
 	return io.EOF
 }

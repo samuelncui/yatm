@@ -8,9 +8,10 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/previewprotocol"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
-var ErrDisabled = errors.New("Preview generation is disabled")
+var ErrDisabled = usertext.With(errors.New("Preview generation is disabled"), "Preview generation is off. Turn it on in Settings.")
 
 type generation struct {
 	done     chan struct{}

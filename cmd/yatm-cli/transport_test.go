@@ -331,6 +331,28 @@ func TestStatusHonorsTimeout(t *testing.T) {
 	require.Equal(t, 0, recorder.count(entity.JobService_List_FullMethodName))
 }
 
+func TestErrorsLeadWithTheTextForTheUser(t *testing.T) {
+	// A failed HTTP transfer and a server that nothing listens for both say first what to do.
+	files := http.NewServeMux()
+	files.HandleFunc("/library/_export", func(output http.ResponseWriter, _ *http.Request) {
+		output.WriteHeader(http.StatusInternalServerError)
+		_, _ = output.Write([]byte(`{"reason":"Export again.\nDetails: read failed"}`))
+	})
+	server, _ := newGRPCWebTestServer(t, func(*grpc.Server) {}, files, nil)
+	for _, test := range []struct {
+		url, want string
+		args      []string
+	}{
+		{server.URL, "Export again.\nDetails: HTTP request returned 500 Internal Server Error, read failed", []string{"library", "export", "--output", filepath.Join(t.TempDir(), "out")}},
+		{"http://127.0.0.1:1", unreachableText + "\nDetails: ", []string{"job", "list"}},
+	} {
+		_, _, stderr := executeTestCLI(test.url, "", test.args...)
+		var output errorOutput
+		require.NoError(t, json.Unmarshal([]byte(stderr), &output), stderr)
+		require.Contains(t, output.Error, test.want)
+	}
+}
+
 func TestConnectionConfigurationPriority(t *testing.T) {
 	// Start one healthy endpoint that can be selected by either configuration source.
 	files := http.NewServeMux()

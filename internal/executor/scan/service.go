@@ -8,6 +8,7 @@ import (
 	devicepkg "github.com/samuelncui/yatm/internal/device"
 	"github.com/samuelncui/yatm/internal/executor"
 	mediapkg "github.com/samuelncui/yatm/internal/media"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 	"gorm.io/gorm"
@@ -59,17 +60,17 @@ func validateSpec(spec *entity.ScanJobSpec) error {
 
 	// A Media Scan applies its result after the read, and what it reads follows its device's Media.
 	if spec.ResultPolicy != entity.ScanResultPolicy_SCAN_RESULT_POLICY_UNSPECIFIED {
-		return fmt.Errorf("a Media Scan takes no result policy; its result is applied after the read")
+		return usertext.With(fmt.Errorf("a Media Scan takes no result policy; its result is applied after the read"), "A scan of a device does not accept a result option. Remove that option.")
 	}
 	capabilities, err := deviceCapabilities(spec)
 	if err != nil {
 		return err
 	}
 	if !capabilities.SignatureCache && spec.SignaturePolicy != entity.ScanSignaturePolicy_SCAN_SIGNATURE_POLICY_UNSPECIFIED {
-		return fmt.Errorf("Media without a signature cache are read completely and take no signature policy")
+		return usertext.With(fmt.Errorf("Media without a signature cache are read completely and take no signature policy"), "YATM always reads this Media completely. Remove the signature option.")
 	}
 	if previewEnabled(spec.PreviewPolicy) && capabilities.Read == mediapkg.AccessSequential {
-		return fmt.Errorf("sequential Media does not support Preview generation")
+		return usertext.With(fmt.Errorf("sequential Media does not support Preview generation"), "YATM cannot create previews while it scans a Tape. Start the scan without previews.")
 	}
 	return validateUnrecordedTape(spec.Target.GetProfile().GetTape())
 }
@@ -84,7 +85,7 @@ func validateUnrecordedTape(given *entity.TapeProfile) error {
 	switch given.FormatName() {
 	case "":
 		if given.EncryptionKey != "" {
-			return fmt.Errorf("a Tape's record options and key are given with its format")
+			return usertext.With(fmt.Errorf("a Tape's record options and key are given with its format"), "You typed a key without a Tape format. Select the format too.")
 		}
 		return nil
 	case entity.TapeFormatLTFSV1:
@@ -152,7 +153,7 @@ func (s *service) Create(ctx context.Context, req *entity.CreateScanJobRequest) 
 		}
 	}
 	if previewEnabled(spec.PreviewPolicy) && s.exe.Previews() == nil {
-		return nil, fmt.Errorf("Preview module is not configured")
+		return nil, usertext.With(fmt.Errorf("Preview module is not configured"), "Previews are not configured on this server. Start the scan without previews.")
 	}
 	if previewEnabled(spec.PreviewPolicy) {
 		if err := s.exe.Previews().CheckGeneration(ctx); err != nil {

@@ -5,6 +5,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	scanjob "github.com/samuelncui/yatm/internal/executor/scan"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 func (a *jobArchiveRunner) createCompanionPreview(ctx context.Context) {
@@ -41,7 +42,7 @@ func (a *jobArchiveRunner) createCompanionPreview(ctx context.Context) {
 	// Companion failure never rolls back Archive preparation or changes its success state.
 	result := &entity.ArchiveCompanionPreview{Spec: config.CompanionPreview.GetSpec()}
 	if err != nil {
-		result.Error = err.Error()
+		result.Error = usertext.Describe(err)
 		a.logger.WithError(err).Error("create companion Preview failed")
 	} else {
 		result.JobId = job.ID

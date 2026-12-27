@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/samuelncui/yatm/internal/library"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 )
 
@@ -98,7 +99,7 @@ func (api *API) Uploader() *gin.Engine {
 			}
 			ctx.Header("Content-Disposition", "")
 			ctx.Header("Content-Type", "")
-			ctx.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"reason": err.Error()})
+			ctx.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"reason": usertext.Describe(err)})
 		}
 	})
 	r.POST("/library/_import", func(ctx *gin.Context) {
@@ -109,7 +110,7 @@ func (api *API) Uploader() *gin.Engine {
 		defer ctx.Request.Body.Close()
 		if err := api.lib.Import(ctx.Request.Context(), ctx.Request.Body, dryRun); err != nil && !errors.Is(err, library.ErrImportDryRun) {
 			logrus.WithContext(ctx).WithError(err).Error("import library failed")
-			ctx.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"reason": err.Error()})
+			ctx.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"reason": usertext.Describe(err)})
 			return
 		}
 

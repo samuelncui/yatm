@@ -11,6 +11,7 @@ import (
 	"time"
 
 	legacy "github.com/samuelncui/yatm/internal/migrate/legacy"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"gorm.io/gorm"
 )
 
@@ -36,7 +37,7 @@ func preflight(ctx context.Context, db *gorm.DB, listen string, serviceStopped b
 			return err
 		}
 		if len(ids) > 0 {
-			return fmt.Errorf("running legacy Jobs must finish before upgrade, ids=%v", ids)
+			return usertext.With(fmt.Errorf("running legacy Jobs must finish before upgrade, ids=%v", ids), "Jobs are running. Wait until they end, then start the upgrade again.")
 		}
 		return nil
 	}
@@ -47,7 +48,7 @@ func preflight(ctx context.Context, db *gorm.DB, listen string, serviceStopped b
 		return fmt.Errorf("inspect current service failed, %w", err)
 	}
 	if len(status.RunningJobIDs) > 0 {
-		return fmt.Errorf("running current Jobs must finish before upgrade, ids=%v", status.RunningJobIDs)
+		return usertext.With(fmt.Errorf("running current Jobs must finish before upgrade, ids=%v", status.RunningJobIDs), "Jobs are running. Wait until they end, then start the upgrade again.")
 	}
 	return nil
 }
@@ -71,7 +72,7 @@ func requestUpgradeStatus(ctx context.Context, listen string, quiesce bool, serv
 		return nil, err
 	}
 	if status.ProcessID != servicePID {
-		return nil, fmt.Errorf("upgrade endpoint belongs to process %d, expected systemd process %d", status.ProcessID, servicePID)
+		return nil, usertext.With(fmt.Errorf("upgrade endpoint belongs to process %d, expected systemd process %d", status.ProcessID, servicePID), "Another process answers at the listen address. Check listen in config.yaml and the service name.")
 	}
 	return status, nil
 }
@@ -94,7 +95,7 @@ func requestUpgradeStatusResponse(ctx context.Context, listen string, quiesce bo
 		return http.ErrUseLastResponse
 	}}).Do(request)
 	if err != nil {
-		return nil, fmt.Errorf("request upgrade status failed, %w", err)
+		return nil, usertext.With(fmt.Errorf("request upgrade status failed, %w", err), "YATM does not answer at its listen address. Make sure that the service runs.")
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusConflict {
@@ -128,7 +129,7 @@ func localServerURL(listen string) (string, error) {
 	if host != "localhost" {
 		ip := net.ParseIP(host)
 		if ip == nil || !ip.IsLoopback() {
-			return "", fmt.Errorf("upgrade requires a loopback or wildcard listen address")
+			return "", usertext.With(fmt.Errorf("upgrade requires a loopback or wildcard listen address"), "The upgrade can reach only a local service. Set listen to 127.0.0.1, or upgrade manually.")
 		}
 	}
 	return (&url.URL{

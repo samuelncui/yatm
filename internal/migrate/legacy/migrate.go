@@ -23,6 +23,7 @@ import (
 	"github.com/samuelncui/yatm/internal/executor/restore"
 	legacypb "github.com/samuelncui/yatm/internal/migrate/legacy/pb"
 	"github.com/samuelncui/yatm/internal/resource"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -90,7 +91,7 @@ func PrepareWithLTFSIndex(
 		return nil, err
 	}
 	if schema != SchemaLegacy {
-		return nil, fmt.Errorf("prepare requires a legacy Catalog, found %s", schema)
+		return nil, usertext.With(fmt.Errorf("prepare requires a legacy Catalog, found %s", schema), "The database is not a v0.1.x database. Check database.dsn in config.yaml.")
 	}
 
 	// Publish a report for both successful and failed preparations.
@@ -117,13 +118,13 @@ func PrepareWithLTFSIndex(
 	}
 	for _, table := range stagingTableSwaps {
 		if db.Migrator().HasTable(table.backup) {
-			return report, fmt.Errorf("migration is already committed, table=%q", table.backup)
+			return report, usertext.With(fmt.Errorf("migration is already committed, table=%q", table.backup), "The migration is already committed. Run the validate phase to check it.")
 		}
 	}
 
 	// v0.1.x keeps no Job directory, so an existing one belongs to another installation.
 	if entries, err := os.ReadDir(jobsRoot); err == nil && len(entries) != 0 {
-		return report, fmt.Errorf("a Job directory already exists; inspect it before preparing, path=%q", jobsRoot)
+		return report, usertext.With(fmt.Errorf("a Job directory already exists; inspect it before preparing, path=%q", jobsRoot), "The directory of paths.work already has Job directories of another installation. Set paths.work to another directory.")
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return report, fmt.Errorf("inspect Job directory failed, %w", err)
 	}
@@ -972,7 +973,7 @@ func Abort(db *gorm.DB, workRoot string) error {
 	// A committed migration owns the active Job directory and legacy backup tables.
 	for _, table := range stagingTableSwaps {
 		if db.Migrator().HasTable(table.backup) {
-			return fmt.Errorf("migration is already committed; use cleanup after validation")
+			return usertext.With(fmt.Errorf("migration is already committed; use cleanup after validation"), "The migration is already committed. Run validate, then cleanup.")
 		}
 	}
 

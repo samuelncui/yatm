@@ -13,11 +13,12 @@ import (
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/parity"
 	"github.com/samuelncui/yatm/internal/transfer"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 )
 
 // ErrSeriesBusy reports a Media series that another Job writes to.
-var ErrSeriesBusy = errors.New("Media series is being written")
+var ErrSeriesBusy = usertext.With(errors.New("Media series is being written"), "Another Job writes this Media series now. Start again when that Job ends.")
 
 // seriesProgressInterval is how often a wait reports the progress of a computation.
 const seriesProgressInterval = time.Second
@@ -245,7 +246,7 @@ func (e *Executor) HoldSeries(ctx context.Context, jobID, seriesID int64) (_ *Se
 }
 
 func errSeriesClosed(series *library.MediaSeries) error {
-	return fmt.Errorf("%w, series %d %q is closed", library.ErrInvalidSeries, series.ID, series.Name)
+	return usertext.With(fmt.Errorf("%w, series %d %q is closed", library.ErrInvalidSeries, series.ID, series.Name), "The Media series %q is closed and takes no more Media. To write files, use another series or none.", series.Name)
 }
 
 // Release ends the hold before the Job's attempt does. The computation goes on.
@@ -282,8 +283,8 @@ func (h *SeriesHold) NextMember(ctx context.Context) (int, []parity.ParityShard,
 		}
 	}
 	if closing {
-		return 0, nil, fmt.Errorf("%w, closing series %d %q has begun: its last parity shards are computed without further data, so it takes no data member any more",
-			library.ErrInvalidSeries, h.seriesID, h.Series.Name)
+		return 0, nil, usertext.With(fmt.Errorf("%w, closing series %d %q has begun: its last parity shards are computed without further data, so it takes no data member any more",
+			library.ErrInvalidSeries, h.seriesID, h.Series.Name), "The Media series %q is closing and takes no more files. Use another series or none.", h.Series.Name)
 	}
 	if err := state.checkScratch(); err != nil {
 		return 0, nil, err

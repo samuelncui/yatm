@@ -10,6 +10,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/media/readplan"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 // DeviceGroup is the Device settings group. Saves and read-parameter replacements are serialized
@@ -72,7 +73,7 @@ func ValidateDevice(value *entity.DeviceSettings) error {
 			return fmt.Errorf("Device entry is blank")
 		}
 		if seen[key] {
-			return fmt.Errorf("Device entry is duplicated, device=%q", key)
+			return usertext.With(fmt.Errorf("Device entry is duplicated, device=%q", key), "The Settings list the device %q twice. Keep one entry.", key)
 		}
 		seen[key] = true
 		if config.GetDisc() != nil {
@@ -83,16 +84,16 @@ func ValidateDevice(value *entity.DeviceSettings) error {
 			return fmt.Errorf("Device settings are missing, device=%q", key)
 		}
 		if tape.DefaultFormat != nil && tape.GetDefaultFormat() != entity.TapeFormatLTFSV1 && tape.GetDefaultFormat() != entity.TapeFormatTarPAXV1 {
-			return fmt.Errorf("Device default format is unsupported, device=%q", key)
+			return usertext.With(fmt.Errorf("Device default format is unsupported, device=%q", key), "Default Tape format is not supported. Select LTFS or tar.")
 		}
 		if tape.GetReadOrder() != entity.TapeReadOrder_TAPE_READ_ORDER_UNSPECIFIED && tape.GetReadOrder() != entity.TapeReadOrder_TAPE_READ_ORDER_LOGICAL && tape.GetReadOrder() != entity.TapeReadOrder_TAPE_READ_ORDER_AUTO {
-			return fmt.Errorf("Device Tape read order must be LOGICAL or AUTO, device=%q", key)
+			return usertext.With(fmt.Errorf("Device Tape read order must be LOGICAL or AUTO, device=%q", key), "Read order is not supported. Select LOGICAL or AUTO.")
 		}
 		if seconds := tape.GetCapacityPollIntervalSeconds(); seconds > 0 && seconds < MinCapacityPollSeconds {
-			return fmt.Errorf("Device capacity polling interval must be zero or at least %d seconds, device=%q", MinCapacityPollSeconds, key)
+			return usertext.With(fmt.Errorf("Device capacity polling interval must be zero or at least %d seconds, device=%q", MinCapacityPollSeconds, key), "Tar capacity polling interval (seconds) is too small. Set 0, or %d or more.", MinCapacityPollSeconds)
 		}
 		if tape.ReadPlanningSeconds != nil && tape.GetReadPlanningSeconds() == 0 {
-			return fmt.Errorf("Device read planning seconds must be positive, device=%q", key)
+			return usertext.With(fmt.Errorf("Device read planning seconds must be positive, device=%q", key), "Read planning budget (seconds) must be more than 0. Enter a larger value, or clear the field.")
 		}
 		if err := ValidateCompressionOptions(tape.Compression); err != nil {
 			return fmt.Errorf("Device compression is invalid, device=%q, %w", key, err)
@@ -103,11 +104,11 @@ func ValidateDevice(value *entity.DeviceSettings) error {
 		densities := make(map[uint32]bool, len(tape.ReadParameters))
 		for _, parameters := range tape.ReadParameters {
 			if err := ValidateTapeReadParameters(parameters); err != nil {
-				return fmt.Errorf("Device read parameters are invalid, device=%q, %w", key, err)
+				return usertext.With(fmt.Errorf("Device read parameters are invalid, device=%q, %w", key, err), "A read parameter of the device %q is not valid. Correct the field in Details.", key)
 			}
 			density := parameters.GetAppliesTo().GetDensityCode()
 			if densities[density] {
-				return fmt.Errorf("Device read parameters repeat density code %d, device=%q", density, key)
+				return usertext.With(fmt.Errorf("Device read parameters repeat density code %d, device=%q", density, key), "The device %q has two sets of read parameters for one density code. Remove one.", key)
 			}
 			densities[density] = true
 		}

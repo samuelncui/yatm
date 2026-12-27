@@ -167,7 +167,7 @@ func executeFileOperation[T, R any](ctx context.Context, rt *runtime, method str
 	ctx = rt.writeContext(ctx, method)
 	stream, err := client.CallServerStream(ctx, connect.NewRequest(request))
 	if err != nil {
-		return rpcError(writeError(ctx, method, err))
+		return rpcError(writeError(ctx, method, received(err)))
 	}
 	defer stream.Close()
 	var result *entity.FileOperationSummary
@@ -185,7 +185,7 @@ func executeFileOperation[T, R any](ctx context.Context, rt *runtime, method str
 		}
 	}
 	if err := stream.Err(); err != nil {
-		return rpcError(writeError(ctx, method, err))
+		return rpcError(writeError(ctx, method, received(err)))
 	}
 
 	// A dry run leaves planned entries unprocessed; real execution must settle every selected item.

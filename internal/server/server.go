@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"syscall"
 	"time"
 
 	"github.com/samuelncui/yatm/internal/device"
@@ -33,6 +34,7 @@ import (
 	"github.com/samuelncui/yatm/internal/resource"
 	settingspkg "github.com/samuelncui/yatm/internal/settings"
 	"github.com/samuelncui/yatm/internal/tools"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -64,7 +66,7 @@ func Run(conf *config.Config, options Options) {
 		return dataformat.CheckAdmission(db, conf.Paths.Work)
 	})
 	if err != nil {
-		panic(err)
+		panic(usertext.Describe(err))
 	}
 	defer func() {
 		if err := catalog.Close(); err != nil {
@@ -77,38 +79,38 @@ func Run(conf *config.Config, options Options) {
 	lib := library.NewWithCatalog(catalog.Write, catalog.Read, appSettings.LibraryReader)
 	// Configure one disposable root and keep age-based cleanup within the service lifetime.
 	if err := lib.PrepareTemporary(conf.Paths.Work); err != nil {
-		panic(err)
+		panic(usertext.Describe(err))
 	}
 	stopTemporaryCleanup, err := resource.StartTemporaryCleanup(tools.ShutdownContext, conf.Paths.Work, func(err error) {
 		logrus.WithError(err).Warn("clean stale temporary files failed")
 	})
 	if err != nil {
-		panic(err)
+		panic(usertext.Describe(err))
 	}
 	defer stopTemporaryCleanup()
 	if err := lib.AutoMigrate(); err != nil {
-		panic(err)
+		panic(usertext.Describe(err))
 	}
 	if err := appSettings.AutoMigrate(); err != nil {
-		panic(err)
+		panic(usertext.Describe(err))
 	}
 
 	previews, err := preview.NewWithSettings(context.Background(), conf.Preview.Root, conf.Paths.Work, appSettings.Preview.Current)
 	if err != nil {
-		panic(err)
+		panic(usertext.Describe(err))
 	}
 	exe := executor.NewWithCatalog(catalog.Write, catalog.Read, lib, appSettings, conf.TapeDevices, conf.DiscDevices, executorPaths(conf.Paths), executorScripts(conf.Scripts), previews)
 	if options.DiskProvider != nil {
 		exe.UseDiskProvider(options.DiskProvider)
 	}
 	if err := exe.AutoMigrate(); err != nil {
-		panic(err)
+		panic(usertext.Describe(err))
 	}
 	if err := exe.ReconcileStorage(context.Background()); err != nil {
-		panic(err)
+		panic(usertext.Describe(err))
 	}
 	if err := exe.ResumeSeries(context.Background()); err != nil {
-		panic(err)
+		panic(usertext.Describe(err))
 	}
 
 	// Register typed handlers, recover request panics without terminating the service and map
@@ -175,7 +177,10 @@ func Run(conf *config.Config, options Options) {
 	// Start the configured listener after initialization has completed.
 	log.Printf("http server listening at %v", srv.Addr)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		log.Fatalf("failed to serve: %v", err)
+		if errors.Is(err, syscall.EADDRINUSE) {
+			err = usertext.With(err, "Another program uses the address %q. Stop that program, or change listen in config.yaml.", srv.Addr)
+		}
+		log.Fatalf("failed to serve: %v", usertext.Describe(err))
 	}
 	<-shutdownDone
 	if err := api.Close(); err != nil {

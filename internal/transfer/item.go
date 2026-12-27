@@ -6,6 +6,8 @@ import (
 	"io"
 	"io/fs"
 	"time"
+
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 // Item is one unit of work owned by the caller.
@@ -115,7 +117,7 @@ type TargetEncoderItem interface {
 // ErrEncodedContent identifies a native source whose item decoder failed: an error from the
 // decoder function or its reader, or plaintext that differs from the declared size. The native
 // source's own read errors keep their identity instead.
-var ErrEncodedContent = errors.New("transfer: encoded content cannot be decoded")
+var ErrEncodedContent = usertext.With(errors.New("transfer: encoded content cannot be decoded"), "YATM cannot decompress this copy. Use another copy of the file.")
 
 // SourceDecoderItem optionally decodes one item's native source. The engine calls SourceDecoder once
 // while indexing; a nil decode reads plaintext, and a non-nil one requires a non-empty encoding

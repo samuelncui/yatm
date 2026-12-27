@@ -11,6 +11,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/lto"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -20,13 +21,13 @@ func Inspect(ctx context.Context, identity Identity) (report *entity.InspectDevi
 	transport, err := OpenTransport(identity.SG, true)
 	if err != nil {
 		report = newReport(identity)
-		report.Reason, report.Detail = Reason(err), err.Error()
+		report.Reason, report.Detail = Reason(err), usertext.Describe(err)
 		return report, err
 	}
 	defer func() {
 		if closeErr := transport.Close(); closeErr != nil {
 			err = errors.Join(err, closeErr)
-			report.Reason, report.Detail = Reason(err), err.Error()
+			report.Reason, report.Detail = Reason(err), usertext.Describe(err)
 		}
 	}()
 	return inspectTransport(ctx, identity, transport)
@@ -114,7 +115,7 @@ func (d *Device) inspect(ctx context.Context, identity Identity) (*entity.Inspec
 		}
 		if report.Reason == 0 || errors.Is(err, ErrUncertain) || ctx.Err() != nil ||
 			reason == entity.DeviceReason_DEVICE_REASON_NO_MEDIUM || reason == entity.DeviceReason_DEVICE_REASON_NOT_READY {
-			report.Reason, report.Detail = reason, err.Error()
+			report.Reason, report.Detail = reason, usertext.Describe(err)
 		}
 		return !errors.Is(err, ErrUncertain) && ctx.Err() == nil
 	}
@@ -224,7 +225,7 @@ func (d *Device) inspect(ctx context.Context, identity Identity) (*entity.Inspec
 	}
 	if err != nil {
 		f := feature(report, entity.DeviceFeatureKind_DEVICE_FEATURE_KIND_READ_POSITION)
-		f.Availability, f.Reason, f.Detail = entity.DeviceFeatureAvailability_DEVICE_FEATURE_AVAILABILITY_UNAVAILABLE, Reason(err), err.Error()
+		f.Availability, f.Reason, f.Detail = entity.DeviceFeatureAvailability_DEVICE_FEATURE_AVAILABILITY_UNAVAILABLE, Reason(err), usertext.Describe(err)
 		if f.Reason == entity.DeviceReason_DEVICE_REASON_UNSUPPORTED {
 			f.Support = entity.DeviceFeatureSupport_DEVICE_FEATURE_SUPPORT_UNSUPPORTED
 		}

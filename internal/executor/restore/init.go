@@ -8,6 +8,7 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/protobuf/proto"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -93,11 +94,11 @@ func (a *jobRestoreRunner) buildManifest(ctx context.Context, spec *entity.Resto
 				a.logger.Infof("Skipping File %d: no version matches the restore cutoff (%s)", item.File.ID, item.Resolution.Match)
 				return nil
 			}
-			return fmt.Errorf("File %d has no matching restore version (%s)", item.File.ID, item.Resolution.Match)
+			return usertext.With(fmt.Errorf("File %d has no matching restore version (%s)", item.File.ID, item.Resolution.Match), "No saved version of %q matches the selected time. Change the time, or skip files without a match.", item.Path)
 		}
 		id := version.ID
 		if !version.HasRestoreIntegrity() {
-			return fmt.Errorf("FileVersion %d has no supported restore integrity facts", id)
+			return usertext.With(fmt.Errorf("FileVersion %d has no supported restore integrity facts", id), "YATM cannot verify the saved version of %q, so it cannot restore it. Remove this file from the selection.", item.Path)
 		}
 
 		// Freeze the logical output name; preparation assigns its output path from it.
@@ -124,7 +125,7 @@ func (a *jobRestoreRunner) buildManifest(ctx context.Context, spec *entity.Resto
 		return err
 	}
 	if totalFiles == 0 {
-		return fmt.Errorf("Restore selection contains no matching saved versions")
+		return usertext.With(fmt.Errorf("Restore selection contains no matching saved versions"), "The selection contains no saved version to restore. Select files that have saved versions.")
 	}
 	if err := freezeFileSelections(db); err != nil {
 		return err
@@ -136,7 +137,7 @@ func (a *jobRestoreRunner) buildManifest(ctx context.Context, spec *entity.Resto
 		return err
 	}
 	if len(lost) > 0 {
-		return fmt.Errorf("FileVersion %d has no archived copy that can be restored, %w", lost[0].fileVersionID, lost[0].reason)
+		return usertext.With(fmt.Errorf("FileVersion %d has no archived copy that can be restored, %w", lost[0].fileVersionID, lost[0].reason), "YATM found no usable copy of %d selected files. If a damaged copy exists, select Allow damaged copies. If not, remove these files from the selection.", len(lost))
 	}
 	return db.Model(&Config{}).Where("id = ?", 1).Update("manifest_frozen", true).Error
 }

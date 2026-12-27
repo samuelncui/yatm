@@ -7,6 +7,8 @@ import (
 	"io"
 	"io/fs"
 	"sync"
+
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 func (t *transfer) readContent() {
@@ -190,9 +192,9 @@ func (t *transfer) checkLength(read int64, ended bool) error {
 		return t.sourceFailure(fmt.Errorf("%w, decoded size differs from declared size %d", ErrEncodedContent, size))
 	}
 	if read > size {
-		return t.sourceFailure(fmt.Errorf("content size mismatch, the source grew beyond the expected %d bytes", size))
+		return t.sourceFailure(usertext.With(fmt.Errorf("content size mismatch, the source grew beyond the expected %d bytes", size), "This file is larger than YATM expected. Possibly a program changed it during the read. Check the file."))
 	}
-	return t.sourceFailure(fmt.Errorf("content size mismatch, read=%d, expected=%d: %w", read, size, io.ErrUnexpectedEOF))
+	return t.sourceFailure(usertext.With(fmt.Errorf("content size mismatch, read=%d, expected=%d: %w", read, size, io.ErrUnexpectedEOF), "This file is shorter than YATM expected. Possibly it is damaged, or a program changed it. Check the file."))
 }
 
 // fill reads the next len(p) bytes and ends the read's part in a shared turn at once, also when the source

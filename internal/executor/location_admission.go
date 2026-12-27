@@ -10,6 +10,7 @@ import (
 	"github.com/samuelncui/yatm/internal/executor/observation"
 	"github.com/samuelncui/yatm/internal/fileio/signature"
 	"github.com/samuelncui/yatm/internal/library"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 // AdmitLocationEntries admits a small explicit selection of live ordinary files through the same
@@ -26,7 +27,7 @@ func (e *Executor) AdmitLocationEntries(ctx context.Context, refs []*entity.Loca
 			return nil, library.ErrLocationConflict
 		}
 		if library.IsLocationTrashPath(ref.Path) {
-			return nil, fmt.Errorf("Trash content cannot be added to Library")
+			return nil, usertext.With(fmt.Errorf("Trash content cannot be added to Library"), "You cannot add items in the Trash to the Library. Move them out first.")
 		}
 		if seen[ref.Path] {
 			return nil, fmt.Errorf("duplicate admission path %q", ref.Path)
@@ -45,7 +46,7 @@ func (e *Executor) AdmitLocationEntries(ctx context.Context, refs []*entity.Loca
 		}
 		location = current
 		if !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("only ordinary files have Library associations")
+			return nil, usertext.With(fmt.Errorf("only ordinary files have Library associations"), "You can add only ordinary files to the Library. Select a file.")
 		}
 		item, err := selectedFileObservation(tracker, location, ref, info)
 		if err != nil {

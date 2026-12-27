@@ -12,6 +12,7 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/transfer"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 // VerifyObservedContent reads actual bytes when satisfying a Restore from an existing output.
@@ -188,7 +189,7 @@ func (e *Executor) captureOriginalBatch(ctx context.Context, tracker *Tracker, i
 			return ErrAccessExcluded
 		}
 		if !observed.Mode().IsRegular() {
-			return fmt.Errorf("original is not an ordinary file")
+			return usertext.With(fmt.Errorf("original is not an ordinary file"), "The original of %q is not a regular file. Scan its Location, and create the Job again.", original.Path)
 		}
 
 		// Carry this same observation into shared identity admission and optional hashing.

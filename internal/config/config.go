@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 	"gopkg.in/yaml.v2"
 )
@@ -113,24 +114,24 @@ var volumeGroupName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 func (s Scripts) Validate() error {
 	groups := s.Volume.Groups
 	if len(groups) > 0 && s.Volume.Info == "" {
-		return fmt.Errorf("scripts.volume.info is required when scripts.volume.groups is configured")
+		return usertext.With(fmt.Errorf("scripts.volume.info is required when scripts.volume.groups is configured"), "The file config.yaml has Script groups but no Volume info script. Set scripts.volume.info.")
 	}
 	names := make(map[string]struct{}, len(groups))
 	recommended := make(map[string]string)
 	for index, group := range groups {
 		if !volumeGroupName.MatchString(group.Name) {
-			return fmt.Errorf("scripts.volume.groups[%d].name %q must match [A-Za-z0-9._-]+", index, group.Name)
+			return usertext.With(fmt.Errorf("scripts.volume.groups[%d].name %q must match [A-Za-z0-9._-]+", index, group.Name), "A Script group name in config.yaml is not valid. Use only letters, digits, dots, underscores and hyphens.")
 		}
 		if _, ok := names[group.Name]; ok {
-			return fmt.Errorf("scripts.volume.groups name %q is used twice", group.Name)
+			return usertext.With(fmt.Errorf("scripts.volume.groups name %q is used twice", group.Name), "Two Script groups in config.yaml have the same name. Give each group its own name.")
 		}
 		names[group.Name] = struct{}{}
 		if group.Mount == "" || group.Umount == "" {
-			return fmt.Errorf("scripts.volume.groups %q requires mount and umount", group.Name)
+			return usertext.With(fmt.Errorf("scripts.volume.groups %q requires mount and umount", group.Name), "A Script group in config.yaml has no mount or umount script. Set both scripts.")
 		}
 		for _, kind := range group.Types {
 			if other, ok := recommended[kind]; ok && other != group.Name {
-				return fmt.Errorf("scripts.volume.groups %q and %q are both recommended for type %q", other, group.Name, kind)
+				return usertext.With(fmt.Errorf("scripts.volume.groups %q and %q are both recommended for type %q", other, group.Name, kind), "The file config.yaml recommends two Script groups for one disk type. Keep the type in one group.")
 			}
 			recommended[kind] = group.Name
 		}
@@ -154,7 +155,7 @@ type PreviewGenerator struct {
 func GetConfig(path string) *Config {
 	conf, err := Load(path)
 	if err != nil {
-		panic(err)
+		panic(usertext.Describe(err))
 	}
 	logrus.Info("configuration loaded")
 	return conf
@@ -165,7 +166,14 @@ func Load(path string) (*Config, error) {
 	// Keep read-only preflight independent of service resources and admission state.
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("open config file failed, %w", err)
+		err = fmt.Errorf("open config file failed, %w", err)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, usertext.With(err, "YATM cannot find the configuration file %q. Create the file, or give its path with -config.", path)
+		}
+		if errors.Is(err, os.ErrPermission) {
+			return nil, usertext.With(err, "YATM cannot read the configuration file %q. Give the service permission to read it.", path)
+		}
+		return nil, err
 	}
 	return Parse(data)
 }
@@ -176,7 +184,7 @@ func Load(path string) (*Config, error) {
 func Parse(data []byte) (*Config, error) {
 	conf := new(Config)
 	if err := yaml.NewDecoder(bytes.NewReader(data)).Decode(conf); err != nil {
-		return nil, fmt.Errorf("decode config file failed, %w", err)
+		return nil, usertext.With(fmt.Errorf("decode config file failed, %w", err), "The configuration file is not valid YAML, or a value has the wrong type. Correct the line in Details.")
 	}
 	var flat struct {
 		Scripts map[string]any `yaml:"scripts"`
@@ -193,8 +201,9 @@ func Parse(data []byte) (*Config, error) {
 	if len(keys) > 0 {
 		slices.Sort(keys)
 		grouped := FlatScriptKeys[keys[0]]
-		return nil, fmt.Errorf("invalid config file, %w: scripts.%s belongs at scripts.%s.%s; an upgrade regroups every flat key (yatm-migrate -phase config-plan, then config-apply), or move them as templates/config.example.yaml shows",
+		err := fmt.Errorf("invalid config file, %w: scripts.%s belongs at scripts.%s.%s; an upgrade regroups every flat key (yatm-migrate -phase config-plan, then config-apply), or move them as templates/config.example.yaml shows",
 			ErrFlatScripts, keys[0], grouped[0], grouped[1])
+		return nil, usertext.With(err, "The scripts section of config.yaml uses an old layout. Move each key as templates/config.example.yaml shows.")
 	}
 	if err := conf.Scripts.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid config file, %w", err)

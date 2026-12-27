@@ -9,6 +9,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/tools"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 )
 
@@ -39,7 +40,7 @@ func runIdentification(ctx context.Context, logger *logrus.Logger, work, script,
 	cmd.Env = append(cmd.Env, fmt.Sprintf("DEVICE=%s", device))
 	data, err := tools.RunCmdWithReturn(logger, cmd, work)
 	if err != nil {
-		return nil, fmt.Errorf("read %s info failed, device=%q, %w", name, device, err)
+		return nil, usertext.With(fmt.Errorf("read %s info failed, device=%q, %w", name, device, err), "YATM cannot identify the medium in this device. Make sure that a medium is loaded and that the device is ready.")
 	}
 	report := new(Report)
 	if err := json.Unmarshal(data, report); err != nil {

@@ -84,6 +84,27 @@ func (e *CommandError) Error() string {
 	return fmt.Sprintf("Tape command failed, status=%02x sense=%x/%02x%02x deferred=%t", e.Response.Status, e.Sense.Key, e.Sense.ASC, e.Sense.ASCQ, e.Sense.Deferred)
 }
 
+// UserText says what the common sense codes mean to the user, and nothing for any other.
+func (e *CommandError) UserText() string {
+	switch sense := e.Sense; {
+	case sense.ASC == 0x74:
+		return "The encryption key does not match the data on this Tape."
+	case sense.Key == 2 && sense.ASC == 0x3a:
+		return "No Tape is loaded. Load a Tape. Then start again."
+	case sense.Key == 2:
+		return "The drive is not ready. Wait until it is ready. Then start again."
+	case sense.Key == 3 && sense.ASC == 0x11:
+		return "The drive cannot read this part of the Tape. Clean the drive, or use another copy."
+	case sense.Key == 3 && sense.ASC == 0x0c:
+		return "The drive cannot write this part of the Tape. Clean the drive, or use a different Tape."
+	case sense.Key == 4:
+		return "The drive reports a hardware fault. Check the drive."
+	case sense.Key == 7 && sense.ASC == 0x27:
+		return "The Tape is write-protected. Move its write-protect switch. Then start again."
+	}
+	return ""
+}
+
 // ErrMediumError marks the one MEDIUM ERROR Records reports as a known outcome: a current one on
 // READ without boundary flags, where the drive could not read the medium at the command's position.
 var ErrMediumError = errors.New("Tape READ failed with a MEDIUM ERROR")

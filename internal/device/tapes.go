@@ -11,6 +11,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/device/tape"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 )
 
@@ -88,7 +89,7 @@ func (t *Tapes) CheckConfigured(device string) error {
 	if slices.Contains(t.devices, device) {
 		return nil
 	}
-	return fmt.Errorf("Tape device is not configured, device=%q", device)
+	return usertext.With(fmt.Errorf("Tape device is not configured, device=%q", device), "This Tape drive is not in the configuration file. Select a configured drive.")
 }
 
 // resolveLocked requires lock. It resolves only configured names, including udev symlinks, before any
@@ -196,7 +197,7 @@ func (t *Tapes) Inspect(ctx context.Context, device string) (*Inspection, error)
 		return nil, err
 	}
 	if !acquired {
-		return nil, fmt.Errorf("inspect Tape device is busy, device=%q", device)
+		return nil, usertext.With(fmt.Errorf("inspect Tape device is busy, device=%q", device), "Another operation uses this drive. Wait until it ends. Then start again.")
 	}
 	defer release()
 
@@ -215,7 +216,7 @@ func (t *Tapes) Identify(ctx context.Context, _ *Leases, device string, logger *
 
 func (t *Tapes) identify(ctx context.Context, device string, logger *logrus.Logger) (*Identification, error) {
 	if t.scripts.ReadInfo == "" {
-		return nil, fmt.Errorf("the Tape device-information script is not configured (scripts.tape.info); it identifies every LTFS and tar Tape")
+		return nil, usertext.With(fmt.Errorf("the Tape device-information script is not configured (scripts.tape.info); it identifies every LTFS and tar Tape"), "No Tape information script is configured. Set scripts.tape.info. Then restart the service.")
 	}
 	report, err := runIdentification(ctx, logger, t.work, t.scripts.ReadInfo, "tape", device)
 	if err != nil {
@@ -295,10 +296,10 @@ func (t *Tapes) InspectDevice(ctx context.Context, device string) (*entity.Inspe
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		reply.Reason, reply.Detail = tape.Reason(err), err.Error()
+		reply.Reason, reply.Detail = tape.Reason(err), usertext.Describe(err)
 		if errors.Is(err, tape.ErrBusy) {
 			reply.Device.Busy = true
-			reply.Device.Detail = err.Error()
+			reply.Device.Detail = usertext.Describe(err)
 			reply.Reason = entity.DeviceReason_DEVICE_REASON_BUSY
 		}
 		return reply, nil
@@ -308,7 +309,7 @@ func (t *Tapes) InspectDevice(ctx context.Context, device string) (*entity.Inspe
 	observed, err := t.provider.Inspect(ctx, identity)
 	retain = errors.Is(err, tape.ErrUncertain)
 	if retain {
-		t.queue.MarkUnavailable(key, "Tape command outcome is unknown; device retained for investigation")
+		t.queue.MarkUnavailable(key, "The drive did not confirm its last command. Check the drive and its cable. Then restart the service.")
 	}
 	if observed == nil {
 		if err != nil {
@@ -319,7 +320,7 @@ func (t *Tapes) InspectDevice(ctx context.Context, device string) (*entity.Inspe
 	observed.Device = reply.Device
 	if retain {
 		observed.Device.Busy = true
-		observed.Device.Detail = "Tape command outcome is unknown; device retained for investigation"
+		observed.Device.Detail = "The drive did not confirm its last command. Check the drive and its cable. Then restart the service."
 	}
 	if err != nil && !retain && ctx.Err() != nil {
 		return nil, ctx.Err()

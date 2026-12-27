@@ -12,6 +12,7 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/ignore"
 	"github.com/samuelncui/yatm/internal/library"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 func (e *Executor) FreezeRestoreDestination(ctx context.Context, requested *entity.RestoreDestination) (*entity.RestoreDestination, error) {
@@ -106,7 +107,7 @@ func (o *RestoreOutputs) Path(relative string) (string, error) {
 	}
 	joined := filepath.Join(o.path, filepath.FromSlash(relative))
 	if library.IsLocationTrashPath(filepath.ToSlash(joined)) {
-		return "", fmt.Errorf("Restore output cannot be inside Trash")
+		return "", usertext.With(fmt.Errorf("Restore output cannot be inside Trash"), "The Restore destination is in the Trash. Select another directory.")
 	}
 	full := filepath.Join(o.root, joined)
 	allowed := false
@@ -140,16 +141,16 @@ func (o *RestoreOutputs) Path(relative string) (string, error) {
 			return "", err
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return "", fmt.Errorf("%w: Restore output traverses a symlink: %q", ErrAccessExcluded, current)
+			return "", usertext.With(fmt.Errorf("%w: Restore output traverses a symlink: %q", ErrAccessExcluded, current), "The Restore destination contains the symbolic link %q. Select another directory, or remove the link.", current)
 		}
 		if info.IsDir() {
 			continue
 		}
 		if relative == "" {
-			return "", fmt.Errorf("%w: Restore directory is not a directory: %q", ErrAccessExcluded, current)
+			return "", usertext.With(fmt.Errorf("%w: Restore directory is not a directory: %q", ErrAccessExcluded, current), "The Restore destination %q is not a directory. Select a directory.", current)
 		}
 		if index < len(parts)-1 {
-			return "", fmt.Errorf("a file is in the way of the output directory, %w", &fs.PathError{Op: "open", Path: current, Err: syscall.ENOTDIR})
+			return "", usertext.With(fmt.Errorf("a file is in the way of the output directory, %w", &fs.PathError{Op: "open", Path: current, Err: syscall.ENOTDIR}), "A file is in the place of a necessary directory. Move the file %q.", current)
 		}
 	}
 	return full, nil
@@ -165,7 +166,7 @@ func (e *Executor) restoreLocationRoot(location *library.Location, legacy bool) 
 		return "", library.ErrLocationUnverified
 	}
 	if !e.originalAccess(root)("", true) {
-		return "", fmt.Errorf("legacy Restore root is outside administrator access")
+		return "", usertext.With(fmt.Errorf("legacy Restore root is outside administrator access"), "YATM does not have access to the destination of this Restore. Add %q to paths.access in config.yaml.", root)
 	}
 	return root, nil
 }

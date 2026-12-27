@@ -8,6 +8,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/device"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/proto"
 )
@@ -119,14 +120,14 @@ func AdmitTapeWrite(target *entity.ArchiveMediaTarget, stored *Descriptor) (*ent
 	switch resolved.Mode {
 	case entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_FORMAT:
 		if stored != nil {
-			return nil, fmt.Errorf("Tape already exists in the Library; delete its Media metadata explicitly before formatting, barcode=%q", barcode)
+			return nil, usertext.With(fmt.Errorf("Tape already exists in the Library; delete its Media metadata explicitly before formatting, barcode=%q", barcode), "This Tape is already in the Library. Select APPEND to add files. To erase the Tape, first remove its Media from the Library.")
 		}
 	case entity.ArchiveWriteMode_ARCHIVE_WRITE_MODE_APPEND:
 		if stored == nil || stored.Profile.GetTape() == nil {
-			return nil, fmt.Errorf("APPEND requires available registered Tape Media")
+			return nil, usertext.With(fmt.Errorf("APPEND requires available registered Tape Media"), "This Tape is not in the Library. Select FORMAT, or first run a Media Scan of the Tape.")
 		}
 		if given := resolved.GetProfile().GetTape().FormatName(); given != "" && given != stored.Profile.GetTape().FormatName() {
-			return nil, fmt.Errorf("APPEND format differs from the immutable Tape profile")
+			return nil, usertext.With(fmt.Errorf("APPEND format differs from the immutable Tape profile"), "APPEND uses the format that is on this Tape. Select that format.")
 		}
 	default:
 		return nil, fmt.Errorf("Tape write mode is unsupported, mode=%s", resolved.Mode)

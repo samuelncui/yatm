@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -193,7 +194,7 @@ func inspectNavigation(ctx context.Context, transport Transport, report *entity.
 func navigationReportError(report *entity.InspectDeviceResponse, err error) error {
 	// Unsupported optional reporting is unknown operation support, not a hardware capability conclusion.
 	f := feature(report, entity.DeviceFeatureKind_DEVICE_FEATURE_KIND_LOCATE)
-	f.Availability, f.Reason, f.Detail = entity.DeviceFeatureAvailability_DEVICE_FEATURE_AVAILABILITY_UNKNOWN, Reason(err), err.Error()
+	f.Availability, f.Reason, f.Detail = entity.DeviceFeatureAvailability_DEVICE_FEATURE_AVAILABILITY_UNKNOWN, Reason(err), usertext.Describe(err)
 	if errors.Is(err, ErrUncertain) {
 		f.Availability = entity.DeviceFeatureAvailability_DEVICE_FEATURE_AVAILABILITY_UNAVAILABLE
 	}

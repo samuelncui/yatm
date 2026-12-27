@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/samuelncui/yatm/internal/library"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -82,7 +83,7 @@ func (m *identicalResultManager) reserve() error {
 	if m.live+m.building >= 2 {
 		m.mu.Unlock()
 		closeIdenticalSnapshots(closed)
-		return status.Error(codes.ResourceExhausted, "too many active identical results")
+		return status.Error(codes.ResourceExhausted, usertext.Describe(usertext.With(errors.New("too many active identical results"), "Too many results of identical files are in use. Wait until one is free, then search again.")))
 	}
 	m.building++
 	m.mu.Unlock()
@@ -122,7 +123,7 @@ func (m *identicalResultManager) acquire(id string) (*identicalResult, error) {
 	}
 	m.mu.Unlock()
 	if result == nil {
-		return nil, status.Error(codes.OutOfRange, "identical result expired or unknown")
+		return nil, status.Error(codes.OutOfRange, "This result is no longer available. Find identical files again.")
 	}
 	return result, nil
 }
@@ -166,7 +167,7 @@ func (m *identicalResultManager) close(id string) error {
 	m.mu.Unlock()
 	closeIdenticalSnapshot(snapshot)
 	if result == nil {
-		return status.Error(codes.OutOfRange, "identical result expired or unknown")
+		return status.Error(codes.OutOfRange, "This result is no longer available. Find identical files again.")
 	}
 	return nil
 }

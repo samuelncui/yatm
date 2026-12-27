@@ -8,6 +8,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/compression"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -36,11 +37,11 @@ func ValidateCompression(value *entity.CompressionSettings) error {
 		seen := make(map[string]struct{}, len(list.value.GetExtensions()))
 		for _, extension := range list.value.GetExtensions() {
 			if err := validateExtension(extension); err != nil {
-				return fmt.Errorf("%s extension %q is invalid, %w", list.name, extension, err)
+				return usertext.With(fmt.Errorf("%s extension %q is invalid, %w", list.name, extension, err), "The extension %q is not valid. Enter it without dots, slashes or spaces.", extension)
 			}
 			key := strings.ToLower(extension)
 			if _, ok := seen[key]; ok {
-				return fmt.Errorf("%s extension %q is duplicated", list.name, extension)
+				return usertext.With(fmt.Errorf("%s extension %q is duplicated", list.name, extension), "The extension %q is in one list twice. Remove one of the two.", extension)
 			}
 			seen[key] = struct{}{}
 		}
@@ -82,16 +83,16 @@ func ValidateCompressionOptions(value *entity.CompressionOptions) error {
 	}
 	if value.Algorithm != nil {
 		if _, ok := compression.ParseAlgorithm(value.GetAlgorithm()); !ok {
-			return fmt.Errorf("algorithm must be zstd or lz4")
+			return usertext.With(fmt.Errorf("algorithm must be zstd or lz4"), "The compression Algorithm is not supported. Select zstd or lz4.")
 		}
 	}
 	if value.Level != nil {
 		if _, ok := compression.LevelOf(value.GetLevel()); !ok {
-			return fmt.Errorf("level must be FASTEST, DEFAULT, BETTER or BEST")
+			return usertext.With(fmt.Errorf("level must be FASTEST, DEFAULT, BETTER or BEST"), "The compression Level is not supported. Select one of the levels in the Level list.")
 		}
 	}
 	if value.Workers != nil && (value.GetWorkers() < 1 || value.GetWorkers() > entity.MaxCompressionWorkers) {
-		return fmt.Errorf("workers must be between 1 and %d", entity.MaxCompressionWorkers)
+		return usertext.With(fmt.Errorf("workers must be between 1 and %d", entity.MaxCompressionWorkers), "Workers is out of range. Set it from 1 to %d.", entity.MaxCompressionWorkers)
 	}
 	if value.FrameSizeMib != nil {
 		return compression.CheckFrameBytes(FrameBytes(value))

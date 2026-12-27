@@ -17,6 +17,7 @@ import (
 	"github.com/samuelncui/yatm/internal/media"
 	"github.com/samuelncui/yatm/internal/media/readplan"
 	"github.com/samuelncui/yatm/internal/transfer"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -515,7 +516,7 @@ func (s *copyItems) reuseOutput(ctx context.Context, copy *copyCandidate) (bool,
 	// Other content at an unclaimed name is a conflict decided when the output is created; a
 	// claimed path holds only this Job's empty output until the engine replaces it.
 	if exists && output.OutputReadMediaID != 0 && !s.runner.emptyOutput(copy.TargetPath) {
-		return false, &restoreItemError{fmt.Errorf("reserved Restore output changed: %q", copy.TargetPath)}
+		return false, &restoreItemError{usertext.With(fmt.Errorf("reserved Restore output changed: %q", copy.TargetPath), "A different file is at the output path %q. Move that file. Then load the same Media again.", copy.TargetPath)}
 	}
 
 	return false, nil
@@ -525,9 +526,9 @@ func (s *copyItems) reuseOutput(ctx context.Context, copy *copyCandidate) (bool,
 // since each side finishes its own files.
 func unfinalized(mediaID int64) error {
 	if mediaID == scratchMediaID {
-		return &restoreItemError{errors.New("pending Restore output is a finished rebuild; restore without Media completes it")}
+		return &restoreItemError{usertext.With(errors.New("pending Restore output is a finished rebuild; restore without Media completes it"), "YATM already rebuilt this file but did not complete it. Use Restore without Media.")}
 	}
-	return &restoreItemError{fmt.Errorf("pending Restore output requires finalization of Media %d", mediaID)}
+	return &restoreItemError{usertext.With(fmt.Errorf("pending Restore output requires finalization of Media %d", mediaID), "A different Media wrote this file and did not complete it. Load that Media again.")}
 }
 
 // resolve binds one pending read without repeating output checks already done by complete planning.
@@ -688,7 +689,7 @@ func (a *jobRestoreRunner) recordItemFailure(ctx context.Context, copy *copyCand
 		if detail == nil {
 			detail = &entity.RestoreResultDetail{}
 		}
-		detail.Message = err.Error()
+		detail.Message = usertext.Describe(err)
 		if writeErr := a.db.WithContext(ctx).Model(&File{}).Where("item_id = ?", copy.ItemID).Update("result_detail", detail).Error; writeErr != nil {
 			return writeErr
 		}
@@ -769,7 +770,7 @@ func (a *jobRestoreRunner) completeCopy(
 
 	// The engine owns interrupted-target cleanup, and a
 	// rejected mismatch is removed so the same operation can retry it.
-	mismatch := fmt.Errorf("restore file checksum mismatch, media_path=%q", copy.MediaPath)
+	mismatch := usertext.With(fmt.Errorf("restore file checksum mismatch, media_path=%q", copy.MediaPath), "The copy on this Media is damaged. YATM did not restore the file. Use another copy, or allow damaged copies in a new Restore.")
 	return nil, false, itemFailure(errors.Join(mismatch, a.removeOutput(copy)))
 }
 

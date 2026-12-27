@@ -7,6 +7,7 @@ import (
 	"reflect"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"gorm.io/gorm"
@@ -209,7 +210,7 @@ func (g Group[T]) Save(ctx context.Context, value T) (T, error) {
 	}
 	if err := g.validate(next); err != nil {
 		var zero T
-		return zero, fmt.Errorf("%w, group=%s: %v", ErrInvalid, g.definition.key, err)
+		return zero, fmt.Errorf("%w, group=%s: %w", ErrInvalid, g.definition.key, err)
 	}
 	data, err := (protojson.MarshalOptions{EmitUnpopulated: true}).Marshal(next)
 	if err != nil {
@@ -283,31 +284,31 @@ func ValidateJob(value *entity.JobSettings) error {
 	// Each pipeline limit stays within what the transfer engine can run with.
 	settings := value.GetExecution()
 	if settings.GetReadBatch() < 1 {
-		return fmt.Errorf("Job execution read batch must be at least 1")
+		return usertext.With(fmt.Errorf("Job execution read batch must be at least 1"), "Manifest batch (items) is too small. Set it to 1 or more.")
 	}
 	if settings.GetReadBufferMax() < 1 || settings.GetReadBufferMax() > MaxJobBufferItems {
-		return fmt.Errorf("Job execution read buffer must be between 1 and %d", MaxJobBufferItems)
+		return usertext.With(fmt.Errorf("Job execution read buffer must be between 1 and %d", MaxJobBufferItems), "Queued read items is out of range. Set it from 1 to %d.", MaxJobBufferItems)
 	}
 	if settings.GetWriteBufferMax() < 1 || settings.GetWriteBufferMax() > MaxJobBufferItems {
-		return fmt.Errorf("Job execution write buffer must be between 1 and %d", MaxJobBufferItems)
+		return usertext.With(fmt.Errorf("Job execution write buffer must be between 1 and %d", MaxJobBufferItems), "Queued results is out of range. Set it from 1 to %d.", MaxJobBufferItems)
 	}
 	if settings.GetWriteBatchSize() < 1 {
-		return fmt.Errorf("Job execution write batch must be at least 1")
+		return usertext.With(fmt.Errorf("Job execution write batch must be at least 1"), "Results per update is too small. Set it to 1 or more.")
 	}
 	if settings.GetWriteBatchSize() > settings.GetWriteBufferMax() {
-		return fmt.Errorf("Job execution write batch must not exceed the write buffer")
+		return usertext.With(fmt.Errorf("Job execution write batch must not exceed the write buffer"), "Results per update is larger than Queued results. Decrease it, or increase Queued results.")
 	}
 	if settings.GetFlushIntervalMs() < MinJobFlushIntervalMs {
-		return fmt.Errorf("Job execution flush interval must be at least %d milliseconds", MinJobFlushIntervalMs)
+		return usertext.With(fmt.Errorf("Job execution flush interval must be at least %d milliseconds", MinJobFlushIntervalMs), "Result flush interval (ms) is too small. Set it to %d or more.", MinJobFlushIntervalMs)
 	}
 	if settings.GetDiskTurnMib() < 1 || settings.GetDiskTurnMib() > MaxDiskTurnMib {
-		return fmt.Errorf("Job execution disk turn must be between 1 and %d MiB", MaxDiskTurnMib)
+		return usertext.With(fmt.Errorf("Job execution disk turn must be between 1 and %d MiB", MaxDiskTurnMib), "Disk turn (MiB) is out of range. Set it from 1 to %d.", MaxDiskTurnMib)
 	}
 	if settings.GetBufferMemoryMib() < MinBufferMemoryMib || settings.GetBufferMemoryMib() > MaxBufferMemoryMib {
-		return fmt.Errorf("Job execution buffer memory must be between %d and %d MiB", MinBufferMemoryMib, MaxBufferMemoryMib)
+		return usertext.With(fmt.Errorf("Job execution buffer memory must be between %d and %d MiB", MinBufferMemoryMib, MaxBufferMemoryMib), "Buffer memory (MiB) is out of range. Set it from %d to %d.", MinBufferMemoryMib, MaxBufferMemoryMib)
 	}
 	if settings.GetBufferMemoryMib() < MinBufferTurns*settings.GetDiskTurnMib() {
-		return fmt.Errorf("Job execution buffer memory must hold at least four disk turns")
+		return usertext.With(fmt.Errorf("Job execution buffer memory must hold at least four disk turns"), "Buffer memory (MiB) is too small. Set it to four times Disk turn (MiB) or more.")
 	}
 	return nil
 }

@@ -7,6 +7,7 @@ import (
 	"reflect"
 
 	"github.com/samuelncui/yatm/internal/config"
+	"github.com/samuelncui/yatm/internal/usertext"
 	yamlold "gopkg.in/yaml.v2"
 	"gopkg.in/yaml.v3"
 )
@@ -166,7 +167,7 @@ func groupScripts(root *yaml.Node) (bool, error) {
 		}
 		for child := 0; child < len(kind.Content); child += 2 {
 			if kind.Content[child].Value == grouped[1] {
-				return false, fmt.Errorf("configuration has both scripts.%s and scripts.%s.%s; keep one", key.Value, grouped[0], grouped[1])
+				return false, usertext.With(fmt.Errorf("configuration has both scripts.%s and scripts.%s.%s; keep one", key.Value, grouped[0], grouped[1]), "The file config.yaml sets one script in the old and the new layout. Keep only one.")
 			}
 		}
 		key.Value = grouped[1]
@@ -180,7 +181,7 @@ func groupScripts(root *yaml.Node) (bool, error) {
 func configurationMapping(parent *yaml.Node, key string) (*yaml.Node, error) {
 	for index := 0; index < len(parent.Content); index += 2 {
 		if parent.Content[index].Value == "<<" {
-			return nil, fmt.Errorf("configuration conversion requires explicit mappings; expand YAML merge keys first")
+			return nil, usertext.With(fmt.Errorf("configuration conversion requires explicit mappings; expand YAML merge keys first"), "The file config.yaml uses YAML aliases or merge keys. Write the values in full, then try again.")
 		}
 		if parent.Content[index].Value != key {
 			continue
@@ -191,7 +192,7 @@ func configurationMapping(parent *yaml.Node, key string) (*yaml.Node, error) {
 		}
 		for child := 0; child < len(node.Content); child += 2 {
 			if node.Content[child].Value == "<<" || node.Content[child+1].Kind == yaml.AliasNode {
-				return nil, fmt.Errorf("configuration %s contains aliases or merges; expand them before conversion", key)
+				return nil, usertext.With(fmt.Errorf("configuration %s contains aliases or merges; expand them before conversion", key), "The file config.yaml uses YAML aliases or merge keys. Write the values in full, then try again.")
 			}
 		}
 		return node, nil

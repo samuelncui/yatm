@@ -20,6 +20,7 @@ import (
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/resource"
 	settingspkg "github.com/samuelncui/yatm/internal/settings"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 )
 
@@ -44,7 +45,7 @@ func main() {
 	defer stop()
 	if err := exportLibrary(ctx, *configOpt, *typesOpt, *outputOpt); err != nil {
 		stop()
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, usertext.Describe(err))
 		os.Exit(1)
 	}
 }
@@ -63,7 +64,7 @@ func exportLibrary(ctx context.Context, configPath, typeNames, outputPath string
 	for _, part := range parts {
 		value, known := entity.LibraryEntityType_value["LIBRARY_ENTITY_TYPE_"+strings.ToUpper(strings.TrimSpace(part))]
 		if !known || value == int32(entity.LibraryEntityType_LIBRARY_ENTITY_TYPE_UNSPECIFIED) {
-			return fmt.Errorf("invalid export type %q", part)
+			return usertext.With(fmt.Errorf("invalid export type %q", part), "%q is not a type that you can export. Use file, media or position in -types.", part)
 		}
 		types = append(types, entity.LibraryEntityType(value))
 	}
@@ -102,7 +103,7 @@ func streamLibrary(ctx context.Context, configPath string, output io.Writer, typ
 		return err
 	}
 	if empty {
-		return errors.New("the database of database.dsn holds no Catalog")
+		return usertext.With(errors.New("the database of database.dsn holds no Catalog"), "The database of database.dsn is empty. Run the command in the installation directory.")
 	}
 	if err := dataformat.CheckBundles(db, conf.Paths.Work); err != nil {
 		return err
@@ -154,7 +155,7 @@ func writeLibraryExport(ctx context.Context, output string, stream func(io.Write
 	temporary := filepath.Join(filepath.Dir(target), ".yatm-export-"+id.String()+".tmp")
 	file, err := os.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0666)
 	if err != nil {
-		return fmt.Errorf("create temporary export output failed, path=%q, %w", output, err)
+		return usertext.With(fmt.Errorf("create temporary export output failed, path=%q, %w", output, err), "YATM cannot create the output file. Make sure that you can write to its directory.")
 	}
 	closed := false
 	defer func() {

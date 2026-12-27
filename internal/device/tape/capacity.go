@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -233,7 +234,7 @@ func (d *Device) reportCapacity(sample *CapacitySample, issued bool, err error) 
 	f.Support, f.Availability, f.Reason = entity.DeviceFeatureSupport_DEVICE_FEATURE_SUPPORT_UNKNOWN, entity.DeviceFeatureAvailability_DEVICE_FEATURE_AVAILABILITY_UNKNOWN, entity.DeviceReason_DEVICE_REASON_NOT_READY
 	f.Detail = "Capacity estimate unavailable"
 	if err != nil {
-		f.Reason, f.Detail = Reason(err), err.Error()
+		f.Reason, f.Detail = Reason(err), usertext.Describe(err)
 		if f.Reason == entity.DeviceReason_DEVICE_REASON_UNSUPPORTED {
 			f.Support = entity.DeviceFeatureSupport_DEVICE_FEATURE_SUPPORT_UNSUPPORTED
 			f.Availability = entity.DeviceFeatureAvailability_DEVICE_FEATURE_AVAILABILITY_UNAVAILABLE

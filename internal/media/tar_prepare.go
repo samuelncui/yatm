@@ -11,6 +11,7 @@ import (
 	"github.com/samuelncui/yatm/internal/device"
 	"github.com/samuelncui/yatm/internal/device/tape"
 	"github.com/samuelncui/yatm/internal/transfer/framedtar"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 )
 
@@ -92,13 +93,13 @@ func verifyTarFirstRecord(ctx context.Context, records tape.Records) error {
 	defer source.stop()
 	record, res, err := source.next(ctx)
 	if err != nil {
-		return fmt.Errorf("APPEND cannot read the first record of Tape file 0 with the saved key and record policy, %w", err)
+		return usertext.With(fmt.Errorf("APPEND cannot read the first record of Tape file 0 with the saved key and record policy, %w", err), "YATM cannot read the start of this Tape with its saved key. Use a different Tape.")
 	}
 	if res.Filemark || res.EOD {
 		return nil
 	}
 	if res.Bytes != records.Mode.MaximumBytes {
-		return fmt.Errorf("APPEND finds the first record of Tape file 0 is %d bytes, not the saved record size of %d", res.Bytes, records.Mode.MaximumBytes)
+		return usertext.With(fmt.Errorf("APPEND finds the first record of Tape file 0 is %d bytes, not the saved record size of %d", res.Bytes, records.Mode.MaximumBytes), "The record size on this Tape differs from the Library. Use the correct Tape.")
 	}
 
 	// Only the member's header is read, from this record and, for a long header chain, the next ones.

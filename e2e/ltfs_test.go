@@ -733,7 +733,7 @@ func requireDeviceRetained(t *testing.T, exe *executor.Executor, device string) 
 	t.Helper()
 	summary := deviceSummary(t, exe, device)
 	require.True(t, summary.Busy, "a failed unmount retains the device")
-	require.Equal(t, "Tape cleanup failed; device retained for investigation", summary.Detail)
+	require.Equal(t, "YATM could not release this device after a failure. Check the device. Then restart the service.", summary.Detail)
 }
 
 func positionSHA256(signature []byte) []byte {

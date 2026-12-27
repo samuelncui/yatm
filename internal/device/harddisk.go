@@ -11,6 +11,7 @@ import (
 
 	"github.com/samuelncui/yatm/internal/device/disk"
 	"github.com/samuelncui/yatm/internal/tools"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 )
 
@@ -85,7 +86,7 @@ func (d *HardDisk) Format(ctx context.Context, label string) (*Identification, e
 	cmd := exec.CommandContext(ctx, d.group.Format)
 	cmd.Env = append(cmd.Env, fmt.Sprintf("DEVICE=%s", d.device), fmt.Sprintf("MEDIA_NAME=%s", label))
 	if err := tools.RunCmd(d.logger, cmd); err != nil {
-		return nil, fmt.Errorf("format Volume disk failed, device=%q, %w", d.device, err)
+		return nil, usertext.With(fmt.Errorf("format Volume disk failed, device=%q, %w", d.device, err), "YATM cannot format this disk. Read the log for the output of the script.")
 	}
 
 	// The disk's new filesystem names the Volume.
@@ -106,7 +107,7 @@ func (d *HardDisk) RecoverMount(ctx context.Context) error {
 		return nil
 	}
 	mounts := d.checked.MountPoints
-	elsewhere := fmt.Errorf("Volume disk is mounted elsewhere, unmount it first, device=%q mounted_at=%q", d.device, strings.Join(mounts, ", "))
+	elsewhere := usertext.With(fmt.Errorf("Volume disk is mounted elsewhere, unmount it first, device=%q mounted_at=%q", d.device, strings.Join(mounts, ", ")), "This disk is mounted at %s. Unmount the disk. Then start again.", strings.Join(mounts, ", "))
 	identity := d.identified.Identity
 	if identity == "" || len(mounts) != 1 {
 		return elsewhere
@@ -119,7 +120,7 @@ func (d *HardDisk) RecoverMount(ctx context.Context) error {
 		return elsewhere
 	}
 	if d.disks.mountOpen(own) {
-		return fmt.Errorf("Volume disk is in use by an open session, device=%q mounted_at=%q", d.device, mounts[0])
+		return usertext.With(fmt.Errorf("Volume disk is in use by an open session, device=%q mounted_at=%q", d.device, mounts[0]), "Another operation uses this disk. Wait until it ends. Then start again.")
 	}
 
 	// The recovery finishes even when the attempt is canceled meanwhile.
@@ -167,7 +168,7 @@ func (d *HardDisk) Mount(ctx context.Context) (_ string, returnErr error) {
 		fmt.Sprintf("DEVICE=%s", d.device), fmt.Sprintf("MOUNT_POINT=%s", mountPoint), fmt.Sprintf("MEDIA_FORMAT=%s", d.identified.Format),
 	)
 	if err := tools.RunCmd(d.logger, cmd); err != nil {
-		return "", errors.Join(fmt.Errorf("mount Volume failed, device=%q, %w", d.device, err), d.unmount(context.WithoutCancel(ctx), mountPoint))
+		return "", errors.Join(usertext.With(fmt.Errorf("mount Volume failed, device=%q, %w", d.device, err), "YATM cannot open the Volume on this disk. Read the log for the output of the script."), d.unmount(context.WithoutCancel(ctx), mountPoint))
 	}
 	d.logger.Infof("Volume mounted, device=%q mount_point=%q", d.device, mountPoint)
 	d.mountPoint, d.release = mountPoint, release
@@ -204,7 +205,7 @@ func (d *HardDisk) unmount(ctx context.Context, mountPoint string) error {
 
 // keepUnavailable retains what the disk holds through settlement, since its mount state is unknown.
 func (d *HardDisk) keepUnavailable() {
-	const detail = "Volume cleanup failed; disk retained for investigation"
+	const detail = "YATM could not release this disk after a failure. Check the disk. Then restart the service."
 	d.leases.Retain(d.diskKey, detail)
 	if d.identityKey != "" {
 		d.leases.Retain(d.identityKey, detail)

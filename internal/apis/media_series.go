@@ -11,6 +11,7 @@ import (
 	"github.com/samuelncui/yatm/internal/executor"
 	"github.com/samuelncui/yatm/internal/library"
 	"github.com/samuelncui/yatm/internal/parity"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/proto"
 )
@@ -120,7 +121,7 @@ func (s *mediaService) InspectSeries(ctx context.Context, req *entity.InspectSer
 	}
 	response.Computation = &entity.SeriesComputation{Group: int64(progress.Group), DoneBytes: progress.DoneBytes, TotalBytes: progress.TotalBytes}
 	if failure != nil {
-		response.Computation.Error = failure.Error()
+		response.Computation.Error = usertext.Describe(failure)
 	}
 	if progress.Remaining > 0 {
 		response.Computation.RemainingMs = proto.Int64(progress.Remaining.Milliseconds())

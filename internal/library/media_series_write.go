@@ -9,6 +9,7 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/parity"
 	"github.com/samuelncui/yatm/internal/resource"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/protobuf/proto"
 	"gorm.io/gorm"
 )
@@ -332,7 +333,7 @@ func readSeries(tx *gorm.DB, id int64) (*MediaSeries, []*Media, error) {
 // checkNextMember checks that a series takes a member with this number now.
 func checkNextMember(series *MediaSeries, members []*Media, number int64, closing bool) error {
 	if series.ClosedAtNS != nil {
-		return fmt.Errorf("%w, series %d is closed", ErrInvalidSeries, series.ID)
+		return usertext.With(fmt.Errorf("%w, series %d is closed", ErrInvalidSeries, series.ID), "This Media series is closed. Select another Media series.")
 	}
 	next := int64(1)
 	for _, member := range members {
@@ -341,7 +342,7 @@ func checkNextMember(series *MediaSeries, members []*Media, number int64, closin
 			return fmt.Errorf("%w, member %d of series %d is not sealed", ErrInvalidSeries, *member.SeriesNumber, series.ID)
 		}
 		if facts.GetClosing() && !closing {
-			return fmt.Errorf("%w, series %d has closing Media and takes no data member", ErrInvalidSeries, series.ID)
+			return usertext.With(fmt.Errorf("%w, series %d has closing Media and takes no data member", ErrInvalidSeries, series.ID), "This Media series is being closed and accepts no more data. Select another Media series.")
 		}
 		next = *member.SeriesNumber + 1
 	}

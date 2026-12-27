@@ -6,14 +6,15 @@ import (
 	"os"
 
 	"github.com/samuelncui/godf"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 var (
 	// errScratchSpace refuses a step whose files do not fit its scratch directory.
-	errScratchSpace = errors.New("not enough free space in a scratch directory")
+	errScratchSpace = usertext.With(errors.New("not enough free space in a scratch directory"), "The scratch directory does not have sufficient free space. Free space on its disk. Then start again.")
 
-	errDataScratchUnset   = errors.New("the data-shard scratch directory is not configured, set paths.data_shard_scratch in config.yaml")
-	errParityScratchUnset = errors.New("the parity-shard scratch directory is not configured, set paths.parity_shard_scratch in config.yaml")
+	errDataScratchUnset   = usertext.With(errors.New("the data-shard scratch directory is not configured, set paths.data_shard_scratch in config.yaml"), "The data-shard scratch directory is not configured. Set paths.data_shard_scratch in config.yaml. Then restart the service.")
+	errParityScratchUnset = usertext.With(errors.New("the parity-shard scratch directory is not configured, set paths.parity_shard_scratch in config.yaml"), "The parity-shard scratch directory is not configured. Set paths.parity_shard_scratch in config.yaml. Then restart the service.")
 )
 
 // checkScratch refuses a step that needs both scratch directories unless both are configured and exist.
@@ -30,7 +31,7 @@ func (s *seriesState) checkScratch() error {
 			err = fmt.Errorf("%s is not a directory", directory)
 		}
 		if err != nil {
-			return fmt.Errorf("read a scratch directory failed, %w", err)
+			return usertext.With(fmt.Errorf("read a scratch directory failed, %w", err), "YATM cannot use the scratch directory %q. Make sure that it exists and that its disk is mounted.", directory)
 		}
 	}
 	return nil

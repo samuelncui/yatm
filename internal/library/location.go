@@ -13,6 +13,7 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/ignore"
 	"github.com/samuelncui/yatm/internal/resource"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/protobuf/proto"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -123,7 +124,7 @@ func checkLocationRoot(db *gorm.DB, s *Location) error {
 		return fmt.Errorf("check Location root failed, root_path=%q, %w", s.RootPath, err)
 	}
 	if others > 0 {
-		return fmt.Errorf("%w, root_path=%q", ErrLocationRootTaken, s.RootPath)
+		return usertext.With(fmt.Errorf("%w, root_path=%q", ErrLocationRootTaken, s.RootPath), "Another Location uses this directory. Select another directory.")
 	}
 	return nil
 }
@@ -155,10 +156,10 @@ func NormalizeIgnoreRules(value *entity.IgnoreRules) (*entity.IgnoreRules, error
 func validateLocation(s *Location) error {
 	// A display name is also one safe logical import-directory component.
 	if strings.TrimSpace(s.Name) == "" || len(s.Name) > 200 {
-		return fmt.Errorf("invalid Location name %q", s.Name)
+		return usertext.With(fmt.Errorf("invalid Location name %q", s.Name), "Give the Location a name of 1 to 200 bytes.")
 	}
 	if err := entity.ValidatePathComponent(s.Name); err != nil {
-		return fmt.Errorf("invalid Location name, %w", err)
+		return usertext.With(fmt.Errorf("invalid Location name, %w", err), "A Location name cannot be \".\" or \"..\", and cannot contain \"/\". Change the name.")
 	}
 
 	// Filesystem admission belongs to the Executor; persistence still rejects malformed paths.

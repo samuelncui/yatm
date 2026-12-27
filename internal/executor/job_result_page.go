@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 const (
@@ -36,13 +37,13 @@ func NewJobResultPage(limit int32, cursor string, order entity.JobResultOrder, o
 	if limit == 0 {
 		page.Limit = DefaultJobResultPageSize
 	} else if limit < 0 || int(limit) > MaxJobResultPageSize {
-		return JobResultPage{}, fmt.Errorf("%w: Job result page limit must be between 1 and %d, limit=%d", ErrInvalidRequest, MaxJobResultPageSize, limit)
+		return JobResultPage{}, usertext.With(fmt.Errorf("%w: Job result page limit must be between 1 and %d, limit=%d", ErrInvalidRequest, MaxJobResultPageSize, limit), "This page size is not valid. Use a limit from 1 to %d.", MaxJobResultPageSize)
 	} else {
 		page.Limit = int(limit)
 	}
 	if offset != nil {
 		if *offset < 0 {
-			return JobResultPage{}, fmt.Errorf("%w: Job result page offset must not be negative, offset=%d", ErrInvalidRequest, *offset)
+			return JobResultPage{}, usertext.With(fmt.Errorf("%w: Job result page offset must not be negative, offset=%d", ErrInvalidRequest, *offset), "The offset must not be negative. Use 0 or a larger number.")
 		}
 		page.Offset = *offset
 	}

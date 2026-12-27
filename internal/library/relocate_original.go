@@ -6,6 +6,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/resource"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"gorm.io/gorm"
 )
 
@@ -36,7 +37,7 @@ func (l *Library) RelocateOriginal(ctx context.Context, fileID int64, locationID
 		return err
 	}
 	if occupied != nil && occupied.FileID != fileID {
-		return fmt.Errorf("selected path belongs to another File: %w", ErrLocationConflict)
+		return usertext.With(fmt.Errorf("selected path belongs to another File: %w", ErrLocationConflict), "Another File already uses this path as its original. Select another path.")
 	}
 	if dryRun {
 		return nil

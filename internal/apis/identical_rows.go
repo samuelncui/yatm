@@ -2,8 +2,10 @@ package apis
 
 import (
 	"context"
+	"errors"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -78,7 +80,7 @@ func (s *filesService) ListIdenticalRows(ctx context.Context, req *entity.ListId
 		if row.FileID != 0 {
 			item.Member = byID[row.FileID]
 			if item.Member == nil {
-				return nil, status.Error(codes.FailedPrecondition, "identical member is no longer available")
+				return nil, status.Error(codes.FailedPrecondition, usertext.Describe(usertext.With(errors.New("identical member is no longer available"), "A file in this result is no longer available. Find identical files again.")))
 			}
 		}
 		reply.Rows = append(reply.Rows, item)

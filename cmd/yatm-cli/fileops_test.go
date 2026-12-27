@@ -221,7 +221,7 @@ type rejectedStreamStub struct {
 	fileOperationStub
 }
 
-var errRejectedInput = status.Error(codes.InvalidArgument, "rejected input")
+var errRejectedInput = status.Error(codes.InvalidArgument, "Change the input.\nDetails: rejected input")
 
 func (s *rejectedStreamStub) KeepIdentical(*entity.KeepIdenticalRequest, entity.FilesService_KeepIdenticalServer) error {
 	return errRejectedInput
@@ -253,6 +253,7 @@ func TestStreamingCommandsExitWithUsageWhenTheServerRejectsTheirInput(t *testing
 		var output errorOutput
 		require.NoError(t, json.Unmarshal([]byte(stderr), &output))
 		require.Equal(t, "invalid_argument", output.Code, args)
+		require.Regexp(t, "^Change the input\\.\nDetails: .*rejected input$", output.Error, "the text of the server comes first")
 	}
 }
 func TestFileOperationCLIValidatesIntentBeforeAnyRequest(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/samuelncui/yatm/internal/usertext"
 	"gopkg.in/yaml.v2"
 )
 
@@ -98,10 +99,10 @@ func loadGenerators(configs []GeneratorConfig) (map[string]configuredGenerator, 
 		for _, value := range config.Extensions {
 			extension := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(value)), ".")
 			if extension == "" || strings.ContainsAny(extension, `/\\`) {
-				return nil, fmt.Errorf("invalid Preview extension, kind=%q extension=%q", kind, value)
+				return nil, usertext.With(fmt.Errorf("invalid Preview extension, kind=%q extension=%q", kind, value), "The extension %q is not valid. Remove it, or enter a correct extension.", value)
 			}
 			if _, exists := routes[extension]; exists {
-				return nil, fmt.Errorf("duplicate Preview extension, extension=%q", extension)
+				return nil, usertext.With(fmt.Errorf("duplicate Preview extension, extension=%q", extension), "The extension %q is in the Preview settings two times. Remove one.", extension)
 			}
 			routes[extension] = configured
 		}

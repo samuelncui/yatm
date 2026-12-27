@@ -10,13 +10,14 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/pierrec/lz4/v4"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 var (
 	// ErrTruncated reports a source that ended inside a frame, as a Tape file cut at early warning does.
-	ErrTruncated = fmt.Errorf("compressed stream truncated, %w", io.ErrUnexpectedEOF)
+	ErrTruncated = usertext.With(fmt.Errorf("compressed stream truncated, %w", io.ErrUnexpectedEOF), "The compressed data is incomplete. Use another copy of the file.")
 	// ErrCorrupt reports a structural, checksum or decoding failure.
-	ErrCorrupt = errors.New("compressed stream corrupt")
+	ErrCorrupt = usertext.With(errors.New("compressed stream corrupt"), "The compressed data is damaged. Use another copy of the file.")
 )
 
 // maxFrameHeader is the longest frame header: the Zstandard magic, descriptor, window, dictionary ID

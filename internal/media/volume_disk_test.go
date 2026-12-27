@@ -355,7 +355,7 @@ func TestVolumeDiskUnmountFailureRetainsTheDiskAndWithholdsThePublication(t *tes
 	// The disk stays leased as unavailable after the attempt ends, with the reason.
 	f.endAttempt(1)
 	require.True(t, f.queue.Held(volumeKey(diskDevice)))
-	require.Contains(t, f.queue.Unavailable(volumeKey(diskDevice)), "retained")
+	require.Contains(t, f.queue.Unavailable(volumeKey(diskDevice)), "could not release this disk")
 
 	// A read that cannot unmount returns the error and retains the disk the same way.
 	f = newVolumeDiskFixture(t, nil)
@@ -717,7 +717,7 @@ func TestVolumeDiskUnmountFailureRetainsTheLeasedKeyAfterTheLinkVanishes(t *test
 	require.ErrorIs(t, err, ErrFinalizeUnusable)
 	f.endAttempt(1)
 	require.True(t, f.queue.Held("volume:"+node))
-	require.Contains(t, f.queue.Unavailable("volume:"+node), "retained")
+	require.Contains(t, f.queue.Unavailable("volume:"+node), "could not release this disk")
 	require.True(t, f.queue.Held("volume:"+diskIdentity), "the identity stays unavailable with the disk")
 }
 

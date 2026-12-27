@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -12,6 +13,7 @@ import (
 	"github.com/samuelncui/yatm/internal/config"
 	legacy "github.com/samuelncui/yatm/internal/migrate/legacy"
 	"github.com/samuelncui/yatm/internal/resource"
+	"github.com/samuelncui/yatm/internal/usertext"
 	gormlogger "gorm.io/gorm/logger"
 )
 
@@ -52,11 +54,11 @@ func main() {
 	}
 	conf, err := load(*configPath)
 	if err != nil {
-		log.Fatal(err)
+		log.Fatal(usertext.Describe(err))
 	}
 	if *phase == "config-plan" || *phase == "config-check" || *phase == "config-apply" {
 		if err := runConfigurationPhase(context.Background(), *phase, conf, *configPath, *planFile, *serviceStopped); err != nil {
-			log.Fatal(err)
+			log.Fatal(usertext.Describe(err))
 		}
 		return
 	}
@@ -71,22 +73,22 @@ func main() {
 			}
 		}
 		if err != nil {
-			log.Fatal(err)
+			log.Fatal(usertext.Describe(err))
 		}
 		return
 	}
 	if *phase == "frontend-check" {
 		if err := checkFrontend(context.Background(), conf, "./frontend"); err != nil {
-			log.Fatal(err)
+			log.Fatal(usertext.Describe(err))
 		}
 		return
 	}
 	if *installRoot != "" && conf.Database.Dialect != "sqlite" {
-		log.Fatal("automatic upgrade requires a complete local SQLite installation; use the manual migration guide")
+		log.Fatal(usertext.Describe(usertext.With(errors.New("automatic upgrade requires a complete local SQLite installation; use the manual migration guide"), "The automatic upgrade works only with SQLite. Follow the manual migration guide.")))
 	}
 	db, err := openMigrationDB(conf, *phase == "schema" || *phase == "preflight" || *phase == "quiesce" || *phase == "validate")
 	if err != nil {
-		log.Fatal(err)
+		log.Fatal(usertext.Describe(err))
 	}
 	if db != nil {
 		defer resource.CloseDB(db)
@@ -97,7 +99,7 @@ func main() {
 	case "schema":
 		schema, err := installedSchema(db)
 		if err != nil {
-			log.Fatal(err)
+			log.Fatal(usertext.Describe(err))
 		}
 		fmt.Println(schema)
 	case "preflight":
@@ -114,22 +116,22 @@ func main() {
 			}
 		}
 		if err != nil {
-			log.Fatal(err)
+			log.Fatal(usertext.Describe(err))
 		}
 	case "quiesce":
 		if _, err := inspectInstallation(
 			context.Background(), db, conf, *configPath, *installRoot, *serviceStopped, *servicePID,
 		); err != nil {
-			log.Fatal(err)
+			log.Fatal(usertext.Describe(err))
 		}
 		schema, _ := installedSchema(db)
 		if schema == legacy.SchemaCurrent && !*serviceStopped {
 			ids, err := quiesceService(context.Background(), conf.Listen, *servicePID)
 			if err != nil {
-				log.Fatal(err)
+				log.Fatal(usertext.Describe(err))
 			}
 			if len(ids) != 0 {
-				log.Fatalf("running Jobs must finish before upgrade, ids=%v", ids)
+				log.Fatal(usertext.Describe(usertext.With(fmt.Errorf("running Jobs must finish before upgrade, ids=%v", ids), "Jobs are running. Wait until they end, then start the upgrade again.")))
 			}
 		}
 	case "prepare":
@@ -139,16 +141,16 @@ func main() {
 			log.Fatal(writeErr)
 		}
 		if err != nil {
-			log.Fatal(err)
+			log.Fatal(usertext.Describe(err))
 		}
 	case "commit":
 		if err := legacy.Commit(context.Background(), db, conf.Paths.Work); err != nil {
-			log.Fatal(err)
+			log.Fatal(usertext.Describe(err))
 		}
 	case "validate", "cleanup":
 		backup, err := migrationBackup(*installRoot, *backupRoot, *configPath)
 		if err != nil {
-			log.Fatal(err)
+			log.Fatal(usertext.Describe(err))
 		}
 		switch *phase {
 		case "validate":
@@ -157,16 +159,16 @@ func main() {
 				log.Fatal(writeErr)
 			}
 			if err != nil {
-				log.Fatal(err)
+				log.Fatal(usertext.Describe(err))
 			}
 		case "cleanup":
 			if err := legacy.Cleanup(context.Background(), db, conf.Paths.Work, backup); err != nil {
-				log.Fatal(err)
+				log.Fatal(usertext.Describe(err))
 			}
 		}
 	case "abort":
 		if err := legacy.Abort(db, conf.Paths.Work); err != nil {
-			log.Fatal(err)
+			log.Fatal(usertext.Describe(err))
 		}
 	default:
 		log.Fatalf("unknown migration phase %q", *phase)

@@ -17,6 +17,7 @@ import (
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/previewprotocol"
 	"github.com/samuelncui/yatm/internal/resource"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -26,7 +27,7 @@ const (
 	maxAssetCount   = 256
 )
 
-var ErrUnsupported = errors.New("Preview source type is unsupported")
+var ErrUnsupported = usertext.With(errors.New("Preview source type is unsupported"), "YATM cannot make a Preview of this file type. Add its extension in Settings.")
 
 // Asset describes one generated file before it is packed into the Preview bundle.
 type Asset struct {

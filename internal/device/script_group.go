@@ -3,6 +3,8 @@ package device
 import (
 	"fmt"
 	"slices"
+
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 // HardDiskScripts are the user-owned scripts that identify, mount and format a Hard disk: Info
@@ -21,7 +23,7 @@ type ScriptGroup struct {
 	Format string
 }
 
-var errNoScriptGroup = fmt.Errorf("Volume disks are not usable, no Script group is configured (scripts.volume.groups)")
+var errNoScriptGroup = usertext.With(fmt.Errorf("Volume disks are not usable, no Script group is configured (scripts.volume.groups)"), "No Script group is configured. Set scripts.volume.groups. Then restart the service.")
 
 // recommendedGroup is the index of the first group that lists volumeType, or -1.
 func recommendedGroup(groups []ScriptGroup, volumeType string) int {
@@ -45,7 +47,7 @@ func selectGroup(groups []ScriptGroup, requested, volumeType string, format bool
 	case requested != "":
 		index = slices.IndexFunc(groups, func(group ScriptGroup) bool { return group.Name == requested })
 		if index < 0 {
-			return ScriptGroup{}, fmt.Errorf("Script group is not configured, group=%q", requested)
+			return ScriptGroup{}, usertext.With(fmt.Errorf("Script group is not configured, group=%q", requested), "This Script group is not in the configuration file. Select a configured Script group.")
 		}
 	case volumeType != "":
 		index = recommendedGroup(groups, volumeType)
@@ -55,9 +57,9 @@ func selectGroup(groups []ScriptGroup, requested, volumeType string, format bool
 	}
 	if index < 0 {
 		if format {
-			return ScriptGroup{}, fmt.Errorf("no Script group is recommended for the disk type to format, type=%q", volumeType)
+			return ScriptGroup{}, usertext.With(fmt.Errorf("no Script group is recommended for the disk type to format, type=%q", volumeType), "No Script group can format this disk type. Add the type to a Script group.")
 		}
-		return ScriptGroup{}, fmt.Errorf("several Script groups are configured and none is recommended for the disk type; name one, type=%q", volumeType)
+		return ScriptGroup{}, usertext.With(fmt.Errorf("several Script groups are configured and none is recommended for the disk type; name one, type=%q", volumeType), "YATM cannot select a Script group for this disk. Select one.")
 	}
 
 	group := groups[index]
@@ -65,10 +67,10 @@ func selectGroup(groups []ScriptGroup, requested, volumeType string, format bool
 		return group, nil
 	}
 	if !slices.Contains(group.Types, volumeType) {
-		return ScriptGroup{}, fmt.Errorf("Script group does not list the disk type, so it cannot format the disk, group=%q type=%q", group.Name, volumeType)
+		return ScriptGroup{}, usertext.With(fmt.Errorf("Script group does not list the disk type, so it cannot format the disk, group=%q type=%q", group.Name, volumeType), "This Script group cannot format this disk type. Select a different Script group.")
 	}
 	if group.Format == "" {
-		return ScriptGroup{}, fmt.Errorf("Script group has no format script, group=%q", group.Name)
+		return ScriptGroup{}, usertext.With(fmt.Errorf("Script group has no format script, group=%q", group.Name), "This Script group has no format script. Select a different Script group.")
 	}
 	return group, nil
 }

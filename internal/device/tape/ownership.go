@@ -10,12 +10,13 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 var (
-	ErrBusy             = errors.New("Tape device has an external holder")
+	ErrBusy             = usertext.With(errors.New("Tape device has an external holder"), "The Tape in this drive is mounted, or another program uses the drive. Unmount the Tape, or stop that program.")
 	ErrOwnershipUnknown = errors.New("Tape access ownership is unknown")
-	ErrMissingTool      = errors.New("Tape ownership tool is missing")
+	ErrMissingTool      = usertext.With(errors.New("Tape ownership tool is missing"), "The program fuser is not installed. Install it. Then start again.")
 )
 
 // CheckOwnership observes known mounts and the holders of every resolved alias under the caller's lease.

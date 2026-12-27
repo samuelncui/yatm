@@ -13,6 +13,7 @@ import (
 	"github.com/samuelncui/yatm/internal/device/tape"
 	"github.com/samuelncui/yatm/internal/executor"
 	settingspkg "github.com/samuelncui/yatm/internal/settings"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/proto"
 	"gorm.io/gorm"
@@ -53,8 +54,9 @@ func prepareSchema(db *gorm.DB) error {
 // drive is the native session the calibration moves: LOCATE, READ POSITION and the unloading release.
 // Every failure tells the operator what to do next.
 const (
-	adviceRetry       = "; run the Calibration again, and if it fails the same way keep the current read parameters or edit them in Device settings"
-	adviceUnsupported = "; this drive or cartridge cannot be calibrated: try another cartridge, or keep the current read parameters or edit them in Device settings"
+	textUneven         = "The positioning times on this Tape are irregular. Its data is possibly not evenly distributed. Use a different Tape, or write test data to a spare Tape. Test data erases that Tape."
+	textUnevenTestData = "The positioning times on this Tape are irregular. Use a different Tape. If the Calibration fails again, clean the drive."
+	textMove           = "The drive did not move the Tape correctly. Use a different Tape. If the Calibration fails again, check the drive."
 )
 
 type drive interface {
@@ -162,7 +164,10 @@ func (r *runner) Index(ctx context.Context) (returnErr error) {
 	low, high := sequence.Threshold()
 	result, err := Fit(sequence.Moves(), low, high)
 	if err != nil {
-		return fmt.Errorf("%w%s", err, adviceRetry)
+		if spec.WriteTestData {
+			return usertext.With(err, textUnevenTestData)
+		}
+		return usertext.With(err, textUneven)
 	}
 	r.logger.WithFields(logrus.Fields{
 		"job_id": r.job.ID, "base_seconds": result.BaseSeconds, "seek_seconds_per_wrap": result.SeekSecondsPerWrap,
@@ -214,7 +219,7 @@ func (r *runner) measure(ctx context.Context, d drive, layout *plan) (*Sequence,
 		object := layout.object(target)
 		started := now()
 		if err := d.Locate(ctx, object); err != nil {
-			return nil, fmt.Errorf("LOCATE to wrap %d at span %.3f failed, %w%s", target.Wrap, target.U, err, adviceRetry)
+			return nil, fmt.Errorf("LOCATE to wrap %d at span %.3f failed, %w", target.Wrap, target.U, err)
 		}
 		seconds := now().Sub(started).Seconds()
 
@@ -222,14 +227,14 @@ func (r *runner) measure(ctx context.Context, d drive, layout *plan) (*Sequence,
 		settle := context.WithoutCancel(ctx)
 		position, err := d.Position(settle)
 		if err != nil {
-			return nil, fmt.Errorf("READ POSITION after LOCATE failed, %w%s", err, adviceRetry)
+			return nil, fmt.Errorf("READ POSITION after LOCATE failed, %w", err)
 		}
 		if position != object {
-			return nil, fmt.Errorf("Tape position after LOCATE is logical object %d, not the target %d%s", position, object, adviceRetry)
+			return nil, usertext.With(fmt.Errorf("Tape position after LOCATE is logical object %d, not the target %d", position, object), textMove)
 		}
 		if seconds < minimumMoveSeconds {
-			return nil, fmt.Errorf("LOCATE to wrap %d at span %.3f took %.2f s and did not move the tape; this drive does not position as the calibration expects%s",
-				target.Wrap, target.U, seconds, adviceUnsupported)
+			return nil, usertext.With(fmt.Errorf("LOCATE to wrap %d at span %.3f took %.2f s and did not move the tape",
+				target.Wrap, target.U, seconds), textMove)
 		}
 
 		// The first LOCATE only leaves the load point and is not fitted.
@@ -284,19 +289,19 @@ type plan struct {
 
 func newPlan(s *session) (*plan, error) {
 	if s.density == nil {
-		return nil, errors.New("Calibration needs the cartridge's recorded density, which the drive does not report" + adviceUnsupported)
+		return nil, usertext.With(errors.New("the drive does not report the recorded density of the cartridge"), devicepkg.CalibrationUnsupported)
 	}
 	if s.builtin.GetGeometry().GetNominalWraps() == 0 || s.wrapBytes <= 0 {
-		return nil, fmt.Errorf("Calibration has no built-in layout for density code %d%s", *s.density, adviceUnsupported)
+		return nil, usertext.With(fmt.Errorf("Calibration has no built-in layout for density code %d", *s.density), devicepkg.CalibrationUnsupported)
 	}
 	if len(s.endpoints) == 0 {
-		return nil, errors.New("Calibration needs the drive's current wrap endpoint map, which is unavailable" + adviceUnsupported)
+		return nil, usertext.With(errors.New("the drive's current wrap endpoint map is unavailable"), devicepkg.CalibrationUnsupported)
 	}
 
 	// The last endpoint is EOD inside a partial wrap, so wraps 0 and 1 are complete only before a third.
 	if len(s.endpoints) < 3 {
-		return nil, fmt.Errorf("Calibration needs two full wraps of data, about %.0f GB on this cartridge, and it holds less; "+
-			"load a cartridge holding that much, or calibrate a spare cartridge by writing test data", 2*s.wrapBytes/1e9)
+		return nil, usertext.With(errors.New("the cartridge holds less than two full wraps of data"),
+			"This Tape does not contain sufficient data for a Calibration. Use a Tape that contains %.0f GB of data or more, or write test data to a spare Tape. Test data erases that Tape.", 2*s.wrapBytes/1e9)
 	}
 	return &plan{
 		low: [2]uint64{0, s.endpoints[0].Object}, high: [2]uint64{s.endpoints[0].Object, s.endpoints[1].Object},

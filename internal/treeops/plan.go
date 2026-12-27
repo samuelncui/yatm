@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"gorm.io/gorm"
 )
 
@@ -21,7 +22,7 @@ func (e *Engine) Prepare(ctx context.Context, request Request) error {
 			return err
 		}
 		if !destination.Exists || !destination.Directory {
-			return fmt.Errorf("destination is not a directory")
+			return usertext.With(fmt.Errorf("destination is not a directory"), "The destination is not a directory. Select a directory.")
 		}
 	}
 	if request.Kind == Mkdir {
@@ -46,7 +47,7 @@ func (e *Engine) Prepare(ctx context.Context, request Request) error {
 		})
 		if err != nil {
 			// A failed plan is reported as its root's failed entry, never purged.
-			root.Error, root.Purge, root.Unsaved, root.Existing = err.Error(), false, 0, 0
+			root.Error, root.Purge, root.Unsaved, root.Existing = usertext.Describe(err), false, 0, 0
 			if err := e.db.WithContext(ctx).Create(&step{RootID: root.ID, Source: root.Source, Target: root.Target, Outcome: Failed, Error: root.Error}).Error; err != nil {
 				return err
 			}
@@ -93,7 +94,7 @@ func (e *Engine) sources(ctx context.Context, request Request) ([]Node, map[stri
 			return nil, nil, err
 		}
 		if !node.Exists || node.Parent == "" || node.Protected {
-			return nil, nil, fmt.Errorf("source is missing or is a protected root")
+			return nil, nil, usertext.With(fmt.Errorf("source is missing or is a protected root"), "A selected item is missing or is a root directory. Refresh the list. Then select the items again.")
 		}
 		if _, found := selected[node.Ref]; found {
 			continue
@@ -147,7 +148,7 @@ func (e *Engine) planRoot(ctx context.Context, root *Root, request Request, dest
 			return err
 		}
 		if inside {
-			return fmt.Errorf("cannot %s a directory into itself", request.Kind)
+			return usertext.With(fmt.Errorf("cannot %s a directory into itself", request.Kind), "You cannot put a directory into itself. Select another destination.")
 		}
 	}
 
@@ -174,7 +175,7 @@ func (e *Engine) planRoot(ctx context.Context, root *Root, request Request, dest
 		}
 		last := index == len(names)-1
 		if target.Ref == root.Source.Ref && (request.Kind == Move || request.Kind == Copy) && !last {
-			return fmt.Errorf("cannot %s a directory into itself", request.Kind)
+			return usertext.With(fmt.Errorf("cannot %s a directory into itself", request.Kind), "You cannot put a directory into itself. Select another destination.")
 		}
 		if target.Ref == root.Source.Ref && request.Kind == Move {
 			root.Target = target
@@ -189,7 +190,7 @@ func (e *Engine) planRoot(ctx context.Context, root *Root, request Request, dest
 			return e.planCopy(ctx, root, destination, name, selected)
 		}
 		if target.Exists && !target.Directory {
-			return fmt.Errorf("target is not a directory: %q", target.Path)
+			return usertext.With(fmt.Errorf("target is not a directory: %q", target.Path), "A file with the name %q exists. Select another name.", target.Path)
 		}
 		if !target.Exists {
 			target.Directory = true
@@ -352,9 +353,9 @@ func (e *Engine) planDelete(ctx context.Context, root *Root) error {
 	// Permanent removal is explicit and applies only to entries that may be purged.
 	if (source.Deletion == Purge) != e.options.Purge {
 		if e.options.Purge {
-			return fmt.Errorf("the permanent option applies only to entries inside Trash")
+			return usertext.With(fmt.Errorf("the permanent option applies only to entries inside Trash"), "You can delete permanently only items in the Trash. Delete again without the permanent option.")
 		}
-		return fmt.Errorf("deleting from Trash is permanent; use the permanent option to delete these entries")
+		return usertext.With(fmt.Errorf("deleting from Trash is permanent; use the permanent option to delete these entries"), "You can only delete items in the Trash permanently. Delete again with the permanent option.")
 	}
 
 	// Logical deletion detaches one identity. A Purge root is removed children first as the run
@@ -400,7 +401,7 @@ func (e *Engine) add(ctx context.Context, rootID int64, kind Kind, source, targe
 			return err
 		}
 		if conflict {
-			return fmt.Errorf("selected targets conflict: %q", target.Path)
+			return usertext.With(fmt.Errorf("selected targets conflict: %q", target.Path), "Two selected items get the same destination %q. Do the operation on one of them first.", target.Path)
 		}
 	}
 	return e.db.WithContext(ctx).Create(&step{RootID: rootID, Kind: kind, Source: source, Target: target, TargetRef: target.Ref, Size: source.Size}).Error

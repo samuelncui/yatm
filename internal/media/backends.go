@@ -7,6 +7,7 @@ import (
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/device"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 )
 
@@ -104,7 +105,7 @@ func (b *Backends) ForWrite(ctx context.Context, a *Attempt, target *entity.Arch
 			return nil, err
 		}
 		if stored == nil || stored.Profile.GetTape() == nil {
-			return nil, fmt.Errorf("APPEND requires available registered Tape Media")
+			return nil, usertext.With(fmt.Errorf("APPEND requires available registered Tape Media"), "This Tape is not in the Library. Select FORMAT, or first run a Media Scan of the Tape.")
 		}
 		format = stored.Profile.GetTape().FormatName()
 	}
@@ -118,7 +119,7 @@ func (b *Backends) tape(format string) (Backend, error) {
 	case entity.TapeFormatTarPAXV1:
 		return &tarBackend{tapes: b.Tapes}, nil
 	case "":
-		return nil, errors.New("Tape format is missing; give its format, and for tar its record mode, record size and key")
+		return nil, usertext.With(errors.New("Tape format is missing; give its format, and for tar its record mode, record size and key"), "Select the Tape format. For tar, also give the record mode, record size and key.")
 	}
 	return nil, fmt.Errorf("Tape format is unsupported")
 }

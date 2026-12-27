@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/samuelncui/yatm/entity"
+	"github.com/samuelncui/yatm/internal/usertext"
 	"github.com/sirupsen/logrus"
 )
 
@@ -73,7 +74,7 @@ func appendMediaRecord(path string, record MediaRecord) error {
 		line.Mode = enumName(record.Mode.String(), "ARCHIVE_WRITE_MODE_")
 	}
 	if record.Err != nil {
-		line.Error = record.Err.Error()
+		line.Error = usertext.Describe(record.Err)
 	}
 	data, err := json.Marshal(line)
 	if err != nil {

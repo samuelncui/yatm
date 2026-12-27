@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/samuelncui/yatm/internal/usertext"
 	"gorm.io/gorm"
 )
 
@@ -15,6 +16,12 @@ import (
 const catalogCacheSize = "-65536"
 
 const catalogReaders = 4
+
+// The texts for DSN options that the Catalog sets itself.
+const (
+	journalModeText = "The value of database.dsn in config.yaml sets a journal mode that YATM cannot use. Remove that option."
+	synchronousText = "The value of database.dsn in config.yaml sets a synchronous mode that YATM cannot use. Remove that option."
+)
 
 // Catalog owns the configured database connections. Job and temporary databases
 // retain their independent, single-connection lifetime.
@@ -41,6 +48,9 @@ func OpenCatalog(dialect, dsn string, validate func(*gorm.DB) error) (_ *Catalog
 	// Keep partial construction owned until both the writer and readers are ready.
 	write, err := NewDBConn(dialect, dsn)
 	if err != nil {
+		if dialect == "sqlite" {
+			err = usertext.With(err, "YATM cannot open the SQLite database. Check database.dsn in config.yaml and the directory permissions.")
+		}
 		return nil, err
 	}
 	catalog := &Catalog{Write: write, Read: write}
@@ -96,7 +106,11 @@ func OpenExistingCatalog(dialect, dsn string) (*gorm.DB, error) {
 			return nil, err
 		}
 	}
-	return NewDBConn(dialect, dsn)
+	db, err := NewDBConn(dialect, dsn)
+	if err != nil && dialect == "sqlite" {
+		return nil, usertext.With(err, "YATM cannot open the SQLite database of database.dsn. Run the command in the installation directory.")
+	}
+	return db, err
 }
 
 // Close releases readers before the writer so SQLite owns final checkpoint cleanup.
@@ -139,10 +153,10 @@ func catalogSQLiteDSN(dsn string) (string, error) {
 		return "", errors.New("invalid SQLite Catalog connection options")
 	}
 	if base == "" || base == ":memory:" || base == "file::memory:" || options.Get("mode") == "memory" {
-		return "", errors.New("the SQLite Catalog must be file-backed")
+		return "", usertext.With(errors.New("the SQLite Catalog must be file-backed"), "The value of database.dsn in config.yaml names a database in memory. Set it to a file path.")
 	}
 	if mode := options.Get("mode"); mode == "ro" || options.Get("immutable") == "1" {
-		return "", errors.New("the service Catalog must be writable")
+		return "", usertext.With(errors.New("the service Catalog must be writable"), "The value of database.dsn in config.yaml opens the database as read-only. Remove mode=ro or immutable=1.")
 	}
 
 	// Journal configuration belongs to the Catalog and is applied only after format admission.
@@ -152,14 +166,14 @@ func catalogSQLiteDSN(dsn string) (string, error) {
 		case "_journal", "_journal_mode":
 			for _, value := range values {
 				if !strings.EqualFold(value, wanted) {
-					return "", errors.New("SQLite DSN journal mode conflicts with the Catalog WAL journal mode")
+					return "", usertext.With(errors.New("SQLite DSN journal mode conflicts with the Catalog WAL journal mode"), journalModeText)
 				}
 			}
 			delete(options, key)
 		case "_sync", "_synchronous":
 			for _, value := range values {
 				if !strings.EqualFold(value, "FULL") && value != "2" {
-					return "", errors.New("the Catalog requires SQLite synchronous=FULL")
+					return "", usertext.With(errors.New("the Catalog requires SQLite synchronous=FULL"), synchronousText)
 				}
 			}
 			delete(options, key)
@@ -175,11 +189,11 @@ func catalogSQLiteDSN(dsn string) (string, error) {
 				switch parts[0] {
 				case "journal_mode":
 					if len(parts) != 2 || parts[1] != wanted {
-						return "", errors.New("SQLite DSN journal mode conflicts with the Catalog WAL journal mode")
+						return "", usertext.With(errors.New("SQLite DSN journal mode conflicts with the Catalog WAL journal mode"), journalModeText)
 					}
 				case "synchronous":
 					if len(parts) != 2 || (parts[1] != "full" && parts[1] != "2") {
-						return "", errors.New("the Catalog requires SQLite synchronous=FULL")
+						return "", usertext.With(errors.New("the Catalog requires SQLite synchronous=FULL"), synchronousText)
 					}
 				case "busy_timeout":
 					// One bounded wait policy applies to every replacement connection.

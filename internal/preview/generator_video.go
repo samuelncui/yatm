@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/samuelncui/yatm/internal/previewprotocol"
+	"github.com/samuelncui/yatm/internal/usertext"
 )
 
 type videoOptions struct {
@@ -45,29 +46,29 @@ func newVideoGenerator(values map[string]any) (Generator, error) {
 	}
 	if options.PosterWidth > previewprotocol.MaxDimension || options.PosterHeight > previewprotocol.MaxDimension ||
 		options.TimelineWidth > previewprotocol.MaxDimension || options.TimelineHeight > previewprotocol.MaxDimension {
-		return nil, fmt.Errorf("video Preview dimensions exceed limit, limit=%d", previewprotocol.MaxDimension)
+		return nil, usertext.With(fmt.Errorf("video Preview dimensions exceed limit, limit=%d", previewprotocol.MaxDimension), "Set the video widths and heights to at most %d.", previewprotocol.MaxDimension)
 	}
 	if options.TimelineIntervalSecond <= 0 || options.TimelineMaxFrames <= 0 {
 		return nil, fmt.Errorf("invalid video Preview timeline sampling")
 	}
 	if options.TimelineMaxFrames > previewprotocol.MaxTimelineFrames {
-		return nil, fmt.Errorf(
+		return nil, usertext.With(fmt.Errorf(
 			"video Preview frame count exceeds limit, frames=%d limit=%d",
 			options.TimelineMaxFrames,
 			previewprotocol.MaxTimelineFrames,
-		)
+		), "Set the number of timeline frames to at most %d.", previewprotocol.MaxTimelineFrames)
 	}
 	columns, rows := previewprotocol.TimelineGrid(options.TimelineMaxFrames)
 	pixels := int64(columns) * int64(rows) * int64(options.TimelineWidth) * int64(options.TimelineHeight)
 	if pixels > previewprotocol.MaxTimelinePixels {
-		return nil, fmt.Errorf(
+		return nil, usertext.With(fmt.Errorf(
 			"video Preview timeline exceeds pixel limit, pixels=%d limit=%d",
 			pixels,
 			previewprotocol.MaxTimelinePixels,
-		)
+		), "The video timeline is too large. Decrease the frame count or the frame size.")
 	}
 	if options.Quality < 1 || options.Quality > previewprotocol.MaxQuality {
-		return nil, fmt.Errorf("invalid video Preview quality, quality=%d", options.Quality)
+		return nil, usertext.With(fmt.Errorf("invalid video Preview quality, quality=%d", options.Quality), "Set the video quality to a value from 1 to %d.", previewprotocol.MaxQuality)
 	}
 
 	// Resolve the validated output encoding once for every generated Preview.
