@@ -26,7 +26,10 @@ usable copy. A series does not protect against losing every Media at once, which
 - Parity group g is numbered by the member whose sealing completes it: it has one data shard on each
   of the members g−k+1 … g, data position q on member g−k+q, and parity shard r on member g+r for
   r = 1 … m. Member i's data shard j belongs to group i+j−1. A member's k data shards therefore
-  belong to k different groups, and its parity area protects earlier members.
+  belong to k different groups, and its parity area protects earlier members. The newest member of a group
+  gives its first data shard, the oldest its last one, so a group is computed as soon as the newest member
+  has filled one shard, and the next member, which carries that parity, does not wait for a whole Media.
+  The other direction survives the same losses and needs the same scratch, but waits at every change of Media.
 - Member i carries min(m, i−1) parity shards, parity r of group i−r, in ascending group order. Data
   positions that would fall before member 1 count as zeros.
 - Any window of k+m consecutive members survives the loss of up to m of them.

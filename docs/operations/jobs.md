@@ -56,14 +56,17 @@ Before the first member, set the two scratch directories in `config.yaml` and re
       parity_shard_scratch: /srv/scratch
 
 They must exist, may be one directory, as here, or two on separate disks, and need a lot of space: about
-3.25 TB in one directory for a 4+2 series of LTO-5 Tapes, for as long as the series is open. They hold the
+3.25 TB in one directory for a 4+2 series of LTO-5 Tapes, for as long as the series is open. The
+[table of scratch sizes](../architecture/media-series.md#scratch-directories) has other k+m and two separate
+directories, and the form that creates a series shows the space its own values need. They hold the
 archived data unencrypted. Choose places outside the installation directory, because a backup or an upgrade
 copies all of that.
 
 In **Choose archive storage**, a new Media of any kind (FORMAT) has a **Media series** field. It starts
 with the series of the Media this Job wrote last, or with the open series written most recently; clear
 it to write an ordinary Media, or use **Create…** for a new series, whose estimated capacity should be
-that of the Media you will use. **Create…** in **Library → Media series** creates one ahead of time. Then:
+that of the Media you will use. The form takes it in GiB, about 1396 for a 1.5 TB LTO-5 Tape, and the command line in
+bytes. **Create…** in **Library → Media series** creates one ahead of time. Then:
 
 - Starting a member seals the one before it, which takes no more data after that. To fill a Tape or
   Volume member first, choose APPEND for it instead; a series needs no choice there. A Disc is closed

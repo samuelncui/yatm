@@ -276,7 +276,7 @@ The available formats are `ltfs_v1` and `tar_pax_v1`. Without a saved format, FO
 LTFS needs a drive of LTO-5 or later. When the drive reports its supported densities and none is
 LTO-5 or later, the FORMAT dialog offers only Tar and an LTFS FORMAT is refused before any script
 runs or the Tape moves. A drive that does not report its densities keeps both formats.
-Tar accepts fixed or variable records. A device that saves no record choice uses the built-in one; the submitted
+Tar accepts fixed or variable records. A device that saves no record choice uses the [built-in one](../architecture/settings.md#device-settings); the submitted
 FORMAT carries its concrete values; APPEND and reads keep the cartridge's recorded size. Saving refuses
 a record size outside the [allowed sizes](../architecture/settings.md#device-settings), and the operation
 checks the current device, driver and transfer limits before allocating buffers or writing: an
@@ -468,10 +468,11 @@ service.
 An Archive Job burns a new Disc in a configured Disc device. Load a blank disc and name the device:
 
 ```shell
-yatm-cli archive write disc JOB_ID --device /dev/sr0 [--name NAME] [--read-back | --no-read-back]
+yatm-cli archive write disc JOB_ID --device /dev/sr0
 ```
 
-A Disc's name is its volume label, the name other computers show, so it is the name to write on the
+Add `--name NAME` for a name, and `--read-back` or `--no-read-back` to change the device's read-back setting for
+this burn. A Disc's name is its volume label, the name other computers show, so it is the name to write on the
 sleeve. It must be a valid ISO 9660 label, at most 32 bytes without control characters, and a longer
 or invalid name is rejected as an invalid request before any attempt starts. A Disc is identified by the filesystem UUID the burned
 disc reports, not by its name, and a Disc you give no name takes its
