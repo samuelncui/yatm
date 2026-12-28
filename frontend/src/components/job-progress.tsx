@@ -217,7 +217,8 @@ export const JobCard = ({
   }, [isVisible, onVisibilityChange]);
 
   const jobNumber = String(job.id);
-  const heading = `${jobLabel(job.kind)} · ${t`Job ${jobNumber}`}`;
+  const kind = jobLabel(job.kind);
+  const heading = job.kind === JobKind.UNSPECIFIED ? t`Job ${jobNumber}` : t`${kind} Job ${jobNumber}`;
   const creationRoute = job.kind === JobKind.ARCHIVE ? "archive" : job.kind === JobKind.RESTORE ? "restore" : job.kind === JobKind.SCAN ? "scan" : undefined;
 
   return (

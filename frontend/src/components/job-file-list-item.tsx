@@ -10,7 +10,7 @@ import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
 
 import { CopyStatus } from "@/entity";
-import { formatFilesize } from "@/tools";
+import { formatFilesize, joinFacts } from "@/tools";
 
 /** Room for a path and two lines about it, so that the reason of a failed file can be read in place. */
 export const jobResultRowHeight = 72;
@@ -60,9 +60,11 @@ export const FileRow = ({ src }: { src: FileState }) => (
   <JobResultRow component="div" disablePadding>
     <JobResultText
       primary={src.path}
-      secondary={[formatFilesize(src.size), src.resultLabel || (src.status === CopyStatus.COMPLETED ? "" : copyStatusLabel(src.status)), src.resultMessage]
-        .filter(Boolean)
-        .join(" · ")}
+      secondary={joinFacts([
+        formatFilesize(src.size),
+        src.resultLabel || (src.status !== CopyStatus.COMPLETED && copyStatusLabel(src.status)),
+        src.resultMessage,
+      ])}
     />
     {src.resultFileID ? (
       <Typography component={Link} to={`/file?file=${src.resultFileID}`} variant="body2" noWrap sx={{ ml: 2, flexShrink: 0 }}>

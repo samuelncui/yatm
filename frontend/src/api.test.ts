@@ -34,7 +34,7 @@ describe("convertMedia", () => {
     });
 
     expect(convertMedia([volume])[0]?.name).toBe("Offline Disk");
-    expect(convertMedia([volume])[0]?.details).toContain("HM-SMR · 600 B available");
+    expect(convertMedia([volume])[0]?.details).toContain("HM-SMR, 600 B available");
     expect(convertMedia([tape])[0]?.name).toBe("ABC001");
     expect(convertMedia([tape])[0]?.details).toContain("Tape");
 
@@ -54,7 +54,7 @@ describe("convertMedia", () => {
 
     // A burned Disc keeps the blank disc's capacity but has no space left to offer.
     const sized = (kind: MediaKind) => Media.create({ id: 4n, kind, identity: "x", capacityBytes: 1000n, writtenBytes: 400n });
-    expect(convertMedia([sized(MediaKind.TAPE)])[0]?.details).toContain("Tape · 600 B available");
+    expect(convertMedia([sized(MediaKind.TAPE)])[0]?.details).toContain("Tape, 600 B available");
     expect(convertMedia([sized(MediaKind.DISC)])[0]?.details).toEqual(["Disc"]);
   });
 });

@@ -346,7 +346,7 @@ it("submits the signature cache choice for reading policies", async () => {
   const cache = screen.getByRole("checkbox", { name: "Write signature cache" });
   expect(cache).toBeChecked();
   await userEvent.click(cache);
-  expect(screen.getByRole("button", { name: /Advanced/ })).toHaveTextContent("Read new and changed files · No signature cache");
+  expect(screen.getByRole("button", { name: /Advanced/ })).toHaveTextContent("Read new and changed files, No signature cache");
   await userEvent.click(screen.getByRole("button", { name: "Start scan" }));
   await screen.findByText("Created Job 43");
   expect(create).toHaveBeenCalledWith(expect.objectContaining({ spec: expect.objectContaining({ writeSignatureCache: false }) }));

@@ -345,7 +345,7 @@ it("rechecks the raw partial tail before a text-filtered newer read", async () =
 it("titles the dialog with the Job number and shows no search status while polling without a filter", async () => {
   listLogLines.mockReturnValue({ response: new Promise(() => {}) });
   open();
-  expect(screen.getByRole("dialog", { name: "Log · Job 7" })).toBeInTheDocument();
+  expect(screen.getByRole("dialog", { name: "Log of Job 7" })).toBeInTheDocument();
   expect(screen.queryByText("Searching log…")).not.toBeInTheDocument();
   filterErrors();
   expect(await screen.findByText("Searching log…")).toBeInTheDocument();

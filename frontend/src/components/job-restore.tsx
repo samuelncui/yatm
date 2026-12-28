@@ -23,7 +23,7 @@ import { CancelJobButton, JobProgressCard, isJobRunning } from "@/components/job
 import { FileRow, copyStatusLabel } from "@/components/job-file-list-item";
 import { JobResultsDialog, type JobItemView } from "@/components/job-results-dialog";
 import { useJobProgress } from "@/components/use-job-progress";
-import { errorMessage, runUIAction } from "@/tools";
+import { errorMessage, joinFacts, runUIAction } from "@/tools";
 import { RefreshContext } from "./job-list-state";
 
 const mediaPageSize = 100;
@@ -215,7 +215,7 @@ const restoreResultLabel = (item: RestoreItem) => {
   if (item.failed) return t`Not restored`;
   if (item.damaged) return t`Recovered with damage`;
   if (item.status !== CopyStatus.COMPLETED) return undefined;
-  return item.linked ? t`Verified · Linked` : t`Verified · Not linked`;
+  return item.linked ? t`Verified, linked` : t`Verified, not linked`;
 };
 
 // A copy on Media is the ordinary source and is not named.
@@ -233,7 +233,7 @@ const restoreResultRow = (identity: string | undefined, item: RestoreItem) => (
       size: item.sizeBytes,
       status: item.status,
       resultLabel: restoreResultLabel(item),
-      resultMessage: [restoreSourceLabel(item), identity, item.resultMessage].filter(Boolean).join(" · "),
+      resultMessage: joinFacts([restoreSourceLabel(item), identity, item.resultMessage]),
       resultFileID: item.resultFileId,
     }}
   />

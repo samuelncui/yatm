@@ -41,7 +41,7 @@ import { compareVersionDates, useFileVersionPages } from "./use-file-versions";
 const versionChoiceLabel = (date: bigint | undefined, size: bigint) => {
   const archived = date !== undefined ? contentTime(date) : "";
   const fileSize = formatFilesize(size);
-  return date !== undefined ? t`Last archived ${archived} · ${fileSize}` : t`Archive date not recorded · ${fileSize}`;
+  return date !== undefined ? t`Last archived ${archived} (${fileSize})` : t`Archive date not recorded (${fileSize})`;
 };
 
 const sortVersions = (versions: FileVersion[]) => [...versions].sort(compareVersionDates);

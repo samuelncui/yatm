@@ -8,7 +8,7 @@ describe("Shared MUI class initialization", () => {
     expect(inputLabelClasses.shrink).toBe("app-MuiInputLabel-shrink");
     render(
       <TextField select label="Content to inspect" value="19" size="small" sx={{ width: 180 }}>
-        <MenuItem value="19">Version 19 · first archived with a long localized timestamp</MenuItem>
+        <MenuItem value="19">Version 19, first archived with a long localized timestamp</MenuItem>
       </TextField>,
     );
     const select = screen.getByRole("combobox", { name: "Content to inspect" });

@@ -47,9 +47,9 @@ export const ArchiveTapeFields = ({ tape, submitting, seriesFields }: { tape: Ar
             helperText={noLtfs ? ltfsUnsupportedReason() : undefined}
             onChange={(event) => tape.changeFormat(event.target.value)}
           >
-            {(!noLtfs || form.format === "ltfs_v1") && <MenuItem value="ltfs_v1">{noLtfs ? t`LTFS · unsupported` : "LTFS"}</MenuItem>}
+            {(!noLtfs || form.format === "ltfs_v1") && <MenuItem value="ltfs_v1">{noLtfs ? t`LTFS (unsupported)` : "LTFS"}</MenuItem>}
             <MenuItem value="tar_pax_v1">Tar</MenuItem>
-            {!isWritableTapeFormat(form.format) && <MenuItem value={form.format}>{t`${format} · unsupported`}</MenuItem>}
+            {!isWritableTapeFormat(form.format) && <MenuItem value={form.format}>{t`${format} (unsupported)`}</MenuItem>}
           </TextField>
           {!isWritableTapeFormat(form.format) && <Alert severity="warning">{t`This saved format is unsupported. Choose LTFS or Tar explicitly.`}</Alert>}
           {tar && (
@@ -169,7 +169,7 @@ const FormatFields = ({ tape, submitting }: { tape: ArchiveTape; submitting: boo
         onChange={(event) => tape.setConfirmation(event.target.value)}
       />
       {tape.tar && (
-        <SettingsSection title={t`Advanced`} collapsible hasError={!!optionError} description={t`Tar records ${recordMode} · ${recordSize}`}>
+        <SettingsSection title={t`Advanced`} collapsible hasError={!!optionError} description={t`Tar records ${recordMode}, ${recordSize}`}>
           <TarFormatFields value={tape.form.options} concrete disabled={submitting} onChange={tape.changeOptions} />
         </SettingsSection>
       )}

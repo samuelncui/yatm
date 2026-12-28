@@ -38,7 +38,7 @@ import { ToobarInfo } from "@/components/toolbarInfo";
 import { SelectionWaitlist, waitlistRootID } from "@/components/selection-waitlist";
 import { canAddFileToSelection, loadRestoreVersionEntry, selectionEntriesForFiles, type SelectionEntry as Entry } from "@/components/selection-waitlist-state";
 import { followRestorePolicy, restoreCutoff, type RestorePolicy } from "@/components/restore-version-policy";
-import { errorMessage, runUIAction } from "@/tools";
+import { errorMessage, joinFacts, runUIAction } from "@/tools";
 import { libraryDirectoryReference } from "@/components/files-browser";
 
 import { useSelections } from "@/state/react";
@@ -403,13 +403,11 @@ const SelectionJobForm = ({ kind, initial, last }: { kind: SelectionKind; initia
                   title={t`Advanced`}
                   collapsible
                   description={
-                    [
+                    joinFacts([
                       allowDamagedCopies && t`Damaged copies allowed`,
                       !restoreCache.source && t`No signature cache on Media`,
                       !restoreCache.target && t`No signature cache on restored files`,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ") || undefined
+                    ]) || undefined
                   }
                 >
                   <CheckboxField label={t`Allow damaged copies`} checked={allowDamagedCopies} disabled={busy} onChange={setAllowDamagedCopies} />

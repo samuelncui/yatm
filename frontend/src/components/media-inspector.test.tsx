@@ -73,7 +73,7 @@ it("details one Position from the row the list already has", async () => {
   expect(container.querySelector(".detail-surface-preview")).toBeInTheDocument();
   expect(container.querySelector(".detail-surface-header")).toBeInTheDocument();
   expect(screen.getByTitle("photo.jpg")).toBeInTheDocument();
-  expect(screen.getByText("Archive HDD · Volume")).toBeInTheDocument();
+  expect(screen.getByText("Archive HDD, Volume")).toBeInTheDocument();
   expect(screen.getByText("Camera A/photo.jpg")).toBeInTheDocument();
   expect(fact("Size")).toHaveTextContent("942 B");
   // A copy that records no stored size occupies its size on Media.
@@ -124,7 +124,7 @@ it("details the selected Media", () => {
   expect(within(container.querySelector(".file-detail-technical") as HTMLElement).getByText("Type", { selector: "dt" }).nextElementSibling).toHaveTextContent(
     "HM-SMR",
   );
-  expect(screen.getByText("concurrent random read · random write")).toBeInTheDocument();
+  expect(screen.getByText("concurrent random read, random write")).toBeInTheDocument();
   expect(screen.queryByText("Restore required")).not.toBeInTheDocument();
   expect(screen.getByText(formatFilesize(media.capacityBytes))).toBeInTheDocument();
   expect(screen.getByText(formatFilesize(media.writtenBytes))).toBeInTheDocument();
@@ -140,7 +140,7 @@ it("details a member's Media series and links to it", async () => {
   const section = screen.getByRole("region", { name: "Media series" });
   expect(await within(section).findByRole("link", { name: "Photos 2026" })).toHaveAttribute("href", "/media/series/5");
   expect(fact("Series number")).toHaveTextContent("2");
-  expect(fact("State")).toHaveTextContent("Sealed · Closing Media · Lost");
+  expect(fact("State")).toHaveTextContent("Sealed, Closing Media, Lost");
   expect(fact("Parity on Media")).toHaveTextContent("1/2");
   expect(fact("Damaged, missing or unreadable parity shards")).toHaveTextContent("0");
   page.unmount();

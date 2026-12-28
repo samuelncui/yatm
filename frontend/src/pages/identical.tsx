@@ -52,7 +52,7 @@ import { useActionDialog } from "@/components/action-dialog";
 import { FileInspector } from "@/components/file-detail";
 import { ArchiveLibraryAction, EditFileMetadataAction, ScanFilesAction, LocateInOtherPaneAction } from "@/actions";
 import { associatedLibraryFileID, selectionForFile } from "@/components/location-files";
-import { chonkyI18n, errorMessage, formatFilesize, runUIAction } from "@/tools";
+import { chonkyI18n, errorMessage, formatFilesize, joinFacts, runUIAction } from "@/tools";
 
 const keepID = "identical-keep";
 const mergeID = "identical-merge";
@@ -74,7 +74,7 @@ function memberFile(member: IdenticalMember): FileData {
   return {
     ...filesEntryData(entry),
     details: [
-      [member.locationName, entry.path, entry.sizeBytes === undefined ? "" : formatFilesize(entry.sizeBytes)].filter(Boolean).join(" · "),
+      joinFacts([member.locationName, entry.path, entry.sizeBytes !== undefined && formatFilesize(entry.sizeBytes)]),
       ...(savedVersion ? [t`Matches saved version ${savedVersion}`] : []),
     ],
     draggable: false,
@@ -398,7 +398,7 @@ export const IdenticalFiles = () => {
         const pendingCount = String(summary.publicationPendingCount);
         failures.push(t`${pendingCount} Library updates incomplete`);
       }
-      if (failures.length) throw new Error([...new Set(failures)].join(" · "));
+      if (failures.length) throw new Error([...new Set(failures)].join("; "));
     },
     [],
   );

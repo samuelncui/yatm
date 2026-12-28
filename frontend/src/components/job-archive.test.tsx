@@ -173,10 +173,10 @@ describe("ArchiveCard", () => {
     );
     render(<ArchiveCard job={job} />);
     await userEvent.click(await screen.findByRole("button", { name: "Results" }));
-    expect(await screen.findByText("Parity group 3 · parity shard 2")).toBeInTheDocument();
-    expect(screen.getByText("7 B · pending · closing Media 1")).toBeInTheDocument();
-    expect(screen.getByText("Parity group 4 · parity shard 1")).toBeInTheDocument();
-    expect(screen.getByText("7 B · closing Media 2")).toBeInTheDocument();
+    expect(await screen.findByText("Parity group 3, parity shard 2")).toBeInTheDocument();
+    expect(screen.getByText("7 B, pending, closing Media 1")).toBeInTheDocument();
+    expect(screen.getByText("Parity group 4, parity shard 1")).toBeInTheDocument();
+    expect(screen.getByText("7 B, closing Media 2")).toBeInTheDocument();
     expect(screen.queryByText("Unknown file")).not.toBeInTheDocument();
   });
 

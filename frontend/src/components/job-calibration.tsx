@@ -136,8 +136,8 @@ const FittedParameters = ({ parameters, device }: { parameters: TapeReadParamete
     <Stack spacing={0.5} sx={{ borderTop: 1, borderColor: "divider", pt: 1 }}>
       <strong>
         {driveSerial === undefined
-          ? t`Fitted read parameters · Density code ${densityCode}`
-          : t`Fitted read parameters · Density code ${densityCode} · Serial number ${driveSerial}`}
+          ? t`Fitted read parameters for density code ${densityCode}`
+          : t`Fitted read parameters for density code ${densityCode}, serial number ${driveSerial}`}
       </strong>
       {terms.map(([label, value]) => (
         <span key={label}>{t`${label}: ${value}`}</span>

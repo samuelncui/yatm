@@ -167,7 +167,7 @@ describe("Chonky selection waitlist", () => {
     await userEvent.click(await screen.findByText("Library/Trip/Day one/image.jpg"));
     expect(screen.getByRole("button", { name: "Remove from list" })).toBeDisabled();
     if (kind === "restore") {
-      await screen.findByText(/Saved .*Latest/);
+      await screen.findByText(/Saved .*latest/);
       await userEvent.click(screen.getByRole("button", { name: "Change version" }));
       expect(choose).toHaveBeenCalledWith(expect.objectContaining({ fileID: "8", name: "image.jpg" }), expect.objectContaining({ id: 80n }));
     }
@@ -210,7 +210,7 @@ describe("Chonky selection waitlist", () => {
     const entry: SelectionEntry = { key: "root-file", name: "auto.jpg", path: "Auto/auto.jpg", fileID: "8" };
     render(<SelectionWaitlist kind="restore" label="Restore" entries={[entry]} busy={false} onChooseVersion={choose} onClear={vi.fn()} onRemove={vi.fn()} />);
     expect(screen.getByText("Finding version…")).toBeInTheDocument();
-    expect(await screen.findByText(/Saved .*Latest/)).toBeInTheDocument();
+    expect(await screen.findByText(/Saved .*latest/)).toBeInTheDocument();
     expect(screen.queryByText("Finding version…")).not.toBeInTheDocument();
     await userEvent.click(screen.getByText("Auto/auto.jpg"));
     await userEvent.click(screen.getByRole("button", { name: "Change version" }));

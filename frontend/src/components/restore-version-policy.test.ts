@@ -48,9 +48,13 @@ describe("Restore version policy", () => {
       path: "test",
       version: FileVersion.create({ firstArchivedAtNs: 1700000000000000100n, lastArchivedAtNs: 1700000000000000300n }),
     };
-    expect(restoreVersionLabel(entry, undefined, 1700000000000000200n)).not.toContain("After selected time");
+    expect(restoreVersionLabel(entry, undefined, 1700000000000000200n)).not.toContain("after selected time");
     expect(
       restoreVersionLabel({ ...entry, version: FileVersion.create({ firstArchivedAtNs: 1700000000000000300n }) }, undefined, 1700000000000000200n),
-    ).toContain("After selected time");
+    ).toContain("after selected time");
+  });
+  it("names a custom version that has no archive time", () => {
+    const entry: SelectionEntry = { key: "version:3", name: "test", path: "test", version: FileVersion.create({}) };
+    expect(restoreVersionLabel(entry, undefined, undefined)).toBe("Custom version (Date not recorded)");
   });
 });

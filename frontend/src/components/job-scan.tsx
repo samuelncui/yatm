@@ -9,6 +9,7 @@ import { JobResultsDialog, type JobItemView } from "@/components/job-results-dia
 import { useJobProgress } from "@/components/use-job-progress";
 import { JobResultRow, JobResultText } from "@/components/job-file-list-item";
 import type { ProgressRow } from "@/components/job-progress";
+import { joinFacts } from "@/tools";
 
 export const ScanCard = ({ job }: { job: Job }) => {
   const [visible, setVisible] = useState(false);
@@ -95,10 +96,10 @@ const ScanSeriesNotice = ({ series }: { series: ScanSeriesResult }) => {
   const problems = series.unhealthyParityShards.map((shard) => {
     const group = String(shard.group);
     const index = shard.index;
-    return [t`Parity group ${group} · parity shard ${index}`, i18n._(findingLabels[shard.finding]), shard.detail].join(" · ");
+    return joinFacts([t`Parity group ${group}, parity shard ${index}`, i18n._(findingLabels[shard.finding]), shard.detail]);
   });
   if (series.mediaHeader !== ScanFinding.MATCH && series.mediaHeader !== ScanFinding.NOT_CHECKED) {
-    problems.unshift([t`Media header`, i18n._(findingLabels[series.mediaHeader]), series.mediaHeaderDetail].join(" · "));
+    problems.unshift(joinFacts([t`Media header`, i18n._(findingLabels[series.mediaHeader]), series.mediaHeaderDetail]));
   }
   if (problems.length === 0) return null;
   return (
@@ -189,14 +190,12 @@ const scanEntryLabel = (entry: ScanEntry) => {
   const unchecked =
     entry.positionId > 0n && entry.finding === ScanFinding.NOT_CHECKED && (entry.change === ScanChange.UNCHANGED || entry.change === ScanChange.MOVED);
   const unsaid = entry.finding === ScanFinding.UNSPECIFIED || entry.finding === ScanFinding.NOT_CHECKED || entry.finding === ScanFinding.MATCH;
-  return [
+  return joinFacts([
     notRead ? t`Not read` : "",
     entry.change !== ScanChange.UNSPECIFIED ? i18n._(changeLabels[entry.change]) : "",
     unchecked || !unsaid ? i18n._(findingLabels[entry.finding]) : "",
     entry.preview === ScanPreviewOutcome.FAILED ? t`Preview failed: ${previewError}` : "",
     entry.preview === ScanPreviewOutcome.SKIPPED ? t`Preview skipped` : "",
     entry.detail,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  ]);
 };

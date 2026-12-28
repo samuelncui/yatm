@@ -9,7 +9,7 @@ import { ContentCopies, ContentPreview, copyHealthLabel, sizeOnMedia } from "@/c
 import { archiveColors, contentHex, contentMode, contentTime } from "@/components/content-status";
 import { accessLabel, isArchivePosition, mediaCli, isMediaFile, type MediaFileData, type MediaPositionFileData } from "@/api";
 import { mediaKindLabel } from "@/media-kind";
-import { formatFilesize } from "@/tools";
+import { formatFilesize, joinFacts } from "@/tools";
 import { ActionRow } from "./action-row";
 import { DetailSurface } from "./detail-surface";
 import { Feedback } from "./feedback";
@@ -43,7 +43,7 @@ export const MediaInspector = ({
       title={name || t`Media details`}
       icon={<StorageRoundedIcon fontSize="small" />}
       status={position ? { label: copyHealthLabel(health), color: health === PositionHealth.HEALTHY ? archiveColors.success : archiveColors.info } : undefined}
-      preview={position?.signature.length ? <ContentPreview signature={position.signature} label={t`Preview · archived content`} reserveSpace /> : undefined}
+      preview={position?.signature.length ? <ContentPreview signature={position.signature} label={t`Preview of archived content`} reserveSpace /> : undefined}
     >
       {selected ? (
         <MediaContent media={selected} onResolved={onResolved} />
@@ -178,7 +178,7 @@ const MediaContent = ({ media, onResolved }: { media: Media; onResolved?: () => 
             </>
           )}
           <dt>{t`Access`}</dt>
-          <dd>{t`${readAccess} read · ${writeAccess} write`}</dd>
+          <dd>{t`${readAccess} read, ${writeAccess} write`}</dd>
           <dt>{t`Created`}</dt>
           <dd>{contentTime(media.createdAtNs || undefined)}</dd>
         </dl>
@@ -201,7 +201,7 @@ const SeriesContent = ({ media }: { media: Media }) => {
         <dt>{t`Series number`}</dt>
         <dd>{String(media.seriesNumber)}</dd>
         <dt>{t`State`}</dt>
-        <dd>{memberStates(media).join(" · ")}</dd>
+        <dd>{joinFacts(memberStates(media))}</dd>
         <dt>{t`Parity on Media`}</dt>
         <dd>{loading && !reply ? t`Loading…` : parityOnMedia(member, reply?.series?.m)}</dd>
         <dt>{t`Damaged, missing or unreadable parity shards`}</dt>
@@ -221,7 +221,7 @@ const PositionContent = ({ position, media }: { position: Position; media?: Medi
   const normalCopy = health === PositionHealth.UNSPECIFIED || health === PositionHealth.HEALTHY;
   const mediaName = media ? media.name || media.identity : "";
   const mediaKind = media ? mediaKindLabel(media.kind) : "";
-  const mediaLabel = media ? t`${mediaName} · ${mediaKind}` : "—";
+  const mediaLabel = media ? joinFacts([mediaName, mediaKind]) : "—";
   const checkedAt = position.checkedAtNs ? contentTime(position.checkedAtNs) : "";
   return (
     <div className="detail-surface-content">
@@ -246,7 +246,7 @@ const PositionContent = ({ position, media }: { position: Position; media?: Medi
             {position.healthJobId > 0n && (
               <>
                 {" "}
-                · <a href={`/jobs/${position.healthJobId}`}>{t`Check results`}</a>
+                <a href={`/jobs/${position.healthJobId}`}>{t`Check results`}</a>
               </>
             )}
           </p>

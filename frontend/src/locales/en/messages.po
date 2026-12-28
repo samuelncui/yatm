@@ -84,23 +84,23 @@ msgstr "{failed} not restored"
 msgid "{failedCount} failed"
 msgstr "{failedCount} failed"
 
-msgid "{fileCount} files · {written} written"
-msgstr "{fileCount} files · {written} written"
+msgid "{fileCount} files, {written} written"
+msgstr "{fileCount} files, {written} written"
 
-msgid "{fileCount} files · {written} written · last written {lastWritten}"
-msgstr "{fileCount} files · {written} written · last written {lastWritten}"
+msgid "{fileCount} files, {written} written, last written {lastWritten}"
+msgstr "{fileCount} files, {written} written, last written {lastWritten}"
 
 msgid "{fileTotal, plural, one {# file} other {# files}}, {directoryTotal, plural, one {# folder} other {# folders}} and {versionTotal, plural, one {# saved version} other {# saved versions}} will be deleted permanently. This cannot be undone."
 msgstr "{fileTotal, plural, one {# file} other {# files}}, {directoryTotal, plural, one {# folder} other {# folders}} and {versionTotal, plural, one {# saved version} other {# saved versions}} will be deleted permanently. This cannot be undone."
 
-msgid "{format} · unsupported"
-msgstr "{format} · unsupported"
+msgid "{format} (unsupported)"
+msgstr "{format} (unsupported)"
 
 msgid "{gigabytes} GB"
 msgstr "{gigabytes} GB"
 
-msgid "{kind} · {space}"
-msgstr "{kind} · {space}"
+msgid "{kind} Job {jobNumber}"
+msgstr "{kind} Job {jobNumber}"
 
 msgid "{kindName} details"
 msgstr "{kindName} details"
@@ -124,20 +124,11 @@ msgstr "{label}: {value}"
 msgid "{lost, plural, one {# selected Media belongs to a Media series whose other members stay. It is kept and marked lost, together with its copies and parity shards.} other {# selected Media belong to a Media series whose other members stay. They are kept and marked lost, together with their copies and parity shards.}}"
 msgstr "{lost, plural, one {# selected Media belongs to a Media series whose other members stay. It is kept and marked lost, together with its copies and parity shards.} other {# selected Media belong to a Media series whose other members stay. They are kept and marked lost, together with their copies and parity shards.}}"
 
-msgid "{mediaName} · {mediaKind}"
-msgstr "{mediaName} · {mediaKind}"
-
-msgid "{mediaName} · Properties"
-msgstr "{mediaName} · Properties"
-
-msgid "{mediaName} · Resolve differences"
-msgstr "{mediaName} · Resolve differences"
-
 msgid "{megabytes} MB"
 msgstr "{megabytes} MB"
 
-msgid "{name} · index {index} · key {keyBytes} bytes"
-msgstr "{name} · index {index} · key {keyBytes} bytes"
+msgid "{name} ({remark})"
+msgstr "{name} ({remark})"
 
 msgid "{name} (series number {number}) is not sealed. This write seals it, and it takes no more writes."
 msgstr "{name} (series number {number}) is not sealed. This write seals it, and it takes no more writes."
@@ -152,6 +143,9 @@ msgstr "{name} has no eligible current original to add to the Archive list."
 msgid "{name} has no saved File in Library to add to the Restore list."
 msgstr "{name} has no saved File in Library to add to the Restore list."
 
+msgid "{name}, index {index}, key {keyBytes} bytes"
+msgstr "{name}, index {index}, key {keyBytes} bytes"
+
 msgid "{name}: {positionError}. Find again."
 msgstr "{name}: {positionError}. Find again."
 
@@ -164,8 +158,8 @@ msgstr "{name}: {state}, {count, plural, one {rebuilds # file} other {rebuilds #
 msgid "{name}: moved to Trash; Library update incomplete"
 msgstr "{name}: moved to Trash; Library update incomplete"
 
-msgid "{noteLength}/{maxNoteLength} · Leave empty to clear every note."
-msgstr "{noteLength}/{maxNoteLength} · Leave empty to clear every note."
+msgid "{noteLength}/{maxNoteLength}. Leave empty to clear every note."
+msgstr "{noteLength}/{maxNoteLength}. Leave empty to clear every note."
 
 msgid "{notWritten, plural, one {# data set not written} other {# data sets not written}}"
 msgstr "{notWritten, plural, one {# data set not written} other {# data sets not written}}"
@@ -188,17 +182,14 @@ msgstr "{planningSeconds} seconds"
 msgid "{pollSeconds} seconds"
 msgstr "{pollSeconds} seconds"
 
-msgid "{preparedAt} · Job {preparedJob} · Media {preparedIdentity}"
-msgstr "{preparedAt} · Job {preparedJob} · Media {preparedIdentity}"
-
 msgid "{previous}. Refresh failed: {message}"
 msgstr "{previous}. Refresh failed: {message}"
 
 msgid "{rate} MB/s"
 msgstr "{rate} MB/s"
 
-msgid "{readAccess} read · {writeAccess} write"
-msgstr "{readAccess} read · {writeAccess} write"
+msgid "{readAccess} read, {writeAccess} write"
+msgstr "{readAccess} read, {writeAccess} write"
 
 msgid "{reason} Remove it or select it again."
 msgstr "{reason} Remove it or select it again."
@@ -221,8 +212,8 @@ msgstr "{selectedCount, plural, one {# item will move to Library Trash.} other {
 msgid "{selectedCount} selected files"
 msgstr "{selectedCount} selected files"
 
-msgid "{shards} · shard size {size}"
-msgstr "{shards} · shard size {size}"
+msgid "{shards}, shard size {size}"
+msgstr "{shards}, shard size {size}"
 
 msgid "{space} available"
 msgstr "{space} available"
@@ -254,8 +245,8 @@ msgstr "{unread, plural, one {The read did not reach every file; # recorded copy
 msgid "{updated} files updated"
 msgstr "{updated} files updated"
 
-msgid "{value} · unsupported"
-msgstr "{value} · unsupported"
+msgid "{value} (unsupported)"
+msgstr "{value} (unsupported)"
 
 msgid "{verified} verified"
 msgstr "{verified} verified"
@@ -508,8 +499,8 @@ msgstr "Archive"
 msgid "Archive available"
 msgstr "Archive available"
 
-msgid "Archive date not recorded · {fileSize}"
-msgstr "Archive date not recorded · {fileSize}"
+msgid "Archive date not recorded ({fileSize})"
+msgstr "Archive date not recorded ({fileSize})"
 
 msgid "Archive date unknown"
 msgstr "Archive date unknown"
@@ -623,8 +614,8 @@ msgstr "busy"
 msgid "Busy"
 msgstr "Busy"
 
-msgid "Busy · {busyDetail}"
-msgstr "Busy · {busyDetail}"
+msgid "Busy: {busyDetail}"
+msgstr "Busy: {busyDetail}"
 
 msgid "Calculating data usage"
 msgstr "Calculating data usage"
@@ -908,8 +899,8 @@ msgstr "Computing parity group {group} failed: {reason}. The next write to the s
 msgid "Concurrency"
 msgstr "Concurrency"
 
-msgid "Concurrency {concurrency} · timeout {timeoutSeconds} seconds · maximum input {maxInputPixels} pixels"
-msgstr "Concurrency {concurrency} · timeout {timeoutSeconds} seconds · maximum input {maxInputPixels} pixels"
+msgid "Concurrency {concurrency}, timeout {timeoutSeconds} seconds, maximum input {maxInputPixels} pixels"
+msgstr "Concurrency {concurrency}, timeout {timeoutSeconds} seconds, maximum input {maxInputPixels} pixels"
 
 msgid "Concurrency must be between 1 and {max}."
 msgstr "Concurrency must be between 1 and {max}."
@@ -1277,11 +1268,11 @@ msgstr "Current content not checked"
 msgid "Current Speed"
 msgstr "Current Speed"
 
-msgid "Custom version · {date}"
-msgstr "Custom version · {date}"
+msgid "Custom version ({date})"
+msgstr "Custom version ({date})"
 
-msgid "Custom version · {date} · After selected time"
-msgstr "Custom version · {date} · After selected time"
+msgid "Custom version ({date}), after selected time"
+msgstr "Custom version ({date}), after selected time"
 
 msgctxt "file action"
 msgid "Cut"
@@ -1756,11 +1747,11 @@ msgctxt "Device field"
 msgid "Firmware"
 msgstr "Firmware"
 
-msgid "Fitted read parameters · Density code {densityCode}"
-msgstr "Fitted read parameters · Density code {densityCode}"
+msgid "Fitted read parameters for density code {densityCode}"
+msgstr "Fitted read parameters for density code {densityCode}"
 
-msgid "Fitted read parameters · Density code {densityCode} · Serial number {driveSerial}"
-msgstr "Fitted read parameters · Density code {densityCode} · Serial number {driveSerial}"
+msgid "Fitted read parameters for density code {densityCode}, serial number {driveSerial}"
+msgstr "Fitted read parameters for density code {densityCode}, serial number {driveSerial}"
 
 msgctxt "Tar record mode"
 msgid "fixed"
@@ -2025,6 +2016,9 @@ msgstr "Job"
 msgid "Job {jobNumber}"
 msgstr "Job {jobNumber}"
 
+msgid "Job {preparedJob}, Media {preparedIdentity}, {preparedAt}"
+msgstr "Job {preparedJob}, Media {preparedIdentity}, {preparedAt}"
+
 msgid "Job deleted, but the list could not refresh"
 msgstr "Job deleted, but the list could not refresh"
 
@@ -2076,8 +2070,8 @@ msgstr "Key scope"
 msgid "Keys stored in Tape profiles will also be removed. Reading encrypted Tape will depend on a key copy you keep outside YATM."
 msgstr "Keys stored in Tape profiles will also be removed. Reading encrypted Tape will depend on a key copy you keep outside YATM."
 
-msgid "Known data usage · {usageError}"
-msgstr "Known data usage · {usageError}"
+msgid "Known data usage ({usageError})"
+msgstr "Known data usage ({usageError})"
 
 msgid "Label"
 msgstr "Label"
@@ -2091,8 +2085,8 @@ msgstr "Larger inputs are rejected before decoding; this is not the output size.
 msgid "Last archived"
 msgstr "Last archived"
 
-msgid "Last archived {archived} · {fileSize}"
-msgstr "Last archived {archived} · {fileSize}"
+msgid "Last archived {archived} ({fileSize})"
+msgstr "Last archived {archived} ({fileSize})"
 
 msgid "Last check"
 msgstr "Last check"
@@ -2285,8 +2279,8 @@ msgstr "Locate in Other Pane"
 msgid "Locate original"
 msgstr "Locate original"
 
-msgid "Locate original · {fileName}"
-msgstr "Locate original · {fileName}"
+msgid "Locate original of {fileName}"
+msgstr "Locate original of {fileName}"
 
 msgid "Location"
 msgstr "Location"
@@ -2315,8 +2309,8 @@ msgstr "Locations"
 msgid "Locations unavailable"
 msgstr "Locations unavailable"
 
-msgid "Log · Job {jobNumber}"
-msgstr "Log · Job {jobNumber}"
+msgid "Log of Job {jobNumber}"
+msgstr "Log of Job {jobNumber}"
 
 msgid "Logical"
 msgstr "Logical"
@@ -2324,8 +2318,8 @@ msgstr "Logical"
 msgid "Lost"
 msgstr "Lost"
 
-msgid "LTFS · unsupported"
-msgstr "LTFS · unsupported"
+msgid "LTFS (unsupported)"
+msgstr "LTFS (unsupported)"
 
 msgid "LTFS unmount time (s)"
 msgstr "LTFS unmount time (s)"
@@ -2795,8 +2789,8 @@ msgstr "Offset"
 msgid "On"
 msgstr "On"
 
-msgid "On · {algorithm} · {level} · {workers} workers"
-msgstr "On · {algorithm} · {level} · {workers} workers"
+msgid "On, {algorithm}, {level}, {workers} workers"
+msgstr "On, {algorithm}, {level}, {workers} workers"
 
 msgid "One shared directory"
 msgstr "One shared directory"
@@ -2887,11 +2881,11 @@ msgstr "Parameters: {parametersSource}"
 msgid "Parent directory"
 msgstr "Parent directory"
 
-msgid "Parity group {group} · {done} of {total} · Remaining: {remaining}"
-msgstr "Parity group {group} · {done} of {total} · Remaining: {remaining}"
+msgid "Parity group {group}, {done} of {total}, remaining: {remaining}"
+msgstr "Parity group {group}, {done} of {total}, remaining: {remaining}"
 
-msgid "Parity group {group} · parity shard {index}"
-msgstr "Parity group {group} · parity shard {index}"
+msgid "Parity group {group}, parity shard {index}"
+msgstr "Parity group {group}, parity shard {index}"
 
 msgid "Parity on Media"
 msgstr "Parity on Media"
@@ -2993,9 +2987,6 @@ msgstr "Preparing…"
 msgid "Preview"
 msgstr "Preview"
 
-msgid "Preview · archived content"
-msgstr "Preview · archived content"
-
 msgid "Preview creation failed: {previewError}"
 msgstr "Preview creation failed: {previewError}"
 
@@ -3013,6 +3004,9 @@ msgstr "Preview helper unavailable."
 
 msgid "Preview not available"
 msgstr "Preview not available"
+
+msgid "Preview of archived content"
+msgstr "Preview of archived content"
 
 msgid "Preview of the latest saved version"
 msgstr "Preview of the latest saved version"
@@ -3048,6 +3042,9 @@ msgstr "processing content"
 msgctxt "file action"
 msgid "Properties"
 msgstr "Properties"
+
+msgid "Properties of {mediaName}"
+msgstr "Properties of {mediaName}"
 
 msgctxt "Job phase"
 msgid "publishing source"
@@ -3374,8 +3371,8 @@ msgstr "Request failed"
 msgid "Requested by the drive"
 msgstr "Requested by the drive"
 
-msgid "Requested: {requestedOrder} · Prepared: {effectiveOrder}"
-msgstr "Requested: {requestedOrder} · Prepared: {effectiveOrder}"
+msgid "Requested: {requestedOrder}, prepared: {effectiveOrder}"
+msgstr "Requested: {requestedOrder}, prepared: {effectiveOrder}"
 
 msgid "Required Media is missing from the Library."
 msgstr "Required Media is missing from the Library."
@@ -3388,6 +3385,9 @@ msgstr "Reset to built-in"
 
 msgid "Resolve"
 msgstr "Resolve"
+
+msgid "Resolve differences of {mediaName}"
+msgstr "Resolve differences of {mediaName}"
 
 msgid "Resolve differences…"
 msgstr "Resolve differences…"
@@ -3498,11 +3498,11 @@ msgstr "Save or cancel your changes to remove this Location."
 msgid "Save to check this executable. Current capability results describe the saved executable."
 msgstr "Save to check this executable. Current capability results describe the saved executable."
 
-msgid "Saved {time} · Follows selected time"
-msgstr "Saved {time} · Follows selected time"
+msgid "Saved {time} (follows selected time)"
+msgstr "Saved {time} (follows selected time)"
 
-msgid "Saved {time} · Latest"
-msgstr "Saved {time} · Latest"
+msgid "Saved {time} (latest)"
+msgstr "Saved {time} (latest)"
 
 msgid "Saved content versions"
 msgstr "Saved content versions"
@@ -3539,8 +3539,8 @@ msgstr "Scan results"
 msgid "Scope"
 msgstr "Scope"
 
-msgid "Scope · {field}: {value}"
-msgstr "Scope · {field}: {value}"
+msgid "Scope ({field}): {value}"
+msgstr "Scope ({field}): {value}"
 
 msgid "Scratch space"
 msgstr "Scratch space"
@@ -3853,8 +3853,8 @@ msgctxt "Copy status"
 msgid "submitted"
 msgstr "submitted"
 
-msgid "Support: {support} · Availability: {availability}"
-msgstr "Support: {support} · Availability: {availability}"
+msgid "Support: {support}, availability: {availability}"
+msgstr "Support: {support}, availability: {availability}"
 
 msgctxt "Device report"
 msgid "supported"
@@ -3925,11 +3925,11 @@ msgstr "Tar"
 msgid "Tar capacity polling interval (seconds)"
 msgstr "Tar capacity polling interval (seconds)"
 
-msgid "Tar records {mode}, {records} · capacity polling {polling} · read planning {planning}"
-msgstr "Tar records {mode}, {records} · capacity polling {polling} · read planning {planning}"
+msgid "Tar records {mode}, {records}; capacity polling {polling}; read planning {planning}"
+msgstr "Tar records {mode}, {records}; capacity polling {polling}; read planning {planning}"
 
-msgid "Tar records {recordMode} · {recordSize}"
-msgstr "Tar records {recordMode} · {recordSize}"
+msgid "Tar records {recordMode}, {recordSize}"
+msgstr "Tar records {recordMode}, {recordSize}"
 
 msgid "Tar settings are inactive for LTFS."
 msgstr "Tar settings are inactive for LTFS."
@@ -4409,17 +4409,17 @@ msgctxt "Device field"
 msgid "Vendor"
 msgstr "Vendor"
 
-msgid "Verified · Linked"
-msgstr "Verified · Linked"
+msgid "Verified, linked"
+msgstr "Verified, linked"
 
-msgid "Verified · Not linked"
-msgstr "Verified · Not linked"
+msgid "Verified, not linked"
+msgstr "Verified, not linked"
 
 msgid "Version #{number}"
 msgstr "Version #{number}"
 
-msgid "Version #{number} · Current selection"
-msgstr "Version #{number} · Current selection"
+msgid "Version #{number} (current selection)"
+msgstr "Version #{number} (current selection)"
 
 msgid "Version removed, but refresh failed: {reason}"
 msgstr "Version removed, but refresh failed: {reason}"

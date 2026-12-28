@@ -132,7 +132,7 @@ export const compressionSummary = (value: CompressionOptions): string => {
   const algorithm = algorithmName(value.algorithm ?? "zstd");
   const level = levelName(value.level ?? CompressionLevel.DEFAULT);
   const workers = String(value.workers ?? "");
-  return value.enabled ? t`On · ${algorithm} · ${level} · ${workers} workers` : t`Off`;
+  return value.enabled ? t`On, ${algorithm}, ${level}, ${workers} workers` : t`Off`;
 };
 
 /** The fields `next` changes from `current`. */

@@ -83,7 +83,7 @@ it("retains inactive tar settings and explicit false without hardware access on 
   renderPage(<DeviceSettingsBrowser />);
   await screen.findByText(/Tar settings are inactive for LTFS/);
   expect(inspectDevice).not.toHaveBeenCalled();
-  const advanced = screen.getByRole("button", { name: /Advanced.*Tar records variable, .* · read planning/ });
+  const advanced = screen.getByRole("button", { name: /Advanced.*Tar records variable, .*; read planning/ });
   expect(advanced).toHaveAttribute("aria-expanded", "false");
   await userEvent.click(advanced);
   fireEvent.change(screen.getByRole("spinbutton", { name: "Record size (bytes)" }), { target: { value: "524288" } });
@@ -176,7 +176,7 @@ it("keeps unsupported read order visible outside Advanced", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(await screen.findByText("Choose Logical or Auto read order.")).toBeVisible();
   expect(advanced).toHaveAttribute("aria-expanded", "false");
-  expect(screen.getByRole("combobox", { name: "Read order" })).toHaveTextContent("99 · unsupported");
+  expect(screen.getByRole("combobox", { name: "Read order" })).toHaveTextContent("99 (unsupported)");
   expect(update).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole("combobox", { name: "Read order" }));
   await userEvent.click(screen.getByRole("option", { name: "Logical" }));
@@ -324,7 +324,7 @@ it("edits a set inline in the page draft, and Save persists bytes without hardwa
 
   // A second set for the same density code is refused, whether chosen or typed.
   await userEvent.click(screen.getByRole("combobox", { name: /Density code/ }));
-  expect(screen.getByRole("option", { name: "0x58 LTO-5 · already set" })).toHaveAttribute("aria-disabled", "true");
+  expect(screen.getByRole("option", { name: "0x58 LTO-5 (already set)" })).toHaveAttribute("aria-disabled", "true");
   await userEvent.click(screen.getByRole("option", { name: "Other density code" }));
   fireEvent.change(screen.getByRole("textbox", { name: "Other density code" }), { target: { value: "0x58" } });
   expect(screen.getByText(/already has read parameters for 0x58 LTO-5/)).toBeVisible();
@@ -509,7 +509,7 @@ it("discards late Device details after changing the selected drive", async () =>
   await userEvent.click(screen.getByRole("button", { name: /Device details/ }));
   await userEvent.click(screen.getByRole("button", { name: "Refresh device details" }));
   await userEvent.click(screen.getByRole("combobox", { name: "Device" }));
-  await userEvent.click(screen.getByRole("option", { name: "removed · Inactive" }));
+  await userEvent.click(screen.getByRole("option", { name: "removed (Inactive)" }));
   await act(async () => finish(InspectDeviceResponse.create({ serialNumber: "late-report" })));
   expect(screen.queryByText("Serial number: late-report")).not.toBeInTheDocument();
   const set = await addParameters("0x58 LTO-5");
@@ -599,7 +599,7 @@ it("offers exactly LTFS and Tar, shows an unset format as Tar and stores the cho
 });
 
 it.each([
-  { name: "pre-LTO-5 densities", codes: [0x44, 0x46], options: ["LTFS · unsupported", "Tar"], unsupported: true },
+  { name: "pre-LTO-5 densities", codes: [0x44, 0x46], options: ["LTFS (unsupported)", "Tar"], unsupported: true },
   { name: "an LTO-5 density", codes: [0x46, 0x58], options: ["LTFS", "Tar"], unsupported: false },
   { name: "unknown densities", codes: [], options: ["LTFS", "Tar"], unsupported: false },
 ])("offers LTFS as the default only on a drive that can write it: $name", async ({ codes, options, unsupported }) => {
@@ -636,7 +636,7 @@ it("keeps an unsupported stored format visible with its warning", async () => {
   get.mockReturnValue({ response: Promise.resolve({ value: saved }) });
   renderPage(<DeviceSettingsBrowser />);
   expect(await screen.findByText("Choose LTFS or Tar before using this default.")).toBeVisible();
-  expect(screen.getByRole("combobox", { name: "Default Tape format" })).toHaveTextContent("ltfs_v0 · unsupported");
+  expect(screen.getByRole("combobox", { name: "Default Tape format" })).toHaveTextContent("ltfs_v0 (unsupported)");
 });
 
 it("offers exactly Fixed and Variable record modes, shows unset as Variable and stores the choice", async () => {

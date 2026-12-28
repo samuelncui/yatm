@@ -106,12 +106,12 @@ describe("ScanDeviceSelect", () => {
     expect(options.map((option) => option.textContent)).toEqual([
       "Tape drives",
       "/dev/nst0",
-      "/dev/nst1 · Busy",
+      "/dev/nst1, Busy",
       "Disc drives",
       "/dev/sr0",
       "Hard disks",
-      "/dev/disk/by-id/ata-A · 8 GB",
-      "/dev/disk/by-id/ata-B · 8 GB · mounted at /mnt/b",
+      "/dev/disk/by-id/ata-A, 8 GB",
+      "/dev/disk/by-id/ata-B, 8 GB, mounted at /mnt/b",
     ]);
     expect(options[7]).toHaveAttribute("aria-disabled", "true");
     expect(onChange).not.toHaveBeenCalled();

@@ -127,9 +127,9 @@ describe("Media series page", () => {
       );
     expect(rows).toEqual([
       ["1", "Photos tape 1PHT001", "Tape", "Sealed", "2/2", "0"],
-      ["2", "Shelf diskuuid-2", "Volume", "Sealed · Lost", "1/2", "1"],
+      ["2", "Shelf diskuuid-2", "Volume", "Sealed, Lost", "1/2", "1"],
       ["3", "Photos tape 3PHT003", "Tape", "Not sealed", "0/2", "0"],
-      ["4", "PHT004", "Tape", "Sealed · Closing Media", "—", "0"],
+      ["4", "PHT004", "Tape", "Sealed, Closing Media", "—", "0"],
     ]);
     // Members keep a series from being deleted.
     expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
@@ -143,10 +143,10 @@ describe("Media series page", () => {
     show("/media/series/5");
     await act(async () => vi.advanceTimersByTimeAsync(0));
     expect(screen.getByRole("progressbar", { name: "Computing parity" })).toHaveAttribute("aria-valuenow", "25");
-    expect(screen.getByText("Parity group 2 · 150 GB of 600 GB · Remaining: About 1:10:00")).toBeVisible();
+    expect(screen.getByText("Parity group 2, 150 GB of 600 GB, remaining: About 1:10:00")).toBeVisible();
     inspectSeries.mockReturnValue(call(seriesReply({ computation: { group: 2n, doneBytes: 300n * gib, totalBytes: 600n * gib } })));
     await act(async () => vi.advanceTimersByTimeAsync(2000));
-    expect(screen.getByText("Parity group 2 · 300 GB of 600 GB · Remaining: Estimating…")).toBeVisible();
+    expect(screen.getByText("Parity group 2, 300 GB of 600 GB, remaining: Estimating…")).toBeVisible();
     inspectSeries.mockReturnValue(call(seriesReply()));
     await act(async () => vi.advanceTimersByTimeAsync(2000));
     expect(screen.queryByRole("progressbar", { name: "Computing parity" })).not.toBeInTheDocument();

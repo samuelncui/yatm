@@ -20,7 +20,7 @@ import type { Media, Position } from "@/entity";
 import { mediaKindLabel } from "@/media-kind";
 
 import { dateFromNs } from "@/tools/time";
-import { formatFilesize } from "@/tools/tools";
+import { formatFilesize, joinFacts } from "@/tools/tools";
 
 export const MODE_DIR = 2147483648n; // d: is a directory
 
@@ -135,7 +135,7 @@ function mediaCapabilityLabel(media: Media): string {
   // A burned Disc keeps the blank disc's capacity but is closed, so it has no free space to show.
   if (media.kind === MediaKind.DISC || media.capacityBytes <= 0n) return kind;
   const space = volumeSpaceLabel(media);
-  return t`${kind} · ${space}`;
+  return joinFacts([kind, space]);
 }
 
 /** A Volume's remaining capacity, as a Tape's. */

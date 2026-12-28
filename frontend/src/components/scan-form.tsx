@@ -6,7 +6,7 @@ import { Button, Card, CardContent, CircularProgress, IconButton, List, ListItem
 import Close from "@mui/icons-material/Close";
 import { mediaCli, locationCli, scanJobCli } from "@/api";
 import { FileScope, FileSelection, Location, MediaKind, PreviewPolicy, ScanJobSpec, ScanResultPolicy, ScanSignaturePolicy } from "@/entity";
-import { errorMessage } from "@/tools";
+import { errorMessage, joinFacts } from "@/tools";
 import { type InitialScan, type ScanOptions } from "./scan-input";
 import { resultForSource } from "./scan-preferences";
 import { LocationSearchSelect } from "./catalog-search-select";
@@ -296,7 +296,7 @@ export const ScanForm = ({ initial }: { initial: InitialScan }) => {
                       >
                         <ListItemText
                           primary={entry.name}
-                          secondary={[entry.path, entry.unavailableReason].filter(Boolean).join(" · ")}
+                          secondary={joinFacts([entry.path, entry.unavailableReason])}
                           slotProps={{ primary: { noWrap: true }, secondary: { noWrap: true, title: entry.path } }}
                         />
                       </ListItem>
@@ -333,16 +333,14 @@ export const ScanForm = ({ initial }: { initial: InitialScan }) => {
               title={t`Advanced`}
               collapsible
               hasError={!!error}
-              description={[
+              description={joinFacts([
                 complete || options.signaturePolicy === ScanSignaturePolicy.FORCE_READ
                   ? t`Read every file`
                   : options.signaturePolicy === ScanSignaturePolicy.FILL_MISSING
                     ? t`Read new and changed files`
                     : t`Reuse known signatures only`,
                 !cacheApplies || options.writeSignatureCache ? "" : t`No signature cache`,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
+              ])}
             >
               {!complete && (
                 <TextField

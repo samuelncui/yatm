@@ -41,6 +41,8 @@ function scaleViolations(path, source) {
 
 export function styleViolations(path, source) {
   const failures = [];
+  if (source.includes("\u00b7")) failures.push("Separate facts with commas through joinFacts, not with a middle dot.");
+  if (path.endsWith(".po")) return failures;
   if (path !== "theme.ts" && !/\.(?:test|bench)\.tsx?$/.test(path) && !path.startsWith("test/")) failures.push(...scaleViolations(path, source));
   if (path !== "mui-classnames.test.tsx" && /app-Mui[A-Za-z]/.test(source)) {
     failures.push("Use exported MUI utility classes or component slots, not generated app-Mui class names.");
@@ -54,7 +56,7 @@ export function styleViolations(path, source) {
 export function checkStyles(root) {
   const errors = [];
   for (const entry of readdirSync(root, { withFileTypes: true, recursive: true })) {
-    if (!entry.isFile() || !/\.(?:css|less|tsx?)$/.test(entry.name)) continue;
+    if (!entry.isFile() || !/\.(?:css|less|tsx?|po)$/.test(entry.name)) continue;
     const path = join(entry.parentPath, entry.name);
     const name = relative(root, path).replaceAll("\\", "/");
     if (name.startsWith("entity/") || name.startsWith("api/")) continue;

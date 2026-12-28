@@ -234,7 +234,7 @@ describe("WriteMediaDialog", () => {
     await waitFor(() => expect(mediaInspect).toHaveBeenCalledOnce());
     expect(mediaInspect).toHaveBeenCalledWith({ kind: MediaKind.TAPE, device: "/dev/nst0", identity: undefined });
     await userEvent.click(screen.getByRole("combobox", { name: "Tape device" }));
-    expect(screen.getByRole("option", { name: "busy-drive · Archive owns the device" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("option", { name: "busy-drive, Archive owns the device" })).toHaveAttribute("aria-disabled", "true");
   });
 
   it("ignores storage responses from a cancelled opening", async () => {
@@ -414,7 +414,7 @@ describe("WriteMediaDialog", () => {
     expect(mediaInspect).toHaveBeenLastCalledWith({ kind: MediaKind.TAPE, device: "/dev/nst0", identity: "ABC001" });
     if (result === "probe error") expect(await screen.findByText("Tape probe failed")).toBeInTheDocument();
     else if (result === "mismatched barcode") expect(await screen.findByText(/Tape barcode does not match/)).toBeInTheDocument();
-    else expect(await screen.findByText(/0 files · 0 B written/)).toBeInTheDocument();
+    else expect(await screen.findByText(/0 files, 0 B written/)).toBeInTheDocument();
     if (result !== "registered Media") expect(screen.getByRole("button", { name: "Start archive" })).toBeDisabled();
     expect(screen.queryByRole("textbox", { name: "Tape Name" })).not.toBeInTheDocument();
     expect(screen.queryByText(/The Tape will be formatted before writing/)).not.toBeInTheDocument();
@@ -731,7 +731,7 @@ it.each(
     return;
   }
   await waitFor(() => expect(screen.getByRole("button", { name: "Start archive" })).toBeEnabled());
-  expect(screen.getByText(`Tar records variable · ${recordBytes ?? 524288} bytes`)).toBeInTheDocument();
+  expect(screen.getByText(`Tar records variable, ${recordBytes ?? 524288} bytes`)).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Start archive" }));
   await waitFor(() => expect(writeMedia).toHaveBeenCalledOnce());
   expect(writeMedia.mock.calls[0][0].target).toEqual({
@@ -1235,7 +1235,7 @@ describe("WriteMediaDialog Compression", () => {
     mediaInspect.mockReturnValue(call({ identity: "ABC001", fileCount: 0n }));
     await chooseTape();
     await formatLTFS();
-    expect(await screen.findByRole("button", { name: "Compression On · Zstandard · Best · 4 workers" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Compression On, Zstandard, Best, 4 workers" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Start archive" }));
     await waitFor(() => expect(writeMedia).toHaveBeenCalledOnce());
     expect(sentCompression()).toEqual({ enabled: true, algorithm: "zstd", level: CompressionLevel.BEST, workers: 4, frameSizeMib: 16 });

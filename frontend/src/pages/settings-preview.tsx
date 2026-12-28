@@ -94,7 +94,7 @@ export const PreviewSettingsBrowser = () => {
                     disabled={loading || saving}
                     options={draft.generators.map((_, index) => index)}
                     value={activeSelected}
-                    getOptionLabel={(index) => generatorLabel(draft, index) + (draft.generators[index]?.enabled ? "" : ` · ${t`Off`}`)}
+                    getOptionLabel={(index) => joinFacts([generatorLabel(draft, index), !draft.generators[index]?.enabled && t`Off`])}
                     filterOptions={createFilterOptions<number>({
                       stringify: (index) => generatorLabel(draft, index) + " " + draft.generators[index].extensions.map((entry) => entry.name).join(" "),
                     })}
@@ -172,9 +172,11 @@ export const PreviewSettingsBrowser = () => {
                 {generation.capabilities && (
                   <>
                     <div>
-                      {t`Helper ${helperVersion}`}
-                      {generation.capabilities.ffmpegVersion && ` · FFmpeg ${generation.capabilities.ffmpegVersion}`}
-                      {generation.capabilities.librawVersion && ` · LibRaw ${generation.capabilities.librawVersion}`}
+                      {joinFacts([
+                        t`Helper ${helperVersion}`,
+                        generation.capabilities.ffmpegVersion && `FFmpeg ${generation.capabilities.ffmpegVersion}`,
+                        generation.capabilities.librawVersion && `LibRaw ${generation.capabilities.librawVersion}`,
+                      ])}
                     </div>
                     {Object.entries(generation.capabilities.inputExtensionsByKind ?? {})
                       .sort(([a], [b]) => a.localeCompare(b))
@@ -338,8 +340,7 @@ const GeneratorForm = ({
             renderOption={(props, option, { selected }) => (
               <li {...props} key={option}>
                 <Checkbox checked={selected} tabIndex={-1} disableRipple />
-                {option}
-                {supportedExtensions?.includes(option) ? "" : ` · ${t`unconfirmed`}`}
+                {withRemark(option, !supportedExtensions?.includes(option) && t`unconfirmed`)}
               </li>
             )}
             renderValue={(values, getItemProps) =>
@@ -382,7 +383,7 @@ const runtimeSummary = (settings: PreviewSettings): string => {
   const concurrency = String(settings.concurrency);
   const timeoutSeconds = String(settings.timeoutSeconds);
   const maxInputPixels = String(settings.maxInputPixels);
-  return t`Concurrency ${concurrency} · timeout ${timeoutSeconds} seconds · maximum input ${maxInputPixels} pixels`;
+  return t`Concurrency ${concurrency}, timeout ${timeoutSeconds} seconds, maximum input ${maxInputPixels} pixels`;
 };
 
 const generatorLabel = (settings: PreviewSettings, index: number): string => {
@@ -391,7 +392,7 @@ const generatorLabel = (settings: PreviewSettings, index: number): string => {
   const kind = generator.options.oneofKind;
   const name = kind === "image" ? t`Image` : kind === "video" ? t`Video` : t`Unsupported type`;
   if (settings.generators.filter((entry) => entry.options.oneofKind === kind).length < 2) return name;
-  return `${name} · ${generator.extensions.map((entry) => entry.name).join(", ")}`;
+  return withRemark(name, generator.extensions.map((entry) => entry.name).join(", "));
 };
 
 const validatePreview = (settings: PreviewSettings): { index: number; message: string } | undefined => {
@@ -457,3 +458,4 @@ const validateGenerators = (settings: PreviewSettings): { index: number; message
   return undefined;
 };
 import { Feedback } from "@/components/feedback";
+import { joinFacts, withRemark } from "@/tools";

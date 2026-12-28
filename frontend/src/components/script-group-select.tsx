@@ -4,6 +4,7 @@ import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
 
 import type { ScriptGroup } from "@/entity";
+import { withRemark } from "@/tools";
 
 /**
  * The Script group a Volume operation uses, shown and submitted alike: the user's choice (`initial`
@@ -42,7 +43,7 @@ export const ScriptGroupSelect = ({
   >
     {groups.map((group) => (
       <MenuItem key={group.name} value={group.name}>
-        {group.types.length ? `${group.name} · ${group.types.join(", ")}` : group.name}
+        {withRemark(group.name, group.types.join(", "))}
       </MenuItem>
     ))}
   </TextField>

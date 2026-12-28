@@ -7,7 +7,7 @@ import { filesCli } from "@/api";
 import { FileOperationKind, FileOperationOutcome, FileOperationRef, FileOperationSpec, type FileOperationSummary, type KeepIdenticalRequest } from "@/entity";
 import { fileLocationReference } from "@/components/location-files";
 import { allowsFileOperation, inLibraryTrash } from "@/components/files-browser";
-import { errorMessage } from "@/tools";
+import { errorMessage, joinFacts } from "@/tools";
 
 export function fileOperationReference(file: FileData): FileOperationRef {
   if (FileOperationRef.is(file.operationReference)) return FileOperationRef.clone(file.operationReference);
@@ -122,7 +122,7 @@ export const useFileOperations = (onComplete: () => Promise<void>) => {
           summary.publicationPendingCount > 0n ? t`${pendingCount} Library updates incomplete` : "",
           summary.unprocessedCount > 0n ? t`${unprocessedCount} not processed` : "",
         ].filter(Boolean);
-        if (issues.length) throw new Error([issues.join(" · "), entryError].filter(Boolean).join(": "));
+        if (issues.length) throw new Error([joinFacts(issues), entryError].filter(Boolean).join(": "));
         // A copy succeeds while leaving files out, so its finished message states how many.
         if (kind === FileOperationKind.COPY && mounted.current) {
           const unsavedCount = String(summary.unsavedCount);

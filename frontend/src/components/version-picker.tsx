@@ -7,7 +7,7 @@ import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, 
 import type { FileData } from "@samuelncui/chonky";
 import { restoreJobCli } from "@/api";
 import { EstimateRestoreJobRequest, type FileVersion } from "@/entity";
-import { errorMessage, formatFilesize } from "@/tools";
+import { errorMessage, formatFilesize, joinFacts } from "@/tools";
 import { PreviewMedia } from "@/components/file-preview";
 import { SavedVersionChoice } from "@/components/saved-version-choice";
 import { useContentPreview } from "./use-content-preview";
@@ -15,7 +15,7 @@ import { versionArchiveLabel } from "@/components/content-status";
 import { useFileVersionPages } from "./use-file-versions";
 const versionNumberLabel = (id: bigint, current: boolean) => {
   const number = String(id);
-  return current ? t`Version #${number} · Current selection` : t`Version #${number}`;
+  return current ? t`Version #${number} (current selection)` : t`Version #${number}`;
 };
 
 export const ChooseVersionDialog = ({
@@ -92,7 +92,7 @@ export const ChooseVersionDialog = ({
           {choices.map((version) => (
             <SavedVersionChoice key={String(version.id)} selected={version.id === selectedID} disabled={saving} onClick={() => setSelectedID(version.id)}>
               <span>
-                {versionArchiveLabel(version)} · {formatFilesize(version.sizeBytes)}
+                {joinFacts([versionArchiveLabel(version), formatFilesize(version.sizeBytes)])}
                 <small>{versionNumberLabel(version.id, version.id === selectedVersionID)}</small>
               </span>
             </SavedVersionChoice>

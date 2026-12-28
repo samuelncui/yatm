@@ -1,7 +1,7 @@
 // @vitest-environment node
 
 import { describe, expect, it } from "vitest";
-import { errorMessage, formatFilesize, joinFacts } from "./tools";
+import { errorMessage, formatFilesize, joinFacts, withRemark } from "./tools";
 import { RpcError } from "@protobuf-ts/runtime-rpc";
 
 describe("errorMessage", () => {
@@ -22,6 +22,11 @@ describe("errorMessage", () => {
 it("joins the facts that exist", () => {
   expect(joinFacts(["Tape", "", undefined, false, "1 GB"])).toBe("Tape, 1 GB");
   expect(joinFacts([])).toBe("");
+});
+
+it("puts a remark behind a name", () => {
+  expect(withRemark("ext4", "HDD, SMR")).toBe("ext4 (HDD, SMR)");
+  expect(withRemark("ext4", "")).toBe("ext4");
 });
 
 describe("Catalog byte formatting", () => {

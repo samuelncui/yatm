@@ -84,23 +84,23 @@ msgstr "{failed} 个未恢复"
 msgid "{failedCount} failed"
 msgstr "{failedCount} 个失败"
 
-msgid "{fileCount} files · {written} written"
-msgstr "{fileCount} 个文件 · 已写入 {written}"
+msgid "{fileCount} files, {written} written"
+msgstr "{fileCount} 个文件，已写入 {written}"
 
-msgid "{fileCount} files · {written} written · last written {lastWritten}"
-msgstr "{fileCount} 个文件 · 已写入 {written} · 最后写入 {lastWritten}"
+msgid "{fileCount} files, {written} written, last written {lastWritten}"
+msgstr "{fileCount} 个文件，已写入 {written}，最后写入 {lastWritten}"
 
 msgid "{fileTotal, plural, one {# file} other {# files}}, {directoryTotal, plural, one {# folder} other {# folders}} and {versionTotal, plural, one {# saved version} other {# saved versions}} will be deleted permanently. This cannot be undone."
 msgstr "{fileTotal, plural, other {# 个文件}}、{directoryTotal, plural, other {# 个文件夹}}和 {versionTotal, plural, other {# 个已保存版本}}将被永久删除，且无法撤销。"
 
-msgid "{format} · unsupported"
-msgstr "{format} · 不支持"
+msgid "{format} (unsupported)"
+msgstr "{format}（不支持）"
 
 msgid "{gigabytes} GB"
 msgstr "{gigabytes} GB"
 
-msgid "{kind} · {space}"
-msgstr "{kind} · {space}"
+msgid "{kind} Job {jobNumber}"
+msgstr "{kind}任务 {jobNumber}"
 
 msgid "{kindName} details"
 msgstr "{kindName}详情"
@@ -124,20 +124,11 @@ msgstr "{label}：{value}"
 msgid "{lost, plural, one {# selected Media belongs to a Media series whose other members stay. It is kept and marked lost, together with its copies and parity shards.} other {# selected Media belong to a Media series whose other members stay. They are kept and marked lost, together with their copies and parity shards.}}"
 msgstr "{lost, plural, other {所选介质中有 # 个属于介质序列，且该序列的其他成员仍保留。这些介质会保留记录，并连同其副本和冗余分片标记为丢失。}}"
 
-msgid "{mediaName} · {mediaKind}"
-msgstr "{mediaName} · {mediaKind}"
-
-msgid "{mediaName} · Properties"
-msgstr "{mediaName} · 属性"
-
-msgid "{mediaName} · Resolve differences"
-msgstr "{mediaName} · 处理差异"
-
 msgid "{megabytes} MB"
 msgstr "{megabytes} MB"
 
-msgid "{name} · index {index} · key {keyBytes} bytes"
-msgstr "{name} · 索引 {index} · 密钥 {keyBytes} 字节"
+msgid "{name} ({remark})"
+msgstr "{name}（{remark}）"
 
 msgid "{name} (series number {number}) is not sealed. This write seals it, and it takes no more writes."
 msgstr "{name}（序号 {number}）尚未封存。本次写入会将其封存，之后不能再写入。"
@@ -152,6 +143,9 @@ msgstr "{name} 没有可添加到归档列表的合格当前原件。"
 msgid "{name} has no saved File in Library to add to the Restore list."
 msgstr "{name} 在资料库中没有可添加到恢复列表的已保存文件。"
 
+msgid "{name}, index {index}, key {keyBytes} bytes"
+msgstr "{name}，索引 {index}，密钥 {keyBytes} 字节"
+
 msgid "{name}: {positionError}. Find again."
 msgstr "{name}：{positionError}。请重新查找。"
 
@@ -164,8 +158,8 @@ msgstr "{name}：{state}，{count, plural, other {用于重建 # 个文件}}"
 msgid "{name}: moved to Trash; Library update incomplete"
 msgstr "{name}：已移至回收站；资料库更新未完成"
 
-msgid "{noteLength}/{maxNoteLength} · Leave empty to clear every note."
-msgstr "{noteLength}/{maxNoteLength} · 留空以清除所有备注。"
+msgid "{noteLength}/{maxNoteLength}. Leave empty to clear every note."
+msgstr "{noteLength}/{maxNoteLength}，留空以清除所有备注。"
 
 msgid "{notWritten, plural, one {# data set not written} other {# data sets not written}}"
 msgstr "{notWritten, plural, other {# 组数据没有写成}}"
@@ -188,17 +182,14 @@ msgstr "{planningSeconds} 秒"
 msgid "{pollSeconds} seconds"
 msgstr "{pollSeconds} 秒"
 
-msgid "{preparedAt} · Job {preparedJob} · Media {preparedIdentity}"
-msgstr "{preparedAt} · 任务 {preparedJob} · 介质 {preparedIdentity}"
-
 msgid "{previous}. Refresh failed: {message}"
 msgstr "{previous}。刷新失败：{message}"
 
 msgid "{rate} MB/s"
 msgstr "{rate} MB/s"
 
-msgid "{readAccess} read · {writeAccess} write"
-msgstr "读取：{readAccess} · 写入：{writeAccess}"
+msgid "{readAccess} read, {writeAccess} write"
+msgstr "读取：{readAccess}，写入：{writeAccess}"
 
 msgid "{reason} Remove it or select it again."
 msgstr "{reason} 请移除它或重新选择。"
@@ -221,8 +212,8 @@ msgstr "{selectedCount, plural, other {# 个项目将移入资料库回收站。
 msgid "{selectedCount} selected files"
 msgstr "已选择 {selectedCount} 个文件"
 
-msgid "{shards} · shard size {size}"
-msgstr "{shards} · 分片大小 {size}"
+msgid "{shards}, shard size {size}"
+msgstr "{shards}，分片大小 {size}"
 
 msgid "{space} available"
 msgstr "可用 {space}"
@@ -254,8 +245,8 @@ msgstr "{unread, plural, other {读取没有到达所有文件；有 # 个已记
 msgid "{updated} files updated"
 msgstr "已更新 {updated} 个文件"
 
-msgid "{value} · unsupported"
-msgstr "{value} · 不支持"
+msgid "{value} (unsupported)"
+msgstr "{value}（不支持）"
 
 msgid "{verified} verified"
 msgstr "{verified} 个已校验"
@@ -508,8 +499,8 @@ msgstr "归档"
 msgid "Archive available"
 msgstr "归档可用"
 
-msgid "Archive date not recorded · {fileSize}"
-msgstr "未记录归档日期 · {fileSize}"
+msgid "Archive date not recorded ({fileSize})"
+msgstr "未记录归档日期（{fileSize}）"
 
 msgid "Archive date unknown"
 msgstr "归档日期未知"
@@ -623,8 +614,8 @@ msgstr "忙碌"
 msgid "Busy"
 msgstr "忙碌"
 
-msgid "Busy · {busyDetail}"
-msgstr "忙碌 · {busyDetail}"
+msgid "Busy: {busyDetail}"
+msgstr "忙碌：{busyDetail}"
 
 msgid "Calculating data usage"
 msgstr "正在计算数据用量"
@@ -908,8 +899,8 @@ msgstr "计算冗余组 {group} 失败：{reason}。下一次写入此序列时�
 msgid "Concurrency"
 msgstr "并发数"
 
-msgid "Concurrency {concurrency} · timeout {timeoutSeconds} seconds · maximum input {maxInputPixels} pixels"
-msgstr "并发 {concurrency} · 超时 {timeoutSeconds} 秒 · 最大输入 {maxInputPixels} 像素"
+msgid "Concurrency {concurrency}, timeout {timeoutSeconds} seconds, maximum input {maxInputPixels} pixels"
+msgstr "并发 {concurrency}，超时 {timeoutSeconds} 秒，最大输入 {maxInputPixels} 像素"
 
 msgid "Concurrency must be between 1 and {max}."
 msgstr "并发数必须介于 1 到 {max} 之间。"
@@ -1143,7 +1134,7 @@ msgid "Could not load the pending differences"
 msgstr "无法加载待处理的差异"
 
 msgid "Could not load the Tape writes"
-msgstr "无法读取磁带写入记录"
+msgstr "无法加载磁带写入记录"
 
 msgid "Could not load this job"
 msgstr "无法加载此任务"
@@ -1277,11 +1268,11 @@ msgstr "当前内容未检查"
 msgid "Current Speed"
 msgstr "当前速度"
 
-msgid "Custom version · {date}"
-msgstr "自选版本 · {date}"
+msgid "Custom version ({date})"
+msgstr "自选版本（{date}）"
 
-msgid "Custom version · {date} · After selected time"
-msgstr "自选版本 · {date} · 晚于所选时间"
+msgid "Custom version ({date}), after selected time"
+msgstr "自选版本（{date}），晚于所选时间"
 
 msgctxt "file action"
 msgid "Cut"
@@ -1482,7 +1473,7 @@ msgid "Drive"
 msgstr "驱动器"
 
 msgid "Drive alerts"
-msgstr "驱动器警告"
+msgstr "驱动器提示"
 
 msgid "Drive serial number"
 msgstr "驱动器序列号"
@@ -1756,11 +1747,11 @@ msgctxt "Device field"
 msgid "Firmware"
 msgstr "固件"
 
-msgid "Fitted read parameters · Density code {densityCode}"
-msgstr "拟合的读取参数 · 密度代码 {densityCode}"
+msgid "Fitted read parameters for density code {densityCode}"
+msgstr "拟合的读取参数，密度代码 {densityCode}"
 
-msgid "Fitted read parameters · Density code {densityCode} · Serial number {driveSerial}"
-msgstr "拟合的读取参数 · 密度代码 {densityCode} · 序列号 {driveSerial}"
+msgid "Fitted read parameters for density code {densityCode}, serial number {driveSerial}"
+msgstr "拟合的读取参数，密度代码 {densityCode}，序列号 {driveSerial}"
 
 msgctxt "Tar record mode"
 msgid "fixed"
@@ -2025,6 +2016,9 @@ msgstr "任务"
 msgid "Job {jobNumber}"
 msgstr "任务 {jobNumber}"
 
+msgid "Job {preparedJob}, Media {preparedIdentity}, {preparedAt}"
+msgstr "任务 {preparedJob}，介质 {preparedIdentity}，{preparedAt}"
+
 msgid "Job deleted, but the list could not refresh"
 msgstr "任务已删除，但列表无法刷新"
 
@@ -2076,8 +2070,8 @@ msgstr "密钥范围"
 msgid "Keys stored in Tape profiles will also be removed. Reading encrypted Tape will depend on a key copy you keep outside YATM."
 msgstr "存储在磁带配置中的密钥也会被移除。之后读取加密磁带将依赖您在 YATM 之外保管的密钥副本。"
 
-msgid "Known data usage · {usageError}"
-msgstr "已知数据用量 · {usageError}"
+msgid "Known data usage ({usageError})"
+msgstr "已知数据用量（{usageError}）"
 
 msgid "Label"
 msgstr "标签"
@@ -2091,8 +2085,8 @@ msgstr "更大的输入会在解码前被拒绝；这不是输出尺寸。"
 msgid "Last archived"
 msgstr "最近归档"
 
-msgid "Last archived {archived} · {fileSize}"
-msgstr "最近归档 {archived} · {fileSize}"
+msgid "Last archived {archived} ({fileSize})"
+msgstr "最近归档 {archived}（{fileSize}）"
 
 msgid "Last check"
 msgstr "最近检查"
@@ -2177,7 +2171,7 @@ msgid "Load more tags"
 msgstr "加载更多标签"
 
 msgid "Load more writes"
-msgstr "加载更多写入"
+msgstr "加载更多写入记录"
 
 msgid "Load versions failed"
 msgstr "加载版本失败"
@@ -2250,7 +2244,7 @@ msgid "Loading source…"
 msgstr "正在加载来源…"
 
 msgid "Loading Tape writes…"
-msgstr "正在加载磁带写入…"
+msgstr "正在加载磁带写入记录…"
 
 msgid "Loading…"
 msgstr "正在加载…"
@@ -2285,8 +2279,8 @@ msgstr "在另一窗格中定位"
 msgid "Locate original"
 msgstr "定位原件"
 
-msgid "Locate original · {fileName}"
-msgstr "定位原件 · {fileName}"
+msgid "Locate original of {fileName}"
+msgstr "定位 {fileName} 的原件"
 
 msgid "Location"
 msgstr "存储位置"
@@ -2315,8 +2309,8 @@ msgstr "存储位置"
 msgid "Locations unavailable"
 msgstr "存储位置不可用"
 
-msgid "Log · Job {jobNumber}"
-msgstr "日志 · 任务 {jobNumber}"
+msgid "Log of Job {jobNumber}"
+msgstr "任务 {jobNumber} 的日志"
 
 msgid "Logical"
 msgstr "逻辑"
@@ -2324,8 +2318,8 @@ msgstr "逻辑"
 msgid "Lost"
 msgstr "已丢失"
 
-msgid "LTFS · unsupported"
-msgstr "LTFS · 不支持"
+msgid "LTFS (unsupported)"
+msgstr "LTFS（不支持）"
 
 msgid "LTFS unmount time (s)"
 msgstr "LTFS 卸载时间（秒）"
@@ -2795,8 +2789,8 @@ msgstr "偏移"
 msgid "On"
 msgstr "开启"
 
-msgid "On · {algorithm} · {level} · {workers} workers"
-msgstr "开启 · {algorithm} · {level} · {workers} 个线程"
+msgid "On, {algorithm}, {level}, {workers} workers"
+msgstr "开启，{algorithm}，{level}，{workers} 个线程"
 
 msgid "One shared directory"
 msgstr "共用一个目录"
@@ -2887,11 +2881,11 @@ msgstr "参数：{parametersSource}"
 msgid "Parent directory"
 msgstr "上级目录"
 
-msgid "Parity group {group} · {done} of {total} · Remaining: {remaining}"
-msgstr "冗余组 {group} · {done} / {total} · 剩余：{remaining}"
+msgid "Parity group {group}, {done} of {total}, remaining: {remaining}"
+msgstr "冗余组 {group}，{done} / {total}，剩余：{remaining}"
 
-msgid "Parity group {group} · parity shard {index}"
-msgstr "冗余组 {group} · 冗余分片 {index}"
+msgid "Parity group {group}, parity shard {index}"
+msgstr "冗余组 {group}，冗余分片 {index}"
 
 msgid "Parity on Media"
 msgstr "介质上的冗余"
@@ -2993,9 +2987,6 @@ msgstr "正在准备…"
 msgid "Preview"
 msgstr "预览"
 
-msgid "Preview · archived content"
-msgstr "预览 · 已归档内容"
-
 msgid "Preview creation failed: {previewError}"
 msgstr "预览创建失败：{previewError}"
 
@@ -3013,6 +3004,9 @@ msgstr "预览辅助程序不可用。"
 
 msgid "Preview not available"
 msgstr "预览不可用"
+
+msgid "Preview of archived content"
+msgstr "已归档内容的预览"
 
 msgid "Preview of the latest saved version"
 msgstr "最新已保存版本的预览"
@@ -3048,6 +3042,9 @@ msgstr "正在处理内容"
 msgctxt "file action"
 msgid "Properties"
 msgstr "属性"
+
+msgid "Properties of {mediaName}"
+msgstr "{mediaName} 的属性"
 
 msgctxt "Job phase"
 msgid "publishing source"
@@ -3374,8 +3371,8 @@ msgstr "请求失败"
 msgid "Requested by the drive"
 msgstr "驱动器要求清洗"
 
-msgid "Requested: {requestedOrder} · Prepared: {effectiveOrder}"
-msgstr "请求：{requestedOrder} · 已预备：{effectiveOrder}"
+msgid "Requested: {requestedOrder}, prepared: {effectiveOrder}"
+msgstr "请求：{requestedOrder}，已预备：{effectiveOrder}"
 
 msgid "Required Media is missing from the Library."
 msgstr "所需介质不在资料库中。"
@@ -3388,6 +3385,9 @@ msgstr "重置为内置值"
 
 msgid "Resolve"
 msgstr "处理"
+
+msgid "Resolve differences of {mediaName}"
+msgstr "处理 {mediaName} 的差异"
 
 msgid "Resolve differences…"
 msgstr "处理差异…"
@@ -3498,11 +3498,11 @@ msgstr "请先保存或取消更改，再移除此存储位置。"
 msgid "Save to check this executable. Current capability results describe the saved executable."
 msgstr "保存后才会检查此可执行文件。当前的能力结果描述的是已保存的可执行文件。"
 
-msgid "Saved {time} · Follows selected time"
-msgstr "已保存 {time} · 跟随所选时间"
+msgid "Saved {time} (follows selected time)"
+msgstr "已保存 {time}（跟随所选时间）"
 
-msgid "Saved {time} · Latest"
-msgstr "已保存 {time} · 最新"
+msgid "Saved {time} (latest)"
+msgstr "已保存 {time}（最新）"
 
 msgid "Saved content versions"
 msgstr "已保存的内容版本"
@@ -3539,8 +3539,8 @@ msgstr "扫描结果"
 msgid "Scope"
 msgstr "范围"
 
-msgid "Scope · {field}: {value}"
-msgstr "范围 · {field}：{value}"
+msgid "Scope ({field}): {value}"
+msgstr "范围（{field}）：{value}"
 
 msgid "Scratch space"
 msgstr "暂存空间"
@@ -3853,8 +3853,8 @@ msgctxt "Copy status"
 msgid "submitted"
 msgstr "已提交"
 
-msgid "Support: {support} · Availability: {availability}"
-msgstr "支持：{support} · 可用性：{availability}"
+msgid "Support: {support}, availability: {availability}"
+msgstr "支持：{support}，可用性：{availability}"
 
 msgctxt "Device report"
 msgid "supported"
@@ -3917,7 +3917,7 @@ msgid "Tape used"
 msgstr "占用磁带"
 
 msgid "Tape writes"
-msgstr "磁带写入"
+msgstr "磁带写入记录"
 
 msgid "Tar"
 msgstr "Tar"
@@ -3925,11 +3925,11 @@ msgstr "Tar"
 msgid "Tar capacity polling interval (seconds)"
 msgstr "Tar 容量轮询间隔（秒）"
 
-msgid "Tar records {mode}, {records} · capacity polling {polling} · read planning {planning}"
-msgstr "Tar 记录 {mode}，{records} · 容量轮询 {polling} · 读取规划 {planning}"
+msgid "Tar records {mode}, {records}; capacity polling {polling}; read planning {planning}"
+msgstr "Tar 记录 {mode}，{records}；容量轮询 {polling}；读取规划 {planning}"
 
-msgid "Tar records {recordMode} · {recordSize}"
-msgstr "Tar 记录 {recordMode} · {recordSize}"
+msgid "Tar records {recordMode}, {recordSize}"
+msgstr "Tar 记录 {recordMode}，{recordSize}"
 
 msgid "Tar settings are inactive for LTFS."
 msgstr "LTFS 下 Tar 设置不生效。"
@@ -4409,17 +4409,17 @@ msgctxt "Device field"
 msgid "Vendor"
 msgstr "厂商"
 
-msgid "Verified · Linked"
-msgstr "已校验 · 已关联"
+msgid "Verified, linked"
+msgstr "已校验，已关联"
 
-msgid "Verified · Not linked"
-msgstr "已校验 · 未关联"
+msgid "Verified, not linked"
+msgstr "已校验，未关联"
 
 msgid "Version #{number}"
 msgstr "版本 #{number}"
 
-msgid "Version #{number} · Current selection"
-msgstr "版本 #{number} · 当前选择"
+msgid "Version #{number} (current selection)"
+msgstr "版本 #{number}（当前选择）"
 
 msgid "Version removed, but refresh failed: {reason}"
 msgstr "版本已移除，但刷新失败：{reason}"

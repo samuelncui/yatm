@@ -15,7 +15,7 @@ import { Page } from "@/components/page";
 import { SettingsSection } from "@/components/settings-page";
 import type { InspectSeriesResponse, MediaSeries, SeriesComputation } from "@/entity";
 import { mediaKindLabel } from "@/media-kind";
-import { errorMessage, formatFilesize } from "@/tools";
+import { errorMessage, formatFilesize, joinFacts } from "@/tools";
 
 const listPageSize = 100n;
 // A long name wraps, but not into single letters while the table can scroll.
@@ -259,7 +259,7 @@ const MemberTable = ({ reply, m }: { reply: InspectSeriesResponse; m: number }) 
                 )}
               </TableCell>
               <TableCell>{mediaKindLabel(media.kind)}</TableCell>
-              <TableCell>{memberStates(media).join(" · ")}</TableCell>
+              <TableCell>{joinFacts(memberStates(media))}</TableCell>
               <TableCell>{parityOnMedia(member, m)}</TableCell>
               <TableCell>{unhealthyParityShards(member)}</TableCell>
             </TableRow>,
@@ -288,7 +288,7 @@ const ComputationState = ({ computation }: { computation: SeriesComputation }) =
   return (
     <SettingsSection title={t`Computing parity`}>
       <LinearProgress variant="determinate" value={percentage} aria-label={t`Computing parity`} />
-      <Typography variant="body2">{t`Parity group ${group} · ${done} of ${total} · Remaining: ${remaining}`}</Typography>
+      <Typography variant="body2">{t`Parity group ${group}, ${done} of ${total}, remaining: ${remaining}`}</Typography>
     </SettingsSection>
   );
 };

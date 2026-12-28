@@ -63,7 +63,7 @@ export const MediaInspectResult = ({ reply, loading, error }: { reply: InspectMe
   const fileCount = media ? reply.fileCount.toString() : "";
   const written = media ? formatFilesize(media.writtenBytes) : "";
   const lastWritten = reply.lastWrittenAtNs !== undefined ? contentTime(reply.lastWrittenAtNs) : "";
-  const summary = lastWritten ? t`${fileCount} files · ${written} written · last written ${lastWritten}` : t`${fileCount} files · ${written} written`;
+  const summary = lastWritten ? t`${fileCount} files, ${written} written, last written ${lastWritten}` : t`${fileCount} files, ${written} written`;
   const space = media?.kind === MediaKind.VOLUME ? volumeSpaceLabel(media) : "";
   const profile = reply.profile;
   const disc = profile?.kind.oneofKind === "disc";

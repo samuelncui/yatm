@@ -25,7 +25,7 @@ import { useTapeDevices } from "@/components/use-tape-devices";
 import { useMediaInspect } from "@/components/media-inspect";
 import { HardDiskInspection } from "@/components/hard-disk-choice";
 import { MediaKind, type InspectSeriesResponse, maxMediaPositionPageSize } from "@/entity";
-import { chonkyI18n, errorMessage, runUIAction } from "@/tools";
+import { chonkyI18n, errorMessage, joinFacts, runUIAction } from "@/tools";
 import { DirectoryReadError } from "@/components/directory-read-error";
 import { MediaInspector } from "@/components/media-inspector";
 import { memberStates, parityOnMedia } from "@/components/media-series";
@@ -95,7 +95,7 @@ const seriesDetail = ({ media }: MediaFileData, reply?: InspectSeriesResponse): 
   const member = reply?.members.find((value) => value.media?.id === media.id);
   const parity = parityOnMedia(member, reply?.series?.m);
   const unhealthy = member?.unhealthyParityShardCount ?? 0;
-  return [
+  return joinFacts([
     reply?.series?.name ?? t`Media series member`,
     t`series number ${number}`,
     ...memberStates(media),
@@ -103,7 +103,7 @@ const seriesDetail = ({ media }: MediaFileData, reply?: InspectSeriesResponse): 
     ...(unhealthy > 0
       ? [t`${plural(unhealthy, { one: "# damaged, missing or unreadable parity shard", other: "# damaged, missing or unreadable parity shards" })}`]
       : []),
-  ].join(" · ");
+  ]);
 };
 const mediaSortActionIds = [ChonkyActions.SortFilesByName.id, ChonkyActions.SortFilesBySize.id, ChonkyActions.SortFilesByDate.id];
 
@@ -440,7 +440,7 @@ export const InspectMediaDialog = ({ media, onClose }: { media: MediaFileData; o
 
   return (
     <DetailDialog open onClose={onClose} maxWidth="sm" fullWidth fullScreen={fullScreen} aria-labelledby={titleId}>
-      <DetailSurface title={t`${mediaName} · Properties`} titleId={titleId} icon={<StorageRoundedIcon fontSize="small" />} onClose={onClose}>
+      <DetailSurface title={t`Properties of ${mediaName}`} titleId={titleId} icon={<StorageRoundedIcon fontSize="small" />} onClose={onClose}>
         {(media.media.kind === MediaKind.TAPE || isDisc || isVolume) && (
           <>
             <TapeDeviceChoice

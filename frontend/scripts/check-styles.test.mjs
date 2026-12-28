@@ -30,6 +30,8 @@ test("rejects sizes, colours and gaps outside the scales", () => {
     ["page.tsx", 'sx={{ p: "18px 20px" }}'],
     ["page.tsx", "sx={{ columnGap: 5 }}"],
     ["page.less", ".title { font: 13px/1 serif; }"],
+    ["page.tsx", "{kind} \u00b7 {size}"],
+    ["locales/zh-CN/messages.po", 'msgstr "{kind} \u00b7 {size}"'],
   ])
     assert.equal(styleViolations(path, source).length, 1, source);
 });

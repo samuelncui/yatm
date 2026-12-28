@@ -81,7 +81,7 @@ const ParityShardRow = ({ item, shard }: { item: ArchiveItem; shard: ArchivePari
   return (
     <FileRow
       src={{
-        path: t`Parity group ${group} · parity shard ${index}`,
+        path: t`Parity group ${group}, parity shard ${index}`,
         size: item.sizeBytes,
         status: item.status,
         resultMessage: t`closing Media ${closingMedia}`,

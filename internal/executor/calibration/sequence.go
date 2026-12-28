@@ -244,7 +244,7 @@ func locateSlope(moves []Move) float64 {
 	return (n*xy - x*y) / (n*xx - x*x)
 }
 
-// solve returns the least-squares solution of rows·terms = values by the normal equations.
+// solve returns the least-squares solution of rows × terms = values by the normal equations.
 func solve(rows [][3]float64, values []float64) ([3]float64, bool) {
 	var a [3][4]float64
 	for i, row := range rows {

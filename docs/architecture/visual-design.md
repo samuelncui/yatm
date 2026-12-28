@@ -38,6 +38,8 @@ One family with two weights, in five sizes. The theme variant is the name of the
 
 - Paths, hashes and logs use the monospace family in the size of their role.
 - Secondary text differs by colour, not by a size between two roles.
+- Facts about one thing in one line are separated by commas ([`joinFacts`](../../frontend/src/tools/tools.ts)), and a
+  remark on a name stands in parentheses (`withRemark`). The middle dot (U+00B7) is used nowhere.
 - Text is not set in capitals, and only the product name in the sidebar has wider letter spacing.
 - On a touch screen, the text of a field is 16 px, because iOS zooms the page into a smaller one.
 

@@ -18,7 +18,7 @@ usable copy. A series does not protect against losing every Media at once, which
   k + m ≤ 256. S is the user's estimated Media capacity divided by k + m, rounded down to a whole
   MiB so shard boundaries align with tar blocks and Tape records. The default is 4+2.
 - The code is fixed in [the parity package](../../internal/parity/coder.go), not taken from a library:
-  parity r of a group is the sum over data positions q of C[r][q] · d_q, with
+  parity r of a group is the sum over data positions q of C[r][q] × d_q, with
   C[r][q] = 1 / ((k + r − 1) XOR (q − 1)) in GF(2^8) under the polynomial x^8 + x^4 + x^3 + x^2 + 1,
   and a golden test pins its output.
 - Each member holds, in order, its Media header, a parity area of at most m parity shards and a data
@@ -130,7 +130,7 @@ then records the member through the Job, then takes files; an APPEND only takes 
   on an LTFS Tape after the unmount, from the captured Index, which must list the header and every parity
   shard whole; on a Disc after the burn.
 - Files are packed one at a time into the write's data object, on every kind as on
-  [Tape](tape-formats.md#tar-writes). A file that does not fit the rest of the k·S bytes stops the write as
+  [Tape](tape-formats.md#tar-writes). A file that does not fit the rest of the k × S bytes stops the write as
   a full Media does.
 - Every byte the Media accepted into the data object also goes to the Job, for the
   [local data shards](#local-encoding), with end blocks, the frame that fills a Tape file's last record and
@@ -290,7 +290,7 @@ typed fields, and derivable facts are not stored.
   not full seals that member, and the dialog says so.
 - One Job writes to a series at a time, closing included; another one is refused at once and names the
   writer. A member is written one file at a time, because its data area follows write order.
-- A file whose frames can exceed k·S bytes fits no member. As the first file to write it refuses the
+- A file whose frames can exceed k × S bytes fits no member. As the first file to write it refuses the
   write before anything is sealed or formatted, naming the file, its size and the limit; behind other
   files it ends the write as a full Media does.
 - The data object of a write is recorded, with the seal when the write ended at a full data area or

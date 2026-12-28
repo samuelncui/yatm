@@ -5,7 +5,7 @@ import { Autocomplete, Box, Button, CircularProgress, Stack, TextField, Typograp
 import { mediaCli } from "@/api";
 import { mediaKindLabel } from "@/media-kind";
 import { Location, Media, MediaKind, type MediaSeries } from "@/entity";
-import { errorMessage, formatFilesize } from "@/tools";
+import { errorMessage, formatFilesize, joinFacts } from "@/tools";
 import { SearchPaper, type SearchPaperProps } from "./search-paper";
 import { useLocationChoices } from "./use-location-choices";
 
@@ -60,7 +60,7 @@ const CatalogSearchSelect = <T extends { id: bigint }>({
   const input = useRef<HTMLInputElement>(null);
   const paper = useRef<HTMLDivElement>(null);
   const page = paging ? String(paging.page) : "";
-  const optionLabel = (item: T) => `${name(item)} · ${detail(item)}`;
+  const optionLabel = (item: T) => joinFacts([name(item), detail(item)]);
   const footer = (
     <>
       {error && (
@@ -295,7 +295,7 @@ export const MediaSearchSelect = ({ kinds = allMediaKinds, ...props }: Selection
       searchingLabel={t`Searching Media`}
       placeholder={t`Search by name or identity`}
       name={(item) => item.name || item.identity || `#${item.id}`}
-      detail={(item) => [mediaKindLabel(item.kind), item.name && item.name !== item.identity ? item.identity || `#${item.id}` : ""].filter(Boolean).join(" · ")}
+      detail={(item) => joinFacts([mediaKindLabel(item.kind), item.name && item.name !== item.identity ? item.identity || `#${item.id}` : ""])}
     />
   );
 };
@@ -320,7 +320,7 @@ export const SeriesSearchSelect = (props: SelectionProps<MediaSeries> & { option
       detail={(item) => {
         const shards = `${item.k}+${item.m}`;
         const size = formatFilesize(item.shardSizeBytes);
-        return t`${shards} · shard size ${size}`;
+        return t`${shards}, shard size ${size}`;
       }}
     />
   );

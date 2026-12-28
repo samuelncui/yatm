@@ -43,7 +43,7 @@ export const restoreVersionLabel = (entry: SelectionEntry, resolution?: RestoreV
   if (entry.version) {
     const outside = cutoff !== undefined && entry.version.firstArchivedAtNs !== undefined && entry.version.firstArchivedAtNs > cutoff;
     const date = versionArchiveLabel(entry.version);
-    return outside ? t`Custom version · ${date} · After selected time` : t`Custom version · ${date}`;
+    return outside ? t`Custom version (${date}), after selected time` : t`Custom version (${date})`;
   }
   if (!resolution) return t`Finding version…`;
   switch (resolution.match) {
@@ -55,7 +55,7 @@ export const restoreVersionLabel = (entry: SelectionEntry, resolution?: RestoreV
       return t`Archive date unknown`;
     default: {
       const time = contentTime(resolution.archivedAtNs);
-      return cutoff !== undefined ? t`Saved ${time} · Follows selected time` : t`Saved ${time} · Latest`;
+      return cutoff !== undefined ? t`Saved ${time} (follows selected time)` : t`Saved ${time} (latest)`;
     }
   }
 };

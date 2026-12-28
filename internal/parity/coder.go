@@ -11,7 +11,7 @@ import (
 //
 // The code is systematic Reed–Solomon over GF(2^8) with the reducing polynomial
 // x^8 + x^4 + x^3 + x^2 + 1 (0x11D). Parity index r (1 … m) is the sum over data positions q (1 … k)
-// of C[r−1][q−1]·data_q, where C is the Cauchy matrix C[i][j] = 1/((k+i) XOR j). The k+m elements
+// of C[r−1][q−1] × data_q, where C is the Cauchy matrix C[i][j] = 1/((k+i) XOR j). The k+m elements
 // k+i and j are distinct, so every square submatrix of C is invertible and any k shards of a group
 // recover the others. The matrix is built here and handed to klauspost/reedsolomon, so the on-Media
 // format does not depend on that library's default matrix.

@@ -302,7 +302,7 @@ export const useArchiveTape = ({ opening, onError, formatOnly }: { opening: bool
   // The opening read publishes devices together with the defaults and Volumes it waits for.
   const devices = opening ? null : tapeDevices.devices;
   const devicesLoading = opening || refreshing || tapeDevices.loading;
-  const devicesError = [tapeDevices.error, defaultsError].filter(Boolean).join(" · ");
+  const devicesError = [tapeDevices.error, defaultsError].filter(Boolean).join("; ");
   const existing = registered ?? inspected?.media;
   const barcode = form.barcode.trim().toUpperCase();
   // The name a FORMAT gives a new Tape when its own Name field is empty: readinfo's suggested name,

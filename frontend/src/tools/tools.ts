@@ -26,6 +26,9 @@ export const runUIAction = (action: () => Promise<unknown>, fallback: string): v
 /** Facts about one thing in one line, separated the way the language does; an empty one is left out. */
 export const joinFacts = (facts: (string | false | undefined)[]): string => facts.filter(Boolean).join(t({ message: ", ", context: "Between two facts" }));
 
+/** A name with a remark on it in parentheses, or the name alone. */
+export const withRemark = (name: string, remark: string | false | undefined): string => (remark ? t`${name} (${remark})` : name);
+
 export const formatFilesize = (size: number | bigint): string =>
   filesize(size, {
     base: 2,

@@ -17,6 +17,7 @@ import {
   OriginalAvailability,
   type FilesEntry,
 } from "@/entity";
+import { joinFacts } from "@/tools";
 
 export const allowsFileOperation = (file: FileData | null | undefined, kind: FileOperationKind): boolean =>
   !!file && Array.isArray(file.allowedOperations) && file.allowedOperations.includes(kind);
@@ -61,7 +62,7 @@ function filesStatusIndicator(status: FilesEntry["status"]) {
     : status.archive === FilesArchive.NONE
       ? t`No usable archive`
       : t`Archive not checked`;
-  return { color: archiveColors[tone], label: [originalLabels[original], archiveLabel, marker?.label].filter(Boolean).join(" · "), marker };
+  return { color: archiveColors[tone], label: joinFacts([originalLabels[original], archiveLabel, marker?.label]), marker };
 }
 
 export function filesEntryData(entry: FilesEntry, index?: number): FileData {

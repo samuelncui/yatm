@@ -22,7 +22,7 @@ import { Feedback } from "@/components/feedback";
 import { densityLabel } from "@/components/tape-density";
 import { ActionRow } from "@/components/action-row";
 import { contentTime } from "@/components/content-status";
-import { errorMessage, formatFilesize } from "@/tools";
+import { errorMessage, formatFilesize, joinFacts } from "@/tools";
 
 export const soleAvailableDevice = (devices: DeviceSummary[]): string => {
   const available = devices.filter((device) => !device.busy);
@@ -163,7 +163,7 @@ const EncryptionDetails = ({ encryption }: { encryption: TapeEncryptionLimits })
           const { name } = algorithm;
           const index = String(algorithm.index);
           const keyBytes = String(algorithm.keyBytes);
-          return t`${name} · index ${index} · key ${keyBytes} bytes`;
+          return t`${name}, index ${index}, key ${keyBytes} bytes`;
         })
         .join("; ")
     : t`Unknown`;
@@ -192,7 +192,7 @@ const GeometryDetails = ({ geometry }: { geometry: TapeGeometryLimits }) => (
 const featureSupport = (feature: DeviceFeature) => {
   const support = enumLabel(supportLabels, feature.support);
   const availability = enumLabel(availabilityLabels, feature.availability);
-  return t`Support: ${support} · Availability: ${availability}`;
+  return t`Support: ${support}, availability: ${availability}`;
 };
 const featureEvidence = (feature: DeviceFeature) => {
   const evidence = enumLabel(evidenceLabels, feature.evidence);
@@ -204,7 +204,7 @@ const featureReason = (feature: DeviceFeature) => {
 };
 const scopeLine = (name: string, value: string) => {
   const field = fieldLabel(name);
-  return t`Scope · ${field}: ${value}`;
+  return t`Scope (${field}): ${value}`;
 };
 
 export const DeviceInspectionResult = ({ reply }: { reply: InspectDeviceResponse }) => {
@@ -224,12 +224,7 @@ export const DeviceInspectionResult = ({ reply }: { reply: InspectDeviceResponse
     <Stack spacing={1} sx={{ overflowWrap: "anywhere" }}>
       <strong>{reply.device?.device}</strong>
       {reply.device?.busy && <Alert severity="info">{reply.device.detail || t`Device is busy.`}</Alert>}
-      {reply.reason !== DeviceReason.UNSPECIFIED && (
-        <span>
-          {enumLabel(reasonLabels, reply.reason)}
-          {reply.detail && ` · ${reply.detail}`}
-        </span>
-      )}
+      {reply.reason !== DeviceReason.UNSPECIFIED && <span>{joinFacts([enumLabel(reasonLabels, reply.reason), reply.detail])}</span>}
       {reply.reason === DeviceReason.UNSPECIFIED && reply.detail && <span>{reply.detail}</span>}
       <span>{t`Observed: ${observed}`}</span>
       {(["vendor", "model", "firmware", "serialNumber", "accessIdentity", "transport"] as const).map((name) => (
@@ -238,9 +233,9 @@ export const DeviceInspectionResult = ({ reply }: { reply: InspectDeviceResponse
       {reply.preparedRead && (
         <Stack spacing={0.5} sx={{ borderTop: 1, borderColor: "divider", pt: 1 }}>
           <strong>{t`Last prepared read`}</strong>
-          <span>{t`${preparedAt} · Job ${preparedJob} · Media ${preparedIdentity}`}</span>
+          <span>{t`Job ${preparedJob}, Media ${preparedIdentity}, ${preparedAt}`}</span>
           <span>{t`This records preparation for that read; it does not identify the currently loaded cartridge or the final read order.`}</span>
-          <span>{t`Requested: ${requestedOrder} · Prepared: ${effectiveOrder}`}</span>
+          <span>{t`Requested: ${requestedOrder}, prepared: ${effectiveOrder}`}</span>
           <span>{t`Parameters: ${parametersSource}`}</span>
           {reply.preparedRead.parametersReference && <span>{reply.preparedRead.parametersReference}</span>}
           <span>{t`Applicability: ${applicability}`}</span>
@@ -290,7 +285,7 @@ export const diskUsable = (device: DeviceSummary) => !device.busy && device.stat
 
 /** A device's list label: its name, its capacity when `capacity`, and what its detail says. */
 export const deviceLabel = (device: DeviceSummary, capacity: boolean) =>
-  `${device.device}${capacity ? ` · ${formatFilesize(device.capacityBytes)}` : ""}${device.busy ? ` · ${device.detail || t`Busy`}` : device.detail ? ` · ${device.detail}` : ""}`;
+  joinFacts([device.device, capacity && formatFilesize(device.capacityBytes), device.detail || (device.busy && t`Busy`)]);
 
 // Shared operation choice and passive diagnostics keep cartridge inspection with their caller.
 export const TapeDeviceChoice = ({
@@ -421,8 +416,7 @@ export const TapeDeviceChoice = ({
             <TextField select label={t`Device to inspect`} fullWidth value={detailDevice} onChange={(event) => void inspect(event.target.value)}>
               {entries.map((device) => (
                 <MenuItem key={device.device} value={device.device}>
-                  {device.device}
-                  {device.busy ? ` · ${t`Busy`}` : ""}
+                  {joinFacts([device.device, device.busy && t`Busy`])}
                 </MenuItem>
               ))}
             </TextField>

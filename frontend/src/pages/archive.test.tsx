@@ -169,7 +169,7 @@ vi.mock("@/components/selection-waitlist", async (original) => ({
     footer?: ReactNode;
   }) => (
     <div>
-      <span>Selected · {entries.length}</span>
+      <span>Selected: {entries.length}</span>
       {entries.map((entry) => (
         <div key={entry.key}>
           <span>{entry.path}</span>
@@ -270,7 +270,7 @@ describe("closing a Media series instead of archiving files", () => {
     ]);
     await show(store, "/archive?close_series=5");
     const dialog = await closing();
-    await waitFor(() => expect(within(dialog).getByRole("combobox", { name: "Media series" })).toHaveValue("Photos 2026 · 4+2 · shard size 100 GB"));
+    await waitFor(() => expect(within(dialog).getByRole("combobox", { name: "Media series" })).toHaveValue("Photos 2026, 4+2, shard size 100 GB"));
     expect(inspectSeries).toHaveBeenCalledWith({ id: 5n }, { abort: expect.any(AbortSignal) });
     await userEvent.click(prepare());
     expect(await screen.findByText("Job 42")).toBeInTheDocument();
@@ -281,7 +281,7 @@ describe("closing a Media series instead of archiving files", () => {
   it("returns to the file options when the dialog opens for the selection", async () => {
     await show();
     await userEvent.click(screen.getByRole("button", { name: "Add two files" }));
-    await screen.findByText("Selected · 2");
+    await screen.findByText("Selected: 2");
     await userEvent.click(screen.getByRole("button", { name: "Close a Media series…" }));
     await userEvent.click(within(await closing()).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Archive…" })).toBeVisible());
@@ -348,15 +348,15 @@ describe("Unified Archive selection", () => {
     );
     await settled();
     expect(await screen.findByText("Browsable folder")).toBeInTheDocument();
-    expect(screen.getByText("Selected · 1")).toBeInTheDocument();
+    expect(screen.getByText("Selected: 1")).toBeInTheDocument();
   });
 
   it("accepts the shared drag completion only for its waitlist and never turns it into a directory operation", async () => {
     await show();
     await userEvent.click(screen.getByRole("button", { name: "Drag to directory" }));
-    expect(screen.getByText("Selected · 0")).toBeInTheDocument();
+    expect(screen.getByText("Selected: 0")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Drag to waitlist" }));
-    expect(await screen.findByText("Selected · 1")).toBeInTheDocument();
+    expect(await screen.findByText("Selected: 1")).toBeInTheDocument();
     await configure();
     expect(screen.getByRole("button", { name: "Prepare archive" })).toBeEnabled();
     expect(estimate).not.toHaveBeenCalled();
@@ -365,7 +365,7 @@ describe("Unified Archive selection", () => {
   it("enables Create at once without requesting any estimate and submits the selections", async () => {
     await show();
     await userEvent.click(screen.getByRole("button", { name: "Add two files" }));
-    await screen.findByText("Selected · 2");
+    await screen.findByText("Selected: 2");
     await configure();
     expect(screen.getByRole("button", { name: "Prepare archive" })).toBeEnabled();
     expect(screen.queryByText(/Estimating|already reach|files? has no linked original|sizes unknown/)).not.toBeInTheDocument();
@@ -391,7 +391,7 @@ describe("Unified Archive selection", () => {
     await screen.findByText("Trips/photo.jpg");
     await userEvent.click(screen.getByRole("button", { name: "Add another directory" }));
     await userEvent.click(screen.getByRole("button", { name: "Add two files" }));
-    expect(await screen.findByText("Selected · 3")).toBeInTheDocument();
+    expect(await screen.findByText("Selected: 3")).toBeInTheDocument();
     await configure();
     await waitFor(() => expect(screen.getByRole("button", { name: "Prepare archive" })).toBeEnabled());
     await userEvent.click(await screen.findByRole("button", { name: "Prepare archive" }));
@@ -411,10 +411,10 @@ describe("Unified Archive selection", () => {
   it("preserves selections when leaving and returning to creation", async () => {
     const page = await show();
     await userEvent.click(screen.getByRole("button", { name: "Add two files" }));
-    await screen.findByText("Selected · 2");
+    await screen.findByText("Selected: 2");
     page.unmount();
     await show();
-    expect(screen.getByText("Selected · 2")).toBeInTheDocument();
+    expect(screen.getByText("Selected: 2")).toBeInTheDocument();
     expect(screen.getByText("Trips/notes.md")).toBeInTheDocument();
   });
   it("starts from the latest Archive's options but not its selections", async () => {
@@ -434,9 +434,9 @@ describe("Unified Archive selection", () => {
     );
     await show();
     expect(latest).toHaveBeenCalledExactlyOnceWith({ id: 0n, latest: true }, expect.objectContaining({ abort: expect.any(AbortSignal) }));
-    expect(screen.getByText("Selected · 0")).toBeInTheDocument();
+    expect(screen.getByText("Selected: 0")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Add two files" }));
-    await screen.findByText("Selected · 2");
+    await screen.findByText("Selected: 2");
     await configure();
     expect(screen.getByRole("textbox", { name: "Target Media count" })).toHaveValue("2");
     expect(screen.getByRole("combobox", { name: "Previews" })).toHaveTextContent("Regenerate all");
@@ -461,7 +461,7 @@ describe("Unified Archive selection", () => {
     latest.mockImplementation(() => ({ response: Promise.reject(new Error("Offline")) }));
     await show();
     await userEvent.click(screen.getByRole("button", { name: "Add two files" }));
-    await screen.findByText("Selected · 2");
+    await screen.findByText("Selected: 2");
     await configure();
     expect(screen.queryByText("Offline")).not.toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Target Media count" })).toHaveValue("");
@@ -472,7 +472,7 @@ describe("Unified Archive selection", () => {
   it("writes the signature cache by default and submits the changed choice without writing browser storage", async () => {
     await show();
     await userEvent.click(screen.getByRole("button", { name: "Add two files" }));
-    await screen.findByText("Selected · 2");
+    await screen.findByText("Selected: 2");
     await configure();
     await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
     const cache = screen.getByRole("checkbox", { name: "Write signature cache" });
@@ -488,7 +488,7 @@ describe("Unified Archive selection", () => {
   it("starts the target Media count off, validates it and submits the entered value", async () => {
     await show();
     await userEvent.click(screen.getByRole("button", { name: "Add two files" }));
-    await screen.findByText("Selected · 2");
+    await screen.findByText("Selected: 2");
     await configure();
     const target = screen.getByRole("textbox", { name: "Target Media count" });
     expect(target).toHaveValue("");
@@ -510,7 +510,7 @@ describe("Unified Archive selection", () => {
   it("uses one Preview policy and never rehashes when Preview is disabled", async () => {
     await show();
     await userEvent.click(screen.getByRole("button", { name: "Add two files" }));
-    await screen.findByText("Selected · 2");
+    await screen.findByText("Selected: 2");
     await configure();
     expect(screen.queryByRole("checkbox", { name: "Recheck source hashes for previews" })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("combobox", { name: "Previews" }));
@@ -530,7 +530,7 @@ describe("Unified Archive selection", () => {
     expect(capabilities).not.toHaveBeenCalled();
     expect(previewSettings).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: "Add two files" }));
-    await screen.findByText("Selected · 2");
+    await screen.findByText("Selected: 2");
     await configure();
     await userEvent.click(screen.getByRole("combobox", { name: "Previews" }));
     await userEvent.click(screen.getByRole("option", { name: "Regenerate all" }));
@@ -555,7 +555,7 @@ describe("Unified Archive selection", () => {
     expect(screen.queryByRole("combobox", { name: "Previews" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Archive…" })).toBeDisabled();
     await userEvent.click(screen.getByRole("button", { name: "Add two files" }));
-    await screen.findByText("Selected · 2");
+    await screen.findByText("Selected: 2");
     await configure();
     const dialog = screen.getByRole("dialog", { name: "Archive" });
     expect(archiveCreate).not.toHaveBeenCalled();
@@ -563,7 +563,7 @@ describe("Unified Archive selection", () => {
     await userEvent.click(screen.getByRole("option", { name: "Regenerate all" }));
     await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(screen.getByText("Selected · 2")).toBeInTheDocument();
+    expect(screen.getByText("Selected: 2")).toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "Previews" })).not.toBeInTheDocument();
     await configure();
     expect(screen.getByRole("combobox", { name: "Previews" })).toHaveTextContent("Regenerate all");
@@ -576,7 +576,7 @@ describe("Unified Archive selection", () => {
     archiveCreate.mockImplementationOnce(() => ({ response: Promise.reject(new Error("Archive is busy")) }));
     await show();
     await userEvent.click(screen.getByRole("button", { name: "Add two files" }));
-    await screen.findByText("Selected · 2");
+    await screen.findByText("Selected: 2");
     await configure();
     expect(archiveCreate).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.getByRole("button", { name: "Prepare archive" })).toBeEnabled());
@@ -598,7 +598,7 @@ describe("Unified Archive selection", () => {
     }));
     await show();
     await userEvent.click(screen.getByRole("button", { name: "Add two files" }));
-    await screen.findByText("Selected · 2");
+    await screen.findByText("Selected: 2");
     await configure();
     await waitFor(() => expect(screen.getByRole("button", { name: "Prepare archive" })).toBeEnabled());
     await userEvent.click(screen.getByRole("button", { name: "Prepare archive" }));

@@ -128,10 +128,10 @@ test("Media device details preserve passive diagnostics and usable desktop/narro
     await page.locator('[data-chonky-file-id="7"]').click();
     await page.getByRole("button", { name: "Actions", exact: true }).click();
     await page.getByRole("menuitem", { name: "Properties", exact: true }).click();
-    const media = page.getByRole("dialog", { name: "Browser fixture Tape · Properties" });
+    const media = page.getByRole("dialog", { name: "Properties of Browser fixture Tape" });
     await expect(media.getByRole("button", { name: "Refresh devices" })).toBeEnabled();
     await media.getByRole("combobox", { name: "Tape device" }).click();
-    await expect(page.getByRole("option", { name: "/dev/busy-drive · Archive owns the device" })).toHaveAttribute("aria-disabled", "true");
+    await expect(page.getByRole("option", { name: "/dev/busy-drive, Archive owns the device" })).toHaveAttribute("aria-disabled", "true");
     await expect(page.getByRole("option", { name: "/dev/free-drive", exact: true })).not.toHaveAttribute("aria-disabled", "true");
     await page.keyboard.press("Escape");
     const previousLists = deviceLists;
@@ -153,7 +153,7 @@ test("Media device details preserve passive diagnostics and usable desktop/narro
     await expect(details.getByText("Medium present: Unknown", { exact: true })).toBeVisible();
     await expect(details.getByText("Write protected: false", { exact: true })).toBeVisible();
     await expect(details.getByText("Encryption enabled: false", { exact: true })).toBeVisible();
-    await expect(details.getByText(/Support: supported · Availability: unknown/)).toBeVisible();
+    await expect(details.getByText(/Support: supported, availability: unknown/)).toBeVisible();
     await expect(details.getByText("Evidence: reported", { exact: true })).toBeVisible();
     await expect(details.getByText("Reason: not implemented", { exact: true })).toBeVisible();
     await expectFits(details);

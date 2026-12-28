@@ -113,7 +113,7 @@ describe("Job confirmations", () => {
         <JobCard job={job} />
       </MemoryRouter>,
     );
-    expect(screen.getByRole("link", { name: "Scan · Job 8" })).toHaveAttribute("href", "/jobs/8");
+    expect(screen.getByRole("link", { name: "Scan Job 8" })).toHaveAttribute("href", "/jobs/8");
     expect(screen.getByText("TAPE-01")).toHaveAttribute("title", "TAPE-01");
     list.unmount();
 
@@ -122,8 +122,8 @@ describe("Job confirmations", () => {
         <JobCard job={Job.create({ id: 8n, kind: JobKind.SCAN })} />
       </MemoryRouter>,
     );
-    expect(screen.queryByRole("link", { name: "Scan · Job 8" })).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Scan · Job 8" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Scan Job 8" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Scan Job 8" })).toBeInTheDocument();
   });
 
   it("requires confirmation for deletion and does not offer another submission when only refresh fails", async () => {

@@ -53,7 +53,7 @@ const updated = (index = 0): PreviewSettings => {
   if (input.value.value.oneofKind !== "preview") throw new Error("Expected Preview settings");
   return input.value.value.preview;
 };
-const imageForm = () => within(screen.getByRole("group", { name: "Image · jpg, png" }));
+const imageForm = () => within(screen.getByRole("group", { name: "Image (jpg, png)" }));
 const videoForm = () => within(screen.getByRole("group", { name: "Video" }));
 const choose = async (name: string) => {
   await userEvent.click(screen.getByRole("combobox", { name: "Type" }));
@@ -82,14 +82,14 @@ beforeEach(() => {
 });
 const open = async () => {
   renderPage(<PreviewSettingsBrowser />);
-  await screen.findByRole("group", { name: "Image · jpg, png" });
+  await screen.findByRole("group", { name: "Image (jpg, png)" });
   await userEvent.click(screen.getByRole("button", { name: /Advanced output/ }));
   await userEvent.click(screen.getByRole("button", { name: /Supported formats/ }));
 };
 describe("Preview settings", () => {
   it("uses consistent sections and places all page actions after the capability details", async () => {
     await open();
-    const group = screen.getByRole("group", { name: "Image · jpg, png" });
+    const group = screen.getByRole("group", { name: "Image (jpg, png)" });
     expect(group.querySelector(":scope > legend")).toBeNull();
     const supported = screen.getByText("Supported formats");
     expect(supported.compareDocumentPosition(screen.getByRole("button", { name: "Save" })) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
@@ -166,8 +166,8 @@ describe("Preview settings", () => {
     await open();
     imageForm().getByRole("button", { name: "jpg" }).focus();
     await userEvent.keyboard("{Delete}");
-    await choose("Image · heic");
-    const other = within(screen.getByRole("group", { name: "Image · heic" }));
+    await choose("Image (heic)");
+    const other = within(screen.getByRole("group", { name: "Image (heic)" }));
     await userEvent.type(other.getByRole("combobox", { name: "File extensions" }), "jpg{Enter}");
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText("Settings saved.");
@@ -337,24 +337,24 @@ describe("Preview settings", () => {
     renderPage(<PreviewSettingsBrowser />);
     expect(await screen.findByText("Service unavailable")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
-    await screen.findByRole("group", { name: "Image · jpg, png" });
+    await screen.findByRole("group", { name: "Image (jpg, png)" });
     expect(get).toHaveBeenCalledTimes(2);
   });
 
   it("searches preview types and shows one card without losing drafts when switching", async () => {
     await open();
-    expect(screen.getAllByRole("group", { name: /^(Image|Video)( ·|$)/ })).toHaveLength(1);
+    expect(screen.getAllByRole("group", { name: /^(Image|Video)( \(|$)/ })).toHaveLength(1);
     fireEvent.change(imageForm().getByRole("spinbutton", { name: "Maximum width (px)" }), { target: { value: "768" } });
     const selector = screen.getByRole("combobox", { name: "Type" });
     await userEvent.clear(selector);
     await userEvent.type(selector, "heic");
     expect(screen.getAllByRole("option")).toHaveLength(1);
-    await userEvent.click(screen.getByRole("option", { name: "Image · heic" }));
-    expect(screen.getByRole("group", { name: "Image · heic" })).toBeInTheDocument();
-    expect(screen.getAllByRole("group", { name: /^(Image|Video)( ·|$)/ })).toHaveLength(1);
+    await userEvent.click(screen.getByRole("option", { name: "Image (heic)" }));
+    expect(screen.getByRole("group", { name: "Image (heic)" })).toBeInTheDocument();
+    expect(screen.getAllByRole("group", { name: /^(Image|Video)( \(|$)/ })).toHaveLength(1);
     await choose("Video");
     fireEvent.change(videoForm().getByRole("spinbutton", { name: "Minimum sampling interval (seconds)" }), { target: { value: "20" } });
-    await choose("Image · jpg, png");
+    await choose("Image (jpg, png)");
     expect(imageForm().getByRole("spinbutton", { name: "Maximum width (px)" })).toHaveValue(768);
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText("Settings saved.");
@@ -396,15 +396,15 @@ it("says which type is off in the list of types and which extensions the folded 
   settings.generators[1].enabled = false;
   get.mockReturnValue({ response: Promise.resolve({ value: value(settings) }) });
   renderPage(<PreviewSettingsBrowser />);
-  await screen.findByRole("group", { name: "Image · jpg, png" });
+  await screen.findByRole("group", { name: "Image (jpg, png)" });
   expect(screen.getByRole("button", { name: /Advanced output.*Extensions: jpg, png/ })).toBeVisible();
   await userEvent.click(screen.getByRole("combobox", { name: "Type" }));
-  expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["Image · jpg, png", "Video · Off", "Image · heic"]);
+  expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["Image (jpg, png)", "Video, Off", "Image (heic)"]);
 });
 
 it("keeps optional output, runtime and capability details folded while primary output stays visible", async () => {
   renderPage(<PreviewSettingsBrowser />);
-  await screen.findByRole("group", { name: "Image · jpg, png" });
+  await screen.findByRole("group", { name: "Image (jpg, png)" });
   expect(screen.getByRole("spinbutton", { name: "Maximum width (px)" })).toBeVisible();
   expect(screen.queryByRole("combobox", { name: "File extensions" })).not.toBeInTheDocument();
   expect(screen.queryByRole("textbox", { name: "Executable" })).not.toBeInTheDocument();

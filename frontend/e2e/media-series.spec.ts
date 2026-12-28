@@ -254,7 +254,7 @@ for (const viewport of [
     const write = page.getByRole("dialog", { name: "Choose archive storage", exact: true });
     await select(page, write, "Storage type", "Tape");
     const series = write.getByRole("combobox", { name: "Media series", exact: true });
-    await expect(series).toHaveValue(/^Photos 2026 /);
+    await expect(series).toHaveValue(/^Photos 2026,/);
     await expect(write.getByText("The new Media gets series number 4.")).toBeVisible();
     await expect(write.getByText(/^Photos tape 3 \(series number 3\) is not sealed/)).toBeVisible();
     await series.scrollIntoViewIfNeeded();
@@ -266,7 +266,7 @@ for (const viewport of [
     await expect(page.getByRole("option", { name: /^Photos 2026/ })).toBeVisible();
     await expect(page.getByRole("option", { name: /^Photos 2025/ })).toHaveCount(0);
     await page.getByRole("option", { name: /^Photos 2026/ }).click();
-    await expect(series).toHaveValue(/^Photos 2026 /);
+    await expect(series).toHaveValue(/^Photos 2026,/);
     await series.hover();
     await write.getByRole("button", { name: "Clear", exact: true }).click();
     await expect(series).toHaveValue("");
@@ -285,7 +285,7 @@ for (const viewport of [
     expect(state.creates.map(({ name, k, m, capacityBytes }) => ({ name, k, m, capacityBytes }))).toEqual([
       { name: "Documents", k: 4, m: 2, capacityBytes: 1397n * gib },
     ]);
-    await expect(series).toHaveValue(/^Documents /);
+    await expect(series).toHaveValue(/^Documents,/);
     await expect(write.getByText("The new Media gets series number 1.")).toBeVisible();
     await write.getByRole("textbox", { name: "Tape barcode" }).fill("DOC001");
     await write.getByRole("textbox", { name: "Confirm FORMAT barcode" }).fill("DOC001");
@@ -297,7 +297,7 @@ for (const viewport of [
     // The Media page reads each series once for all of its members.
     state.seriesReads.length = 0;
     await page.goto("/media");
-    await expect(page.getByText(/Photos 2026 · series number 2 · Sealed · parity on Media 1\/2/)).toBeVisible();
+    await expect(page.getByText(/Photos 2026, series number 2, Sealed, parity on Media 1\/2/)).toBeVisible();
     expect(state.seriesReads).toEqual([5n]);
     await page.locator('[data-chonky-file-id="13"]').click();
     const facts = page.getByRole("region", { name: "Media series" });
@@ -315,7 +315,7 @@ for (const viewport of [
     await shot("series-list");
     await page.getByRole("link", { name: "Photos 2026", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Photos 2026", exact: true })).toBeVisible();
-    await expect(page.getByText(/Parity group 2 · .* · Remaining: About 35:00/)).toBeVisible();
+    await expect(page.getByText(/Parity group 2, .*, remaining: About 35:00/)).toBeVisible();
     await expect(page.getByRole("row", { name: /PHT002/ })).toContainText("1/2");
     await expectFits(page.locator(".app-page"));
     await shot("series-page");
@@ -323,7 +323,7 @@ for (const viewport of [
     // Its close action opens the Archive form for this series, without file options.
     await page.getByRole("link", { name: "Close the series…", exact: true }).click();
     const closing = page.getByRole("dialog", { name: "Close a Media series", exact: true });
-    await expect(closing.getByRole("combobox", { name: /^Media series/ })).toHaveValue(/^Photos 2026 /);
+    await expect(closing.getByRole("combobox", { name: /^Media series/ })).toHaveValue(/^Photos 2026,/);
     await expect(closing.getByRole("textbox", { name: "Target Media count" })).toHaveCount(0);
     await expectFits(closing);
     await shot("closing-form");
@@ -335,7 +335,7 @@ for (const viewport of [
     // The Job lists parity shards and writes only new Media.
     await page.getByRole("button", { name: "Results", exact: true }).click();
     const results = page.getByRole("dialog", { name: "Archive results" });
-    await expect(results.getByText("Parity group 3 · parity shard 2")).toBeVisible();
+    await expect(results.getByText("Parity group 3, parity shard 2")).toBeVisible();
     await expect(results.getByText(/closing Media 2/)).toBeVisible();
     await expect(results).toHaveCSS("opacity", "1");
     await shot("closing-results");

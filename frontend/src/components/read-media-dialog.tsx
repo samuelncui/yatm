@@ -205,7 +205,7 @@ export const ReadMediaDialog = ({ mediaIDs, onRead }: { mediaIDs: bigint[]; onRe
                     <strong>
                       {mediaKindLabel(value.kind)}: {value.name || value.identity}
                     </strong>
-                    {value.name && <span className="product-muted"> · {value.identity}</span>}
+                    {value.name && <span className="product-muted"> ({value.identity})</span>}
                   </div>
                 ))}
               </Box>

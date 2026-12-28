@@ -57,7 +57,7 @@ async function chooseSource(pane: Locator, name: string) {
 async function expectSmallestGroup(pane: Locator) {
   await scroller(pane).evaluate((element) => element.scrollTo({ top: 0 }));
   await loaded(pane);
-  await expect(rows(pane).first()).toContainText(" · 15 B");
+  await expect(rows(pane).first()).toContainText(", 15 B");
   const names = (await rowNames(pane)).slice(0, 2);
   expect(names[0]).toMatch(/^group-\d+-a\.txt$/);
   expect(names[1]).toBe(names[0]!.replace(/-a\.txt$/, "-b.txt"));

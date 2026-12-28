@@ -261,9 +261,9 @@ describe("Media Scan", () => {
       }),
     );
     render(<ScanCard job={Job.create({ id: 42n, kind: JobKind.SCAN, status: JobStatus.COMPLETED, targetName: "Shelf disk" })} />);
-    expect(await screen.findByText("Media header · Likely damage · the series number is 9, not 4")).toBeInTheDocument();
-    expect(screen.getByText("Parity group 2 · parity shard 2 · Likely damage · the payload has another SHA-256")).toBeInTheDocument();
-    expect(screen.getByText("Parity group 3 · parity shard 1 · Missing · no such file")).toBeInTheDocument();
+    expect(await screen.findByText("Media header, Likely damage, the series number is 9, not 4")).toBeInTheDocument();
+    expect(screen.getByText("Parity group 2, parity shard 2, Likely damage, the payload has another SHA-256")).toBeInTheDocument();
+    expect(screen.getByText("Parity group 3, parity shard 1, Missing, no such file")).toBeInTheDocument();
     expect(screen.getByText("Parity shards passed").parentElement).toHaveTextContent("1 of 4");
     expect(screen.queryByText(/pending a decision/)).not.toBeInTheDocument();
   });
@@ -329,8 +329,8 @@ describe("Media Scan", () => {
     expect(screen.getByText("unchanged")).toBeInTheDocument();
     expect(screen.getByText("changed")).toBeInTheDocument();
     expect(screen.getAllByText("removed")).toHaveLength(2);
-    expect(screen.getByText("unchanged · Not checked")).toBeInTheDocument();
-    expect(screen.getByText("moved · Not checked")).toBeInTheDocument();
+    expect(screen.getByText("unchanged, Not checked")).toBeInTheDocument();
+    expect(screen.getByText("moved, Not checked")).toBeInTheDocument();
     expect(screen.getAllByText(/Not checked/)).toHaveLength(2);
   });
 
@@ -367,11 +367,11 @@ describe("Media Scan", () => {
     expect(screen.queryByText("No baseline")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Results" }));
     expect(await screen.findByText("damaged.jpg")).toBeInTheDocument();
-    expect(screen.getByText("unchanged · Likely damage")).toBeInTheDocument();
+    expect(screen.getByText("unchanged, Likely damage")).toBeInTheDocument();
     expect(screen.getByText("Missing", { selector: "span" })).toBeInTheDocument();
     expect(screen.getByText("moved")).toBeInTheDocument();
     expect(screen.getByText("unchanged")).toBeInTheDocument();
-    expect(screen.getByText("unchanged · Not checked")).toBeInTheDocument();
+    expect(screen.getByText("unchanged, Not checked")).toBeInTheDocument();
     expect(screen.getByText("Content not compared", { selector: "p" })).toBeInTheDocument();
   });
   it("tells how many recorded copies a completed Media Scan did not reach and labels the entries it did not read", async () => {
@@ -451,7 +451,7 @@ describe("Media Scan", () => {
     expect(notice).toHaveTextContent("The read did not reach every file.");
     expect(notice).not.toHaveTextContent(/read stopped|recorded copy|recorded copies/);
     await userEvent.click(screen.getByRole("button", { name: "Results" }));
-    expect(await screen.findByText("Not read · readdir bad-dir: input/output error")).toBeInTheDocument();
+    expect(await screen.findByText("Not read, readdir bad-dir: input/output error")).toBeInTheDocument();
   });
   it("shows no notice or Not read row when the read reached every file", async () => {
     render(<ScanCard job={Job.create({ id: 36n, kind: JobKind.SCAN, status: JobStatus.COMPLETED })} />);

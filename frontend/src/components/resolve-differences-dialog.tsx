@@ -164,7 +164,7 @@ export const ResolveDifferencesDialog = ({
         },
       }}
     >
-      <DialogTitle>{t`${mediaName} · Resolve differences`}</DialogTitle>
+      <DialogTitle>{t`Resolve differences of ${mediaName}`}</DialogTitle>
       <DialogContent dividers>
         {error && <Feedback severity="error">{error}</Feedback>}
         {(loadError || probeError) && (

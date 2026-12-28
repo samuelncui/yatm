@@ -48,7 +48,7 @@ describe("Calibration Job", () => {
       call(GetCalibrationJobProgressResponse.create({ moves, totalMoves: 22, elapsedMs: 65_000n, spec: { device: "drive", writeTestData: true } })),
     );
     render(<CalibrationCard job={job({ status: JobStatus.PREPARING, phase: JobPhase.CALIBRATING })} />, { wrapper });
-    expect(screen.getByRole("link", { name: "Calibration · Job 12" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Calibration Job 12" })).toBeInTheDocument();
     expect(screen.getByText("drive")).toHaveAttribute("title", "drive");
     expect(await screen.findByTitle("2 / 22")).toBeInTheDocument();
     expect(screen.getByTitle("1:05")).toBeInTheDocument();
@@ -66,7 +66,7 @@ describe("Calibration Job", () => {
   it("names the fitted parameters with units and links to the device's Read parameters", async () => {
     progress.mockReturnValue(call(GetCalibrationJobProgressResponse.create({ moves, totalMoves: 22, parameters, spec: { device: "drive a" } })));
     render(<CalibrationCard job={job({ status: JobStatus.COMPLETED })} />, { wrapper });
-    expect(await screen.findByText(/Fitted read parameters · Density code 88 · Serial number HU1234/)).toBeInTheDocument();
+    expect(await screen.findByText(/Fitted read parameters for density code 88, serial number HU1234/)).toBeInTheDocument();
     for (const text of [
       "Fixed positioning time: 4.25 s",
       "Seek time for one span: 52.50 s",

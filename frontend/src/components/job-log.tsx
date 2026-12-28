@@ -152,7 +152,7 @@ export const ViewLogDialog = ({ jobID, active }: { jobID: bigint; active: boolea
           className="job-view-dialog"
           slotProps={{ paper: { sx: { height: "calc(100% - 64px)" } } }}
         >
-          <DialogTitle>{t`Log · Job ${jobNumber}`}</DialogTitle>
+          <DialogTitle>{t`Log of Job ${jobNumber}`}</DialogTitle>
           <DialogContent dividers sx={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
             <LogConsole jobId={jobID} active={active} />
           </DialogContent>
@@ -368,7 +368,7 @@ const LogLine = ({ line, filtered }: { line: JobLogLine; filtered: boolean }) =>
           ↳{" "}
         </span>
       )}
-      {line.continuation && filtered && <span className="job-log-continuation">{t`Match unknown`} · </span>}
+      {line.continuation && filtered && <span className="job-log-continuation">{t`Match unknown`} </span>}
       {fields ? (
         <LogFields fields={fields} />
       ) : (

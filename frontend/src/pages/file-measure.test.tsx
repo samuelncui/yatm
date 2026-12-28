@@ -195,10 +195,10 @@ it("keeps incomplete totals explicit and invalidates them on explicit refresh", 
   await waitFor(() => expect(screen.getByLabelText("visible rows")).toHaveTextContent("1"));
   expect(screen.getByText("700 items", { exact: true })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Data Usage" }));
-  expect(await screen.findByLabelText("Known data usage · size is unknown")).toHaveTextContent("? 20 B");
+  expect(await screen.findByLabelText("Known data usage (size is unknown)")).toHaveTextContent("? 20 B");
   fireEvent.click(screen.getByRole("button", { name: "Reload directory" }));
   await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
-  expect(screen.queryByLabelText("Known data usage · size is unknown")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Known data usage (size is unknown)")).not.toBeInTheDocument();
   expect(measure).toHaveBeenCalledOnce();
 });
 

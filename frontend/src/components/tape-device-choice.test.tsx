@@ -68,7 +68,7 @@ describe("Tape device choices", () => {
     const refresh = vi.fn().mockResolvedValue(undefined);
     render(<TapeDeviceChoice devices={[busy, available]} value="" onChange={vi.fn()} onRefresh={refresh} />);
     await userEvent.click(screen.getByRole("combobox", { name: "Tape device" }));
-    expect(screen.getByRole("option", { name: "busy-drive · Archive owns the device" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("option", { name: "busy-drive, Archive owns the device" })).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByRole("option", { name: "free-drive" })).not.toHaveAttribute("aria-disabled", "true");
     await userEvent.keyboard("{Escape}");
     await userEvent.click(screen.getByRole("button", { name: "Refresh devices" }));
@@ -141,13 +141,13 @@ describe("Tape device choices", () => {
         })}
       />,
     );
-    expect(screen.getByText(/Support: supported · Availability: unknown/)).toBeInTheDocument();
+    expect(screen.getByText(/Support: supported, availability: unknown/)).toBeInTheDocument();
     expect(screen.getByText("Medium present: Unknown")).toBeInTheDocument();
     expect(screen.getByText("Write protected: false")).toBeInTheDocument();
     expect(screen.getByText("Evidence: reported")).toBeInTheDocument();
-    expect(screen.getByText(/Support: unsupported · Availability: unavailable/)).toBeInTheDocument();
+    expect(screen.getByText(/Support: unsupported, availability: unavailable/)).toBeInTheDocument();
     expect(screen.getByText("hardware encryption")).toBeInTheDocument();
-    expect(screen.getByText(/Support: unknown · Availability: unavailable/)).toBeInTheDocument();
+    expect(screen.getByText(/Support: unknown, availability: unavailable/)).toBeInTheDocument();
     expect(screen.getByText("Reason: not implemented")).toBeInTheDocument();
   });
 });
@@ -270,7 +270,7 @@ it.each([undefined, 0])("keeps encryption protocol counter %s unknown/zero witho
       })}
     />,
   );
-  expect(screen.getByText("Reported algorithms: AES-256-GCM-128 · index 17 · key 32 bytes")).toBeVisible();
+  expect(screen.getByText("Reported algorithms: AES-256-GCM-128, index 17, key 32 bytes")).toBeVisible();
   expect(screen.getByText("Current algorithm index: 0")).toBeVisible();
   expect(screen.getByText("Encryption mode: 0")).toBeVisible();
   expect(screen.getByText("Decryption mode: 2")).toBeVisible();

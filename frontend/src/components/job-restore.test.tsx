@@ -204,9 +204,9 @@ describe("RestoreCard", () => {
     expect(screen.getByText("1 not restored")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Restore without Media" })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Results" }));
-    expect(await screen.findByText(/Verified · Linked · From the scratch directory/)).toBeInTheDocument();
-    expect(screen.getByText(/Not restored · no usable copy/)).toBeInTheDocument();
-    expect(screen.getByText(/pending · Rebuilt from its Media series/)).toBeInTheDocument();
+    expect(await screen.findByText(/Verified, linked, From the scratch directory/)).toBeInTheDocument();
+    expect(screen.getByText(/Not restored, no usable copy/)).toBeInTheDocument();
+    expect(screen.getByText(/pending, Rebuilt from its Media series/)).toBeInTheDocument();
   });
 
   it("names the folder the Job restores to", async () => {

@@ -132,7 +132,7 @@ describe("the Media series of a new Media", () => {
     series({ 5: seriesReply({ members: [seriesMember(1), seriesMember(2), last] }) });
     await open();
     await chooseDisk();
-    await waitFor(async () => expect(await select()).toHaveValue("Photos 2026 · 4+2 · shard size 100 GB"));
+    await waitFor(async () => expect(await select()).toHaveValue("Photos 2026, 4+2, shard size 100 GB"));
     expect(screen.getByText("The new Media gets series number 4.")).toBeVisible();
     expect(screen.getByText("Photos tape 3 (series number 3) is not sealed. This write seals it, and it takes no more writes.")).toBeVisible();
     await confirmDisk();
@@ -153,7 +153,7 @@ describe("the Media series of a new Media", () => {
     await open();
     await chooseDisk();
     const input = await select();
-    await waitFor(() => expect(input).toHaveValue("Photos 2026 · 4+2 · shard size 100 GB"));
+    await waitFor(() => expect(input).toHaveValue("Photos 2026, 4+2, shard size 100 GB"));
     await userEvent.clear(input);
     await userEvent.type(input, "o");
     expect(await screen.findByRole("option", { name: /^Documents/ })).toBeVisible();
@@ -161,7 +161,7 @@ describe("the Media series of a new Media", () => {
     await userEvent.click(screen.getByRole("option", { name: /^Documents/ }));
     // Another storage type keeps the choice.
     await chooseTape();
-    await waitFor(async () => expect(await select()).toHaveValue("Documents · 4+2 · shard size 100 GB"));
+    await waitFor(async () => expect(await select()).toHaveValue("Documents, 4+2, shard size 100 GB"));
     await userEvent.type(screen.getByRole("textbox", { name: "Tape barcode" }), "DOC001");
     await userEvent.type(screen.getByRole("textbox", { name: "Confirm FORMAT barcode" }), "DOC001");
     await waitFor(() => expect(start()).toBeEnabled());
@@ -173,7 +173,7 @@ describe("the Media series of a new Media", () => {
     await open();
     await chooseDisk();
     const input = await select();
-    await waitFor(() => expect(input).toHaveValue("Photos 2026 · 4+2 · shard size 100 GB"));
+    await waitFor(() => expect(input).toHaveValue("Photos 2026, 4+2, shard size 100 GB"));
     await clear();
     expect(input).toHaveValue("");
     await confirmDisk();
@@ -194,7 +194,7 @@ describe("the Media series of a new Media", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await userEvent.click(screen.getByRole("button", { name: "Choose archive storage" }));
     await chooseDisk();
-    await waitFor(async () => expect(await select()).toHaveValue("Photos 2026 · 4+2 · shard size 100 GB"));
+    await waitFor(async () => expect(await select()).toHaveValue("Photos 2026, 4+2, shard size 100 GB"));
   });
 
   it("creates a series sized from the Hard disk's capacity and selects it", async () => {
@@ -206,7 +206,7 @@ describe("the Media series of a new Media", () => {
     expect(within(dialog).getByRole("spinbutton", { name: /^Estimated capacity/ })).toHaveValue(600);
     await userEvent.type(within(dialog).getByRole("textbox", { name: "Name" }), "Documents");
     await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
-    await waitFor(async () => expect(await select()).toHaveValue("Documents · 4+2 · shard size 100 GB"));
+    await waitFor(async () => expect(await select()).toHaveValue("Documents, 4+2, shard size 100 GB"));
     expect(await screen.findByText("The new Media gets series number 1.")).toBeVisible();
     expect(mocks.writeMedia).not.toHaveBeenCalled();
   });
@@ -264,7 +264,7 @@ describe("the Media series of a new Media", () => {
     await confirmDisk();
     expect(start()).toBeDisabled();
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(async () => expect(await select()).toHaveValue("Photos 2026 · 4+2 · shard size 100 GB"));
+    await waitFor(async () => expect(await select()).toHaveValue("Photos 2026, 4+2, shard size 100 GB"));
     expect(start()).toBeEnabled();
   });
 });

@@ -51,7 +51,7 @@ import { TarFormatFields, validateTarFormat } from "@/components/tar-format";
 import { useTapeDevices } from "@/components/use-tape-devices";
 import { Feedback } from "@/components/feedback";
 import { ActionRow } from "@/components/action-row";
-import { errorMessage } from "@/tools";
+import { errorMessage, withRemark } from "@/tools";
 import { CalibrationButton } from "./settings-device-calibration";
 import { compressionError, compressionSummary, resolveCompression } from "@/components/compression-options";
 import { decimalBytes } from "@/components/job-calibration";
@@ -122,7 +122,7 @@ export const DeviceSettingsBrowser = () => {
       ? t({ message: "fixed", context: "Tar record mode" })
       : t({ message: "variable", context: "Tar record mode" });
   const planning = tape.readPlanningSeconds === undefined ? t`${defaultPlanningSeconds} seconds (default)` : t`${planningSeconds} seconds`;
-  const advancedSummary = t`Tar records ${mode}, ${records} · capacity polling ${polling} · read planning ${planning}`;
+  const advancedSummary = t`Tar records ${mode}, ${records}; capacity polling ${polling}; read planning ${planning}`;
   const change = (next: TapeDeviceSettings) => replace(DeviceConfig.create({ device, options: { oneofKind: "tape", tape: next } }));
   const changeDisc = (next: DiscDeviceSettings) => replace(DeviceConfig.create({ device, options: { oneofKind: "disc", disc: next } }));
   const replace = (value: DeviceConfig) => {
@@ -220,14 +220,13 @@ export const DeviceSettingsBrowser = () => {
                 label={t`Device`}
                 value={device}
                 disabled={disabled}
-                helperText={summary && (summary.busy ? t`Busy · ${busyDetail}` : summary.detail || t`Available`)}
+                helperText={summary && (summary.busy ? t`Busy: ${busyDetail}` : summary.detail || t`Available`)}
                 slotProps={{ formHelperText: { role: "status" } }}
                 onChange={(event) => selectDevice(event.target.value)}
               >
                 {names.map((name) => (
                   <MenuItem key={name} value={name}>
-                    {name}
-                    {devices?.some((value) => value.device === name) ? "" : ` · ${t`Inactive`}`}
+                    {withRemark(name, !devices?.some((value) => value.device === name) && t`Inactive`)}
                   </MenuItem>
                 ))}
               </TextField>
@@ -277,7 +276,7 @@ export const DeviceSettingsBrowser = () => {
                         helperText={noLtfs ? ltfsUnsupportedReason() : undefined}
                         onChange={(event) => change({ ...tape, defaultFormat: event.target.value })}
                       >
-                        {(!noLtfs || format === "ltfs_v1") && <MenuItem value="ltfs_v1">{noLtfs ? t`LTFS · unsupported` : "LTFS"}</MenuItem>}
+                        {(!noLtfs || format === "ltfs_v1") && <MenuItem value="ltfs_v1">{noLtfs ? t`LTFS (unsupported)` : "LTFS"}</MenuItem>}
                         <MenuItem value="tar_pax_v1">{t`Tar`}</MenuItem>
                         {!isWritableTapeFormat(format) && <MenuItem value={format}>{unsupportedLabel(format)}</MenuItem>}
                       </TextField>
@@ -574,8 +573,7 @@ const ReadParametersEditor = ({
           </MenuItem>
           {[...ltoFormats.keys()].map((code) => (
             <MenuItem key={code} value={String(code)} disabled={used.includes(code)}>
-              {densityLabel(code)}
-              {used.includes(code) ? ` · ${t`already set`}` : ""}
+              {withRemark(densityLabel(code), used.includes(code) && t`already set`)}
             </MenuItem>
           ))}
           <MenuItem value="other">{t`Other density code`}</MenuItem>
@@ -728,7 +726,7 @@ const ReadParametersSet = ({
   );
 };
 
-const unsupportedLabel = (value: string) => t`${value} · unsupported`;
+const unsupportedLabel = (value: string) => t`${value} (unsupported)`;
 
 const readOrderError = (order: TapeReadOrder): string =>
   order === TapeReadOrder.UNSPECIFIED || order === TapeReadOrder.LOGICAL || order === TapeReadOrder.AUTO ? "" : t`Choose Logical or Auto read order.`;

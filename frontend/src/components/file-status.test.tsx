@@ -28,7 +28,7 @@ describe("Shared file row status", () => {
             id: "file",
             name: "photo.jpg",
             status: {
-              label: "Local · Archived · Changes not archived",
+              label: "Local, Archived, Changes not archived",
               color: "green",
               marker: { kind: "changed", label: "Changes not archived", color: "orange" },
             },
@@ -50,20 +50,20 @@ describe("Shared file row status", () => {
   it("renders a trailing, focusable tooltip without replacing filename, properties or selection", async () => {
     const ref = createRef<FileBrowserHandle>();
     const file = { id: "4", name: "notes.txt", isDir: false, size: 12 };
-    const files = [{ ...file, status: { color: archiveColors.success, label: "Local file present · Current content archived" } }];
+    const files = [{ ...file, status: { color: archiveColors.success, label: "Local file present, Current content archived" } }];
     render(
       <FileBrowser ref={ref} files={files} i18n={chonkyI18n} disableDragAndDrop defaultFileViewActionId={ChonkyActions.EnableListView.id}>
         <FileList />
       </FileBrowser>,
     );
-    const dot = await screen.findByRole("img", { name: /Local file present · Current content archived/ });
+    const dot = await screen.findByRole("img", { name: /Local file present, Current content archived/ });
     const row = dot.parentElement!;
     expect(row.lastElementChild).toContainElement(dot);
     expect(row.textContent).toContain("notes");
     expect(row.textContent).toContain("12");
     await userEvent.hover(dot);
     const tooltip = await screen.findByRole("tooltip");
-    expect(tooltip).toHaveTextContent(/^Local file present · Current content archived$/);
+    expect(tooltip).toHaveTextContent(/^Local file present, Current content archived$/);
     await waitFor(() => expect(tooltip).toHaveAttribute("data-popper-placement", "left"));
     await userEvent.click(dot);
     await waitFor(() => expect(ref.current?.getFileSelection()).toEqual(new Set(["4"])));

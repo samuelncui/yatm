@@ -112,7 +112,7 @@ const FileMetadataEditor = ({ files, onClose, onSaved }: Omit<Props, "open">) =>
               value={note}
               disabled={submitting}
               error={Boolean(noteError)}
-              helperText={noteError || t`${noteLength}/${maxNoteLength} · Leave empty to clear every note.`}
+              helperText={noteError || t`${noteLength}/${maxNoteLength}. Leave empty to clear every note.`}
               onChange={(event) => setNote(event.target.value)}
             />
           )}

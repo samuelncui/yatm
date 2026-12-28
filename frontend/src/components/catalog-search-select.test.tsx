@@ -53,7 +53,7 @@ describe("Media series selection", () => {
     listSeries.mockReturnValue(call({ series: [series(39)], hasMore: false }));
     render(<SeriesSearchSelect optional value={null} onChange={() => {}} />);
     await userEvent.type(screen.getByRole("combobox", { name: "Media series" }), " ser ");
-    expect(await screen.findByRole("option", { name: "Series 70 4+2 · shard size 1 GB" })).toBeInTheDocument();
+    expect(await screen.findByRole("option", { name: "Series 70 4+2, shard size 1 GB" })).toBeInTheDocument();
     expect(listSeries.mock.calls.map(([request]) => request)).toEqual([{ query: "ser", limit: 30n, beforeId: undefined, openOnly: true }]);
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(await screen.findByRole("option", { name: /^Series 39/ })).toBeInTheDocument();
@@ -76,7 +76,7 @@ describe("Catalog selection", () => {
     expect(mediaList).not.toHaveBeenCalled();
     const input = screen.getByRole("combobox", { name: "Media" });
     await userEvent.type(input, "VOLUME-12");
-    expect(await screen.findByRole("option", { name: "Server match Volume · VOLUME-12" })).toBeInTheDocument();
+    expect(await screen.findByRole("option", { name: "Server match Volume, VOLUME-12" })).toBeInTheDocument();
     expect(mediaList).toHaveBeenCalledTimes(1);
     expect(mediaList).toHaveBeenCalledWith(
       { param: { oneofKind: "list", list: { query: "VOLUME-12", kinds: [MediaKind.VOLUME, MediaKind.TAPE, MediaKind.DISC], afterId: 0n, limit: 30n } } },
@@ -235,7 +235,7 @@ describe("Catalog selection", () => {
     await userEvent.click(screen.getByRole("combobox", { name: "Media" }));
     const option = await screen.findByRole("option", { name: "VOLUME-7 Volume" });
     await userEvent.click(option);
-    expect(screen.getByRole("combobox", { name: "Media" })).toHaveValue("VOLUME-7 · Volume");
+    expect(screen.getByRole("combobox", { name: "Media" })).toHaveValue("VOLUME-7, Volume");
   });
 
   it("cancels pending requests when closed or unmounted", async () => {
@@ -330,10 +330,10 @@ describe("Catalog selection", () => {
     const input = screen.getByRole("combobox", { name: "Location" });
     await userEvent.click(input);
     await userEvent.click(screen.getByRole("option", { name: /Photos/ }));
-    expect(input).toHaveValue("Photos · /photos");
+    expect(input).toHaveValue("Photos, /photos");
 
     act(() => saveLocation(store, Location.create({ ...location, name: "Pictures", rootPath: "/pictures" })));
-    expect(input).toHaveValue("Pictures · /pictures");
+    expect(input).toHaveValue("Pictures, /pictures");
     expect(screen.getByRole("status", { name: "Selection" })).toHaveTextContent("4");
     await userEvent.click(input);
     expect(screen.getByRole("option", { name: "Pictures /pictures" })).toHaveAttribute("aria-selected", "true");

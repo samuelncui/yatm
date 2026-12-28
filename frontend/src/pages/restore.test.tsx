@@ -107,7 +107,7 @@ vi.mock("@/components/selection-waitlist", async (original) => ({
     cutoff?: bigint;
   }) => (
     <div>
-      <span>Selected · {entries.length}</span>
+      <span>Selected: {entries.length}</span>
       {entries.map((entry) => (
         <span key={entry.key}>
           {entry.path}
@@ -233,9 +233,9 @@ describe("Version Restore selection", () => {
     await show();
     await waitFor(() => expect(getVersion).toHaveBeenCalledWith({ id: 19n }));
     await userEvent.click(screen.getByRole("button", { name: "Add another version" }));
-    await screen.findByText("Selected · 1");
+    await screen.findByText("Selected: 1");
     await act(async () => finish({ version: FileVersion.create({ id: 19n, fileId: 7n, sizeBytes: 100n }) }));
-    expect(screen.getByText("Selected · 1")).toBeInTheDocument();
+    expect(screen.getByText("Selected: 1")).toBeInTheDocument();
     expect(parents).toHaveBeenCalledTimes(1);
   });
 
@@ -247,7 +247,7 @@ describe("Version Restore selection", () => {
     await userEvent.click(await screen.findByRole("button", { name: /Version #20/ }));
     await userEvent.click(screen.getByRole("button", { name: "Choose version" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(await screen.findByText("Selected · 2")).toBeInTheDocument();
+    expect(await screen.findByText("Selected: 2")).toBeInTheDocument();
     await target();
     await waitFor(() => expect(screen.getByRole("button", { name: "Prepare restore" })).toBeEnabled());
     await userEvent.click(screen.getByRole("button", { name: "Prepare restore" }));
@@ -362,7 +362,7 @@ describe("Version Restore selection", () => {
     );
     await show();
     expect(latest).toHaveBeenCalledExactlyOnceWith({ id: 0n, latest: true }, expect.objectContaining({ abort: expect.any(AbortSignal) }));
-    expect(await screen.findByText("Selected · 1")).toBeInTheDocument();
+    expect(await screen.findByText("Selected: 1")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Restore…" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Choose restore target" })).toHaveTextContent("Recovered files / review"));
     expect(screen.getByRole("combobox", { name: "Versions" })).toHaveTextContent("Latest saved version");
@@ -446,7 +446,7 @@ describe("Version Restore selection", () => {
     await show();
     await screen.findByText("Trips/organized.jpg");
     await userEvent.click(screen.getByRole("button", { name: "Add another version" }));
-    expect(await screen.findByText("Selected · 2")).toBeInTheDocument();
+    expect(await screen.findByText("Selected: 2")).toBeInTheDocument();
     expect(screen.getAllByText("Trips/organized.jpg")).toHaveLength(2);
     await target();
     await waitFor(() => expect(screen.getByRole("button", { name: "Prepare restore" })).toBeEnabled());
@@ -466,7 +466,7 @@ describe("Version Restore selection", () => {
     expect(create).not.toHaveBeenCalled();
     await userEvent.click(within(screen.getByRole("dialog", { name: "Restore" })).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(screen.getByText("Selected · 1")).toBeInTheDocument();
+    expect(screen.getByText("Selected: 1")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Restore…" }));
     expect(screen.getByRole("button", { name: "Choose restore target" })).toHaveTextContent("Recovered files / review");
     await waitFor(() => expect(screen.getByRole("button", { name: "Prepare restore" })).toBeEnabled());

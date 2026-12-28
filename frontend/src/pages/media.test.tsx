@@ -216,9 +216,9 @@ describe("Media series members", () => {
     expect(
       await (
         await listed()
-      ).findByText("Photos tape 2 | Photos 2026 · series number 2 · Sealed · Lost · parity on Media 1/2 · 1 damaged, missing or unreadable parity shard"),
+      ).findByText("Photos tape 2 | Photos 2026, series number 2, Sealed, Lost, parity on Media 1/2, 1 damaged, missing or unreadable parity shard"),
     ).toBeInTheDocument();
-    expect((await listed()).getByText("Photos tape 1 | Photos 2026 · series number 1 · Sealed · parity on Media 2/2")).toBeInTheDocument();
+    expect((await listed()).getByText("Photos tape 1 | Photos 2026, series number 1, Sealed, parity on Media 2/2")).toBeInTheDocument();
     expect((await listed()).getByText("Plain disk")).toBeInTheDocument();
     expect(inspectSeries).toHaveBeenCalledExactlyOnceWith({ id: 5n });
   });
@@ -227,7 +227,7 @@ describe("Media series members", () => {
     mediaList.mockReturnValue(call({ media: [seriesMember(1).media], hasMore: false }));
     inspectSeries.mockImplementation(() => ({ response: Promise.reject(new Error("offline")) }));
     render(<Harness />);
-    expect(await (await listed()).findByText("Photos tape 1 | Media series member · series number 1 · Sealed")).toBeInTheDocument();
+    expect(await (await listed()).findByText("Photos tape 1 | Media series member, series number 1, Sealed")).toBeInTheDocument();
   });
 
   const removal = async (selected: Media[], lostMediaCount: bigint) => {
@@ -759,7 +759,7 @@ describe("Media page", () => {
       />,
     );
 
-    const dialog = screen.getByRole("dialog", { name: "Tape · Properties" });
+    const dialog = screen.getByRole("dialog", { name: "Properties of Tape" });
     expect(dialog.querySelector(".detail-surface")).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole("button", { name: "Close details" }));
     expect(onClose).toHaveBeenCalledOnce();

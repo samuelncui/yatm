@@ -106,7 +106,7 @@ export const TapeWrites = ({ mediaID }: { mediaID: bigint }) => {
   );
 };
 
-/** One write with every value the drive reported; one it did not report is left out. */
+/** One write with what the drive reported; an alert, a cleaning request and data not written appear only when there are any. */
 const TapeWriteEntry = ({ report }: { report: TapeWriteReport }) => {
   const write = report.write;
   const jobNumber = String(write?.jobId ?? 0n);
