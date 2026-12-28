@@ -368,6 +368,14 @@ Job cards keep their bodies mounted while offscreen; visibility gates only a sha
 
 Media names stay separate from the row's secondary line, which shows only the kind, for a Volume its recorded disk type when known, and the remaining capacity, with a [Media series](#media-series) member's place in its series below it, so prompts and breadcrumbs identify only the target; access and profile facts belong to the detail panel. The Media page's **Add existing inventory to Library** admits a Media's whole recorded inventory separately from any Scan, and **Add to Library** admits the selected signed regular archive entries or inventory directories; [directory descendants expand in bounded Media-path pages](library.md#backup-and-legacy-compatibility) and only ordinary signed content is added. Both run at once, without a count review or confirmation, since a File is found by its Library path and adding the same inventory again creates no duplicates while those Files stay where it put them: a pending **Adding to Library…** notice is followed by one naming the destination folder `Unforged/<Media identity>`, or by the error. [A Media Scan reads its device as soon as it holds it, a Disc allows Preview because it reads at random, and a Tape is read through fresh inventory of its recorded format](scan.md#media-scans). Position copies are labeled **Archived copies**, inventory deletion is **Remove from Library**, and **Clean up Library** explains its retention scope before execution. Single-Media operations reject multiple eligible selections with an actionable notice rather than silently doing nothing or choosing one. Context actions use Chonky's filtered action selection.
 
+#### Tape Writes
+
+The detail of a Tape [lists its writes](../../frontend/src/components/tape-writes.tsx), newest first, in the same collapsed
+entries as Archived copies. An entry shows the time and the [write quality](library.md#tape-write-records) with the value
+that decides it and, once opened, the values the drive reported, the drive and the Job. A value the drive did not report
+is left out, and a Tape without records says so. The list states facts, also above the limit: it is never a warning, names
+no cause and recommends nothing. The page of a Job does not show the writes; its log has them.
+
 The [command-line interface](../operations/cli.md) exposes the same named methods and projections to scripts and agents; [CLI E2E](../development/e2e-test.md) records its executable acceptance and the [local Demo](../development/demo.md#local-demo) remains a review surface.
 
 The Media Properties dialog uses the shared detail surface, retaining Tape drive selection and physical inspection results in its body. A Disc offers its configured Disc devices the same way and shows the loaded disc's filesystem type, label and UUID with its identity; it has no create or register action.

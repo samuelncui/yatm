@@ -155,6 +155,9 @@ const fixture = async (page: Page) => {
         return fulfill(route, ListDevicesResponse.toBinary(ListDevicesResponse.create({ devices: [{ device: "/dev/nst0", kind: DeviceKind.TAPE }] })));
       case "yatm.v1.MediaService/InspectDevice":
         return fulfill(route, InspectDeviceResponse.toBinary(InspectDeviceResponse.create({ writable: true })));
+      // The detail of a Tape lists its writes; none is recorded here.
+      case "yatm.v1.MediaService/ListTapeWrites":
+        return fulfill(route, new Uint8Array());
       case "yatm.v1.MediaService/List": {
         const media = [...state.members.values()].flat().flatMap((member) => (member.media ? [member.media] : []));
         return fulfill(route, ListMediaResponse.toBinary(ListMediaResponse.create({ media })));

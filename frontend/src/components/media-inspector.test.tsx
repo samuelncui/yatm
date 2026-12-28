@@ -11,7 +11,8 @@ import { MediaInspector } from "./media-inspector";
 import { tapeProfile } from "@/test/media-profile";
 import { seriesMember, seriesReply } from "@/test/media-series";
 
-const { copies, mediaList, listPositions, resolveDifferences, preview, inspectSeries } = vi.hoisted(() => ({
+const { copies, mediaList, listPositions, resolveDifferences, preview, inspectSeries, listTapeWrites } = vi.hoisted(() => ({
+  listTapeWrites: vi.fn(),
   inspectSeries: vi.fn(),
   copies: vi.fn(),
   mediaList: vi.fn(),
@@ -22,7 +23,7 @@ const { copies, mediaList, listPositions, resolveDifferences, preview, inspectSe
 vi.mock("@/api", async (original) => ({
   ...(await original<typeof import("@/api")>()),
   filesCli: { listCopies: copies },
-  mediaCli: { list: mediaList, listPositions, resolveDifferences, inspectSeries },
+  mediaCli: { list: mediaList, listPositions, resolveDifferences, inspectSeries, listTapeWrites },
   previewCli: { get: preview },
 }));
 const call = (value: unknown) => ({ response: Promise.resolve(value) });
@@ -63,6 +64,7 @@ beforeEach(() => {
   mediaList.mockReturnValue(call({ media: [] }));
   listPositions.mockReturnValue(call({ positions: [], hasMore: false }));
   preview.mockReturnValue(call({ availability: PreviewAvailability.NOT_GENERATED, assets: [] }));
+  listTapeWrites.mockReturnValue(call({ reports: [], hasMore: false }));
 });
 
 it("details one Position from the row the list already has", async () => {
@@ -212,7 +214,7 @@ it("states that a Position without a Signature cannot match its copies", () => {
 it.each([
   { saved: false, label: "Off" },
   { saved: true, label: "On" },
-])("shows stored Tape encryption as $label without extra reads", ({ saved, label }) => {
+])("shows stored Tape encryption as $label and asks only for the Tape's writes", async ({ saved, label }) => {
   const selected = Media.create({
     id: 8n,
     encryptionKeySaved: saved,
@@ -234,6 +236,8 @@ it.each([
   expect(screen.queryAllByText("Off")).toHaveLength(saved ? 0 : 1);
   expect(screen.getByText("Encryption").nextElementSibling).toHaveTextContent(label);
   expect(screen.getByRole("link", { name: "Device settings" })).toHaveAttribute("href", "/settings/devices");
+  expect(await screen.findByText("No write records yet.")).toBeVisible();
+  expect(listTapeWrites.mock.calls[0][0].id).toBe(8n);
   expect(mediaList).not.toHaveBeenCalled();
 });
 
@@ -244,6 +248,7 @@ const pendingPositions = [
 
 it("offers no Resolve differences action while the Volume has no pending copy", async () => {
   render(<MediaInspector selection={mediaRow} />, { wrapper: MemoryRouter });
+  expect(listTapeWrites).not.toHaveBeenCalled();
   await waitFor(() =>
     expect(listPositions).toHaveBeenCalledWith({ id: 3n, directory: "", health: [PositionHealth.PENDING_CHANGED, PositionHealth.PENDING_VANISHED], limit: 1n }),
   );

@@ -7,6 +7,10 @@ msgstr ""
 "X-Generator: @lingui/cli\n"
 "Language: en\n"
 
+msgctxt "Between two facts"
+msgid ", "
+msgstr ", "
+
 #. placeholder {0}: row.name
 msgid "{0} information"
 msgstr "{0} information"
@@ -25,6 +29,12 @@ msgstr "{alreadyOnMedia} already on this Media"
 
 msgid "{amount} MB/s"
 msgstr "{amount} MB/s"
+
+msgid "{amount} more Tape"
+msgstr "{amount} more Tape"
+
+msgid "{amount} rewritten"
+msgstr "{amount} rewritten"
 
 msgid "{amount} s"
 msgstr "{amount} s"
@@ -156,6 +166,9 @@ msgstr "{name}: moved to Trash; Library update incomplete"
 
 msgid "{noteLength}/{maxNoteLength} · Leave empty to clear every note."
 msgstr "{noteLength}/{maxNoteLength} · Leave empty to clear every note."
+
+msgid "{notWritten, plural, one {# data set not written} other {# data sets not written}}"
+msgstr "{notWritten, plural, one {# data set not written} other {# data sets not written}}"
 
 msgid "{passed} of {total}"
 msgstr "{passed} of {total}"
@@ -298,6 +311,10 @@ msgstr "About {0}"
 
 msgid "About {duration}"
 msgstr "About {duration}"
+
+msgctxt "Write quality"
+msgid "Above limit"
+msgstr "Above limit"
 
 msgid "Access"
 msgstr "Access"
@@ -797,6 +814,9 @@ msgstr "Clean up Library"
 msgid "Clean up Library?"
 msgstr "Clean up Library?"
 
+msgid "Cleaning"
+msgstr "Cleaning"
+
 msgid "Clear"
 msgstr "Clear"
 
@@ -1122,6 +1142,9 @@ msgstr "Could not load the last restore target. Choose a target."
 msgid "Could not load the pending differences"
 msgstr "Could not load the pending differences"
 
+msgid "Could not load the Tape writes"
+msgstr "Could not load the Tape writes"
+
 msgid "Could not load this job"
 msgstr "Could not load this job"
 
@@ -1279,8 +1302,14 @@ msgstr "Damaged copies allowed. Complete damaged output may be retained for reco
 msgid "Damaged, missing or unreadable parity shards"
 msgstr "Damaged, missing or unreadable parity shards"
 
+msgid "Data"
+msgstr "Data"
+
 msgid "Data and parity shards"
 msgstr "Data and parity shards"
+
+msgid "Data sets not written"
+msgstr "Data sets not written"
 
 msgid "Data shards per parity group (k)"
 msgstr "Data shards per parity group (k)"
@@ -1448,6 +1477,12 @@ msgstr "Don’t generate"
 msgctxt "file action"
 msgid "Download files"
 msgstr "Download files"
+
+msgid "Drive"
+msgstr "Drive"
+
+msgid "Drive alerts"
+msgstr "Drive alerts"
 
 msgid "Drive serial number"
 msgstr "Drive serial number"
@@ -1852,6 +1887,10 @@ msgstr "Gone from the Media"
 msgid "Gone, pending"
 msgstr "Gone, pending"
 
+msgctxt "Write quality"
+msgid "Good"
+msgstr "Good"
+
 msgid "Group changed. Find again before Keep or Merge."
 msgstr "Group changed. Find again before Keep or Merge."
 
@@ -2137,6 +2176,9 @@ msgstr "Load more saved versions"
 msgid "Load more tags"
 msgstr "Load more tags"
 
+msgid "Load more writes"
+msgstr "Load more writes"
+
 msgid "Load versions failed"
 msgstr "Load versions failed"
 
@@ -2206,6 +2248,9 @@ msgstr "Loading settings"
 
 msgid "Loading source…"
 msgstr "Loading source…"
+
+msgid "Loading Tape writes…"
+msgstr "Loading Tape writes…"
 
 msgid "Loading…"
 msgstr "Loading…"
@@ -2667,6 +2712,9 @@ msgstr "No usable archived copy."
 
 msgid "No usable archived copy. Restore tries to rebuild it from its Media series."
 msgstr "No usable archived copy. Restore tries to rebuild it from its Media series."
+
+msgid "No write records yet."
+msgstr "No write records yet."
 
 msgid "Nominal wraps"
 msgstr "Nominal wraps"
@@ -3323,6 +3371,9 @@ msgstr "Reported wraps"
 msgid "Request failed"
 msgstr "Request failed"
 
+msgid "Requested by the drive"
+msgstr "Requested by the drive"
+
 msgid "Requested: {requestedOrder} · Prepared: {effectiveOrder}"
 msgstr "Requested: {requestedOrder} · Prepared: {effectiveOrder}"
 
@@ -3425,6 +3476,9 @@ msgstr "Review the original selections and options, then submit to create a new 
 
 msgid "Rewind and unload time across one physical tape length; must be above 0."
 msgstr "Rewind and unload time across one physical tape length; must be above 0."
+
+msgid "Rewritten"
+msgstr "Rewritten"
 
 msgid "Right file pane"
 msgstr "Right file pane"
@@ -3859,6 +3913,12 @@ msgstr "Tape Media page did not advance."
 msgid "Tape Name"
 msgstr "Tape Name"
 
+msgid "Tape used"
+msgstr "Tape used"
+
+msgid "Tape writes"
+msgstr "Tape writes"
+
 msgid "Tar"
 msgstr "Tar"
 
@@ -4258,6 +4318,10 @@ msgctxt "Device report"
 msgid "unknown"
 msgstr "unknown"
 
+msgid "Unknown"
+msgstr "Unknown"
+
+msgctxt "Write quality"
 msgid "Unknown"
 msgstr "Unknown"
 

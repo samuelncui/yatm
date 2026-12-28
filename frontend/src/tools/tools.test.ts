@@ -1,7 +1,7 @@
 // @vitest-environment node
 
 import { describe, expect, it } from "vitest";
-import { errorMessage, formatFilesize } from "./tools";
+import { errorMessage, formatFilesize, joinFacts } from "./tools";
 import { RpcError } from "@protobuf-ts/runtime-rpc";
 
 describe("errorMessage", () => {
@@ -17,6 +17,11 @@ describe("errorMessage", () => {
   it("keeps malformed RPC text readable without throwing from the error handler", () => {
     expect(errorMessage(new RpcError("Invalid %ZZ escape", "UNKNOWN"), "Unavailable")).toBe("Invalid %ZZ escape");
   });
+});
+
+it("joins the facts that exist", () => {
+  expect(joinFacts(["Tape", "", undefined, false, "1 GB"])).toBe("Tape, 1 GB");
+  expect(joinFacts([])).toBe("");
 });
 
 describe("Catalog byte formatting", () => {

@@ -5,19 +5,8 @@ import { Feedback } from "@/components/feedback";
 import { toast } from "react-toastify";
 import { useActionDialog } from "./action-dialog";
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
-import {
-  Accordion,
-  AccordionDetails,
-  AccordionSummary,
-  accordionClasses,
-  accordionDetailsClasses,
-  accordionSummaryClasses,
-  Alert,
-  Button,
-  styled,
-} from "@mui/material";
+import { Alert, Button } from "@mui/material";
 import { Link, useNavigate } from "react-router";
-import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
 import StorageRoundedIcon from "@mui/icons-material/StorageRounded";
 import FolderRoundedIcon from "@mui/icons-material/FolderRounded";
 import { filesCli, mediaCli } from "@/api";
@@ -34,23 +23,11 @@ import {
   type FileVersion,
 } from "@/entity";
 import { contentHex, contentMode, contentTime, versionArchiveLabel, versionArchiveTime as archiveTime } from "@/components/content-status";
-import { errorMessage, formatFilesize } from "@/tools";
+import { errorMessage, formatFilesize, joinFacts } from "@/tools";
+import { DetailEntry } from "./detail-entry";
 import { DetailSurface } from "./detail-surface";
 import { ActionRow } from "./action-row";
 
-const ArchivedCopy = styled(Accordion)(({ theme }) => ({
-  margin: 0,
-  background: theme.palette.background.paper,
-  border: `1px solid ${theme.palette.divider}`,
-  borderRadius: 8,
-  boxShadow: "none",
-  [`&.${accordionClasses.expanded}`]: { margin: 0 },
-  "&:before": { display: "none" },
-  [`& .${accordionSummaryClasses.root}`]: { minHeight: 0, padding: 12 },
-  [`& .${accordionSummaryClasses.content}, & .${accordionSummaryClasses.content}.${accordionSummaryClasses.expanded}`]: { margin: 0 },
-  [`& .${accordionSummaryClasses.expandIconWrapper}`]: { color: theme.palette.text.secondary, alignSelf: "flex-start", marginTop: 0 },
-  [`& .${accordionDetailsClasses.root}`]: { display: "grid", gap: 12, justifyItems: "start", padding: 12, borderTop: `1px solid ${theme.palette.divider}` },
-}));
 import { PreviewMedia } from "./file-preview";
 import { SavedVersionChoice } from "./saved-version-choice";
 import { RelocateOriginalDialog } from "./relocate-original";
@@ -549,40 +526,32 @@ const CopyList = ({ signature, versionID, fileID }: CopyProps) => {
         const health = position.health ?? PositionHealth.HEALTHY;
         const normalCopy = health === PositionHealth.HEALTHY;
         return (
-          <ArchivedCopy className="copy-card" key={String(position.id)} disableGutters elevation={0}>
-            <AccordionSummary expandIcon={<ExpandMoreRoundedIcon />} aria-controls={`copy-${position.id}-details`} id={`copy-${position.id}-summary`}>
-              <span className="copy-heading">
-                <StorageRoundedIcon fontSize="small" />
-                <span className="copy-heading-text">
-                  <strong>{value?.name || value?.identity || t`Archive storage`}</strong>
-                  <small>
-                    {mediaKindLabel(value?.kind ?? MediaKind.VOLUME)}
-                    {!normalCopy && ` · ${copyHealthLabel(health)}`}
-                  </small>
-                </span>
-              </span>
-            </AccordionSummary>
-            <AccordionDetails>
-              <dl className="file-detail-summary">
-                <dt>{t`Storage path`}</dt>
-                <dd className="file-detail-path">{position.path || t`Not recorded`}</dd>
-                <dt>{t`Size on Media`}</dt>
-                <dd>{formatFilesize(sizeOnMedia(position))}</dd>
-                <dt>{t`Written`}</dt>
-                <dd>{contentTime(position.writtenAtNs || undefined)}</dd>
-                <dt>{t`Last check`}</dt>
-                <dd>{position.checkedAtNs ? contentTime(position.checkedAtNs) : t`Not checked`}</dd>
-              </dl>
-              {position.healthJobId ? <Link to={`/jobs/${position.healthJobId}`}>{t`Check results`}</Link> : null}
-              {!normalCopy && (
-                <Feedback severity="warning">
-                  {health === PositionHealth.DAMAGED || health === PositionHealth.UNREADABLE
-                    ? t`Not used by normal Restore. Advanced recovery can attempt this copy.`
-                    : t`Not used by normal Restore.`}
-                </Feedback>
-              )}
-            </AccordionDetails>
-          </ArchivedCopy>
+          <DetailEntry
+            key={String(position.id)}
+            id={`copy-${position.id}`}
+            icon={<StorageRoundedIcon fontSize="small" />}
+            title={value?.name || value?.identity || t`Archive storage`}
+            note={joinFacts([mediaKindLabel(value?.kind ?? MediaKind.VOLUME), !normalCopy && copyHealthLabel(health)])}
+          >
+            <dl className="file-detail-summary">
+              <dt>{t`Storage path`}</dt>
+              <dd className="file-detail-path">{position.path || t`Not recorded`}</dd>
+              <dt>{t`Size on Media`}</dt>
+              <dd>{formatFilesize(sizeOnMedia(position))}</dd>
+              <dt>{t`Written`}</dt>
+              <dd>{contentTime(position.writtenAtNs || undefined)}</dd>
+              <dt>{t`Last check`}</dt>
+              <dd>{position.checkedAtNs ? contentTime(position.checkedAtNs) : t`Not checked`}</dd>
+            </dl>
+            {position.healthJobId ? <Link to={`/jobs/${position.healthJobId}`}>{t`Check results`}</Link> : null}
+            {!normalCopy && (
+              <Feedback severity="warning">
+                {health === PositionHealth.DAMAGED || health === PositionHealth.UNREADABLE
+                  ? t`Not used by normal Restore. Advanced recovery can attempt this copy.`
+                  : t`Not used by normal Restore.`}
+              </Feedback>
+            )}
+          </DetailEntry>
         );
       })}
       <ActionRow>

@@ -13,6 +13,7 @@ import { formatFilesize } from "@/tools";
 import { ActionRow } from "./action-row";
 import { DetailSurface } from "./detail-surface";
 import { Feedback } from "./feedback";
+import { TapeWrites } from "./tape-writes";
 import { memberStates, parityOnMedia, unhealthyParityShards, useSeries } from "./media-series";
 import { ResolveDifferencesDialog, pendingHealth } from "./resolve-differences-dialog";
 
@@ -142,6 +143,7 @@ const MediaContent = ({ media, onResolved }: { media: Media; onResolved?: () => 
         )}
       </section>
       {media.seriesId > 0n && <SeriesContent media={media} />}
+      {tape && <TapeWrites key={String(media.id)} mediaID={media.id} />}
       {pending && (
         <section className="file-detail-facts-section">
           <ActionRow>

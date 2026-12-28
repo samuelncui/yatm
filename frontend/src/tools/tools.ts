@@ -1,3 +1,4 @@
+import { t } from "@lingui/core/macro";
 import { IntlShape } from "react-intl";
 import { Nullable } from "tsdef";
 
@@ -21,6 +22,9 @@ export const errorMessage = (error: unknown, fallback: string): string => {
 export const runUIAction = (action: () => Promise<unknown>, fallback: string): void => {
   void action().catch((error: unknown) => toast.error(errorMessage(error, fallback)));
 };
+
+/** Facts about one thing in one line, separated the way the language does; an empty one is left out. */
+export const joinFacts = (facts: (string | false | undefined)[]): string => facts.filter(Boolean).join(t({ message: ", ", context: "Between two facts" }));
 
 export const formatFilesize = (size: number | bigint): string =>
   filesize(size, {

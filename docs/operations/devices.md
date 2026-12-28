@@ -425,7 +425,8 @@ yatm-cli media writes 12
 | Above limit | The drive wrote more than 5% again or, when it does not report this, the write took over 5% more Tape than its data. Also when the drive could not write some of the data |
 | Unknown | The drive reported too little, or the write was shorter than 10 GB |
 
-YATM changes nothing about the Tape or the drive because of the quality.
+In the web interface, the detail of the Tape in Media lists its writes. The log of the Archive Job has one line for
+each. YATM changes nothing about the Tape or the drive because of the quality.
 
 - Rewrites are known for HP drives. For other drives the quality depends on the capacity the write took.
 - LTFS passes the drive's values on. An LTFS that does not provide them leaves them unknown.

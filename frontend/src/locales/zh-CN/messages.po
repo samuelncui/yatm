@@ -7,6 +7,10 @@ msgstr ""
 "X-Generator: @lingui/cli\n"
 "Language: zh-CN\n"
 
+msgctxt "Between two facts"
+msgid ", "
+msgstr "，"
+
 #. placeholder {0}: row.name
 msgid "{0} information"
 msgstr "{0}说明"
@@ -25,6 +29,12 @@ msgstr "{alreadyOnMedia} 个已在此介质上"
 
 msgid "{amount} MB/s"
 msgstr "{amount} MB/s"
+
+msgid "{amount} more Tape"
+msgstr "多占 {amount}"
+
+msgid "{amount} rewritten"
+msgstr "重写 {amount}"
 
 msgid "{amount} s"
 msgstr "{amount} 秒"
@@ -156,6 +166,9 @@ msgstr "{name}：已移至回收站；资料库更新未完成"
 
 msgid "{noteLength}/{maxNoteLength} · Leave empty to clear every note."
 msgstr "{noteLength}/{maxNoteLength} · 留空以清除所有备注。"
+
+msgid "{notWritten, plural, one {# data set not written} other {# data sets not written}}"
+msgstr "{notWritten, plural, other {# 组数据没有写成}}"
 
 msgid "{passed} of {total}"
 msgstr "{passed} / {total}"
@@ -298,6 +311,10 @@ msgstr "约 {0}"
 
 msgid "About {duration}"
 msgstr "约 {duration}"
+
+msgctxt "Write quality"
+msgid "Above limit"
+msgstr "超过标准"
 
 msgid "Access"
 msgstr "访问"
@@ -797,6 +814,9 @@ msgstr "清理资料库"
 msgid "Clean up Library?"
 msgstr "清理资料库？"
 
+msgid "Cleaning"
+msgstr "清洗"
+
 msgid "Clear"
 msgstr "清空"
 
@@ -1122,6 +1142,9 @@ msgstr "无法加载上次的恢复目标。请选择目标。"
 msgid "Could not load the pending differences"
 msgstr "无法加载待处理的差异"
 
+msgid "Could not load the Tape writes"
+msgstr "无法读取磁带写入记录"
+
 msgid "Could not load this job"
 msgstr "无法加载此任务"
 
@@ -1279,8 +1302,14 @@ msgstr "已允许损坏副本。完整的损坏输出可能会保留以供恢复
 msgid "Damaged, missing or unreadable parity shards"
 msgstr "已损坏、缺失或无法读取的冗余分片"
 
+msgid "Data"
+msgstr "数据量"
+
 msgid "Data and parity shards"
 msgstr "数据分片与冗余分片"
+
+msgid "Data sets not written"
+msgstr "没有写成的数据组"
 
 msgid "Data shards per parity group (k)"
 msgstr "每个冗余组的数据分片数 (k)"
@@ -1448,6 +1477,12 @@ msgstr "不生成"
 msgctxt "file action"
 msgid "Download files"
 msgstr "下载"
+
+msgid "Drive"
+msgstr "驱动器"
+
+msgid "Drive alerts"
+msgstr "驱动器警告"
 
 msgid "Drive serial number"
 msgstr "驱动器序列号"
@@ -1852,6 +1887,10 @@ msgstr "已不在介质上"
 msgid "Gone, pending"
 msgstr "已不在介质上，待处理"
 
+msgctxt "Write quality"
+msgid "Good"
+msgstr "正常"
+
 msgid "Group changed. Find again before Keep or Merge."
 msgstr "分组已变化。请先重新查找，再执行保留或合并。"
 
@@ -2137,6 +2176,9 @@ msgstr "加载更多已保存版本"
 msgid "Load more tags"
 msgstr "加载更多标签"
 
+msgid "Load more writes"
+msgstr "加载更多写入"
+
 msgid "Load versions failed"
 msgstr "加载版本失败"
 
@@ -2206,6 +2248,9 @@ msgstr "正在加载设置"
 
 msgid "Loading source…"
 msgstr "正在加载来源…"
+
+msgid "Loading Tape writes…"
+msgstr "正在加载磁带写入…"
 
 msgid "Loading…"
 msgstr "正在加载…"
@@ -2667,6 +2712,9 @@ msgstr "没有可用的归档副本。"
 
 msgid "No usable archived copy. Restore tries to rebuild it from its Media series."
 msgstr "没有可用的归档副本。恢复时会尝试用它的介质序列重建。"
+
+msgid "No write records yet."
+msgstr "还没有写入记录。"
 
 msgid "Nominal wraps"
 msgstr "标称 wrap 数"
@@ -3323,6 +3371,9 @@ msgstr "上报的磁带道"
 msgid "Request failed"
 msgstr "请求失败"
 
+msgid "Requested by the drive"
+msgstr "驱动器要求清洗"
+
 msgid "Requested: {requestedOrder} · Prepared: {effectiveOrder}"
 msgstr "请求：{requestedOrder} · 已预备：{effectiveOrder}"
 
@@ -3425,6 +3476,9 @@ msgstr "请检查原有的选择与选项，然后提交以创建新任务。优
 
 msgid "Rewind and unload time across one physical tape length; must be above 0."
 msgstr "跨越整条磁带物理长度的倒带和卸载时间；必须大于 0。"
+
+msgid "Rewritten"
+msgstr "重写比例"
 
 msgid "Right file pane"
 msgstr "右侧文件窗格"
@@ -3859,6 +3913,12 @@ msgstr "磁带介质分页没有推进。"
 msgid "Tape Name"
 msgstr "磁带名称"
 
+msgid "Tape used"
+msgstr "占用磁带"
+
+msgid "Tape writes"
+msgstr "磁带写入"
+
 msgid "Tar"
 msgstr "Tar"
 
@@ -4258,6 +4318,10 @@ msgctxt "Device report"
 msgid "unknown"
 msgstr "未知"
 
+msgid "Unknown"
+msgstr "未知"
+
+msgctxt "Write quality"
 msgid "Unknown"
 msgstr "未知"
 
