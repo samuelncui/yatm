@@ -65,9 +65,7 @@ describe("the writes of a Tape", () => {
   });
 
   it("leave out what the drive did not report", async () => {
-    listTapeWrites.mockReturnValue(
-      call({ reports: [TapeWriteReport.create({ write: { writtenAtNs: 5n, jobId: 8n }, quality: UNKNOWN })], hasMore: false }),
-    );
+    listTapeWrites.mockReturnValue(call({ reports: [TapeWriteReport.create({ write: { writtenAtNs: 5n, jobId: 8n }, quality: UNKNOWN })], hasMore: false }));
     list();
     await userEvent.click(await screen.findByRole("button", { name: /Unknown$/ }));
     expect(screen.queryByText("Data")).not.toBeInTheDocument();
