@@ -2,6 +2,7 @@ package settings
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/samuelncui/yatm/entity"
 	"github.com/samuelncui/yatm/internal/lto"
@@ -66,7 +67,8 @@ func BuiltinTapeReadParametersFor(densityCode *uint32) *entity.TapeReadParameter
 	parameters.Geometry = &entity.TapeReadGeometry{NominalWraps: proto.Uint32(uint32(format.Wraps))}
 	parameters.Positioning = &entity.TapeReadPositioning{
 		BaseSeconds: proto.Float64(TapeSeedBaseSeconds), ApproachReversalSeconds: proto.Float64(tapeSeedApproachReversalSeconds),
-		SeekSecondsPerWrap: proto.Float64(format.RewindSeconds * tapeSeedSeekShare),
+		// Hundredths of a second, as a Calibration stores its times.
+		SeekSecondsPerWrap: proto.Float64(math.Round(format.RewindSeconds*tapeSeedSeekShare*100) / 100),
 		StreamingBytes:     proto.Uint64(uint64(format.BytesPerSecond * tapeSeedStreamingSeconds)),
 	}
 	parameters.Reading = &entity.TapeReadTiming{BytesPerSecond: proto.Float64(format.BytesPerSecond)}

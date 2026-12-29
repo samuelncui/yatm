@@ -185,9 +185,6 @@ msgstr "{pollSeconds} seconds"
 msgid "{previous}. Refresh failed: {message}"
 msgstr "{previous}. Refresh failed: {message}"
 
-msgid "{rate} MB/s"
-msgstr "{rate} MB/s"
-
 msgid "{readAccess} read, {writeAccess} write"
 msgstr "{readAccess} read, {writeAccess} write"
 
@@ -202,9 +199,6 @@ msgstr "{remainingBytes} bytes"
 
 msgid "{replacedCount, plural, one {# automatic selection was replaced by the explicit version.} other {# automatic selections were replaced by the explicit version.}}"
 msgstr "{replacedCount, plural, one {# automatic selection was replaced by the explicit version.} other {# automatic selections were replaced by the explicit version.}}"
-
-msgid "{seconds} s"
-msgstr "{seconds} s"
 
 msgid "{selectedCount, plural, one {# item will move to Library Trash.} other {# items will move to Library Trash.}}"
 msgstr "{selectedCount, plural, one {# item will move to Library Trash.} other {# items will move to Library Trash.}}"
@@ -290,8 +284,11 @@ msgstr "A Media labeled 1 TB holds about 931 GiB. The series keeps the shard siz
 msgid "A new key is generated for FORMAT."
 msgstr "A new key is generated for FORMAT."
 
-msgid "A read uses the set for the loaded cartridge's density code, otherwise built-in values. Missing values stay unknown."
-msgstr "A read uses the set for the loaded cartridge's density code, otherwise built-in values. Missing values stay unknown."
+msgid "A read uses the values for the generation of the loaded cartridge."
+msgstr "A read uses the values for the generation of the loaded cartridge."
+
+msgid "A read uses the values for the generation of the loaded cartridge. The drive has not reported which generations it reads, so all of them are listed."
+msgstr "A read uses the values for the generation of the loaded cartridge. The drive has not reported which generations it reads, so all of them are listed."
 
 msgid "A Tape cannot generate Previews. Choose another device or turn Previews off."
 msgstr "A Tape cannot generate Previews. Choose another device or turn Previews off."
@@ -330,9 +327,6 @@ msgstr "Add existing inventory to Library"
 
 msgid "Add location"
 msgstr "Add location"
-
-msgid "Add read parameters"
-msgstr "Add read parameters"
 
 msgctxt "file action"
 msgid "Add selected"
@@ -445,11 +439,11 @@ msgstr "Allowed directories"
 msgid "Already adding to Library…"
 msgstr "Already adding to Library…"
 
-msgid "already set"
-msgstr "already set"
-
 msgid "Also added once for each wrap turn crossed while reading."
 msgstr "Also added once for each wrap turn crossed while reading."
+
+msgid "An empty value is unknown, and a read that needs it keeps logical order. Do not enter 0 for a value that you have not measured."
+msgstr "An empty value is unknown, and a read that needs it keeps logical order. Do not enter 0 for a value that you have not measured."
 
 msgid "An extension appears twice in this list."
 msgstr "An extension appears twice in this list."
@@ -586,9 +580,6 @@ msgctxt "Device field"
 msgid "Buffered writes"
 msgstr "Buffered writes"
 
-msgid "Built-in"
-msgstr "Built-in"
-
 msgid "Built-in list."
 msgstr "Built-in list."
 
@@ -666,9 +657,6 @@ msgctxt "Device report"
 msgid "capacity to warning"
 msgstr "capacity to warning"
 
-msgid "Cartridge"
-msgstr "Cartridge"
-
 msgctxt "file action"
 msgid "Change version"
 msgstr "Change version"
@@ -718,12 +706,6 @@ msgstr "Checks passed"
 
 msgid "Choose"
 msgstr "Choose"
-
-msgid "Choose a density code"
-msgstr "Choose a density code"
-
-msgid "Choose a density code."
-msgstr "Choose a density code."
 
 msgid "Choose a Preview option before preparing."
 msgstr "Choose a Preview option before preparing."
@@ -873,9 +855,6 @@ msgstr "completed"
 
 msgid "Completed"
 msgstr "Completed"
-
-msgid "Completion"
-msgstr "Completion"
 
 msgid "Compress files"
 msgstr "Compress files"
@@ -1205,6 +1184,9 @@ msgstr "Could not save metadata"
 msgid "Could not save settings"
 msgstr "Could not save settings"
 
+msgid "Could not save the read parameters"
+msgstr "Could not save the read parameters"
+
 msgid "Could not search Media"
 msgstr "Could not search Media"
 
@@ -1324,9 +1306,6 @@ msgstr "Date not recorded"
 msgid "Date unknown"
 msgstr "Date unknown"
 
-msgid "Decimal, or hexadecimal with 0x, from 0 to 255."
-msgstr "Decimal, or hexadecimal with 0x, from 0 to 255."
-
 msgctxt "Device field"
 msgid "Decryption mode"
 msgstr "Decryption mode"
@@ -1374,15 +1353,9 @@ msgstr "Delete permanently?"
 msgid "Deleting…"
 msgstr "Deleting…"
 
-msgid "Density code"
-msgstr "Density code"
-
 msgctxt "Device field"
 msgid "Density code"
 msgstr "Density code"
-
-msgid "Describes where the values come from and the measurement conditions. A Calibration writes Calibration Job and its ID."
-msgstr "Describes where the values come from and the measurement conditions. A Calibration writes Calibration Job and its ID."
 
 msgid "Destination observation is missing. Refresh this folder."
 msgstr "Destination observation is missing. Refresh this folder."
@@ -1475,9 +1448,6 @@ msgstr "Drive"
 msgid "Drive alerts"
 msgstr "Drive alerts"
 
-msgid "Drive serial number"
-msgstr "Drive serial number"
-
 msgid "Dual pane"
 msgstr "Dual pane"
 
@@ -1503,9 +1473,6 @@ msgstr "Edit tags & note"
 msgctxt "file action"
 msgid "Edit tags & note"
 msgstr "Edit tags & note"
-
-msgid "Edited"
-msgstr "Edited"
 
 msgid "Elapsed Time"
 msgstr "Elapsed Time"
@@ -1545,9 +1512,6 @@ msgstr "Encryption: {matchedEncryption}."
 msgctxt "Device report"
 msgid "end of wrap position"
 msgstr "end of wrap position"
-
-msgid "Enter a code from 0 to 255, in decimal or as 0x hexadecimal."
-msgstr "Enter a code from 0 to 255, in decimal or as 0x hexadecimal."
 
 msgid "Enter a nonnegative decimal number."
 msgstr "Enter a nonnegative decimal number."
@@ -1602,9 +1566,6 @@ msgstr "Execution history and Job attachments will be removed, including recover
 
 msgid "Existing data on this disk"
 msgstr "Existing data on this disk"
-
-msgid "Explicit device details and the last prepared read, when available. These do not establish the current Tape's effective model."
-msgstr "Explicit device details and the last prepared read, when available. These do not establish the current Tape's effective model."
 
 msgid "Export"
 msgstr "Export"
@@ -1702,9 +1663,6 @@ msgstr "Filesystem label"
 msgid "Filesystem label: {filesystemLabel}"
 msgstr "Filesystem label: {filesystemLabel}"
 
-msgid "Fills the drive serial from the device details shown on this page and clears the other values. It does not query the device."
-msgstr "Fills the drive serial from the device details shown on this page and clears the other values. It does not query the device."
-
 msgctxt "file browser"
 msgid "Filter"
 msgstr "Filter"
@@ -1747,11 +1705,11 @@ msgctxt "Device field"
 msgid "Firmware"
 msgstr "Firmware"
 
-msgid "Fitted read parameters for density code {densityCode}"
-msgstr "Fitted read parameters for density code {densityCode}"
+msgid "Fitted read parameters for {label}"
+msgstr "Fitted read parameters for {label}"
 
-msgid "Fitted read parameters for density code {densityCode}, serial number {driveSerial}"
-msgstr "Fitted read parameters for density code {densityCode}, serial number {driveSerial}"
+msgid "Fitted read parameters for {label}, serial number {driveSerial}"
+msgstr "Fitted read parameters for {label}, serial number {driveSerial}"
 
 msgctxt "Tar record mode"
 msgid "fixed"
@@ -1818,12 +1776,6 @@ msgstr "Frame size (MiB)"
 
 msgid "Frame size must be a whole number of MiB between 1 and {max}."
 msgstr "Frame size must be a whole number of MiB between 1 and {max}."
-
-msgid "From device details"
-msgstr "From device details"
-
-msgid "From device details needs a report: use Refresh device details on this page first."
-msgstr "From device details needs a report: use Refresh device details on this page first."
 
 msgid "From span"
 msgstr "From span"
@@ -2324,6 +2276,9 @@ msgstr "LTFS (unsupported)"
 msgid "LTFS unmount time (s)"
 msgstr "LTFS unmount time (s)"
 
+msgid "LTO generation"
+msgstr "LTO generation"
+
 msgid "LZ4"
 msgstr "LZ4"
 
@@ -2386,8 +2341,8 @@ msgstr "Measured moves"
 msgid "Measured Moves"
 msgstr "Measured Moves"
 
-msgid "Measures this drive's positioning times on the loaded cartridge and stores them as its read parameters for that density code. It takes about nine minutes on LTO-5, plus the time to write test data when requested."
-msgstr "Measures this drive's positioning times on the loaded cartridge and stores them as its read parameters for that density code. It takes about nine minutes on LTO-5, plus the time to write test data when requested."
+msgid "Measures this drive's positioning times on the loaded cartridge and stores them as its read parameters for that LTO generation. It takes about nine minutes on LTO-5, plus the time to write test data when requested."
+msgstr "Measures this drive's positioning times on the loaded cartridge and stores them as its read parameters for that LTO generation. It takes about nine minutes on LTO-5, plus the time to write test data when requested."
 
 msgid "Media"
 msgstr "Media"
@@ -2846,9 +2801,6 @@ msgstr "Original files and archive copies are kept."
 msgid "Original linked, but its details could not be refreshed"
 msgstr "Original linked, but its details could not be refreshed"
 
-msgid "Other density code"
-msgstr "Other density code"
-
 msgid "Output"
 msgstr "Output"
 
@@ -3081,77 +3033,11 @@ msgstr "Read order"
 msgid "Read parameters"
 msgstr "Read parameters"
 
-msgid "Read parameters approach reversal must be finite and representable as a duration."
-msgstr "Read parameters approach reversal must be finite and representable as a duration."
-
-msgid "Read parameters approach reversal must be nonnegative."
-msgstr "Read parameters approach reversal must be nonnegative."
-
-msgid "Read parameters base must be finite and representable as a duration."
-msgstr "Read parameters base must be finite and representable as a duration."
-
-msgid "Read parameters base must be nonnegative."
-msgstr "Read parameters base must be nonnegative."
-
-msgid "Read parameters bytes per second must be finite and positive."
-msgstr "Read parameters bytes per second must be finite and positive."
-
-msgid "Read parameters density code is required."
-msgstr "Read parameters density code is required."
-
-msgid "Read parameters density code must be between 0 and 255."
-msgstr "Read parameters density code must be between 0 and 255."
-
-msgid "Read parameters drive serial must be nonempty when supplied."
-msgstr "Read parameters drive serial must be nonempty when supplied."
-
-msgid "Read parameters filemark overhead must be finite and representable as a duration."
-msgstr "Read parameters filemark overhead must be finite and representable as a duration."
-
-msgid "Read parameters filemark overhead must be nonnegative."
-msgstr "Read parameters filemark overhead must be nonnegative."
-
-msgid "Read parameters fixed unload must be finite and representable as a duration."
-msgstr "Read parameters fixed unload must be finite and representable as a duration."
-
-msgid "Read parameters fixed unload must be nonnegative."
-msgstr "Read parameters fixed unload must be nonnegative."
-
 msgid "Read parameters for {label}"
 msgstr "Read parameters for {label}"
 
-msgid "Read parameters for density code {density} are repeated."
-msgstr "Read parameters for density code {density} are repeated."
-
-msgid "Read parameters full-span unload must be finite and representable as a duration."
-msgstr "Read parameters full-span unload must be finite and representable as a duration."
-
-msgid "Read parameters full-span unload must be nonnegative."
-msgstr "Read parameters full-span unload must be nonnegative."
-
-msgid "Read parameters full-span unload seconds must be positive."
-msgstr "Read parameters full-span unload seconds must be positive."
-
 msgid "Read parameters in Device settings"
 msgstr "Read parameters in Device settings"
-
-msgid "Read parameters LTFS unmount must be finite and representable as a duration."
-msgstr "Read parameters LTFS unmount must be finite and representable as a duration."
-
-msgid "Read parameters LTFS unmount must be nonnegative."
-msgstr "Read parameters LTFS unmount must be nonnegative."
-
-msgid "Read parameters nominal wraps must be a positive uint32."
-msgstr "Read parameters nominal wraps must be a positive uint32."
-
-msgid "Read parameters seek seconds per wrap must be finite and representable as a duration."
-msgstr "Read parameters seek seconds per wrap must be finite and representable as a duration."
-
-msgid "Read parameters seek seconds per wrap must be nonnegative."
-msgstr "Read parameters seek seconds per wrap must be nonnegative."
-
-msgid "Read parameters streaming bytes must be a uint64 value."
-msgstr "Read parameters streaming bytes must be a uint64 value."
 
 msgid "Read planning budget (seconds)"
 msgstr "Read planning budget (seconds)"
@@ -3474,6 +3360,9 @@ msgstr "Review the creation form before submitting."
 msgid "Review the original selections and options, then submit to create a new Job. Priority: {priorityLabel}."
 msgstr "Review the original selections and options, then submit to create a new Job. Priority: {priorityLabel}."
 
+msgid "Rewind and unload"
+msgstr "Rewind and unload"
+
 msgid "Rewind and unload time across one physical tape length; must be above 0."
 msgstr "Rewind and unload time across one physical tape length; must be above 0."
 
@@ -3794,9 +3683,6 @@ msgstr "Source"
 msgid "Source hashes will be rechecked"
 msgstr "Source hashes will be rechecked"
 
-msgid "Source reference"
-msgstr "Source reference"
-
 msgid "Special file"
 msgstr "Special file"
 
@@ -3952,9 +3838,6 @@ msgstr "The destination changed. Choose it again."
 msgid "The Disc's filesystem UUID"
 msgstr "The Disc's filesystem UUID"
 
-msgid "The displayed device details report {reportLabel}, not this set's density code."
-msgstr "The displayed device details report {reportLabel}, not this set's density code."
-
 msgid "The existing data on this disk will be erased:"
 msgstr "The existing data on this disk will be erased:"
 
@@ -4002,9 +3885,6 @@ msgstr "The read did not reach every file."
 
 msgid "The read stopped before reaching every file. What it read was recorded to the Media {mediaName}."
 msgstr "The read stopped before reaching every file. What it read was recorded to the Media {mediaName}."
-
-msgid "The recorded density of the cartridges a new set applies to."
-msgstr "The recorded density of the cartridges a new set applies to."
 
 msgid "The result changed. Find again."
 msgstr "The result changed. Find again."
@@ -4080,9 +3960,6 @@ msgstr "This custom version was saved after the selected time."
 
 msgid "This destination is unavailable."
 msgstr "This destination is unavailable."
-
-msgid "This device already has read parameters for {label}; edit that set instead."
-msgstr "This device already has read parameters for {label}; edit that set instead."
 
 msgid "This directory cannot be used as a restore destination."
 msgstr "This directory cannot be used as a restore destination."
@@ -4387,12 +4264,6 @@ msgstr "Used only when Read order is Auto."
 msgid "UUID"
 msgstr "UUID"
 
-msgid "Values in use"
-msgstr "Values in use"
-
-msgid "Values override the built-in ones for their density code. Empty fields stay unknown; do not enter 0 for a value you have not measured. Changes take effect after Save."
-msgstr "Values override the built-in ones for their density code. Empty fields stay unknown; do not enter 0 for a value you have not measured. Changes take effect after Save."
-
 msgctxt "Tar record mode"
 msgid "variable"
 msgstr "variable"
@@ -4474,6 +4345,9 @@ msgstr "Waiting for parity"
 msgid "What one file reads or writes on a disk before another file's turn."
 msgstr "What one file reads or writes on a disk before another file's turn."
 
+msgid "What the device reports, and the last prepared read when there is one. These do not establish the current Tape's effective model."
+msgstr "What the device reports, and the last prepared read when there is one. These do not establish the current Tape's effective model."
+
 msgid "When both files have an original, both are kept and the moved file takes a numbered name."
 msgstr "When both files have an original, both are kept and the moved file takes a numbered name."
 
@@ -4482,9 +4356,6 @@ msgstr "When not empty, only files with these extensions are compressed. An empt
 
 msgid "When off, Library shows files with saved versions. Locations are unaffected."
 msgstr "When off, Library shows files with saved versions. Locations are unaffected."
-
-msgid "When set, the set does not apply to a drive reporting another serial number. Empty applies to any drive."
-msgstr "When set, the set does not apply to a drive reporting another serial number. Empty applies to any drive."
 
 msgid "Whole number of wraps on the cartridge; required to derive geometry from a live wrap report."
 msgstr "Whole number of wraps on the cartridge; required to derive geometry from a live wrap report."

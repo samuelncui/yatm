@@ -217,13 +217,14 @@ export const useSettingsEditor = <G extends keyof SettingsByGroup>(group: G, mes
     setInvalid("");
     setSaved(false);
   };
-  const save = async (): Promise<boolean> => {
+  /** `keep` restores from the latest saved value what the draft does not edit. */
+  const save = async (keep: (latest: T, next: T) => T = (_, next) => next): Promise<boolean> => {
     if (!draft || !settings || saving || loading) return false;
     setInvalid("");
     setSaving(true);
     setSaved(false);
     try {
-      const value = await changeCommittedSettings(store, group, (latest) => mergeSettingsDraft(latest, settings, draft));
+      const value = await changeCommittedSettings(store, group, (latest) => keep(latest, mergeSettingsDraft(latest, settings, draft)));
       setSettings(message.clone(value));
       setDraft(message.clone(value));
       setError("");
@@ -241,7 +242,6 @@ export const useSettingsEditor = <G extends keyof SettingsByGroup>(group: G, mes
       setSaving(false);
     }
   };
-
   return {
     cancel,
     dirty,

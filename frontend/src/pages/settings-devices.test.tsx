@@ -1,8 +1,9 @@
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { beforeEach, expect, it, vi } from "vitest";
 import { render, renderPage } from "@/state/test-render";
+import { createAppStore, type AppStore } from "@/state/store";
 import {
   CompressionLevel,
   DeviceSettings,
@@ -47,6 +48,7 @@ beforeEach(() => {
   get.mockReturnValue({ response: Promise.resolve({ value: value() }) });
   update.mockImplementation(({ value }: { value: SettingsValue }) => ({ response: Promise.resolve({ value }) }));
   listDevices.mockReturnValue({ response: Promise.resolve({ devices: [{ device: "drive", kind: 1, busy: false, detail: "" }] }) });
+  inspectDevice.mockReturnValue({ response: Promise.resolve(InspectDeviceResponse.create()) });
 });
 it("saves a planning budget above 600 seconds without hardware access", async () => {
   renderPage(<DeviceSettingsBrowser />);
@@ -57,7 +59,7 @@ it("saves a planning budget above 600 seconds without hardware access", async ()
   await screen.findByText("Settings saved.");
   const tape = update.mock.calls[0][0].value.value.device.devices[0].options.tape;
   expect(tape.readPlanningSeconds).toBe(1800);
-  expect(inspectDevice).not.toHaveBeenCalled();
+  expect(inspectDevice).toHaveBeenCalledOnce();
 });
 it("rejects a zero planning budget and preserves unspecified defaults when cleared", async () => {
   renderPage(<DeviceSettingsBrowser />);
@@ -82,7 +84,6 @@ it("rejects a zero planning budget and preserves unspecified defaults when clear
 it("retains inactive tar settings and explicit false without hardware access on Save", async () => {
   renderPage(<DeviceSettingsBrowser />);
   await screen.findByText(/Tar settings are inactive for LTFS/);
-  expect(inspectDevice).not.toHaveBeenCalled();
   const advanced = screen.getByRole("button", { name: /Advanced.*Tar records variable, .*; read planning/ });
   expect(advanced).toHaveAttribute("aria-expanded", "false");
   await userEvent.click(advanced);
@@ -93,7 +94,7 @@ it("retains inactive tar settings and explicit false without hardware access on 
   const saved = update.mock.calls[0][0].value.value.device;
   expect(saved.devices[0].options.tape.tarFormat).toEqual({ recordBytes: 524288 });
   expect(saved.devices[1].device).toBe("removed");
-  expect(inspectDevice).not.toHaveBeenCalled();
+  expect(inspectDevice).toHaveBeenCalledOnce();
 });
 it("expands Advanced for an invalid retained size and keeps the draft", async () => {
   renderPage(<DeviceSettingsBrowser />);
@@ -138,7 +139,8 @@ it("keeps read order visible and page actions together while encryption belongs 
   await act(async () => listed({ devices: [{ device: "drive", kind: 1, busy: false, detail: "" }] }));
   expect(screen.queryByRole("progressbar", { name: "Loading devices" })).not.toBeInTheDocument();
   expect(listDevices).toHaveBeenCalledTimes(2);
-  expect(inspectDevice).not.toHaveBeenCalled();
+  // A refreshed list may have freed the drive, so the drive is asked again.
+  expect(inspectDevice).toHaveBeenCalledTimes(2);
 });
 
 it("edits Auto offline, preserves unspecified and inactive read-order settings", async () => {
@@ -159,7 +161,7 @@ it("edits Auto offline, preserves unspecified and inactive read-order settings",
   const settings = update.mock.calls[1][0].value.value.device;
   expect(settings.devices[0].options.tape.readOrder).toBe(TapeReadOrder.AUTO);
   expect(settings.devices[1].options.tape.readOrder).toBe(TapeReadOrder.UNSPECIFIED);
-  expect(inspectDevice).not.toHaveBeenCalled();
+  expect(inspectDevice).toHaveBeenCalledOnce();
 });
 
 it("keeps unsupported read order visible outside Advanced", async () => {
@@ -183,7 +185,7 @@ it("keeps unsupported read order visible outside Advanced", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   await screen.findByText("Settings saved.");
   expect(update.mock.calls[0][0].value.value.device.devices[0].options.tape.readOrder).toBe(TapeReadOrder.LOGICAL);
-  expect(inspectDevice).not.toHaveBeenCalled();
+  expect(inspectDevice).toHaveBeenCalledOnce();
 });
 
 it.each([undefined, 0, 5, 30, 4294967295])("saves capacity polling %s with optional presence and other defaults intact", async (seconds) => {
@@ -212,7 +214,7 @@ it.each([undefined, 0, 5, 30, 4294967295])("saves capacity polling %s with optio
   expect(settings.devices[1].options.tape.capacityPollIntervalSeconds).toBeUndefined();
   expect(settings.devices[1].options.tape.defaultFormat).toBe("tar_pax_v1");
   expect(advanced).toHaveTextContent(`capacity polling ${seconds === undefined ? "Auto (5 seconds)" : seconds === 0 ? "Off" : `${seconds} seconds`}`);
-  expect(inspectDevice).not.toHaveBeenCalled();
+  expect(inspectDevice).toHaveBeenCalledOnce();
 });
 
 it("loads an explicit Off setting, restores it on Cancel and clears it back to Auto", async () => {
@@ -235,7 +237,7 @@ it("loads an explicit Off setting, restores it on Cancel and clears it back to A
   await screen.findByText("Settings saved.");
   expect(update.mock.calls[0][0].value.value.device.devices[0].options.tape.capacityPollIntervalSeconds).toBeUndefined();
   expect(advanced).toHaveTextContent("capacity polling Auto (5 seconds)");
-  expect(inspectDevice).not.toHaveBeenCalled();
+  expect(inspectDevice).toHaveBeenCalledOnce();
 });
 
 it.each(["-1", "1", "4", "5.5", "4294967296"])("rejects capacity polling interval %s before Save and expands Advanced", async (seconds) => {
@@ -251,7 +253,7 @@ it.each(["-1", "1", "4", "5.5", "4294967296"])("rejects capacity polling interva
   expect(advanced).toHaveAttribute("aria-expanded", "true");
   expect(interval).toHaveValue(Number(seconds));
   expect(update).not.toHaveBeenCalled();
-  expect(inspectDevice).not.toHaveBeenCalled();
+  expect(inspectDevice).toHaveBeenCalledOnce();
 });
 
 it("keeps the custom polling interval and save error for a retry without hardware access", async () => {
@@ -268,237 +270,229 @@ it("keeps the custom polling interval and save error for a retry without hardwar
   await screen.findByText("Settings saved.");
   expect(update).toHaveBeenCalledTimes(2);
   expect(update.mock.calls[1][0].value.value.device.devices[0].options.tape.capacityPollIntervalSeconds).toBe(30);
-  expect(inspectDevice).not.toHaveBeenCalled();
+  expect(inspectDevice).toHaveBeenCalledOnce();
 });
 
-// openParameters expands the Read parameters section; the set of a density is its labelled region.
-const openParameters = async () => {
-  const section = screen.getByRole("button", { name: /^Read parameters/ });
-  if (section.getAttribute("aria-expanded") !== "true") await userEvent.click(section);
+const builtinLTO4 = TapeReadParameters.create({
+  appliesTo: { densityCode: 0x46 },
+  geometry: { nominalWraps: 56 },
+  positioning: { baseSeconds: 6.15, approachReversalSeconds: 4.78, seekSecondsPerWrap: 90.4, streamingBytes: 761800000n },
+  reading: { bytesPerSecond: 120e6 },
+  completion: { fullSpanSeconds: 93, fixedSeconds: 19, ltfsUnmountSeconds: 12.61 },
+  sourceReference: "built-in (LTO-4 specifications and HP LTO-5 calibration sequence)",
+});
+const builtinLTO5 = TapeReadParameters.create({
+  appliesTo: { densityCode: 0x58 },
+  geometry: { nominalWraps: 80 },
+  positioning: { baseSeconds: 6.15, approachReversalSeconds: 4.78, seekSecondsPerWrap: 93.3, streamingBytes: 888800000n },
+  reading: { bytesPerSecond: 140e6 },
+  completion: { fullSpanSeconds: 96, fixedSeconds: 19, ltfsUnmountSeconds: 12.61 },
+  sourceReference: "built-in (HP LTO-5 calibration sequence)",
+});
+const calibratedLTO5 = TapeReadParameters.create({
+  ...TapeReadParameters.clone(builtinLTO5),
+  positioning: { baseSeconds: 6.09, approachReversalSeconds: 4.77, seekSecondsPerWrap: 93.52, streamingBytes: 799804688n },
+  sourceReference: "Calibration Job 12",
+});
+const lto4Row = "LTO-4 | 6.15 s | 90.40 s | 4.78 s | 761.8 MB | 120.0 MB/s | Edit";
+const lto5Row = "LTO-5 | 6.15 s | 93.30 s | 4.78 s | 888.8 MB | 140.0 MB/s | Edit";
+const calibratedRow = "LTO-5 | 6.09 s | 93.52 s | 4.77 s | 799.8 MB | 140.0 MB/s | Edit";
+
+// server holds what the settings service of openParameters has stored.
+const server = { value: value() };
+const storeParameters = (readParameters: TapeReadParameters[]) => {
+  server.value = SettingsValue.clone(server.value);
+  if (server.value.value.oneofKind !== "device" || server.value.value.device.devices[0].options.oneofKind !== "tape") throw new Error("Tape settings required");
+  server.value.value.device.devices[0].options.tape.readParameters = readParameters;
 };
 
-const parameterSet = (density: string) => within(screen.getByRole("region", { name: `Read parameters for ${density}` }));
-
-const chooseDensity = async (name: string) => {
-  await userEvent.click(screen.getByRole("combobox", { name: /Density code/ }));
-  await userEvent.click(screen.getByRole("option", { name }));
+// openParameters opens the page of a drive with the given values and expands its Read parameters.
+const openParameters = async (readParameters: TapeReadParameters[] = [], supportedDensityCodes = [0x46, 0x58], store?: AppStore) => {
+  const saved = value();
+  if (saved.value.oneofKind !== "device" || saved.value.device.devices[0].options.oneofKind !== "tape") throw new Error("Tape settings required");
+  saved.value.device.builtinReadParameters = [builtinLTO4, builtinLTO5];
+  saved.value.device.devices[0].options.tape.readParameters = readParameters;
+  server.value = saved;
+  get.mockImplementation(() => ({ response: Promise.resolve({ value: server.value }) }));
+  update.mockImplementation(({ value }: { value: SettingsValue }) => {
+    server.value = value;
+    return { response: Promise.resolve({ value }) };
+  });
+  inspectDevice.mockReturnValue({
+    response: Promise.resolve(
+      InspectDeviceResponse.create({ device: { device: "drive" }, report: { oneofKind: "tape", tape: TapeDeviceReport.create({ supportedDensityCodes }) } }),
+    ),
+  });
+  renderPage(<DeviceSettingsBrowser />, { store });
+  await screen.findByText(/Tar settings are inactive for LTFS/);
+  await userEvent.click(screen.getByRole("button", { name: /^Read parameters/ }));
 };
 
-// addParameters adds a set for a density code from the inline add row and returns its region.
-const addParameters = async (density: string) => {
-  await openParameters();
-  await chooseDensity(density);
-  await userEvent.click(screen.getByRole("button", { name: "Add read parameters" }));
-  return parameterSet(density);
+const rows = () =>
+  within(screen.getByRole("table", { name: "Read parameters" }))
+    .getAllByRole<HTMLTableRowElement>("row")
+    .slice(1)
+    .map((row) => [...row.cells].map((cell) => cell.textContent).join(" | "));
+
+const editGeneration = async (generation: string) => {
+  await userEvent.click(screen.getByRole("button", { name: `Edit read parameters for ${generation}` }));
+  return within(await screen.findByRole("dialog", { name: `Read parameters for ${generation}` }));
 };
 
 const savedParameters = (call = 0) => update.mock.calls[call][0].value.value.device.devices[0].options.tape.readParameters;
+const dialogClosed = () => waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
-it("edits a set inline in the page draft, and Save persists bytes without hardware access", async () => {
-  renderPage(<DeviceSettingsBrowser />);
-  await screen.findByText(/Tar settings are inactive for LTFS/);
-  await openParameters();
-  expect(screen.getByText(/Changes take effect after Save/)).toBeVisible();
-  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  expect(screen.queryByRole("textbox", { name: /JSON/ })).not.toBeInTheDocument();
-  const set = await addParameters("0x58 LTO-5");
-  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
-  fireEvent.change(set.getByRole("textbox", { name: "Nominal wraps" }), { target: { value: "80" } });
-  fireEvent.change(set.getByRole("textbox", { name: "Added time when arriving against the wrap direction (s)" }), { target: { value: "4.3" } });
-  fireEvent.change(set.getByRole("textbox", { name: "Streaming distance (MB)" }), { target: { value: "18446744073709.551615" } });
-  fireEvent.change(set.getByRole("textbox", { name: "Read rate (MB/s)" }), { target: { value: "93" } });
-  fireEvent.change(set.getByRole("textbox", { name: "Source reference" }), { target: { value: "Measured stream only" } });
+it("lists every generation the drive reads in the same way, whatever its values come from", async () => {
+  await openParameters([calibratedLTO5]);
+  await waitFor(() => expect(rows()).toEqual([lto4Row, calibratedRow]));
+  expect(within(screen.getByRole("table", { name: "Read parameters" })).queryByText(/Calibration|built-in/i)).not.toBeInTheDocument();
+  expect(screen.queryByText(/has not reported which generations/)).not.toBeInTheDocument();
+  for (const [generation, base] of [
+    ["LTO-4", "6.15"],
+    ["LTO-5", "6.09"],
+  ]) {
+    const dialog = await editGeneration(generation);
+    expect(dialog.getAllByRole("textbox")).toHaveLength(10);
+    expect(dialog.getByRole("textbox", { name: "Fixed positioning time (s)" })).toHaveValue(base);
+    expect(dialog.getAllByRole("button", { name: /^(Save|Cancel|Reset to built-in)$/ })).toHaveLength(3);
+    await userEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    await dialogClosed();
+  }
   expect(update).not.toHaveBeenCalled();
-  await userEvent.click(screen.getByRole("button", { name: "Save" }));
-  await screen.findByText("Settings saved.");
-  const [parameters] = savedParameters();
-  expect(parameters.appliesTo).toEqual({ densityCode: 88 });
-  expect(parameters.geometry).toEqual({ nominalWraps: 80 });
-  expect(parameters.positioning).toEqual({ approachReversalSeconds: 4.3, streamingBytes: 18446744073709551615n });
-  expect(parameters.reading).toEqual({ bytesPerSecond: 93000000 });
-  expect(parameters.completion).toBeUndefined();
-  expect(parameters.sourceReference).toBe("Measured stream only");
-  expect(update.mock.calls[0][0].value.value.device.devices[1].options.tape.readParameters).toEqual([]);
-  expect(inspectDevice).not.toHaveBeenCalled();
-
-  // A second set for the same density code is refused, whether chosen or typed.
-  await userEvent.click(screen.getByRole("combobox", { name: /Density code/ }));
-  expect(screen.getByRole("option", { name: "0x58 LTO-5 (already set)" })).toHaveAttribute("aria-disabled", "true");
-  await userEvent.click(screen.getByRole("option", { name: "Other density code" }));
-  fireEvent.change(screen.getByRole("textbox", { name: "Other density code" }), { target: { value: "0x58" } });
-  expect(screen.getByText(/already has read parameters for 0x58 LTO-5/)).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Add read parameters" }));
-  expect(screen.getAllByRole("region", { name: /^Read parameters for/ })).toHaveLength(1);
-
-  // Reset removes the set from the draft; page Cancel restores it with its values.
-  await userEvent.click(screen.getByRole("button", { name: "Reset 0x58 LTO-5 to built-in" }));
-  expect(screen.queryByRole("region", { name: /^Read parameters for/ })).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  const restored = parameterSet("0x58 LTO-5");
-  expect(restored.getByRole("textbox", { name: "Source reference" })).toHaveValue("Measured stream only");
-  expect(restored.getByRole("textbox", { name: "Streaming distance (MB)" })).toHaveValue("18446744073709.551615");
-  expect(screen.queryByRole("textbox", { name: "Density code" })).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: "Reset 0x58 LTO-5 to built-in" }));
-  expect(update).toHaveBeenCalledTimes(1);
-  await userEvent.click(screen.getByRole("button", { name: "Save" }));
-  await screen.findByText("Settings saved.");
-  expect(savedParameters(1)).toEqual([]);
+  expect(inspectDevice).toHaveBeenCalledOnce();
 });
 
-it("edits only the changed values of a stored set and keeps the others exactly", async () => {
-  const saved = value();
-  if (saved.value.oneofKind !== "device" || saved.value.device.devices[0].options.oneofKind !== "tape") throw new Error("Tape settings required");
-  const stored = TapeReadParameters.create({
-    appliesTo: { driveSerial: "HU1", densityCode: 0x99 },
-    geometry: { nominalWraps: 80 },
-    positioning: { baseSeconds: 4.291234, approachReversalSeconds: 2.5, seekSecondsPerWrap: 96.12, streamingBytes: 1234567n },
-    reading: { bytesPerSecond: 93123456.7, filemarkOverheadSeconds: 0.01 },
-    completion: { fullSpanSeconds: 107, fixedSeconds: 3, ltfsUnmountSeconds: 12 },
-    sourceReference: "Calibration Job 12",
-  });
-  saved.value.device.devices[0].options.tape.readParameters = [stored, TapeReadParameters.create({ appliesTo: { densityCode: 0x5a } })];
-  get.mockReturnValue({ response: Promise.resolve({ value: saved }) });
-  renderPage(<DeviceSettingsBrowser />);
-  await screen.findByText(/Tar settings are inactive for LTFS/);
-  await openParameters();
-  const set = parameterSet("0x99");
-  expect(set.getByRole("heading", { name: "0x99" })).toBeVisible();
-  expect(set.getByRole("textbox", { name: "Drive serial number" })).toHaveValue("HU1");
-  expect(set.getByRole("textbox", { name: "Streaming distance (MB)" })).toHaveValue("1.234567");
-  expect(set.getByRole("textbox", { name: "Read rate (MB/s)" })).toHaveValue("93.1234567");
+it("lists every known generation and says why while the drive has not reported its own", async () => {
+  await openParameters([], []);
+  expect(rows()).toEqual([lto4Row, lto5Row]);
+  expect(screen.getByText(/The drive has not reported which generations it reads/)).toBeVisible();
+});
+
+it("saves the edited generation at once and keeps the unsaved edits of the page", async () => {
+  await openParameters([calibratedLTO5]);
+  await userEvent.click(screen.getByRole("combobox", { name: "Read order" }));
+  await userEvent.click(screen.getByRole("option", { name: "Auto" }));
+
+  const dialog = await editGeneration("LTO-4");
+  fireEvent.change(dialog.getByRole("textbox", { name: "Fixed positioning time (s)" }), { target: { value: "5.2" } });
+  await userEvent.click(dialog.getByRole("button", { name: "Save" }));
+  await dialogClosed();
+  const own = { ...builtinLTO4, positioning: { ...builtinLTO4.positioning, baseSeconds: 5.2 }, sourceReference: "" };
+  expect(savedParameters()).toEqual([calibratedLTO5, own]);
+  // Only this generation was stored; the read order still waits for the page.
+  expect(update.mock.calls[0][0].value.value.device.devices[0].options.tape.readOrder).toBe(TapeReadOrder.UNSPECIFIED);
+  expect(rows()).toEqual([lto4Row.replace("6.15", "5.20"), calibratedRow]);
+  expect(screen.getByRole("combobox", { name: "Read order" })).toHaveTextContent("Auto");
+
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByText("Settings saved.");
+  expect(update.mock.calls[1][0].value.value.device.devices[0].options.tape.readOrder).toBe(TapeReadOrder.AUTO);
+  expect(savedParameters(1)).toEqual([calibratedLTO5, own]);
   expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-  fireEvent.change(set.getByRole("textbox", { name: "Fixed positioning time (s)" }), { target: { value: "4.5" } });
-  fireEvent.change(set.getByRole("textbox", { name: "LTFS unmount time (s)" }), { target: { value: "" } });
-  await userEvent.click(screen.getByRole("button", { name: "Save" }));
-  await screen.findByText("Settings saved.");
-  const [parameters, other] = savedParameters();
-  expect(parameters).toEqual({
-    ...stored,
-    positioning: { ...stored.positioning, baseSeconds: 4.5 },
-    completion: { fullSpanSeconds: 107, fixedSeconds: 3, ltfsUnmountSeconds: undefined },
-  });
-  expect(other.appliesTo).toEqual({ densityCode: 0x5a });
 });
 
-it("shows inline errors at once, refuses to save invalid text and applies every edit once it is fixed", async () => {
-  renderPage(<DeviceSettingsBrowser />);
-  await screen.findByText(/Tar settings are inactive for LTFS/);
+it("returns a generation to its built-in values through the same dialog", async () => {
+  await openParameters([calibratedLTO5]);
+  const dialog = await editGeneration("LTO-5");
+  await userEvent.click(dialog.getByRole("button", { name: "Reset to built-in" }));
+  expect(dialog.getByRole("textbox", { name: "Fixed positioning time (s)" })).toHaveValue("6.15");
+  expect(update).not.toHaveBeenCalled();
+  await userEvent.click(dialog.getByRole("button", { name: "Save" }));
+  await dialogClosed();
+  expect(savedParameters()).toEqual([]);
+  expect(rows()).toEqual([lto4Row, lto5Row]);
+  // The page has no edit of its own left to save.
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+});
+
+it("shows invalid text at its field and a refused save in the dialog, and keeps what was typed", async () => {
   await openParameters();
-  await userEvent.click(screen.getByRole("button", { name: "Add read parameters" }));
-  expect(screen.getByText("Choose a density code.")).toBeVisible();
-  expect(screen.queryByRole("region", { name: /^Read parameters for/ })).not.toBeInTheDocument();
-  const set = await addParameters("0x58 LTO-5");
-  const field = set.getByRole("textbox", { name: "Filemark overhead (s)" });
+  const dialog = await editGeneration("LTO-5");
+  const field = dialog.getByRole("textbox", { name: "Filemark overhead (s)" });
   fireEvent.change(field, { target: { value: "-1" } });
-  expect(set.getByText("Must be nonnegative.")).toBeVisible();
+  expect(dialog.getByText("Must be nonnegative.")).toBeVisible();
   expect(field).toHaveAttribute("aria-invalid", "true");
-  fireEvent.change(set.getByRole("textbox", { name: "Full-span time (s)" }), { target: { value: "0" } });
-  expect(set.getByText("Must be above 0.")).toBeVisible();
-  // An edit made while another field is invalid is kept.
-  fireEvent.change(set.getByRole("textbox", { name: "Read rate (MB/s)" }), { target: { value: "93" } });
-  await userEvent.click(screen.getByRole("button", { name: "Save" }));
-  expect(update).not.toHaveBeenCalled();
-  expect(field).toHaveValue("-1");
+  expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
   fireEvent.change(field, { target: { value: "0.5" } });
-  fireEvent.change(set.getByRole("textbox", { name: "Full-span time (s)" }), { target: { value: "100" } });
-  await userEvent.click(screen.getByRole("button", { name: "Save" }));
-  await screen.findByText("Settings saved.");
-  const [parameters] = savedParameters();
-  expect(parameters.reading).toEqual({ bytesPerSecond: 93e6, filemarkOverheadSeconds: 0.5 });
-  expect(parameters.completion).toEqual({ fullSpanSeconds: 100 });
-  expect(inspectDevice).not.toHaveBeenCalled();
 
-  // Cancel drops invalid text along with the draft.
-  fireEvent.change(field, { target: { value: "x" } });
-  expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
-  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  expect(field).toHaveValue("0.5");
-});
-
-it("resyncs the text of a set from reloaded saved settings", async () => {
   update.mockImplementationOnce(() => ({ response: Promise.reject(new Error("Device settings could not be saved")) }));
-  renderPage(<DeviceSettingsBrowser />);
-  await screen.findByText(/Tar settings are inactive for LTFS/);
-  const set = await addParameters("0x58 LTO-5");
-  fireEvent.change(set.getByRole("textbox", { name: "Read rate (MB/s)" }), { target: { value: "93" } });
-  await userEvent.click(screen.getByRole("button", { name: "Save" }));
-  await userEvent.click(await screen.findByRole("button", { name: "Reload saved settings" }));
-  await vi.waitFor(() => expect(screen.queryByRole("region", { name: /^Read parameters for/ })).not.toBeInTheDocument());
-  const again = await addParameters("0x58 LTO-5");
-  expect(again.getByRole("textbox", { name: "Read rate (MB/s)" })).toHaveValue("");
+  await userEvent.click(dialog.getByRole("button", { name: "Save" }));
+  expect(await dialog.findByText("Device settings could not be saved")).toBeVisible();
+  expect(field).toHaveValue("0.5");
+  await userEvent.click(dialog.getByRole("button", { name: "Save" }));
+  await dialogClosed();
+  expect(savedParameters(1)[0].reading).toEqual({ bytesPerSecond: 140e6, filemarkOverheadSeconds: 0.5 });
 });
 
-it("fills the set from the existing report without activating it or retargeting old measurements", async () => {
-  const saved = value();
-  if (saved.value.oneofKind !== "device" || saved.value.device.devices[0].options.oneofKind !== "tape") throw new Error("Tape settings required");
-  saved.value.device.devices[0].options.tape.readParameters = [
-    TapeReadParameters.create({
-      appliesTo: { driveSerial: "previous-drive", densityCode: 88 },
-      geometry: { nominalWraps: 80 },
-      positioning: { baseSeconds: 4.29 },
-      reading: { bytesPerSecond: 93000000 },
-      sourceReference: "Previous drive measurement",
-    }),
-  ];
-  get.mockReturnValue({ response: Promise.resolve({ value: saved }) });
-  inspectDevice.mockReturnValue({
-    response: Promise.resolve(
-      InspectDeviceResponse.create({
-        serialNumber: "actual-drive",
-        firmware: "FW1",
-        report: {
-          oneofKind: "tape",
-          tape: TapeDeviceReport.create({
-            densityCode: 88,
-            fixedRecords: false,
-            recordBytes: 0,
-            encryptionEnabled: false,
-          }),
-        },
-      }),
-    ),
-  });
-  renderPage(<DeviceSettingsBrowser />);
-  await screen.findByText(/Tar settings are inactive for LTFS/);
+it("stores nothing for an unchanged generation", async () => {
   await openParameters();
-  let set = parameterSet("0x58 LTO-5");
-  expect(set.getByRole("button", { name: "From device details" })).toBeDisabled();
-  expect(set.getByText(/needs a report/)).toBeVisible();
-  expect(set.getByRole("textbox", { name: "Drive serial number" })).toHaveValue("previous-drive");
-  await userEvent.click(screen.getByRole("button", { name: /Device details/ }));
-  await userEvent.click(screen.getByRole("button", { name: "Refresh device details" }));
-  expect(await screen.findByText(/FW1/)).toBeVisible();
-  expect(screen.getByText(/Observed:/)).toBeVisible();
-  expect(inspectDevice).toHaveBeenCalled();
-  set = parameterSet("0x58 LTO-5");
-  await userEvent.click(set.getByRole("button", { name: "From device details" }));
-  expect(set.getByRole("textbox", { name: "Drive serial number" })).toHaveValue("actual-drive");
-  expect(set.getByRole("textbox", { name: "Fixed positioning time (s)" })).toHaveValue("");
-  expect(set.getByRole("textbox", { name: "Read rate (MB/s)" })).toHaveValue("");
-  expect(set.getByRole("textbox", { name: "Nominal wraps" })).toHaveValue("");
-  expect(set.getByRole("textbox", { name: "Source reference" })).toHaveValue("");
+  const dialog = await editGeneration("LTO-5");
+  await userEvent.click(dialog.getByRole("button", { name: "Save" }));
+  await dialogClosed();
   expect(update).not.toHaveBeenCalled();
-  expect(inspectDevice).toHaveBeenCalledTimes(1);
+});
 
-  // Cancel restores the previous measurement.
-  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  set = parameterSet("0x58 LTO-5");
-  expect(set.getByRole("textbox", { name: "Drive serial number" })).toHaveValue("previous-drive");
-  expect(set.getByRole("textbox", { name: "Read rate (MB/s)" })).toHaveValue("93");
-  expect(set.getByRole("textbox", { name: "Source reference" })).toHaveValue("Previous drive measurement");
-  await userEvent.click(set.getByRole("button", { name: "From device details" }));
+it("keeps read parameters that a Calibration stored while the page was open", async () => {
+  await openParameters();
+  storeParameters([calibratedLTO5]);
+  await userEvent.click(screen.getByRole("combobox", { name: "Read order" }));
+  await userEvent.click(screen.getByRole("option", { name: "Auto" }));
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   await screen.findByText("Settings saved.");
-  const [parameters] = savedParameters();
-  expect(parameters.appliesTo).toEqual({ driveSerial: "actual-drive", densityCode: 88 });
-  expect(parameters.reading).toBeUndefined();
-  expect(parameters.geometry).toBeUndefined();
-  expect(parameters.positioning).toBeUndefined();
-  expect(parameters.sourceReference).toBe("");
-  // The reported cartridge's density is refused for a new set once it is used, and is the default otherwise.
-  expect(screen.getByRole("combobox", { name: /Density code/ })).toHaveTextContent("Choose a density code");
-  expect(inspectDevice).toHaveBeenCalledTimes(1);
+  expect(savedParameters()).toEqual([calibratedLTO5]);
+  expect(rows()).toEqual([lto4Row, calibratedRow]);
+});
+
+it("keeps the entry that a dialog added for a second drive while the first has unsaved edits", async () => {
+  listDevices.mockReturnValue({
+    response: Promise.resolve({
+      devices: [
+        { device: "drive", kind: 1, busy: false, detail: "" },
+        { device: "drive-b", kind: 1, busy: false, detail: "" },
+      ],
+    }),
+  });
+  await openParameters();
+  await userEvent.click(screen.getByRole("combobox", { name: "Read order" }));
+  await userEvent.click(screen.getByRole("option", { name: "Auto" }));
+  await userEvent.click(screen.getByRole("combobox", { name: "Device" }));
+  await userEvent.click(screen.getByRole("option", { name: "drive-b" }));
+  const dialog = await editGeneration("LTO-5");
+  fireEvent.change(dialog.getByRole("textbox", { name: "Fixed positioning time (s)" }), { target: { value: "5.2" } });
+  await userEvent.click(dialog.getByRole("button", { name: "Save" }));
+  await dialogClosed();
+
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByText("Settings saved.");
+  const { devices } = update.mock.calls[1][0].value.value.device;
+  expect(devices.map((entry: { device: string }) => entry.device)).toEqual(["drive", "removed", "drive-b"]);
+  expect(devices[0].options.tape.readOrder).toBe(TapeReadOrder.AUTO);
+  expect(devices[2].options.tape.readParameters[0].positioning.baseSeconds).toBe(5.2);
+});
+
+it("reads the settings again when it opens, for read parameters a Calibration stored since", async () => {
+  const store = createAppStore();
+  await openParameters([], undefined, store);
+  cleanup();
+  storeParameters([calibratedLTO5]);
+  renderPage(<DeviceSettingsBrowser />, { store });
+  await userEvent.click(screen.getByRole("button", { name: /^Read parameters/ }));
+  await waitFor(() => expect(rows()).toEqual([lto4Row, calibratedRow]));
+});
+
+it("shows no report of the first drive under a linked device that the settings name later", async () => {
+  let load!: (value: unknown) => void;
+  get.mockReturnValue({ response: new Promise((resolve) => (load = resolve)) });
+  inspectDevice.mockReturnValue({ response: Promise.resolve(InspectDeviceResponse.create({ device: { device: "drive" }, serialNumber: "SN1" })) });
+  render(
+    <RouterProvider
+      router={createMemoryRouter([{ path: "*", element: <DeviceSettingsBrowser /> }], { initialEntries: ["/settings/devices?device=removed"] })}
+    />,
+  );
+  await waitFor(() => expect(inspectDevice).toHaveBeenCalledExactlyOnceWith({ device: "drive" }));
+  await act(async () => load({ value: value() }));
+  expect(await screen.findByText(/This saved entry is inactive/)).toBeVisible();
+  expect(screen.queryByText(/SN1/)).not.toBeInTheDocument();
 });
 
 it("discards late Device details after changing the selected drive", async () => {
@@ -507,57 +501,24 @@ it("discards late Device details after changing the selected drive", async () =>
   renderPage(<DeviceSettingsBrowser />);
   await screen.findByText(/Tar settings are inactive for LTFS/);
   await userEvent.click(screen.getByRole("button", { name: /Device details/ }));
-  await userEvent.click(screen.getByRole("button", { name: "Refresh device details" }));
   await userEvent.click(screen.getByRole("combobox", { name: "Device" }));
   await userEvent.click(screen.getByRole("option", { name: "removed (Inactive)" }));
-  await act(async () => finish(InspectDeviceResponse.create({ serialNumber: "late-report" })));
+  await act(async () => finish(InspectDeviceResponse.create({ device: { device: "drive" }, serialNumber: "late-report" })));
   expect(screen.queryByText("Serial number: late-report")).not.toBeInTheDocument();
-  const set = await addParameters("0x58 LTO-5");
-  expect(set.getByRole("button", { name: "From device details" })).toBeDisabled();
+  // An entry that is not in service has no drive to ask.
+  expect(inspectDevice).toHaveBeenCalledOnce();
 });
 
-it("opens Device details for an inspection error even when collapsed while the read was pending", async () => {
-  let reject!: (error: Error) => void;
-  inspectDevice.mockReturnValue({ response: new Promise((_, fail) => (reject = fail)) });
+it("opens Device details when the drive could not be asked, and asks it again on request", async () => {
+  inspectDevice.mockReturnValue({ response: Promise.reject(new Error("Device details unavailable")) });
   renderPage(<DeviceSettingsBrowser />);
-  await screen.findByText(/Tar settings are inactive for LTFS/);
-  const details = screen.getByRole("button", { name: /Device details/ });
-  await userEvent.click(details);
+  expect(await screen.findByText("Device details unavailable")).toBeVisible();
+  expect(screen.getByRole("button", { name: /Device details/ })).toHaveAttribute("aria-expanded", "true");
+  inspectDevice.mockReturnValue({ response: Promise.resolve(InspectDeviceResponse.create({ device: { device: "drive" }, firmware: "FW1" })) });
   await userEvent.click(screen.getByRole("button", { name: "Refresh device details" }));
-  await userEvent.click(details);
-  expect(details).toHaveAttribute("aria-expanded", "false");
-  await act(async () => reject(new Error("Device details unavailable")));
-  expect(details).toHaveAttribute("aria-expanded", "true");
-  expect(screen.getByText("Device details unavailable")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Refresh device details" })).toBeEnabled();
+  expect(await screen.findByText(/FW1/)).toBeInTheDocument();
+  expect(screen.queryByText("Device details unavailable")).not.toBeInTheDocument();
   expect(update).not.toHaveBeenCalled();
-});
-
-it("protects inline read parameter edits on browser back and unload until they are saved or cancelled", async () => {
-  const router = createMemoryRouter([{ path: "*", element: <DeviceSettingsBrowser /> }], {
-    initialEntries: ["/settings/devices?previous=1", "/settings/devices"],
-  });
-  render(<RouterProvider router={router} />);
-  await screen.findByText(/Tar settings are inactive for LTFS/);
-  const set = await addParameters("0x58 LTO-5");
-  const field = set.getByRole("textbox", { name: "Read rate (MB/s)" });
-  fireEvent.change(field, { target: { value: "93" } });
-  const unload = new Event("beforeunload", { cancelable: true });
-  window.dispatchEvent(unload);
-  expect(unload.defaultPrevented).toBe(true);
-  await act(async () => {
-    await router.navigate(-1);
-  });
-  const leave = within(screen.getByRole("dialog", { name: "Discard unsaved changes?" }));
-  await userEvent.click(leave.getByRole("button", { name: "Keep editing" }));
-  expect(field).toHaveValue("93");
-  expect(router.state.location.search).toBe("");
-  expect(update).not.toHaveBeenCalled();
-  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-  const cleanUnload = new Event("beforeunload", { cancelable: true });
-  window.dispatchEvent(cleanUnload);
-  expect(cleanUnload.defaultPrevented).toBe(false);
 });
 
 it("offers Calibration beside the read parameters of an active device and shows a linked device", async () => {
@@ -572,7 +533,6 @@ it("offers Calibration beside the read parameters of an active device and shows 
   await userEvent.click(screen.getByRole("combobox", { name: "Device" }));
   await userEvent.click(screen.getByRole("option", { name: "drive" }));
   expect(screen.getByRole("button", { name: "Calibrate…" })).toBeEnabled();
-  expect(inspectDevice).not.toHaveBeenCalled();
 });
 
 it("offers exactly LTFS and Tar, shows an unset format as Tar and stores the chosen format explicitly", async () => {
@@ -595,7 +555,7 @@ it("offers exactly LTFS and Tar, shows an unset format as Tar and stores the cho
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   await screen.findByText("Settings saved.");
   expect(update.mock.calls[1][0].value.value.device.devices[0].options.tape.defaultFormat).toBe("tar_pax_v1");
-  expect(inspectDevice).not.toHaveBeenCalled();
+  expect(inspectDevice).toHaveBeenCalledOnce();
 });
 
 it.each([
@@ -605,12 +565,14 @@ it.each([
 ])("offers LTFS as the default only on a drive that can write it: $name", async ({ codes, options, unsupported }) => {
   // The saved LTFS default stays visible; a drive known to lack LTO-5 or later marks it unsupported.
   inspectDevice.mockReturnValue({
-    response: Promise.resolve(InspectDeviceResponse.create({ report: { oneofKind: "tape", tape: TapeDeviceReport.create({ supportedDensityCodes: codes }) } })),
+    response: Promise.resolve(
+      InspectDeviceResponse.create({
+        device: { device: "drive" },
+        report: { oneofKind: "tape", tape: TapeDeviceReport.create({ supportedDensityCodes: codes }) },
+      }),
+    ),
   });
   renderPage(<DeviceSettingsBrowser />);
-  await screen.findByText(/Tar settings are inactive for LTFS/);
-  await userEvent.click(screen.getByRole("button", { name: /Device details/ }));
-  await userEvent.click(screen.getByRole("button", { name: "Refresh device details" }));
   await screen.findByText(/^Supported densities:/);
   const reason = "This drive does not support LTFS (needs LTO-5 or later).";
   if (unsupported) {
@@ -656,120 +618,6 @@ it("offers exactly Fixed and Variable record modes, shows unset as Variable and 
   });
 });
 
-const builtinLTO5 = TapeReadParameters.create({
-  appliesTo: { densityCode: 0x58 },
-  geometry: { nominalWraps: 80 },
-  positioning: { baseSeconds: 6.15, approachReversalSeconds: 4.78, seekSecondsPerWrap: 93.3, streamingBytes: 888800000n },
-  reading: { bytesPerSecond: 140e6 },
-  completion: { fullSpanSeconds: 96, fixedSeconds: 19, ltfsUnmountSeconds: 12.61 },
-  sourceReference: "built-in (HP LTO-5 calibration sequence)",
-});
-const builtinLTO6 = TapeReadParameters.create({
-  ...TapeReadParameters.clone(builtinLTO5),
-  appliesTo: { densityCode: 0x5a },
-  geometry: { nominalWraps: 136 },
-  reading: { bytesPerSecond: 160e6 },
-});
-
-// withBuiltin returns Device settings carrying the server's built-in sets, and reports the given tape facts on inspection.
-const withBuiltin = (tape: Partial<TapeDeviceReport>) => {
-  const saved = value();
-  if (saved.value.oneofKind !== "device") throw new Error("Device settings required");
-  saved.value.device.builtinReadParameters = [builtinLTO5, builtinLTO6];
-  get.mockReturnValue({ response: Promise.resolve({ value: saved }) });
-  inspectDevice.mockReturnValue({
-    response: Promise.resolve(InspectDeviceResponse.create({ report: { oneofKind: "tape", tape: TapeDeviceReport.create(tape) } })),
-  });
-};
-
-const refreshDetails = async () => {
-  await userEvent.click(screen.getByRole("button", { name: /Device details/ }));
-  await userEvent.click(screen.getByRole("button", { name: "Refresh device details" }));
-  expect(await screen.findByText(/Observed:/)).toBeVisible();
-  expect(inspectDevice).toHaveBeenCalled();
-};
-
-// valuesInUse reads the rows of the table, each as the text of its cells.
-const valuesInUse = () =>
-  within(screen.getByRole("table", { name: "Values in use" }))
-    .getAllByRole("row")
-    .slice(1)
-    .map((row) =>
-      within(row)
-        .getAllByRole("cell")
-        .map((cell) => cell.textContent)
-        .join(" | "),
-    );
-const lto5InUse = "0x58 LTO-5 | Built-in | 6.15 s | 93.30 s | 4.78 s | 888.8 MB | 140.0 MB/s | Edit";
-const lto6InUse = "0x5A LTO-6 | Built-in | 6.15 s | 93.30 s | 4.78 s | 888.8 MB | 160.0 MB/s | Edit";
-
-it("shows the values in use without a device query, and narrows them to the reported densities", async () => {
-  withBuiltin({ supportedDensityCodes: [0x5a, 0x46], encryptionEnabled: false });
-  renderPage(<DeviceSettingsBrowser />);
-  await screen.findByText(/Tar settings are inactive for LTFS/);
-  await userEvent.click(screen.getByRole("button", { name: /^Read parameters.*With Logical read order, only reads of tar Tapes use them\.$/ }));
-  expect(valuesInUse()).toEqual([lto5InUse, lto6InUse]);
-  expect(inspectDevice).not.toHaveBeenCalled();
-
-  // A supported density without built-in values adds no row.
-  await refreshDetails();
-  expect(valuesInUse()).toEqual([lto6InUse]);
-
-  // The loaded cartridge's density narrows the listing to that density and is the add row's default.
-  withBuiltin({ densityCode: 0x58, supportedDensityCodes: [0x58, 0x5a], encryptionEnabled: false });
-  await userEvent.click(screen.getByRole("button", { name: "Refresh device details" }));
-  await vi.waitFor(() => expect(valuesInUse()).toEqual([lto5InUse]));
-  expect(screen.getByRole("combobox", { name: /Density code/ })).toHaveTextContent("0x58 LTO-5");
-  expect(update).not.toHaveBeenCalled();
-});
-
-it("starts a new set from the built-in values of the chosen density without claiming their source", async () => {
-  withBuiltin({});
-  renderPage(<DeviceSettingsBrowser />);
-  await screen.findByText(/Tar settings are inactive for LTFS/);
-  let set = await addParameters("0x58 LTO-5");
-  expect(set.getByRole("textbox", { name: "Nominal wraps" })).toHaveValue("80");
-  expect(set.getByRole("textbox", { name: "Read rate (MB/s)" })).toHaveValue("140");
-  expect(set.getByRole("textbox", { name: "Streaming distance (MB)" })).toHaveValue("888.8");
-  expect(set.getByRole("textbox", { name: "Source reference" })).toHaveValue("");
-
-  // A density without built-in values starts empty.
-  set = await addParameters("0x46 LTO-4");
-  expect(set.getByRole("textbox", { name: "Read rate (MB/s)" })).toHaveValue("");
-  expect(set.getByRole("textbox", { name: "Nominal wraps" })).toHaveValue("");
-
-  fireEvent.change(parameterSet("0x58 LTO-5").getByRole("textbox", { name: "Read rate (MB/s)" }), { target: { value: "93" } });
-  await userEvent.click(screen.getByRole("button", { name: "Save" }));
-  await screen.findByText("Settings saved.");
-  const [parameters, empty] = savedParameters();
-  expect(parameters).toEqual({ ...builtinLTO5, reading: { bytesPerSecond: 93e6 }, sourceReference: "" });
-  expect(empty.appliesTo).toEqual({ densityCode: 0x46 });
-});
-
-it("edits a built-in row into a configured set and Reset returns the built-in row", async () => {
-  withBuiltin({ densityCode: 0x58, encryptionEnabled: false });
-  renderPage(<DeviceSettingsBrowser />);
-  await screen.findByText(/Tar settings are inactive for LTFS/);
-  await userEvent.click(screen.getByRole("button", { name: /^Read parameters/ }));
-  await refreshDetails();
-  await userEvent.click(screen.getByRole("button", { name: "Edit read parameters for 0x58 LTO-5" }));
-  expect(valuesInUse()).toEqual(["0x58 LTO-5 | Edited | 6.15 s | 93.30 s | 4.78 s | 888.8 MB | 140.0 MB/s | "]);
-  const set = parameterSet("0x58 LTO-5");
-  expect(set.getByRole("textbox", { name: "Fixed positioning time (s)" })).toHaveValue("6.15");
-  expect(set.getByRole("textbox", { name: "Source reference" })).toHaveValue("");
-  fireEvent.change(set.getByRole("textbox", { name: "Fixed positioning time (s)" }), { target: { value: "5.2" } });
-  await userEvent.click(screen.getByRole("button", { name: "Save" }));
-  await screen.findByText("Settings saved.");
-  const [parameters] = savedParameters();
-  expect(parameters).toEqual({ ...builtinLTO5, positioning: { ...builtinLTO5.positioning, baseSeconds: 5.2 }, sourceReference: "" });
-
-  // Reset to built-in removes the configured set, and the row shows the built-in values again.
-  await userEvent.click(screen.getByRole("button", { name: "Reset 0x58 LTO-5 to built-in" }));
-  expect(valuesInUse()).toEqual([lto5InUse]);
-  await userEvent.click(screen.getByRole("button", { name: "Save" }));
-  await screen.findByText("Settings saved.");
-  expect(savedParameters(1)).toEqual([]);
-});
 it("offers the device list refresh when Device settings fail to load", async () => {
   get.mockReturnValue({ response: Promise.reject(new Error("settings offline")) });
   listDevices.mockReturnValueOnce({ response: Promise.reject(new Error("list offline")) });
@@ -816,7 +664,7 @@ it("saves a Disc device's read-back setting, which starts on", async () => {
   await screen.findByText("Settings saved.");
   const devices = update.mock.calls[0][0].value.value.device.devices;
   expect(devices.find((entry: { device: string }) => entry.device === "/dev/sr0").options).toEqual({ oneofKind: "disc", disc: { readBack: false } });
-  expect(inspectDevice).not.toHaveBeenCalled();
+  expect(inspectDevice).toHaveBeenCalledOnce();
 });
 
 it("refuses a tar record size above 4 MiB", async () => {

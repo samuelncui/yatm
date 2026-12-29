@@ -1,5 +1,5 @@
 import { t } from "@lingui/core/macro";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { Link } from "react-router";
 import MuiLink from "@mui/material/Link";
 import Stack from "@mui/material/Stack";
@@ -11,12 +11,11 @@ import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 
 import { calibrationJobCli } from "@/api";
-import { GetCalibrationJobProgressResponse, JobPhase, JobStatus, Progress, ProgressUnit, SettingsGroup, type Job, type TapeReadParameters } from "@/entity";
+import { GetCalibrationJobProgressResponse, JobPhase, Progress, ProgressUnit, type Job, type TapeReadParameters } from "@/entity";
 import { Feedback } from "@/components/feedback";
 import { CancelJobButton, JobCard, JobProgressFrame, counterRows, isJobRunning, stageView } from "@/components/job-progress";
-import { loadCommittedSettings } from "@/components/settings-editor";
+import { generationLabel } from "@/components/tape-density";
 import { useJobProgress } from "@/components/use-job-progress";
-import { useAppStore } from "@/state/react";
 
 /** The shared frame's view of a Calibration: measured moves out of the sequence while calibrating. */
 export const calibrationProgress = (job: Job, reply: GetCalibrationJobProgressResponse): Progress =>
@@ -37,17 +36,6 @@ export const CalibrationCard = ({ job }: { job: Job }) => {
     [job.id],
   );
   const { data, error } = useJobProgress(job.id, visible, running, loadProgress, t`Could not load calibration progress`);
-
-  // A Calibration observed completing stored a read parameter set; Device settings read it again.
-  const store = useAppStore();
-  const observedRunning = useRef(running);
-  useEffect(() => {
-    if (running) observedRunning.current = true;
-    else if (observedRunning.current && job.status === JobStatus.COMPLETED) {
-      observedRunning.current = false;
-      void loadCommittedSettings(store, SettingsGroup.DEVICE, true).catch(() => {});
-    }
-  }, [running, job.status, store]);
 
   const sharedRows = new Set([t`Elapsed Time`]);
   const progress = data ? calibrationProgress(job, data) : null;
@@ -102,12 +90,12 @@ const CalibrationMoves = ({ reply }: { reply: GetCalibrationJobProgressResponse 
   </TableContainer>
 );
 
-const seconds = (value?: number) => {
+export const seconds = (value?: number) => {
   if (value === undefined) return t`Unknown`;
   const amount = value.toFixed(2);
   return t`${amount} s`;
 };
-const megabytesPerSecond = (value?: number) => {
+export const megabytesPerSecond = (value?: number) => {
   if (value === undefined) return t`Unknown`;
   const amount = (value / 1e6).toFixed(1);
   return t`${amount} MB/s`;
@@ -123,7 +111,7 @@ export const decimalBytes = (value?: bigint) => {
 /** The fitted terms, labelled as the Read parameters form labels them. */
 const FittedParameters = ({ parameters, device }: { parameters: TapeReadParameters; device: string }) => {
   const { positioning, reading, appliesTo } = parameters;
-  const densityCode = String(appliesTo?.densityCode ?? t`unknown`);
+  const label = generationLabel(appliesTo?.densityCode);
   const driveSerial = appliesTo?.driveSerial;
   const terms = [
     [t`Fixed positioning time`, seconds(positioning?.baseSeconds)],
@@ -135,9 +123,7 @@ const FittedParameters = ({ parameters, device }: { parameters: TapeReadParamete
   return (
     <Stack spacing={0.5} sx={{ borderTop: 1, borderColor: "divider", pt: 1 }}>
       <strong>
-        {driveSerial === undefined
-          ? t`Fitted read parameters for density code ${densityCode}`
-          : t`Fitted read parameters for density code ${densityCode}, serial number ${driveSerial}`}
+        {driveSerial === undefined ? t`Fitted read parameters for ${label}` : t`Fitted read parameters for ${label}, serial number ${driveSerial}`}
       </strong>
       {terms.map(([label, value]) => (
         <span key={label}>{t`${label}: ${value}`}</span>

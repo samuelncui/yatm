@@ -185,9 +185,6 @@ msgstr "{pollSeconds} 秒"
 msgid "{previous}. Refresh failed: {message}"
 msgstr "{previous}。刷新失败：{message}"
 
-msgid "{rate} MB/s"
-msgstr "{rate} MB/s"
-
 msgid "{readAccess} read, {writeAccess} write"
 msgstr "读取：{readAccess}，写入：{writeAccess}"
 
@@ -202,9 +199,6 @@ msgstr "{remainingBytes} 字节"
 
 msgid "{replacedCount, plural, one {# automatic selection was replaced by the explicit version.} other {# automatic selections were replaced by the explicit version.}}"
 msgstr "{replacedCount, plural, other {# 个自动选择已被明确版本替换。}}"
-
-msgid "{seconds} s"
-msgstr "{seconds} 秒"
 
 msgid "{selectedCount, plural, one {# item will move to Library Trash.} other {# items will move to Library Trash.}}"
 msgstr "{selectedCount, plural, other {# 个项目将移入资料库回收站。}}"
@@ -290,8 +284,11 @@ msgstr "标称 1 TB 的介质约为 931 GiB。由此得出的分片大小在序�
 msgid "A new key is generated for FORMAT."
 msgstr "FORMAT 会生成新的密钥。"
 
-msgid "A read uses the set for the loaded cartridge's density code, otherwise built-in values. Missing values stay unknown."
-msgstr "读取时使用与已加载磁带密度代码对应的参数集，否则使用内置值。缺失的值保持未知。"
+msgid "A read uses the values for the generation of the loaded cartridge."
+msgstr "读取时使用已加载磁带所属代数的参数。"
+
+msgid "A read uses the values for the generation of the loaded cartridge. The drive has not reported which generations it reads, so all of them are listed."
+msgstr "读取时使用已加载磁带所属代数的参数。驱动器尚未报告它能读取哪些代数，因此这里列出全部代数。"
 
 msgid "A Tape cannot generate Previews. Choose another device or turn Previews off."
 msgstr "磁带无法生成预览。请选择其他设备，或关闭预览。"
@@ -330,9 +327,6 @@ msgstr "将现有清单添加到资料库"
 
 msgid "Add location"
 msgstr "添加存储位置"
-
-msgid "Add read parameters"
-msgstr "添加读取参数"
 
 msgctxt "file action"
 msgid "Add selected"
@@ -445,11 +439,11 @@ msgstr "允许的目录"
 msgid "Already adding to Library…"
 msgstr "已有一项添加到资料库的操作正在进行…"
 
-msgid "already set"
-msgstr "已设置"
-
 msgid "Also added once for each wrap turn crossed while reading."
 msgstr "读取时每越过一次 wrap 转向也会附加一次。"
+
+msgid "An empty value is unknown, and a read that needs it keeps logical order. Do not enter 0 for a value that you have not measured."
+msgstr "留空表示未知，需要该值的读取会保持逻辑顺序。没有测量过的值请不要填 0。"
 
 msgid "An extension appears twice in this list."
 msgstr "扩展名在此列表中重复出现。"
@@ -586,9 +580,6 @@ msgctxt "Device field"
 msgid "Buffered writes"
 msgstr "缓冲写入"
 
-msgid "Built-in"
-msgstr "内置"
-
 msgid "Built-in list."
 msgstr "当前使用内置列表。"
 
@@ -666,9 +657,6 @@ msgctxt "Device report"
 msgid "capacity to warning"
 msgstr "距预警的容量"
 
-msgid "Cartridge"
-msgstr "磁带"
-
 msgctxt "file action"
 msgid "Change version"
 msgstr "更改版本"
@@ -718,12 +706,6 @@ msgstr "校验通过"
 
 msgid "Choose"
 msgstr "选择"
-
-msgid "Choose a density code"
-msgstr "选择密度代码"
-
-msgid "Choose a density code."
-msgstr "请选择密度代码。"
 
 msgid "Choose a Preview option before preparing."
 msgstr "准备前请先选择预览选项。"
@@ -873,9 +855,6 @@ msgstr "已完成"
 
 msgid "Completed"
 msgstr "已完成"
-
-msgid "Completion"
-msgstr "完成"
 
 msgid "Compress files"
 msgstr "压缩文件"
@@ -1205,6 +1184,9 @@ msgstr "无法保存元数据"
 msgid "Could not save settings"
 msgstr "无法保存设置"
 
+msgid "Could not save the read parameters"
+msgstr "无法保存读取参数"
+
 msgid "Could not search Media"
 msgstr "无法搜索介质"
 
@@ -1324,9 +1306,6 @@ msgstr "日期未记录"
 msgid "Date unknown"
 msgstr "日期未知"
 
-msgid "Decimal, or hexadecimal with 0x, from 0 to 255."
-msgstr "十进制，或带 0x 的十六进制，范围 0 到 255。"
-
 msgctxt "Device field"
 msgid "Decryption mode"
 msgstr "解密模式"
@@ -1374,15 +1353,9 @@ msgstr "永久删除？"
 msgid "Deleting…"
 msgstr "正在删除…"
 
-msgid "Density code"
-msgstr "密度代码"
-
 msgctxt "Device field"
 msgid "Density code"
 msgstr "密度代码"
-
-msgid "Describes where the values come from and the measurement conditions. A Calibration writes Calibration Job and its ID."
-msgstr "说明数值的来源和测量条件。校准会写入校准任务及其 ID。"
 
 msgid "Destination observation is missing. Refresh this folder."
 msgstr "缺少目标的观测结果。请刷新此文件夹。"
@@ -1475,9 +1448,6 @@ msgstr "驱动器"
 msgid "Drive alerts"
 msgstr "驱动器提示"
 
-msgid "Drive serial number"
-msgstr "驱动器序列号"
-
 msgid "Dual pane"
 msgstr "双栏"
 
@@ -1503,9 +1473,6 @@ msgstr "编辑标签和备注"
 msgctxt "file action"
 msgid "Edit tags & note"
 msgstr "编辑标签和备注"
-
-msgid "Edited"
-msgstr "手动填写"
 
 msgid "Elapsed Time"
 msgstr "已用时间"
@@ -1545,9 +1512,6 @@ msgstr "加密：{matchedEncryption}。"
 msgctxt "Device report"
 msgid "end of wrap position"
 msgstr "磁带道末端位置"
-
-msgid "Enter a code from 0 to 255, in decimal or as 0x hexadecimal."
-msgstr "请输入 0 到 255 的代码，十进制或 0x 十六进制均可。"
 
 msgid "Enter a nonnegative decimal number."
 msgstr "请输入非负的十进制数。"
@@ -1602,9 +1566,6 @@ msgstr "执行历史和任务附件将被移除，包括旧版本遗留的恢复
 
 msgid "Existing data on this disk"
 msgstr "此硬盘上已有的数据"
-
-msgid "Explicit device details and the last prepared read, when available. These do not establish the current Tape's effective model."
-msgstr "如有，则显示明确的设备详情和最近的预备读取。这些信息不能确定当前磁带的有效模型。"
 
 msgid "Export"
 msgstr "导出"
@@ -1702,9 +1663,6 @@ msgstr "文件系统卷标"
 msgid "Filesystem label: {filesystemLabel}"
 msgstr "文件系统卷标：{filesystemLabel}"
 
-msgid "Fills the drive serial from the device details shown on this page and clears the other values. It does not query the device."
-msgstr "用本页显示的设备详情填入驱动器序列号，并清除其他值。此操作不会查询设备。"
-
 msgctxt "file browser"
 msgid "Filter"
 msgstr "筛选"
@@ -1747,11 +1705,11 @@ msgctxt "Device field"
 msgid "Firmware"
 msgstr "固件"
 
-msgid "Fitted read parameters for density code {densityCode}"
-msgstr "拟合的读取参数，密度代码 {densityCode}"
+msgid "Fitted read parameters for {label}"
+msgstr "拟合的 {label} 读取参数"
 
-msgid "Fitted read parameters for density code {densityCode}, serial number {driveSerial}"
-msgstr "拟合的读取参数，密度代码 {densityCode}，序列号 {driveSerial}"
+msgid "Fitted read parameters for {label}, serial number {driveSerial}"
+msgstr "拟合的 {label} 读取参数，序列号 {driveSerial}"
 
 msgctxt "Tar record mode"
 msgid "fixed"
@@ -1782,7 +1740,7 @@ msgid "Fixed time (s)"
 msgstr "固定时间（秒）"
 
 msgid "Fixed time of every LOCATE the drive does not stream through."
-msgstr "驱动器每次未通过连续读取越过的 LOCATE 的固定耗时。"
+msgstr "驱动器每次定位（LOCATE）的固定耗时，直接读过去的除外。"
 
 msgid "Folder"
 msgstr "文件夹"
@@ -1818,12 +1776,6 @@ msgstr "帧大小（MiB）"
 
 msgid "Frame size must be a whole number of MiB between 1 and {max}."
 msgstr "帧大小必须是 1 到 {max} 之间的整数 MiB。"
-
-msgid "From device details"
-msgstr "从设备详情填入"
-
-msgid "From device details needs a report: use Refresh device details on this page first."
-msgstr "“从设备详情填入”需要报告：请先使用本页的“刷新设备详情”。"
 
 msgid "From span"
 msgstr "起始跨度"
@@ -1911,7 +1863,7 @@ msgid "Hide matching files"
 msgstr "隐藏匹配的文件"
 
 msgid "How far ahead the drive reaches by continuing to read instead of positioning. Empty or 0 never applies."
-msgstr "驱动器通过继续读取而非定位可向前到达的距离。留空或为 0 时不适用。"
+msgstr "目标在前方这个距离以内时，驱动器直接读过去，不做定位。留空或为 0 时不适用。"
 
 msgctxt "Device field"
 msgid "I_T nexus scope"
@@ -2324,6 +2276,9 @@ msgstr "LTFS（不支持）"
 msgid "LTFS unmount time (s)"
 msgstr "LTFS 卸载时间（秒）"
 
+msgid "LTO generation"
+msgstr "LTO 代数"
+
 msgid "LZ4"
 msgstr "LZ4"
 
@@ -2386,8 +2341,8 @@ msgstr "已测量的移动"
 msgid "Measured Moves"
 msgstr "已测量的移动"
 
-msgid "Measures this drive's positioning times on the loaded cartridge and stores them as its read parameters for that density code. It takes about nine minutes on LTO-5, plus the time to write test data when requested."
-msgstr "在已加载的磁带上测量此驱动器的定位时间，并将其保存为该密度代码的读取参数。LTO-5 上约需九分钟，如需写入测试数据则另加写入时间。"
+msgid "Measures this drive's positioning times on the loaded cartridge and stores them as its read parameters for that LTO generation. It takes about nine minutes on LTO-5, plus the time to write test data when requested."
+msgstr "在已加载的磁带上测量此驱动器的定位时间，并将其保存为该 LTO 代数的读取参数。LTO-5 上约需九分钟，如需写入测试数据则另加写入时间。"
 
 msgid "Media"
 msgstr "介质"
@@ -2846,9 +2801,6 @@ msgstr "原始文件和归档副本会保留。"
 msgid "Original linked, but its details could not be refreshed"
 msgstr "原件已关联，但无法刷新其详情"
 
-msgid "Other density code"
-msgstr "其他密度代码"
-
 msgid "Output"
 msgstr "输出"
 
@@ -3081,77 +3033,11 @@ msgstr "读取顺序"
 msgid "Read parameters"
 msgstr "读取参数"
 
-msgid "Read parameters approach reversal must be finite and representable as a duration."
-msgstr "读取参数的逆向到达时间必须是有限数，且可表示为时长。"
-
-msgid "Read parameters approach reversal must be nonnegative."
-msgstr "读取参数的逆向到达时间不能为负。"
-
-msgid "Read parameters base must be finite and representable as a duration."
-msgstr "读取参数的基础时间必须是有限数，且可表示为时长。"
-
-msgid "Read parameters base must be nonnegative."
-msgstr "读取参数的基础时间不能为负。"
-
-msgid "Read parameters bytes per second must be finite and positive."
-msgstr "读取参数的每秒字节数必须是有限的正数。"
-
-msgid "Read parameters density code is required."
-msgstr "读取参数需要密度代码。"
-
-msgid "Read parameters density code must be between 0 and 255."
-msgstr "读取参数的密度代码必须介于 0 和 255 之间。"
-
-msgid "Read parameters drive serial must be nonempty when supplied."
-msgstr "读取参数的驱动器序列号一旦提供就不能为空。"
-
-msgid "Read parameters filemark overhead must be finite and representable as a duration."
-msgstr "读取参数的文件标记开销必须是有限数，且可表示为时长。"
-
-msgid "Read parameters filemark overhead must be nonnegative."
-msgstr "读取参数的文件标记开销不能为负。"
-
-msgid "Read parameters fixed unload must be finite and representable as a duration."
-msgstr "读取参数的固定卸载时间必须是有限数，且可表示为时长。"
-
-msgid "Read parameters fixed unload must be nonnegative."
-msgstr "读取参数的固定卸载时间不能为负。"
-
 msgid "Read parameters for {label}"
 msgstr "{label} 的读取参数"
 
-msgid "Read parameters for density code {density} are repeated."
-msgstr "密度代码 {density} 的读取参数重复。"
-
-msgid "Read parameters full-span unload must be finite and representable as a duration."
-msgstr "读取参数的全长卸载时间必须是有限数，且可表示为时长。"
-
-msgid "Read parameters full-span unload must be nonnegative."
-msgstr "读取参数的全长卸载时间不能为负。"
-
-msgid "Read parameters full-span unload seconds must be positive."
-msgstr "读取参数的全长卸载秒数必须为正。"
-
 msgid "Read parameters in Device settings"
 msgstr "设备设置中的读取参数"
-
-msgid "Read parameters LTFS unmount must be finite and representable as a duration."
-msgstr "读取参数的 LTFS 卸载时间必须是有限数，且可表示为时长。"
-
-msgid "Read parameters LTFS unmount must be nonnegative."
-msgstr "读取参数的 LTFS 卸载时间不能为负。"
-
-msgid "Read parameters nominal wraps must be a positive uint32."
-msgstr "读取参数的标称 wrap 数必须是正的 uint32。"
-
-msgid "Read parameters seek seconds per wrap must be finite and representable as a duration."
-msgstr "读取参数的每 wrap 寻址秒数必须是有限数，且可表示为时长。"
-
-msgid "Read parameters seek seconds per wrap must be nonnegative."
-msgstr "读取参数的每 wrap 寻址秒数不能为负。"
-
-msgid "Read parameters streaming bytes must be a uint64 value."
-msgstr "读取参数的流式字节数必须是 uint64 值。"
 
 msgid "Read planning budget (seconds)"
 msgstr "读取规划预算（秒）"
@@ -3474,6 +3360,9 @@ msgstr "提交前请检查创建表单。"
 msgid "Review the original selections and options, then submit to create a new Job. Priority: {priorityLabel}."
 msgstr "请检查原有的选择与选项，然后提交以创建新任务。优先级：{priorityLabel}。"
 
+msgid "Rewind and unload"
+msgstr "倒带和卸载"
+
 msgid "Rewind and unload time across one physical tape length; must be above 0."
 msgstr "跨越整条磁带物理长度的倒带和卸载时间；必须大于 0。"
 
@@ -3603,10 +3492,10 @@ msgid "Seconds"
 msgstr "秒数"
 
 msgid "Seek time for one complete span (s)"
-msgstr "完整区段寻址时间（秒）"
+msgstr "全长寻址时间（秒）"
 
 msgid "Seek time for one span"
-msgstr "完整区段寻址时间"
+msgstr "全长寻址时间"
 
 msgid "Select a file"
 msgstr "选择文件"
@@ -3794,9 +3683,6 @@ msgstr "来源"
 msgid "Source hashes will be rechecked"
 msgstr "将重新核对源文件哈希"
 
-msgid "Source reference"
-msgstr "来源说明"
-
 msgid "Special file"
 msgstr "特殊文件"
 
@@ -3952,9 +3838,6 @@ msgstr "目标已变更。请重新选择。"
 msgid "The Disc's filesystem UUID"
 msgstr "光盘的文件系统 UUID"
 
-msgid "The displayed device details report {reportLabel}, not this set's density code."
-msgstr "当前显示的设备详情报告的是 {reportLabel}，而非此参数集的密度代码。"
-
 msgid "The existing data on this disk will be erased:"
 msgstr "此硬盘上已有的数据将被擦除："
 
@@ -4002,9 +3885,6 @@ msgstr "读取没有到达所有文件。"
 
 msgid "The read stopped before reaching every file. What it read was recorded to the Media {mediaName}."
 msgstr "读取在到达所有文件之前停止了。已读到的内容已记录到介质 {mediaName}。"
-
-msgid "The recorded density of the cartridges a new set applies to."
-msgstr "新参数集所适用磁带的记录密度。"
 
 msgid "The result changed. Find again."
 msgstr "结果已变化。请重新查找。"
@@ -4080,9 +3960,6 @@ msgstr "此自定义版本保存于所选时间之后。"
 
 msgid "This destination is unavailable."
 msgstr "此目标不可用。"
-
-msgid "This device already has read parameters for {label}; edit that set instead."
-msgstr "此设备已有 {label} 的读取参数；请改为编辑该参数集。"
 
 msgid "This directory cannot be used as a restore destination."
 msgstr "此目录不能用作恢复目标。"
@@ -4229,7 +4106,7 @@ msgid "Time spent in the latest execution attempt; waiting between attempts is e
 msgstr "最近一次执行尝试所用的时间，不含尝试之间的等待。"
 
 msgid "Time to move one complete longitudinal tape span at seek speed, not the time to read a wrap."
-msgstr "以寻址速度移动一个完整纵向磁带区段的时间，而非读取一个 wrap 的时间。"
+msgstr "以寻址速度走完整条磁带长度的时间，不是读完一个 wrap 的时间。"
 
 msgid "Timeline tile height (px)"
 msgstr "时间轴缩略图高度（px）"
@@ -4387,12 +4264,6 @@ msgstr "仅在读取顺序为「自动」时使用。"
 msgid "UUID"
 msgstr "UUID"
 
-msgid "Values in use"
-msgstr "当前使用的值"
-
-msgid "Values override the built-in ones for their density code. Empty fields stay unknown; do not enter 0 for a value you have not measured. Changes take effect after Save."
-msgstr "所填值会覆盖对应密度代码的内置值。留空的字段保持未知；未测量的值请勿填 0。更改在保存后生效。"
-
 msgctxt "Tar record mode"
 msgid "variable"
 msgstr "变长"
@@ -4474,6 +4345,9 @@ msgstr "等待冗余计算"
 msgid "What one file reads or writes on a disk before another file's turn."
 msgstr "一个文件在一块磁盘上连续读写多少后，轮到下一个文件。"
 
+msgid "What the device reports, and the last prepared read when there is one. These do not establish the current Tape's effective model."
+msgstr "设备报告的信息，以及最近一次预备读取（如有）。这些信息不能确定当前磁带的有效模型。"
+
 msgid "When both files have an original, both are kept and the moved file takes a numbered name."
 msgstr "若两个文件都有原件，则两者都会保留，被移动的文件将使用带编号的名称。"
 
@@ -4482,9 +4356,6 @@ msgstr "列表不为空时，只压缩具有这些扩展名的文件；列表为
 
 msgid "When off, Library shows files with saved versions. Locations are unaffected."
 msgstr "关闭时，资料库只显示有已保存版本的文件，存储位置不受影响。"
-
-msgid "When set, the set does not apply to a drive reporting another serial number. Empty applies to any drive."
-msgstr "设置后，此参数集不适用于报告其他序列号的驱动器。留空则适用于任何驱动器。"
 
 msgid "Whole number of wraps on the cartridge; required to derive geometry from a live wrap report."
 msgstr "磁带上的 wrap 总数（整数）；根据实时 wrap 报告推导几何信息时必需。"

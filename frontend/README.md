@@ -218,7 +218,7 @@ HTML; it does not reskin framework components. A shared component's native marku
 co-located Less, while MUI controls use the theme and component APIs above.
 Components own text alignment; root layout containers leave it unset.
 Settings editors keep one shared page shell across lazy code loading and the first data read,
-with one progress indicator in that shell. Revisiting committed Settings uses the shared cache;
+with one progress indicator in that shell. Revisiting committed Settings uses the shared cache, which the Devices page then refreshes;
 a failed read remains an actionable error until Retry. The router owns the selected tab,
 including detail and trailing-slash routes.
 The [entrypoint](src/main.tsx) configures MUI utility names before importing component

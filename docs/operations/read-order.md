@@ -64,33 +64,24 @@ Changing these Device settings never changes the current attempt or a cartridge'
 
 ## Read Parameters
 
-**Read parameters** lists the device's parameter sets, at most one per density code (the
-cartridge's recorded density). A read uses the set for the loaded cartridge's density code and
-otherwise the built-in values; record size and encryption take no part in that
-choice. A set with `appliesTo.driveSerial` does not apply when the drive reports another serial
-number; the read then uses the built-in values and **Last prepared read** says why.
-The section edits the sets inline: each set is a block headed by its density code (with the LTO
-generation name for the standard codes), with one field per stored value grouped as Positioning,
-Reading, Completion and Geometry, each with its unit, plus the drive serial and source reference.
-A new set needs a **Density code**, chosen in the add row from the standard LTO codes or entered
-as another code, that no other set of the device uses; **Add read parameters** then adds it, and an
-existing set keeps its density code. Times are entered in seconds, **Read rate** in MB/s and
-**Streaming distance** in MB (decimal megabytes; stored as bytes per second and bytes). An empty
-field stays unknown. A field you do not change keeps its stored value exactly. Invalid values show
-their error beside the field at once, and page **Save** is refused until they are fixed. Edits go
-straight into the page draft; page **Save** persists it and page **Cancel** discards it.
-**Reset to built-in** removes that set from the draft, so after Save that density code uses the
-built-in values.
-The table at the top shows the values in use for each LTO generation and where they come from: **Built-in**,
-or the source reference of your set. After **Refresh device details** it is limited to the loaded cartridge's
-density (or, without a cartridge, to each density the drive supports) and your sets. With **Read order** set to
-**Logical**, a read of a tar Tape still uses the values to decide between reading on and positioning; a read
-of an LTFS Tape does not use them. **Edit** on a built-in row adds a set started from those values. Adding a
-set for a density code likewise starts it from that code's built-in values, when it has any, so you
-replace only what you measured; the source reference stays empty for you to describe your
-measurement. The CLI's
-`settings devices` output lists every built-in set as `builtin_read_parameters`; a replacement may
-include it unchanged, and the server ignores it.
+**Read parameters** is a table with one row for each LTO generation the drive reads. A read uses the values
+of the loaded cartridge's generation; record size and encryption take no part in that choice. Every
+generation starts with built-in values, and your own or those of a [Calibration](#calibration) take
+their place. While the drive is in use it cannot be asked which generations it reads, so the table
+then lists all of them.
+
+**Edit** opens the values of one generation, and **Save** in that dialog stores them at once. Times are
+entered in seconds, **Read rate** in MB/s and **Streaming distance** in MB (decimal megabytes; stored as
+bytes per second and bytes). An empty field is unknown. A field you do not change keeps its stored value
+exactly. Invalid values show their error beside the field and disable **Save**. **Reset to built-in**
+fills in the built-in values; **Save** then makes the generation use them again.
+
+With **Read order** set to **Logical**, a read of a tar Tape still uses the values to decide between
+reading on and positioning; a read of an LTFS Tape does not use them.
+
+In the Device settings JSON, `read_parameters` holds the device's own sets, at most one per density
+code, and `settings devices` lists the built-in ones as `builtin_read_parameters`; a replacement may
+include those unchanged, and the server ignores them.
 A set takes precedence even when incomplete, so a partial set can retain Logical order. Leave unknown
 values empty; do not fill them with zero to make a complete set. In the stored set (and the CLI's
 JSON), time values use seconds, rates use bytes per second, and `streaming_bytes` uses a decimal
@@ -99,8 +90,8 @@ measurement conditions.
 The form labels these values **Fixed positioning time** (`base_seconds`), **Seek time for one
 complete span** (`seek_seconds_per_wrap`), **Added time when arriving against the wrap direction**
 (`approach_reversal_seconds`), **Streaming distance** (`streaming_bytes`), **Read rate**
-(`bytes_per_second`), **Filemark overhead** (`filemark_overhead_seconds`), the Completion
-**Fixed time**, **Full-span time** and **LTFS unmount time** (`fixed_seconds`,
+(`bytes_per_second`), **Filemark overhead** (`filemark_overhead_seconds`), **Fixed time**,
+**Full-span time** and **LTFS unmount time** under Rewind and unload (`fixed_seconds`,
 `full_span_seconds`, `ltfs_unmount_seconds`) and **Nominal wraps** (`nominal_wraps`).
 Every value is nonnegative. `seek_seconds_per_wrap` is the time to move one complete longitudinal
 tape span at seek speed, not the time to read all data in a wrap. The
@@ -114,12 +105,6 @@ The optional `completion` object describes normal unload with `full_span_seconds
 `fixed_seconds`; LTFS completion adds `ltfs_unmount_seconds` for the unmount script and YATM's
 finalization, and tar ignores it. The full span is one physical tape length, independent of the serpentine
 logical block count. Omitted values remain unknown; LOCATE timings do not fill them automatically.
-
-**From device details** on a set uses the currently displayed report, without a new
-device query, to fill the set's drive serial. It clears the other
-values instead of assigning old measurements to new hardware, and is unavailable when there is no
-report or the report shows another density code. Supply measured timings and geometry
-separately, or let a [Calibration](#calibration) measure and store a complete set. These draft actions do not access hardware or certify that optimization is available.
 
 ## Calibration
 

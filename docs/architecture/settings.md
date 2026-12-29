@@ -59,7 +59,8 @@ the built-in values, so the affected estimates are unknown and the read keeps LO
 Admitted settings and parameters remain frozen through the current operation ([admission](jobs.md#media-admission)). The Device group itself strips the built-in read
 parameters before a save and attaches them to every value it returns. Saves and Calibration's
 replacement of one device's set for a density are serialized under the group's lock, but a
-whole-group save based on an earlier read still replaces parameters written after that read.
+whole-group save based on an earlier read still replaces parameters written after that read. The page save of the
+web interface therefore keeps the parameters of a fresh read.
 
 ## Compression Settings
 

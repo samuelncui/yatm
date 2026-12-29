@@ -186,8 +186,8 @@ the configured [Tape scripts](tape-scripts.md) and compatible LTFS software.
 
 ## Inspect a Device
 
-Open **Settings → Devices**, select a device, and explicitly request its **Device details**. Refreshing
-the device list reports configured entries and busy reasons without sending SCSI commands.
+Open **Settings → Devices**, select a device, and expand **Device details**. The page asks an idle Tape
+drive for them when it opens and after **Refresh devices**; a busy one gets no command.
 Device details report observed identity, readiness, record limits, the densities the drive
 supports, current encryption state when known, and feature support, availability and validation
 separately. Missing values
@@ -216,7 +216,7 @@ that device, and **Refresh devices** below it updates device availability withou
 settings or draft. Choose **Default Tape format** and **Read order**. Expand **Advanced**
 for tar records, capacity polling and the planning budget.
 **Default Tape format** offers LTFS and Tar, and **Record mode** offers Fixed and Variable; an unset
-value shows as the one used when unset (Tar, Variable), and choosing an entry stores it. After
+value shows as the one used when unset (Tar, Variable), and choosing an entry stores it. When
 **Device details** report that the drive supports no LTO-5 or later density, the format select offers
 only Tar, and a saved LTFS default shows as unsupported.
 **Compression** has its own collapsed section for a Tape device: a switch, **Algorithm** (Zstandard or LZ4),
@@ -233,8 +233,8 @@ Archive's **Choose archive storage** step copies the selected Tape device's swit
 its collapsed **Compression** section, and a Volume's section starts from the built-in values with the
 switch off; change them in place for that write. Each write stores its concrete choice, for Tape
 FORMAT and APPEND alike, and an edit stays when you select another device.
-**Read parameters** has its own collapsed section: a table of the [values in use](read-order.md#read-parameters) for each LTO
-generation, a form for each set of your own, and, for a device in service, **Calibrate…**, which starts a [Calibration](read-order.md#calibration). **Device details** follows in a separate collapsed section. Saving changes
+**Read parameters** has its own collapsed section: a table of the [values](read-order.md#read-parameters) for each LTO
+generation the drive reads, each with **Edit**, and, for a device in service, **Calibrate…**, which starts a [Calibration](read-order.md#calibration). **Device details** follows in a separate collapsed section. Saving changes
 only persisted Device settings; it performs no hardware operation. Entries removed from service configuration remain editable as inactive Device settings and do not authorize
 access to those devices. Validation errors retain the edited values and reveal the affected fields.
 

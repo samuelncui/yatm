@@ -103,7 +103,7 @@ const CalibrationDialog = ({ device, onClose }: { device: string; onClose: () =>
       <DialogTitle id={titleID}>{t`Calibrate ${device}`}</DialogTitle>
       <DialogContent>
         <DialogContentText variant="body2">
-          {t`Measures this drive's positioning times on the loaded cartridge and stores them as its read parameters for that density code. It takes about nine minutes on LTO-5, plus the time to write test data when requested.`}
+          {t`Measures this drive's positioning times on the loaded cartridge and stores them as its read parameters for that LTO generation. It takes about nine minutes on LTO-5, plus the time to write test data when requested.`}
         </DialogContentText>
         <MediaInspectResult {...inspection} />
         <ActionRow>

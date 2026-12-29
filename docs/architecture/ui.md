@@ -93,7 +93,7 @@ value. Settings that arrive after the device is chosen fill an unchanged checkbo
 settings are unknown the box shows neither state, and the burn starts only after the user checks or
 clears it. The absent
 format means Tar, so the Device editor's format select offers only LTFS and Tar and shows an unset
-value as Tar. When the displayed device details show the drive cannot FORMAT LTFS under the
+value as Tar. When the device details show the drive cannot FORMAT LTFS under the
 [Tape profile](tape-formats.md#tape-profile)'s density rule,
 that select and the FORMAT dialog's format choice offer only Tar with one line saying why, and a saved
 LTFS default stays visible as unsupported with a warning; unknown densities keep both formats. Its Record mode select likewise offers only Fixed and Variable and shows unset as
@@ -102,44 +102,31 @@ Variable. Choosing a drive in the FORMAT dialog copies its saved format and tar 
 [LOGICAL/AUTO preference](read-planning.md#software-read-ordering); unspecified resolves to LOGICAL and remains unspecified
 through unrelated edits. [Saving validates the enum without hardware access and retains inactive
 entries](settings.md#device-settings). The Media backend [records the effective order and
-fallback reason in the existing Job log](jobs.md#read-order-log). Device inspection is an explicit action
-separate from Save. Unknown observations stay unknown; omitted tar record options resolve as the
+fallback reason in the existing Job log](jobs.md#read-order-log). The editor inspects the shown Tape device
+passively when it opens, when another one is chosen and when the device list is refreshed, and **Refresh device
+details** repeats that; Save inspects nothing. An inspection that fails opens **Device details** with its error. Unknown observations stay unknown; omitted tar record options resolve as the
 [Tape option contract](contracts.md#tape-options-and-selection) defines, and [actual admission checks
 current device/driver bounds](tape-formats.md#sequential-tar-tape) without clamping. The
 [Device guide](../operations/devices.md) owns operator instructions.
 
-The separate collapsed **Read parameters** section edits the device's sets inline, like the other
-settings forms: every field writes into the page draft, and the page Save and Cancel keep or
-discard it. Each configured set is a bordered block headed by its density code with its LTO
-generation name from a local table of the standard codes, with **From device details** and
-**Reset to built-in** at the right, then the drive serial, one labelled field per stored value
-(grouped as Positioning, Reading, Completion and Geometry, in two columns on wide screens, with its
-unit and one line of helper text) and the source reference. The density code of an existing set is
-fixed. Rates and the streaming distance are entered in decimal MB/s and MB and stored in bytes.
-Each set keeps its typed text and writes to the draft whenever all of it is valid, replacing only
-the fields whose text changed so the other stored values stay exact. Field errors mirror the
-server's validation and show at once; while any text is invalid the draft keeps the last valid
-value, the section opens, and Save is refused. A set that arrives from outside (Reload, Cancel, a
-Calibration result, Reset) replaces the text.
-The section opens with a table of the values in use, one row per LTO generation in density order: the code
-and name, the source (the source reference of a configured set, **Edited** without one, or **Built-in**),
-fixed positioning time, seek time for one span, added time against the wrap direction, streaming distance
-and read rate. It needs no device query: without device details it lists every generation with built-in
-values, and with them only the reported cartridge's density, or otherwise the densities the drive
-supports, beside the configured sets. A set for another drive serial number than the reported one is not in
-use, so its row shows the built-in values. **Edit** on a built-in row adds a set started from those values
-(source reference empty rather than claiming the built-in source). Unless Read order is Auto, the header of the
-section says that only reads of tar Tapes use the values.
-The add row has a density select of the named codes plus another code (refusing a code another set
-of the device uses; defaulting to the reported cartridge's density when unused), **Add read
-parameters**, which appends a set started from the built-in values for that code, when there are
-any, and **Calibrate…**. **From device details** uses only the displayed report and performs no new
-query; it fills only the drive serial and clears the other values instead of relabeling previous
-timings, and is unavailable without a report or when the report shows another density code. Reset
-to built-in removes the set from the draft, and the table shows the built-in values for that density
-code again; a read uses them only after Save. [A partial configured set
-keeps priority over the built-in values for its density code, and a missing field stays unknown
-rather than zero](settings.md#read-parameters), which may leave insufficient costs for AUTO.
+The separate collapsed **Read parameters** section is a table with one row for each LTO generation the drive
+reports it reads, in density order: the generation, fixed positioning time, seek time for one span, added time
+against the wrap direction, streaming distance, read rate and **Edit**. A row shows the device's own values for that
+generation, else the built-in ones, and every row looks and works the same: neither the table nor the dialog says
+where values come from. A generation the device has values of its own for, or whose cartridge is loaded, is a row also
+when the drive does not report it. While the drive has not reported its generations, because it is in use, not in
+service or does not answer, the table lists every known one and says why; a density that is no LTO format shows as its
+code. Unless Read order is Auto, the header of the section says that only reads of tar Tapes use the values.
+
+**Edit** opens one dialog for every generation, with one labelled field per value (grouped as Positioning, Reading,
+Rewind and unload, and Geometry, in two columns on wide screens, with its unit and one line of helper text). Rates and
+the streaming distance are entered in decimal MB/s and MB and stored in bytes. Field errors mirror the server's validation, show at once and
+disable **Save**. The dialog's **Save** stores a changed generation at once and changes nothing else of the saved settings;
+unsaved edits of the page stay unsaved, and the **Save** of the page keeps the stored read parameters. A failure keeps the dialog open with its text. Only the fields whose text
+changed are replaced, so the other stored values stay exact, and an edit clears the stored source reference, which no
+longer applies. **Reset to built-in** fills in the built-in values; saved values equal to them are not stored, so that
+the generation follows the built-in ones again. [A missing value stays unknown rather than zero and is not filled from
+the built-in ones](settings.md#read-parameters), which may leave insufficient costs for AUTO.
 
 **Calibrate…** in that section's action row opens the [Calibration](calibration.md) form for a
 device in service; it is disabled for an inactive entry. Opening it inspects the loaded cartridge
@@ -163,7 +150,7 @@ section and shows its error without discarding the draft. The Jobs page shows th
 on its field before Save, mirroring the service's rule. Each page keeps its normal Save/Cancel actions. Devices places its **Device** chooser above every
 section, since each section applies to the chosen entry; the chosen entry's availability shows under the chooser
 and **Refresh devices** below it. The **Device defaults** description of
-FORMAT and the Tape's storage profile appears only for a Tape device. Refresh devices reloads availability only and retains the settings draft; refreshing
+FORMAT and the Tape's storage profile appears only for a Tape device. Refresh devices reloads availability and the details of the shown Tape device and retains the settings draft; refreshing
 saved Settings through the editor is a separate action that replaces the page draft after a
 successful read, without a discard prompt. A failed reload retains the draft and reports the error.
 Read-only Device details are collapsed after the editable sections. Tar offers no compression control.
@@ -359,8 +346,8 @@ Delete; it has no result list and no Recreate. Its frame shows the shared
 elapsed time, whether the Job writes test data, and **Measured Moves** as measured out of the sequence's total, which is also the bar's
 percentage while `CALIBRATING`; writing test data has no denominator. A compact table lists the
 measured moves in order, and fitted parameters appear with units under the labels of the Read
-parameters form, with a link to that device's Read parameters. A card that observes its Job
-complete reads the DEVICE Settings group again, because the Job replaced a set there.
+parameters form, with a link to that device's Read parameters. The Device editor reads its settings again
+whenever it opens, so it shows what a Calibration stored since.
 
 Job cards keep their bodies mounted while offscreen; visibility gates only a shared serialized progress hook. One shared progress card owns the frame, its counter wording and the waiting/active/terminal classification that the status label and the action buttons read, so the three kinds render the same frame for the same phase and counter set. `QUEUED` displays **Queued — waiting for Media**, keeps **Cancel** available and suppresses another start and **Delete**; active attempts also suppress deletion. Live working phases take precedence over `COMPLETED` and `FAILED` while cleanup is active. Counter wording names the phase's own work: discovery reports **Found**, Preview reports **Generated**, comparison reports **Compared**, content, verification and publication report **Processed**, and copy reports **Copied**. An idle Scan keeps **Processed** for its retained counters; Archive and Restore keep **Copied**. A phase measured in items alone reports no byte counter, because the bytes beside a decoder count describe the source rather than the stage; the Job's own total rows stay visible beside it. The bar animates only while the Job is active on a stage of unknown length. An idle completed Job shows 100%, including before its counters load or when the workload is empty; active cleanup still uses its live stage progress. Other waiting or settled Jobs show a still bar at the percentage they have. The failure alert keeps its own space under the title. A settled attempt that carries a reason is shown as a failure whatever settled it, including the operator's own cancellation. Leaving a Job or hiding its card aborts its current read and prevents late publication, while completed snapshots remain visible. The Jobs list owns the bounded flex scroll region and pagination observer. Chonky synchronizes controlled rows before paint so loading completion cannot briefly show an empty folder.
 

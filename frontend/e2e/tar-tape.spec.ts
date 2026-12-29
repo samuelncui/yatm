@@ -10,6 +10,7 @@ import {
   DeviceFeatureEvidence,
   TapeGeometryLimits,
   TapeReadOrder,
+  TapeReadParameters,
   CompressionLevel,
   DeviceSettings,
   DeviceSummary,
@@ -147,13 +148,13 @@ const fixture = async (page: Page) => {
       case "yatm.v1.MediaService/InspectDevice": {
         state.inspections.push(method);
         // A requested tar write is answered as writable.
-        const writeTarget = InspectDeviceRequest.fromBinary(requestBytes(route)).writeTarget;
+        const inspected = InspectDeviceRequest.fromBinary(requestBytes(route));
         return fulfill(
           route,
           InspectDeviceResponse.toBinary(
             InspectDeviceResponse.create({
-              device: devices[0],
-              ...(writeTarget ? { writable: true } : {}),
+              device: devices.find((value) => value.device === inspected.device),
+              ...(inspected.writeTarget ? { writable: true } : {}),
               report: {
                 oneofKind: "tape",
                 tape: {
@@ -284,54 +285,74 @@ for (const viewport of [
     });
     expect(state.settings.devices[0].options.oneofKind === "tape" && state.settings.devices[0].options.tape.readOrder).toBe(TapeReadOrder.AUTO);
     expect(state.settings.devices[1].options.oneofKind === "tape" && state.settings.devices[1].options.tape.readOrder).toBe(TapeReadOrder.UNSPECIFIED);
-    expect(state.inspections).toEqual([]);
+    // The page asked the drive once when it opened; Save asks it nothing.
+    expect(state.inspections).toHaveLength(1);
     await page.getByRole("combobox", { name: "Read order" }).scrollIntoViewIfNeeded();
     await expectFits(page.locator(".app-page"));
     await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`device-settings-${viewport.name}.png`) });
     expect(state.unexpected).toEqual([]);
   });
 
-  test(`Device read parameters are edited inline and stay in the page draft until saved on ${viewport.name}`, async ({ page }, testInfo) => {
+  test(`Device read parameters are one table with one dialog for every LTO generation on ${viewport.name}`, async ({ page }, testInfo) => {
     await page.setViewportSize(viewport);
     const state = await fixture(page);
+    state.supportedDensityCodes = [0x44, 0x46, 0x58];
+    const builtin = (densityCode: number, nominalWraps: number, seekSecondsPerWrap: number, streamingBytes: bigint, bytesPerSecond: number) =>
+      TapeReadParameters.create({
+        appliesTo: { densityCode },
+        geometry: { nominalWraps },
+        positioning: { baseSeconds: 6.15, approachReversalSeconds: 4.78, seekSecondsPerWrap, streamingBytes },
+        reading: { bytesPerSecond },
+        completion: { fullSpanSeconds: 96, fixedSeconds: 19, ltfsUnmountSeconds: 12.61 },
+      });
+    state.settings.builtinReadParameters = [
+      builtin(0x44, 44, 75.81, 507885714n, 80e6),
+      builtin(0x46, 56, 90.38, 761828571n, 120e6),
+      builtin(0x58, 80, 93.3, 888800000n, 140e6),
+      builtin(0x5a, 136, 95.24, 1015771428n, 160e6),
+    ];
+    const tape = state.settings.devices[0].options;
+    if (tape.oneofKind !== "tape") throw new Error("Tape settings required");
+    tape.tape.readParameters = [builtin(0x58, 80, 93.52, 799804688n, 140461415)];
     await page.goto("/settings/devices");
-    await page.getByRole("navigation", { name: "Settings views" }).getByRole("tab", { name: "Locations", exact: true }).click();
-    await page.getByRole("navigation", { name: "Settings views" }).getByRole("tab", { name: "Devices", exact: true }).click();
     const section = page.getByRole("button", { name: /^Read parameters/ });
     await section.focus();
     await page.keyboard.press("Enter");
-    await page.getByRole("combobox", { name: /^Density code/ }).click();
-    await page.getByRole("option", { name: "0x58 LTO-5", exact: true }).click();
-    await page.getByRole("button", { name: "Add read parameters", exact: true }).click();
-    const set = page.getByRole("region", { name: "Read parameters for 0x58 LTO-5", exact: true });
-    const field = set.getByRole("textbox", { name: "Filemark overhead (s)", exact: true });
-    await field.fill("-1");
-    await expect(set.getByText("Must be nonnegative.")).toBeVisible();
-    await expectFits(set);
-    await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`read-parameters-error-${viewport.name}.png`) });
-    await page.goBack();
-    const backPrompt = page.getByRole("dialog", { name: "Discard unsaved changes?", exact: true });
-    await expect(backPrompt).toBeVisible();
-    await backPrompt.getByRole("button", { name: "Keep editing" }).click();
-    await expect(field).toHaveValue("-1");
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    expect(state.settingsUpdates).toBe(0);
-    await field.fill("");
-    await set.getByRole("textbox", { name: "Read rate (MB/s)", exact: true }).fill("93");
+    const table = page.getByRole("table", { name: "Read parameters", exact: true });
+    await expect(table.getByRole("button", { name: /^Edit read parameters for/ })).toHaveCount(3);
+    await table.scrollIntoViewIfNeeded();
     await expectFits(page.locator(".app-page"));
-    expect(state.settingsUpdates).toBe(0);
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(page.getByText("Settings saved.")).toBeVisible();
+    await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`read-parameters-${viewport.name}.png`) });
+
+    await table.getByRole("button", { name: "Edit read parameters for LTO-4", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Read parameters for LTO-4", exact: true });
+    const field = dialog.getByRole("textbox", { name: "Fixed positioning time (s)", exact: true });
+    await field.fill("-1");
+    await expect(dialog.getByText("Must be nonnegative.")).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+    await expectFits(dialog);
+    await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`read-parameters-dialog-${viewport.name}.png`) });
+    await field.fill("5.2");
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(table.getByRole("row", { name: /^LTO-4 5\.20 s/ })).toBeVisible();
     expect(state.settingsUpdates).toBe(1);
-    await page.getByRole("button", { name: "Reset 0x58 LTO-5 to built-in", exact: true }).click();
-    await page.getByRole("navigation", { name: "Settings views" }).getByRole("tab", { name: "Jobs", exact: true }).click();
-    const discard = page.getByRole("dialog", { name: "Discard unsaved changes?", exact: true });
-    await expect(discard).toBeVisible();
-    await discard.getByRole("button", { name: "Keep editing" }).click();
-    await page.getByRole("button", { name: "Cancel", exact: true }).click();
-    await expect(page.getByRole("button", { name: "Reset 0x58 LTO-5 to built-in", exact: true })).toBeEnabled();
-    expect(state.settingsUpdates).toBe(1);
-    expect(state.inspections).toEqual([]);
+
+    // The generation with values of its own is edited and returned to the built-in values in the same way.
+    await table.getByRole("button", { name: "Edit read parameters for LTO-5", exact: true }).click();
+    const own = page.getByRole("dialog", { name: "Read parameters for LTO-5", exact: true });
+    await expect(own.getByRole("textbox", { name: "Read rate (MB/s)", exact: true })).toHaveValue("140.461415");
+    await own.getByRole("button", { name: "Reset to built-in", exact: true }).click();
+    await own.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(own).toHaveCount(0);
+    await expect(table.getByRole("row", { name: /^LTO-5 6\.15 s 93\.30 s/ })).toBeVisible();
+    expect(state.settingsUpdates).toBe(2);
+    const saved = state.settings.devices[0].options;
+    expect(saved.oneofKind === "tape" && saved.tape.readParameters.map((value) => value.appliesTo?.densityCode)).toEqual([0x46]);
+
+    // Nothing is left for the page itself to save.
+    await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+    expect(state.inspections).toHaveLength(1);
     expect(state.unexpected).toEqual([]);
   });
 
@@ -396,13 +417,11 @@ test("an unset default format uses Tar, and a drive without LTO-5 or later offer
   state.supportedDensityCodes = [0x44, 0x46];
   const reason = "This drive does not support LTFS (needs LTO-5 or later).";
 
-  // Device settings show the unset default as Tar and, after device details, offer only Tar.
+  // Device settings show the unset default as Tar and offer only Tar for this drive.
   await page.goto("/settings/devices");
   const format = page.getByRole("combobox", { name: "Default Tape format", exact: true });
   await expect(format).toContainText("Tar");
-  await expect(page.getByText(reason)).toHaveCount(0);
   await page.getByRole("button", { name: /^Device details/ }).click();
-  await page.getByRole("button", { name: "Refresh device details", exact: true }).click();
   await expect(page.getByText("Supported densities: 0x44 LTO-3, 0x46 LTO-4")).toBeVisible();
   await expect(page.getByText(reason)).toBeVisible();
   await format.click();

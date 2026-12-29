@@ -8,3 +8,6 @@ export const densityLabel = (code?: number): string => {
   const name = ltoFormats.get(code)?.name;
   return name ? `${hex} ${name}` : hex;
 };
+
+/** The LTO generation of a density code, or the code of a density that is no LTO format. */
+export const generationLabel = (code?: number): string => ltoFormats.get(code ?? -1)?.name ?? densityLabel(code);
