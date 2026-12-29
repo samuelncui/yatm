@@ -149,7 +149,7 @@ func setupCalibration(t *testing.T, drive *simulatedDrive) (*executor.Executor, 
 		}
 		builtin := &entity.TapeReadParameters{Geometry: &entity.TapeReadGeometry{NominalWraps: proto.Uint32(80)},
 			Completion: &entity.TapeReadCompletion{LtfsUnmountSeconds: proto.Float64(12.61)}}
-		return &session{drive: drive, barcode: "CAL001", serial: "SN1", density: proto.Uint32(0x58), endpoints: drive.endpoints, wrapBytes: float64(testEndpoints[0].Object) * 524288, builtin: builtin}, nil
+		return &session{drive: drive, barcode: "CAL001", density: proto.Uint32(0x58), endpoints: drive.endpoints, wrapBytes: float64(testEndpoints[0].Object) * 524288, builtin: builtin}, nil
 	}
 	return exe, media
 }
@@ -220,7 +220,6 @@ func TestCalibrationStoresFittedParameters(t *testing.T) {
 	require.InDelta(t, 29+88*0.03-positioning.GetSeekSecondsPerWrap()*0.03, parameters.Completion.GetFixedSeconds(), 0.02)
 	require.Equal(t, 12.61, parameters.Completion.GetLtfsUnmountSeconds())
 	require.Equal(t, uint32(80), parameters.Geometry.GetNominalWraps())
-	require.Equal(t, "SN1", parameters.AppliesTo.GetDriveSerial())
 	require.Equal(t, uint32(0x58), parameters.AppliesTo.GetDensityCode())
 	require.Equal(t, "Calibration Job "+strconv.FormatInt(job.Id, 10), parameters.SourceReference)
 	require.Equal(t, math.Round(positioning.GetBaseSeconds()*100)/100, positioning.GetBaseSeconds())

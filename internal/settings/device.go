@@ -130,9 +130,6 @@ func ValidateTapeReadParameters(value *entity.TapeReadParameters) error {
 	if scope.GetDensityCode() > 255 {
 		return fmt.Errorf("read parameters density_code must be between 0 and 255")
 	}
-	if scope.DriveSerial != nil && strings.TrimSpace(scope.GetDriveSerial()) == "" {
-		return fmt.Errorf("read parameters drive_serial must be nonempty when supplied")
-	}
 
 	if geometry := value.Geometry; geometry != nil && geometry.NominalWraps != nil && geometry.GetNominalWraps() == 0 {
 		return fmt.Errorf("read parameters nominal_wraps must be positive")

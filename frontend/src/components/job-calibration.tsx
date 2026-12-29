@@ -112,7 +112,6 @@ export const decimalBytes = (value?: bigint) => {
 const FittedParameters = ({ parameters, device }: { parameters: TapeReadParameters; device: string }) => {
   const { positioning, reading, appliesTo } = parameters;
   const label = generationLabel(appliesTo?.densityCode);
-  const driveSerial = appliesTo?.driveSerial;
   const terms = [
     [t`Fixed positioning time`, seconds(positioning?.baseSeconds)],
     [t`Seek time for one span`, seconds(positioning?.seekSecondsPerWrap)],
@@ -122,9 +121,7 @@ const FittedParameters = ({ parameters, device }: { parameters: TapeReadParamete
   ];
   return (
     <Stack spacing={0.5} sx={{ borderTop: 1, borderColor: "divider", pt: 1 }}>
-      <strong>
-        {driveSerial === undefined ? t`Fitted read parameters for ${label}` : t`Fitted read parameters for ${label}, serial number ${driveSerial}`}
-      </strong>
+      <strong>{t`Fitted read parameters for ${label}`}</strong>
       {terms.map(([label, value]) => (
         <span key={label}>{t`${label}: ${value}`}</span>
       ))}

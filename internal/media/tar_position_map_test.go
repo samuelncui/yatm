@@ -30,9 +30,7 @@ func tarLTO5Parameters() *entity.TapeReadParameters {
 
 // tarReadParametersFixture returns the read parameters, drive report and tar format of one test cartridge.
 func tarReadParametersFixture() (*entity.TapeReadParameters, *entity.InspectDeviceResponse, *entity.TarFormat) {
-	return &entity.TapeReadParameters{AppliesTo: &entity.TapeReadApplicability{
-			DriveSerial: proto.String("SN1"), DensityCode: proto.Uint32(0),
-		}, Reading: &entity.TapeReadTiming{BytesPerSecond: proto.Float64(90_000_000)},
+	return &entity.TapeReadParameters{AppliesTo: &entity.TapeReadApplicability{DensityCode: proto.Uint32(0)}, Reading: &entity.TapeReadTiming{BytesPerSecond: proto.Float64(90_000_000)},
 			Completion: &entity.TapeReadCompletion{FullSpanSeconds: proto.Float64(10), FixedSeconds: proto.Float64(0)}},
 		&entity.InspectDeviceResponse{SerialNumber: proto.String("SN1"), Firmware: proto.String("0001"),
 			Report: &entity.InspectDeviceResponse_Tape{Tape: &entity.TapeDeviceReport{DensityCode: proto.Uint32(0)}}},

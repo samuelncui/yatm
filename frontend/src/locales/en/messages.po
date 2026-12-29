@@ -1708,9 +1708,6 @@ msgstr "Firmware"
 msgid "Fitted read parameters for {label}"
 msgstr "Fitted read parameters for {label}"
 
-msgid "Fitted read parameters for {label}, serial number {driveSerial}"
-msgstr "Fitted read parameters for {label}, serial number {driveSerial}"
-
 msgctxt "Tar record mode"
 msgid "fixed"
 msgstr "fixed"

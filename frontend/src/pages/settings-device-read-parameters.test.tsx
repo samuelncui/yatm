@@ -22,7 +22,7 @@ describe("read parameter form", () => {
 
   it("shows bytes in decimal MB and stores edited values in bytes without touching the rest", () => {
     const original = TapeReadParameters.create({
-      appliesTo: { densityCode: 88, driveSerial: "SN1" },
+      appliesTo: { densityCode: 88 },
       geometry: { nominalWraps: 80 },
       positioning: { baseSeconds: 4.291234, streamingBytes: 18446744073709551615n },
       reading: { bytesPerSecond: 93123456.7 },
@@ -45,7 +45,7 @@ describe("read parameter form", () => {
     expect(edited.reading).toEqual({ bytesPerSecond: 140000000, filemarkOverheadSeconds: 0 });
     expect(edited.geometry).toEqual({ nominalWraps: 80 });
     expect(edited.completion).toEqual({ fullSpanSeconds: 107 });
-    expect(edited.appliesTo).toEqual({ densityCode: 88, driveSerial: "SN1" });
+    expect(edited.appliesTo).toEqual({ densityCode: 88 });
     // An edited value no longer comes from that Calibration.
     expect(edited.sourceReference).toBe("");
   });

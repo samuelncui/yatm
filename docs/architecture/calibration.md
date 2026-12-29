@@ -65,7 +65,7 @@ move streamed, when fewer than two same-half LOCATEs were observed, when their s
 the streaming reading speed by more than 10%, when a term is negative or unidentified, or when any
 move misses the fit by more than 3 seconds.
 
-The stored set applies to the drive's reported serial and the cartridge's recorded density. Its
+The stored set applies to the device and the cartridge's recorded density. Its
 positioning terms come from the fit; `streaming_bytes` is the streaming distance times the bytes in
 wrap 0 (its logical objects times the Media's record bytes) and `bytes_per_second` is those bytes
 over the reading time of one span. `completion.full_span_seconds` is the fitted seek time of one

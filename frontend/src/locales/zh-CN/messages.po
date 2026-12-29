@@ -1708,9 +1708,6 @@ msgstr "固件"
 msgid "Fitted read parameters for {label}"
 msgstr "拟合的 {label} 读取参数"
 
-msgid "Fitted read parameters for {label}, serial number {driveSerial}"
-msgstr "拟合的 {label} 读取参数，序列号 {driveSerial}"
-
 msgctxt "Tar record mode"
 msgid "fixed"
 msgstr "定长"

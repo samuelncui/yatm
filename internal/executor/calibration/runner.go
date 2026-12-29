@@ -71,7 +71,6 @@ type drive interface {
 type session struct {
 	drive
 	barcode   string
-	serial    string
 	density   *uint32
 	endpoints []tape.WrapEndpoint
 	wrapBytes float64
@@ -93,7 +92,7 @@ var (
 			return nil, err
 		}
 		density := opened.Report.GetTape().DensityCode
-		return &session{drive: opened, barcode: opened.Barcode(ctx), serial: opened.Serial(), density: density, endpoints: opened.Endpoints,
+		return &session{drive: opened, barcode: opened.Barcode(ctx), density: density, endpoints: opened.Endpoints,
 			wrapBytes: settingspkg.TapeNominalWrapBytes(density), builtin: settingspkg.BuiltinTapeReadParametersFor(density)}, nil
 	}
 	now = time.Now
@@ -309,7 +308,6 @@ type plan struct {
 	low, high [2]uint64
 	wrapBytes float64
 	density   uint32
-	serial    string
 	builtin   *entity.TapeReadParameters
 }
 
@@ -331,7 +329,7 @@ func newPlan(s *session) (*plan, error) {
 	}
 	return &plan{
 		low: [2]uint64{0, s.endpoints[0].Object}, high: [2]uint64{s.endpoints[0].Object, s.endpoints[1].Object},
-		wrapBytes: s.wrapBytes, density: *s.density, serial: s.serial, builtin: s.builtin,
+		wrapBytes: s.wrapBytes, density: *s.density, builtin: s.builtin,
 	}, nil
 }
 
@@ -351,10 +349,6 @@ func (p *plan) object(target Point) uint64 {
 // time of the built-in values for this density, and completion from the timed unload.
 func (p *plan) parameters(jobID int64, result *Result, unloadSeconds, finalSpan float64) *entity.TapeReadParameters {
 	wrapBytes := p.wrapBytes
-	applies := &entity.TapeReadApplicability{DensityCode: proto.Uint32(p.density)}
-	if p.serial != "" {
-		applies.DriveSerial = proto.String(p.serial)
-	}
 	completion := &entity.TapeReadCompletion{
 		FullSpanSeconds: seconds(result.SeekSecondsPerWrap),
 		FixedSeconds:    seconds(max(0, unloadSeconds-result.SeekSecondsPerWrap*finalSpan)),
@@ -363,7 +357,7 @@ func (p *plan) parameters(jobID int64, result *Result, unloadSeconds, finalSpan 
 		completion.LtfsUnmountSeconds = proto.Float64(*value)
 	}
 	return &entity.TapeReadParameters{
-		AppliesTo: applies,
+		AppliesTo: &entity.TapeReadApplicability{DensityCode: proto.Uint32(p.density)},
 		Geometry:  proto.Clone(p.builtin.GetGeometry()).(*entity.TapeReadGeometry),
 		Positioning: &entity.TapeReadPositioning{
 			BaseSeconds: seconds(result.BaseSeconds), SeekSecondsPerWrap: seconds(result.SeekSecondsPerWrap),

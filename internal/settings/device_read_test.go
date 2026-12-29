@@ -24,7 +24,7 @@ func TestDeviceReadParametersPreserveUnknownsAndIsolateDefaults(t *testing.T) {
 		Positioning:     &entity.TapeReadPositioning{BaseSeconds: proto.Float64(0), ApproachReversalSeconds: proto.Float64(4.3)},
 		Reading:         &entity.TapeReadTiming{BytesPerSecond: proto.Float64(93_000_000)},
 		SourceReference: "Sequential observation; filemark overhead not measured",
-	}, {AppliesTo: &entity.TapeReadApplicability{DensityCode: proto.Uint32(0x58), DriveSerial: proto.String("SN1")}}}
+	}, {AppliesTo: &entity.TapeReadApplicability{DensityCode: proto.Uint32(0x58)}, SourceReference: "first"}}
 	saved, err := module.Device.Save(ctx, value)
 	require.NoError(t, err)
 	saved.Devices[0].GetTape().ReadParameters[0].Reading.BytesPerSecond = nil
@@ -41,7 +41,7 @@ func TestDeviceReadParametersPreserveUnknownsAndIsolateDefaults(t *testing.T) {
 	require.NotContains(t, string(document.Value), "filemarkOverheadSeconds")
 	defaults := entity.TapeDefaults(stored, "/dev/inactive")
 	defaults.ReadParameters[0].Geometry.NominalWraps = proto.Uint32(7)
-	defaults.ReadParameters[1].AppliesTo.DriveSerial = proto.String("SN2")
+	defaults.ReadParameters[1].SourceReference = "second"
 	require.True(t, equalStored(value, stored), "attempt defaults must not mutate committed measurements")
 
 	// Explicit removal returns to absent inputs through the same group replacement.
@@ -82,8 +82,6 @@ func TestDeviceReadParametersValidateOnlyProvidedValues(t *testing.T) {
 	for name, value := range map[string]*entity.TapeReadParameters{
 		"absent":               nil,
 		"no density":           {},
-		"serial only":          {AppliesTo: &entity.TapeReadApplicability{DriveSerial: proto.String("SN1")}},
-		"blank serial":         {AppliesTo: &entity.TapeReadApplicability{DensityCode: proto.Uint32(0x58), DriveSerial: proto.String(" ")}},
 		"density":              {AppliesTo: &entity.TapeReadApplicability{DensityCode: proto.Uint32(256)}},
 		"zero wraps":           {Geometry: &entity.TapeReadGeometry{NominalWraps: proto.Uint32(0)}},
 		"NaN coefficient":      {Positioning: &entity.TapeReadPositioning{BaseSeconds: proto.Float64(math.NaN())}},

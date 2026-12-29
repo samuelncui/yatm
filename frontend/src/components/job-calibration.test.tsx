@@ -20,7 +20,7 @@ const moves = [
   CalibrationMove.create({ fromWrap: 0, fromSpan: 0.6, toWrap: 1, toSpan: 0.25, seconds: 20.5 }),
 ];
 const parameters = TapeReadParameters.create({
-  appliesTo: { densityCode: 0x58, driveSerial: "HU1234" },
+  appliesTo: { densityCode: 0x58 },
   positioning: { baseSeconds: 4.25, seekSecondsPerWrap: 52.5, approachReversalSeconds: 2.75, streamingBytes: 1_500_000_000n },
   reading: { bytesPerSecond: 140_000_000 },
 });
@@ -54,7 +54,7 @@ describe("Calibration Job", () => {
   it("names the fitted parameters with units and links to the device's Read parameters", async () => {
     progress.mockReturnValue(call(GetCalibrationJobProgressResponse.create({ moves, totalMoves: 22, parameters, spec: { device: "drive a" } })));
     render(<CalibrationCard job={job({ status: JobStatus.COMPLETED })} />, { wrapper });
-    expect(await screen.findByText(/Fitted read parameters for LTO-5, serial number HU1234/)).toBeInTheDocument();
+    expect(await screen.findByText("Fitted read parameters for LTO-5")).toBeInTheDocument();
     for (const text of [
       "Fixed positioning time: 4.25 s",
       "Seek time for one span: 52.50 s",

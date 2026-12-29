@@ -25,8 +25,8 @@ export interface DeviceSettings {
     devices: DeviceConfig[];
     /**
      * Read-only built-in read parameters: one set for each recorded density code the product has a
-     * layout for, with its density code, no drive serial and its built-in source reference. Get and
-     * Update return them; Update ignores client-supplied values and never stores them.
+     * layout for, with its density code and its built-in source reference. Get and Update return them;
+     * Update ignores client-supplied values and never stores them.
      *
      * @generated from protobuf field: repeated yatm.v1.TapeReadParameters builtin_read_parameters = 4
      */
@@ -173,17 +173,11 @@ export interface TapeReadCompletion {
     ltfsUnmountSeconds?: number;
 }
 /**
- * The cartridge generation and, optionally, the drive a parameter set applies to.
+ * The cartridge generation a parameter set applies to.
  *
  * @generated from protobuf message yatm.v1.TapeReadApplicability
  */
 export interface TapeReadApplicability {
-    /**
-     * When set, the set does not apply to a drive reporting another serial number.
-     *
-     * @generated from protobuf field: optional string drive_serial = 1
-     */
-    driveSerial?: string;
     /**
      * Required recorded density code that selects the set.
      *
@@ -1059,7 +1053,6 @@ export const TapeReadCompletion = new TapeReadCompletion$Type();
 class TapeReadApplicability$Type extends MessageType<TapeReadApplicability> {
     constructor() {
         super("yatm.v1.TapeReadApplicability", [
-            { no: 1, name: "drive_serial", kind: "scalar", opt: true, T: 9 /*ScalarType.STRING*/ },
             { no: 3, name: "density_code", kind: "scalar", opt: true, T: 13 /*ScalarType.UINT32*/ }
         ]);
     }
@@ -1074,9 +1067,6 @@ class TapeReadApplicability$Type extends MessageType<TapeReadApplicability> {
         while (reader.pos < end) {
             let [fieldNo, wireType] = reader.tag();
             switch (fieldNo) {
-                case /* optional string drive_serial */ 1:
-                    message.driveSerial = reader.string();
-                    break;
                 case /* optional uint32 density_code */ 3:
                     message.densityCode = reader.uint32();
                     break;
@@ -1092,9 +1082,6 @@ class TapeReadApplicability$Type extends MessageType<TapeReadApplicability> {
         return message;
     }
     internalBinaryWrite(message: TapeReadApplicability, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
-        /* optional string drive_serial = 1; */
-        if (message.driveSerial !== undefined)
-            writer.tag(1, WireType.LengthDelimited).string(message.driveSerial);
         /* optional uint32 density_code = 3; */
         if (message.densityCode !== undefined)
             writer.tag(3, WireType.Varint).uint32(message.densityCode);

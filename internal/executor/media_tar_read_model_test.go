@@ -21,9 +21,7 @@ import (
 )
 
 func tarReadParametersFixture() (*entity.TapeReadParameters, *entity.InspectDeviceResponse, *entity.TarFormat) {
-	return &entity.TapeReadParameters{AppliesTo: &entity.TapeReadApplicability{
-			DriveSerial: proto.String("SN1"), DensityCode: proto.Uint32(0),
-		}, Reading: &entity.TapeReadTiming{BytesPerSecond: proto.Float64(90_000_000)},
+	return &entity.TapeReadParameters{AppliesTo: &entity.TapeReadApplicability{DensityCode: proto.Uint32(0)}, Reading: &entity.TapeReadTiming{BytesPerSecond: proto.Float64(90_000_000)},
 			Completion: &entity.TapeReadCompletion{FullSpanSeconds: proto.Float64(10), FixedSeconds: proto.Float64(0)}},
 		&entity.InspectDeviceResponse{SerialNumber: proto.String("SN1"), Firmware: proto.String("0001"),
 			Report: &entity.InspectDeviceResponse_Tape{Tape: &entity.TapeDeviceReport{DensityCode: proto.Uint32(0)}}},
@@ -201,7 +199,7 @@ func TestTarReadParametersFreezeBeforeDevicePreparation(t *testing.T) {
 	first := <-observed
 	require.True(t, proto.Equal(parameters, first))
 	first.Reading.BytesPerSecond = proto.Float64(1)
-	parameters.AppliesTo.DriveSerial = proto.String("replacement-drive")
+	parameters.SourceReference = "replacement"
 	parameters.Reading.BytesPerSecond = proto.Float64(123)
 	_, err = exe.settings.Device.Save(ctx, settings)
 	require.NoError(t, err)
@@ -209,21 +207,19 @@ func TestTarReadParametersFreezeBeforeDevicePreparation(t *testing.T) {
 
 	// Neither an isolated default edit nor a saved replacement can mutate the admitted measurement.
 	second := <-observed
-	require.Equal(t, "SN1", second.AppliesTo.GetDriveSerial())
+	require.Empty(t, second.SourceReference)
 	require.Equal(t, float64(90_000_000), second.Reading.GetBytesPerSecond())
 	waitJobReleased(t, exe, job.ID)
 	fresh, err := exe.tapeSettings(ctx, "/dev/nst0")
 	require.NoError(t, err)
-	replaced := proto.Clone(report).(*entity.InspectDeviceResponse)
-	replaced.SerialNumber = proto.String("replacement-drive")
-	selected, source, _ := fresh.ReadParameters(replaced)
+	selected, source, _ := fresh.ReadParameters(report)
 	require.Equal(t, "configured", source)
-	require.Equal(t, "replacement-drive", selected.AppliesTo.GetDriveSerial())
+	require.Equal(t, "replacement", selected.SourceReference)
 	require.Equal(t, float64(123), selected.Reading.GetBytesPerSecond())
 }
 
 func TestTarFactoryLogicalReadUsesApplicableTimingAndRetainedRecord(t *testing.T) {
-	for _, condition := range []string{"configured", "different drive", "no drive serial", "unknown encrypted algorithm"} {
+	for _, condition := range []string{"configured", "other density", "unknown encrypted algorithm"} {
 		t.Run(condition, func(t *testing.T) {
 			// A real writer provides two members sharing one physical record and frozen read conditions.
 			ctx := context.Background()
@@ -252,11 +248,8 @@ func TestTarFactoryLogicalReadUsesApplicableTimingAndRetainedRecord(t *testing.T
 			require.NoError(t, err)
 			parameters, _, _ := tarReadParametersFixture()
 			require.NotEmpty(t, stored.Profile.GetTape().EncryptionKey)
-			switch condition {
-			case "different drive":
-				parameters.AppliesTo.DriveSerial = proto.String("another drive")
-			case "no drive serial":
-				parameters.AppliesTo.DriveSerial = nil
+			if condition == "other density" {
+				parameters.AppliesTo.DensityCode = proto.Uint32(0x46)
 			}
 			settings := &entity.DeviceSettings{Devices: []*entity.DeviceConfig{{Device: "/dev/nst0",
 				Options: &entity.DeviceConfig_Tape{Tape: &entity.TapeDeviceSettings{
@@ -267,7 +260,8 @@ func TestTarFactoryLogicalReadUsesApplicableTimingAndRetainedRecord(t *testing.T
 			require.NoError(t, err)
 			admitted, err := exe.withDeviceSettings(ctx)
 			require.NoError(t, err)
-			parameters.AppliesTo.DriveSerial = proto.String("replacement after admission")
+			// A set saved after admission takes no part.
+			parameters.AppliesTo.DensityCode = proto.Uint32(0x5a)
 			_, err = exe.settings.Device.Save(ctx, settings)
 			require.NoError(t, err)
 
@@ -280,13 +274,12 @@ func TestTarFactoryLogicalReadUsesApplicableTimingAndRetainedRecord(t *testing.T
 			require.NoError(t, err)
 			require.Nil(t, order, "LOGICAL does not expose candidate ranking")
 			prepared := exe.lastPreparedRead("/dev/nst0")
-			if condition == "different drive" {
-				require.Equal(t, "builtin", prepared.ParametersSource)
-				require.Contains(t, prepared.ApplicabilityReason, "another drive")
-			} else {
-				require.Equal(t, "configured", prepared.ParametersSource)
-				require.Empty(t, prepared.ApplicabilityReason)
+			want := "configured"
+			if condition == "other density" {
+				want = "builtin"
 			}
+			require.Equal(t, want, prepared.ParametersSource)
+			require.Empty(t, prepared.ApplicabilityReason)
 			beforeReads, beforeLocates := fixture.Reads, len(fixture.LocateCommands)
 			for _, index := range []int{0, 1, 0} {
 				member := members[index]

@@ -152,11 +152,11 @@ the test data when requested.
 Progress lists each measured move as it completes. At the end it fits the positioning and reading
 terms, unloads the cartridge, timing the unload for the completion terms, and replaces the device's
 set for that density code (or adds one) in **Read parameters**, with source reference
-`Calibration Job <id>` and the drive's serial. Times are stored rounded to a hundredth of a second,
+`Calibration Job <id>`. Times are stored rounded to a hundredth of a second,
 the read rate to a whole byte per second and the streaming distance to a whole byte. The geometry and LTFS unmount time come from the
 built-in values for that density, so the stored set is complete on its own.
 
-The result applies to that drive and density code only. Edit it or use **Reset to built-in** like
+The result applies to that device and density code only; after you replace the drive, calibrate again. Edit it or use **Reset to built-in** like
 any other set. Deleting the Job keeps the stored set. If the positioning times are too irregular
 for the read planner's model, the Job fails and leaves Device settings unchanged; so does any other
 failure or cancellation, which also unloads the cartridge unless it was the wrong cartridge (a

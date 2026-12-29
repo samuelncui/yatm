@@ -28,8 +28,7 @@ A Disc device's entry holds `DiscDeviceSettings.read_back` (absent is on); [Medi
 
 The repeated `TapeDeviceSettings.read_parameters` is replaced with its group and snapshot at [admission](jobs.md#media-admission) like every Device setting.
 It holds at most one set per recorded density code; each set names its `applies_to.density_code`
-and optionally a `drive_serial`, and contains nominal geometry, nonnegative positioning terms,
-READ-rate/overhead estimates, separate normal-unload `completion` timings and descriptive provenance.
+and contains nominal geometry, nonnegative positioning terms, READ-rate/overhead estimates, separate normal-unload `completion` timings and descriptive provenance.
 Validation requires the density code and rejects a repeated one within a device.
 Completion has optional `full_span_seconds`, `fixed_seconds` and `ltfs_unmount_seconds`; supplied
 full-span time must be positive and fixed and LTFS unmount time nonnegative. Supplied values are type/range checked;
@@ -41,15 +40,15 @@ accuracy; read preparation selects the set by the loaded cartridge's density and
 `TapePreparedRead.parameters_source` is `configured` for a Device settings set, `builtin` for the
 built-in values and `unavailable` without a Tape report.
 The read-only `DeviceSettings.builtin_read_parameters` lists the built-in set for every recorded
-density code with a known layout, ordered by code, each with its `applies_to.density_code`, no drive
-serial and its built-in source reference; they are the values read preparation uses for a cartridge
-of that density without an applicable configured set. Get and Update return them; Update ignores
+density code with a known layout, ordered by code, each with its `applies_to.density_code`
+and its built-in source reference; they are the values read preparation uses for a cartridge
+of that density without a configured set. Get and Update return them; Update ignores
 and never stores a supplied copy, so replacing the group with an earlier reply is accepted.
 There is no measurement RPC, registry, cartridge-position table or new tar metadata.
 
 Record size and encryption take no part in selection. Each set is entered by the operator or stored by a [Calibration](calibration.md#fit-and-stored-parameters). A read uses the set whose density code equals the loaded cartridge's recorded
-density; a set that names a `drive_serial` other than the one the drive reports does not apply, and
-the Prepared read's applicability reason says so. Otherwise the read uses the
+density. A set belongs to the configured device, like every other Device setting: whoever puts another drive in its
+place calibrates again or resets the values. Without a set the read uses the
 [built-in initial values](../../internal/settings/device_builtin.go). They combine the wraps, native rate,
 rewind and unload time of the cartridge's format in the [table of LTO formats](tape.md#lto-formats) with the
 fixed times that a calibration sequence measured on one HP LTO-5 drive and that no maker publishes. A density
