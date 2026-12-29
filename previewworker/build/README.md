@@ -12,7 +12,7 @@ implementation.
 
 ## Native Build
 
-Supported build hosts are Linux amd64 and macOS arm64. Use the Go version of the
+Supported build hosts are Linux amd64, which releases use, and macOS arm64 for local use. Use the Go version of the
 [helper module](../go.mod), the Node.js version of the [frontend](../../frontend/.node-version), a
 native C/C++ compiler, make, pkg-config, curl, tar and shasum; Linux additionally requires patchelf,
 macOS requires the Xcode command-line tools, and every amd64 target requires nasm for FFmpeg's
@@ -71,9 +71,8 @@ Linux LibRaw links reject unresolved symbols. The Zig cross build explicitly lin
 libc++ and libc++abi into the private LibRaw library and includes their notices; it does not require
 the target host's libstdc++.
 
-macOS builds default `MACOSX_DEPLOYMENT_TARGET` to `15.0`, matching the CI baseline. Release CI
-prepares the checksum-pinned CC0 camera fixtures and sets `YATM_TEST_RAW_DIRECTORY` for every
-runnable native target, as documented in the [worker tests](../README.md#local-tests). Local and
+macOS builds default `MACOSX_DEPLOYMENT_TARGET` to `15.0`. Release CI
+prepares the checksum-pinned CC0 camera fixtures and sets `YATM_TEST_RAW_DIRECTORY`, as documented in the [worker tests](../README.md#local-tests). Local and
 offline builds may provide the same external directory; the source package includes the inventory and
 download tool, without bundling camera files or requiring a download during an offline rebuild.
 
@@ -126,8 +125,7 @@ GOPROXY=off PREVIEW_SOURCE_DIRECTORY=/absolute/path/to/extracted-source-archive 
 ```
 
 The source inputs are pinned; host compiler and SDK versions still affect output bytes. Linux helper
-packages use the build host's glibc baseline; CI uses Ubuntu 22.04. macOS packages use macOS 15
-runners. Static main-program portability does not imply the same baseline for this optional helper.
+packages use the build host's glibc baseline; CI uses Ubuntu 22.04. Static main-program portability does not imply the same baseline for this optional helper.
 
 This rebuild requires no `.git`. Supply `RELEASE_COMMIT` explicitly; it must match the source
 `COMMIT`, and every source file must match the inventory before compilation. Extra files, missing

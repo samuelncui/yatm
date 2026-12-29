@@ -157,7 +157,7 @@ into a release archive. Local `make release` calls the same collector; set
 `FRONTEND_ARTIFACT_DIRECTORY` to reuse a previously collected artifact with matching inputs.
 Preview native-object caching follows the [native build guide](../../previewworker/build/README.md#native-compiler-cache).
 
-Release validation requires exactly eight main archives, two optional helper archives and two matching source archives. Each main archive still passes `build/release/check-release.mjs`; `build/release/check-candidate-set.mjs` additionally verifies the complete platform set, matching identities, helper file boundaries and corresponding-source checksums. Linux E2E receives the extracted helper through `YATM_TEST_PREVIEW_HELPER` so native Preview acceptance cannot silently skip.
+Release validation requires exactly seven main archives, one optional helper archive and its source archive. Each main archive still passes `build/release/check-release.mjs`; `build/release/check-candidate-set.mjs` additionally verifies the complete platform set, matching identities, helper file boundaries and corresponding-source checksums. Linux E2E receives the extracted helper through `YATM_TEST_PREVIEW_HELPER` so native Preview acceptance cannot silently skip.
 
 Release builds require clean committed source and a matching `RELEASE_COMMIT`. Inputs are exported
 from that commit, so ignored workstation files cannot enter recursive copies. The platform matrix
@@ -226,7 +226,7 @@ flag must match the version. Candidate identity comes from run metadata and pack
 than the upload checkout. Release tools come from `v1`, pinned to the same commit for preflight and
 upload; no code from the candidate artifact is executed during upload.
 
-Upload repeats provenance and public-content checks, validates the exact 8+2+2 set and every checksum
+Upload repeats provenance and public-content checks, validates the exact 7+1+1 set and every checksum
 with the existing package validator, and sends the unchanged archives and checksum files to that
 existing Release.
 Only the upload job has `contents: write`; candidate lookup and download use scoped `actions: read`.

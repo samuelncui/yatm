@@ -6,8 +6,8 @@ import { readArchive, checkDirectories, checkMemberPath, sha256File } from './ar
 import { checkRelease } from './check-release.mjs';
 import { validatePreviewSources, privateSourcePath } from './check-preview-sources.mjs';
 
-export const mainTargets = ['linux-amd64', 'linux-386-experimental', 'linux-arm64-experimental', 'linux-arm6-experimental', 'linux-arm7-experimental', 'linux-s390x-experimental', 'darwin-arm64-experimental', 'freebsd-amd64-experimental'];
-export const previewTargets = ['linux-amd64', 'darwin-arm64'];
+export const mainTargets = ['linux-amd64', 'linux-386-experimental', 'linux-arm64-experimental', 'linux-arm6-experimental', 'linux-arm7-experimental', 'linux-s390x-experimental', 'freebsd-amd64-experimental'];
+export const previewTargets = ['linux-amd64'];
 
 export function expectedArchives(version) {
   return [...mainTargets.map(target => `yatm-${target}-${version}.tar.gz`),
@@ -15,7 +15,7 @@ export function expectedArchives(version) {
 }
 
 export function checkArchiveNames(names, version) {
-  assert.deepEqual(names.filter(name => name.endsWith('.tar.gz')).sort(), expectedArchives(version), 'Candidate set must contain exactly eight main, two helper and two source archives; ARMv5 is unsupported');
+  assert.deepEqual(names.filter(name => name.endsWith('.tar.gz')).sort(), expectedArchives(version), 'Candidate set must contain exactly seven main archives, one helper and one source archive; ARMv5 is unsupported');
 }
 
 // Digests already computed by the caller are reused so each archive is hashed once per run.
@@ -30,7 +30,7 @@ const read = (files, entry) => {
   return files.get(entry).toString().trim();
 };
 
-export function checkPreviewMembers(members, version, commit, target) {
+export function checkPreviewMembers(members, version, commit) {
   const { files } = members;
   const required = ['yatm-preview', ...['VERSION', 'COMMIT', 'SOURCE.txt', 'README.md', 'VALIDATION',
     'licenses/YATM-LICENSE', 'licenses/Go-LICENSE', 'licenses/COPYING.LGPLv2.1', 'licenses/LICENSE.md',
@@ -66,9 +66,7 @@ export function checkPreviewMembers(members, version, commit, target) {
   for (const entry of files.keys()) {
     assert(!privateSourcePath(entry), `Private/development helper entry: ${entry}`);
     if (allowed.has(entry)) continue;
-    const library = target.startsWith('linux-')
-      ? entry.match(/^preview-lib\/lib([a-z0-9_]+)\.so(?:\.\d+)*$/)
-      : entry.match(/^preview-lib\/lib([a-z0-9_]+)(?:\.\d+)*\.dylib$/);
+    const library = entry.match(/^preview-lib\/lib([a-z0-9_]+)\.so(?:\.\d+)*$/);
     assert(library && libraries.has(library[1]), `Unexpected helper entry: ${entry}`);
     found.add(library[1]);
   }
@@ -81,10 +79,9 @@ export function checkPreviewMembers(members, version, commit, target) {
 
 export function checkPreviewPackage(archive, version, commit, digests = new Map()) {
   checksum(archive, digests);
-  const target = path.basename(archive).match(/^yatm-preview-(linux-amd64|darwin-arm64)-/)?.[1];
-  assert(target, 'Invalid helper archive target');
+  assert(previewTargets.some(target => path.basename(archive).startsWith(`yatm-preview-${target}-`)), 'Invalid helper archive target');
   const members = readArchive(archive);
-  const dependencies = checkPreviewMembers(members, version, commit, target);
+  const dependencies = checkPreviewMembers(members, version, commit);
   const source = path.join(path.dirname(archive), path.basename(archive).replace('yatm-preview-', 'yatm-preview-source-'));
   const digest = checksum(source, digests);
   const offer = read(members.files, 'preview-support/SOURCE.txt');

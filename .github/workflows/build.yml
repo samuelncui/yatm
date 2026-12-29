@@ -174,9 +174,6 @@ jobs:
     strategy:
       matrix:
         include:
-          - goos: darwin
-            goarch: arm64
-
           - goos: freebsd
             goarch: amd64
 
@@ -270,8 +267,6 @@ jobs:
         include:
           - runner: ubuntu-22.04
             target: linux-amd64
-          - runner: macos-15
-            target: darwin-arm64
     runs-on: ${{ matrix.runner }}
     env:
       RELEASE_VERSION: ${{ inputs.version }}
@@ -295,7 +290,6 @@ jobs:
           key: pinned-sources-${{ hashFiles('previewworker/build/build.sh', 'build/release/build-test-ffmpeg.sh') }}
           restore-keys: pinned-sources-
       - name: Install Linux native build tools
-        if: runner.os == 'Linux'
         env:
           YATM_SOURCE_CACHE: ${{ runner.temp }}/pinned-sources
         run: |
@@ -303,9 +297,6 @@ jobs:
           sudo apt-get install -y build-essential pkg-config patchelf ccache nasm libx264-dev libx265-dev zlib1g-dev
           bash build/release/build-test-ffmpeg.sh "$RUNNER_TEMP/preview-test-tools"
           echo "$RUNNER_TEMP/preview-test-tools/bin" >> "$GITHUB_PATH"
-      - name: Install macOS native build and fixture tools
-        if: runner.os == 'macOS'
-        run: brew install pkgconf ffmpeg ccache nasm
       - id: compiler-cache
         name: Identify native compiler cache inputs
         env:

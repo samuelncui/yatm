@@ -5,12 +5,12 @@ import { checkArchiveNames, expectedArchives } from './check-candidate-set.mjs';
 const version = 'v1.0.0-alpha.2';
 test('candidate set includes matching optional source archives and excludes ARMv5', () => {
   const names = expectedArchives(version);
-  assert.equal(names.length, 12);
-  assert.equal(names.filter(name => name.startsWith('yatm-preview-source-')).length, 2);
-  assert(!names.some(name => name.includes('arm5')));
+  assert.equal(names.length, 9);
+  assert.equal(names.filter(name => name.startsWith('yatm-preview-source-')).length, 1);
+  assert(!names.some(name => name.includes('arm5') || name.includes('darwin')));
   checkArchiveNames([...names, ...names.map(name => `${name}.sha256`), 'SHA256SUMS'], version);
 });
-for (const target of ['linux-amd64', 'darwin-arm64']) {
+for (const target of previewTargets) {
   test(`reject missing corresponding source for ${target}`, () => {
     assert.throws(() => checkArchiveNames(expectedArchives(version).filter(name => name !== `yatm-preview-source-${target}-${version}.tar.gz`), version), /Candidate set/);
   });
@@ -24,7 +24,7 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { checkPreviewMembers, checkPreviewPackage } from './check-candidate-set.mjs';
+import { checkPreviewMembers, checkPreviewPackage, previewTargets } from './check-candidate-set.mjs';
 import { readArchive, checkDirectories } from './archive-members.mjs';
 import { checkPreviewSourceOwnership, validateSourceInventory, validatePreviewSources, nativeSources, yatmSourceFiles, sourceChecksums } from './check-preview-sources.mjs';
 
@@ -35,7 +35,7 @@ const dependencies = modules.map(module => {
   const [name, version] = module.split(' ');
   return { name, version, source: `modules/${name}@${version}`, notices: ['LICENSE'] };
 });
-function helperFiles(target = 'linux-amd64') {
+function helperFiles() {
   return new Map([
     ['yatm-preview', Buffer.from('fixture')],
     ...['README.md', 'VALIDATION', 'SOURCE.txt', 'licenses/YATM-LICENSE', 'licenses/Go-LICENSE',
@@ -47,7 +47,7 @@ function helperFiles(target = 'linux-amd64') {
     ['preview-support/licenses/go-dependencies.json', Buffer.from(JSON.stringify(dependencies))],
     ...dependencies.map(({ name, version }) => [`preview-support/licenses/go/${name}@${version}/LICENSE`, Buffer.from('fixture')]),
     ...['avcodec', 'avdevice', 'avfilter', 'avformat', 'avutil', 'swresample', 'swscale', 'webp', 'sharpyuv', 'z', 'jpeg', 'raw', 'raw_r']
-      .map(name => [`preview-lib/lib${name}${target.startsWith('linux') ? '.so.1' : '.1.dylib'}`, Buffer.from('fixture')]),
+      .map(name => [`preview-lib/lib${name}.so.1`, Buffer.from('fixture')]),
   ]);
 }
 function sourceFiles() {
@@ -77,12 +77,9 @@ function archive(t, files, basename = 'fixture.tar.gz', root) {
   fs.writeFileSync(`${output}.sha256`, `${crypto.createHash('sha256').update(fs.readFileSync(output)).digest('hex')}  ${basename}\n`);
   return output;
 }
-for (const target of ['linux-amd64', 'darwin-arm64']) {
-  test(`accepts owned helper members for ${target}`, t => {
-    const members = readArchive(archive(t, helperFiles(target)));
-    assert.deepEqual(checkPreviewMembers(members, version, commit, target), dependencies);
-  });
-}
+test('accepts owned helper members', t => {
+  assert.deepEqual(checkPreviewMembers(readArchive(archive(t, helperFiles())), version, commit), dependencies);
+});
 for (const name of ['preview-lib/local.txt', 'preview-lib/libunowned.so.1', 'preview-lib/nested/libavcodec.so.1',
   'preview-support/private.txt', 'preview-support/licenses/extra.txt',
   'preview-support/licenses/go/github.com/asticode/go-astiav@v0.42.0/extra.txt',
@@ -90,25 +87,25 @@ for (const name of ['preview-lib/local.txt', 'preview-lib/libunowned.so.1', 'pre
   test(`rejects helper member ${name}`, t => {
     const files = helperFiles();
     files.set(name, Buffer.from('fixture'));
-    assert.throws(() => checkPreviewMembers(readArchive(archive(t, files)), version, commit, 'linux-amd64'), /Unexpected helper entry|Private\/development helper entry/);
+    assert.throws(() => checkPreviewMembers(readArchive(archive(t, files)), version, commit), /Unexpected helper entry|Private\/development helper entry/);
   });
 }
 test('rejects missing helper private library', () => {
   const files = helperFiles();
   files.delete('preview-lib/libraw.so.1');
-  assert.throws(() => checkPreviewMembers({ files, directories: new Set() }, version, commit, 'linux-amd64'), /Missing helper library/);
+  assert.throws(() => checkPreviewMembers({ files, directories: new Set() }, version, commit), /Missing helper library/);
 });
 for (const name of ['LibRaw-NOTICE', 'FFmpeg-NOTICE', 'libwebp-NOTICE', 'zlib-NOTICE', 'libjpeg-NOTICE', 'IJG-NOTICE']) {
   test(`rejects missing transitive native notice ${name}`, () => {
     const files = helperFiles();
     files.delete(`preview-support/licenses/${name}`);
-    assert.throws(() => checkPreviewMembers({ files, directories: new Set() }, version, commit, 'linux-amd64'), /Missing helper entry/);
+    assert.throws(() => checkPreviewMembers({ files, directories: new Set() }, version, commit), /Missing helper entry/);
   });
 }
 test('rejects partial Zig C++ runtime notices', () => {
   const files = helperFiles();
   files.set('preview-support/licenses/zig-runtime/libcxx-LICENSE.TXT', Buffer.from('fixture'));
-  assert.throws(() => checkPreviewMembers({ files, directories: new Set() }, version, commit, 'linux-amd64'), /Missing Zig runtime notice/);
+  assert.throws(() => checkPreviewMembers({ files, directories: new Set() }, version, commit), /Missing Zig runtime notice/);
 });
 test('rejects helper links before member allowlisting', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yatm-preview-link-test-'));
