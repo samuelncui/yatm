@@ -319,10 +319,15 @@ jobs:
             preview-native-${{ matrix.target }}-${{ steps.compiler-cache.outputs.key }}-
       - name: Verify the Preview fixture generator
         run: node build/release/check-preview-fixtures.mjs
+      # Another site serves the camera files. While it does not answer, the tests run on the RAW files that they
+      # generate, and only the test of the camera files is skipped.
       - name: Prepare verified CC0 camera fixtures
         run: |
-          node previewworker/build/fetch-raw-fixtures.mjs "$RUNNER_TEMP/raw-fixtures"
-          echo "YATM_TEST_RAW_DIRECTORY=$RUNNER_TEMP/raw-fixtures" >> "$GITHUB_ENV"
+          if node previewworker/build/fetch-raw-fixtures.mjs "$RUNNER_TEMP/raw-fixtures"; then
+            echo "YATM_TEST_RAW_DIRECTORY=$RUNNER_TEMP/raw-fixtures" >> "$GITHUB_ENV"
+          else
+            echo "::warning::The camera fixtures are not available. The Preview tests ran on generated RAW files only."
+          fi
       - name: Build and test the optional native helper
         env:
           YATM_SOURCE_CACHE: ${{ runner.temp }}/pinned-sources

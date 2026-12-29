@@ -76,7 +76,9 @@ source review and physical acceptance retain their own explicit decisions.
    FFmpeg fixture generator with libx264, 10-bit libx265, PNG, lavfi and display-rotation support.
    Native release CI also prepares the checksum-pinned CC0 camera samples from the
    [worker fixture inventory](../../previewworker/testdata/raw-fixtures.json), so real-camera
-   acceptance runs for every advertised RAW family instead of skipping for missing local data.
+   acceptance runs for every advertised RAW family. While the site that serves them does not answer, the build warns
+   and tests generated RAW files only. Accept such a candidate only when the code and the native libraries of the
+   Preview helper are unchanged since a release whose build tested the camera samples.
    `node build/release/check-preview-fixtures.mjs` generates tiny real inputs and fails on missing
    tools or features. Linux CI builds the pinned generator with
    `bash build/release/build-test-ffmpeg.sh OUTPUT_DIRECTORY` after installing pkg-config,

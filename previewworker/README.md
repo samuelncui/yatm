@@ -53,8 +53,8 @@ The [fixture inventory](testdata/raw-fixtures.json) pins eleven [raw.pixls.us](h
 samples by URL, SHA-256 and CC0 license, covering every advertised RAW extension family and both
 embedded Preview and development paths. The download tool verifies existing files and refuses a
 checksum mismatch. Camera bytes total about 94 MB and remain outside the repository and packages;
-release CI downloads them before running the native tests. Local tests without the external
-directory skip only this real-camera acceptance.
+release CI downloads them before running the native tests. Tests without the external directory, locally or
+while the site does not answer, skip only this real-camera acceptance.
 
 That directory's `manifest.json` contains `camera`, absolute `path`, `sha256` and `license`
 (`CC0-1.0`) records. The test verifies every checksum, requires all advertised RAW extension
